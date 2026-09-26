@@ -547,7 +547,9 @@ Concepts' **guideline editor** panels. Where §10 disagrees with anything above,
 24. **Objects library glitches when scrolled sideways** — fix.
 25. **A vertical mouse wheel over a horizontally-scrolling strip must scroll it
     horizontally.** Applies to every horizontal strip: swatches, units, brushes,
-    objects.
+    objects. *(Overruled for the SETTINGS strips by §59.3 / TODO 8.24,
+    2026-09-26: there a plain wheel scrolls the panel, and only a sideways
+    wheel or Shift+wheel moves the strip. Brushes and Objects keep this.)*
 29. **Mouse modes move into the Interaction page**, presented as circles like
     the other option groups.
 
@@ -13613,3 +13615,283 @@ the following has been seen either:
 - redo mid-stroke WITH something to redo cancels the stroke and keeps the
   redo stack (58.12.2);
 - everything still open in 58.11.12.
+
+## 59 What the user cannot see: the status line, panels under the dial, Settings' wheel — 2026-09-26 (branch `screen-defects-26`)
+
+Screen run 26 (2026-09-25/26, scratch libraries, evidence in its `vp26`
+folder) found three things a user of a default install cannot read or cannot
+reach: TODO 8.19, 8.21 and 8.24. This section records where each came from in
+the source, what was changed, what the harnesses prove, and what only the
+screen can confirm. **Quill was not launched for any of it.** Every number
+below is computed by a harness that links the shipping source, except where a
+number is quoted from the screen run and says so.
+
+### 59.1 The status line was drawn in the app theme's ink, over the page (TODO 8.19)
+
+**Where its colours came from.** `MainWindow.xaml` drew `StatusText` with
+`Foreground="{ThemeResource InkBrush}"` at `Opacity="0.85"` (the fade-in
+animates that to 1), and `App.xaml` defines `InkBrush` per APP theme: `#1B1A18`
+light, `#F4F2EC` dark. The `Show it` action (`StatusAction`, §58.11 R1) was a
+`HyperlinkButton` with a string for its content, so it took the template's
+theme-resource foreground, which changes with the visual state.
+
+**What it is actually drawn over.** Nothing of its own: the StackPanel sat
+bottom-left in `CanvasArea` with no background, so the words stood on the
+canvas - the page, its grain, and whatever the user had drawn there. Screen
+run 26's measured glyph, `(244,242,236)`, is `#F4F2EC` exactly: the DARK app
+theme's ink on a light page. That is §0's rule broken once more - a colour
+resolved from the app theme and drawn on the page.
+
+**Why re-keying the ink to the page was not enough.** §0 would pick
+`PageTheme.OnPage` (§2.1's bare-page ink). It fails the 4.5:1 target the TODO
+sets, on two shipped papers, and no ruled alternative passes:
+
+| page | `InkOnDark` bare | `InkOnLight` bare | §7's chrome ink (`PagePlate.Ink`) |
+|---|---|---|---|
+| Blueprint `#2E80C2` | 3.76:1 | 4.37:1 | 3.76:1 |
+| Brown Paper `#A9713F` | 3.66:1 | 4.49:1 | 3.66:1 |
+
+§7 rules WHITE chrome on both, and even the other ink misses 4.5:1 on
+Blueprint. Bare text over a page also sits over the user's ink, which no page
+token can account for. So the line now has a **plate** of its own and every
+colour on it is resolved against that plate:
+
+- `PageTheme.StatusPlate` = `PageTheme.Panel` - §27's page-derived floating
+  fill, the one the mode bar and Settings already stand on. It follows the
+  page and ignores the app theme.
+- `PageTheme.StatusInk` = `LegibleOn(OnPanel, 4.5, StatusPlate)`.
+- `PageTheme.StatusAction` = `LegibleOn(Accent, 4.5, StatusPlate,
+  HoverOver(StatusPlate, OnPanel))` - the user's accent, moved along L* only
+  (hue and chroma kept, as §27 and §34 move a plate), only as far as it must
+  go to clear 4.5:1 on the plate AND on the plate under the button's own
+  pointer-over fill.
+- `PageTheme.LegibleOn` is new and general: it returns the mark unchanged when
+  it already clears; otherwise it bisects L* away from the first ground, then
+  toward it, keeping only values MEASURED to clear; if neither direction can,
+  it returns whichever of black and white does best.
+
+Wiring (`MainWindow.PaintStatusLine`, run on every message and on
+`PageTheme.Changed`): the plate is a non-hit-testable `Border` behind the
+words, so the line stays click-through except for the action, as §58.11
+required; the action's label is a `TextBlock` with its own foreground (an
+explicit foreground outranks the template's in every visual state) and its
+automation name is set to the label, so UIA still reads `Show it`; the plate's
+element theme follows `PanelIsDark`, so the hover fill is the one the
+resolution assumed; the PLATE fades, not just the words; and the plate is
+`Canvas.ZIndex` 66 - above the dial (60) and the bare panes (65), below the
+chrome clusters (70) - because a pane opened at its bottom-left home, or the
+dial at a bottom-left dock, used to cover the line and its action.
+
+**Measured (`tools/PanelProof` section 12, dark app theme shown; the light app
+theme and ThemeSource Page give the same rows, because nothing here reads the
+app theme):**
+
+| page | plate | text | ratio | action (clay `#D97757`) | ratio (worst of rest and hover) | worst of the 7 accent presets |
+|---|---|---|---|---|---|---|
+| Plain White | `#CACACA` | `#141414` | 11.24:1 | `#883319` | 4.51:1 | 4.50:1 |
+| Transparent | `#C7C7C7` | `#141414` | 10.90:1 | `#863017` | 4.52:1 | 4.50:1 |
+| Crumpled | `#C6C5C2` | `#141414` | 10.67:1 | `#842F16` | 4.51:1 | 4.50:1 |
+| Lightweight | `#C8C7C5` | `#141414` | 10.91:1 | `#863017` | 4.52:1 | 4.50:1 |
+| Heavyweight | `#C4C2BF` | `#141414` | 10.37:1 | `#812D13` | 4.53:1 | 4.50:1 |
+| Rippled | `#C7C6C4` | `#141414` | 10.79:1 | `#853016` | 4.50:1 | 4.50:1 |
+| Blueprint | `#8CA4B8` | `#141414` | 7.12:1 | `#631100` | 4.52:1 | 4.50:1 |
+| Brown Paper | `#B1A091` | `#141414` | 7.29:1 | `#651300` | 4.51:1 | 4.50:1 |
+| Darkprint | `#404143` | `#F2F2F2` | 9.13:1 | `#FFA683` | 4.52:1 | 4.50:1 |
+
+Worst text 7.121:1 (Blueprint); worst action 4.500:1 over 9 papers x 3 theme
+sources x 7 accents x rest and hover. Not gated, printed: over a 15-step sRGB
+lattice of custom page colours the text never drops under 5.367:1 and the
+action under 4.500:1.
+
+**Negative control** (`-p:Negative=STATUS`, compiles and exits 1): the pre-fix
+colours - `InkBrush` read out of `App.xaml` itself, at 0.85, bare on the page,
+raw accent for the action - give 1.08:1 on Plain White (the screen measured
+1.06:1 and 1.09:1), 1.00:1 on Transparent, and the action 3.04:1 at rest on
+Plain White and 1.11:1 at worst (the screen measured 1.77:1 for the stock
+template colour, which the control does not reproduce - it uses the raw accent).
+
+**The cost, said plainly.** The status line now shows as a grey pill (`#CACACA`
+on Plain White) and its action is a much darker accent (`#883319` for clay on
+white). No clay on a light plate reaches 4.5:1 without darkening; that is the
+price of the target, and it is a visible change the owner has not seen.
+
+### 59.2 Panels open clear of the dial (TODO 8.21)
+
+**The owner's ruling, 2026-09-26:** "Panels open clear of the dial": when a
+panel opens it places itself where the dial is not; the dial never moves. A
+panel the user has moved stays where they put it unless it would sit under
+the dial.
+
+**Why the Layers panel was under the dial - by reading.** `PanelLayout`'s
+solver had three holes, any one of them enough:
+
+1. **It gave up.** When no flush move (plus one more nudge) cleared every
+   blocker it returned the panel's HOME rectangle, overlapping whatever it
+   overlapped. In screen run 26's window (about 837x550 DIP of canvas) the
+   Layers pane is about 494 DIP tall; every candidate that cleared the chrome
+   clusters ran off the bottom margin and was discarded.
+2. **It could not see the dial reliably.** The dial joined by automation id
+   at startup and the solver reflowed on that canvas's OWN `Visibility` - but
+   the dial shows and hides by collapsing its PARENT layer, and moves dock by
+   changing a margin, and neither raises anything the solver hears.
+3. **Every obstacle was equal**, so a panel that could not clear everything
+   had no notion that the dial is the one thing it must not sit under.
+
+Which of these fired on screen is not established; the `DIAL` negative control
+below (the dial never reaching the solver) puts the Layers pane at (14,50)
+under the default dial, consistent with `vp26/p2a-layers.png`.
+
+**What replaced it.** Placement is now `PanelPlacement.Place`, pure and
+WinUI-free (`src/Quill/Controls/PanelPlacement.cs`), called by
+`PanelLayout.ReflowCore`:
+
+- The dial is a DISC, not a rectangle: centre and the popped sector's radius
+  (`PopOut` x touch scale, 116.6 / 128.3 DIP), with a 12 DIP margin.
+  `ToolWheel.Disc` answers it (null while the dial is off screen), and
+  `ToolWheel.DiscChanged` - raised from `Place()` and `Shut()`, never mid-drag
+  - makes the solver reflow when the dial appears, hides, lands on a new dock
+  or changes scale. `MainWindow` registers it with `Layout.RegisterDial`; the
+  automation-id registration is gone (12.6's picker dimming now takes the
+  dial's canvas from `ToolWheel.DialCanvas`).
+- Candidates are the cartesian product of every edge a panel can sit flush
+  against - host margins, each obstacle's sides, the disc's four tangents, and
+  home - tried nearest to home first. Home itself wins whenever it is clear,
+  so a pane the user dropped somewhere clear stays exactly there.
+- A pane that scrolls inside itself may get SHORTER, in 8 DIP steps down to
+  `ChromeBars.PaneMinHeight` (200 DIP; `PanelLayout.AllowShrink`,
+  `CanvasPane.NaturalHeight` / `FitHeight`, which limits only the body, never
+  the header). Only then may it overlap another movable pane, then the chrome;
+  and only in a window that cannot hold it beside the dial at all does it take
+  the in-window position that intrudes on the disc least.
+- The dial never moves. Its dock arithmetic moved UNCHANGED from
+  `ToolWheel.AnchorPoint` into `PanelPlacement.DialDockCentre`, so the harness
+  places the dial with the function the app uses; no panel is an input to it.
+
+**The scrollbar over the opacity sliders.** The pane body is a `ScrollViewer`
+whose scrollbar is an OVERLAY that widens under the pointer; a slider at 100%
+has its thumb at the right end, under it (screen run 26 set Z's opacity by
+clicking the track because the thumb could not be dragged). Every pane's
+content now keeps a 16 DIP right gutter (`ChromeBars.PaneScrollGutter`) where
+the scrollbar lives. The sliders are 16 DIP shorter.
+
+**Measured (`tools/PlacementProof` part A).** 384 placements: 4 windows
+(837x550, 1440x860, 700x480, 460x380) x 2 dial scales x all 8 docks x 1 to 3
+panes (Layers, Precision, Comments at their home corner), checked by an
+independent oracle - its own rectangle-to-disc distance, with 10 DIP
+clearance, and a 2 DIP brute-force scan of the window for "could this pane at
+minimum height have been kept off the dial at all". 258 are clear of the dial;
+the other 126 are windows that cannot hold the pane clear (6 in 837x550 at
+touch scale, 12 + 12 in 700x480, 48 + 48 in 460x380 - centre docks and the tiny
+window), and every one of those was placed where it intrudes least. **Zero**
+placements are under the dial where the window could have held them clear.
+Screen run 26's own case: home (14,42) 320x494 -> (271,50) 320x486, clear.
+Pinned panes: dropped clear at (700,300) -> kept exactly; dropped under the
+dial at (60,60) -> moved to (271,60), clear; dial off screen -> the pane stays
+at its bottom-left home.
+
+**Negative control** (`-p:Negative=DIAL`, compiles and exits 1): 111 failed checks,
+beginning with the screen-run case - Layers at (14,50) under the default dial.
+
+### 59.3 Settings: the wheel belongs to the panel, and Restore Defaults can be read (TODO 8.24)
+
+**The wheel.** Settings > Workspace's Background and Grid carousels are
+`StripScroll` strips, and `StripScroll` claimed every vertical wheel notch over
+a strip that could still move (§10.5 item 25). The carousels cover most of the
+panel, so the panel could not be wheeled down to Restore Defaults; screen run
+26 had to drag the scrollbar thumb. The decision is now
+`WheelRoute.StripTarget` (pure, `src/Quill/Controls/WheelRoute.cs`), and
+Settings' `HRow` passes `verticalWheelMovesStrip: false`: a plain wheel is left
+UNHANDLED for the panel's own scroller; a horizontal (tilt / trackpad) wheel or
+Shift+wheel still moves the carousel. **This overrules §10.5 item 25 for
+Settings only**; the Brushes and Objects strips keep item 25's behaviour,
+since nothing has been reported against them. That the unhandled notch reaches
+the panel's scroller is what `StripScroll`'s own remarks record a bare strip
+doing before item 25 ("the page scrolls away underneath"); it has not been
+seen on screen in this change.
+
+**The Restore link and its caption.** The link was the raw accent on the
+Settings panel (screen: `(217,119,87)` on `(194,194,193)`, 1.75:1 - the ground
+darkened by the link's pointer-over fill) and the caption `OnPanelMuted`
+(`(99,99,99)` on `(201,201,200)`, 3.63:1). They now take
+`PageTheme.PanelLink` = `LegibleOn(Accent, 4.5, Panel, HoverOver(Panel,
+OnPanel))` and `PageTheme.OnPanelCaption` = `OnPanel` with its alpha raised
+from 143 until the composite clears 4.5:1 on `Panel`. Both are resolved
+against the panel the row actually sits on.
+
+| page | panel | link (clay) | ratio (worst of rest and hover) | caption (composited) | ratio |
+|---|---|---|---|---|---|
+| Plain White | `#CACACA` | `#883319` | 4.51:1 | `#555555` | 4.55:1 |
+| Transparent | `#C7C7C7` | `#863017` | 4.52:1 | `#535353` | 4.55:1 |
+| Crumpled | `#C6C5C2` | `#842F16` | 4.51:1 | `#535251` | 4.52:1 |
+| Lightweight | `#C8C7C5` | `#863017` | 4.52:1 | `#545352` | 4.54:1 |
+| Heavyweight | `#C4C2BF` | `#812D13` | 4.53:1 | `#51504F` | 4.53:1 |
+| Rippled | `#C7C6C4` | `#853016` | 4.50:1 | `#535352` | 4.51:1 |
+| Blueprint | `#8CA4B8` | `#631100` | 4.52:1 | `#33393E` | 4.52:1 |
+| Brown Paper | `#B1A091` | `#651300` | 4.51:1 | `#3E3935` | 4.51:1 |
+| Darkprint | `#404143` | `#FFA683` | 4.52:1 | `#ACADAD` | 4.54:1 |
+
+Worst link 4.500:1 over 9 papers x 3 theme sources x 7 accents x rest and
+hover; worst caption 4.511:1. **Negative control** (`-p:Negative=SETTINGS`,
+compiles and exits 1): raw accent 1.70:1 and caption 3.61:1 on Plain White
+(the screen measured 1.75:1 and 3.63:1), 1.01:1 at worst over the accents.
+`tools/PlacementProof` part B checks the wheel decision (plain wheel -> panel;
+Shift+wheel and tilt -> carousel; a row that fits or is at its end -> panel;
+Brushes/Objects plain wheel -> strip); its `-p:Negative=WHEEL` control (Settings
+strips taking the plain wheel again) compiles and exits 1.
+
+**Not fixed, found while here:** every OTHER Settings caption is still
+`OnPanelMuted` at about 3.6:1 on the light papers. TODO 8.24 named only the
+Restore caption, and changing all of them is a visible change across the
+panel.
+
+#### 59.3.1 Colours and strings changed (all three items)
+
+Colours:
+- Status text: `InkBrush` (`#1B1A18` / `#F4F2EC` by APP theme, at 0.85
+  then 1) -> `PageTheme.StatusInk` (`#141414` on eight papers' plates,
+  `#F2F2F2` on Darkprint's).
+- Status plate: none -> `PageTheme.StatusPlate` = `PageTheme.Panel` (table in
+  59.1).
+- `Show it`: the HyperlinkButton template's theme foreground ->
+  `PageTheme.StatusAction` (table in 59.1).
+- Restore Default Settings (and its armed "Press again to restore defaults"
+  state): `PageTheme.Accent` -> `PageTheme.PanelLink`.
+- Its caption: `OnPanelMuted` (alpha 143) -> `PageTheme.OnPanelCaption`.
+- New tokens: `PageTheme.TextFloor` (4.5), `StatusPlate`, `StatusInk`,
+  `StatusAction`, `PanelLink`, `OnPanelCaption`, `HoverOver`, `LegibleOn`.
+  Nothing existing changed value; `Describe()` is unchanged.
+
+Strings: **none changed.** No user-visible text was added, removed or
+reworded; `StatusAction`'s automation name is now set explicitly to its label,
+which is what UIA read before.
+
+Geometry: the status line gained a plate (10 DIP corners, 10/4 DIP padding)
+and ZIndex 66; pane bodies gained a 16 DIP right gutter and may open shorter
+(not under 200 DIP) to stay off the dial.
+
+#### 59.3.2 Build and harnesses
+
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64`: 0 warnings,
+0 errors. Every harness under `tools/` was rebuilt from deleted `bin`/`obj`
+(`scratchpad/stage1/run_harness.sh`, `run_all.sh`) and run from that output;
+every one exited 0: LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip,
+TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof
+(sections 12-14 new), PaperProof, SeatProof, TrimEngineProof, PlacementProof
+(new). The four negative controls (`PanelProof -p:Negative=STATUS`,
+`-p:Negative=SETTINGS`, `PlacementProof -p:Negative=DIAL`,
+`-p:Negative=WHEEL`) each built and exited 1.
+
+#### 59.3.3 WHAT IS NOT ESTABLISHED
+
+Nothing in this section has been seen on screen. Only the screen can confirm:
+- the status line's plate, text and `Show it` as drawn (antialiased glyphs
+  measure a little under their colour), at rest and under the pointer, on a
+  light and a dark page, in both app themes;
+- that `Show it` still takes the first click with the plate behind it, and
+  that the line is readable over an open Layers pane;
+- where the Layers pane actually opens at the default dial, whether it is
+  shorter, and that it moves when the dial is re-docked onto it;
+- that WinUI's expanded overlay scrollbar fits the 16 DIP gutter, so the
+  opacity thumbs can be dragged;
+- that an unhandled wheel over a Settings carousel scrolls the panel (and
+  does not also nudge the carousel), and that Shift+wheel moves the carousel.

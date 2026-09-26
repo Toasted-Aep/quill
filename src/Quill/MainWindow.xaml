@@ -1012,9 +1012,14 @@
                  dark app theme - and no chrome ink reaches 4.5:1 bare on
                  Blueprint. The fill is a separate, non-hit-testable Border and
                  neither the Grid nor the StackPanel has a Background, so only the
-                 button takes a hit; the rest stays click-through as before. -->
+                 button takes a hit; the rest stays click-through as before.
+                 Canvas.ZIndex 66: above the dial (60) and the bare canvas panes
+                 (65), below the chrome clusters (70). A pane opened at its
+                 bottom-left home, or the dial at a bottom-left dock, used to sit
+                 OVER this line - message and "Show it" both - for as long as the
+                 message was up. -->
             <Grid x:Name="StatusPlate" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,0,12"
-                  Visibility="Collapsed">
+                  Visibility="Collapsed" Canvas.ZIndex="66">
                 <Border x:Name="StatusPlateFill" CornerRadius="10" IsHitTestVisible="False"/>
                 <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,4,10,4">
                     <TextBlock x:Name="StatusText" VerticalAlignment="Center"

@@ -203,8 +203,8 @@ public static class PageTheme
     /// dark app theme it was <c>#F4F2EC</c> on <c>#FAF9F5</c>, 1.06:1 (TODO
     /// 8.19). Re-keying it to the page's own chrome ink (<see cref="OnPage"/>)
     /// is not enough: §7 rules that Blueprint and Brown Paper carry WHITE
-    /// chrome, and white on those two is 3.77:1 and 3.66:1 - and NO chrome ink
-    /// reaches 4.5:1 bare on Blueprint (#141414 gives 4.38:1). Bare text over
+    /// chrome, and white on those two is 3.76:1 and 3.66:1 - and NO chrome ink
+    /// reaches 4.5:1 bare on Blueprint (#141414 gives 4.37:1). Bare text over
     /// a page also sits over whatever the user has drawn there. So the line
     /// stands on a plate of its own: <see cref="Panel"/>, the page-derived
     /// floating fill the mode bar and Settings already use.</para></summary>
