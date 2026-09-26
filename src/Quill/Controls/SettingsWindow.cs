@@ -3385,7 +3385,11 @@ public sealed class SettingsWindow
         // §10.5 item 25: the wheel, the rail and the chaining are STRIP
         // behaviour, not settings-panel behaviour, so they come from the one
         // place that has them (StripScroll) rather than being re-specified here.
-        var sv = StripScroll.Horizontal(content);
+        // §59.3 (TODO 8.24) overrules item 25 for THIS panel: the Background and
+        // Grid carousels cover most of Workspace, and a wheel they took was a
+        // wheel that could not reach Restore Defaults. A plain wheel now scrolls
+        // the panel; a sideways wheel or Shift+wheel still moves the row.
+        var sv = StripScroll.Horizontal(content, verticalWheelMovesStrip: false);
 
         // §13.3: "make circular icons ignore the margins and go straight to the
         // end of the page". The VIEWPORT bleeds back across the whole inset, so a

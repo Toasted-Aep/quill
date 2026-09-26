@@ -966,11 +966,27 @@ public sealed class ChromeBars
     private CanvasPane Comments => _commentsPane ??= MakePane(
         "Comments", "Comments", BuildCommentsPanel, PanelLayout.Anchor.BottomLeft, order: 23, width: 320);
 
+    /// <summary>§59.2: the strip at a pane's right edge its content keeps clear
+    /// for the overlay scrollbar - wider than WinUI's expanded bar (12 DIP plus
+    /// its inset), so no control's thumb or text is under it.</summary>
+    private const double PaneScrollGutter = 16;
+
+    /// <summary>§59.2: the shortest a pane may be made to keep it off the dial -
+    /// the header and about five rows of body.</summary>
+    private const double PaneMinHeight = 200;
+
     private CanvasPane MakePane(string id, string title, Func<FrameworkElement> build,
                                 PanelLayout.Anchor home, int order, double width)
     {
         // A long panel scrolls inside itself rather than growing past the canvas;
         // the scroller is chrome-free too, so the pane stays bare.
+        //
+        // §59.2 (TODO 8.21): the content stands in from the scroller's right edge
+        // by PaneScrollGutter. WinUI's scrollbar is an OVERLAY that widens under
+        // the pointer, and over the Layers panel it lay across the opacity
+        // sliders' thumbs (a slider at 100% has its thumb at the right end), so
+        // the thumb could not be dragged - screen run 26 had to set the value by
+        // clicking the track. The gutter is where the scrollbar lives now.
         FrameworkElement Wrapped() => new ScrollViewer
         {
             MaxHeight = 460,
@@ -978,9 +994,12 @@ public sealed class ChromeBars
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Background = new SolidColorBrush(Colors.Transparent),
-            Content = build(),
+            Content = new Border { Child = build(), Margin = new Thickness(0, 0, PaneScrollGutter, 0) },
         };
         var pane = new CanvasPane(_host, _layout, id, title, Wrapped, home, order, width);
+        // §59.2: a pane scrolls inside itself, so it may open shorter rather than
+        // under the dial.
+        _layout.AllowShrink(id, pane.NaturalHeight, pane.FitHeight, PaneMinHeight);
         // The underline under the toggle is the only feedback the bar gives, so
         // it has to follow the pane rather than the click.
         pane.StateChanged = () => { try { Build(); } catch { } };

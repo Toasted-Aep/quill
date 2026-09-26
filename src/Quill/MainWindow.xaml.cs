@@ -1002,7 +1002,17 @@ public sealed partial class MainWindow : Window
         _chromeBars.Layout.Register("notebooks", NotebookPanel, PanelLayout.Anchor.TopLeft, movable: true, order: 10);
         _chromeBars.Layout.Register("penrow", PenRow);
         _chromeBars.Layout.Register("calc", CalcPanel);
-        _chromeBars.Layout.RegisterByAutomationId("dial", CanvasArea, "ToolWheel");
+        // §59.2 (TODO 8.21): "Panels open clear of the dial". The dial joins as a
+        // DISC the solver reads on every pass, and announces its own moves -
+        // it used to join by automation id as a rectangle whose Visibility never
+        // changes (the dial hides by collapsing its parent layer), so a panel
+        // could be placed, and left, on top of it.
+        if (_toolWheel != null)
+        {
+            var wheel = _toolWheel;
+            _chromeBars.Layout.RegisterDial(() => wheel.Disc);
+            wheel.DiscChanged += () => _chromeBars?.Layout.Invalidate();
+        }
         _chromeBars.Layout.RegisterByAutomationId("penbar", CanvasArea, "PenBar");
         // Section 9.3 asks for the floating bars and any open pane to be pushed
         // aside while the COPIC wheel is up. The wheel reports itself as an
@@ -1086,7 +1096,11 @@ public sealed partial class MainWindow : Window
                 // exemption is lifted for that mode and only that mode.
                 if (id == "dial" && !ColorPickerService.DimIncludesDial) continue;
                 if (id != "dial" && Array.IndexOf(DimExempt, id) >= 0) continue;
-                if (layout.Element(id) is { Visibility: Visibility.Visible } el)
+                // §59.2: the dial no longer joins the solver as an element (it is
+                // a disc there now), so its element comes from the dial itself -
+                // the same canvas the old automation-id lookup found.
+                var found = id == "dial" ? _toolWheel?.DialCanvas : layout.Element(id);
+                if (found is { Visibility: Visibility.Visible } el)
                     yield return (id, el);
             }
 

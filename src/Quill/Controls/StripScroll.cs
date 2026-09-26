@@ -41,8 +41,13 @@ internal static class StripScroll
     /// one cell rather than by one pixel or by a whole viewport.</summary>
     private const double PerNotch = 88;
 
-    /// <summary>A horizontal strip carrying <paramref name="content"/>.</summary>
-    public static ScrollViewer Horizontal(UIElement content)
+    /// <summary>A horizontal strip carrying <paramref name="content"/>.
+    ///
+    /// <para><paramref name="verticalWheelMovesStrip"/> false is §59.3 / TODO
+    /// 8.24's behaviour: a plain vertical wheel is left for the panel behind the
+    /// strip, and only a horizontal wheel or Shift+wheel moves the strip. See
+    /// <see cref="WheelRoute"/>.</para></summary>
+    public static ScrollViewer Horizontal(UIElement content, bool verticalWheelMovesStrip = true)
     {
         var sv = new ScrollViewer
         {
@@ -52,14 +57,14 @@ internal static class StripScroll
             VerticalScrollMode = ScrollMode.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        Attach(sv);
+        Attach(sv, verticalWheelMovesStrip);
         return sv;
     }
 
     /// <summary>Gives an existing scroller the strip behaviour. Idempotent in the
     /// only sense that matters — calling it twice would double the wheel step, so
     /// callers hand it a scroller they own.</summary>
-    public static void Attach(ScrollViewer sv)
+    public static void Attach(ScrollViewer sv, bool verticalWheelMovesStrip = true)
     {
         sv.IsHorizontalRailEnabled = true;
         sv.IsVerticalRailEnabled = true;
@@ -70,27 +75,28 @@ internal static class StripScroll
         // its way past in some states, and a handler that never runs is worse
         // than no handler at all because it looks wired up.
         sv.AddHandler(UIElement.PointerWheelChangedEvent,
-            new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnWheel(sv, e)),
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnWheel(sv, e, verticalWheelMovesStrip)),
             handledEventsToo: true);
     }
 
-    private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e,
+                                bool verticalWheelMovesStrip)
     {
         try
         {
-            double span = sv.ExtentWidth - sv.ViewportWidth;
-            if (span <= 0.5) return;                 // nothing to scroll: let the panel have it
-
             var p = e.GetCurrentPoint(sv).Properties;
-            // A horizontal (tilt / trackpad) wheel already means sideways, so it
-            // wins outright; otherwise the vertical wheel is re-aimed.
-            double notches = p.MouseWheelDelta / 120.0;
-            bool horizontal = p.IsHorizontalMouseWheel;
-            double target = sv.HorizontalOffset + (horizontal ? notches : -notches) * PerNotch;
-            target = System.Math.Clamp(target, 0, span);
-            if (System.Math.Abs(target - sv.HorizontalOffset) < 0.5) return;
+            bool shift = (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Shift) != 0;
+            // §59.3: the decision is WheelRoute's, a pure function the harness
+            // links. Null means the notch is not the strip's, and the event is
+            // left UNHANDLED so it reaches the panel's own vertical scroller -
+            // which is what a plain wheel did over a strip before item 25 (see
+            // this class's remarks: "the page scrolls away underneath").
+            double? target = WheelRoute.StripTarget(
+                sv.ExtentWidth - sv.ViewportWidth, sv.HorizontalOffset, p.MouseWheelDelta,
+                p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip, PerNotch);
+            if (target is not { } x) return;
 
-            sv.ChangeView(target, null, null, false);
+            sv.ChangeView(x, null, null, false);
             e.Handled = true;
         }
         catch { }

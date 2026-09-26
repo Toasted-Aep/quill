@@ -181,6 +181,43 @@ public sealed class CanvasPane
         _root.RequestedTheme = PageTheme.PageIsDark ? ElementTheme.Dark : ElementTheme.Light;
     }
 
+    // =====================================================================
+    // §59.2 (TODO 8.21): a pane may be placed SHORTER than it wants, so that
+    // it can open clear of the dial in a window too short to hold it beside
+    // the dial at full height. The body is a ScrollViewer (ChromeBars wraps
+    // every pane's content in one), so a shorter pane scrolls rather than
+    // clips.
+    // =====================================================================
+
+    /// <summary>The height the pane WANTS, however it is currently fitted: the
+    /// header plus the scroller's full content, capped at the scroller's own
+    /// MaxHeight.</summary>
+    public double NaturalHeight()
+    {
+        double header = Math.Max(0, _root.ActualHeight - _slot.ActualHeight);
+        if (double.IsPositiveInfinity(_slot.MaxHeight)) return _root.ActualHeight;
+        double body = _slot.Child is ScrollViewer sv
+            ? Math.Min(sv.ExtentHeight, double.IsPositiveInfinity(sv.MaxHeight) ? sv.ExtentHeight : sv.MaxHeight)
+            : _slot.ActualHeight;
+        return header + body;
+    }
+
+    /// <summary>Applies a height the solver chose, or the natural height for
+    /// null. Only the BODY is limited; the header - the drag handle and the
+    /// close button - always keeps its size.</summary>
+    public void FitHeight(double? height)
+    {
+        double want = double.PositiveInfinity;
+        if (height is { } h)
+        {
+            double header = Math.Max(0, _root.ActualHeight - _slot.ActualHeight);
+            want = Math.Max(0, h - header);
+        }
+        if (double.IsPositiveInfinity(want) && double.IsPositiveInfinity(_slot.MaxHeight)) return;
+        if (Math.Abs(want - _slot.MaxHeight) < 0.5) return;
+        _slot.MaxHeight = want;
+    }
+
     /// <summary>Only rebuilds if it is actually on screen — a closed pane costs
     /// nothing until the next time it opens.</summary>
     public void RefreshIfOpen() { if (IsOpen) Rebuild(); }

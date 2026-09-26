@@ -774,6 +774,8 @@ public sealed class ToolWheel
         // never runs would otherwise leave the dial floating over the gallery,
         // which is the very defect this exists to prevent.
         _layer.Visibility = Visibility.Collapsed;
+        // §59.2: panels that made way for the dial may have their room back.
+        AnnounceDisc();
     }
 
     /// <summary>The last line of defence for K.1/K.6. Called at the top of every
@@ -886,30 +888,21 @@ public sealed class ToolWheel
     private Point AnchorPoint(DialAnchor a)
     {
         double w = _host.ActualWidth, h = _host.ActualHeight;
-        const double pad = 10;
-        double half = Half * _scale;
-        double left = half + pad;
-        double right = w - half - pad;
-        double top = half + pad + _topInset;
-        double bottom = h - half - pad - BottomReserve;
-
-        double cx = a switch
+        int col = a switch
         {
-            DialAnchor.TopLeft or DialAnchor.LeftCentre or DialAnchor.BottomLeft => left,
-            DialAnchor.TopRight or DialAnchor.RightCentre or DialAnchor.BottomRight => right,
-            _ => w / 2,
+            DialAnchor.TopLeft or DialAnchor.LeftCentre or DialAnchor.BottomLeft => -1,
+            DialAnchor.TopRight or DialAnchor.RightCentre or DialAnchor.BottomRight => 1,
+            _ => 0,
         };
-        double cy = a switch
+        int row = a switch
         {
-            DialAnchor.TopLeft or DialAnchor.TopCentre or DialAnchor.TopRight => top,
-            DialAnchor.BottomLeft or DialAnchor.BottomCentre or DialAnchor.BottomRight => bottom,
-            _ => h / 2,
+            DialAnchor.TopLeft or DialAnchor.TopCentre or DialAnchor.TopRight => -1,
+            DialAnchor.BottomLeft or DialAnchor.BottomCentre or DialAnchor.BottomRight => 1,
+            _ => 0,
         };
-        // Keep the popped rim on screen whatever the window is doing. Math.Max
-        // second so a window narrower or shorter than the dial still centres it
-        // rather than pinning it off the far edge.
-        cx = Math.Max(half, Math.Min(cx, Math.Max(half, w - half)));
-        cy = Math.Max(half, Math.Min(cy, Math.Max(half, h - half)));
+        // §59.2: the arithmetic moved, unchanged, into the pure PanelPlacement so
+        // tools/PlacementProof puts the dial where the app does.
+        var (cx, cy) = PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);
         return new Point(cx, cy);
     }
 
@@ -962,7 +955,45 @@ public sealed class ToolWheel
     /// directly from outside the dial; that desyncs the picker from the drag.</summary>
     public void SetDock(DialAnchor a) => SetAnchor(a);
 
-    private void Place() => PlaceAt(AnchorPoint(CurrentAnchor));
+    private void Place()
+    {
+        PlaceAt(AnchorPoint(CurrentAnchor));
+        AnnounceDisc();
+    }
+
+    /// <summary>§59.2 (TODO 8.21): the dial as the panel solver needs it - its
+    /// centre and the radius of its outermost painted part (the popped sector,
+    /// <c>PopOut</c>, at the live touch scale) in HOST coordinates, which are
+    /// <see cref="PanelLayout"/>'s coordinates too (both are hosted on
+    /// CanvasArea). Null while the dial is off screen.
+    ///
+    /// <para>"Panels open clear of the dial" is the owner's ruling: the panels
+    /// move, this never does.</para></summary>
+    public PanelPlacement.Disc? Disc =>
+        _on && _layer.Visibility == Visibility.Visible
+            ? new PanelPlacement.Disc(_centre.X, _centre.Y, PopOut * _scale)
+            : null;
+
+    /// <summary>§59.2: raised when <see cref="Disc"/> changes - the dial came on
+    /// or went off, landed on a new dock, or changed scale. Deliberately NOT
+    /// raised mid-drag (that is <see cref="PlaceAt"/>, not <see cref="Place"/>),
+    /// so panels move once when the dial lands rather than chasing it.</summary>
+    public event Action? DiscChanged;
+    private PanelPlacement.Disc? _announcedDisc;
+
+    /// <summary>The dial's painted canvas (automation id "ToolWheel") - what
+    /// 12.6's picker dimming fades. It used to be reached through the panel
+    /// solver's registry; §59.2 took the dial out of that registry as an
+    /// element, so it is handed out here instead.</summary>
+    public FrameworkElement DialCanvas => _wheel;
+
+    private void AnnounceDisc()
+    {
+        var d = Disc;
+        if (d == _announcedDisc) return;
+        _announcedDisc = d;
+        DiscChanged?.Invoke();
+    }
 
     /// <summary>The one place the wheel's parts are laid out against a centre.
     /// Taken as a parameter rather than read from <see cref="_centre"/> so a drag

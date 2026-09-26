@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- §59.2 / §59.3's acceptance harness (docs/CONCEPTS-REF-2026-08-07.md §59).
+
+       IT LINKS THE SHIPPING SOURCE, as tools/PanelProof does. PanelPlacement.cs
+       is the function PanelLayout places every panel with, and the dial-dock
+       arithmetic ToolWheel places the dial with; WheelRoute.cs is the decision
+       StripScroll makes about a wheel notch over a horizontal strip. Both are
+       pure managed code with no WinUI and no Win2D, which is what lets this be a
+       plain net8.0 console app.
+
+       Negative controls (each must build and then exit non-zero):
+         -p:Negative=DIAL   the dial never reaches the solver (the pre-fix state:
+                            its registration never saw it on screen)
+         -p:Negative=WHEEL  Settings' strips take the plain wheel again (item 25)
+
+       Run it with scratchpad/stage1/run_harness.sh PlacementProof [DIAL|WHEEL]. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>PlacementProof</RootNamespace>
+    <AssemblyName>PlacementProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Controls\PanelPlacement.cs" Link="PanelPlacement.cs" />
+    <Compile Include="..\..\src\Quill\Controls\WheelRoute.cs" Link="WheelRoute.cs" />
+  </ItemGroup>
+
+</Project>
