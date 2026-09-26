@@ -2491,7 +2491,12 @@ public sealed class SettingsWindow
         {
             Text = _restoreArmed ? "Press again to restore defaults" : "Restore Default Settings",
             FontSize = T(BodySize),
-            Foreground = B(Accent),
+            // §59.3 (TODO 8.24): the accent RESOLVED AGAINST THIS PANEL, not the
+            // raw accent - that measured 1.75:1 on screen (clay on the light grey
+            // a white page's panel is). PanelLink moves the accent along L* only
+            // until it clears 4.5:1 on the panel and on the link's own hover
+            // fill; tools/PanelProof section 13 gates it.
+            Foreground = B(PageTheme.PanelLink),
             FontWeight = _restoreArmed ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
         };
         link.Content = text;
@@ -2517,6 +2522,9 @@ public sealed class SettingsWindow
         // one-way door pressed twice in a row — it deserves to be read, not
         // just hovered over.
         var caption = Caption("This also turns Touch draw off — afterwards only the pen marks the page, and a mouse drag will not.");
+        // §59.3: a warning about a one-way door is read, not skimmed, so it is
+        // held to the TEXT floor (4.5:1) rather than to OnPanelMuted's 3.63:1.
+        caption.Foreground = B(PageTheme.OnPanelCaption);
         caption.TextAlignment = TextAlignment.Center;
         caption.HorizontalAlignment = HorizontalAlignment.Center;
 

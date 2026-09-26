@@ -1003,16 +1003,26 @@
 
             <!-- CONCEPTS-REF 58.11 R1: the status line may carry ONE action beside
                  its message ("Show it", after a creation a hidden active layer
-                 refused). The panel has no Background, so only the button takes
-                 a hit; the text stays click-through as before. -->
-            <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,0,12"
-                        Orientation="Horizontal" Spacing="8">
-                <TextBlock x:Name="StatusText" VerticalAlignment="Center"
-                           FontSize="12" Foreground="{ThemeResource InkBrush}"
-                           Opacity="0.85" IsHitTestVisible="False"/>
-                <HyperlinkButton x:Name="StatusAction" Visibility="Collapsed" VerticalAlignment="Center"
-                                 Padding="6,2" FontSize="12" Click="StatusAction_Click"/>
-            </StackPanel>
+                 refused).
+                 CONCEPTS-REF 59.1 (TODO 8.19): the line stands on a PLATE of its
+                 own, and every colour in it is resolved against that plate in
+                 code (MainWindow.PaintStatusLine: PageTheme.StatusPlate /
+                 StatusInk / StatusAction). It used to be bare text in the app
+                 theme's InkBrush over the page - 1.06:1 on a light page under the
+                 dark app theme - and no chrome ink reaches 4.5:1 bare on
+                 Blueprint. The fill is a separate, non-hit-testable Border and
+                 neither the Grid nor the StackPanel has a Background, so only the
+                 button takes a hit; the rest stays click-through as before. -->
+            <Grid x:Name="StatusPlate" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,0,12"
+                  Visibility="Collapsed">
+                <Border x:Name="StatusPlateFill" CornerRadius="10" IsHitTestVisible="False"/>
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,4,10,4">
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center"
+                               FontSize="12" IsHitTestVisible="False"/>
+                    <HyperlinkButton x:Name="StatusAction" Visibility="Collapsed" VerticalAlignment="Center"
+                                     Padding="6,0" Margin="0,-2,-6,-2" FontSize="12" Click="StatusAction_Click"/>
+                </StackPanel>
+            </Grid>
 
             <Border x:Name="ZoomBorder" Visibility="Collapsed"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,12"

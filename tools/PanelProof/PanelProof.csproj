@@ -29,6 +29,14 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
+  <!-- §59 negative controls: -p:Negative=STATUS compiles the pre-fix status-line
+       colours (App.xaml's app-theme InkBrush, bare on the page) back in, and
+       -p:Negative=SETTINGS the pre-fix Restore link and caption. Each must make
+       this harness exit non-zero; a control that does not compile is not one. -->
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
     <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />

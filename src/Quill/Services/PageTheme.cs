@@ -189,6 +189,109 @@ public static class PageTheme
     /// right.</para></summary>
     public static Color PageSurface { get; private set; }
 
+    /// <summary>§59: WCAG AA's floor for body TEXT, where
+    /// <see cref="Quill.Controls.PagePlate.MarkFloor"/> is the floor for a
+    /// non-text mark. The status line, a link and the caption under it are
+    /// words someone has to read, so they are held to this one.</summary>
+    public const double TextFloor = 4.5;
+
+    /// <summary>§59.1: THE STATUS LINE'S PLATE - the ground its words are drawn
+    /// on, and the one every colour below is resolved against.
+    ///
+    /// <para>The status line used to be bare text on the canvas in the XAML
+    /// <c>InkBrush</c> - the APP THEME's ink - so on a light page under the
+    /// dark app theme it was <c>#F4F2EC</c> on <c>#FAF9F5</c>, 1.06:1 (TODO
+    /// 8.19). Re-keying it to the page's own chrome ink (<see cref="OnPage"/>)
+    /// is not enough: §7 rules that Blueprint and Brown Paper carry WHITE
+    /// chrome, and white on those two is 3.77:1 and 3.66:1 - and NO chrome ink
+    /// reaches 4.5:1 bare on Blueprint (#141414 gives 4.38:1). Bare text over
+    /// a page also sits over whatever the user has drawn there. So the line
+    /// stands on a plate of its own: <see cref="Panel"/>, the page-derived
+    /// floating fill the mode bar and Settings already use.</para></summary>
+    public static Color StatusPlate => Panel;
+
+    /// <summary>§59.1: the status text, resolved against
+    /// <see cref="StatusPlate"/> and held to <see cref="TextFloor"/>.</summary>
+    public static Color StatusInk => LegibleOn(OnPanel, TextFloor, StatusPlate);
+
+    /// <summary>§59.1: the status line's action ("Show it"). The user's accent,
+    /// moved along L* only as far as it has to go to clear
+    /// <see cref="TextFloor"/> on the plate AND on the plate under the
+    /// button's own pointer-over fill.</summary>
+    public static Color StatusAction =>
+        LegibleOn(Accent, TextFloor, StatusPlate, HoverOver(StatusPlate, OnPanel));
+
+    /// <summary>§59.3: a LINK standing on a <see cref="Panel"/> - Settings'
+    /// Restore Default Settings. The accent measured 1.75:1 there; this is the
+    /// accent moved along L* until it clears <see cref="TextFloor"/> on the
+    /// panel and on the panel under the link's pointer-over fill.</summary>
+    public static Color PanelLink =>
+        LegibleOn(Accent, TextFloor, Panel, HoverOver(Panel, OnPanel));
+
+    /// <summary>§59.3: a caption on a <see cref="Panel"/> that has to be READ,
+    /// not skimmed - <see cref="OnPanelMuted"/>'s ink with its alpha raised
+    /// until it clears <see cref="TextFloor"/>. OnPanelMuted measured 3.63:1
+    /// under Restore Default Settings.</summary>
+    public static Color OnPanelCaption => MutedWithFloor(OnPanel, Panel, 143, TextFloor);
+
+    /// <summary>The fill a stock WinUI button lays over its ground under the
+    /// pointer (SubtleFillColorSecondary: 3.5% black on a light theme, 6% white
+    /// on a dark one), approximated generously as 6.3% of the ink that stands
+    /// on that ground - the element theme follows the ink, so the fill does
+    /// too. Measured on screen: the Settings link's ground went from
+    /// (201,201,200) to (194,194,193) under the pointer.</summary>
+    public static Color HoverOver(Color ground, Color ink) => Over(WithAlpha(ink, 16), ground);
+
+    /// <summary>§59: A MARK HELD TO A FLOOR AGAINST EVERY GROUND IT CAN STAND
+    /// ON. Returns <paramref name="mark"/> untouched when it already clears
+    /// <paramref name="floor"/> on all of them; otherwise moves it along L*
+    /// only (hue and chroma kept, the way §27 and §34 move a plate) - away from
+    /// the first ground first, then the other way - by the smallest step that
+    /// clears. If neither direction can, it returns whichever of black and
+    /// white does best, which is the most any colour can do.
+    ///
+    /// <para>The guarantee is a property of the search, not a hope: the far
+    /// end is MEASURED before the bisection starts and the bisection only ever
+    /// keeps a value measured to clear, so a returned colour that is not the
+    /// last-resort black/white always clears the floor.</para></summary>
+    public static Color LegibleOn(Color mark, double floor, params Color[] grounds)
+    {
+        mark = WithAlpha(mark, 255);
+        if (grounds.Length == 0 || Clears(mark)) return mark;
+
+        double l0 = Lightness(mark);
+        double dir = Lightness(grounds[0]) >= 50 ? -1 : 1;
+        var hit = Search(dir) ?? Search(-dir);
+        if (hit is { } found) return found;
+
+        var black = Color.FromArgb(255, 0, 0, 0);
+        var white = Color.FromArgb(255, 255, 255, 255);
+        return Worst(black) >= Worst(white) ? black : white;
+
+        double Worst(Color c)
+        {
+            double w = double.MaxValue;
+            foreach (var g in grounds) w = Math.Min(w, Contrast(c, g));
+            return w;
+        }
+        bool Clears(Color c) => Worst(c) >= floor;
+        Color? Search(double d)
+        {
+            double lo = l0, hi = d > 0 ? 100 : 0;
+            var far = WithLightness(mark, hi);
+            if (!Clears(far)) return null;
+            var best = far;
+            for (int i = 0; i < 32; i++)
+            {
+                double mid = (lo + hi) / 2;
+                var c = WithLightness(mark, mid);
+                if (Clears(c)) { hi = mid; best = c; }
+                else lo = mid;
+            }
+            return best;
+        }
+    }
+
     /// <summary>Links and primary buttons. The user's accent, untouched by the
     /// page - it is their choice, not the paper's.</summary>
     public static Color Accent { get; set; } = Color.FromArgb(255, 0xD9, 0x77, 0x57);
@@ -479,12 +582,18 @@ public static class PageTheme
     /// shipped papers by construction; if a CUSTOM page ever defeats even that,
     /// the solid ink is returned and the caller is no worse off than the
     /// heading beside it.</para></summary>
-    private static Color MutedWithFloor(Color ink, Color ground, byte from)
+    private static Color MutedWithFloor(Color ink, Color ground, byte from) =>
+        MutedWithFloor(ink, ground, from, Quill.Controls.PagePlate.MarkFloor);
+
+    /// <summary>The same walk to an explicit floor - §59.3 holds a caption that
+    /// has to be read to <see cref="TextFloor"/> rather than to the 3:1 mark
+    /// floor.</summary>
+    private static Color MutedWithFloor(Color ink, Color ground, byte from, double floor)
     {
         for (int a = from; a < 255; a++)
         {
             var c = WithAlpha(ink, (byte)a);
-            if (Contrast(Over(c, ground), ground) >= Quill.Controls.PagePlate.MarkFloor) return c;
+            if (Contrast(Over(c, ground), ground) >= floor) return c;
         }
         return WithAlpha(ink, 255);
     }

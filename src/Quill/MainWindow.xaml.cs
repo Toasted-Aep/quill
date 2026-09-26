@@ -329,12 +329,18 @@ public sealed partial class MainWindow : Window
         _statusTimer.Tick += (_, _) =>
         {
             _statusTimer.Stop();
-            FadeOut(StatusText, 220);
+            // §59.1: the PLATE fades, not just the words - a plate left behind
+            // with nothing on it would be an empty grey pill on the page.
+            FadeOut(StatusPlate, 220);
             // §58.11: an action belongs to the message it came with and goes
             // with it.
             _statusAction = null;
             StatusAction.Visibility = Visibility.Collapsed;
         };
+        // §59.1: a page turn under a message that is still up re-resolves the
+        // line against the new page's plate. Marshalled because Changed is
+        // raised from whichever thread moved the ground.
+        PageTheme.Changed += () => DispatcherQueue.TryEnqueue(PaintStatusLine);
         _zoomTimer.Tick += (_, _) => { _zoomTimer.Stop(); FadeOut(ZoomBorder, 180); };
         // §56: closing releases every live text box, so the last SaveNow's flush
         // is a releasing one (trim on next edit only).
@@ -2214,14 +2220,53 @@ public sealed partial class MainWindow : Window
         StatusText.Text = message;
         bool withAction = action != null && !string.IsNullOrEmpty(actionLabel);
         _statusAction = withAction ? action : null;
-        StatusAction.Content = withAction ? actionLabel : null;
+        // §59.1: the label is a TextBlock with its OWN foreground rather than a
+        // string. A string content takes the HyperlinkButton template's
+        // theme-resource foreground, which changes per visual state and was
+        // measured at 1.77:1 on screen; an explicit Foreground on the TextBlock
+        // outranks the inherited one in every state. The automation name is set
+        // explicitly so UIA still reads "Show it".
+        StatusAction.Content = withAction ? new TextBlock { Text = actionLabel } : null;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(StatusAction, withAction ? actionLabel : "");
         StatusAction.Visibility = withAction ? Visibility.Visible : Visibility.Collapsed;
+        PaintStatusLine();
         // slide-fade entrance instead of an instant text swap (#anim-roadmap)
-        if (StatusText.Visibility != Visibility.Visible || StatusText.Opacity < 0.99)
-            FadeIn(StatusText, 150, pop: false, slideY: 10);
+        if (StatusPlate.Visibility != Visibility.Visible || StatusPlate.Opacity < 0.99)
+            FadeIn(StatusPlate, 150, pop: false, slideY: 10);
         _statusTimer.Stop();
         _statusTimer.Interval = TimeSpan.FromSeconds(withAction ? 6 : 3);
         _statusTimer.Start();
+    }
+
+    /// <summary>§59.1 (TODO 8.19): EVERY COLOUR ON THE STATUS LINE, RESOLVED
+    /// AGAINST THE PLATE IT IS DRAWN ON.
+    ///
+    /// <para>The plate is <see cref="PageTheme.StatusPlate"/> (the page-derived
+    /// panel fill), the words <see cref="PageTheme.StatusInk"/> and the action
+    /// <see cref="PageTheme.StatusAction"/> - both judged against that plate
+    /// and held to 4.5:1 by <c>tools/PanelProof</c> section 12 over every
+    /// shipped paper, both app themes and every accent preset. Nothing here
+    /// reads the app theme: the old <c>{ThemeResource InkBrush}</c> is what put
+    /// #F4F2EC on a #FAF9F5 page.</para>
+    ///
+    /// <para>The element theme follows the PLATE, so the HyperlinkButton's own
+    /// pointer-over fill is the one <see cref="PageTheme.HoverOver"/> assumed
+    /// when the action colour was resolved.</para>
+    ///
+    /// <para>Run on every message (so a changed accent is always current) and on
+    /// <see cref="PageTheme.Changed"/> (a page turn under a message that is
+    /// still up).</para></summary>
+    private void PaintStatusLine()
+    {
+        try
+        {
+            StatusPlateFill.Background = new SolidColorBrush(PageTheme.StatusPlate);
+            StatusText.Foreground = new SolidColorBrush(PageTheme.StatusInk);
+            if (StatusAction.Content is TextBlock label)
+                label.Foreground = new SolidColorBrush(PageTheme.StatusAction);
+            StatusPlate.RequestedTheme = PageTheme.PanelIsDark ? ElementTheme.Dark : ElementTheme.Light;
+        }
+        catch { }
     }
 
     private void StatusAction_Click(object sender, RoutedEventArgs e)

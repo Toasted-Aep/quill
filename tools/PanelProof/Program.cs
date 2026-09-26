@@ -558,6 +558,233 @@ Console.WriteLine($"  worst editor-ink-on-page over the nine shipped papers: {wo
 }
 Console.WriteLine();
 
+// ---- 12. §59.1 (TODO 8.19): THE STATUS LINE ----------------------------
+//
+// The status line was bare text on the canvas in App.xaml's InkBrush - the APP
+// THEME's ink - at Opacity 0.85. Screen run 26 measured it at 1.06:1 and 1.09:1
+// (dark app theme, light page), and its "Show it" action at 1.77:1.
+//
+// It now stands on PageTheme.StatusPlate (the page-derived Panel) and takes
+// PageTheme.StatusInk / StatusAction, both RESOLVED AGAINST THAT PLATE. This
+// section sweeps every shipped paper x both app themes (a pinned dark shell and
+// a pinned light shell - MainWindow.ApplyTheme keys the app theme to
+// PageTheme.IsDark, i.e. to the shell) x ThemeSource "Page" x every accent
+// preset Settings offers, and GATES at PageTheme.TextFloor (4.5:1).
+//
+// NEGATIVE CONTROL: build with -p:Negative=STATUS. That compiles the PRE-FIX
+// resolution back in - the app theme's InkBrush read out of App.xaml itself (not
+// retyped), at 0.85 opacity, bare on the page, with the raw accent for the
+// action - and runs the SAME gate over it. It must exit non-zero.
+static string? FindUp(string rel)
+{
+    for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+    {
+        var p = Path.Combine(d.FullName, rel);
+        if (File.Exists(p)) return p;
+    }
+    return null;
+}
+#if NEGATIVE_STATUS
+// App.xaml's InkBrush per theme dictionary, read from the shipping file. Only the
+// negative control uses it; the fixed path never reads an app-theme colour.
+static Color AppInk(bool dark)
+{
+    var path = FindUp(Path.Combine("src", "Quill", "App.xaml"))
+               ?? throw new FileNotFoundException("src/Quill/App.xaml not found above the harness");
+    var xaml = File.ReadAllText(path);
+    string dict = dark ? "x:Key=\"Default\"" : "x:Key=\"Light\"";
+    int at = xaml.IndexOf(dict, StringComparison.Ordinal);
+    int ink = xaml.IndexOf("x:Key=\"InkBrush\"", at, StringComparison.Ordinal);
+    int col = xaml.IndexOf("Color=\"#", ink, StringComparison.Ordinal) + 8;
+    string hex = xaml.Substring(col, 6);
+    return Color.FromArgb(255, Convert.ToByte(hex[..2], 16), Convert.ToByte(hex.Substring(2, 2), 16),
+                          Convert.ToByte(hex.Substring(4, 2), 16));
+}
+#endif
+var themeSources = new (string Name, Color? Shell)[]
+{
+    ("dark app theme (pinned #0F0E10)",  Color.FromArgb(255, 0x0F, 0x0E, 0x10)),
+    ("light app theme (pinned #F7F6F1)", Color.FromArgb(255, 0xF7, 0xF6, 0xF1)),
+    ("ThemeSource Page (shell = page)",  null),
+};
+var accents = new[] { "#D97757", "#6A9BCC", "#788C5D", "#7B1FA2", "#2E7D6B", "#FBC02D", "#D32F2F" };
+static Color HexColor(string h) => Color.FromArgb(255, Convert.ToByte(h.Substring(1, 2), 16),
+    Convert.ToByte(h.Substring(3, 2), 16), Convert.ToByte(h.Substring(5, 2), 16));
+var accentWas = PageTheme.Accent;
+
+// What the status line's words and action are drawn in, and on. The fixed path
+// reads only PageTheme; the negative control reads what the old XAML did.
+static (Color Ground, Color Ink, Color Action, Color Hover) StatusColours(Color page)
+{
+#if NEGATIVE_STATUS
+    var ink = PageTheme.Over(PageTheme.WithAlpha(AppInk(PageTheme.IsDark), 217), page);
+    return (page, ink, PageTheme.Accent, page);
+#else
+    var plate = PageTheme.StatusPlate;
+    return (plate, PageTheme.StatusInk, PageTheme.StatusAction, PageTheme.HoverOver(plate, PageTheme.OnPanel));
+#endif
+}
+#if NEGATIVE_STATUS
+Console.WriteLine("== 12. §59.1 status line  ***NEGATIVE CONTROL: the pre-fix app-theme ink, bare on the page*** ==");
+#else
+Console.WriteLine("== 12. §59.1 status line: text and action on the status plate ==");
+#endif
+Console.WriteLine("| page | app theme | plate | ink | ink ratio | action (accent #D97757) | action ratio | worst over 7 accents, incl. hover |");
+Console.WriteLine("|---|---|---|---|---|---|---|---|");
+bool statusFailed = false;
+double worstStatusInk = 99, worstStatusAction = 99;
+string worstStatusInkAt = "", worstStatusActionAt = "";
+foreach (var (name, kind) in papers)
+{
+    var pg = GroundOf(kind);
+    foreach (var (sname, shell) in themeSources)
+    {
+        PageTheme.Accent = HexColor("#D97757");
+        PageTheme.SetGrounds(shell ?? pg, pg);
+        var (ground, ink, action, hover) = StatusColours(pg);
+        double ri = Ratio(ink, ground);
+        double ra = Math.Min(Ratio(action, ground), Ratio(action, hover));
+        double worstAcc = 99; string worstAccName = "";
+        foreach (var acc in accents)
+        {
+            PageTheme.Accent = HexColor(acc);
+            var (g2, _, actB, h2) = StatusColours(pg);
+            double r = Math.Min(Ratio(actB, g2), Ratio(actB, h2));
+            if (r < worstAcc) { worstAcc = r; worstAccName = acc; }
+        }
+        bool bad = ri < PageTheme.TextFloor || ra < PageTheme.TextFloor || worstAcc < PageTheme.TextFloor;
+        if (bad) statusFailed = true;
+        if (ri < worstStatusInk) { worstStatusInk = ri; worstStatusInkAt = $"{name}, {sname}"; }
+        if (worstAcc < worstStatusAction) { worstStatusAction = worstAcc; worstStatusActionAt = $"{name}, {sname}, accent {worstAccName}"; }
+        Console.WriteLine($"| {name} | {sname} | `{Hex(ground)}` | `{Hex(ink)}` | {ri:F2}:1 | `{Hex(action)}` | {ra:F2}:1 | " +
+                          $"{worstAcc:F2}:1 ({worstAccName}) |{(bad ? "  <- UNDER 4.5:1" : "")}");
+    }
+}
+PageTheme.Accent = accentWas;
+Console.WriteLine();
+Console.WriteLine($"  worst status text over 9 papers x 3 theme sources: {worstStatusInk:F3}:1  ({worstStatusInkAt})");
+Console.WriteLine($"  worst status action over 9 papers x 3 theme sources x 7 accents (plate and hover): {worstStatusAction:F3}:1  ({worstStatusActionAt})");
+{
+    // Why a plate and not a re-keyed bare ink: the best any CHROME ink can do
+    // bare on each mid-tone paper. §7 rules white chrome on Blueprint and Brown
+    // Paper; even the other ink does not reach 4.5 on Blueprint.
+    foreach (var k in new[] { PaperKind.Blueprint, PaperKind.BrownPaper })
+    {
+        var pg = GroundOf(k);
+        Console.WriteLine($"  bare on {k} {Hex(pg)}: InkOnDark {Ratio(PageTheme.InkOnDark, pg):F2}:1, InkOnLight {Ratio(PageTheme.InkOnLight, pg):F2}:1, " +
+                          $"PagePlate.Ink (the §7 chrome ink) {Ratio(PagePlate.Ink(pg), pg):F2}:1");
+    }
+}
+{
+    // Not gated: a custom page colour anywhere in sRGB, default accent. Printed
+    // so the limit of LegibleOn's last resort is on the record, not implied.
+    double fi = 99, fa = 99; Color ai = default, aa = default;
+    var shell = Color.FromArgb(255, 0x0F, 0x0E, 0x10);
+    for (int r = 0; r < 256; r += 15)
+        for (int g = 0; g < 256; g += 15)
+            for (int b = 0; b < 256; b += 15)
+            {
+                var pg = Color.FromArgb(255, (byte)r, (byte)g, (byte)b);
+                PageTheme.SetGrounds(shell, pg);
+                var (ground, ink, action, hover) = StatusColours(pg);
+                double vi = Ratio(ink, ground), va = Math.Min(Ratio(action, ground), Ratio(action, hover));
+                if (vi < fi) { fi = vi; ai = pg; }
+                if (va < fa) { fa = va; aa = pg; }
+            }
+    Console.WriteLine($"  custom pages, 15-step sRGB lattice (not gated): text floor {fi:F3}:1 at {Hex(ai)}, action floor {fa:F3}:1 at {Hex(aa)}");
+}
+Console.WriteLine();
+
+// ---- 13. §59.3 (TODO 8.24): Settings' Restore Default Settings -----------
+//
+// The link was the raw accent on the Settings panel (1.75:1 measured, with the
+// pointer on it) and its caption OnPanelMuted (3.63:1). Now PageTheme.PanelLink
+// and PageTheme.OnPanelCaption, both resolved against PageTheme.Panel - the
+// panel the row actually sits on - and gated at 4.5:1 on every shipped paper x
+// both app themes x every accent preset. Negative control: -p:Negative=SETTINGS.
+static (Color Ground, Color Link, Color Hover, Color Caption) RestoreColours()
+{
+    var panel = PageTheme.Panel;
+    var hover = PageTheme.HoverOver(panel, PageTheme.OnPanel);
+#if NEGATIVE_SETTINGS
+    return (panel, PageTheme.Accent, hover, PageTheme.Over(PageTheme.OnPanelMuted, panel));
+#else
+    return (panel, PageTheme.PanelLink, hover, PageTheme.Over(PageTheme.OnPanelCaption, panel));
+#endif
+}
+#if NEGATIVE_SETTINGS
+Console.WriteLine("== 13. §59.3 Restore Default Settings  ***NEGATIVE CONTROL: raw accent and OnPanelMuted*** ==");
+#else
+Console.WriteLine("== 13. §59.3 Restore Default Settings: link and caption on the Settings panel ==");
+#endif
+Console.WriteLine("| page | app theme | panel | link (#D97757) | link ratio (worst of rest/hover) | worst over 7 accents | caption | caption ratio |");
+Console.WriteLine("|---|---|---|---|---|---|---|---|");
+bool restoreFailed = false;
+double worstLink = 99, worstCaption = 99;
+foreach (var (name, kind) in papers)
+{
+    var pg = GroundOf(kind);
+    foreach (var (sname, shell) in themeSources)
+    {
+        PageTheme.Accent = HexColor("#D97757");
+        PageTheme.SetGrounds(shell ?? pg, pg);
+        var (ground, link, hover, caption) = RestoreColours();
+        double rl = Math.Min(Ratio(link, ground), Ratio(link, hover));
+        double rc = Ratio(caption, ground);
+        double worstAcc = 99; string worstAccName = "";
+        foreach (var acc in accents)
+        {
+            PageTheme.Accent = HexColor(acc);
+            var (g2, l2, h2, _) = RestoreColours();
+            double r = Math.Min(Ratio(l2, g2), Ratio(l2, h2));
+            if (r < worstAcc) { worstAcc = r; worstAccName = acc; }
+        }
+        bool bad = rl < PageTheme.TextFloor || rc < PageTheme.TextFloor || worstAcc < PageTheme.TextFloor;
+        if (bad) restoreFailed = true;
+        worstLink = Math.Min(worstLink, worstAcc);
+        worstCaption = Math.Min(worstCaption, rc);
+        Console.WriteLine($"| {name} | {sname} | `{Hex(ground)}` | `{Hex(link)}` | {rl:F2}:1 | {worstAcc:F2}:1 ({worstAccName}) | " +
+                          $"`{Hex(caption)}` | {rc:F2}:1 |{(bad ? "  <- UNDER 4.5:1" : "")}");
+    }
+}
+PageTheme.Accent = accentWas;
+Console.WriteLine();
+Console.WriteLine($"  worst link over 9 papers x 3 theme sources x 7 accents (rest and hover): {worstLink:F3}:1");
+Console.WriteLine($"  worst caption over 9 papers x 3 theme sources: {worstCaption:F3}:1");
+Console.WriteLine();
+
+// ---- 14. SOURCE PINS: the wiring the two sections above assume ---------
+//
+// Sections 12 and 13 prove the TOKENS. They prove nothing if the app stops
+// reading them, so the two call sites are pinned by reading the shipped source.
+bool pinsFailed = false;
+{
+    string Src(string rel) => File.ReadAllText(FindUp(rel) ?? throw new FileNotFoundException(rel));
+    var xaml = Src(Path.Combine("src", "Quill", "MainWindow.xaml"));
+    var cs = Src(Path.Combine("src", "Quill", "MainWindow.xaml.cs"));
+    var settings = Src(Path.Combine("src", "Quill", "Controls", "SettingsWindow.cs"));
+    int st = xaml.IndexOf("x:Name=\"StatusText\"", StringComparison.Ordinal);
+    string statusTag = st < 0 ? "" : xaml.Substring(st, Math.Max(0, xaml.IndexOf("/>", st, StringComparison.Ordinal) - st));
+    var pins = new (string What, bool Ok)[]
+    {
+        ("MainWindow.xaml: StatusText exists", st >= 0),
+        ("MainWindow.xaml: StatusText no longer takes {ThemeResource InkBrush}", st >= 0 && !statusTag.Contains("InkBrush")),
+        ("MainWindow.xaml: the status line sits in a plate named StatusPlate", xaml.Contains("x:Name=\"StatusPlate\"")),
+        ("MainWindow.xaml.cs: the plate is filled from PageTheme.StatusPlate", cs.Contains("PageTheme.StatusPlate")),
+        ("MainWindow.xaml.cs: the text is inked from PageTheme.StatusInk", cs.Contains("PageTheme.StatusInk")),
+        ("MainWindow.xaml.cs: the action is inked from PageTheme.StatusAction", cs.Contains("PageTheme.StatusAction")),
+        ("SettingsWindow.cs: the Restore link is inked from PageTheme.PanelLink", settings.Contains("PageTheme.PanelLink")),
+        ("SettingsWindow.cs: the Restore caption is inked from PageTheme.OnPanelCaption", settings.Contains("PageTheme.OnPanelCaption")),
+    };
+    Console.WriteLine("== 14. source pins for §59.1 / §59.3 ==");
+    foreach (var (what, ok) in pins)
+    {
+        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}");
+        if (!ok) pinsFailed = true;
+    }
+    Console.WriteLine();
+}
+
 // ---- 9. THE GATE, and it is loud -------------------------------------
 //
 // Job 3: a non-zero exit, not a printed line. Section 2's per-paper FLAG loop
@@ -588,7 +815,28 @@ if (editorFailed)
     Console.Error.WriteLine("PanelProof FAILED: the text editor's ink is under the 3:1 floor on a shipped paper - see section 11.");
     return 1;
 }
+if (statusFailed)
+{
+    Console.WriteLine("  FAIL: the status line's text or action is under 4.5:1 on a shipped paper - see section 12.");
+    Console.Error.WriteLine("PanelProof FAILED: the status line's text or action is under 4.5:1 on a shipped paper - see section 12.");
+    return 1;
+}
+if (restoreFailed)
+{
+    Console.WriteLine("  FAIL: Restore Default Settings' link or caption is under 4.5:1 on a shipped paper - see section 13.");
+    Console.Error.WriteLine("PanelProof FAILED: Restore Default Settings' link or caption is under 4.5:1 on a shipped paper - see section 13.");
+    return 1;
+}
+if (pinsFailed)
+{
+    Console.WriteLine("  FAIL: a §59 call site no longer reads its token - see section 14.");
+    Console.Error.WriteLine("PanelProof FAILED: a §59 call site no longer reads its token - see section 14.");
+    return 1;
+}
 Console.WriteLine("  PASS: muted-on-panel clears the 3:1 floor on all nine shipped papers.");
+Console.WriteLine("  PASS: the status line's text and action clear 4.5:1 on all nine shipped papers, both app themes and Page, every accent preset.");
+Console.WriteLine("  PASS: Restore Default Settings' link and caption clear 4.5:1 on the Settings panel, same sweep.");
+Console.WriteLine("  PASS: the §59 call sites read their tokens.");
 Console.WriteLine("  PASS: the bare pane's ink and muted ink clear the 3:1 floor on all nine shipped papers.");
 Console.WriteLine("  PASS: the text editor's ink clears the 3:1 floor on all nine shipped papers, and over the gamut.");
 return 0;
