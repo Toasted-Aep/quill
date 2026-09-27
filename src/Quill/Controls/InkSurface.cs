@@ -8939,6 +8939,12 @@ public sealed class InkSurface : UserControl
 
     public bool HasPendingText => _pendingTextPos != null;
 
+    /// <summary>§59.4 (TODO 8.20): a text box's own <c>Paste</c> event, raised
+    /// before anything is inserted. MainWindow decides with
+    /// <see cref="Quill.Services.PasteRoute.ForBoxPasteEvent"/> and sets
+    /// <c>Handled</c> only when it does the paste itself.</summary>
+    public event Action<RichEditBox, TextControlPasteEventArgs>? TextBoxPasting;
+
     /// <summary>Turns a pending Text-tool caret into a real empty box so
     /// dictation and paste land at the tapped spot without needing a typed
     /// character first (#5-batch4). A bare tap alone still creates nothing.</summary>
@@ -9258,7 +9264,10 @@ public sealed class InkSurface : UserControl
             }
         }
 
-        topLeft.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pars " + sb.ToString() + "}";
+        // §59.5: the merged words are now words (StripRtf no longer leaks the
+        // font table into them) and are RTF-escaped, so a backslash or brace in
+        // a cell cannot break the merged cell's document.
+        topLeft.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pars " + MarkdownRtf.Escape(sb.ToString()) + "}";
 
         int toColSpan = maxCol - minCol + 1;
         int toRowSpan = maxRow - minRow + 1;
@@ -10491,6 +10500,9 @@ public sealed class InkSurface : UserControl
             LastTextBox = box;
             ActiveTextChanged?.Invoke(box);
         };
+        // §59.4 (TODO 8.20): the box's own Paste event goes to MainWindow, which
+        // is the one owner of a paste into a focused box.
+        box.Paste += (_, e) => TextBoxPasting?.Invoke(box, e);
         box.TextChanged += (_, _) =>
         {
             // typing never moves ink: raise the change without nuking the
@@ -10734,28 +10746,11 @@ public sealed class InkSurface : UserControl
         }
     }
 
-    private static string StripRtf(string rtf)
-    {
-        if (string.IsNullOrEmpty(rtf)) return "";
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{' || c == '}') continue;
-            if (c == '\\')
-            {
-                i++;
-                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
-                if (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i])))
-                    while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                if (i < rtf.Length && rtf[i] != ' ') i--;
-                continue;
-            }
-            if (c is '\r' or '\n') { sb.Append(' '); continue; }
-            sb.Append(c);
-        }
-        return sb.ToString().Trim();
-    }
+    // §59.5 (TODO 8.22): the words on one line. This walker used to keep every
+    // character that was not a brace or a control word, so the font table, the
+    // colour table and the generator string came out as words - the gallery
+    // card run 26 saw, the table fit's measure and the cell merge's text.
+    private static string StripRtf(string rtf) => RtfPlainText.OneLine(rtf);
 
     private void OnCanvasDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -10945,7 +10940,9 @@ public sealed class InkSurface : UserControl
                         }
                         case TextElement t:
                         {
-                            string txt = StripRtf(t.Rtf);
+                            // §59.5: the box's words, one line per paragraph
+                            // as on the page - never its RTF (TODO 8.22).
+                            string txt = RtfPlainText.Extract(t.Rtf);
                             if (string.IsNullOrEmpty(txt)) continue;
                             using var layout = new CanvasTextLayout(device, txt,
                                 new CanvasTextFormat { FontSize = 16f },

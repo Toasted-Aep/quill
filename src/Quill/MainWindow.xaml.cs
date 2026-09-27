@@ -281,6 +281,9 @@ public sealed partial class MainWindow : Window
                 var shown = Surface.ShowLayers(page, keys);
                 if (shown != null) ShowStatus(shown);
             });
+        // §59.4 (TODO 8.20): a focused box's own Paste event is the ONE owner of
+        // a paste into it - Ctrl+V, Shift+Insert and the box's context menu.
+        Surface.TextBoxPasting += OnTextBoxPaste;
         _audioRecorder.ElapsedChanged += elapsed => { DispatcherQueue.TryEnqueue(() => AudioTimeText.Text = elapsed.ToString(@"m\:ss")); };
         // when playback finishes, restore the play icon and un-hide the ink (#55)
         _audioPlayer.PlaybackEnded += () => DispatcherQueue.TryEnqueue(() =>
@@ -4892,30 +4895,11 @@ public sealed partial class MainWindow : Window
                "\\f0\\cf1\\fs" + halfPts + " " + body + "}";
     }
 
-    private static string RtfToText(string rtf)
-    {
-        if (string.IsNullOrEmpty(rtf)) return "";
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{' || c == '}') continue;
-            if (c == '\\')
-            {
-                // skip a control word and an optional trailing space
-                i++;
-                while (i < rtf.Length && (char.IsLetter(rtf[i]))) i++;
-                if (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i])))
-                    while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                if (i < rtf.Length && rtf[i] != ' ') i--; // step back if not the trailing space
-                sb.Append(' ');
-                continue;
-            }
-            if (c is '\r' or '\n') { sb.Append(' '); continue; }
-            sb.Append(c);
-        }
-        return sb.ToString();
-    }
+    // §59.5 (TODO 8.22): search, the Markdown export and the AI page context.
+    // This was the gallery card's leaky walker a second time - it kept the font
+    // names, colour-table semicolons and generator string of every box - so it
+    // now reads the RTF the same way the card does.
+    private static string RtfToText(string rtf) => RtfPlainText.Extract(rtf);
 
     // =======================================================================
     // Notebook gallery (#16)
@@ -11239,22 +11223,17 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void ContextPaste(System.Numerics.Vector2 world)
     {
+        // §59.4: the same decision as Ctrl+V and the box's own Paste event, so a
+        // focused box gets markdown conversion and one paste here too.
         var box = Surface.ActiveTextBox;
-        if (box != null && box.FocusState != FocusState.Unfocused)
+        bool boxFocused = box != null && box.FocusState != FocusState.Unfocused;
+        switch (PasteRoute.ForContextMenu(boxFocused, ReadClipboardShape()))
         {
-            try { box.Document.Selection.Paste(0); } catch { }
-            return;
+            case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box); return;
+            case PasteAction.CanvasImage: await PasteImageAsync(world); return;
+            case PasteAction.CanvasClipboard: Surface.PasteCanvasAt(world); return;
+            default: ShowStatus("Nothing to paste."); return;
         }
-        bool hasBitmap = false;
-        try
-        {
-            hasBitmap = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent()
-                .Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap);
-        }
-        catch { }
-        if (hasBitmap) { await PasteImageAsync(world); return; }
-        if (InkSurface.HasCanvasClipboard) { Surface.PasteCanvasAt(world); return; }
-        ShowStatus("Nothing to paste.");
     }
 
     private async Task PushSelectionToClipboardAsync()
@@ -12091,7 +12070,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         else args.Handled = false;
     }
 
-    private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    // §59.4 (TODO 8.20): what the clipboard holds, read synchronously - the
+    // box's Paste event must decide before its first await.
+    private static ClipboardShape ReadClipboardShape()
     {
         bool hasBitmap = false, hasText = false;
         try
@@ -12101,174 +12082,113 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             hasText = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text);
         }
         catch { }
-
-        if (hasBitmap)
-        {
-            // images always become resizable canvas objects
-            args.Handled = true;
-            _ = PasteImageAsync();
-            return;
-        }
-        // A blinking Text caret is not yet a focused box, but paste must still
-        // land there — materialise it and paste into it (#5, VERY IMPORTANT).
-        if (TextBoxFocused || (Surface.HasPendingText && hasText))
-        {
-            args.Handled = true;
-            _ = HandleTextPasteAsync(args);
-            return;
-        }
-        if (InkSurface.HasCanvasClipboard)
-        {
-            // paste copied / cut writings or shapes near the centre of the view
-            Surface.PasteCanvasAtViewCenter();
-            args.Handled = true;
-            return;
-        }
-        args.Handled = false;
+        return new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard);
     }
 
-    private async Task HandleTextPasteAsync(KeyboardAcceleratorInvokedEventArgs args)
+    /// <summary>§59.4 (TODO 8.20): ONE CTRL+V, ONE PASTE. The decision is
+    /// <see cref="PasteRoute.ForAccelerator"/>. With a text box focused this
+    /// does NOTHING: the RichEditBox pastes on its own whatever this handler
+    /// says (the old code set Handled and pasted a second time, which is the
+    /// double paste run 26 saw and the owner confirmed), so the box's own
+    /// Paste event, <see cref="OnTextBoxPaste"/>, is the one owner.</summary>
+    private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
+        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, ReadClipboardShape()))
+        {
+            case PasteAction.CanvasImage:
+                // images always become resizable canvas objects
+                args.Handled = true;
+                _ = PasteImageAsync();
+                return;
+            case PasteAction.TextIntoBox:
+                // A blinking Text caret is not yet a focused box, but paste must
+                // still land there — materialise it and paste into it (#5, VERY
+                // IMPORTANT). No box has the key, so nothing else pastes.
+                args.Handled = true;
+                _ = PasteTextIntoBoxAsync(null);
+                return;
+            case PasteAction.CanvasClipboard:
+                // paste copied / cut writings or shapes near the centre of the view
+                Surface.PasteCanvasAtViewCenter();
+                args.Handled = true;
+                return;
+            default:
+                // LeaveToBox and NotMine: not this handler's paste
+                args.Handled = false;
+                return;
+        }
+    }
+
+    /// <summary>§59.4: while Quill's own <c>Selection.Paste(0)</c> runs. If that
+    /// call raises the box's Paste event, the paste in progress is the one
+    /// paste and is let through.</summary>
+    private bool _selfPaste;
+
+    /// <summary>§59.4 (TODO 8.20): the focused box's own Paste event - raised
+    /// before anything is inserted, for Ctrl+V, Shift+Insert and the box's
+    /// context menu. The decision is <see cref="PasteRoute.ForBoxPasteEvent"/>;
+    /// <c>Handled</c> is set, before any await, only when this handler does the
+    /// paste itself, and then the box's own paste does not run.</summary>
+    private void OnTextBoxPaste(RichEditBox box, TextControlPasteEventArgs e)
+    {
+        switch (PasteRoute.ForBoxPasteEvent(ReadClipboardShape(), _selfPaste))
+        {
+            case PasteAction.CanvasImage:
+                e.Handled = true;
+                _ = PasteImageAsync();
+                return;
+            case PasteAction.TextIntoBox:
+                e.Handled = true;
+                _ = PasteTextIntoBoxAsync(box);
+                return;
+            default:
+                return;   // BoxDefault: the box's own paste runs, once
+        }
+    }
+
+    /// <summary>§59.4: THE one place clipboard text goes into a box. Null
+    /// target: the pending Text caret is materialised AFTER the clipboard read,
+    /// so the key that asked for it has finished routing first.
+    /// Markdown-looking text (<see cref="PasteRoute.ForText"/>) goes in as rich
+    /// text and the caret is put after it - the old path left it selected, so
+    /// the next keystroke replaced it. Everything else goes in through one
+    /// <c>Selection.Paste(0)</c>.</summary>
+    private async Task PasteTextIntoBoxAsync(RichEditBox? target)
+    {
+        string? text = null;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             if (content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
-            {
-                var text = await content.GetTextAsync();
-
-                // a pending Text caret becomes the paste target (#5-batch4)
-                var target = Surface.ActiveTextBox;
-                if (target == null && Surface.HasPendingText) target = Surface.MaterializePendingText();
-
-                // Check if it looks like markdown
-                bool isMarkdown = text.Contains("**") || text.Contains("~~") || text.Contains("`") ||
-                                  text.Split('\n').Any(l => l.StartsWith("#") || l.StartsWith("- ") || l.StartsWith("* "));
-
-                if (isMarkdown && target != null)
-                {
-                    string rtf = MarkdownToRtf(text);
-                    target.Document.Selection.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf, rtf);
-                    ShowStatus("Markdown pasted as rich text.");
-                }
-                else
-                {
-                    target?.Document.Selection.Paste(0);
-                }
-            }
+                text = await content.GetTextAsync();
         }
         catch { }
-    }
 
-    private string MarkdownToRtf(string md)
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.Append(@"{\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fnil\fcharset0 " + _library.DefaultFont + @";}{\f1\fnil\fcharset0 Courier New;}}");
-        sb.Append(@"{\colortbl ;\red26\green26\blue26;}");
-        sb.Append(@"\viewkind4\uc1\pars ");
-
-        var lines = md.Split('\n');
-        foreach (var rawLine in lines)
+        // a pending Text caret becomes the paste target (#5-batch4)
+        if (target == null)
         {
-            var line = rawLine.TrimEnd('\r');
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                sb.Append(@"\par ");
-                continue;
-            }
-
-            // Headings
-            if (line.StartsWith("# "))
-            {
-                sb.Append(@"\fs40\b ");
-                sb.Append(EscapeRtf(line[2..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-            if (line.StartsWith("## "))
-            {
-                sb.Append(@"\fs32\b ");
-                sb.Append(EscapeRtf(line[3..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-            if (line.StartsWith("### "))
-            {
-                sb.Append(@"\fs28\b ");
-                sb.Append(EscapeRtf(line[4..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-
-            // List items
-            bool isList = false;
-            string content = line;
-            if (line.StartsWith("- "))
-            {
-                isList = true;
-                content = line[2..];
-            }
-            else if (line.StartsWith("* "))
-            {
-                isList = true;
-                content = line[2..];
-            }
-
-            if (isList)
-            {
-                sb.Append(@"{\pntext\f0\'B7\tab}{\*\pn\pnlvlblt\pnf0\pnindent0{\pntxtb\'B7}}\fi-360\li360 ");
-            }
-
-            string formatted = FormatInlineRtf(content);
-            sb.Append(formatted);
-            sb.Append(@"\par ");
+            if (text == null || !Surface.HasPendingText) return;
+            target = Surface.MaterializePendingText();
+            if (target == null) return;   // §58.11 R1 refused it, and said so
         }
-        sb.Append("}");
-        return sb.ToString();
-    }
 
-    private string EscapeRtf(string s)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var c in s)
+        if (PasteRoute.ForText(text) == TextInsert.Markdown)
         {
-            if (c == '\\' || c == '{' || c == '}') sb.Append('\\').Append(c);
-            else if (c > 127) sb.Append(@"\u" + (int)c + "?");
-            else sb.Append(c);
-        }
-        return sb.ToString();
-    }
-
-    private string FormatInlineRtf(string s)
-    {
-        string r = EscapeRtf(s);
-        r = ReplacePattern(r, "**", @"\b ", @"\b0 ");
-        r = ReplacePattern(r, "__", @"\b ", @"\b0 ");
-        r = ReplacePattern(r, "*", @"\i ", @"\i0 ");
-        r = ReplacePattern(r, "_", @"\i ", @"\i0 ");
-        r = ReplacePattern(r, "~~", @"\strike ", @"\strike0 ");
-        r = ReplacePattern(r, "`", @"{\f1 ", @" }");
-        return r;
-    }
-
-    private string ReplacePattern(string text, string pattern, string startRtf, string endRtf)
-    {
-        var sb = new System.Text.StringBuilder();
-        int pos = 0;
-        bool state = false;
-        while (pos < text.Length)
-        {
-            int idx = text.IndexOf(pattern, pos);
-            if (idx < 0)
+            try
             {
-                sb.Append(text[pos..]);
-                break;
+                var sel = target.Document.Selection;
+                sel.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf,
+                    MarkdownRtf.Convert(text!, _library.DefaultFont, _library.DefaultFontSize));
+                sel.Collapse(false);   // the caret after the pasted text; nothing left selected
+                ShowStatus("Markdown pasted as rich text.");
+                return;
             }
-            sb.Append(text[pos..idx]);
-            sb.Append(state ? endRtf : startRtf);
-            state = !state;
-            pos = idx + pattern.Length;
+            catch { }   // fall back to the plain paste below
         }
-        return sb.ToString();
+        _selfPaste = true;
+        try { target.Document.Selection.Paste(0); }
+        catch { }
+        finally { _selfPaste = false; }
     }
 
     /// <summary>CONCEPTS-REF 16.2's paperclip. The bar offers it only when the

@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- §59.4 / §59.5's acceptance harness (docs/CONCEPTS-REF-2026-08-07.md §59).
+
+       IT LINKS THE SHIPPING SOURCE. PasteRoute.cs is the decision the window's
+       Ctrl+V accelerator, the text box's own Paste event and the canvas menu
+       make; MarkdownRtf.cs is the markdown conversion; RtfPlainText.cs is how
+       the gallery card, search, the Markdown export and the AI context read a
+       box's words. All three are pure managed code with no WinUI and no Win2D,
+       which is what lets this be a plain net8.0 console app.
+
+       Negative controls (each must build and then exit non-zero):
+         -p:Negative=PASTE     the pre-fix routing: the accelerator pastes into
+                               a focused box as well (TODO 8.20)
+         -p:Negative=MARKDOWN  the pre-fix MarkdownToRtf: every line ENDED by \par
+         -p:Negative=CARD      the pre-fix StripRtf: destinations kept (TODO 8.22)
+
+       Run it with scratchpad/stage2/run_harness.sh PasteProof [PASTE|MARKDOWN|CARD]. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>PasteProof</RootNamespace>
+    <AssemblyName>PasteProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Services\PasteRoute.cs" Link="PasteRoute.cs" />
+    <Compile Include="..\..\src\Quill\Services\MarkdownRtf.cs" Link="MarkdownRtf.cs" />
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
+  </ItemGroup>
+
+</Project>
