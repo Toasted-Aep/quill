@@ -13,6 +13,11 @@
          -p:Negative=DIAL   the dial never reaches the solver (the pre-fix state:
                             its registration never saw it on screen)
          -p:Negative=WHEEL  Settings' strips take the plain wheel again (item 25)
+         -p:Negative=WHEELR1  round 1's wheel: no catcher, the plain notch left
+                            unhandled to a ScrollViewer that turns it sideways
+                            (what screen run 27 measured)
+         -p:Negative=CLIP   round 1's pane gutter: a margin round content laid
+                            out at the full pane width (screen run 27's clip)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PlacementProof/PlacementProof.csproj -c Release [-p:Negative=X]
@@ -37,6 +42,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\Quill\Controls\PanelPlacement.cs" Link="PanelPlacement.cs" />
     <Compile Include="..\..\src\Quill\Controls\WheelRoute.cs" Link="WheelRoute.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
   </ItemGroup>
 
 </Project>

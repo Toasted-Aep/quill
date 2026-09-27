@@ -987,15 +987,29 @@ public sealed class ChromeBars
         // sliders' thumbs (a slider at 100% has its thumb at the right end), so
         // the thumb could not be dragged - screen run 26 had to set the value by
         // clicking the track. The gutter is where the scrollbar lives now.
-        FrameworkElement Wrapped() => new ScrollViewer
+        //
+        // §59.12 (screen run 27): the gutter is made by LAYING THE CONTENT OUT
+        // narrower, not by a margin. Round 1 wrapped content that the builders
+        // sized to the full pane width in a Border with a 16 DIP right margin;
+        // the content measured at the full width and was arranged 16 DIP
+        // narrower, so every row was clipped at the gutter. No builder sets a
+        // width of its own now: this is the one place a pane's content width is
+        // decided, for every anchored pane (Layers, Precision, Comments).
+        FrameworkElement Wrapped()
         {
-            MaxHeight = 460,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Background = new SolidColorBrush(Colors.Transparent),
-            Content = new Border { Child = build(), Margin = new Thickness(0, 0, PaneScrollGutter, 0) },
-        };
+            var body = build();
+            body.Width = PanelPlacement.PaneContentWidth(width, PaneScrollGutter);
+            body.HorizontalAlignment = HorizontalAlignment.Left;
+            return new ScrollViewer
+            {
+                MaxHeight = 460,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Background = new SolidColorBrush(Colors.Transparent),
+                Content = body,
+            };
+        }
         var pane = new CanvasPane(_host, _layout, id, title, Wrapped, home, order, width);
         // §59.2: a pane scrolls inside itself, so it may open shorter rather than
         // under the dial.
@@ -1392,7 +1406,7 @@ public sealed class ChromeBars
         // which doubles as its drag handle, so a heading with the same word
         // stacks "Layers" on "Layers". Seen on screen, invisible in the code -
         // the stub this replaced had the same duplication.
-        var panel = new StackPanel { Spacing = 4, Width = 320 };
+        var panel = new StackPanel { Spacing = 4 };  // width: ChromeBars.MakePane (§59.12)
 
         if (page == null)
         {
@@ -1590,7 +1604,7 @@ public sealed class ChromeBars
     {
         var ops = _h.PageOps();
         var page = ops.Page();
-        var panel = new StackPanel { Spacing = 2, Width = 340 };
+        var panel = new StackPanel { Spacing = 2 };  // width: ChromeBars.MakePane (§59.12)
 
         // ---- Grid (real) -------------------------------------------------
         panel.Children.Add(Row(Icons.Grid, "Grid"));
@@ -1713,7 +1727,7 @@ public sealed class ChromeBars
         var ops = _h.PageOps();
         var page = ops.Page();
         var s = _h.Surface();
-        var panel = new StackPanel { Spacing = 2, Width = 300 };
+        var panel = new StackPanel { Spacing = 2 };  // width: ChromeBars.MakePane (§59.12)
 
         panel.Children.Add(ChromeUi.ToggleRow("Comment mode", _h.CommentMode(), v =>
         {

@@ -81,6 +81,15 @@ public static class PanelPlacement
         public bool ClearOfDial => Fit is Fit.ClearOfAll or Fit.OverMovablePanels or Fit.OverChrome;
     }
 
+    /// <summary>§59.12 (TODO 8.21, screen run 27): the width a pane's content is
+    /// LAID OUT at - the pane's width less the scrollbar gutter. Round 1 put the
+    /// gutter on as a margin around content whose builders still set the full
+    /// pane width, so every row was arranged 16 DIP narrower than it measured
+    /// and was hard-clipped at the gutter (caption words cut, switches cut in
+    /// half, a 100% thumb half hidden). The content is now given this width
+    /// outright, so it wraps and stretches inside it and nothing is clipped.</summary>
+    public static double PaneContentWidth(double paneWidth, double gutter) => Math.Max(0, paneWidth - gutter);
+
     /// <summary>True when <paramref name="a"/> and <paramref name="b"/> overlap by
     /// more than <see cref="Slack"/> on both axes.</summary>
     public static bool Overlaps(Box a, Box b) =>

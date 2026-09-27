@@ -53,4 +53,38 @@ public static class WheelRoute
         if (System.Math.Abs(target - offset) < 0.5) return null;   // at the end: let it go
         return target;
     }
+
+    // =====================================================================
+    // §59.13 (TODO 8.24, screen run 27): "leave it unhandled" was not enough.
+    // Round 1 left a plain wheel unhandled over a Settings carousel and relied
+    // on it reaching the panel. On screen it never did: the carousel is itself
+    // a ScrollViewer, and a ScrollViewer that can only scroll sideways takes a
+    // vertical wheel and scrolls sideways with it (5 notches: carousel 0 ->
+    // 56.5, panel 0 -> 0, on all three papers). So the notch is now TAKEN
+    // before the carousel's own ScrollViewer sees it - on the strip's content,
+    // which the event reaches first - and the PANEL is scrolled by it here.
+    // =====================================================================
+
+    /// <summary>DIPs one wheel notch scrolls the Settings panel when Quill
+    /// scrolls it on the carousel's behalf. Three lines of about 16 DIP, the
+    /// Windows default; not measured against WinUI's own step.</summary>
+    public const double PanelPerNotch = 48;
+
+    /// <summary>Whether a notch over a strip belongs to the panel behind it: a
+    /// plain vertical wheel over a strip that does not take it (Settings).</summary>
+    public static bool PanelTakes(bool horizontalWheel, bool shift, bool verticalWheelMovesStrip)
+        => !verticalWheelMovesStrip && !horizontalWheel && !shift;
+
+    /// <summary>The panel's new vertical offset for this notch, or null when it
+    /// cannot move (nothing to scroll, or already at that end). Wheel down
+    /// (negative delta) scrolls toward the end.</summary>
+    /// <param name="scrollable">The panel's ScrollableHeight.</param>
+    /// <param name="offset">The panel's VerticalOffset.</param>
+    public static double? PanelTarget(double scrollable, double offset, int wheelDelta, double perNotch)
+    {
+        if (scrollable <= 0.5) return null;
+        double target = System.Math.Clamp(offset - wheelDelta / NotchUnits * perNotch, 0, scrollable);
+        if (System.Math.Abs(target - offset) < 0.5) return null;
+        return target;
+    }
 }

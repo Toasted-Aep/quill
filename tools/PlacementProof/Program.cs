@@ -2,15 +2,22 @@ using System.Text.RegularExpressions;
 using Quill.Controls;
 using Box = Quill.Controls.PanelPlacement.Box;
 using Disc = Quill.Controls.PanelPlacement.Disc;
+using static QuillProof.SourcePins;
 
 // =====================================================================
-// §59.2 and §59.3, measured against the SHIPPED functions.
+// §59.2, §59.3, §59.12 and §59.13, measured against the SHIPPED functions.
 //
 //   Part A  (TODO 8.21) panels open clear of the dial - PanelPlacement.Place,
 //           with the dial put where ToolWheel puts it (PanelPlacement.DialDockCentre).
-//   Part B  (TODO 8.24) the wheel over a Settings carousel scrolls the panel -
-//           WheelRoute.StripTarget.
-//   Part C  source pins: the app still calls both.
+//   Part B  (TODO 8.24) the wheel over a Settings carousel - WheelRoute.StripTarget;
+//   Part B2 and a model of how one notch is routed, which shows a plain notch
+//           reaching the PANEL (round 1 left it to a ScrollViewer that, on
+//           screen, turned it sideways).
+//   Part D  (TODO 8.21) every anchored pane's content is laid out beside the
+//           scrollbar gutter, not clipped by it (screen run 27).
+//   Part C  source pins - deletion and gross edits only. The wiring gate is the
+//           screen run: 8.21's clip and 8.24's wheel passed every pin in round
+//           1 and failed on screen.
 //
 // The CHECKS do not use the solver's own geometry: "is this panel under the
 // dial" is answered below by an independent formula, and "could this panel
@@ -266,34 +273,202 @@ const bool settingsMode = false;    // what SettingsWindow.HRow passes
 Console.WriteLine();
 
 // =====================================================================
-// Part C: source pins - the app still calls what Parts A and B proved
+// Part B2: the plain wheel over a Settings carousel reaches the PANEL
+// (TODO 8.24, screen run 27)
 // =====================================================================
-Console.WriteLine("== C. SOURCE PINS ==");
+// Screen run 27 established one fact this model rests on: a notch the
+// carousel's own ScrollViewer gets unhandled is turned SIDEWAYS by it and
+// never reaches the panel (5 plain notches: carousel 0 -> 56.5, panel 0 -> 0).
+// Round 1 left the plain notch unhandled and so failed on screen. The model
+// routes one notch the way WinUI routes it - the catcher on the strip's
+// content first (only when the pointer is over the content), then the
+// ScrollViewer's own handling, then StripScroll's handledEventsToo handler,
+// then the panel's native scroll if still unhandled - and counts what moved.
+// It shows the ROUTING the fix relies on; that WinUI respects Handled on the
+// catcher is what only the screen can confirm.
+#if NEGATIVE_WHEELR1
+Console.WriteLine("== B2. A PLAIN WHEEL OVER A CAROUSEL SCROLLS THE PANEL  ***NEGATIVE CONTROL: round 1 (no catcher, left unhandled)*** ==");
+bool round2 = false;
+#else
+Console.WriteLine("== B2. A PLAIN WHEEL OVER A CAROUSEL SCROLLS THE PANEL (TODO 8.24, screen run 27) ==");
+bool round2 = true;
+#endif
 {
-    var layout = Src("src", "Quill", "Controls", "PanelLayout.cs");
-    var main = Src("src", "Quill", "MainWindow.xaml.cs");
-    var strip = Src("src", "Quill", "Controls", "StripScroll.cs");
-    var settings = Src("src", "Quill", "Controls", "SettingsWindow.cs");
+    int bad = 0, total = 0;
+    (int StripMoves, int PanelMoves) Notch(string kind, bool overContent, double stripOff, double panelOff, double panelScrollable)
+    {
+        bool horiz = kind == "tilt", shift = kind == "shift";
+        int delta = kind == "tilt" ? 120 : -120;
+        bool handled = false, seen = false;
+        int strip = 0, panel = 0;
+        bool plainTakes = WheelRoute.PanelTakes(horiz, shift, settingsMode);
+        // 1. the catcher on the strip's content (round 2 only)
+        if (round2 && overContent && plainTakes)
+        {
+            seen = true;
+            if (WheelRoute.PanelTarget(panelScrollable, panelOff, delta, WheelRoute.PanelPerNotch) != null) panel++;
+            handled = true;
+        }
+        // 2. the strip ScrollViewer's own wheel handling (screen run 27)
+        if (!handled && 600 - stripOff > 0.5) { strip++; handled = true; }
+        // 3. StripScroll's handler (handledEventsToo)
+        if (round2 && plainTakes)
+        {
+            if (!seen && WheelRoute.PanelTarget(panelScrollable, panelOff, delta, WheelRoute.PanelPerNotch) != null) panel++;
+            handled = true;
+        }
+        else if (!plainTakes)
+        {
+            var t = WheelRoute.StripTarget(600, stripOff, delta, horiz, shift, settingsMode, 88);
+            if (t != null) { if (strip == 0) strip++; handled = true; }
+        }
+        // 4. the panel's native scroll
+        if (!handled && panelScrollable - panelOff > 0.5) panel++;
+        return (strip, panel);
+    }
+    foreach (var kind in new[] { "plain", "shift", "tilt" })
+    foreach (bool over in new[] { true, false })
+    foreach (double stripOff in new[] { 0.0, 300.0 })
+    foreach (double panelOff in new[] { 0.0, 200.0, 744.0 })
+    {
+        var (s, p) = Notch(kind, over, stripOff, panelOff, 744);
+        bool panelCanMove = kind == "plain" && panelOff < 744;
+        bool ok = kind == "plain"
+            ? p == (panelCanMove ? 1 : 0) && (!over || s == 0)          // over the content the strip never moves
+            : s == 1 && p == 0;
+        total++;
+        if (!ok)
+        {
+            bad++;
+            if (bad <= 6) Console.WriteLine($"  FAIL  {kind} notch, pointer over content={over}, strip at {stripOff}, panel at {panelOff}: strip moved {s}, panel moved {p}");
+        }
+    }
+    Console.WriteLine($"  {(bad == 0 ? "PASS" : "FAIL")}  {total} notches: a plain notch scrolls the panel once and never the carousel it is over; Shift/tilt move the carousel only");
+    if (bad > 0) failed = true;
+    double? down = WheelRoute.PanelTarget(744, 0, -120, WheelRoute.PanelPerNotch);
+    double? up = WheelRoute.PanelTarget(744, 0, 120, WheelRoute.PanelPerNotch);
+    double? atEnd = WheelRoute.PanelTarget(744, 744, -120, WheelRoute.PanelPerNotch);
+    bool dirOk = down is { } d && d > 0 && up == null && atEnd == null;
+    Console.WriteLine($"  {(dirOk ? "PASS" : "FAIL")}  PanelTarget: wheel down moves the panel toward its end ({down}), up at the top and down at the end do nothing");
+    if (!dirOk) failed = true;
+}
+Console.WriteLine();
+
+// =====================================================================
+// Part D: an anchored pane's content is laid out beside the gutter, not
+// clipped by it (TODO 8.21, screen run 27)
+// =====================================================================
+// Screen run 27: every Layers row and the caption were hard-clipped 16 DIP
+// short - round 1 put the gutter on as a Border margin round content whose
+// builder set the FULL pane width, so the content measured at 320 and was
+// arranged at 304. Every pane made by ChromeBars.MakePane is read from the
+// source (id and width), with the width its builder sets, if any.
+#if NEGATIVE_CLIP
+Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER  ***NEGATIVE CONTROL: round 1 (builder width, margin gutter)*** ==");
+#else
+Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER, NOT CLIPPED BY IT (TODO 8.21, screen run 27) ==");
+#endif
+{
+    var barsCode = CodeOf("src", "Quill", "Controls", "ChromeBars.cs");
     double gutter = Num(barsSrc, @"const double PaneScrollGutter = ([\d.]+);", "ChromeBars.PaneScrollGutter");
-    var pins = new (string What, bool Ok)[]
+    var panes = Regex.Matches(barsSrc, @"MakePane\(\s*""(\w+)"",\s*""[^""]*"",\s*(\w+),[^;]*?width:\s*([\d.]+)\)");
+    if (panes.Count < 3) { failed = true; Console.WriteLine($"  FAIL  expected the three anchored panes, found {panes.Count}"); }
+    foreach (Match m in panes)
     {
-        ("PanelLayout places through PanelPlacement.Place", layout.Contains("PanelPlacement.Place(")),
-        ("PanelLayout passes the dial disc to it", layout.Contains("_dial?.Invoke()")),
-        ("MainWindow registers the dial as a disc", main.Contains("Layout.RegisterDial(")),
-        ("MainWindow reflows when the dial moves or shows/hides", main.Contains("DiscChanged +=")),
-        ("MainWindow no longer registers the dial by automation id", !main.Contains("RegisterByAutomationId(\"dial\"")),
-        ("ToolWheel docks through PanelPlacement.DialDockCentre", wheelSrc.Contains("PanelPlacement.DialDockCentre(")),
-        ("ToolWheel announces its disc from Place() and Shut()", Regex.Matches(wheelSrc, @"AnnounceDisc\(\);").Count >= 2),
-        ("ChromeBars lets panes shrink (AllowShrink)", barsSrc.Contains("_layout.AllowShrink(")),
-        ("ChromeBars keeps a scrollbar gutter on every pane's content", barsSrc.Contains("Margin = new Thickness(0, 0, PaneScrollGutter, 0)")),
-        ($"the gutter ({gutter} DIP) is at least WinUI's expanded scrollbar (12) + 4", gutter >= 16),
-        ("StripScroll routes the wheel through WheelRoute.StripTarget", strip.Contains("WheelRoute.StripTarget(")),
-        ("StripScroll reads Shift", strip.Contains("VirtualKeyModifiers.Shift")),
-        ("SettingsWindow's carousels leave the plain wheel to the panel", settings.Contains("StripScroll.Horizontal(content, verticalWheelMovesStrip: false)")),
+        string id = m.Groups[1].Value, builder = m.Groups[2].Value;
+        double paneW = double.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
+        // The width the builder itself sets on its top element, if any.
+        string? body = Member(barsCode, "private FrameworkElement " + builder + "()");
+        var bw = body == null ? null : Regex.Match(body, @"varpanel=newStackPanel\{[^}]*Width=([\d.]+)");
+        double? builderWidth = bw is { Success: true } ? double.Parse(bw.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+#if NEGATIVE_CLIP
+        // round 1: the builder's own width stood (restated from ff5563d: Layers
+        // 320, Precision 340, Comments 300 - Comments was narrow enough to escape)
+        double measured = builderWidth ?? id switch { "Layers" => 320, "Precision" => 340, "Comments" => 300, _ => paneW };
+        double arranged = paneW - gutter;                    // ... inside a margin of the gutter
+#else
+        double arranged = PanelPlacement.PaneContentWidth(paneW, gutter);
+        double measured = arranged;                          // MakePane sets the width outright
+        if (builderWidth is { } w0)
+        {   // a builder width would be overwritten by MakePane, but it must not exist
+            Console.WriteLine($"  FAIL  {id}: {builder} still sets Width = {w0} on its content");
+            failed = true;
+        }
+#endif
+        double clipped = Math.Max(0, measured - arranged);
+        bool ok = clipped < 0.5 && arranged + gutter <= paneW + 0.01 && arranged > 0;
+        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {id} ({paneW} DIP): content laid out at {arranged}, measured {measured}, clipped {clipped} DIP, gutter {gutter}");
+        if (!ok) failed = true;
+    }
+}
+Console.WriteLine();
+
+// =====================================================================
+// Part C: source pins (tools/Shared/SourcePins.cs)
+// =====================================================================
+// They catch the DELETION of a wired call and gross edits to it (removed,
+// commented out, under #if false, moved out of its member, reordered or
+// reworded). They do NOT prove the wiring works: screen run 27 failed 8.21's
+// clipping and 8.24's wheel, and both passed every pin here. The screen run
+// is the wiring gate.
+Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
+{
+    var layout = CodeOf("src", "Quill", "Controls", "PanelLayout.cs");
+    var main = CodeOf("src", "Quill", "MainWindow.xaml.cs");
+    var strip = CodeOf("src", "Quill", "Controls", "StripScroll.cs");
+    var settings = CodeOf("src", "Quill", "Controls", "SettingsWindow.cs");
+    var wheel = CodeOf("src", "Quill", "Controls", "ToolWheel.cs");
+    var bars = CodeOf("src", "Quill", "Controls", "ChromeBars.cs");
+    double gutter = Num(barsSrc, @"const double PaneScrollGutter = ([\d.]+);", "ChromeBars.PaneScrollGutter");
+    var pins = new (string What, (bool Ok, string Why) R)[]
+    {
+        ("PanelLayout.ReflowCore reads the dial disc and places through PanelPlacement.Place",
+            PinIn(layout, "private void ReflowCore()", "try { dial = _dial?.Invoke(); } catch { }",
+                  "var placed = PanelPlacement.Place(want, hostW, hostH, chrome, panels, dial, min).Box;")),
+        ("MainWindow.AttachChrome registers the dial as a disc and reflows when it moves",
+            PinIn(main, "private void AttachChrome()", "_chromeBars.Layout.RegisterDial(() => wheel.Disc);",
+                  "wheel.DiscChanged += () => _chromeBars?.Layout.Invalidate();")),
+        ("MainWindow no longer registers the dial by automation id", (Count(main, "RegisterByAutomationId(\"dial\"") == 0, "")),
+        ("ToolWheel.AnchorPoint docks through PanelPlacement.DialDockCentre",
+            PinIn(wheel, "private Point AnchorPoint(DialAnchor a)", "PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);")),
+        ("ToolWheel.Place announces the disc", PinIn(wheel, "private void Place()", "AnnounceDisc();")),
+        ("ToolWheel.Shut announces the disc", PinIn(wheel, "private void Shut()", "AnnounceDisc();")),
+        ("ChromeBars.MakePane lays the content out at PaneContentWidth and lets the pane shrink",
+            PinIn(bars, "private CanvasPane MakePane(string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width)",
+                  "var body = build();",
+                  "body.Width = PanelPlacement.PaneContentWidth(width, PaneScrollGutter);",
+                  "body.HorizontalAlignment = HorizontalAlignment.Left;",
+                  "Content = body,",
+                  "_layout.AllowShrink(id, pane.NaturalHeight, pane.FitHeight, PaneMinHeight);")),
+        ("ChromeBars.MakePane has no margin gutter left (round 1's clip)",
+            AbsentIn(bars, "private CanvasPane MakePane(string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width)",
+                     "Margin = new Thickness(0, 0, PaneScrollGutter, 0)")),
+        ($"the gutter ({gutter} DIP) is at least WinUI's expanded scrollbar (12) + 4", (gutter >= 16, "")),
+        ("StripScroll.Horizontal puts a catcher on the content and routes its notches to OnPlainWheel",
+            PinIn(strip, "public static ScrollViewer Horizontal(UIElement content, bool verticalWheelMovesStrip = true)",
+                  "if (!verticalWheelMovesStrip) {", "catcher = new Border", "Child = content,", "inner = catcher;",
+                  "Content = inner,",
+                  "catcher?.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnPlainWheel(sv, e, seen)), handledEventsToo: true);")),
+        ("StripScroll.OnPlainWheel scrolls the panel and marks the notch handled",
+            PinIn(strip, "private static void OnPlainWheel(ScrollViewer strip, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, PlainWheelSeen seen)",
+                  "if (!WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip: false)) return;",
+                  "seen.Stamp = pt.Timestamp;", "ScrollPanel(strip, p.MouseWheelDelta);", "e.Handled = true;")),
+        ("StripScroll.ScrollPanel moves the nearest vertical ScrollViewer by PanelTarget",
+            PinIn(strip, "private static void ScrollPanel(ScrollViewer strip, int wheelDelta)",
+                  "WheelRoute.PanelTarget(panel.ScrollableHeight, panel.VerticalOffset, wheelDelta, WheelRoute.PanelPerNotch);",
+                  "panel.ChangeView(null, to, null, false);")),
+        ("StripScroll.OnWheel: a plain notch the catcher missed still scrolls the panel; others go through StripTarget",
+            PinIn(strip, "private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool verticalWheelMovesStrip, PlainWheelSeen seen)",
+                  "if (WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip)) {",
+                  "if (pt.Timestamp != seen.Stamp) ScrollPanel(sv, p.MouseWheelDelta);",
+                  "WheelRoute.StripTarget(")),
+        ("SettingsWindow.HRow's carousels leave the plain wheel to the panel",
+            PinIn(settings, "private FrameworkElement HRow(UIElement content, string? key = null)",
+                  "var sv = StripScroll.Horizontal(content, verticalWheelMovesStrip: false);")),
     };
-    foreach (var (what, ok) in pins)
+    foreach (var (what, (ok, why)) in pins)
     {
-        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}");
+        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}{(ok || why.Length == 0 ? "" : "  :: " + why)}");
         if (!ok) failed = true;
     }
 }
@@ -307,5 +482,7 @@ if (failed)
     return 1;
 }
 Console.WriteLine("  PASS: every pane that the window can hold clear of the dial is placed clear of it, at every dock and scale;");
-Console.WriteLine("        a moved pane stays put unless it is under the dial; the Settings wheel belongs to the panel; the wiring is pinned.");
+Console.WriteLine("        a moved pane stays put unless it is under the dial; pane content is laid out beside the gutter;");
+Console.WriteLine("        a plain wheel over a Settings carousel is routed to the panel in the model. Pins catch deletion and");
+Console.WriteLine("        gross edits only - whether WinUI routes the wheel and lays out the panes as modelled is the screen run's.");
 return 0;

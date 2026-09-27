@@ -49,22 +49,89 @@ internal static class StripScroll
     /// <see cref="WheelRoute"/>.</para></summary>
     public static ScrollViewer Horizontal(UIElement content, bool verticalWheelMovesStrip = true)
     {
+        // §59.13 (TODO 8.24, screen run 27): with verticalWheelMovesStrip false
+        // the content rides in a hit-testable catcher. A wheel event starts at
+        // the element under the pointer and bubbles up, so the catcher sees a
+        // notch BEFORE the strip's own ScrollViewer does - and a plain notch is
+        // taken there and given to the panel, before the ScrollViewer can turn
+        // it sideways (which is what it did on screen when round 1 merely left
+        // the notch unhandled).
+        UIElement inner = content;
+        Border? catcher = null;
+        if (!verticalWheelMovesStrip)
+        {
+            catcher = new Border
+            {
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                Child = content,
+            };
+            inner = catcher;
+        }
         var sv = new ScrollViewer
         {
-            Content = content,
+            Content = inner,
             HorizontalScrollMode = ScrollMode.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollMode = ScrollMode.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
-        Attach(sv, verticalWheelMovesStrip);
+        var seen = new PlainWheelSeen();
+        Attach(sv, verticalWheelMovesStrip, seen);
+        catcher?.AddHandler(UIElement.PointerWheelChangedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnPlainWheel(sv, e, seen)),
+            handledEventsToo: true);
         return sv;
+    }
+
+    /// <summary>§59.13: the timestamp of the last plain notch already given to
+    /// the panel by the catcher, so the ScrollViewer-level handler (which runs
+    /// after it for the same event) does not scroll the panel a second time.</summary>
+    private sealed class PlainWheelSeen { public ulong Stamp = ulong.MaxValue; }
+
+    /// <summary>§59.13: a plain notch over a Settings strip scrolls the panel
+    /// the strip sits in, and is marked handled so the strip's ScrollViewer
+    /// does not also move sideways. Shift+wheel and a tilt wheel are left alone
+    /// for <see cref="OnWheel"/>.</summary>
+    private static void OnPlainWheel(ScrollViewer strip, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, PlainWheelSeen seen)
+    {
+        try
+        {
+            var pt = e.GetCurrentPoint(strip);
+            var p = pt.Properties;
+            bool shift = (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Shift) != 0;
+            if (!WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip: false)) return;
+            seen.Stamp = pt.Timestamp;
+            ScrollPanel(strip, p.MouseWheelDelta);
+            e.Handled = true;   // the strip never moves on a plain notch, even at the panel's end
+        }
+        catch { }
+    }
+
+    /// <summary>§59.13: scrolls the nearest ancestor ScrollViewer that scrolls
+    /// vertically - Settings' own panel scroller - by one wheel delta.</summary>
+    private static void ScrollPanel(ScrollViewer strip, int wheelDelta)
+    {
+        DependencyObject? at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(strip);
+        while (at != null)
+        {
+            if (at is ScrollViewer panel && panel.VerticalScrollMode != ScrollMode.Disabled)
+            {
+                double? y = WheelRoute.PanelTarget(panel.ScrollableHeight, panel.VerticalOffset,
+                                                    wheelDelta, WheelRoute.PanelPerNotch);
+                if (y is { } to) panel.ChangeView(null, to, null, false);
+                return;
+            }
+            at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at);
+        }
     }
 
     /// <summary>Gives an existing scroller the strip behaviour. Idempotent in the
     /// only sense that matters — calling it twice would double the wheel step, so
     /// callers hand it a scroller they own.</summary>
     public static void Attach(ScrollViewer sv, bool verticalWheelMovesStrip = true)
+        => Attach(sv, verticalWheelMovesStrip, new PlainWheelSeen());
+
+    private static void Attach(ScrollViewer sv, bool verticalWheelMovesStrip, PlainWheelSeen seen)
     {
         sv.IsHorizontalRailEnabled = true;
         sv.IsVerticalRailEnabled = true;
@@ -75,22 +142,35 @@ internal static class StripScroll
         // its way past in some states, and a handler that never runs is worse
         // than no handler at all because it looks wired up.
         sv.AddHandler(UIElement.PointerWheelChangedEvent,
-            new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnWheel(sv, e, verticalWheelMovesStrip)),
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnWheel(sv, e, verticalWheelMovesStrip, seen)),
             handledEventsToo: true);
     }
 
     private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e,
-                                bool verticalWheelMovesStrip)
+                                bool verticalWheelMovesStrip, PlainWheelSeen seen)
     {
         try
         {
-            var p = e.GetCurrentPoint(sv).Properties;
+            var pt = e.GetCurrentPoint(sv);
+            var p = pt.Properties;
             bool shift = (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Shift) != 0;
+            // §59.13: a plain notch the catcher did NOT see (the pointer was on
+            // the ScrollViewer's own template, outside its content) still
+            // scrolls the panel from here - after the ScrollViewer has had it,
+            // so the strip may have moved too; a notch the catcher saw has
+            // already scrolled the panel and is not scrolled twice.
+            if (WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip))
+            {
+                if (pt.Timestamp != seen.Stamp) ScrollPanel(sv, p.MouseWheelDelta);
+                e.Handled = true;
+                return;
+            }
             // §59.3: the decision is WheelRoute's, a pure function the harness
-            // links. Null means the notch is not the strip's, and the event is
-            // left UNHANDLED so it reaches the panel's own vertical scroller -
-            // which is what a plain wheel did over a strip before item 25 (see
-            // this class's remarks: "the page scrolls away underneath").
+            // links. Null means the notch is not the strip's (the strip fits, or
+            // is at that end) and the event is left unhandled. Round 1 relied on
+            // that for Settings' plain wheel too; screen run 27 showed the
+            // strip's ScrollViewer turns such a notch sideways by itself, which
+            // is why a plain notch in Settings is now taken above (§59.13).
             double? target = WheelRoute.StripTarget(
                 sv.ExtentWidth - sv.ViewportWidth, sv.HorizontalOffset, p.MouseWheelDelta,
                 p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip, PerNotch);
