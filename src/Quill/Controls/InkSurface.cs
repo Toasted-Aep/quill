@@ -425,7 +425,14 @@ public sealed class InkSurface : UserControl
     private Vector2 _rectStart, _rectCur;
 
     private readonly Dictionary<string, CanvasBitmap?> _bitmaps = new();
-    private readonly HashSet<string> _bitmapLoading = new();
+    /// <summary>§59.6 (TODO 8.23): when an image may load, be kept and ask to
+    /// draw. Replaces the bare "loading" set.</summary>
+    private readonly BitmapLoadGate _bitmapGate = new();
+    /// <summary>§59.6: bumped whenever the control's device is not the one the
+    /// cached bitmaps were made on, so a load that straddles it is not kept.</summary>
+    private int _deviceGeneration;
+    private CanvasDevice? _lastDevice;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _repaintRetry;
 
     // Last view that was numerically valid, kept so OnViewChanged can refuse a
     // non-finite one (16.1). Not a bound - see the note there.
@@ -518,7 +525,12 @@ public sealed class InkSurface : UserControl
             }
             if (reason != Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesReason.FirstTime)
                 PaperTextures.SetDisplayDpi(_canvas.Dpi);
+            // §59.6 (TODO 8.23): images made on another device are dropped,
+            // and a repaint an image load was owed is paid now.
+            OnCanvasDeviceReady();
         };
+        // §59.6: the other ready moment - back in the tree.
+        _canvas.Loaded += (_, _) => OnCanvasDeviceReady();
         // FirstTime fires before the control has its real DPI in some shells, so
         // the initial value is taken from the XamlRoot once we are in the tree.
         Loaded += (_, _) =>
@@ -870,7 +882,7 @@ public sealed class InkSurface : UserControl
             {
                 _bitmaps[stale]?.Dispose();
                 _bitmaps.Remove(stale);
-                _bitmapLoading.Remove(stale);
+                _bitmapGate.Forget(stale);
             }
         }
         catch { }
@@ -8393,21 +8405,124 @@ public sealed class InkSurface : UserControl
         }
     }
 
+    /// <summary>§59.6: the control has a device and is in the tree - the
+    /// only state in which a bitmap can be made for it or a repaint asked of it.</summary>
+    private bool CanvasReady
+    {
+        get
+        {
+            try { return _canvas.IsLoaded && _canvas.Device != null; }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>§59.6 (TODO 8.23): loads an image the draw found missing. The
+    /// decisions are <see cref="BitmapLoadGate"/>'s. The old version called
+    /// <c>_canvas.Invalidate()</c> outside its try, in an <c>async void</c>:
+    /// when that threw at launch (run 26, <c>crash.log</c>) the exception went
+    /// to <c>App.UnhandledException</c> and the repaint that would have drawn
+    /// the just-loaded image was lost. Now nothing can leave this method, and
+    /// the repaint is owed until it goes through.</summary>
     private async void RequestBitmap(string path)
     {
-        if (_bitmapLoading.Contains(path) || _bitmaps.ContainsKey(path)) return;
-        _bitmapLoading.Add(path);
+        int generation = _deviceGeneration;
+        // Called from INSIDE the draw handler, so nothing here may Invalidate
+        // synchronously (§27.1: that re-enters the handler). WaitForDevice's
+        // repaint is paid by OnCanvasDeviceReady.
+        if (_bitmapGate.Request(path, _bitmaps.ContainsKey(path), CanvasReady, generation)
+            != BitmapLoadGate.Start.Load)
+            return;
+        CanvasBitmap? b = null;
+        bool ok = false;
         try
         {
-            var b = await CanvasBitmap.LoadAsync(_canvas, path);
-            _bitmaps[path] = b;
+            b = await CanvasBitmap.LoadAsync(_canvas, path);
+            ok = true;
         }
-        catch
+        catch { }
+        try
         {
-            _bitmaps[path] = null;
+            switch (_bitmapGate.Finished(path, ok, CanvasReady, _deviceGeneration))
+            {
+                case BitmapLoadGate.Outcome.Keep:
+                    _bitmaps[path] = b;
+                    break;
+                case BitmapLoadGate.Outcome.KeepFailure:
+                    _bitmaps[path] = null;   // the FILE failed on a live device
+                    break;
+                default:
+                    b?.Dispose();            // made on a device that is gone: ask again later
+                    break;
+            }
         }
-        _bitmapLoading.Remove(path);
-        _canvas.Invalidate();
+        catch { }
+        // Through the dispatcher, never inline: if the load completed
+        // synchronously this continuation is still inside the draw handler,
+        // and an Invalidate there re-enters it (§27.1) - one candidate for the
+        // E_FAIL run 26 logged, not an established one (§59.6).
+        try { DispatcherQueue.TryEnqueue(RepaintIfOwed); } catch { }
+    }
+
+    /// <summary>§59.6: pays an owed repaint if the control can take one now,
+    /// and never throws. A failed Invalidate is retried on a short timer, a
+    /// bounded number of times; after that the next ready moment - a new
+    /// device, the control loading - pays it (both call this).</summary>
+    private void RepaintIfOwed()
+    {
+        if (!_bitmapGate.TakeRepaint(CanvasReady)) return;
+        try
+        {
+            _canvas.Invalidate();
+            _bitmapGate.RepaintDone();
+        }
+        catch (Exception ex)
+        {
+            bool retry = _bitmapGate.RepaintFailed();
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(LibraryStore.Dir, "crash.log"),
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] image repaint deferred ({_bitmapGate.FailedRepaints}, " +
+                    $"{(retry ? "retrying" : "waiting for the next ready moment")}): {DescribeRenderFailure(ex)}" + Environment.NewLine);
+            }
+            catch { }
+            if (!retry) return;
+            try
+            {
+                if (_repaintRetry == null)
+                {
+                    _repaintRetry = DispatcherQueue.CreateTimer();
+                    _repaintRetry.Interval = TimeSpan.FromMilliseconds(BitmapLoadGate.RetryIntervalMs);
+                    _repaintRetry.IsRepeating = false;
+                    _repaintRetry.Tick += (_, _) => RepaintIfOwed();
+                }
+                _repaintRetry.Start();
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>§59.6: the control has (or has again) a device. A device other
+    /// than the one the cached bitmaps were made on - Win2D's NewDevice after a
+    /// loss, or a fresh device after the control was taken out of the tree and
+    /// put back - makes every cached bitmap unusable: they are dropped and
+    /// reloaded by the next draw, which this asks for.</summary>
+    private void OnCanvasDeviceReady()
+    {
+        CanvasDevice? now = null;
+        try { now = _canvas.Device; } catch { }
+        if (now != null && _lastDevice != null && !ReferenceEquals(now, _lastDevice))
+        {
+            _deviceGeneration++;
+            foreach (var bmp in _bitmaps.Values)
+            {
+                try { bmp?.Dispose(); } catch { }
+            }
+            _bitmaps.Clear();
+            _bitmapGate.DeviceReplaced();
+        }
+        if (now != null) _lastDevice = now;
+        try { DispatcherQueue.TryEnqueue(RepaintIfOwed); } catch { }
     }
 
     /// <summary>False when §58.11 R1 refused it (the active layer draws

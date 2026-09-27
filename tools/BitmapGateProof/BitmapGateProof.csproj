@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- §59.6's acceptance harness (docs/CONCEPTS-REF-2026-08-07.md §59, TODO 8.23).
+
+       IT LINKS THE SHIPPING SOURCE: BitmapLoadGate.cs is the decision
+       InkSurface.RequestBitmap, RepaintIfOwed and OnCanvasDeviceReady make
+       about an image on the page - load it, keep it, ask the control to draw.
+       It is pure managed code, so this is a plain net8.0 console app that
+       plays launch sequences (a failing Invalidate, a device lost or replaced
+       mid-load, a missing file) through it on a simulated clock.
+
+       What it CANNOT do is run Win2D: the control, its device and the way
+       Invalidate fails are modelled here, and section 59.6 says which parts
+       of that model are established and which are assumed.
+
+       Negative control (must build and then exit non-zero):
+         -p:Negative=LAUNCH  the pre-fix RequestBitmap: Invalidate unguarded
+                             after the load, any failure cached, bitmaps kept
+                             across a device change
+
+       Run it with scratchpad/stage2/run_harness.sh BitmapGateProof [LAUNCH]. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>BitmapGateProof</RootNamespace>
+    <AssemblyName>BitmapGateProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Services\BitmapLoadGate.cs" Link="BitmapLoadGate.cs" />
+  </ItemGroup>
+
+</Project>
