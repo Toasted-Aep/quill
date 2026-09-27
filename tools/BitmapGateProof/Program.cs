@@ -57,6 +57,7 @@ Console.WriteLine("Part A: launch sequences");
     s.Run(6000);
     Check("A1 run 26's launch: the image is drawn well inside 3.5 s", s.FirstImageAt is <= 500, $"first drawn at {s.FirstImageAt?.ToString() ?? "never"} ms");
     Check("A1b nothing reaches App.UnhandledException", s.Escaped == 0, $"{s.Escaped} escaped");
+    Console.WriteLine($"  A1: image first drawn at {s.FirstImageAt?.ToString() ?? "never"} ms of simulated time, {s.Escaped} exception(s) escaped");
 }
 // A2: Invalidate fails three times in a row.
 {

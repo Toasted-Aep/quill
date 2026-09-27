@@ -1588,10 +1588,15 @@ if (oplogs.Length == 1)
 // occur exactly once, and the search is confined to that method's braces),
 // with the exact condition and body, in the order that makes it a gate.
 //
-// THEY ARE TEXT-ONLY. A pin catches a deleted, commented-out, reordered or
-// reworded gate. It does NOT catch a subtle logic change somewhere else - a
-// field the pinned call reads being set wrong, a Win2D call doing something
-// other than what its name says - and it runs none of the code it pins.
+// THEY ARE TEXT-ONLY. A pin catches a gate whose own text is deleted,
+// commented out, reordered or reworded. It does NOT catch a change that
+// leaves that text standing - a line added after it inside the same member
+// (`refused = null;`), `#if false` around it, a local function shadowing the
+// gate's name - nor the R1 call sites that have no pin; an independent check
+// built each of those and this section stayed green (CONCEPTS-REF 58.12.1,
+// corrected in 59.8). Nor a logic change somewhere else - a field the pinned
+// call reads being set wrong, a Win2D call doing something other than what
+// its name says - and it runs none of the code it pins.
 {
     string srcRoot = Path.Combine(RepoRoot(), "src", "Quill");
     string inkSrc = Code(File.ReadAllText(Path.Combine(srcRoot, "Controls", "InkSurface.cs")));

@@ -415,6 +415,10 @@ Check("D14 the gallery card reads through RtfPlainText.Extract",
       Regex.IsMatch(Member(ink, "public static byte[]? RenderPageThumbnail("), @"case TextElement t:\s*\{\s*string txt = RtfPlainText\.Extract\(t\.Rtf\);"));
 Check("D15 search, Markdown export and AI context read through RtfPlainText.Extract",
       mw.Contains("private static string RtfToText(string rtf) => RtfPlainText.Extract(rtf);"));
+var thumbs = StripComments(Src("src", "Quill", "Services", "ThumbnailCache.cs"));
+Check("D16 a card that draws text moves off its pre-fix cache key (else the leaked PNG is served for ever)",
+      Regex.IsMatch(thumbs, @"if \(page\.Texts\.Count > 0\) ov \+= TextWalker;\s*string key = \$""\{shape\}-\{Stamp\(page\)\}\{ov\}"";") &&
+      thumbs.Contains("public const string TextWalker = \"-t59\";"));
 
 Console.WriteLine();
 Console.WriteLine($"{checks} checks, {fails} failed");

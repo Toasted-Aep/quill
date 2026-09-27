@@ -3925,7 +3925,8 @@ public sealed class InkSurface : UserControl
     /// layer it would land on draws nothing. The page, the message (verbatim,
     /// <see cref="LayerGate.RefusalMessage"/>) and the keys of the layers the
     /// one-tap action should show. MainWindow puts it on the status line with
-    /// <see cref="LayerGate.ShowAction"/>.</summary>
+    /// <see cref="LayerGate.ShowActionFor"/> - "Show it" for one layer, "Show
+    /// them" for several (58.12).</summary>
     public event Action<NotePage, string, int[]>? CreationRefused;
 
     /// <summary>

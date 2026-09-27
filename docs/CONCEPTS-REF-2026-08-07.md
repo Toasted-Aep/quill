@@ -13399,14 +13399,35 @@ Beyond the eight, section 29 also pins these, with 22 pins in all:
 - the paste's key list;
 - the wiring of items 2 to 4 below.
 
-**Every pin is TEXT-ONLY.** A pin catches a gate that is deleted, commented
-out, reordered, or reworded in its condition or its body. It does not catch
-a subtle logic change anywhere else. Examples it misses:
+**Every pin is TEXT-ONLY, and it catches less than this section first
+said** (corrected 2026-09-27, §59.8). A pin catches a gate whose own text is
+deleted, commented out with `//`, reordered, or reworded in its condition or
+its body. It does NOT catch a change that leaves that text standing. An
+independent check after the merge built each of these, and **every one
+compiled and passed `tools/LayerRoundTrip`**:
+- **one line added inside a pinned member**, after the pinned text - for
+  example `refused = null;` in `CanCreateOnActiveLayer`, which makes the
+  gate never refuse while the pinned line is still there, byte for byte;
+- **`#if false` / `#endif` around a gate**: the comment stripper removes
+  `//` and `/* */` comments, not preprocessor-excluded code, so the gate's
+  text is still found although it no longer compiles into the app;
+- **a shadowing local function**, for example a local
+  `bool CanCreateOnActiveLayer() => true;` declared inside the member, so the
+  pinned call binds to it instead of to the gate;
+- **the R1 call sites that have no pin at all**, about twelve of them
+  (58.12.1 pins the paths listed above, not every creation path), any of
+  which can lose its gate call without a check turning red.
+
+Nor does it catch a logic change anywhere outside the pinned text. Examples:
 - `_wet` or `_activePointer` being set wrong before `StrokeInProgress`
   reads them;
 - `CanRedo` being wrong;
 - `PaintTilesAction.Undo` not restoring what its name says;
 - a new creation path that never calls the gate.
+
+So a green section 29 says that the pinned lines are still in the file,
+uncommented, in order. It does not say that the gates run, or that every
+path has one.
 
 It runs none of the code it pins. W7 is the plainest case. The pin proves
 that `Discard` still calls `PaintTilesAction(...).Undo(page)` under
@@ -13622,7 +13643,9 @@ Screen run 26 (2026-09-25/26, scratch libraries, evidence in its `vp26`
 folder) found three things a user of a default install cannot read or cannot
 reach: TODO 8.19, 8.21 and 8.24. This section records where each came from in
 the source, what was changed, what the harnesses prove, and what only the
-screen can confirm. **Quill was not launched for any of it.** Every number
+screen can confirm. Stage 2 (2026-09-27, 59.4 to 59.9) took the run's other
+three findings - 8.20, 8.22 and 8.23 - and two corrections to section 58.
+**Quill was not launched for any of it.** Every number
 below is computed by a harness that links the shipping source, except where a
 number is quoted from the screen run and says so.
 
@@ -13895,3 +13918,292 @@ Nothing in this section has been seen on screen. Only the screen can confirm:
   opacity thumbs can be dragged;
 - that an unhandled wheel over a Settings carousel scrolls the panel (and
   does not also nudge the carousel), and that Shift+wheel moves the carousel.
+
+### 59.4 One Ctrl+V pasted twice (TODO 8.20) — stage 2, 2026-09-27
+
+Run 26 saw one injected Ctrl+V put `!!` and `##` into a focused box; the owner
+has since confirmed the double paste with a real keyboard.
+
+**The cause, both paths.** Two handlers answered the one key.
+- The RichEditBox pasted on its own, as any focused edit control does.
+- The window's Ctrl+V `KeyboardAccelerator` (`PasteAccel_Invoked`, on
+  `RootGrid`) ALSO pasted into the same box. For a focused box it set
+  `args.Handled = true` and called `HandleTextPasteAsync`, which awaited the
+  clipboard text and then inserted it a second time: a plain
+  `Selection.Paste(0)`, or, for text that "looked like markdown",
+  `Selection.SetText(FormatRtf, MarkdownToRtf(text))`.
+
+`Handled = true` on the accelerator did not stop the box's paste; the owner's
+keyboard shows that directly. The markdown branch then made it worse in two
+ways run 26 recorded. `MarkdownToRtf` ENDED every line with `\par`, so `#`
+went in as `#` plus a new paragraph. And `Selection.SetText` leaves the range
+it set selected, so the second `#` was left highlighted and the next
+keystroke would have replaced it. The markdown test is loose on purpose (any
+line starting with `#`, any backtick, any `**`), so a single `#` counted.
+
+**The rule now: a focused box owns its paste.** The decision is the pure
+`Services/PasteRoute.cs`:
+- `ForAccelerator(boxFocused, pendingCaret, clipboard)`. With a box focused
+  it answers `LeaveToBox`, and `PasteAccel_Invoked` sets `Handled = false`
+  and does NOTHING - whatever the clipboard holds, images included. With no
+  box: an image becomes a canvas object; a pending Text caret takes the text
+  (it is not a focused box, so nothing else pastes); otherwise the canvas
+  clipboard. This is the old order, less the box.
+- `ForBoxPasteEvent(clipboard, selfPaste)`. The box's own `Paste` event
+  (`RichEditBox.Paste`, raised before anything is inserted, for Ctrl+V,
+  Shift+Insert and the box's context menu) is forwarded by the new
+  `InkSurface.TextBoxPasting` to `MainWindow.OnTextBoxPaste`. An image:
+  `Handled = true`, and it becomes a canvas object - the same rule as with no
+  box, and the box does not also take it inline. Text: `Handled = true`, and
+  `PasteTextIntoBoxAsync` inserts it once. `Handled` is set before the first
+  await, which is what the event requires.
+- `ForContextMenu` - the canvas right-click Paste now makes the same
+  decision, where before it called `Paste(0)` into a focused box directly.
+- `PasteTextIntoBoxAsync` is the ONE place clipboard text goes into a box,
+  and holds the only `Selection.Paste(0)` left in `MainWindow`. Markdown text
+  goes in through `MarkdownRtf.Convert` and then `Selection.Collapse(false)`,
+  so the caret sits after it and nothing is left selected. Anything else goes
+  in through `Selection.Paste(0)`, under a `_selfPaste` flag. If that call
+  raises the box's `Paste` event again, `ForBoxPasteEvent(selfPaste: true)`
+  lets the paste in progress through rather than starting a second one.
+  With a pending caret, the caret is materialised only after the clipboard
+  read, as before, so the key has finished routing first.
+
+Whichever order the accelerator and the box run in, only the box's side can
+insert. That is the whole of the fix: it does not depend on knowing the
+order, which has not been observed.
+
+**The conversion, kept and corrected.** `MarkdownToRtf` and its helpers
+moved to `Services/MarkdownRtf.cs`. It converts what it converted before:
+`#`/`##`/`###` headings, `- `/`* ` bullets, and bold, italic, strike and
+code. The markdown test (`PasteRoute.LooksLikeMarkdown`) is the old one,
+character for character. Five things were put right:
+1. Lines are SEPARATED by `\par`, not each ended by one. `#` now adds no
+   paragraph; a trailing newline in the clipboard still gives one.
+2. A plain line after bullets starts a fresh paragraph
+   (`\pard\sl300\slmult1`, the spacing RichEdit writes for these boxes).
+   Before, the bullet's paragraph properties ran on into every later line.
+3. Characters above U+7FFF are written as RTF's signed `\uN`.
+4. The unknown control word `\pars` is gone, and body text starts at the
+   default size that headings already returned to.
+5. An unpaired mark stays literal. A lone backtick used to open `{\f1` and
+   never close it.
+
+**Found while here, not changed.** Ctrl+Shift+V (`PastePlainTextAccel_Invoked`)
+still types the text into a focused box itself. If the RichEditBox also treats
+Ctrl+Shift+V as a paste - not known - that key has the same double. It is on
+the screen plan.
+
+### 59.5 A gallery card drew a box's RTF (TODO 8.22)
+
+**The cause.** The card is `InkSurface.RenderPageThumbnail`, and its text came
+from `InkSurface.StripRtf`. That walker dropped braces and control words and
+kept every other character. So the font names in `{\fonttbl}`, the
+semicolons of `{\colortbl}` and the words of `{\*\generator Riched20
+3.1.0008}` all came out as text. Run 26 guessed that the missing `\fcharset`
+was the trigger. It was not: any font table leaked, with or without
+`\fcharset`, and every RTF RichEdit writes has one. Restated in
+`tools/PasteProof`, the old walker gives `Segoe UI;Segoe UI;  ;;  *Riched20
+3.1.0008  alpha notes!!` for run 26's box A, which is the card's text in
+`vp26/p2t-thumb-crop.png` once the layout collapses the blanks.
+
+**The same walker, three more times.**
+- `StripRtf` also fed the table's double-tap column and row fit (the font
+  names were measured as words) and the cell merge. The merge wrote the
+  leaked font names INTO the merged cell's RTF, unescaped.
+- `MainWindow.RtfToText` was a copy of the same walker. It feeds search,
+  the Markdown export and the AI page context. So every exported note
+  carried `Segoe UI; ;; *Riched20 ...`, and a search for "segoe" matched
+  every box.
+
+**The fix.** `Services/RtfPlainText.cs` reads RTF as RTF:
+- groups nest, and a destination group is skipped with everything inside it:
+  `\fonttbl`, `\colortbl`, `\stylesheet`, `\info`, `\pict`, headers and
+  footers, field instructions, any `{\* ...}`, and the rest of its list;
+- `\uN` honours `\ucN`;
+- `\'hh` is decoded in the code page of the font in force (from the font
+  table's `\fcharset`, else `\ansicpg`, else 1252);
+- `\binN` skips its bytes, and the trailing NUL Quill's stored RTF ends in is
+  dropped;
+- `\par` and `\line` become line breaks;
+- list markers (`\pntext`, `\listtext`) are kept, because the page draws them.
+
+`Extract` gives one line per paragraph, and the card now uses it. `OneLine`
+keeps `StripRtf`'s old one-line contract, and `StripRtf` is now that call, for
+the table fit, the merge and the bounds test. `RtfToText` is now `Extract`.
+The merge also escapes the text it writes back.
+
+**Cards that are already cached.** A card is a PNG in `thumbs/`, keyed by
+the page's content stamp. A page nobody edits keeps its stamp, so without
+more the leaked card would have been served for ever. `ThumbnailCache` now
+adds `TextWalker` (`-t59`) to the key of every page that has text boxes.
+Such a card renders once more with the fixed walker, and `Sweep` removes the
+old file. Cards without text keep their key. The suffix is not mixed into
+`ThumbnailStamp`, whose goldens `tools/LayerRoundTrip` holds.
+
+**Not changed.** `InkSurface.RtfToPlainText` is a third walker, used by
+copy-as-image and the vector exports. It already skipped the header groups,
+so it does not leak, but it decodes `\'hh` as Latin-1 and `\u` with
+`Math.Abs`. It was left alone.
+
+### 59.6 An image drawn late, and a COMException at launch (TODO 8.23)
+
+**What run 26 recorded.** `main-data/crash.log` holds one entry:
+`COMException (0x80004005)` from `CanvasVirtualControl.Invalidate()`, called
+by `InkSurface.RequestBitmap` (line 7845 at `902de20`). The trace passes
+through `Task.<>c.<ThrowAsync>` and `DispatcherQueueSynchronizationContext`.
+The page's image was not drawn 3.5 s after launch
+(`vp26/s3m-launch-P2.png`) and appeared later.
+
+**What the source shows (established by reading).**
+- `RequestBitmap` is an `async void`, called from inside the draw handler for
+  an image not yet in the cache.
+- It awaited `CanvasBitmap.LoadAsync` inside a `try`, stored the result, and
+  then called `_canvas.Invalidate()` OUTSIDE the `try`.
+- The trace is exactly what an exception leaving an `async void` looks like.
+  It was posted to the dispatcher, `App.UnhandledException` logged it, and
+  that handler marks it handled, so the app did not close.
+- The bitmap was already stored, but the one repaint that would have drawn
+  it was lost. Nothing else asked for one until something unrelated did.
+  That is "drawn late".
+
+Two neighbours of the same kind were in the same method:
+- A load that failed because the control had no device was cached as
+  `null`, meaning "this file cannot load", for the rest of the page's life.
+- A device replacement (Win2D's `NewDevice`) kept every bitmap made on the
+  dead device, so the next draws would fail region by region into §27's
+  self-heal.
+
+**What is NOT established: why `Invalidate` threw.** E_FAIL carries no
+reason, and the run did not capture the control's state. There are two
+candidates, and neither is proven:
+- §47.4's class: the control between devices, or not in the tree, at that
+  moment;
+- §27.1's re-entry: if `LoadAsync` had completed synchronously, the
+  continuation, and its `Invalidate`, would still have been inside the draw
+  handler.
+
+**The fix does not bet on either.** The decisions are the pure
+`Services/BitmapLoadGate.cs`, driven by three small `InkSurface` methods:
+- `RequestBitmap` asks the gate first. It loads only when the control is
+  ready, meaning it has a device (`_canvas.Device`) and is in the tree
+  (`IsLoaded`). Otherwise it loads nothing and owes a repaint.
+- After the load, the gate decides what is cached. A bitmap is kept only
+  if the device generation is unchanged. A failure is cached only if the
+  device was live, so it was the FILE that failed. Anything else is
+  disposed, and the next draw asks again.
+- The repaint is then queued through the dispatcher, never run inline, so it
+  can never run inside the draw handler.
+- `RepaintIfOwed` calls `Invalidate` only inside a `try`, and only when the
+  control is ready. A failure is logged to `crash.log` as "image repaint
+  deferred" with the HRESULT, and retried on a 100 ms timer, at most 20
+  times.
+- `OnCanvasDeviceReady` runs from `CreateResources` and from the control's
+  `Loaded`, and pays any repaint still owed. If the device is not the one
+  the cached bitmaps were made on, it drops them all.
+
+Nothing in `RequestBitmap` can now reach `App.UnhandledException`.
+
+`tools/BitmapGateProof` plays launch sequences through the shipped gate on a
+simulated clock. Run 26's launch is a 200 ms load and one failing
+`Invalidate`, with no other repaint until 5 s. It now draws the image at
+316 ms of simulated time. The negative control draws it only at 5 s, and one
+exception escapes. The Win2D control is a MODEL in that harness. What makes
+`Invalidate` fail, and when `CreateResources` and `Loaded` fire, are
+assumptions stated in its header, not measurements.
+
+**Not changed.** §47.4's oil-paint tile upload (`PaintTileStore.BeginLoad`
+→ `GetOrCreate` with no device) is the same class, and run 26 saw its
+consequence: saved paint missing after a relaunch. It is still recorded, not
+fixed, and it is not one of 8.19 to 8.24.
+
+### 59.7 Build and harnesses (stage 2)
+
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64
+--no-incremental`, after deleting `bin\x64`: 0 warnings, 0 errors.
+
+Every harness under `tools/` was rebuilt from deleted `bin`/`obj` and run
+from that output (`scratchpad/stage2/final.sh`, `run_harness.sh`). A build
+failure exits 2 and prints BUILD FAILED, so it cannot be read as a failed
+check. All fourteen exited 0: LayerRoundTrip, CloneRoundTrip,
+ExportRotRoundTrip, TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip,
+HandleProof, PanelProof, PaperProof, SeatProof, TrimEngineProof,
+PlacementProof, PasteProof (new), BitmapGateProof (new).
+
+`tools/PasteProof` has 84 checks:
+- **Part A:** 384 paste scenarios. Box focused or not; pending caret or not;
+  image, text and canvas clipboard each present or not; four texts (`!`,
+  `#`, plain, `**bold**`); the box's Paste event firing or not; Quill's
+  `Paste(0)` re-raising it or not. Each counts inserts against "one paste
+  inserts once". Also run 26's two cases by name, and the old markdown
+  heuristic compared character for character.
+- **Part B:** the conversion, read back.
+- **Part C:** run 26's four boxes, byte for byte (seed A without
+  `\fcharset`; A after the paste; the LIST box with the double `#`; the
+  numbered box), the shapes Quill itself writes (`PlainToRtf`, the merged
+  cell, an empty cell, `MarkdownRtf`), and every other destination.
+- **Part D:** 16 source pins, including the card cache's new key.
+
+`tools/BitmapGateProof` has 34 checks: seven launch sequences, the gate's
+own answers, and 8 source pins.
+
+Negative controls, each of which builds and exits 1:
+- `PasteProof -p:Negative=PASTE` (the pre-fix routing): 96 of the 384
+  scenarios insert twice, including `!` and `#` into a focused box, which is
+  run 26's `!!` and `##`.
+- `-p:Negative=MARKDOWN` (the pre-fix `MarkdownToRtf`): `#` converts with a
+  `\par`; a lone backtick unbalances the braces.
+- `-p:Negative=CARD` (the pre-fix `StripRtf`): reproduces the card's text.
+- `BitmapGateProof -p:Negative=LAUNCH` (the pre-fix `RequestBitmap`): run
+  26's launch draws the image at 5 s, one exception escapes, and a device
+  change draws a dead-device bitmap.
+- Stage 1's four controls were rerun with the rest and still exit 1.
+
+### 59.8 Corrections to the record
+
+- **58.12.1 understated what its pins cannot catch.** It said a pin catches
+  a gate that is "deleted, commented out, reordered, or reworded". An
+  independent check after the merge built four changes that leave the
+  pinned text standing, and all four compiled and passed:
+  - a line added after the pin inside the same member (`refused = null;` in
+    `CanCreateOnActiveLayer`);
+  - `#if false` around a gate;
+  - a local function shadowing the gate's name;
+  - the loss of any of the roughly twelve R1 call sites that have no pin.
+
+  58.12.1 is corrected in place, and so is the matching comment above
+  `tools/LayerRoundTrip` section 29.
+- `GestureRules.OnHistoryKey`'s summary said "what Undo (or Redo) does".
+  Redo asks `OnRedoKey` (58.12.2); the summary now says so.
+- `InkSurface.CreationRefused`'s summary said MainWindow shows
+  `LayerGate.ShowAction`; it uses `ShowActionFor` ("Show it" / "Show
+  them"). Corrected.
+
+### 59.9 WHAT IS NOT ESTABLISHED (stage 2)
+
+Quill was not launched. Nothing in 59.4 to 59.6 has been seen on screen.
+Only the screen can confirm:
+- **8.20:** that one Ctrl+V from a physical keyboard now inserts exactly
+  once. This covers plain text, text copied from a rich source (RTF), `#`
+  and multi-line markdown, an image with a box focused (it should become a
+  canvas object and not also appear in the box), a canvas copy with no box,
+  and text at a pending Text caret. The design rests on two things read, not
+  seen:
+  - that `RichEditBox.Paste` is raised for Ctrl+V and that `Handled = true`
+    stops the box's own paste, as WinUI documents;
+  - that the accelerator's `Handled = false` does not trigger anything else.
+
+  If the event did NOT fire for Ctrl+V, the paste would still happen once,
+  by the box, but markdown would not be converted and an image would go
+  into the box. Also to check: that the caret ends after a markdown insert
+  with nothing selected; what Ctrl+Shift+V does in a focused box; that
+  Shift+Insert and the box's own context-menu Paste insert once.
+- **8.22:** the card as drawn, for run 26's boxes, a box with lists and one
+  with non-Latin text. Also that a card cached before the fix, for a page
+  nobody has edited, is re-rendered on the first gallery open (the new key
+  suffix) and not served from the old PNG.
+- **8.23:** that a launch onto a page with an image writes no `crash.log`
+  entry and draws the image with the page. What made `Invalidate` fail is
+  still unknown. If it recurs, the new "image repaint deferred" line in
+  `crash.log` will carry its HRESULT, and the image should still arrive
+  within about 2 s of retries.
