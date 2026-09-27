@@ -15,7 +15,12 @@
          -p:Negative=MARKDOWN  the pre-fix MarkdownToRtf: every line ENDED by \par
          -p:Negative=CARD      the pre-fix StripRtf: destinations kept (TODO 8.22)
 
-       Run it with scratchpad/stage2/run_harness.sh PasteProof [PASTE|MARKDOWN|CARD]. -->
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/PasteProof/PasteProof.csproj -c Release [-p:Negative=X]
+       and run bin/Release/net8.0/PasteProof.exe. A build failure exits
+       non-zero exactly like a failing check, so read the build's own result
+       first: a control that does not compile is not a control. -->
+
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>

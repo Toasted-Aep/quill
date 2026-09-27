@@ -14,7 +14,11 @@
                             its registration never saw it on screen)
          -p:Negative=WHEEL  Settings' strips take the plain wheel again (item 25)
 
-       Run it with scratchpad/stage1/run_harness.sh PlacementProof [DIAL|WHEEL]. -->
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/PlacementProof/PlacementProof.csproj -c Release [-p:Negative=X]
+       and run bin/Release/net8.0/PlacementProof.exe. A build failure exits
+       non-zero exactly like a failing check, so read the build's own result
+       first: a control that does not compile is not a control. -->
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
