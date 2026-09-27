@@ -14,6 +14,17 @@
                                a focused box as well (TODO 8.20)
          -p:Negative=MARKDOWN  the pre-fix MarkdownToRtf: every line ENDED by \par
          -p:Negative=CARD      the pre-fix StripRtf: destinations kept (TODO 8.22)
+         -p:Negative=PLAINDOUBLE  round 1's Ctrl+Shift+V: the accelerator types
+                               the text itself and the box pastes too (run 27's "yy")
+         -p:Negative=BITMAPWINS   round 1's box event: a bitmap beside the text
+                               wins, so an Excel range loses its text
+         -p:Negative=RICHLOST  round 1's text decision: markdown converted even
+                               with RTF/HTML on the clipboard
+         -p:Negative=LOOSEMD   round 1's markdown test: a lone "#" counts
+
+       Source pins come from ../Shared/SourcePins.cs (comments and #if false
+       stripped, anchored to the calling member). They catch deletion and gross
+       edits only; the screen run is the wiring gate.
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PasteProof/PasteProof.csproj -c Release [-p:Negative=X]
@@ -40,6 +51,7 @@
     <Compile Include="..\..\src\Quill\Services\PasteRoute.cs" Link="PasteRoute.cs" />
     <Compile Include="..\..\src\Quill\Services\MarkdownRtf.cs" Link="MarkdownRtf.cs" />
     <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
   </ItemGroup>
 
 </Project>

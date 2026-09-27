@@ -3,25 +3,28 @@ using System.Text;
 namespace Quill.Services;
 
 /// <summary>
-/// §59.4 (TODO 8.20): markdown-looking clipboard text as rich text. Moved out of
-/// <c>MainWindow.MarkdownToRtf</c> unchanged in what it converts - headings
-/// (<c>#</c>, <c>##</c>, <c>###</c>), <c>- </c>/<c>* </c> bullets, and inline
-/// bold, italic, strike and code - with five things put right (the fifth: an
-/// unpaired mark, such as the one backtick in <c>don`t</c>, stays literal
-/// instead of opening a group that never closes):
+/// §59.4 / §59.10 (TODO 8.20): markdown-shaped clipboard text as rich text.
+/// Moved out of <c>MainWindow.MarkdownToRtf</c>; it converts headings
+/// (<c># </c>, <c>## </c>, <c>### </c>), <c>- </c>/<c>* </c> bullets, and inline
+/// bold, italic, strike and code. Put right on the way:
 /// <list type="number">
 /// <item>Lines are SEPARATED by <c>\par</c> instead of each being ended by one,
-/// so the insert no longer adds a paragraph mark the clipboard did not have
-/// (run 26 pasted <c>#</c> and got <c>#</c> plus a new paragraph). A trailing
-/// newline in the clipboard still gives one.</item>
+/// so the insert no longer adds a paragraph mark the clipboard did not have.
+/// A trailing newline in the clipboard still gives one.</item>
 /// <item>A plain line after a bullet line starts a fresh paragraph
 /// (<c>\pard\sl300\slmult1</c>, the spacing RichEdit itself writes for these
 /// boxes); the bullet properties used to run on into every later line.</item>
 /// <item>Characters above U+7FFF are written as RTF's signed 16-bit
-/// <c>\uN</c>, as the specification requires; they were written unsigned.</item>
-/// <item>The unknown word <c>\pars</c> (a typo for <c>\pard</c>, which RTF
-/// readers ignore) is gone, and body text starts in the default size the
-/// headings already returned to.</item>
+/// <c>\uN</c>, as the specification requires.</item>
+/// <item>The unknown word <c>\pars</c> is gone, and body text starts in the
+/// default size the headings already returned to.</item>
+/// <item>(§59.10) A mark converts only as a CLOSED PAIR around non-empty
+/// content (<see cref="Pairs"/>); an unpaired mark stays literal. Emphasis
+/// marks must hug their content (<c>2 * 3 * 4</c> keeps its stars), an
+/// underscore inside a word is never emphasis (<c>snake_case_name</c> keeps
+/// its underscores), and a code span's content is literal - no emphasis
+/// inside it, and no space added after it (the old <c>" }"</c> closed the code
+/// group with a space that became text).</item>
 /// </list>
 /// Pure: <c>tools/PasteProof</c> links it and reads the output back with
 /// <see cref="RtfPlainText"/>.
@@ -46,13 +49,13 @@ public static class MarkdownRtf
             var line = lines[n].TrimEnd('\r');
             if (string.IsNullOrWhiteSpace(line)) continue;
 
-            bool isList = line.StartsWith("- ") || line.StartsWith("* ");
+            bool isList = line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal);
             if (inList && !isList) sb.Append(@"\pard\sl300\slmult1 ");
             inList = isList;
 
-            if (line.StartsWith("# ")) { Heading(sb, line[2..], 40, bodyHalfPts); continue; }
-            if (line.StartsWith("## ")) { Heading(sb, line[3..], 32, bodyHalfPts); continue; }
-            if (line.StartsWith("### ")) { Heading(sb, line[4..], 28, bodyHalfPts); continue; }
+            if (line.StartsWith("# ", StringComparison.Ordinal)) { Heading(sb, line[2..], 40, bodyHalfPts); continue; }
+            if (line.StartsWith("## ", StringComparison.Ordinal)) { Heading(sb, line[3..], 32, bodyHalfPts); continue; }
+            if (line.StartsWith("### ", StringComparison.Ordinal)) { Heading(sb, line[4..], 28, bodyHalfPts); continue; }
 
             string content = line;
             if (isList)
@@ -65,6 +68,23 @@ public static class MarkdownRtf
         sb.Append('}');
         return sb.ToString();
     }
+
+    /// <summary>1 to 3 for a heading line <see cref="Convert"/> turns into a
+    /// heading - that many <c>#</c>, a space, then text that is not all
+    /// blank - else 0. <c>#</c>, <c>#tag</c> and <c>#### x</c> are 0.</summary>
+    public static int HeadingLevel(string line)
+    {
+        int k = 0;
+        while (k < line.Length && line[k] == '#') k++;
+        if (k < 1 || k > 3 || k >= line.Length || line[k] != ' ') return 0;
+        return string.IsNullOrWhiteSpace(line[(k + 1)..]) ? 0 : k;
+    }
+
+    /// <summary>A bullet line <see cref="Convert"/> turns into a bullet:
+    /// <c>- </c> or <c>* </c> followed by text that is not all blank.</summary>
+    public static bool IsListItem(string line)
+        => line.Length > 2 && (line[0] == '-' || line[0] == '*') && line[1] == ' '
+           && !string.IsNullOrWhiteSpace(line[2..]);
 
     private static void Heading(StringBuilder sb, string text, int halfPts, int bodyHalfPts)
         => sb.Append(@"\fs").Append(halfPts).Append(@"\b ")
@@ -85,45 +105,88 @@ public static class MarkdownRtf
         return sb.ToString();
     }
 
-    private static string FormatInline(string s)
+    /// <summary>
+    /// §59.10: the CLOSED pairs of <paramref name="mark"/> in one line, as
+    /// (opening index, closing index), left to right, never overlapping, each
+    /// around at least one character. Ordinal. For every mark but the backtick
+    /// an opening mark must be followed by a non-space and a closing one
+    /// preceded by one; for <c>_</c> and <c>__</c> neither may touch a letter
+    /// or digit on its outer side, so an underscore inside a word never pairs.
+    /// A backtick pairs with the next backtick, whatever lies between. A mark
+    /// counts only as a whole run of its character of exactly its own length:
+    /// <c>***</c> is no <c>**</c> and no <c>*</c>, and the <c>*</c> pass never
+    /// takes a star out of an unpaired <c>**</c>.
+    /// </summary>
+    public static List<(int Open, int Close)> Pairs(string text, string mark)
     {
-        string r = Escape(s);
-        r = ReplacePattern(r, "**", @"\b ", @"\b0 ");
-        r = ReplacePattern(r, "__", @"\b ", @"\b0 ");
-        r = ReplacePattern(r, "*", @"\i ", @"\i0 ");
-        r = ReplacePattern(r, "_", @"\i ", @"\i0 ");
-        r = ReplacePattern(r, "~~", @"\strike ", @"\strike0 ");
-        r = ReplacePattern(r, "`", @"{\f1 ", @" }");
-        return r;
+        var pairs = new List<(int, int)>();
+        bool code = mark == "`";
+        bool wordBound = mark[0] == '_';
+        int len = mark.Length, open = -1;
+        char m = mark[0];
+        for (int run = 0; run < text.Length; )
+        {
+            if (text[run] != m) { run++; continue; }
+            int end = run;
+            while (end < text.Length && text[end] == m) end++;
+            int i = run;
+            run = end;
+            if (end - i != len) continue;           // a longer or shorter run is literal
+            char before = i > 0 ? text[i - 1] : ' ';
+            char after = i + len < text.Length ? text[i + len] : ' ';
+            bool canOpen = code || (!char.IsWhiteSpace(after) && !(wordBound && char.IsLetterOrDigit(before)));
+            bool canClose = code || (!char.IsWhiteSpace(before) && !(wordBound && char.IsLetterOrDigit(after)));
+            if (open >= 0 && canClose && i > open + len)
+            {
+                pairs.Add((open, i));
+                open = -1;
+            }
+            else if (open < 0 && canOpen)
+                open = i;
+        }
+        return pairs;
     }
 
-    // Pairs the marks up. An UNPAIRED last mark stays literal: a lone backtick
-    // used to open {\f1 and never close it, leaving the whole insert's braces
-    // unbalanced.
-    private static string ReplacePattern(string text, string pattern, string startRtf, string endRtf)
+    // A piece of one line on its way to RTF: Plain text may still hold marks,
+    // Literal text (a code span's content) may not be touched again, Rtf is
+    // control words already written.
+    private enum Kind { Plain, Literal, Rtf }
+
+    private static string FormatInline(string s)
     {
-        int count = 0;
-        for (int at = text.IndexOf(pattern, StringComparison.Ordinal); at >= 0;
-             at = text.IndexOf(pattern, at + pattern.Length, StringComparison.Ordinal))
-            count++;
-        int usable = count - (count % 2);
+        var parts = new List<(string Text, Kind Kind)> { (s, Kind.Plain) };
+        // Code first, on the raw text, so nothing inside a code span is read as
+        // emphasis. Then the emphasis marks, longest first.
+        parts = Mark(parts, "`", @"{\f1 ", "}", literalInside: true);
+        parts = Mark(parts, "**", @"\b ", @"\b0 ");
+        parts = Mark(parts, "__", @"\b ", @"\b0 ");
+        parts = Mark(parts, "~~", @"\strike ", @"\strike0 ");
+        parts = Mark(parts, "*", @"\i ", @"\i0 ");
+        parts = Mark(parts, "_", @"\i ", @"\i0 ");
         var sb = new StringBuilder();
-        int pos = 0;
-        bool state = false;
-        while (pos < text.Length)
-        {
-            int idx = usable > 0 ? text.IndexOf(pattern, pos, StringComparison.Ordinal) : -1;
-            if (idx >= 0) usable--;
-            if (idx < 0)
-            {
-                sb.Append(text[pos..]);
-                break;
-            }
-            sb.Append(text[pos..idx]);
-            sb.Append(state ? endRtf : startRtf);
-            state = !state;
-            pos = idx + pattern.Length;
-        }
+        foreach (var (text, kind) in parts)
+            sb.Append(kind == Kind.Rtf ? text : Escape(text));
         return sb.ToString();
+    }
+
+    private static List<(string, Kind)> Mark(List<(string Text, Kind Kind)> parts, string mark,
+                                             string on, string off, bool literalInside = false)
+    {
+        var result = new List<(string, Kind)>();
+        foreach (var (text, kind) in parts)
+        {
+            if (kind != Kind.Plain) { result.Add((text, kind)); continue; }
+            int pos = 0;
+            foreach (var (o, c) in Pairs(text, mark))
+            {
+                if (o > pos) result.Add((text[pos..o], Kind.Plain));
+                result.Add((on, Kind.Rtf));
+                result.Add((text[(o + mark.Length)..c], literalInside ? Kind.Literal : Kind.Plain));
+                result.Add((off, Kind.Rtf));
+                pos = c + mark.Length;
+            }
+            if (pos < text.Length) result.Add((text[pos..], Kind.Plain));
+        }
+        return result;
     }
 }

@@ -7516,36 +7516,43 @@ public sealed partial class MainWindow : Window
         args.Handled = true;
     }
 
+    /// <summary>§59.10 (TODO 8.20, screen run 27: Ctrl+Shift+V typed "yy"): the
+    /// paste-as-plain-text key. It used to type the text itself AND the box
+    /// pasted as well. The box's own Paste event now owns the plain paste too
+    /// (<see cref="OnTextBoxPaste"/> reads the chord); this handler may also
+    /// paste, in case the box does not raise its event for this key, and the
+    /// two share one <see cref="PasteOnce"/> claim so exactly one of them
+    /// inserts, in either order. The decision is
+    /// <see cref="PasteRoute.ForPlainAccelerator"/>.</summary>
     private void PastePlainTextAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        var box = Surface.ActiveTextBox;
+        var clip = ReadClipboardShape();
+        bool fresh = TextBoxFocused && _pasteOnce.TryClaim(Environment.TickCount64);
+        switch (PasteRoute.ForPlainAccelerator(TextBoxFocused, clip, fresh))
         {
-            args.Handled = true;
-            PastePlainText();
-        }
-        else
-        {
-            args.Handled = false;
+            case PasteAction.TextIntoBox:
+                args.Handled = true;
+                _ = PasteTextIntoBoxAsync(box, clip, plain: true);
+                return;
+            case PasteAction.Swallow:
+                args.Handled = true;    // this key press already pasted
+                return;
+            default:
+                args.Handled = false;
+                return;
         }
     }
 
-    private async void PastePlainText()
+    /// <summary>The canvas menu's "Paste as plain text" (a click, one
+    /// request): through the same one inserter as every other paste.</summary>
+    private void PastePlainText()
     {
-        var activeBox = Surface.ActiveTextBox;
-        if (activeBox == null) return;
-        try
-        {
-            var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
-            if (content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
-            {
-                var text = await content.GetTextAsync();
-                activeBox.Document.Selection.TypeText(text);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus("Failed to paste plain text: " + ex.Message);
-        }
+        var box = Surface.ActiveTextBox;
+        bool boxFocused = box != null && box.FocusState != FocusState.Unfocused;
+        var clip = ReadClipboardShape();
+        if (PasteRoute.ForContextMenuPlain(boxFocused, clip) == PasteAction.TextIntoBox)
+            _ = PasteTextIntoBoxAsync(box, clip, plain: true);
     }
 
     // =======================================================================
@@ -11227,9 +11234,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         // focused box gets markdown conversion and one paste here too.
         var box = Surface.ActiveTextBox;
         bool boxFocused = box != null && box.FocusState != FocusState.Unfocused;
-        switch (PasteRoute.ForContextMenu(boxFocused, ReadClipboardShape()))
+        var clip = ReadClipboardShape();
+        switch (PasteRoute.ForContextMenu(boxFocused, clip))
         {
-            case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box); return;
+            case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;
             case PasteAction.CanvasImage: await PasteImageAsync(world); return;
             case PasteAction.CanvasClipboard: Surface.PasteCanvasAt(world); return;
             default: ShowStatus("Nothing to paste."); return;
@@ -12070,19 +12078,23 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         else args.Handled = false;
     }
 
-    // §59.4 (TODO 8.20): what the clipboard holds, read synchronously - the
-    // box's Paste event must decide before its first await.
+    // §59.4 / §59.10 (TODO 8.20): what the clipboard holds, read synchronously -
+    // the box's Paste event must decide before its first await. RTF and HTML
+    // are read so that rich text from Word or a browser keeps its own
+    // formatting instead of being converted from its plain form.
     private static ClipboardShape ReadClipboardShape()
     {
-        bool hasBitmap = false, hasText = false;
+        bool hasBitmap = false, hasText = false, hasRtf = false, hasHtml = false;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             hasBitmap = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap);
             hasText = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text);
+            hasRtf = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf);
+            hasHtml = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Html);
         }
         catch { }
-        return new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard);
+        return new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml);
     }
 
     /// <summary>§59.4 (TODO 8.20): ONE CTRL+V, ONE PASTE. The decision is
@@ -12093,10 +12105,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// Paste event, <see cref="OnTextBoxPaste"/>, is the one owner.</summary>
     private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, ReadClipboardShape()))
+        var clip = ReadClipboardShape();
+        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip))
         {
             case PasteAction.CanvasImage:
-                // images always become resizable canvas objects
+                // no box focused: images become resizable canvas objects
                 args.Handled = true;
                 _ = PasteImageAsync();
                 return;
@@ -12105,7 +12118,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 // still land there — materialise it and paste into it (#5, VERY
                 // IMPORTANT). No box has the key, so nothing else pastes.
                 args.Handled = true;
-                _ = PasteTextIntoBoxAsync(null);
+                _ = PasteTextIntoBoxAsync(null, clip, plain: false);
                 return;
             case PasteAction.CanvasClipboard:
                 // paste copied / cut writings or shapes near the centre of the view
@@ -12124,14 +12137,44 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// paste and is let through.</summary>
     private bool _selfPaste;
 
-    /// <summary>§59.4 (TODO 8.20): the focused box's own Paste event - raised
-    /// before anything is inserted, for Ctrl+V, Shift+Insert and the box's
-    /// context menu. The decision is <see cref="PasteRoute.ForBoxPasteEvent"/>;
-    /// <c>Handled</c> is set, before any await, only when this handler does the
-    /// paste itself, and then the box's own paste does not run.</summary>
+    /// <summary>§59.10: one claim per key press, shared by the box's Paste
+    /// event and the plain-paste accelerator.</summary>
+    private readonly PasteOnce _pasteOnce = new();
+
+    /// <summary>§59.10: is the paste-as-plain-text chord (Ctrl+Shift+V unless
+    /// the user rebound it) held right now? Read from the keyboard state, so it
+    /// is right whichever handler of the key press runs first.</summary>
+    private bool PlainPasteChordHeld()
+    {
+        try
+        {
+            var down = Windows.UI.Core.CoreVirtualKeyStates.Down;
+            bool Down(VKey k) => (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k) & down) == down;
+            var mods = VMod.None;
+            if (Down(VKey.Control)) mods |= VMod.Control;
+            if (Down(VKey.Shift)) mods |= VMod.Shift;
+            if (Down(VKey.Menu)) mods |= VMod.Menu;
+            foreach (var b in EffectiveBinds(KeyPresetId(_library.KeyPreset)))
+                if (b.Id == "PastePlain" && PasteRoute.ChordHeld(Down(b.Key), (int)b.Mods, (int)mods))
+                    return true;
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>§59.4 / §59.10 (TODO 8.20): the focused box's own Paste event -
+    /// raised before anything is inserted, for Ctrl+V, Shift+Insert, the box's
+    /// context menu, and Ctrl+Shift+V if the box treats that as a paste. The
+    /// decision is <see cref="PasteRoute.ForBoxPasteEvent"/>; <c>Handled</c> is
+    /// set, before any await, whenever this handler does the paste itself or
+    /// the key press has already pasted, and then the box's own paste does not
+    /// run.</summary>
     private void OnTextBoxPaste(RichEditBox box, TextControlPasteEventArgs e)
     {
-        switch (PasteRoute.ForBoxPasteEvent(ReadClipboardShape(), _selfPaste))
+        var clip = ReadClipboardShape();
+        bool plain = !_selfPaste && PlainPasteChordHeld();
+        bool fresh = !_selfPaste && _pasteOnce.TryClaim(Environment.TickCount64);
+        switch (PasteRoute.ForBoxPasteEvent(clip, _selfPaste, fresh, plain))
         {
             case PasteAction.CanvasImage:
                 e.Handled = true;
@@ -12139,21 +12182,28 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 return;
             case PasteAction.TextIntoBox:
                 e.Handled = true;
-                _ = PasteTextIntoBoxAsync(box);
+                _ = PasteTextIntoBoxAsync(box, clip, plain);
+                return;
+            case PasteAction.Swallow:
+                e.Handled = true;       // this key press already pasted
                 return;
             default:
                 return;   // BoxDefault: the box's own paste runs, once
         }
     }
 
-    /// <summary>§59.4: THE one place clipboard text goes into a box. Null
-    /// target: the pending Text caret is materialised AFTER the clipboard read,
-    /// so the key that asked for it has finished routing first.
-    /// Markdown-looking text (<see cref="PasteRoute.ForText"/>) goes in as rich
-    /// text and the caret is put after it - the old path left it selected, so
-    /// the next keystroke replaced it. Everything else goes in through one
-    /// <c>Selection.Paste(0)</c>.</summary>
-    private async Task PasteTextIntoBoxAsync(RichEditBox? target)
+    /// <summary>§59.4 / §59.10: THE one place clipboard text goes into a box.
+    /// Null target: the pending Text caret is materialised AFTER the clipboard
+    /// read, so the key that asked for it has finished routing first. How the
+    /// text goes in is <see cref="PasteRoute.ForText"/>: plain text is typed at
+    /// the caret in the caret's formatting; text with RTF or HTML beside it
+    /// goes in through one <c>Selection.Paste(0)</c>, formatting and all; bare
+    /// text with a real markdown shape goes in as rich text, the caret is put
+    /// after it, and the caret's own character formatting is put back so what
+    /// the user types next looks as it did before the paste (screen run 27: a
+    /// converted "#" left the run at \cf0\fs32 and everything typed after it
+    /// inherited that); anything else through <c>Selection.Paste(0)</c>.</summary>
+    private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain)
     {
         string? text = null;
         try
@@ -12172,18 +12222,27 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (target == null) return;   // §58.11 R1 refused it, and said so
         }
 
-        if (PasteRoute.ForText(text) == TextInsert.Markdown)
+        switch (PasteRoute.ForText(text, clip, plain))
         {
-            try
-            {
-                var sel = target.Document.Selection;
-                sel.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf,
-                    MarkdownRtf.Convert(text!, _library.DefaultFont, _library.DefaultFontSize));
-                sel.Collapse(false);   // the caret after the pasted text; nothing left selected
-                ShowStatus("Markdown pasted as rich text.");
+            case TextInsert.PlainText:
+                if (text == null) return;
+                try { target.Document.Selection.TypeText(PasteRoute.ForTyping(text)); }
+                catch (Exception ex) { ShowStatus("Failed to paste plain text: " + ex.Message); }
                 return;
-            }
-            catch { }   // fall back to the plain paste below
+            case TextInsert.Markdown:
+                try
+                {
+                    var sel = target.Document.Selection;
+                    var caretFormat = sel.CharacterFormat.GetClone();
+                    sel.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf,
+                        MarkdownRtf.Convert(text!, _library.DefaultFont, _library.DefaultFontSize));
+                    sel.Collapse(false);   // the caret after the pasted text; nothing left selected
+                    sel.CharacterFormat.SetClone(caretFormat);   // what is typed next keeps the caret's look
+                    ShowStatus("Markdown pasted as rich text.");
+                    return;
+                }
+                catch { }   // fall back to the clipboard paste below
+                break;
         }
         _selfPaste = true;
         try { target.Document.Selection.Paste(0); }
