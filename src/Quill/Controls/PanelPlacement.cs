@@ -87,8 +87,15 @@ public static class PanelPlacement
     /// pane width, so every row was arranged 16 DIP narrower than it measured
     /// and was hard-clipped at the gutter (caption words cut, switches cut in
     /// half, a 100% thumb half hidden). The content is now given this width
-    /// outright, so it wraps and stretches inside it and nothing is clipped.</summary>
-    public static double PaneContentWidth(double paneWidth, double gutter) => Math.Max(0, paneWidth - gutter);
+    /// outright, so it wraps and stretches inside it and nothing is clipped.
+    ///
+    /// <para>§59.27: less the pane plate's own left and right padding
+    /// (<paramref name="plateInset"/>, <c>CanvasPane.PlateInsetX</c>) as well.
+    /// The plate keeps the pane's outer width and pads its content in, so a
+    /// content width that still assumed the whole pane would be round 1's clip
+    /// again, by the padding.</para></summary>
+    public static double PaneContentWidth(double paneWidth, double gutter, double plateInset) =>
+        Math.Max(0, paneWidth - plateInset - gutter);
 
     /// <summary>True when <paramref name="a"/> and <paramref name="b"/> overlap by
     /// more than <see cref="Slack"/> on both axes.</summary>

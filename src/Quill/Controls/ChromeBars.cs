@@ -995,10 +995,13 @@ public sealed class ChromeBars
         // narrower, so every row was clipped at the gutter. No builder sets a
         // width of its own now: this is the one place a pane's content width is
         // decided, for every anchored pane (Layers, Precision, Comments).
+        //
+        // §59.27: the pane now stands on a padded plate (CanvasPane), so the
+        // content is narrower by the plate's padding too.
         FrameworkElement Wrapped()
         {
             var body = build();
-            body.Width = PanelPlacement.PaneContentWidth(width, PaneScrollGutter);
+            body.Width = PanelPlacement.PaneContentWidth(width, PaneScrollGutter, CanvasPane.PlateInsetX);
             body.HorizontalAlignment = HorizontalAlignment.Left;
             return new ScrollViewer
             {
@@ -1762,15 +1765,22 @@ public sealed class ChromeBars
             var head = new Grid();
             var when = new DateTime(comment.CreatedTicks, DateTimeKind.Utc).ToLocalTime();
             head.Children.Add(ChromeUi.Label(when.ToString("d MMM HH:mm"), strong: true));
-            var mark = ChromeUi.Label(comment.Resolved ? "Resolved" : "Open");
+            // §59.27 (TODO 8.27): no Opacity on words. The state mark was the
+            // caption ink at 0.6 and a comment's text the caption ink at 0.78
+            // (open) or 0.4 (resolved) - a caption already sits near 4.5:1, so
+            // every one of them was under it, a resolved comment far under.
+            // Open and resolved now differ by INK, both on the plate's floor:
+            // an open comment reads in the row ink, a resolved one in the
+            // caption ink, and the mark says which.
+            var mark = ChromeUi.Caption(comment.Resolved ? "Resolved" : "Open");
             mark.HorizontalAlignment = HorizontalAlignment.Right;
-            mark.Opacity = 0.6;
-            mark.FontSize = 11.5;
+            mark.VerticalAlignment = VerticalAlignment.Center;
+            mark.Margin = new Thickness(0);
             head.Children.Add(mark);
             row.Children.Add(head);
 
             var text = ChromeUi.Caption(string.IsNullOrWhiteSpace(comment.Text) ? "(empty)" : comment.Text);
-            text.Opacity = comment.Resolved ? 0.4 : 0.78;
+            if (!comment.Resolved) text.Foreground = new SolidColorBrush(ChromeUi.Ink);
             row.Children.Add(text);
 
             var actions = ChromeUi.Row(6);

@@ -87,4 +87,26 @@ public static class WheelRoute
         if (System.Math.Abs(target - offset) < 0.5) return null;
         return target;
     }
+
+    // =====================================================================
+    // §59.28 (TODO 8.24, round 2 review): FAST NOTCHES MUST ADD UP.
+    // Round 2 computed each notch from the panel's LIVE VerticalOffset and
+    // handed the answer to an ANIMATED ChangeView. A notch that lands while
+    // that animation is still running reads an offset the panel has not
+    // finished moving from, so it asks for (nearly) the same target again,
+    // and five fast notches scroll the panel about one notch. Each notch now
+    // starts from the target still in flight, if there is one.
+    // =====================================================================
+
+    /// <summary>Where the next notch is measured from: the target of the
+    /// animated scroll still in flight, if there is one, else the live offset.
+    /// <see cref="StripScroll"/> forgets the pending target when the panel
+    /// settles (the ScrollViewer's final <c>ViewChanged</c>) or after
+    /// <see cref="PendingLifetimeMs"/>, whichever is first.</summary>
+    public static double PanelFrom(double liveOffset, double? pendingTarget) => pendingTarget ?? liveOffset;
+
+    /// <summary>How long a pending target is trusted with no settle event -
+    /// far longer than an animated ChangeView takes, short enough that a lost
+    /// settle event cannot make a later, unrelated notch jump.</summary>
+    public const long PendingLifetimeMs = 1000;
 }

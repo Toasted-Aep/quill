@@ -13,6 +13,12 @@ using static QuillProof.SourcePins;
 //   Part B2 and a model of how one notch is routed, which shows a plain notch
 //           reaching the PANEL (round 1 left it to a ScrollViewer that, on
 //           screen, turned it sideways).
+//   Part B3 (§59.28) fast plain notches add up: each is measured from the
+//           target still in flight (WheelRoute.PanelFrom), in a model of the
+//           animated scroll.
+//   Part A3 (§59.28) every pane whole, clear of the dial and of each other at
+//           the MAXIMIZED canvases the screen run uses, and at the
+//           small-window extras.
 //   Part D  (TODO 8.21) every anchored pane's content is laid out beside the
 //           scrollbar gutter, not clipped by it (screen run 27).
 //   Part C  source pins - deletion and gross edits only. The wiring gate is the
@@ -98,13 +104,30 @@ static bool Feasible(double pw, double ph, double w, double h, Disc d)
 
 // ---- the scenario -------------------------------------------------------
 // The panes as ChromeBars registers them (id, width, home corner, order) with
-// the natural heights screen run 26 showed (header ~34 + a 460 DIP body cap)
-// and PaneMinHeight read from ChromeBars.
+// natural heights, and PaneMinHeight read from ChromeBars.
+//
+// §59.28 (round 3): the heights are screen run 27's, not run 26's guess. Run 27
+// measured the Layers pane at 964 px = 482 DIP (UIA, 200 %): a 22 DIP header
+// over the 460 DIP body cap. Precision and Comments were never measured; they
+// keep the model's 420 and 300. §59.27 put every pane on a PADDED plate, and
+// the padding (read from CanvasPane.cs) is added on top.
+var paneSrc = Src("src", "Quill", "Controls", "CanvasPane.cs");
+double plateTop = Num(paneSrc, @"PlatePadTop = ([\d.]+)", "CanvasPane.PlatePadTop");
+double plateBottom = Num(paneSrc, @"PlatePadBottom = ([\d.]+)", "CanvasPane.PlatePadBottom");
+double plateLeft = Num(paneSrc, @"PlatePadLeft = ([\d.]+)", "CanvasPane.PlatePadLeft");
+double plateRight = Num(paneSrc, @"PlatePadRight = ([\d.]+)", "CanvasPane.PlatePadRight");
+if (Count(Code(paneSrc), "PlateInsetX = PlatePadLeft + PlatePadRight;") != 1)
+    throw new InvalidOperationException("source pin broken: CanvasPane.PlateInsetX is no longer PlatePadLeft + PlatePadRight");
+double plateInset = plateLeft + plateRight;
+double plateV = plateTop + plateBottom;
 double paneMin = Num(barsSrc, @"const double PaneMinHeight = ([\d.]+);", "ChromeBars.PaneMinHeight");
 var paneSpecs = new (string Id, double W, double H)[]
 {
-    ("Layers", 320, 494), ("Precision", 340, 420), ("Comments", 320, 300),
+    ("Layers", 320, 482 + plateV), ("Precision", 340, 420 + plateV), ("Comments", 320, 300 + plateV),
 };
+Console.WriteLine($"panes: plate padding {plateLeft}/{plateTop}/{plateRight}/{plateBottom} (read from CanvasPane.cs); natural heights " +
+                  string.Join(", ", paneSpecs.Select(p => $"{p.Id} {p.H}")));
+Console.WriteLine();
 // The two chrome clusters at the measured margins: 10 DIP in from the corners,
 // 42 DIP tall. Widths are the screen-run's (left ~260, right ~340).
 static List<Box> Chrome(double w) => new()
@@ -147,11 +170,35 @@ Console.WriteLine("== A. PANELS OPEN CLEAR OF THE DIAL  ***NEGATIVE CONTROL: the
 #else
 Console.WriteLine("== A. PANELS OPEN CLEAR OF THE DIAL (TODO 8.21, the owner's ruling) ==");
 #endif
+// §59.28 (B3): THE HOSTS ARE CANVAS SIZES, DERIVED - not window sizes, and
+// not the old fixed window alone. The owner ruled on 2026-09-28 that screen
+// checks run MAXIMIZED, as Quill opens by default.
+//   Run 27's UIA (200 %): outer window 1700x1180 px at (120,90); client left
+//   133 px, so a 6.5 DIP side border; dial centre (418,460) px with the dial
+//   at host (142.6,150) DIP, so the canvas starts 35 DIP below the window's
+//   outer top (the caption-less top bar row); the Layers pane's bottom at
+//   1229 px = host 534.5 = H - 14, so H = 548.5 and a 6.5 DIP bottom border.
+//   A restored window's canvas is therefore (outer W - 13) x (outer H - 41.5).
+//   Maximized, the borders fall outside the monitor's work area and the
+//   canvas is the work area less the 35 DIP top row.
+//   This PC, measured 2026-09-28 (DPI-aware GetSystemMetrics / SPI_GETWORKAREA
+//   / ABM_GETSTATE): 2880x1800 px at 192 dpi = 1440x900 DIP, and the taskbar
+//   AUTO-HIDES, so the work area is the whole screen: canvas 1440x865. With
+//   the taskbar shown (48 DIP) it would be 1440x817.
+//   1920x1080 at 100 %: 1920x1032 work -> 1920x997. At 125 %: 1536x864 DIP,
+//   1536x816 work -> 1536x781.
+//   The small-window extra, a 1400x960 px window: 700x480 DIP at 200 % ->
+//   687x438.5; 1120x768 at 125 % -> 1107x726.5; at 100 % -> 1387x918.5.
 var hosts = new (string Name, double W, double H)[]
 {
-    ("screen run 26 window 837x550", 837, 550),
-    ("large window 1440x860", 1440, 860),
-    ("small window 700x480", 700, 480),
+    ("this PC maximized, taskbar auto-hidden (2880x1800 px, 200 %)", 1440, 865),
+    ("this PC maximized, taskbar shown", 1440, 817),
+    ("1920x1080 at 100 %, maximized", 1920, 997),
+    ("1920x1080 at 125 %, maximized", 1536, 781),
+    ("runs 26-27's fixed 1700x1180 px window (200 %)", 837, 548.5),
+    ("1400x960 px window at 200 %", 687, 438.5),
+    ("1400x960 px window at 125 %", 1107, 726.5),
+    ("1400x960 px window at 100 %", 1387, 918.5),
     ("tiny window 460x380", 460, 380),
 };
 var docks = new (string Name, int Col, int Row)[]
@@ -196,7 +243,7 @@ foreach (var (hname, w, h) in hosts)
         }
     }
 }
-Console.WriteLine($"  {cases} pane placements (4 windows x 2 dial scales x 8 docks x 1..3 panes): {clear} clear of the dial,");
+Console.WriteLine($"  {cases} pane placements ({hosts.Length} canvases x 2 dial scales x 8 docks x 1..3 panes): {clear} clear of the dial,");
 Console.WriteLine($"  {infeasible} where no position in the window keeps a pane of minimum height off the dial (not gated: the window cannot),");
 foreach (var (k, v) in infeasibleBy) Console.WriteLine($"      of which {v} in the {k}");
 Console.WriteLine($"  {shrunk} placed shorter than natural (to stay clear of the dial, or of each other).");
@@ -204,10 +251,10 @@ Console.WriteLine();
 
 // The screen-run case itself, printed.
 {
-    var (cx, cy) = PanelPlacement.DialDockCentre(-1, -1, 837, 550, half, topInset, bottomReserve);
+    var (cx, cy) = PanelPlacement.DialDockCentre(-1, -1, 837, 548.5, half, topInset, bottomReserve);
     var dial = new Disc(cx, cy, popOut);
-    var r = Reflow(837, 550, dial, 1)[0];
-    Console.WriteLine($"  SCREEN RUN 26's CASE: 837x550, default dial centre ({cx:F1},{cy:F1}) r {popOut:F1}");
+    var r = Reflow(837, 548.5, dial, 1)[0];
+    Console.WriteLine($"  SCREEN RUN 26's CASE: canvas 837x548.5, default dial centre ({cx:F1},{cy:F1}) r {popOut:F1}");
     Console.WriteLine($"    Layers home ({r.Want.X:F0},{r.Want.Y:F0}) {r.Want.W:F0}x{r.Want.H:F0} -> placed ({r.R.Box.X:F0},{r.R.Box.Y:F0}) {r.R.Box.W:F0}x{r.R.Box.H:F0} [{r.R.Fit}], under dial: {UnderDial(r.R.Box, dial)}");
     if (UnderDial(r.R.Box, dial)) Fail("screen run 26's own case: the Layers panel is under the dial");
 }
@@ -216,7 +263,7 @@ Console.WriteLine();
 // ---- pinned panes: kept where the user put them unless under the dial -----
 Console.WriteLine("== A2. A PANEL THE USER MOVED ==");
 {
-    double w = 1440, h = 860;
+    double w = 1440, h = 865;      // §59.28: this PC's maximized canvas
     var (cx, cy) = PanelPlacement.DialDockCentre(-1, -1, w, h, half, topInset, bottomReserve);
     var dial = new Disc(cx, cy, popOut);
 
@@ -236,6 +283,50 @@ Console.WriteLine("== A2. A PANEL THE USER MOVED ==");
     // The dial never moves: DialDockCentre is a function of the dock and the
     // window only - no panel is an input to it.
     Console.WriteLine("  the dial's centre takes no panel as input (DialDockCentre(col,row,w,h,half,inset,reserve)): it cannot be moved by a panel.");
+}
+Console.WriteLine();
+
+// ---- A3. §59.28 (B3): every pane WHOLE at the sizes the screen run uses ---
+// The owner's ruling of 2026-09-28: screen checks run MAXIMIZED. At each
+// maximized canvas above, with the dial at its default dock (TopLeft, scale
+// 1), open Layers, then Precision, then Comments together: each must lie
+// inside the canvas margins, clear of the dial and of every other pane, and
+// at its natural height (nothing to scroll for). At the small-window extras a
+// pane may be shortened (it scrolls inside itself) but must still be inside,
+// clear of the dial, and at least PaneMinHeight tall. The expected rectangles
+// are printed for the screen run - approximate, because the chrome clusters'
+// widths here are run 26's (260 and 340 DIP), not read from the build.
+Console.WriteLine("== A3. EVERY PANE WHOLE, AT THE MAXIMIZED SIZES AND THE SMALL-WINDOW EXTRAS (§59.28) ==");
+foreach (var (hname, w, h) in hosts)
+{
+    if (hname.StartsWith("tiny")) continue;
+    bool maximized = hname.Contains("maximized");
+    var (cx, cy) = PanelPlacement.DialDockCentre(-1, -1, w, h, half, topInset, bottomReserve);
+    var dial = new Disc(cx, cy, popOut);
+    var run = Reflow(w, h, dial, paneSpecs.Length);
+    var parts = new List<string>();
+    for (int i = 0; i < run.Count; i++)
+    {
+        var (id, res, want) = run[i];
+        var b = res.Box;
+        bool inside = Inside(b, w, h);
+        bool clearDial = !UnderDial(b, dial);
+        bool clearPanes = true;
+        for (int j = 0; j < i; j++) if (PanelPlacement.Overlaps(b, run[j].R.Box)) clearPanes = false;
+        bool natural = b.H >= want.H - 0.5;
+        bool tallEnough = b.H >= Math.Min(want.H, paneMin) - 0.5;
+        parts.Add($"{id} ({b.X:F0},{b.Y:F0}) {b.W:F0}x{b.H:F0}{(natural ? "" : " SHORTENED")}");
+        if (!inside) Fail($"{hname}: {id} is not whole inside the canvas - ({b.X:F0},{b.Y:F0}) {b.W:F0}x{b.H:F0}");
+        if (!clearDial) Fail($"{hname}: {id} is under the dial");
+        // Two panes overlapping is the solver's documented fallback when the
+        // canvas cannot hold them side by side (PanelPlacement.Fit
+        // OverMovablePanels); it is gated only where there is room.
+        if (!clearPanes && maximized) Fail($"{hname}: {id} overlaps another open pane");
+        if (!clearPanes && !maximized) parts.Add($"({id} overlaps a pane: the canvas cannot hold all three - documented fallback)");
+        if (maximized && !natural) Fail($"{hname}: {id} was shortened although the window is maximized");
+        if (!tallEnough) Fail($"{hname}: {id} is shorter than PaneMinHeight");
+    }
+    Console.WriteLine($"  {hname}, canvas {w}x{h}, dial ({cx:F1},{cy:F1}): " + string.Join("; ", parts));
 }
 Console.WriteLine();
 
@@ -357,6 +448,85 @@ bool round2 = true;
 Console.WriteLine();
 
 // =====================================================================
+// Part B3: fast plain notches over a Settings carousel ADD UP (§59.28,
+// TODO 8.24, the round 2 review)
+// =====================================================================
+// Round 2 measured each notch from the panel's LIVE VerticalOffset and handed
+// the target to an ANIMATED ChangeView; a notch landing mid-animation re-asked
+// for nearly the same target, so fast notches under-scrolled. StripScroll now
+// measures from the target still in flight (WheelRoute.PanelFrom) and forgets
+// it when the panel settles (the final ViewChanged). The model below animates
+// the panel (30 % of the remaining distance per 10 ms frame, settling within
+// half a DIP, then raising the final ViewChanged) and sends notches either
+// fast (one frame apart) or slowly (40 frames apart). It checks the ARITHMETIC
+// of the fix; that WinUI's animation and ViewChanged behave like this model is
+// the screen run's to establish.
+// NEGATIVE CONTROL -p:Negative=WHEELFAST: round 2 (from the live offset).
+#if NEGATIVE_WHEELFAST
+Console.WriteLine("== B3. FAST NOTCHES ADD UP  ***NEGATIVE CONTROL: round 2 (each notch from the live offset)*** ==");
+#else
+Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§59.28, TODO 8.24) ==");
+#endif
+{
+    const double scrollable = 744;              // Workspace, screen run 27 (2 notches = 12.9 %)
+    const double per = WheelRoute.PanelPerNotch;
+    double live = 0; double? anim = null, pending = null;
+    void Frames(int n)
+    {
+        for (int i = 0; i < n && anim is { } a; i++)
+        {
+            live += (a - live) * 0.3;
+            if (Math.Abs(a - live) < 0.5) { live = a; anim = null; pending = null; }   // the final ViewChanged
+        }
+    }
+    void Notch(int delta)
+    {
+#if NEGATIVE_WHEELFAST
+        double from = live;
+#else
+        double from = WheelRoute.PanelFrom(live, pending);
+#endif
+        var to = WheelRoute.PanelTarget(scrollable, from, delta, per);
+        if (to is { } t) { anim = t; pending = t; }
+    }
+    double Run(double start, IEnumerable<int> deltas, int gap)
+    {
+        live = start; anim = null; pending = null;
+        foreach (var d in deltas) { Notch(d); Frames(gap); }
+        Frames(10_000);
+        return live;
+    }
+    void Expect(string what, double got, double want)
+    {
+        bool ok = Math.Abs(got - want) < 0.5;
+        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}: panel ends at {got:F1} (want {want:F1})");
+        if (!ok) failed = true;
+    }
+    var down5 = Enumerable.Repeat(-120, 5).ToArray();
+    Expect("five fast notches down from the top", Run(0, down5, 1), 5 * per);
+    Expect("five slow notches down from the top", Run(0, down5, 40), 5 * per);
+    Expect("twenty fast notches down stop at the end", Run(0, Enumerable.Repeat(-120, 20), 1), scrollable);
+    Expect("three fast down then three fast up return to the top", Run(0, new[] { -120, -120, -120, 120, 120, 120 }, 1), 0);
+    Expect("five fast notches down from 700 stop at the end", Run(700, down5, 1), scrollable);
+    Expect("two notches in one frame each, from 200", Run(200, new[] { -120, -120 }, 1), 200 + 2 * per);
+    {
+        // A scrollbar drag lands mid-animation: the panel settles where the
+        // user put it and the next notch is measured from THERE.
+        live = 0; anim = null; pending = null;
+        Notch(-120); Frames(1); Notch(-120); Frames(1);
+        live = 100; anim = null; pending = null;     // the drag's final ViewChanged
+        Notch(-120); Frames(10_000);
+        Expect("a notch after a scrollbar drag to 100", live, 100 + per);
+    }
+    double? fromNone = WheelRoute.PanelFrom(123, null), fromPending = WheelRoute.PanelFrom(123, 456);
+    long life = WheelRoute.PendingLifetimeMs;
+    bool fromOk = fromNone == 123 && fromPending == 456 && life > 0 && life <= 2000;
+    Console.WriteLine($"  {(fromOk ? "PASS" : "FAIL")}  PanelFrom: the live offset with nothing in flight, the pending target otherwise; a pending target is trusted {WheelRoute.PendingLifetimeMs} ms at most");
+    if (!fromOk) failed = true;
+}
+Console.WriteLine();
+
+// =====================================================================
 // Part D: an anchored pane's content is laid out beside the gutter, not
 // clipped by it (TODO 8.21, screen run 27)
 // =====================================================================
@@ -365,10 +535,17 @@ Console.WriteLine();
 // builder set the FULL pane width, so the content measured at 320 and was
 // arranged at 304. Every pane made by ChromeBars.MakePane is read from the
 // source (id and width), with the width its builder sets, if any.
+// §59.27 (round 3): every pane now stands on a PADDED plate that keeps the
+// pane's outer width, so the content's room is the pane width less the plate's
+// left and right padding (read from CanvasPane.cs) less the gutter.
+// -p:Negative=PLATECLIP is round 2's width (the pane less the gutter only)
+// inside the new plate: the content would be clipped by the padding.
 #if NEGATIVE_CLIP
 Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER  ***NEGATIVE CONTROL: round 1 (builder width, margin gutter)*** ==");
+#elif NEGATIVE_PLATECLIP
+Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER  ***NEGATIVE CONTROL: round 2's width inside round 3's plate*** ==");
 #else
-Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER, NOT CLIPPED BY IT (TODO 8.21, screen run 27) ==");
+Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER AND INSIDE THE PLATE, NOT CLIPPED (TODO 8.21, screen run 27, §59.27) ==");
 #endif
 {
     var barsCode = CodeOf("src", "Quill", "Controls", "ChromeBars.cs");
@@ -383,14 +560,17 @@ Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER, NOT CLIPPED BY IT (TODO
         string? body = Member(barsCode, "private FrameworkElement " + builder + "()");
         var bw = body == null ? null : Regex.Match(body, @"varpanel=newStackPanel\{[^}]*Width=([\d.]+)");
         double? builderWidth = bw is { Success: true } ? double.Parse(bw.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+        // The room the content has: inside the plate's padding, beside the gutter.
+        double arranged = paneW - plateInset - gutter;
 #if NEGATIVE_CLIP
         // round 1: the builder's own width stood (restated from ff5563d: Layers
         // 320, Precision 340, Comments 300 - Comments was narrow enough to escape)
         double measured = builderWidth ?? id switch { "Layers" => 320, "Precision" => 340, "Comments" => 300, _ => paneW };
-        double arranged = paneW - gutter;                    // ... inside a margin of the gutter
+#elif NEGATIVE_PLATECLIP
+        // round 2: the pane less the gutter, as if there were no plate.
+        double measured = PanelPlacement.PaneContentWidth(paneW, gutter, 0);
 #else
-        double arranged = PanelPlacement.PaneContentWidth(paneW, gutter);
-        double measured = arranged;                          // MakePane sets the width outright
+        double measured = PanelPlacement.PaneContentWidth(paneW, gutter, plateInset);   // MakePane sets it outright
         if (builderWidth is { } w0)
         {   // a builder width would be overwritten by MakePane, but it must not exist
             Console.WriteLine($"  FAIL  {id}: {builder} still sets Width = {w0} on its content");
@@ -398,8 +578,8 @@ Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER, NOT CLIPPED BY IT (TODO
         }
 #endif
         double clipped = Math.Max(0, measured - arranged);
-        bool ok = clipped < 0.5 && arranged + gutter <= paneW + 0.01 && arranged > 0;
-        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {id} ({paneW} DIP): content laid out at {arranged}, measured {measured}, clipped {clipped} DIP, gutter {gutter}");
+        bool ok = clipped < 0.5 && measured + gutter + plateInset <= paneW + 0.01 && measured > 0;
+        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {id} ({paneW} DIP): room {arranged} (plate padding {plateInset}, gutter {gutter}), content laid out at {measured}, clipped {clipped} DIP");
         if (!ok) failed = true;
     }
 }
@@ -440,10 +620,10 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
             PinIn(wheel, "public PanelPlacement.Disc? Disc =>",
                   "_on && _layer.Visibility == Visibility.Visible ? new PanelPlacement.Disc(_centre.X, _centre.Y, PopOut * _scale)")),
         ("ToolWheel.Disc names RingIn nowhere", AbsentIn(wheel, "public PanelPlacement.Disc? Disc =>", "RingIn")),
-        ("ChromeBars.MakePane lays the content out at PaneContentWidth and lets the pane shrink",
+        ("ChromeBars.MakePane lays the content out at PaneContentWidth (less the plate's padding) and lets the pane shrink",
             PinIn(bars, "private CanvasPane MakePane(string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width)",
                   "var body = build();",
-                  "body.Width = PanelPlacement.PaneContentWidth(width, PaneScrollGutter);",
+                  "body.Width = PanelPlacement.PaneContentWidth(width, PaneScrollGutter, CanvasPane.PlateInsetX);",
                   "body.HorizontalAlignment = HorizontalAlignment.Left;",
                   "Content = body,",
                   "_layout.AllowShrink(id, pane.NaturalHeight, pane.FitHeight, PaneMinHeight);")),
@@ -461,10 +641,23 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
             PinIn(strip, "private static void OnPlainWheel(ScrollViewer strip, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, PlainWheelSeen seen)",
                   "if (!WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip: false)) return;",
                   "seen.Stamp = pt.Timestamp;", "ScrollPanel(strip, p.MouseWheelDelta);", "e.Handled = true;")),
-        ("StripScroll.ScrollPanel moves the nearest vertical ScrollViewer by PanelTarget",
+        ("StripScroll.ScrollPanel moves the nearest vertical ScrollViewer by PanelTarget, from the target in flight (§59.28)",
             PinIn(strip, "private static void ScrollPanel(ScrollViewer strip, int wheelDelta)",
-                  "WheelRoute.PanelTarget(panel.ScrollableHeight, panel.VerticalOffset, wheelDelta, WheelRoute.PanelPerNotch);",
-                  "panel.ChangeView(null, to, null, false);")),
+                  "var flight = InFlight(panel);",
+                  "double from = WheelRoute.PanelFrom(panel.VerticalOffset, flight.Live());",
+                  "WheelRoute.PanelTarget(panel.ScrollableHeight, from, wheelDelta, WheelRoute.PanelPerNotch);",
+                  "if (y is { } to && panel.ChangeView(null, to, null, false)) flight.Set(to);")),
+        ("StripScroll.ScrollPanel no longer measures a notch from the live offset alone",
+            AbsentIn(strip, "private static void ScrollPanel(ScrollViewer strip, int wheelDelta)",
+                     "WheelRoute.PanelTarget(panel.ScrollableHeight, panel.VerticalOffset,")),
+        ("StripScroll.InFlight forgets the target when the panel settles",
+            PinIn(strip, "private static PanelFlight InFlight(ScrollViewer panel)",
+                  "panel.ViewChanged += (_, e) => { if (!e.IsIntermediate) f.Clear(); };")),
+        ("CanvasPane pads its plate by the constants PlacementProof reads",
+            PinIn(CodeOf("src", "Quill", "Controls", "CanvasPane.cs"),
+                  "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",
+                  "Width = width,",
+                  "Padding = new Thickness(PlatePadLeft, PlatePadTop, PlatePadRight, PlatePadBottom),")),
         ("StripScroll.OnWheel: a plain notch the catcher missed still scrolls the panel; others go through StripTarget",
             PinIn(strip, "private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool verticalWheelMovesStrip, PlainWheelSeen seen)",
                   "if (WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip)) {",

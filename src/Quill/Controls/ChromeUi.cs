@@ -68,54 +68,59 @@ internal static class ChromeUi
     // rebuilds - exactly as it used to subscribe to ActualThemeChanged.
     // =====================================================================
 
-    public static bool IsDark => OnPage ? PageTheme.PageIsDark : PageTheme.IsDark;
+    public static bool IsDark => OnPane ? PageTheme.PaneIsDark : PageTheme.IsDark;
 
     // =====================================================================
-    // 2.1: THE ON-PAGE SCOPE.
+    // §59.27: THE PANE SCOPE (it was 2.1's ON-PAGE scope).
     //
     // Every factory below inks itself from Ink / Dim / Hairline / Wash, and for
     // the floating bars those are right: a bar's plate is PageTheme.Surface at
     // PlateAlpha, so its marks stand on a shell-derived ground and take a
     // shell-derived ink. §27 checked exactly that and left them alone.
     //
-    // CanvasPane is the consumer that breaks the assumption. It is BARE by a
-    // measured reference - no background, no border, no shadow - so its marks
-    // stand on the PAPER, and the same four tokens are then the wrong four. The
-    // Precision panel measured #F2F2F2 on #FCFCFC, 1.091:1, every word gone.
+    // CanvasPane is the consumer that needs different ones. 2.1 built it BARE -
+    // no background, on a measured reference - so its marks stood on the PAPER
+    // and this scope handed out the page's ink (PageTheme.OnPage). That left
+    // the page's own drawing running through the pane's words, and on
+    // Blueprint and Brown Paper no chrome ink reaches 4.5:1 bare. The owner's
+    // ruling of 2026-09-28 gives every pane an OPAQUE plate in the panel colour,
+    // so the scope now hands out the PANE's tokens (PageTheme.PaneInk /
+    // PaneCaption / PaneRule / PaneIsDark), each resolved against
+    // PageTheme.PaneFill and held to 4.5:1 (tools/PanelProof section 15).
     //
     // A SCOPE rather than a parameter on sixty factories, and rather than a
     // second copy of ChromeUi: these widgets already capture their colours at
     // BUILD time (see the note above), so "which ground is this being built
     // over" is answerable exactly when it is needed and nowhere else. The scope
-    // is opened around a bare pane's build and closed after it; nothing else in
-    // the app sees a different colour than it did before.
+    // is opened around a pane's build and closed after it; nothing else in the
+    // app sees a different colour than it did before.
     //
-    // Depth-counted, not a bool: a bare pane's build calls factories that call
+    // Depth-counted, not a bool: a pane's build calls factories that call
     // factories, and a nested scope that closed the outer one on exit would
     // hand the rest of the panel the shell's ink again.
     // =====================================================================
-    private static int _onPageDepth;
+    private static int _onPaneDepth;
 
-    /// <summary>True while a surface with NO PLATE is being built.</summary>
-    public static bool OnPage => _onPageDepth > 0;
+    /// <summary>True while a pane (on its plate) is being built.</summary>
+    public static bool OnPane => _onPaneDepth > 0;
 
-    /// <summary>Opens the on-page scope for the duration of a build. Always
-    /// use it with <c>using</c>: an exception inside a panel's build is caught
-    /// by <see cref="Quill.Controls.CanvasPane.Rebuild"/>, and a scope leaked
-    /// past it would re-ink the whole app.</summary>
-    public static IDisposable PageInk() => new PageInkScope();
+    /// <summary>Opens the pane scope for the duration of a build. Always use it
+    /// with <c>using</c>: an exception inside a panel's build is caught by
+    /// <see cref="Quill.Controls.CanvasPane.Rebuild"/>, and a scope leaked past
+    /// it would re-ink the whole app.</summary>
+    public static IDisposable PaneInk() => new PaneInkScope();
 
-    private sealed class PageInkScope : IDisposable
+    private sealed class PaneInkScope : IDisposable
     {
-        public PageInkScope() => _onPageDepth++;
-        public void Dispose() { if (_onPageDepth > 0) _onPageDepth--; }
+        public PaneInkScope() => _onPaneDepth++;
+        public void Dispose() { if (_onPaneDepth > 0) _onPaneDepth--; }
     }
 
-    public static Color Ink => OnPage ? PageTheme.OnPage : PageTheme.OnSurface;
+    public static Color Ink => OnPane ? PageTheme.PaneInk : PageTheme.OnSurface;
 
-    public static Color Dim => OnPage ? PageTheme.OnPageMuted : PageTheme.OnSurfaceMuted;
+    public static Color Dim => OnPane ? PageTheme.PaneCaption : PageTheme.OnSurfaceMuted;
 
-    public static Color Hairline => OnPage ? PageTheme.PageOutline : PageTheme.Outline;
+    public static Color Hairline => OnPane ? PageTheme.PaneRule : PageTheme.Outline;
 
     /// <summary>A translucent wash of the ink, for chip and swatch fills that
     /// have to sit on whatever the page happens to be. Alpha, not a mixed

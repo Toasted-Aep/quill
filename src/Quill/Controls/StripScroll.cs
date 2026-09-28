@@ -108,7 +108,12 @@ internal static class StripScroll
     }
 
     /// <summary>§59.13: scrolls the nearest ancestor ScrollViewer that scrolls
-    /// vertically - Settings' own panel scroller - by one wheel delta.</summary>
+    /// vertically - Settings' own panel scroller - by one wheel delta.
+    ///
+    /// <para>§59.28: measured from the target of the scroll still in flight
+    /// (<see cref="WheelRoute.PanelFrom"/>), not from the live offset, so fast
+    /// notches add up instead of re-asking for the target the panel is already
+    /// animating to.</para></summary>
     private static void ScrollPanel(ScrollViewer strip, int wheelDelta)
     {
         DependencyObject? at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(strip);
@@ -116,13 +121,43 @@ internal static class StripScroll
         {
             if (at is ScrollViewer panel && panel.VerticalScrollMode != ScrollMode.Disabled)
             {
-                double? y = WheelRoute.PanelTarget(panel.ScrollableHeight, panel.VerticalOffset,
+                var flight = InFlight(panel);
+                double from = WheelRoute.PanelFrom(panel.VerticalOffset, flight.Live());
+                double? y = WheelRoute.PanelTarget(panel.ScrollableHeight, from,
                                                     wheelDelta, WheelRoute.PanelPerNotch);
-                if (y is { } to) panel.ChangeView(null, to, null, false);
+                if (y is { } to && panel.ChangeView(null, to, null, false)) flight.Set(to);
                 return;
             }
             at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(at);
         }
+    }
+
+    /// <summary>§59.28: the vertical target a panel is animating to on the
+    /// wheel's behalf, or none. One per panel ScrollViewer, made the first time
+    /// a notch scrolls it.</summary>
+    private sealed class PanelFlight
+    {
+        private double? _target;
+        private long _at;
+        public void Set(double target) { _target = target; _at = Environment.TickCount64; }
+        public void Clear() => _target = null;
+        /// <summary>The target, while it is still trusted.</summary>
+        public double? Live() =>
+            _target is { } t && Environment.TickCount64 - _at <= WheelRoute.PendingLifetimeMs ? t : null;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ScrollViewer, PanelFlight> _flights = new();
+
+    private static PanelFlight InFlight(ScrollViewer panel)
+    {
+        if (_flights.TryGetValue(panel, out var f)) return f;
+        f = new PanelFlight();
+        _flights.Add(panel, f);
+        // The final ViewChanged is the panel settling - at the target, or
+        // wherever a scrollbar drag or a key took it instead - and either way
+        // the next notch is measured from where it really is.
+        panel.ViewChanged += (_, e) => { if (!e.IsIntermediate) f.Clear(); };
+        return f;
     }
 
     /// <summary>Gives an existing scroller the strip behaviour. Idempotent in the

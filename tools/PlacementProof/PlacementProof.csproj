@@ -18,6 +18,10 @@
                             (what screen run 27 measured)
          -p:Negative=CLIP   round 1's pane gutter: a margin round content laid
                             out at the full pane width (screen run 27's clip)
+         -p:Negative=PLATECLIP  round 2's content width inside round 3's padded
+                            plate (§59.27): clipped by the padding
+         -p:Negative=WHEELFAST  round 2's wheel: each notch from the live
+                            offset, so fast notches under-scroll (§59.28)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PlacementProof/PlacementProof.csproj -c Release [-p:Negative=X]

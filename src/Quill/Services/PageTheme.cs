@@ -234,6 +234,44 @@ public static class PageTheme
     /// under Restore Default Settings.</summary>
     public static Color OnPanelCaption => MutedWithFloor(OnPanel, Panel, 143, TextFloor);
 
+    // =====================================================================
+    // §59.27 (the owner's ruling, 2026-09-28: "Panes get a solid panel
+    // colour"). The canvas panes - Layers, Precision, Comments, every pane
+    // ChromeBars.MakePane builds - were BARE: no fill, their words inked with
+    // OnPage straight onto the paper, so the page's own ink ran through them
+    // (screen run 27 saw a seeded black bar hide the Z row's label) and on
+    // Blueprint and Brown Paper no chrome ink reaches 4.5:1 bare (§59.1). They
+    // now stand on an OPAQUE plate in the panel colour Settings, the mode bar
+    // and the status line already use, and every word on them is resolved
+    // against that plate and held to TextFloor. tools/PanelProof section 15.
+    // =====================================================================
+
+    /// <summary>§59.27: a pane's plate - <see cref="Panel"/>, fully opaque, so
+    /// nothing drawn on the page shows through it.</summary>
+    public static Color PaneFill => WithAlpha(Panel, 255);
+
+    /// <summary>§59.27: a pane's row text - headings, labels, switch labels,
+    /// chip labels, the title - resolved against <see cref="PaneFill"/> and held
+    /// to <see cref="TextFloor"/>.</summary>
+    public static Color PaneInk => LegibleOn(OnPanel, TextFloor, PaneFill);
+
+    /// <summary>§59.27: a pane's caption (and a disabled row's label) -
+    /// <see cref="OnPanelCaption"/>, which already clears
+    /// <see cref="TextFloor"/> on <see cref="Panel"/>.</summary>
+    public static Color PaneCaption => OnPanelCaption;
+
+    /// <summary>§59.27: a link on a pane - <see cref="PanelLink"/>, cleared on
+    /// the plate at rest and under the pointer. No pane draws one today; one
+    /// that does takes this.</summary>
+    public static Color PaneLink => PanelLink;
+
+    /// <summary>§59.27: hairlines on a pane.</summary>
+    public static Color PaneRule => PanelOutline;
+
+    /// <summary>§59.27: which side of the line the plate is on, for the stock
+    /// WinUI controls a pane hosts (the opacity and spacing Sliders).</summary>
+    public static bool PaneIsDark => PanelIsDark;
+
     /// <summary>The fill a stock WinUI button lays over its ground under the
     /// pointer (SubtleFillColorSecondary: 3.5% black on a light theme, 6% white
     /// on a dark one), approximated generously as 6.3% of the ink that stands
