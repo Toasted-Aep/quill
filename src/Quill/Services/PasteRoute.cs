@@ -20,7 +20,8 @@ public enum PasteAction
     /// <summary>The canvas clipboard (copied or cut writing and shapes).</summary>
     CanvasClipboard,
     /// <summary>Inside the box's <c>Paste</c> event: let the box's own default
-    /// paste run (<c>Handled</c> stays false).</summary>
+    /// paste run (<c>Handled</c> stays false). Only answered when the
+    /// clipboard holds neither text nor a bitmap.</summary>
     BoxDefault,
     /// <summary>This key press has already pasted (<see cref="PasteOnce"/>):
     /// <c>Handled = true</c> and nothing else, so neither this handler nor the
@@ -28,17 +29,24 @@ public enum PasteAction
     Swallow,
 }
 
-/// <summary>How a text lands in a box.</summary>
+/// <summary>How a text lands in a box. §59.19 (round 3): Quill never calls
+/// <c>Selection.Paste</c> any more - RichEdit's own best-format paste takes a
+/// clipboard's bitmap over its text - so every kind is inserted by
+/// <see cref="BoxPaste.Insert"/>, with the format chosen here.</summary>
 public enum TextInsert
 {
-    /// <summary><see cref="MarkdownRtf.Convert"/>, then the caret after it with
-    /// the caret's own character formatting put back.</summary>
+    /// <summary><see cref="MarkdownRtf.Convert"/>, a block on lines of its own,
+    /// then the caret after it with the caret's own character formatting put
+    /// back.</summary>
     Markdown,
-    /// <summary>The box's clipboard paste, formatting and all (RTF from Word or
-    /// a browser keeps its formatting this way).</summary>
-    ClipboardPaste,
-    /// <summary>Paste as plain text: the words only, typed at the caret in the
-    /// caret's formatting.</summary>
+    /// <summary>The clipboard's RTF, formatting and all (Word, Excel, a
+    /// browser that writes RTF).</summary>
+    Rtf,
+    /// <summary>The words, in the box's own formatting at the caret
+    /// (<c>SetText</c>, never typed, so overtype cannot eat what follows).</summary>
+    Text,
+    /// <summary>Paste as plain text: the words only, in the caret's
+    /// formatting, inserted like <see cref="Text"/>.</summary>
     PlainText,
 }
 
@@ -72,11 +80,16 @@ public readonly record struct ClipboardShape(bool HasBitmap, bool HasText, bool 
 /// Whatever order the handlers run in, and whether one of them runs twice,
 /// one key press inserts once.</para>
 ///
-/// <para><b>What wins.</b> With a box focused, TEXT wins: a clipboard holding
-/// both text and a bitmap (an Excel range does this) puts the text in the box
-/// and adds no image. With no box focused an image becomes a canvas object, as
-/// before. Rich formatting on the clipboard (RTF or HTML) wins over markdown:
-/// the text is converted from markdown only when the clipboard has neither.</para>
+/// <para><b>What wins.</b> With a box focused, or a Text-tool caret pending
+/// (§59.19), TEXT wins: a clipboard holding both text and a bitmap (an Excel
+/// range does this) puts the text in the box and adds no image. With neither,
+/// an image becomes a canvas object, as before - unless the clipboard holds
+/// Quill's OWN current canvas copy (<see cref="CanvasCopyMark"/>), which
+/// pastes back as editable ink and shapes (<see cref="ForImage"/>). RTF on the
+/// clipboard keeps its own formatting; text with a real markdown shape is
+/// converted even when HTML sits beside it (VS Code copies markdown with
+/// HTML); anything else goes in as words in the box's own format
+/// (<see cref="ForText"/>).</para>
 ///
 /// <para><b>Pure on purpose.</b> No WinUI: <c>tools/PasteProof</c> links this
 /// file and runs every key x clipboard shape x focus through a model of the
@@ -92,14 +105,27 @@ public static class PasteRoute
         // The box gets the key too, and its own Paste event is the only place
         // that can stop the box's own paste. So it owns the whole decision.
         if (boxFocused) return PasteAction.LeaveToBox;
-        // No box: images become canvas objects (unchanged).
-        if (clip.HasBitmap) return PasteAction.CanvasImage;
         // A blinking caret is not a focused box, so no box pastes on its own:
-        // the caret is materialised and the text goes in once (#5).
+        // the caret is materialised and the text goes in once (#5). §59.19:
+        // before the bitmap, the same as a focused box - an Excel range at a
+        // pending caret is its text, not a picture.
         if (pendingCaret && clip.HasText) return PasteAction.TextIntoBox;
+        // No box: images become canvas objects (unchanged); Quill's own copy
+        // is turned back into ink and shapes by ForImage.
+        if (clip.HasBitmap) return PasteAction.CanvasImage;
         if (clip.HasCanvasClipboard) return PasteAction.CanvasClipboard;
         return PasteAction.NotMine;
     }
+
+    /// <summary>§59.19 (older bug): what a <see cref="PasteAction.CanvasImage"/>
+    /// answer does once the clipboard's mark has been read. Quill puts a PNG
+    /// of every canvas copy on the system clipboard for other apps, so every
+    /// route used to paste that PNG back as a picture. When the clipboard holds
+    /// Quill's own CURRENT copy (<see cref="CanvasCopyMark.IsOurs"/>) the
+    /// canvas clipboard is pasted where the image would have gone; any other
+    /// picture is still a picture.</summary>
+    public static PasteAction ForImage(bool clipboardIsOwnCanvasCopy, bool hasCanvasClipboard)
+        => clipboardIsOwnCanvasCopy && hasCanvasClipboard ? PasteAction.CanvasClipboard : PasteAction.CanvasImage;
 
     /// <summary>The window's paste-as-plain-text accelerator (Ctrl+Shift+V by
     /// default). Only a focused box takes plain text.</summary>
@@ -113,19 +139,18 @@ public static class PasteRoute
     }
 
     /// <summary>The focused box's own <c>Paste</c> event: Ctrl+V, Shift+Insert,
-    /// the box's context menu, and whatever else the box treats as a paste.</summary>
-    /// <param name="selfPaste">True while Quill's own <c>Selection.Paste(0)</c>
-    /// is running. If that call raises this event, the paste in progress IS the
-    /// one paste, so it is let through untouched.</param>
+    /// the box's context menu, and whatever else the box treats as a paste.
+    /// §59.19: Quill no longer calls <c>Selection.Paste</c> itself, so this
+    /// event is never Quill's own paste coming back (round 2's
+    /// <c>selfPaste</c> is gone).</summary>
     /// <param name="fresh">This event won <see cref="PasteOnce.TryClaim"/> for
-    /// the current key press (not asked while <paramref name="selfPaste"/>).</param>
+    /// the current key press.</param>
     /// <param name="plain">The paste-as-plain-text chord is held: text goes in
     /// as plain text, and an image alone is not pasted at all - exactly what
     /// the plain accelerator does, so the answer does not depend on which of
     /// the two ran first.</param>
-    public static PasteAction ForBoxPasteEvent(ClipboardShape clip, bool selfPaste, bool fresh = true, bool plain = false)
+    public static PasteAction ForBoxPasteEvent(ClipboardShape clip, bool fresh = true, bool plain = false)
     {
-        if (selfPaste) return PasteAction.BoxDefault;
         if (!fresh) return PasteAction.Swallow;           // this key press already pasted
         // A box has the keyboard: the text is what the user is pasting INTO
         // it. An Excel range carries a bitmap beside its text; the image is
@@ -139,9 +164,13 @@ public static class PasteRoute
     }
 
     /// <summary>The canvas right-click menu's Paste.</summary>
+    /// <param name="boxFocused">§59.19 (older bug): a box was focused when the
+    /// menu OPENED and is still on the page (<see cref="MenuBoxFocused"/>) -
+    /// not whether it is focused now: the menu takes the focus, and the box
+    /// gives up being the active box on the next tick.</param>
     public static PasteAction ForContextMenu(bool boxFocused, ClipboardShape clip)
     {
-        if (boxFocused) return ForBoxPasteEvent(clip, selfPaste: false) switch
+        if (boxFocused) return ForBoxPasteEvent(clip) switch
         {
             PasteAction.BoxDefault => PasteAction.NotMine,   // nothing a box can take
             var a => a,
@@ -152,18 +181,26 @@ public static class PasteRoute
     }
 
     /// <summary>The canvas right-click menu's "Paste as plain text" (offered
-    /// only while a box is focused).</summary>
+    /// only when a box was focused as the menu opened).</summary>
     public static PasteAction ForContextMenuPlain(bool boxFocused, ClipboardShape clip)
         => boxFocused && clip.HasText ? PasteAction.TextIntoBox : PasteAction.NotMine;
 
-    /// <summary>How clipboard text lands in a box. Plain wins over everything;
-    /// then the clipboard's own formatting (RTF or HTML) wins over markdown;
-    /// only bare text that <see cref="LooksLikeMarkdown"/> is converted.</summary>
+    /// <summary>§59.19: the canvas menu acts on the box that was focused when
+    /// it opened, as long as that box is still on the page (an empty box is
+    /// removed when it loses the focus to the menu).</summary>
+    public static bool MenuBoxFocused(bool focusedAtOpen, bool stillOnPage) => focusedAtOpen && stillOnPage;
+
+    /// <summary>How clipboard text lands in a box (§59.19). Plain wins over
+    /// everything. RTF keeps its own formatting. Text with a real markdown
+    /// shape (<see cref="LooksLikeMarkdown"/>) is converted - with HTML beside
+    /// it or not (the owner's ruling: VS Code puts HTML beside the markdown it
+    /// copies). Everything else is words in the box's own format. The
+    /// clipboard's bitmap never decides it.</summary>
     public static TextInsert ForText(string? text, ClipboardShape clip = default, bool plain = false)
     {
         if (plain) return TextInsert.PlainText;
-        if (clip.HasRich) return TextInsert.ClipboardPaste;
-        return text != null && LooksLikeMarkdown(text) ? TextInsert.Markdown : TextInsert.ClipboardPaste;
+        if (clip.HasRtf) return TextInsert.Rtf;
+        return text != null && LooksLikeMarkdown(text) ? TextInsert.Markdown : TextInsert.Text;
     }
 
     /// <summary>Whether a key binding's chord is held right now: its key is
@@ -171,9 +208,10 @@ public static class PasteRoute
     public static bool ChordHeld(bool bindingKeyDown, int bindingModifiers, int heldModifiers)
         => bindingKeyDown && bindingModifiers == heldModifiers;
 
-    /// <summary>Plain text for <c>Selection.TypeText</c>: every line break
-    /// (CRLF, LF or CR) becomes the one paragraph mark RichEdit stores, CR.
-    /// Nothing else changes and nothing is dropped.</summary>
+    /// <summary>Plain text for the box: every line break (CRLF, LF or CR)
+    /// becomes the one paragraph mark RichEdit stores, CR. Nothing else
+    /// changes and nothing is dropped. (§59.19: inserted with <c>SetText</c>
+    /// by <see cref="BoxPaste"/>, no longer typed.)</summary>
     public static string ForTyping(string text)
         => text.Replace("\r\n", "\r", StringComparison.Ordinal).Replace('\n', '\r');
 
@@ -227,5 +265,47 @@ public sealed class PasteOnce
         if (nowMs - _claimedAt < WindowMs && nowMs >= _claimedAt) return false;
         _claimedAt = nowMs;
         return true;
+    }
+}
+
+/// <summary>
+/// §59.19 (older bug, owner's ruling 2026-09-28): QUILL KNOWS ITS OWN CANVAS
+/// COPY. A canvas copy or cut puts a PNG on the system clipboard for other
+/// apps, and beside it a private format, <see cref="Format"/>, carrying a
+/// token made fresh for that copy (<c>InkSurface.CanvasClipboardToken</c>).
+/// The clipboard holds Quill's own CURRENT copy only when the mark reads back
+/// with the token of the canvas clipboard held in memory now: a copy placed
+/// by another process (another Quill has other tokens), an older copy of this
+/// one, or anything else is not ours, and its picture is pasted as a picture.
+/// Pure, so tools/PasteProof can play every case; the clipboard itself is the
+/// screen run's.
+/// </summary>
+public static class CanvasCopyMark
+{
+    /// <summary>The private clipboard format name.</summary>
+    public const string Format = "Quill.CanvasCopy";
+
+    /// <summary>What is put in the private format for a copy with this token.</summary>
+    public static string Payload(string token) => "Quill canvas copy " + token;
+
+    /// <summary>A new token for a new canvas copy.</summary>
+    public static string NewToken() => Guid.NewGuid().ToString("N");
+
+    /// <summary>Whether the mark read back from the clipboard is the copy
+    /// whose token the canvas clipboard holds now. Null or empty on either
+    /// side is never ours; the comparison is ordinal.</summary>
+    public static bool IsOurs(string? markReadBack, string? currentToken)
+        => !string.IsNullOrEmpty(currentToken) && markReadBack != null
+           && markReadBack.Contains(Payload(currentToken), StringComparison.Ordinal);
+
+    /// <summary>The mark's bytes as text, whichever way the clipboard stored
+    /// the string: UTF-16 (little-endian) or UTF-8, a terminating NUL
+    /// dropped. Both readings are returned joined, so <see cref="IsOurs"/>
+    /// finds the payload in either.</summary>
+    public static string FromBytes(byte[] bytes)
+    {
+        string u16 = System.Text.Encoding.Unicode.GetString(bytes, 0, bytes.Length - (bytes.Length & 1)).TrimEnd('\0');
+        string u8 = System.Text.Encoding.UTF8.GetString(bytes).TrimEnd('\0');
+        return u16 + "\n" + u8;
     }
 }

@@ -12132,11 +12132,6 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
-    /// <summary>§59.4: while Quill's own <c>Selection.Paste(0)</c> runs. If that
-    /// call raises the box's Paste event, the paste in progress is the one
-    /// paste and is let through.</summary>
-    private bool _selfPaste;
-
     /// <summary>§59.10: one claim per key press, shared by the box's Paste
     /// event and the plain-paste accelerator.</summary>
     private readonly PasteOnce _pasteOnce = new();
@@ -12172,9 +12167,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private void OnTextBoxPaste(RichEditBox box, TextControlPasteEventArgs e)
     {
         var clip = ReadClipboardShape();
-        bool plain = !_selfPaste && PlainPasteChordHeld();
-        bool fresh = !_selfPaste && _pasteOnce.TryClaim(Environment.TickCount64);
-        switch (PasteRoute.ForBoxPasteEvent(clip, _selfPaste, fresh, plain))
+        bool plain = PlainPasteChordHeld();
+        bool fresh = _pasteOnce.TryClaim(Environment.TickCount64);
+        switch (PasteRoute.ForBoxPasteEvent(clip, fresh, plain))
         {
             case PasteAction.CanvasImage:
                 e.Handled = true;
@@ -12192,25 +12187,26 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
-    /// <summary>§59.4 / §59.10: THE one place clipboard text goes into a box.
-    /// Null target: the pending Text caret is materialised AFTER the clipboard
-    /// read, so the key that asked for it has finished routing first. How the
-    /// text goes in is <see cref="PasteRoute.ForText"/>: plain text is typed at
-    /// the caret in the caret's formatting; text with RTF or HTML beside it
-    /// goes in through one <c>Selection.Paste(0)</c>, formatting and all; bare
-    /// text with a real markdown shape goes in as rich text, the caret is put
-    /// after it, and the caret's own character formatting is put back so what
-    /// the user types next looks as it did before the paste (screen run 27: a
-    /// converted "#" left the run at \cf0\fs32 and everything typed after it
-    /// inherited that); anything else through <c>Selection.Paste(0)</c>.</summary>
+    /// <summary>§59.4 / §59.10 / §59.19: THE one place clipboard text goes into
+    /// a box. Null target: the pending Text caret is materialised AFTER the
+    /// clipboard read, so the key that asked for it has finished routing
+    /// first. <see cref="PasteRoute.ForText"/> chooses the format and
+    /// <see cref="BoxPaste.Insert"/> inserts it, once - RTF with its own
+    /// formatting, markdown converted (a block on lines of its own, the
+    /// caret's look put back), anything else as words in the box's own format.
+    /// §59.19: Quill no longer calls <c>Selection.Paste</c>, which took a
+    /// clipboard's bitmap over its text; tools/PasteEngineProof runs
+    /// <c>BoxPaste</c> against the engine.</summary>
     private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain)
     {
-        string? text = null;
+        string? text = null, rtf = null;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             if (content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
                 text = await content.GetTextAsync();
+            if (!plain && clip.HasRtf && content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf))
+                rtf = await content.GetRtfAsync();
         }
         catch { }
 
@@ -12222,42 +12218,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (target == null) return;   // §58.11 R1 refused it, and said so
         }
 
-        switch (PasteRoute.ForText(text, clip, plain))
-        {
-            case TextInsert.PlainText:
-                if (text == null) return;
-                try { target.Document.Selection.TypeText(PasteRoute.ForTyping(text)); }
-                catch (Exception ex) { ShowStatus("Failed to paste plain text: " + ex.Message); }
-                return;
-            case TextInsert.Markdown:
-            {
-                // §59.10: the clipboard paste below is a fallback for an insert
-                // that did NOT happen. Once SetText has gone through, the text is
-                // in the box, and a failure in the caret tidying after it must
-                // not fall through to a second insert.
-                Microsoft.UI.Text.ITextSelection? sel = null;
-                Microsoft.UI.Text.ITextCharacterFormat? caretFormat = null;
-                bool inserted = false;
-                try
-                {
-                    sel = target.Document.Selection;
-                    caretFormat = sel.CharacterFormat.GetClone();
-                    sel.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf,
-                        MarkdownRtf.Convert(text!, _library.DefaultFont, _library.DefaultFontSize));
-                    inserted = true;
-                }
-                catch { }
-                if (!inserted) break;   // nothing went in: the one clipboard paste below
-                try { sel!.Collapse(false); } catch { }   // the caret after the pasted text; nothing left selected
-                try { if (caretFormat != null) sel!.CharacterFormat.SetClone(caretFormat); } catch { }   // what is typed next keeps the caret's look
-                ShowStatus("Markdown pasted as rich text.");
-                return;
-            }
-        }
-        _selfPaste = true;
-        try { target.Document.Selection.Paste(0); }
-        catch { }
-        finally { _selfPaste = false; }
+        var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf,
+                                   _library.DefaultFont, _library.DefaultFontSize);
+        if (done == BoxPasteOutcome.Markdown) ShowStatus("Markdown pasted as rich text.");
+        else if (done == BoxPasteOutcome.Nothing && text != null) ShowStatus("Could not paste that text.");
     }
 
     /// <summary>CONCEPTS-REF 16.2's paperclip. The bar offers it only when the

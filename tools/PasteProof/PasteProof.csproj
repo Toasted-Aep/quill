@@ -19,8 +19,19 @@
          -p:Negative=BITMAPWINS   round 1's box event: a bitmap beside the text
                                wins, so an Excel range loses its text
          -p:Negative=RICHLOST  round 1's text decision: markdown converted even
-                               with RTF/HTML on the clipboard
+                               with RTF on the clipboard
          -p:Negative=LOOSEMD   round 1's markdown test: a lone "#" counts
+         -p:Negative=HTMLMD    round 2's text decision: HTML beside real
+                               markdown stops the conversion (59.19, ruling)
+         -p:Negative=CARETBITMAP  round 2's accelerator: the bitmap before a
+                               pending Text caret (59.19)
+         -p:Negative=OWNCOPY   before round 3: Quill's own canvas copy pastes
+                               back as a picture (59.19)
+         -p:Negative=MENUFOCUS before round 3: the canvas menu asks at click
+                               time whether the box is focused (59.19)
+
+       59.19: this harness models "the text went in". What the engine does
+       with each kind of insert is tools/PasteEngineProof's.
 
        Source pins come from ../Shared/SourcePins.cs (comments and #if false
        stripped, anchored to the calling member). They catch deletion and gross

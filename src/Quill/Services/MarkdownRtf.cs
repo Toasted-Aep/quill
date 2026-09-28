@@ -10,10 +10,12 @@ namespace Quill.Services;
 /// <list type="number">
 /// <item>Lines are SEPARATED by <c>\par</c> instead of each being ended by one,
 /// so the insert no longer adds a paragraph mark the clipboard did not have.
-/// A trailing newline in the clipboard still gives one.</item>
+/// A trailing newline in the clipboard still gives one. <i>(§59.19: now for
+/// inline-only text; a block ends every line, see below.)</i></item>
 /// <item>A plain line after a bullet line starts a fresh paragraph
 /// (<c>\pard\sl300\slmult1</c>, the spacing RichEdit itself writes for these
-/// boxes); the bullet properties used to run on into every later line.</item>
+/// boxes); the bullet properties used to run on into every later line.
+/// <i>(§59.19: every block line now starts with that <c>\pard</c>.)</i></item>
 /// <item>Characters above U+7FFF are written as RTF's signed 16-bit
 /// <c>\uN</c>, as the specification requires.</item>
 /// <item>The unknown word <c>\pars</c> is gone, and body text starts in the
@@ -27,10 +29,27 @@ namespace Quill.Services;
 /// group with a space that became text).</item>
 /// </list>
 /// Pure: <c>tools/PasteProof</c> links it and reads the output back with
-/// <see cref="RtfPlainText"/>.
+/// <see cref="RtfPlainText"/>; <c>tools/PasteEngineProof</c> inserts it into
+/// the RichEdit engine Quill ships through <see cref="BoxPaste"/>.
+///
+/// <para><b>§59.19 (round 3): BLOCKS.</b> Text with a heading or a list line
+/// (<see cref="HasBlock"/>) is a block. In a block EVERY line is ended by its
+/// own <c>\par</c> and starts with <c>\pard</c> and its own paragraph
+/// properties, so the last line keeps its bullet like every other (round 1
+/// and 2 separated the lines, and RichEdit gave the last one the paragraph
+/// format of whatever it landed in: <c>- only</c> was never a bullet). A
+/// trailing line break in the clipboard is that last line's own mark, not an
+/// extra empty paragraph. <see cref="BoxPaste"/> puts a block on lines of its
+/// own. Text with inline marks only (<c>**b**</c>, a code span) is not a
+/// block: its lines are still separated, so a single line pasted mid-line
+/// stays inline.</para>
 /// </summary>
 public static class MarkdownRtf
 {
+    /// <summary>The paragraph properties every block line starts from: the
+    /// spacing RichEdit itself writes for Quill's boxes.</summary>
+    public const string BlockPard = @"\pard\sl300\slmult1";
+
     public static string Convert(string md, string font, double defaultFontSize)
     {
         int bodyHalfPts = Math.Max(2, (int)(defaultFontSize * 2));
@@ -41,33 +60,61 @@ public static class MarkdownRtf
         sb.Append(@"{\colortbl ;\red26\green26\blue26;}");
         sb.Append(@"\viewkind4\uc1\f0\fs").Append(bodyHalfPts).Append(' ');
 
-        var lines = md.Split('\n');
-        bool inList = false;
-        for (int n = 0; n < lines.Length; n++)
+        var lines = new List<string>(md.Split('\n'));
+        if (HasBlock(md))
+        {
+            // §59.19: every line its own paragraph, the last one included.
+            if (lines.Count > 1 && lines[^1].TrimEnd('\r').Length == 0) lines.RemoveAt(lines.Count - 1);
+            foreach (var raw in lines)
+            {
+                var line = raw.TrimEnd('\r');
+                int h = HeadingLevel(line);
+                if (IsListItem(line))
+                    sb.Append(BlockPard).Append(@"{\pntext\f0\'B7\tab}{\*\pn\pnlvlblt\pnf0\pnindent0{\pntxtb\'B7}}\fi-360\li360 ")
+                      .Append(FormatInline(line[2..]));
+                else if (h > 0)
+                {
+                    sb.Append(BlockPard).Append(' ');
+                    Heading(sb, line[(h + 1)..], h == 1 ? 40 : h == 2 ? 32 : 28, bodyHalfPts);
+                }
+                else if (string.IsNullOrWhiteSpace(line))
+                    sb.Append(BlockPard).Append(' ');
+                else
+                    sb.Append(BlockPard).Append(' ').Append(FormatInline(line));
+                sb.Append(@"\par ");
+            }
+            sb.Append('}');
+            return sb.ToString();
+        }
+
+        // Inline marks only: the lines are SEPARATED (round 2), so one line
+        // pasted mid-line stays in the user's line.
+        for (int n = 0; n < lines.Count; n++)
         {
             if (n > 0) sb.Append(@"\par ");
             var line = lines[n].TrimEnd('\r');
             if (string.IsNullOrWhiteSpace(line)) continue;
-
-            bool isList = line.StartsWith("- ", StringComparison.Ordinal) || line.StartsWith("* ", StringComparison.Ordinal);
-            if (inList && !isList) sb.Append(@"\pard\sl300\slmult1 ");
-            inList = isList;
-
-            if (line.StartsWith("# ", StringComparison.Ordinal)) { Heading(sb, line[2..], 40, bodyHalfPts); continue; }
-            if (line.StartsWith("## ", StringComparison.Ordinal)) { Heading(sb, line[3..], 32, bodyHalfPts); continue; }
-            if (line.StartsWith("### ", StringComparison.Ordinal)) { Heading(sb, line[4..], 28, bodyHalfPts); continue; }
-
-            string content = line;
-            if (isList)
-            {
-                content = line[2..];
-                sb.Append(@"{\pntext\f0\'B7\tab}{\*\pn\pnlvlblt\pnf0\pnindent0{\pntxtb\'B7}}\fi-360\li360 ");
-            }
-            sb.Append(FormatInline(content));
+            sb.Append(FormatInline(line));
         }
         sb.Append('}');
         return sb.ToString();
     }
+
+    /// <summary>§59.19: the text has a line <see cref="Convert"/> turns into a
+    /// heading or a list item - a BLOCK, which goes on lines of its own.</summary>
+    public static bool HasBlock(string md)
+    {
+        foreach (var raw in md.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (HeadingLevel(line) > 0 || IsListItem(line)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The clipboard text ends with a line break: in a block, that
+    /// break is the last line's own paragraph mark.</summary>
+    public static bool EndsWithLineBreak(string md) => md.EndsWith('\n');
 
     /// <summary>1 to 3 for a heading line <see cref="Convert"/> turns into a
     /// heading - that many <c>#</c>, a space, then text that is not all
@@ -152,7 +199,10 @@ public static class MarkdownRtf
     // control words already written.
     private enum Kind { Plain, Literal, Rtf }
 
-    private static string FormatInline(string s)
+    /// <summary>One line's inline marks as RTF (code, bold, strike, italic),
+    /// the rest escaped. Public so tools/PasteEngineProof's round-2
+    /// restatement converts inline marks exactly as the app does.</summary>
+    public static string FormatInline(string s)
     {
         var parts = new List<(string Text, Kind Kind)> { (s, Kind.Plain) };
         // Code first, on the raw text, so nothing inside a code span is read as

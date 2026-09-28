@@ -12,11 +12,13 @@ using static QuillProof.SourcePins;
 //           text + bitmap, bitmap only, canvas clipboard, empty) x focus
 //           (a box, the canvas, a pending Text caret), through a model of
 //           every handler that gets the key, in every order, with the box's
-//           Paste event firing or not, the plain accelerator running once or
-//           twice, and Quill's own Selection.Paste(0) re-raising the event
-//           or not. Each scenario is checked for the NUMBER of inserts, WHERE
-//           they land and HOW the text goes in, against an oracle written
-//           here, not by calling the route.
+//           Paste event firing or not and the plain accelerator running once
+//           or twice. Each scenario is checked for the NUMBER of inserts,
+//           WHERE they land and HOW the text goes in, against an oracle
+//           written here, not by calling the route. §59.19: HOW is only the
+//           KIND chosen (TextInsert); what the engine then does with it is
+//           tools/PasteEngineProof's - this model assumes "the text went in",
+//           which is exactly how round 2 missed the picture.
 //   Part B  (TODO 8.20) the markdown test and the conversion.
 //   Part C  (TODO 8.22) a box's words from the RTF shapes RichEdit and Quill
 //           write, including screen run 26's own boxes, byte for byte.
@@ -48,25 +50,55 @@ static PasteAction Accel(bool box, bool caret, ClipboardShape c) =>
     : (box || (caret && c.HasText)) ? PasteAction.TextIntoBox
     : c.HasCanvasClipboard ? PasteAction.CanvasClipboard
     : PasteAction.NotMine;
-static PasteAction BoxEvent(ClipboardShape c, bool self, bool fresh, bool plain) => PasteAction.BoxDefault;
+static PasteAction BoxEvent(ClipboardShape c, bool fresh, bool plain) => PasteAction.BoxDefault;
+#else
+#if NEGATIVE_CARETBITMAP
+// Round 2 (3829eaf): the accelerator asked for the bitmap before the pending
+// Text caret, so an Excel range at a caret became a picture.
+Console.WriteLine("  NEGATIVE CONTROL CARETBITMAP: round 2's ForAccelerator order (bitmap before the caret)");
+static PasteAction Accel(bool box, bool caret, ClipboardShape c) =>
+    box ? PasteAction.LeaveToBox : c.HasBitmap ? PasteAction.CanvasImage
+    : (caret && c.HasText) ? PasteAction.TextIntoBox
+    : c.HasCanvasClipboard ? PasteAction.CanvasClipboard : PasteAction.NotMine;
 #else
 static PasteAction Accel(bool box, bool caret, ClipboardShape c) => PasteRoute.ForAccelerator(box, caret, c);
+#endif
 #if NEGATIVE_PLAINDOUBLE
 // Round 1 (ff5563d): the box's event knew nothing of the plain chord or of a
 // claim, and its bitmap came first.
-static PasteAction BoxEvent(ClipboardShape c, bool self, bool fresh, bool plain) =>
-    self ? PasteAction.BoxDefault : c.HasBitmap ? PasteAction.CanvasImage
+static PasteAction BoxEvent(ClipboardShape c, bool fresh, bool plain) =>
+    c.HasBitmap ? PasteAction.CanvasImage
     : c.HasText ? PasteAction.TextIntoBox : PasteAction.BoxDefault;
 #elif NEGATIVE_BITMAPWINS
 // Round 1's box event: the bitmap first, so an Excel range lost its text.
 Console.WriteLine("  NEGATIVE CONTROL BITMAPWINS: the box's Paste event puts the bitmap first");
-static PasteAction BoxEvent(ClipboardShape c, bool self, bool fresh, bool plain) =>
-    self ? PasteAction.BoxDefault : !fresh ? PasteAction.Swallow
+static PasteAction BoxEvent(ClipboardShape c, bool fresh, bool plain) =>
+    !fresh ? PasteAction.Swallow
     : c.HasBitmap ? PasteAction.CanvasImage
     : c.HasText ? PasteAction.TextIntoBox : PasteAction.BoxDefault;
 #else
-static PasteAction BoxEvent(ClipboardShape c, bool self, bool fresh, bool plain) => PasteRoute.ForBoxPasteEvent(c, self, fresh, plain);
+static PasteAction BoxEvent(ClipboardShape c, bool fresh, bool plain) => PasteRoute.ForBoxPasteEvent(c, fresh, plain);
 #endif
+#endif
+
+#if NEGATIVE_OWNCOPY
+// Before round 3: every image answer pasted the clipboard's picture, Quill's
+// own canvas copy included (the copied ink came back as a PNG).
+Console.WriteLine("  NEGATIVE CONTROL OWNCOPY: Quill's own canvas copy pastes as a picture");
+static PasteAction Image(bool own, bool canvasClip) => PasteAction.CanvasImage;
+static bool Ours(string? mark, string? token) => false;
+#else
+static PasteAction Image(bool own, bool canvasClip) => PasteRoute.ForImage(own, canvasClip);
+static bool Ours(string? mark, string? token) => CanvasCopyMark.IsOurs(mark, token);
+#endif
+
+#if NEGATIVE_MENUFOCUS
+// Before round 3: the canvas menu asked at CLICK time whether the box was
+// focused - and the menu had taken the focus when it opened.
+Console.WriteLine("  NEGATIVE CONTROL MENUFOCUS: the canvas menu re-checks the box's focus at click time");
+static bool MenuBox(bool focusedAtOpen, bool stillOnPage) => false;
+#else
+static bool MenuBox(bool focusedAtOpen, bool stillOnPage) => PasteRoute.MenuBoxFocused(focusedAtOpen, stillOnPage);
 #endif
 
 #if NEGATIVE_PLAINDOUBLE
@@ -83,10 +115,11 @@ static bool Claims() => true;
 
 #if NEGATIVE_RICHLOST
 // Round 1's text decision: markdown from the plain form, whatever else the
-// clipboard carried.
-Console.WriteLine("  NEGATIVE CONTROL RICHLOST: markdown converted even with RTF/HTML on the clipboard");
+// clipboard carried - RTF included.
+Console.WriteLine("  NEGATIVE CONTROL RICHLOST: markdown converted even with RTF on the clipboard");
 static TextInsert ForText(string? t, ClipboardShape c, bool plain) =>
-    plain ? TextInsert.PlainText : t != null && PasteRoute.LooksLikeMarkdown(t) ? TextInsert.Markdown : TextInsert.ClipboardPaste;
+    plain ? TextInsert.PlainText : t != null && PasteRoute.LooksLikeMarkdown(t) ? TextInsert.Markdown
+    : c.HasRtf ? TextInsert.Rtf : TextInsert.Text;
 static bool LooksMd(string t) => PasteRoute.LooksLikeMarkdown(t);
 #elif NEGATIVE_LOOSEMD
 // Round 1's markdown test, restated from ff5563d: any backtick, **, ~~, or a
@@ -96,8 +129,16 @@ static bool LooksMd(string t) =>
     t.Contains("**") || t.Contains("~~") || t.Contains('`') ||
     t.Split('\n').Any(l => l.StartsWith('#') || l.StartsWith("- ") || l.StartsWith("* "));
 static TextInsert ForText(string? t, ClipboardShape c, bool plain) =>
-    plain ? TextInsert.PlainText : c.HasRich ? TextInsert.ClipboardPaste
-    : t != null && LooksMd(t) ? TextInsert.Markdown : TextInsert.ClipboardPaste;
+    plain ? TextInsert.PlainText : c.HasRtf ? TextInsert.Rtf
+    : t != null && LooksMd(t) ? TextInsert.Markdown : TextInsert.Text;
+#elif NEGATIVE_HTMLMD
+// Round 2's text decision: HTML beside the text stopped markdown (the owner
+// ruled VS Code's HTML + markdown converts).
+Console.WriteLine("  NEGATIVE CONTROL HTMLMD: HTML beside the text stops markdown");
+static TextInsert ForText(string? t, ClipboardShape c, bool plain) =>
+    plain ? TextInsert.PlainText : c.HasRtf ? TextInsert.Rtf : c.HasHtml ? TextInsert.Text
+    : t != null && PasteRoute.LooksLikeMarkdown(t) ? TextInsert.Markdown : TextInsert.Text;
+static bool LooksMd(string t) => PasteRoute.LooksLikeMarkdown(t);
 #else
 static TextInsert ForText(string? t, ClipboardShape c, bool plain) => PasteRoute.ForText(t, c, plain);
 static bool LooksMd(string t) => PasteRoute.LooksLikeMarkdown(t);
@@ -108,31 +149,38 @@ static bool LooksMd(string t) => PasteRoute.LooksLikeMarkdown(t);
 // ---------------------------------------------------------------------
 Console.WriteLine("Part A: one key press, one paste (TODO 8.20)");
 
-var shapes = new (string Name, ClipboardShape Clip, string? Text, TextInsert RichKind)[]
+// Own: the clipboard holds Quill's OWN current canvas copy (§59.19, A4) -
+// what the async mark read in MainWindow.PasteImageAsync reports.
+var shapes = new (string Name, ClipboardShape Clip, string? Text, TextInsert RichKind, bool Own)[]
 {
     // RichKind: how the text must go in when it is not a plain paste - the
-    // ORACLE, written by hand from the rules in §59.10, not computed.
-    ("plain 'plain words'",           new(false, true,  false),             "plain words",       TextInsert.ClipboardPaste),
-    ("plain '!'",                     new(false, true,  false),             "!",                 TextInsert.ClipboardPaste),
-    ("plain '#'",                     new(false, true,  false),             "#",                 TextInsert.ClipboardPaste),
-    ("markdown-looking plain",        new(false, true,  false),             "# Title\n- item\n**b**", TextInsert.Markdown),
-    ("RTF, markdown-looking plain",   new(false, true,  false, true, false), "# Title\n- item",  TextInsert.ClipboardPaste),
-    ("HTML, markdown-looking plain",  new(false, true,  false, false, true), "**bold** `x`",     TextInsert.ClipboardPaste),
-    ("text + bitmap (Excel range)",   new(true,  true,  false, true, true),  "A1\tB1\r\nA2\tB2", TextInsert.ClipboardPaste),
-    ("text + bitmap, no rich",        new(true,  true,  false),             "- a\n- b",          TextInsert.Markdown),
-    ("bitmap only",                   new(true,  false, false),             null,                TextInsert.ClipboardPaste),
-    ("canvas clipboard only",         new(false, false, true),              null,                TextInsert.ClipboardPaste),
-    ("text + canvas clipboard",       new(false, true,  true),              "plain words",       TextInsert.ClipboardPaste),
-    ("empty",                         new(false, false, false),             null,                TextInsert.ClipboardPaste),
+    // ORACLE, written by hand from the rules in §59.10 and §59.19, not computed.
+    ("plain 'plain words'",           new(false, true,  false),             "plain words",       TextInsert.Text, false),
+    ("plain '!'",                     new(false, true,  false),             "!",                 TextInsert.Text, false),
+    ("plain '#'",                     new(false, true,  false),             "#",                 TextInsert.Text, false),
+    ("markdown-looking plain",        new(false, true,  false),             "# Title\n- item\n**b**", TextInsert.Markdown, false),
+    ("RTF, markdown-looking plain",   new(false, true,  false, true, false), "# Title\n- item",  TextInsert.Rtf, false),
+    ("HTML, real markdown (VS Code)", new(false, true,  false, false, true), "**bold** `x`",     TextInsert.Markdown, false),
+    ("HTML, ordinary words",          new(false, true,  false, false, true), "plain words",      TextInsert.Text, false),
+    ("text + bitmap (Excel range)",   new(true,  true,  false, true, true),  "A1\tB1\r\nA2\tB2", TextInsert.Rtf, false),
+    ("text + bitmap, no rich",        new(true,  true,  false),             "A1\tB1",            TextInsert.Text, false),
+    ("markdown + bitmap, no rich",    new(true,  true,  false),             "- a\n- b",          TextInsert.Markdown, false),
+    ("HTML + text + bitmap",          new(true,  true,  false, false, true), "A1 B1",            TextInsert.Text, false),
+    ("bitmap only (another app)",     new(true,  false, false),             null,                TextInsert.Text, false),
+    ("bitmap + canvas clipboard, another app's picture", new(true, false, true), null,           TextInsert.Text, false),
+    ("Quill's own canvas copy",       new(true,  false, true),              null,                TextInsert.Text, true),
+    ("canvas clipboard only",         new(false, false, true),              null,                TextInsert.Text, false),
+    ("text + canvas clipboard",       new(false, true,  true),              "plain words",       TextInsert.Text, false),
+    ("empty",                         new(false, false, false),             null,                TextInsert.Text, false),
 };
 
 // Where an insert lands, and how the text went in (null: not text).
-// BoxNative is the box's own default paste, formatting and all.
+// BoxNative is the box's own default paste; BoxInlineImage a picture in it.
 var keys = new[] { "Ctrl+V", "Shift+Insert", "Ctrl+Shift+V", "box menu Paste", "canvas menu Paste", "canvas menu Paste as plain text" };
 var focuses = new[] { "box", "canvas", "caret" };
 
-List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardShape clip, string? text,
-                                          bool eventFires, bool reraises, int plainReps, bool boxFirst)
+List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardShape clip, string? text, bool own,
+                                          bool eventFires, int plainReps, bool boxFirst)
 {
     var got = new List<(string, TextInsert?)>();
     var once = new PasteOnce();
@@ -142,37 +190,34 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
     void Text(bool plain)
     {
         if (!clip.HasText || text == null) return;                 // nothing to insert
-        var kind = ForText(text, clip, plain);
-        if (kind == TextInsert.ClipboardPaste && box && reraises && eventFires)
-        {
-            // Selection.Paste(0) raises the box's event again, under _selfPaste.
-            var again = BoxEvent(clip, true, false, false);
-            if (again == PasteAction.BoxDefault) got.Add(("BoxText", kind));
-            else Act(again, plain);
-            return;
-        }
-        got.Add(("BoxText", kind));
+        got.Add(("BoxText", ForText(text, clip, plain)));
     }
     void Act(PasteAction a, bool plain)
     {
         switch (a)
         {
-            case PasteAction.CanvasImage: got.Add(("CanvasImage", null)); break;
+            // §59.19: an image answer reads the clipboard's mark first
+            case PasteAction.CanvasImage:
+                got.Add(Image(own, clip.HasCanvasClipboard) == PasteAction.CanvasClipboard ? ("CanvasClip", null) : ("CanvasImage", null));
+                break;
             case PasteAction.CanvasClipboard: got.Add(("CanvasClip", null)); break;
             case PasteAction.TextIntoBox: Text(plain); break;
         }
     }
     void Native()
     {
-        if (clip.HasText) got.Add(("BoxNative", TextInsert.ClipboardPaste));
+        // The box's own paste, as the engine does it (tools/PasteEngineProof
+        // A2): RTF first, then a bitmap over the text.
+        if (clip.HasRtf) got.Add(("BoxNative", TextInsert.Rtf));
         else if (clip.HasBitmap) got.Add(("BoxInlineImage", null));
+        else if (clip.HasText) got.Add(("BoxNative", TextInsert.Text));
     }
     void BoxKey(bool chord)
     {
         now += 1;
         if (!eventFires) { Native(); return; }
         bool fresh = !Claims() || once.TryClaim(now);
-        var a = BoxEvent(clip, false, fresh, chord);
+        var a = BoxEvent(clip, fresh, chord);
         if (a == PasteAction.BoxDefault) Native();
         else Act(a, chord);
     }
@@ -182,6 +227,9 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
         bool fresh = box && (!Claims() || once.TryClaim(now));
         Act(PlainAccel(box, clip, fresh), true);
     }
+    // §59.19 (A5): the canvas menu took the focus when it opened; it acts on
+    // the box that was focused THEN (still on the page).
+    bool menuBox = MenuBox(box, true);
 
     var handlers = new List<Action>();
     switch (key)
@@ -205,10 +253,10 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
             if (box) handlers.Add(() => BoxKey(false));
             break;
         case "canvas menu Paste":
-            handlers.Add(() => Act(PasteRoute.ForContextMenu(box, clip), false));
+            handlers.Add(() => Act(PasteRoute.ForContextMenu(menuBox, clip), false));
             break;
         case "canvas menu Paste as plain text":
-            handlers.Add(() => Act(PasteRoute.ForContextMenuPlain(box, clip), true));
+            if (menuBox) handlers.Add(() => Act(PasteRoute.ForContextMenuPlain(menuBox, clip), true));   // offered only then
             break;
     }
     if (boxFirst) handlers.Reverse();
@@ -219,11 +267,12 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
 // For Ctrl+Shift+V the box's "event fires = false" case means the box does
 // not treat the key as a paste at all; for the others it means the event is
 // not raised and the box's own paste runs unannounced.
-List<(string Dest, TextInsert? Kind)> Expected(string key, string focus, (string Name, ClipboardShape Clip, string? Text, TextInsert RichKind) s, bool eventFires)
+List<(string Dest, TextInsert? Kind)> Expected(string key, string focus, (string Name, ClipboardShape Clip, string? Text, TextInsert RichKind, bool Own) s, bool eventFires)
 {
     var c = s.Clip;
     bool text = c.HasText;
     var e = new List<(string, TextInsert?)>();
+    (string, TextInsert?) image = s.Own ? ("CanvasClip", null) : ("CanvasImage", null);   // A4
     if (focus == "box")
     {
         bool plainKey = key is "Ctrl+Shift+V" or "canvas menu Paste as plain text";
@@ -231,24 +280,25 @@ List<(string Dest, TextInsert? Kind)> Expected(string key, string focus, (string
         bool viaEvent = key is "Ctrl+V" or "Shift+Insert" or "box menu Paste";
         if (viaEvent && !eventFires)
         {   // not the documented path: the box pastes by itself, once
-            if (text) e.Add(("BoxNative", TextInsert.ClipboardPaste));
+            if (c.HasRtf) e.Add(("BoxNative", TextInsert.Rtf));
             else if (c.HasBitmap) e.Add(("BoxInlineImage", null));
+            else if (text) e.Add(("BoxNative", TextInsert.Text));
             return e;
         }
         if (text) e.Add(("BoxText", s.RichKind));                 // TEXT WINS in a focused box
-        else if (c.HasBitmap) e.Add(("CanvasImage", null));
+        else if (c.HasBitmap) e.Add(image);
         return e;
     }
     if (key == "Ctrl+V")
     {
-        if (c.HasBitmap) e.Add(("CanvasImage", null));             // no box: the canvas behaviour
-        else if (focus == "caret" && text) e.Add(("BoxText", s.RichKind));
+        if (focus == "caret" && text) e.Add(("BoxText", s.RichKind));   // A6: a pending caret takes TEXT first
+        else if (c.HasBitmap) e.Add(image);                       // no box: the canvas behaviour
         else if (c.HasCanvasClipboard) e.Add(("CanvasClip", null));
         return e;
     }
     if (key == "canvas menu Paste")
     {
-        if (c.HasBitmap) e.Add(("CanvasImage", null));
+        if (c.HasBitmap) e.Add(image);
         else if (c.HasCanvasClipboard) e.Add(("CanvasClip", null));
     }
     return e;
@@ -262,13 +312,12 @@ foreach (var key in keys)
 foreach (var focus in focuses)
 foreach (var s in shapes)
 foreach (bool fires in new[] { true, false })
-foreach (bool reraises in new[] { false, true })
 foreach (int reps in new[] { 1, 2 })
 foreach (bool boxFirst in new[] { false, true })
 {
     if (key == "box menu Paste" && focus != "box") continue;       // no box, no box menu
     if (reps == 2 && key != "Ctrl+Shift+V") continue;
-    var got = Run(key, focus, s.Clip, s.Text, fires, reraises, reps, boxFirst);
+    var got = Run(key, focus, s.Clip, s.Text, s.Own, fires, reps, boxFirst);
     var want = Expected(key, focus, s, fires);
     scen++;
     if (got.Count > 1) doubles++;
@@ -276,7 +325,7 @@ foreach (bool boxFirst in new[] { false, true })
     {
         scenFail++;
         if (scenFail <= 12)
-            Check($"A1 {key}, focus {focus}, {s.Name}, eventFires={fires}, reraise={reraises}, plainAccelRuns={reps}, boxFirst={boxFirst}",
+            Check($"A1 {key}, focus {focus}, {s.Name}, eventFires={fires}, plainAccelRuns={reps}, boxFirst={boxFirst}",
                   false, $"got {Fmt(got)}; want {Fmt(want)}");
     }
 }
@@ -287,31 +336,36 @@ Console.WriteLine($"  {scen} scenarios, {scenFail} wrong, {doubles} with more th
 // Named cases.
 var sPlain = new ClipboardShape(false, true, false);
 Check("A2 screen run 27: Ctrl+Shift+V 'y' into a focused box, box raises its event, either order: one plain insert (was 'yy')",
-      Run("Ctrl+Shift+V", "box", sPlain, "y", true, false, 1, false).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.PlainText) }) &&
-      Run("Ctrl+Shift+V", "box", sPlain, "y", true, false, 1, true).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.PlainText) }));
+      Run("Ctrl+Shift+V", "box", sPlain, "y", false, true, 1, false).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.PlainText) }) &&
+      Run("Ctrl+Shift+V", "box", sPlain, "y", false, true, 1, true).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.PlainText) }));
 Check("A3 Ctrl+Shift+V if the accelerator runs twice and the box ignores the key: one insert",
       Run("Ctrl+Shift+V", "box", sPlain, "y", false, false, 2, false).Count == 1);
 Check("A4 '!' Ctrl+V into a focused box: once (run 26's '!!')",
-      Run("Ctrl+V", "box", sPlain, "!", true, false, 1, false).Count == 1);
-Check("A5 '#' Ctrl+V into a focused box: once, and NOT as markdown (run 27: 'Markdown pasted as rich text.')",
-      Run("Ctrl+V", "box", sPlain, "#", true, false, 1, false).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.ClipboardPaste) }));
+      Run("Ctrl+V", "box", sPlain, "!", false, true, 1, false).Count == 1);
+Check("A5 '#' Ctrl+V into a focused box: once, words in the box's format, NOT markdown (run 27: 'Markdown pasted as rich text.')",
+      Run("Ctrl+V", "box", sPlain, "#", false, true, 1, false).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.Text) }));
 var excel = new ClipboardShape(true, true, false, true, true);
-Check("A6 an Excel range (text + bitmap) into a focused box: the text, no image",
-      Run("Ctrl+V", "box", excel, "A1\tB1", true, false, 1, false).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.ClipboardPaste) }));
+Check("A6 an Excel range (RTF + text + bitmap) into a focused box: the RTF, no image",
+      Run("Ctrl+V", "box", excel, "A1\tB1", false, true, 1, false).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.Rtf) }));
 Check("A7 an Excel range with NO box focused: a canvas image (unchanged)",
-      Run("Ctrl+V", "canvas", excel, "A1\tB1", true, false, 1, false).SequenceEqual(new[] { ("CanvasImage", (TextInsert?)null) }));
-Check("A8 Word RTF whose plain form is '# Heading': the box's paste, formatting and all, not markdown",
-      ForText("# Heading", new(false, true, false, true, false), false) == TextInsert.ClipboardPaste);
-Check("A9 a browser's HTML whose plain form is '**b**': not markdown",
-      ForText("**b**", new(false, true, false, false, true), false) == TextInsert.ClipboardPaste);
+      Run("Ctrl+V", "canvas", excel, "A1\tB1", false, true, 1, false).SequenceEqual(new[] { ("CanvasImage", (TextInsert?)null) }));
+Check("A8 Word RTF whose plain form is '# Heading': the RTF, formatting and all, not markdown",
+      ForText("# Heading", new(false, true, false, true, false), false) == TextInsert.Rtf);
+Check("A9 (59.19, ruling) HTML beside real markdown '**b**' (VS Code): converted",
+      ForText("**b**", new(false, true, false, false, true), false) == TextInsert.Markdown);
+Check("A9b HTML beside ordinary words: words in the box's format",
+      ForText("plain words", new(false, true, false, false, true), false) == TextInsert.Text);
 Check("A10 genuine markdown with no rich format is still converted",
       ForText("# Heading\n- one\n- two", sPlain, false) == TextInsert.Markdown);
-Check("A11 Quill's own Paste(0) re-entering the box's event is let through",
-      BoxEvent(sPlain, true, false, false) == PasteAction.BoxDefault);
+Check("A11 (59.19) text + bitmap with NO RTF: words, never RichEdit's own paste (which takes the bitmap)",
+      ForText("A1\tB1", new(true, true, false), false) == TextInsert.Text);
 foreach (bool b in new[] { false, true })
 foreach (bool t in new[] { false, true })
     Check($"A12 Ctrl+V's accelerator with a box focused leaves it to the box (bitmap={b} text={t})",
           Accel(true, false, new(b, t, true)) == PasteAction.LeaveToBox);
+var textBitmap = new ClipboardShape(true, true, false);
+Check("A12b (59.19, A6) a pending Text caret takes the TEXT of text + bitmap, as a focused box does",
+      Accel(false, true, textBitmap) == PasteAction.TextIntoBox && Accel(false, false, textBitmap) == PasteAction.CanvasImage);
 
 // PasteOnce, on its own.
 {
@@ -328,7 +382,31 @@ Check("A15 ChordHeld: the key down and exactly the binding's modifiers",
       !PasteRoute.ChordHeld(false, 1 | 4, 1 | 4) && !PasteRoute.ChordHeld(true, 1 | 4, 1 | 4 | 2));
 Check("A16 ForTyping: every line break becomes one CR, nothing dropped",
       PasteRoute.ForTyping("a\r\nb\nc\rd") == "a\rb\rc\rd" && PasteRoute.ForTyping("") == "");
-Check("A17 no clipboard text reads as a clipboard paste", ForText(null, default, false) == TextInsert.ClipboardPaste);
+Check("A17 no clipboard text reads as words (nothing to insert)", ForText(null, default, false) == TextInsert.Text);
+
+// §59.19 (A4): Quill's own canvas copy, by its mark.
+{
+    string t1 = CanvasCopyMark.NewToken(), t2 = CanvasCopyMark.NewToken();
+    string mark = CanvasCopyMark.Payload(t1);
+    Check("A18 the mark of the CURRENT copy is ours", Ours(mark, t1));
+    Check("A18b an OLDER copy's mark (another token) is not ours", !Ours(mark, t2) && t1 != t2);
+    Check("A18c no mark, an empty mark, or no canvas copy in memory: not ours",
+          !Ours(null, t1) && !Ours("", t1) && !Ours(mark, null) && !Ours(mark, ""));
+    Check("A18d another process's mark (another Quill, another token) is not ours", !Ours(CanvasCopyMark.Payload(CanvasCopyMark.NewToken()), t1));
+    Check("A18e the mark reads back whether the clipboard stored the string as UTF-16 or UTF-8, NUL-terminated or not",
+          Ours(CanvasCopyMark.FromBytes(System.Text.Encoding.Unicode.GetBytes(mark + "\0")), t1)
+          && Ours(CanvasCopyMark.FromBytes(System.Text.Encoding.UTF8.GetBytes(mark)), t1)
+          && !Ours(CanvasCopyMark.FromBytes(System.Text.Encoding.UTF8.GetBytes(CanvasCopyMark.Payload(t2))), t1));
+    Check("A18f ours pastes the canvas clipboard; ours with no canvas clipboard in memory, or anyone else's, is a picture",
+          Image(true, true) == PasteAction.CanvasClipboard && Image(true, false) == PasteAction.CanvasImage
+          && Image(false, true) == PasteAction.CanvasImage);
+}
+// §59.19 (A5): the canvas menu's box.
+Check("A19 the canvas menu acts on the box focused when it OPENED, if it is still on the page",
+      MenuBox(true, true) && !MenuBox(true, false) && !MenuBox(false, true));
+Check("A19b with a box focused at open time, the menu's Paste as plain text puts the words in it; Paste puts the text in it",
+      Run("canvas menu Paste as plain text", "box", sPlain, "y", false, true, 1, false).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.PlainText) })
+      && Run("canvas menu Paste", "box", sPlain, "y", false, true, 1, false).SequenceEqual(new[] { ("BoxText", (TextInsert?)TextInsert.Text) }));
 
 // ---------------------------------------------------------------------
 // Part B - the markdown test and the conversion
@@ -427,7 +505,10 @@ var r1 = Md("#");
 Check("B2 '#' converts with NO paragraph mark (run 26 got '#' plus a new paragraph)", Pars(r1) == 0, Show(r1));
 Check("B2b '#' reads back as '#'", RtfPlainText.Extract(r1) == "#", Show(RtfPlainText.Extract(r1)));
 var r2 = Md("# Title\nbody");
-Check("B3 heading + body: exactly one paragraph mark", Pars(r2) == 1, Show(r2));
+Check("B3 (59.19) heading + body is a BLOCK: each of its two lines ends with its own paragraph mark", Pars(r2) == 2, Show(r2));
+Check("B3d (59.19) a one-line block '- only' ends with its mark (round 2 gave none, so no bullet)", Pars(Md("- only")) == 1, Show(Md("- only")));
+Check("B3e (59.19) a block's trailing newline is its last line's own mark, not an extra paragraph", Pars(Md("- a\n- b\n")) == 2 && Pars(Md("- a\n- b")) == 2);
+Check("B3f (59.19) inline-only text is not a block: one line has no mark, two lines one", Pars(Md("**b**")) == 0 && Pars(Md("**a**\nb")) == 1);
 Check("B3b heading is 20pt bold and the body returns to the default size", r2.Contains(@"\fs40\b Title\b0\fs32"), Show(r2));
 Check("B3c reads back 'Title\\nbody'", RtfPlainText.Extract(r2) == "Title\nbody", Show(RtfPlainText.Extract(r2)));
 var r3 = Md("a\n");
@@ -607,39 +688,64 @@ Absent("the canvas menu's Paste as plain text types nothing itself", mw, "privat
 Pin("the box's Paste event reads the plain chord, claims the key press, and decides with ForBoxPasteEvent",
     mw, "private void OnTextBoxPaste(RichEditBox box, TextControlPasteEventArgs e)",
     "var clip = ReadClipboardShape();",
-    "bool plain = !_selfPaste && PlainPasteChordHeld();",
-    "bool fresh = !_selfPaste && _pasteOnce.TryClaim(Environment.TickCount64);",
-    "switch (PasteRoute.ForBoxPasteEvent(clip, _selfPaste, fresh, plain))",
+    "bool plain = PlainPasteChordHeld();",
+    "bool fresh = _pasteOnce.TryClaim(Environment.TickCount64);",
+    "switch (PasteRoute.ForBoxPasteEvent(clip, fresh, plain))",
     "case PasteAction.CanvasImage: e.Handled = true; _ = PasteImageAsync(); return;",
     "case PasteAction.TextIntoBox: e.Handled = true; _ = PasteTextIntoBoxAsync(box, clip, plain); return;",
     "case PasteAction.Swallow: e.Handled = true; return;");
-Pin("the plain chord is read from the PastePlain binding",
+Pin("the plain chord is read from the PastePlain binding, with Ctrl, Shift and Alt each read",
     mw, "private bool PlainPasteChordHeld()",
+    "if (Down(VKey.Control)) mods |= VMod.Control;",
+    "if (Down(VKey.Shift)) mods |= VMod.Shift;",
+    "if (Down(VKey.Menu)) mods |= VMod.Menu;",
     "foreach (var b in EffectiveBinds(KeyPresetId(_library.KeyPreset)))",
     "if (b.Id == \"PastePlain\" && PasteRoute.ChordHeld(Down(b.Key), (int)b.Mods, (int)mods)) return true;");
-Pin("the clipboard shape carries RTF and HTML",
+Pin("the clipboard shape reads a bitmap, text, RTF and HTML, and carries them all",
     mw, "private static ClipboardShape ReadClipboardShape()",
+    "hasBitmap = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap);",
+    "hasText = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text);",
     "hasRtf = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf);",
     "hasHtml = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Html);",
     "return new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml);");
-Pin("the one inserter: ForText decides; plain is typed; markdown keeps the caret's formatting; else one Paste(0) under _selfPaste",
+Pin("the one inserter (59.19): the text and the RTF read, then ForText and ONE BoxPaste.Insert",
     mw, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain)",
-    "switch (PasteRoute.ForText(text, clip, plain))",
-    "case TextInsert.PlainText:",
-    "target.Document.Selection.TypeText(PasteRoute.ForTyping(text));",
-    "case TextInsert.Markdown:",
-    "caretFormat = sel.CharacterFormat.GetClone();",
-    "sel.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf, MarkdownRtf.Convert(text!, _library.DefaultFont, _library.DefaultFontSize));",
-    "inserted = true; } catch { }",
-    "if (!inserted) break;",
-    "try { sel!.Collapse(false); } catch { }",
-    "try { if (caretFormat != null) sel!.CharacterFormat.SetClone(caretFormat); } catch { }",
-    "return; }",
-    "_selfPaste = true; try { target.Document.Selection.Paste(0); }",
-    "finally { _selfPaste = false; }");
-Check("D exactly one Selection.Paste( in MainWindow's code", Count(mw, "Selection.Paste(") == 1, Count(mw, "Selection.Paste(").ToString());
-Check("D no Selection.Paste( in InkSurface's code", Count(ink, "Selection.Paste(") == 0);
+    "text = await content.GetTextAsync();",
+    "rtf = await content.GetRtfAsync();",
+    "var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf, _library.DefaultFont, _library.DefaultFontSize);");
+Absent("the one inserter inserts nothing itself: no Selection, SetText, TypeText or Paste of its own",
+    mw, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain)",
+    "Selection.", "SetText(", "TypeText(", ".Paste(");
+
+// §59.19 (A8): guards against ADDED lines, not only deletions. A pin finds
+// its needles in order; these count, so a second call or a reassignment
+// added beside a pinned line is caught.
+int CountIn(string code, string member, string needle) => Member(code, member) is { } body ? Count(body, needle) : -1;
+const string accelSig = "private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)";
+const string plainSig = "private void PastePlainTextAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)";
+const string boxSig = "private void OnTextBoxPaste(RichEditBox box, TextControlPasteEventArgs e)";
+const string insSig = "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain)";
+Check("D (A8) Ctrl+V's accelerator calls PasteTextIntoBoxAsync at most once, and never names LeaveToBox (round 1's C2 double)",
+      CountIn(mw, accelSig, "PasteTextIntoBoxAsync(") == 1 && CountIn(mw, accelSig, "LeaveToBox") == 0 && CountIn(mw, accelSig, "ActiveTextBox") == 0,
+      $"{CountIn(mw, accelSig, "PasteTextIntoBoxAsync(")} calls, LeaveToBox named {CountIn(mw, accelSig, "LeaveToBox")}, ActiveTextBox {CountIn(mw, accelSig, "ActiveTextBox")}");
+Check("D (A8) the box's Paste event: 'fresh' and 'plain' are each assigned once, and it inserts through one call",
+      CountIn(mw, boxSig, "fresh=") == 1 && CountIn(mw, boxSig, "plain=") == 1 && CountIn(mw, boxSig, "PasteTextIntoBoxAsync(") == 1
+      && CountIn(mw, boxSig, "PasteImageAsync(") == 1 && CountIn(mw, boxSig, "TryClaim(") == 1,
+      $"fresh= {CountIn(mw, boxSig, "fresh=")}, plain= {CountIn(mw, boxSig, "plain=")}, inserts {CountIn(mw, boxSig, "PasteTextIntoBoxAsync(")}");
+Check("D (A8) Ctrl+Shift+V's accelerator: one claim, 'fresh' assigned once, one insert call",
+      CountIn(mw, plainSig, "fresh=") == 1 && CountIn(mw, plainSig, "TryClaim(") == 1 && CountIn(mw, plainSig, "PasteTextIntoBoxAsync(") == 1,
+      $"fresh= {CountIn(mw, plainSig, "fresh=")}, inserts {CountIn(mw, plainSig, "PasteTextIntoBoxAsync(")}");
+Check("D (A8) the one inserter calls BoxPaste.Insert exactly once and reads the clipboard's text once",
+      CountIn(mw, insSig, "BoxPaste.Insert(") == 1 && CountIn(mw, insSig, "GetTextAsync(") == 1, $"{CountIn(mw, insSig, "BoxPaste.Insert(")} inserts");
+Check("D (59.19) Quill calls Selection.Paste nowhere, and round 2's _selfPaste is gone",
+      Count(mw, "Selection.Paste(") == 0 && Count(mw, ".Paste(0)") == 0 && Count(mw, "_selfPaste") == 0 && Count(ink, "Selection.Paste(") == 0,
+      $"{Count(mw, "Selection.Paste(")} Paste calls");
+Check("D (59.19) nothing in MainWindow types pasted text: no TypeText( anywhere in its paste members",
+      new[] { accelSig, plainSig, boxSig, insSig, "private void PastePlainText()" }.All(m => CountIn(mw, m, "TypeText(") == 0));
 Check("D the old second-paste path is gone", Count(mw, "HandleTextPasteAsync") == 0 && Count(mw, "MarkdownToRtf(") == 0);
+var boxPaste = CodeOf("src", "Quill", "Services", "BoxPaste.cs");
+Check("D (A8) BoxPaste never calls Paste or TypeText; its behaviour is tools/PasteEngineProof's to measure",
+      Count(boxPaste, ".Paste(") == 0 && Count(boxPaste, "TypeText(") == 0);
 Pin("the canvas menu's Paste uses ForContextMenu",
     mw, "private async void ContextPaste(System.Numerics.Vector2 world)",
     "switch (PasteRoute.ForContextMenu(boxFocused, clip))",

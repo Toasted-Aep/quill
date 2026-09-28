@@ -1,0 +1,81 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CONCEPTS-REF 59.19: the paste, run against the RichEdit engine Quill ships.
+
+       tools/PasteProof checks the DECISIONS (PasteRoute) against a model in
+       which "the text went in" is an assumption. Round 2 passed 1824 of its
+       scenarios while the real engine put a picture in the box instead of
+       the text. This project links the code that INSERTS -
+       src/Quill/Services/BoxPaste.cs, with MarkdownRtf.cs and PasteRoute.cs -
+       compiled exactly as the app compiles it, and drives it through
+       Microsoft.UI.Text against WinUIEdit.dll, the engine behind every
+       RichEditBox, from the Windows App SDK version Quill.csproj pins. It
+       reads back the story text, every paragraph's list type, character
+       formats and whether a picture went in.
+
+       NO SCREEN, NO CLIPBOARD. The engine is hosted by a MESSAGE-ONLY window
+       (parent HWND_MESSAGE), never shown, never focused, given no input -
+       the tools/TrimEngineProof pattern. Where RichEdit's own paste is the
+       thing compared against, a System.Windows.Forms.DataObject is handed
+       straight to IRichEditOle::ImportDataObject (what Selection.Paste runs
+       on the clipboard's data object); the system clipboard is never read or
+       written. Quill.exe is not launched. What this cannot see is everything
+       XAML adds on top: the RichEditBox template, focus, the key routing, the
+       real clipboard, and MainWindow's glue (pinned in tools/PasteProof
+       part D; the screen run is the wiring gate).
+
+       Negative controls (each must build and then exit 1):
+         -p:Negative=PASTE0    round 2's inserter: Selection.Paste(0) for
+                               non-markdown text (a text + bitmap clipboard
+                               with no RTF becomes a picture)
+         -p:Negative=LASTLINE  round 2's markdown insert and conversion: lines
+                               separated, the last line loses its bullet, the
+                               user's own line is turned into one
+         -p:Negative=USERLINE  round 3's conversion inserted at the caret with
+                               no line of its own
+         -p:Negative=OVERTYPE  round 2's plain paste: TypeText, which overtype
+                               turns into overwriting
+         -p:Negative=HTMLMD    round 2's text rule: HTML beside the text stops
+                               markdown conversion (VS Code)
+
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/PasteEngineProof/PasteEngineProof.csproj -c Release [-p:Negative=X]
+       and run the PasteEngineProof.exe under bin/Release. A build failure
+       exits non-zero exactly like a failing check, so read the build's own
+       result first: a control that does not compile is not a control. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>PasteEngineProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The version Quill.csproj pins, so WinUIEdit.dll is the same binary;
+         the run prints both hashes and fails if they differ. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260529003" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\src\Quill\Services\BoxPaste.cs" Link="BoxPaste.cs" />
+    <Compile Include="..\..\src\Quill\Services\MarkdownRtf.cs" Link="MarkdownRtf.cs" />
+    <Compile Include="..\..\src\Quill\Services\PasteRoute.cs" Link="PasteRoute.cs" />
+  </ItemGroup>
+
+</Project>
