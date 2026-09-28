@@ -13649,6 +13649,10 @@ Round 2 (2026-09-27/28, 59.10 to 59.18) took what screen run 27 found:
 three fixes that failed on screen (Ctrl+Shift+V pasting twice, the pane
 content clipped by round 1's own gutter, the Settings wheel), the review's
 paste and honesty findings, and corrections to 59.1 to 59.9 (59.16).
+Round 3 part A (2026-09-28, 59.19 to 59.26) is the paste again, driven by
+the round 2 review's headless engine probe: one inserter measured on the
+RichEdit engine Quill ships, markdown blocks on lines of their own, and two
+older bugs (Quill's own canvas copy, the canvas menu's lost box).
 **Quill was not launched for any of it.** Every number
 below is computed by a harness that links the shipping source, except where a
 number is quoted from the screen run and says so.
@@ -13872,6 +13876,9 @@ compiles and exits 1): raw accent 1.70:1 and caption 3.61:1 on Plain White
 Shift+wheel and tilt -> carousel; a row that fits or is at its end -> panel;
 Brushes/Objects plain wheel -> strip); its `-p:Negative=WHEEL` control (Settings
 strips taking the plain wheel again) compiles and exits 1.
+*(Corrected in 59.11 and 59.16, marked here in 59.19: part B checks a MODEL of
+the wheel decision, not the wiring, and the plain wheel failed on screen in
+run 27 (59.13).)*
 
 **Not fixed, found while here:** every OTHER Settings caption is still
 `OnPanelMuted` at about 3.6:1 on the light papers. TODO 8.24 named only the
@@ -13907,7 +13914,9 @@ and ZIndex 66; pane bodies gained a 16 DIP right gutter and may open shorter
 
 `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64`: 0 warnings,
 0 errors. Every harness under `tools/` was rebuilt from deleted `bin`/`obj`
-(`scratchpad/stage1/run_harness.sh`, `run_all.sh`) and run from that output;
+(`scratchpad/stage1/run_harness.sh`, `run_all.sh`) *(59.16: removed from the
+repository in `6264d2b`; the harness project files give the fresh-build
+command)* and run from that output;
 every one exited 0: LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip,
 TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof
 (sections 12-14 new), PaperProof, SeatProof, TrimEngineProof, PlacementProof
@@ -14143,7 +14152,8 @@ fixed, and it is not one of 8.19 to 8.24.
 --no-incremental`, after deleting `bin\x64`: 0 warnings, 0 errors.
 
 Every harness under `tools/` was rebuilt from deleted `bin`/`obj` and run
-from that output (`scratchpad/stage2/final.sh`, `run_harness.sh`). A build
+from that output (`scratchpad/stage2/final.sh`, `run_harness.sh`; *59.16:
+removed from the repository in `6264d2b`*). A build
 failure exits 2 and prints BUILD FAILED, so it cannot be read as a failed
 check. All fourteen exited 0: LayerRoundTrip, CloneRoundTrip,
 ExportRotRoundTrip, TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip,
@@ -14163,9 +14173,11 @@ PlacementProof, PasteProof (new), BitmapGateProof (new).
   numbered box), the shapes Quill itself writes (`PlainToRtf`, the merged
   cell, an empty cell, `MarkdownRtf`), and every other destination.
 - **Part D:** 16 source pins, including the card cache's new key.
+  *(59.11: those pins were partly comment-blind, and a pin catches deletion
+  and gross edits only - it does not guard the wiring.)*
 
 `tools/BitmapGateProof` has 34 checks: seven launch sequences, the gate's
-own answers, and 8 source pins.
+own answers, and 8 source pins *(59.11: the same caveat)*.
 
 Negative controls, each of which builds and exits 1:
 - `PasteProof -p:Negative=PASTE` (the pre-fix routing): 96 of the 384
@@ -14270,6 +14282,15 @@ not established. Either its `Paste` event fired, which round 1 routed to
 | canvas menu Paste / Paste as plain text | `ForContextMenu`, `ForContextMenuPlain` | a focused box gets `ForBoxPasteEvent`'s answer; otherwise the canvas order |
 | how text goes in | `ForText(text, clip, plain)` | plain -> typed at the caret in the caret's formatting; RTF or HTML on the clipboard -> the box's own paste, formatting and all; bare text with a real markdown shape -> converted; anything else -> the box's own paste |
 
+*(Corrected in 59.19. "The box's own paste" was `Selection.Paste(0)`, and on
+the engine Quill ships that paste takes a clipboard's BITMAP over its text
+whenever there is no RTF, so "text wins" was false for an Excel range as
+other apps put it and for a browser selection with an image. Quill no
+longer calls `Selection.Paste`: RTF, words and markdown are each inserted by
+`BoxPaste`, and HTML beside real markdown converts (owner's ruling). Plain
+paste is no longer typed. `ForBoxPasteEvent` lost its `selfPaste`
+parameter.)*
+
 The box's `Paste` event reads whether the plain-paste chord is held from the
 keyboard state (`PlainPasteChordHeld`, from the user's own `PastePlain`
 binding). It and the plain accelerator share one `PasteOnce` claim per key
@@ -14296,6 +14317,13 @@ synchronously. When either is present, markdown is not converted.
   RichEdit reads RTF and plain text, not HTML, so a browser's formatting
   arrives as plain words, unconverted. That is what the box did before
   round 1; converting HTML is not part of this item.
+
+*(Corrected in 59.19: with a bitmap beside the text and no RTF, the
+`Paste(0)` above put a picture in the box and dropped the text - the
+review's engine probe, now `tools/PasteEngineProof` A2. The owner ruled that
+HTML beside real markdown (VS Code) converts. The multi-line markdown test
+further down was run only at the string level: on the engine the LAST line
+lost its bullet (59.19).)*
 
 **The markdown test, final rule (item 5).** `PasteRoute.LooksLikeMarkdown`
 is ordinal and culture-invariant. Its only character tests are Unicode
@@ -14341,7 +14369,9 @@ first cut (`ca4d3fe`) put `SetText`, `Collapse` and `SetClone` in one `try`,
 and its `catch` fell through to `Selection.Paste(0)`. A throw AFTER `SetText`
 would have inserted the text twice. Now the fallback runs only when `SetText`
 itself did not insert. Each tidying step has its own `try` and cannot reach
-the paste. `tools/PasteProof` part D pins that shape.
+the paste. `tools/PasteProof` part D pins that shape. *(59.19: the same rule
+now lives in `BoxPaste`, whose fallback is the words, not `Paste(0)`; it is
+measured on the engine, and the pin went with the code it pinned.)*
 
 **`MarkdownRtf`, changed with it.** Marks pair as whole runs with flanking
 rules (above). An underscore inside a word is never emphasis
@@ -14583,7 +14613,10 @@ screen and cannot be provoked there on purpose.
 
 ### 59.16 Corrections to 59.1 to 59.9
 
-Each is also marked where it stands, in italics:
+Each is also marked where it stands, in italics *(59.19: the markers at
+59.3's part B sentence, 59.3.2, 59.7's scratch scripts and 59.7's pin counts
+were missing when this was written, as the round 2 review found; they are
+in place now)*:
 - **59.2:** "every pane's content keeps a 16 DIP right gutter" was true, and
   the gutter clipped every row on screen (59.12).
 - **59.3:** "a plain wheel is left unhandled for the panel's own scroller"
@@ -14656,6 +14689,10 @@ them. What only the screen can settle:
 
 The short recheck (window 1700x1180 px and one 700x480 DIP launch, scratch
 libraries, run 27's seeds and helpers):
+*(Owner's ruling 2026-09-28, recorded in 59.19: screen checks run with the
+window MAXIMIZED, as Quill opens by default - not a fixed 1700x1180 window
+and not true full screen; a smaller window only as an extra where an item is
+about small windows. Screen run 28 ran item 1 only (59.19).)*
 1. **Ctrl+Shift+V** (item 3). Focus run 27's TRIM box, clipboard `y`, one
    Ctrl+Shift+V by run 27's chord method: the box gains exactly one `y`,
    read back through UIA and in the saved JSON. Repeat with a Ctrl+V control.
@@ -14666,6 +14703,8 @@ libraries, run 27's seeds and helpers):
 3. **Genuine markdown** (item 4). The clipboard's plain text is `# Title`,
    a line break, `- one`: a heading and a bullet appear. Then paste plain
    `z`: it is in the box's body formatting, not 20 pt bold.
+   *(59.19: predicted to FAIL on 3829eaf - the last line had no bullet on
+   the engine. Superseded by 59.26's plan.)*
 4. **Rich over markdown** (item 2). Set RTF plus plain text `# Heading`
    through `System.Windows.Forms.DataObject`, with `SetData(Rtf)` and
    `SetText`, then Ctrl+V: the RTF's own formatting arrives, and there is no
@@ -14675,6 +14714,8 @@ libraries, run 27's seeds and helpers):
    and `SetImage(a 4x4 bitmap)`, Ctrl+V into the focused box: the text
    arrives, and the page gains no image (the page's shape count in the saved
    JSON is unchanged). Then with no box focused, Ctrl+V: one canvas image.
+   *(59.19: predicted to FAIL on 3829eaf - `Paste(0)` put a picture in the
+   box. Screen run 28 stopped after item 1 and never ran it.)*
 6. **Layers clip** (item 6). Page R1H, Layers open. The caption's right edge
    is ragged (`edge.py`: the rightmost caption pixels differ from row to
    row, not all at x 1282). The Z/H/V switches are whole (UIA rect width

@@ -777,6 +777,27 @@ Check("D (A5) the menu's Paste asks nothing about the focus at click time",
       && CountIn(mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)", "boxFocused=") == 1);
 Pin("(A5) IsLiveTextBox asks the page's live boxes", ink, "public bool IsLiveTextBox(RichEditBox box)",
     "foreach (var ui in _textUi.Values)", "if (ReferenceEquals(ui.Box, box)) return true;", "return false;");
+// §59.19 (A8, the round 2 review's W10): the wired lines must be compiled.
+// SourcePins drops #if false only; a line under any other #if (a symbol
+// nobody defines) is dead code that still reads as a pin.
+int IfDepthOf(string rel, string line)
+{
+    var src = File.ReadAllText(FindUp(rel) ?? throw new FileNotFoundException(rel)).Replace("\r\n", "\n").Split('\n');
+    int depth = 0, found = -2;
+    foreach (var l in src)
+    {
+        string t = l.Trim();
+        if (t.StartsWith("#if", StringComparison.Ordinal)) depth++;
+        else if (t.StartsWith("#endif", StringComparison.Ordinal)) depth--;
+        else if (t == line) found = found == -2 ? depth : -1;   // -1: more than one
+    }
+    return found;
+}
+Check("D (A8) every text box's Paste forward is compiled: exactly one, under no #if",
+      IfDepthOf(Path.Combine("src", "Quill", "Controls", "InkSurface.cs"), "box.Paste += (_, e) => TextBoxPasting?.Invoke(box, e);") == 0);
+Check("D (A8) the constructor's subscription is compiled: exactly one, under no #if",
+      IfDepthOf(Path.Combine("src", "Quill", "MainWindow.xaml.cs"), "Surface.TextBoxPasting += OnTextBoxPaste;") == 0);
+
 // §59.19 (A4): Quill's own canvas copy.
 Pin("a canvas copy puts the mark with its token beside the PNG",
     mw, "private async Task PushSelectionToClipboardAsync()",
