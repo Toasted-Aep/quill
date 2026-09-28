@@ -1577,7 +1577,8 @@ if (oplogs.Length == 1)
 }
 
 // ---------------------------------------------------------------------------
-// 29. 58.12 - THE WIRING, PINNED TO THE SHIPPING SOURCE TEXT.
+// 29. 58.12 - THE CALL SITES, PINNED TO THE SHIPPING SOURCE TEXT (NOT A
+//     WIRING GATE: the screen run is - CONCEPTS-REF 59.11).
 // ---------------------------------------------------------------------------
 // Round 3's two checks ran eight mutants that switched the rulings off at
 // their CALL SITES (W1-W8) and every one passed: InkSurface, MainWindow and

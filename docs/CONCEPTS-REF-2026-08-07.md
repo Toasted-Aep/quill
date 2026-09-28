@@ -13342,14 +13342,14 @@ Quill was not launched. None of the following has been observed:
   does nothing)*;
 - the Layers panel's switch still reads `Hidden` alone (58.11.9).
 
-### 58.12 Round 4: the wiring pinned, and what round 3's two checks found — 2026-09-26 (branch `layer-order-canvas`)
+### 58.12 Round 4: the call sites pinned (deletion and gross edits only - 59.8, 59.11), and what round 3's two checks found — 2026-09-26 (branch `layer-order-canvas`)
 
 Round 3 (`ce45347`) held under both of its independent checks. They found
 four things to fix (58.12.1 to 58.12.4) and five to record (58.12.5). All of
 it was built and measured headlessly. **Quill was not launched, and nothing
 here was seen on screen** (58.12.8).
 
-#### 58.12.1 The wiring was unguarded; it is now pinned to the source text
+#### 58.12.1 The wiring was unguarded; its call sites are now pinned to the source text (a pin is not a wiring gate - 59.11)
 
 The checks ran eight mutants that switch the rulings off at their CALL
 SITES. Each compiled, and every one passed `tools/LayerRoundTrip`, because
@@ -13645,6 +13645,10 @@ reach: TODO 8.19, 8.21 and 8.24. This section records where each came from in
 the source, what was changed, what the harnesses prove, and what only the
 screen can confirm. Stage 2 (2026-09-27, 59.4 to 59.9) took the run's other
 three findings - 8.20, 8.22 and 8.23 - and two corrections to section 58.
+Round 2 (2026-09-27/28, 59.10 to 59.18) took what screen run 27 found:
+three fixes that failed on screen (Ctrl+Shift+V pasting twice, the pane
+content clipped by round 1's own gutter, the Settings wheel), the review's
+paste and honesty findings, and corrections to 59.1 to 59.9 (59.16).
 **Quill was not launched for any of it.** Every number
 below is computed by a harness that links the shipping source, except where a
 number is quoted from the screen run and says so.
@@ -13795,7 +13799,10 @@ whose scrollbar is an OVERLAY that widens under the pointer; a slider at 100%
 has its thumb at the right end, under it (screen run 26 set Z's opacity by
 clicking the track because the thumb could not be dragged). Every pane's
 content now keeps a 16 DIP right gutter (`ChromeBars.PaneScrollGutter`) where
-the scrollbar lives. The sliders are 16 DIP shorter.
+the scrollbar lives. The sliders are 16 DIP shorter. *(Corrected by screen
+run 27, 59.12: round 1 made this gutter a MARGIN around content its builders
+still sized to the full pane width, so every row was clipped 16 DIP short on
+screen. The content is now laid out at the narrower width.)*
 
 **Measured (`tools/PlacementProof` part A).** 384 placements: 4 windows
 (837x550, 1440x860, 700x480, 460x380) x 2 dial scales x all 8 docks x 1 to 3
@@ -13830,7 +13837,11 @@ Settings only**; the Brushes and Objects strips keep item 25's behaviour,
 since nothing has been reported against them. That the unhandled notch reaches
 the panel's scroller is what `StripScroll`'s own remarks record a bare strip
 doing before item 25 ("the page scrolls away underneath"); it has not been
-seen on screen in this change.
+seen on screen in this change. *(Wrong, as screen run 27 showed - 59.13: the
+unhandled notch never reached the panel. The carousel is itself a horizontal
+ScrollViewer and turned it sideways, 0 -> 56.5, while the panel stayed at 0,
+on all three papers tried. A plain notch is now TAKEN on the strip's content
+and given to the panel.)*
 
 **The Restore link and its caption.** The link was the raw accent on the
 Settings panel (screen: `(217,119,87)` on `(194,194,193)`, 1.75:1 - the ground
@@ -13921,8 +13932,10 @@ Nothing in this section has been seen on screen. Only the screen can confirm:
 
 ### 59.4 One Ctrl+V pasted twice (TODO 8.20) — stage 2, 2026-09-27
 
-Run 26 saw one injected Ctrl+V put `!!` and `##` into a focused box; the owner
-has since confirmed the double paste with a real keyboard.
+Run 26 saw one injected Ctrl+V put `!!` and `##` into a focused box. The owner
+confirmed the double paste with a real keyboard, in chat on 2026-09-26; screen
+run 26 had used only injected input, so that confirmation is the owner's
+report in conversation, not a screen-run measurement (59.15).
 
 **The cause, both paths.** Two handlers answered the one key.
 - The RichEditBox pasted on its own, as any focused edit control does.
@@ -13954,7 +13967,9 @@ line starting with `#`, any backtick, any `**`), so a single `#` counted.
   Shift+Insert and the box's context menu) is forwarded by the new
   `InkSurface.TextBoxPasting` to `MainWindow.OnTextBoxPaste`. An image:
   `Handled = true`, and it becomes a canvas object - the same rule as with no
-  box, and the box does not also take it inline. Text: `Handled = true`, and
+  box, and the box does not also take it inline. *(Round 2, 59.10: only when
+  the clipboard holds no text. An Excel range carries text AND a bitmap, and
+  this order dropped its text; with a box focused, text now wins.)* Text: `Handled = true`, and
   `PasteTextIntoBoxAsync` inserts it once. `Handled` is set before the first
   await, which is what the event requires.
 - `ForContextMenu` - the canvas right-click Paste now makes the same
@@ -13977,7 +13992,9 @@ order, which has not been observed.
 moved to `Services/MarkdownRtf.cs`. It converts what it converted before:
 `#`/`##`/`###` headings, `- `/`* ` bullets, and bold, italic, strike and
 code. The markdown test (`PasteRoute.LooksLikeMarkdown`) is the old one,
-character for character. Five things were put right:
+character for character *(replaced in round 2 by real markdown shapes, and
+not applied at all when the clipboard carries RTF or HTML - 59.10)*. Five
+things were put right:
 1. Lines are SEPARATED by `\par`, not each ended by one. `#` now adds no
    paragraph; a trailing newline in the clipboard still gives one.
 2. A plain line after bullets starts a fresh paragraph
@@ -13992,7 +14009,8 @@ character for character. Five things were put right:
 **Found while here, not changed.** Ctrl+Shift+V (`PastePlainTextAccel_Invoked`)
 still types the text into a focused box itself. If the RichEditBox also treats
 Ctrl+Shift+V as a paste - not known - that key has the same double. It is on
-the screen plan.
+the screen plan. *(Screen run 27 confirmed it: one Ctrl+Shift+V of `y` gave
+`yy`. Fixed in round 2, 59.10.)*
 
 ### 59.5 A gallery card drew a box's RTF (TODO 8.22)
 
@@ -14097,7 +14115,9 @@ candidates, and neither is proven:
 - `RepaintIfOwed` calls `Invalidate` only inside a `try`, and only when the
   control is ready. A failure is logged to `crash.log` as "image repaint
   deferred" with the HRESULT, and retried on a 100 ms timer, at most 20
-  times.
+  times. *(Round 2, 59.14: after those 20 it gave up, and logged every
+  attempt. It now keeps retrying, once a second, until the repaint goes
+  through, and logs once per run of failures.)*
 - `OnCanvasDeviceReady` runs from `CreateResources` and from the control's
   `Loaded`, and pays any repaint still owed. If the device is not the one
   the cached bitmaps were made on, it drops them all.
@@ -14206,4 +14226,464 @@ Only the screen can confirm:
   entry and draws the image with the page. What made `Invalidate` fail is
   still unknown. If it recurs, the new "image repaint deferred" line in
   `crash.log` will carry its HRESULT, and the image should still arrive
-  within about 2 s of retries.
+  within about 2 s of retries. *(Round 2: within one second of `Invalidate`
+  working again, however long that takes - 59.14. Screen run 27 saw the
+  launch draw the image at once with no `crash.log`, so the retry path itself
+  has still not been seen.)*
+
+### 59.10 Paste, round 2: one key press, one paste, and the clipboard's own kind of text (TODO 8.20) — 2026-09-27/28
+
+**What screen run 27 and the review found.** Screen run 27 (`vp27`, injected
+keys, clipboard set by script, the saved library JSON read back) confirmed
+round 1's Ctrl+V: `!` once, `#` once with no new paragraph, the caret after
+the insert, and Shift+Insert once. It also found:
+- **Ctrl+Shift+V pasted twice.** One chord with `y` on the clipboard gave
+  `yy` (`vp27/v-paste-ctrlshiftv.png`). The same chord method with Ctrl+V
+  pasted once, so the method did not double it.
+- **A lone `#` was converted as markdown** ("Markdown pasted as rich text.").
+  The saved RTF shows the run switched to `\cf0\fs32` from the box's
+  `\cf1\fs24`, and everything typed or pasted after it inherited that.
+
+The review of round 1 added three:
+- a clipboard holding BOTH text and a bitmap (an Excel cell range) pasted
+  into a focused box went in as a canvas image, and the text was dropped:
+  `ForBoxPasteEvent` answered `CanvasImage` whenever there was a bitmap;
+- rich text (RTF or HTML, from Word or a browser) whose PLAIN form looked
+  like markdown was converted from that plain form, so its real formatting
+  was lost;
+- `LooksLikeMarkdown` had become ordinal where round 0's `StartsWith` was
+  culture-sensitive.
+
+**The two inserters of Ctrl+Shift+V.** `PastePlainTextAccel_Invoked` typed
+the clipboard into the focused box itself (`Selection.TypeText`, with
+`Handled = true`), and the box pasted as well. Which way the box pasted is
+not established. Either its `Paste` event fired, which round 1 routed to
+`PasteTextIntoBoxAsync`, or the box pasted natively. Both give `yy`.
+
+**The rule now.** Every paste decision is in the pure `Services/PasteRoute.cs`:
+
+| handler | decision | what it answers |
+|---|---|---|
+| Ctrl+V accelerator | `ForAccelerator(boxFocused, pendingCaret, clip)` | box focused: `LeaveToBox`, nothing done. No box: bitmap -> canvas image; pending Text caret with text -> into the caret's new box; canvas clipboard -> canvas paste. Unchanged. |
+| the box's own `Paste` event (Ctrl+V, Shift+Insert, the box's menu, Ctrl+Shift+V if the box raises it) | `ForBoxPasteEvent(clip, selfPaste, fresh, plain)` | Quill's own `Paste(0)` re-entering: let through. This key press already pasted: `Swallow`. Text: into the box - TEXT WINS over a bitmap. Plain chord, no text: nothing. A bitmap alone: canvas image. |
+| Ctrl+Shift+V accelerator | `ForPlainAccelerator(boxFocused, clip, fresh)` | no box: not handled. Already pasted: `Swallow`. Text: into the box as plain text. |
+| canvas menu Paste / Paste as plain text | `ForContextMenu`, `ForContextMenuPlain` | a focused box gets `ForBoxPasteEvent`'s answer; otherwise the canvas order |
+| how text goes in | `ForText(text, clip, plain)` | plain -> typed at the caret in the caret's formatting; RTF or HTML on the clipboard -> the box's own paste, formatting and all; bare text with a real markdown shape -> converted; anything else -> the box's own paste |
+
+The box's `Paste` event reads whether the plain-paste chord is held from the
+keyboard state (`PlainPasteChordHeld`, from the user's own `PastePlain`
+binding). It and the plain accelerator share one `PasteOnce` claim per key
+press: the first to ask wins, and any other ask within 150 ms is swallowed.
+So one Ctrl+Shift+V inserts once whether the box raises its event or not,
+in either handler order, and even if the accelerator runs twice. The cost:
+a held paste key's auto-repeat pastes about every 150 ms, not on every
+repeat, and two presses less than 150 ms apart paste once.
+
+**Not covered:** a box that pastes on Ctrl+Shift+V WITHOUT raising its
+`Paste` event. That would still insert twice, because nothing Quill runs can
+stop a native paste that announces nothing (round 0 showed `Handled = true`
+on the accelerator does not stop the box). The screen recheck (59.18)
+decides it.
+
+**Text over a bitmap, rich over markdown.** With a box focused, a clipboard
+that holds text goes into the box as text, whatever else it holds; no image
+is added to the page. With no box focused an image becomes a canvas object
+as before. `ClipboardShape` now carries `HasRtf` and `HasHtml`, read
+synchronously. When either is present, markdown is not converted.
+- **RTF** goes in through `Selection.Paste(0)`, which is RichEdit's own paste
+  and keeps the RTF's formatting.
+- **HTML with no RTF** (a browser) also goes in through `Selection.Paste(0)`.
+  RichEdit reads RTF and plain text, not HTML, so a browser's formatting
+  arrives as plain words, unconverted. That is what the box did before
+  round 1; converting HTML is not part of this item.
+
+**The markdown test, final rule (item 5).** `PasteRoute.LooksLikeMarkdown`
+is ordinal and culture-invariant. Its only character tests are Unicode
+categories (`char.IsWhiteSpace`, `char.IsLetterOrDigit`), never the current
+culture. Bare text counts as markdown when any line, with its trailing CR
+ignored, is one of these shapes (the same functions `MarkdownRtf` converts
+with):
+- an ATX heading: one to three `#`, a space, then text that is not all blank
+  (`MarkdownRtf.HeadingLevel`);
+- a list item: `- ` or `* ` followed by text that is not all blank
+  (`MarkdownRtf.IsListItem`);
+- a CLOSED pair of `**`, of `~~`, or of backticks, around non-empty content
+  (`MarkdownRtf.Pairs`). A mark counts only as a whole run of exactly its own
+  length. `**` and `~~` must hug their content: the opening mark is followed
+  by a non-space, and the closing one is preceded by one. A backtick pairs
+  with the next backtick.
+
+A lone mark never counts. Single `*` and `_` emphasis are converted inside
+text that qualifies, but never make text qualify on their own.
+
+| text | markdown? |
+|---|---|
+| `#`, `#tag`, `#### x`, `# ` | no |
+| `# Title`, `## x` | yes |
+| `- `, `-x` | no |
+| `- item`, `* item` | yes |
+| `a**b`, `** b **`, `2 * 3 * 4`, a single backtick | no |
+| `**bold**`, `~~gone~~`, a code span in a pair of backticks | yes |
+
+Round 0 used `Contains` (ordinal) and `StartsWith(string)` (the current
+culture's comparison), and round 1 made it all ordinal. The difference only
+touched characters a culture ignores. The shape test above replaces both.
+
+**What the user types next keeps the caret's look.** Before a converted
+insert the selection's character format is cloned. After `SetText(FormatRtf)`
+and `Collapse(false)` it is set back on the caret. Run 27's `#` would now not
+be converted at all. Genuine markdown still is, and it no longer leaves the
+next keystrokes in the heading's or `MarkdownRtf`'s default formatting. This
+is not testable headlessly; it is on the screen recheck.
+
+**One insert even when the tidying fails (found in this round).** Round 2's
+first cut (`ca4d3fe`) put `SetText`, `Collapse` and `SetClone` in one `try`,
+and its `catch` fell through to `Selection.Paste(0)`. A throw AFTER `SetText`
+would have inserted the text twice. Now the fallback runs only when `SetText`
+itself did not insert. Each tidying step has its own `try` and cannot reach
+the paste. `tools/PasteProof` part D pins that shape.
+
+**`MarkdownRtf`, changed with it.** Marks pair as whole runs with flanking
+rules (above). An underscore inside a word is never emphasis
+(`snake_case_name` keeps its underscores). A code span's content is literal,
+with no emphasis inside it, and the code group no longer ends with the space
+round 0 wrote (`" }"`), which became text.
+
+**Measured (`tools/PasteProof`, from fresh output).** Part A runs 1824
+scenarios:
+- 6 paste keys: Ctrl+V, Shift+Insert, Ctrl+Shift+V, the box's menu Paste,
+  the canvas menu's Paste, and its Paste as plain text;
+- x 12 clipboard shapes: plain words, `!`, `#`, markdown-shaped plain, RTF
+  and HTML over markdown-shaped plain, text + bitmap with and without rich
+  formats, bitmap only, canvas clipboard with and without text, and empty;
+- x focus: a box, the canvas, or a pending Text caret;
+- x the box's event firing or not, Quill's `Paste(0)` re-raising it or not,
+  the plain accelerator running once or twice, and both handler orders.
+
+Each scenario is checked against an oracle written in the harness, not by
+calling the route: how many inserts, where they land, and how the text goes
+in. 0 wrong, 0 with more than one insert, 130 checks. Each negative control
+builds and exits 1:
+- `PASTE` (round 0's routing): 240 wrong, 116 double inserts;
+- `PLAINDOUBLE` (round 1's Ctrl+Shift+V and box event): 140 wrong, 108
+  doubles, including run 27's `yy` in both orders;
+- `BITMAPWINS` (the bitmap first): 36 wrong, the Excel range lost;
+- `RICHLOST` (markdown over RTF/HTML): 56 wrong;
+- `LOOSEMD` (round 1's test): 28 wrong, `#` converted;
+- `MARKDOWN` and `CARD`: as in 59.7.
+
+### 59.11 What a source pin is - and every "the wiring is pinned" corrected (item 8)
+
+**What the review found.** The pins round 1 relied on did not guard the
+wiring. `tools/PanelProof` section 14 used whole-file `Contains` on the raw
+text, comments included. The doc comment above `PaintStatusLine`
+(`<see cref="PageTheme.StatusPlate"/>`) and a comment in `MainWindow.xaml`
+both name the token, so the call could be deleted without a failure. The
+pins in `PlacementProof`, `PasteProof` and `BitmapGateProof` likewise let
+compiling edits disconnect every fix: comment-blind regexes, and whole-file
+searches for C7 and C8.
+
+**What they are now.** All four harnesses go through one helper,
+`tools/Shared/SourcePins.cs`, which follows the pattern `tools/LayerRoundTrip`
+section 29 set:
+- the source is read as CODE: `#if false` blocks dropped, every `//`, `///`
+  and `/* */` comment removed outside string and char literals, and all
+  whitespace squashed;
+- `PinIn` asserts that each needle occurs INSIDE one named member, in order.
+  The member's signature must occur exactly once;
+- `AbsentIn` asserts a needle is not in a member, and `Count` counts one.
+
+XAML is read with its `<!-- -->` comments removed. The pins by harness:
+- `PanelProof` section 14: `PaintStatusLine`, `ShowStatus`, the
+  `PageTheme.Changed` subscription in the constructor, `BuildRestoreRow`,
+  `BuildWorkspace`, and the XAML elements;
+- `BitmapGateProof` part C: `RequestBitmap`, `RepaintIfOwed`,
+  `ScheduleRepaintRetry`, `OnCanvasDeviceReady`, the constructor;
+- `PlacementProof` part C, plus its two formula reads, which now read code;
+- `PasteProof` part D.
+
+`PanelProof`, `PasteProof` and `BitmapGateProof` also check the helper
+itself: a doc comment's cref and an `#if false` block must not satisfy a pin.
+
+**Mutation check (this round).** Each change below was applied to the
+shipping source, the harness was rebuilt from deleted `bin`/`obj`, and the
+source was then restored with `git checkout` (status clean after):
+
+| mutation | round 1's pin | now |
+|---|---|---|
+| M1: `StatusPlateFill.Background = ... PageTheme.StatusPlate` commented out in `PaintStatusLine` | passed (the doc comment still names the token) | `PanelProof` exits 1: MISSING from `PaintStatusLine` |
+| M2: `ScheduleRepaintRetry();` commented out in `RepaintIfOwed` | no such pin | `BitmapGateProof` exits 1 (C3) |
+| M3: `caption.Foreground = B(PageTheme.OnPanelCaption);` commented out | passed (the commented line still contains the token) | `PanelProof` exits 1: MISSING from `BuildRestoreRow` |
+
+**What a pin is, plainly.** A pin catches the DELETION of a wired call and
+GROSS edits to it: the call removed, commented out, put under `#if false`,
+moved to another member, reordered or reworded. It does NOT catch an edit
+that leaves the pinned text standing, which 59.8 lists. It runs none of the
+code it pins, and it says nothing about what WinUI does with that code. **A
+pin is not a wiring gate. The screen run is.** Screen run 27 proved it:
+- TODO 8.21's gutter passed every pin, every harness and a full review, and
+  clipped every row on screen;
+- TODO 8.24's wheel passed them all too, and did nothing on screen.
+
+The claims that said otherwise are corrected:
+- 58.12's heading and 58.12.1's title;
+- `tools/LayerRoundTrip` section 29's header;
+- `PanelProof`'s "the §59 call sites read their tokens" PASS line;
+- the part headers of the four harnesses above;
+- the TODO 8.19 to 8.24 rows.
+
+### 59.12 Pane content beside the gutter, not clipped by it (TODO 8.21, item 6)
+
+**What screen run 27 saw.** Every check against the dial passed (TODO 8.21's
+row lists them). The gutter round 1 added made a new fault. The Layers
+pane's content was hard-clipped 16 DIP (32 px) short of its width, at rest
+and after every re-dock, at 1700x1180 px and at 700x480 DIP:
+- caption words were cut mid-glyph along a straight line at x 1282;
+- the three layer switches were cut in half;
+- a slider thumb at 100% was half hidden (`vp27/i2-clip-crop.png`).
+
+**Why.** `ChromeBars.MakePane` put the gutter on as `Margin` right = 16 on a
+`Border` around the content. The builders still set the content's own width
+to the full pane width (`BuildLayersPanel` 320, `BuildPrecisionPanel` 340,
+`BuildCommentsPanel` 300). So the content measured at its own width, was
+arranged 16 DIP narrower, and was clipped.
+
+**The fix.** `MakePane` is now the one place a pane's content width is
+decided. It lays the content out at `PanelPlacement.PaneContentWidth(width,
+PaneScrollGutter)`, which is the pane's width less 16, left-aligned, with no
+margin. No builder sets a width. These are all three anchored panes (the
+only `CanvasPane`s):
+
+| pane | pane width | round 1: content measured / arranged | clipped | now laid out at |
+|---|---|---|---|---|
+| Layers | 320 | 320 / 304 | 16 DIP | 304 |
+| Precision | 340 | 340 / 324 | 16 DIP (not reported; the same fault) | 324 |
+| Comments | 320 | 300 / 304 | 0 (it escaped) | 304 |
+
+**Visible changes.** Compared with what round 1 meant to show, nothing. The
+content is 16 DIP narrower than the pane, as 59.2 said, and it now wraps
+inside that width instead of being cut. Compared with before round 1,
+Layers' and Precision's rows are 16 DIP narrower and their sliders 16 DIP
+shorter. Comments' content is 4 DIP WIDER than before (304, was 300).
+
+`tools/PlacementProof` part D reads each pane's width and builder from the
+source and computes the laid-out and clipped width. Its control `CLIP`
+(round 1's builder widths inside a margin) exits 1: Layers and Precision are
+clipped 16 DIP. Whether WinUI's ScrollViewer arranges the content at that
+width, and whether the expanded overlay scrollbar fits the gutter, is the
+screen's.
+
+### 59.13 A plain wheel over a Settings carousel scrolls the panel (TODO 8.24, item 7)
+
+**What screen run 27 saw.** Five plain notches over the Background carousel
+moved it sideways (0 -> 56.5) and left the panel at 0. Over the Grid
+carousel it was 0 -> 43.3 for the carousel and 0 for the panel. This held on
+Plain White, Blueprint and Darkprint. Shift+wheel and the tilt wheel moved
+the carousel only, which is right. A plain wheel over the "Canvas" heading
+scrolled the panel, so the injected wheel was a real vertical wheel.
+
+**Why (from the source and the screen, not traced inside WinUI).** Round 1
+left a plain notch UNHANDLED in `StripScroll.OnWheel` and relied on it
+reaching the panel. But the carousel is itself a horizontal `ScrollViewer`,
+and a ScrollViewer that can only scroll sideways takes a vertical wheel and
+scrolls sideways with it, before the panel ever sees the notch. Its step
+differs from `StripScroll`'s 88 DIP, which fits the ScrollViewer doing it.
+
+**The fix.** With `verticalWheelMovesStrip: false` (Settings' `HRow` only),
+`StripScroll.Horizontal` wraps the strip's content in a transparent,
+hit-testable `Border`, the catcher. A wheel event starts at the element
+under the pointer and bubbles up, so the catcher sees a notch before the
+strip's ScrollViewer does. Its handler is added with `handledEventsToo`.
+- **A plain notch** (vertical, no Shift; `WheelRoute.PanelTakes`) is given to
+  the panel. The handler finds the nearest ancestor `ScrollViewer` that
+  scrolls vertically (Settings' own panel scroller) and calls `ChangeView`
+  to `WheelRoute.PanelTarget`, which is 48 DIP a notch, clamped to the
+  panel's range. It then marks the notch handled, so the strip does not move,
+  even at the panel's end.
+- **The strip-level handler** still runs for the same event. A plain notch
+  the catcher did NOT see (the pointer on the scroller's own template,
+  outside its content) scrolls the panel from there. A notch the catcher saw
+  carries its timestamp and is not scrolled twice.
+- **Shift+wheel and tilt** are unchanged: `WheelRoute.StripTarget`, 88 DIP a
+  notch.
+- **The Brushes and Objects strips** keep §10.5 item 25's behaviour.
+
+`tools/PlacementProof` part B2 runs 36 notches through a MODEL of that
+routing. Each plain notch scrolls the panel once and never the carousel;
+Shift and tilt move the carousel only. Its controls:
+- `WHEELR1` (round 1: no catcher, left unhandled, the strip's ScrollViewer
+  turning the notch) exits 1 with exactly run 27's symptom: the strip moved
+  and the panel did not;
+- `WHEEL` (Settings strips taking the plain wheel) exits 1.
+
+**Not established:** whether a handled wheel at the catcher stops WinUI's
+ScrollViewer from scrolling. That rests on the control's own wheel handling
+respecting `Handled`, which is read, not seen. Also not established: whether
+48 DIP a notch feels like the panel's own step (not measured against WinUI).
+Both need the screen.
+
+### 59.14 Image repaint retries: slower, never given up, logged once (TODO 8.23, item 10)
+
+Round 1 retried a failed repaint every 100 ms and GAVE UP after 20 attempts,
+about 2 s (`BitmapLoadGate.MaxRepaintRetries`). After that the image waited
+for an unrelated repaint, and each attempt appended a line to `crash.log`,
+about 21 in all. Now:
+- `BitmapLoadGate.RetryDelayMs` is 100 ms (`FastRetryMs`) for the first 20
+  failures (`FastRetries`) and 1000 ms (`SlowRetryMs`) after that, for as
+  long as the repaint is owed. It never gives up.
+- `RepaintFailed()` returns true only for the FIRST failure of a run.
+  `InkSurface.RepaintIfOwed` writes its `crash.log` line only then: "image
+  repaint deferred (retrying until drawn; logged once)" with the HRESULT.
+  A repaint that goes through ends the run, and a later run logs once more.
+- `InkSurface.ScheduleRepaintRetry` re-arms one one-shot timer at the gate's
+  current delay.
+- A tick that finds the control not ready (no device, or out of the tree)
+  does not re-arm. `OnCanvasDeviceReady`, which runs on `CreateResources` and
+  `Loaded`, pays the debt when the control is ready again, as before. So no
+  timer ticks against a control that is gone.
+
+`tools/BitmapGateProof`, 38 checks from fresh output:
+- A7: `Invalidate` fails for 4.9 s and nothing else repaints. The image is
+  drawn within one slow interval of `Invalidate` working again (the harness
+  requires it by 4900 + 1000 + 100 ms). A7b holds the attempts to at most 22
+  in the first 2.25 s and about one a second after that; A7c requires ONE
+  log line.
+- A8: two separate runs of failures give two log lines.
+- B11 and B12 check the gate's own answers.
+
+The new control `GIVEUP` restates round 1's policy in the simulation and
+exits 1: the image is never drawn, with 21 log lines. `LAUNCH` still exits 1.
+The simulation is a model of Win2D, as 59.6 says. Screen run 27's launch
+drew the image at once with no `crash.log`, so this path has not run on
+screen and cannot be provoked there on purpose.
+
+### 59.15 Recorded, not changed (item 11)
+
+- **The status pill draws over the Notebooks gallery.** `StatusPlate` is
+  `Canvas.ZIndex` 66 (59.1) in the same grid as `GalleryPanel`, which sets no
+  ZIndex. A message shown while the gallery is open is drawn over the
+  gallery's bottom-left corner. This comes from reading and the review; it
+  was not measured on screen.
+- **A pinned pane that overlaps the chrome or another pane is still moved.**
+  `PanelPlacement.Place` keeps a pane where the user dropped it only when
+  that spot is clear of EVERYTHING (the dial, the chrome clusters and the
+  other panes). The owner's ruling (59.2) moves a moved pane only when it
+  would sit under the dial. The ruling and the code differ; the owner
+  decides.
+- **`RtfPlainText` drops words inside `\shptxt` and `\mmath`.** It skips
+  every `{\*...}` destination (59.5). RichEdit keeps the text of a text box
+  inside a drawing shape under `\shpinst ... \shptxt`, and an equation under
+  `\mmath`, both inside such destinations. Those words are therefore missing
+  from gallery cards, search, the Markdown export and the AI page context.
+- **Where the double-paste confirmation came from.** The owner confirmed
+  that one Ctrl+V pasted twice with a REAL keyboard, in chat on 2026-09-26.
+  Screen run 26 had only injected input. The confirmation is the owner's
+  report in conversation, not a screen-run measurement. Screen run 27's
+  Ctrl+V and Ctrl+Shift+V results (59.10) are also injected input.
+
+### 59.16 Corrections to 59.1 to 59.9
+
+Each is also marked where it stands, in italics:
+- **59.2:** "every pane's content keeps a 16 DIP right gutter" was true, and
+  the gutter clipped every row on screen (59.12).
+- **59.3:** "a plain wheel is left unhandled for the panel's own scroller"
+  was wrong on screen (59.13).
+- **59.4:**
+  - an image with a box focused became a canvas object even when the
+    clipboard also held text; text now wins (59.10);
+  - the markdown test is no longer round 0's (59.10);
+  - Ctrl+Shift+V's double was confirmed on screen and fixed (59.10);
+  - the owner's confirmation is attributed (59.15).
+- **59.6 and 59.9:** "retried ... at most 20 times" and "within about 2 s of
+  retries" are replaced by 59.14.
+- **59.3.2 and 59.7** named `scratchpad/stage1/*.sh` and
+  `scratchpad/stage2/*.sh` as the way the harnesses were run. Those 17
+  scratch files had been committed into the repository by `b276f60` and
+  `ff5563d`. They were removed from it in `6264d2b`, with copies kept
+  outside the repository, and the harness project files now state the
+  fresh-build command instead.
+- **59.3 and 59.7** called the pin counts ("16 source pins", "8 source pins")
+  and "part B checks the wheel decision" as if they guarded the wiring. The
+  pins were partly comment-blind, and part B checks a model (59.11).
+- **58.12** heading and 58.12.1 title, and `tools/LayerRoundTrip`
+  section 29's header, now say what a pin is (59.11).
+
+### 59.17 Build and harnesses (round 2)
+
+Quill was built after deleting `src/Quill/bin/x64` and `src/Quill/obj/x64`:
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64
+--no-incremental` gave 0 warnings and 0 errors, and `Quill.exe` was present.
+
+Every harness under `tools/` was built from deleted `bin`/`obj` and run from
+that output, from a script kept OUTSIDE the repository. A build failure exits
+2 and prints BUILD FAILED, so it can never be read as a failed check. All
+fourteen exited 0:
+- LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip, TextColourRoundTrip,
+  TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof, PaperProof,
+  SeatProof, TrimEngineProof;
+- PlacementProof;
+- PasteProof: 1824 scenarios, 130 checks;
+- BitmapGateProof: 38 checks.
+
+All fifteen negative controls built and exited 1:
+- `PanelProof`: `STATUS`, `SETTINGS`;
+- `PlacementProof`: `DIAL`, `WHEEL`, `WHEELR1`, `CLIP`;
+- `PasteProof`: `PASTE`, `MARKDOWN`, `CARD`, `PLAINDOUBLE`, `BITMAPWINS`,
+  `RICHLOST`, `LOOSEMD`;
+- `BitmapGateProof`: `LAUNCH`, `GIVEUP`.
+
+### 59.18 WHAT IS NOT ESTABLISHED (round 2), and the short screen recheck
+
+Quill was not launched for round 2. The screen run is the wiring gate: it is
+what caught 59.12 and 59.13 after every pin, harness and review had passed
+them. What only the screen can settle:
+- **Paste:**
+  - that one Ctrl+Shift+V now inserts once, and whether the box raises its
+    `Paste` event for it (if it pastes WITHOUT the event, the double stays -
+    59.10);
+  - that `#` goes in unconverted, in the box's own formatting;
+  - that genuine markdown converts and what is typed after it keeps the
+    caret's look;
+  - that an RTF clipboard keeps its formatting;
+  - that text + bitmap puts the text in a focused box and no image on the
+    page.
+- **Layers:** that the caption wraps with ragged line ends inside the pane,
+  the switches are whole, a thumb at 100% is whole and draggable, and the
+  scrollbar still sits right of the thumbs. The same for Precision.
+- **Settings:** that a plain wheel over either carousel scrolls the panel and
+  not the carousel, and that Shift+wheel and tilt still move the carousel.
+- **8.23's retry path:** not provokable on screen; it rests on the model.
+
+The short recheck (window 1700x1180 px and one 700x480 DIP launch, scratch
+libraries, run 27's seeds and helpers):
+1. **Ctrl+Shift+V** (item 3). Focus run 27's TRIM box, clipboard `y`, one
+   Ctrl+Shift+V by run 27's chord method: the box gains exactly one `y`,
+   read back through UIA and in the saved JSON. Repeat with a Ctrl+V control.
+2. **Lone `#`** (item 4). Clipboard `#`, one Ctrl+V: `#` appears once, with
+   no "Markdown pasted" status. The saved RTF keeps the box's
+   `\cf1\f0\fs24` around it (no `\cf0\fs32`). Then paste `x`: it is in the
+   same run.
+3. **Genuine markdown** (item 4). The clipboard's plain text is `# Title`,
+   a line break, `- one`: a heading and a bullet appear. Then paste plain
+   `z`: it is in the box's body formatting, not 20 pt bold.
+4. **Rich over markdown** (item 2). Set RTF plus plain text `# Heading`
+   through `System.Windows.Forms.DataObject`, with `SetData(Rtf)` and
+   `SetText`, then Ctrl+V: the RTF's own formatting arrives, and there is no
+   "Markdown pasted" status. The same with HTML plus the plain `**b**`: the
+   words go in without the stars converted and no status.
+5. **Text over bitmap** (item 1). A `DataObject` with `SetText("A1<TAB>B1")`
+   and `SetImage(a 4x4 bitmap)`, Ctrl+V into the focused box: the text
+   arrives, and the page gains no image (the page's shape count in the saved
+   JSON is unchanged). Then with no box focused, Ctrl+V: one canvas image.
+6. **Layers clip** (item 6). Page R1H, Layers open. The caption's right edge
+   is ragged (`edge.py`: the rightmost caption pixels differ from row to
+   row, not all at x 1282). The Z/H/V switches are whole (UIA rect width
+   equals the drawn width). A thumb at 100% is fully visible, and a drag
+   from it changes the value. Open Precision and check the same.
+7. **Settings wheel** (item 7). Settings > Workspace. Five plain notches over
+   the Background carousel: the panel's vertical scroll increases, and the
+   carousel's horizontal scroll stays where it was. The same over Grid.
+   Shift+wheel and tilt over the carousel: the carousel moves and the panel
+   does not.
+8. **Clipboard hygiene.** Save and restore the user's clipboard as run 27
+   did. Keep guard.ps1 MATCH before and after, and no real library touched.
