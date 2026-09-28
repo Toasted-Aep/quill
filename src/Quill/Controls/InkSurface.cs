@@ -239,6 +239,17 @@ public sealed class InkSurface : UserControl
     public UndoRedoManager UndoManager { get; } = new();
     public NotePage? Page => _page;
     public RichEditBox? ActiveTextBox { get; private set; }
+
+    /// <summary>§59.19: is this box still one of the page's live text boxes?
+    /// An empty box is torn down when it loses the focus (to a menu, say), and
+    /// a page switch rebuilds them all; a paste must not go into a box that is
+    /// no longer on the page.</summary>
+    public bool IsLiveTextBox(RichEditBox box)
+    {
+        foreach (var ui in _textUi.Values)
+            if (ReferenceEquals(ui.Box, box)) return true;
+        return false;
+    }
     // survives focus loss — menus steal focus before their click lands (#12-batch4)
     public RichEditBox? LastTextBox { get; private set; }
 

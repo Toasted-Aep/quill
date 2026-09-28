@@ -7545,14 +7545,34 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>The canvas menu's "Paste as plain text" (a click, one
-    /// request): through the same one inserter as every other paste.</summary>
-    private void PastePlainText()
+    /// request): through the same one inserter as every other paste, into the
+    /// box that was focused when the menu OPENED (§59.19).</summary>
+    private void PastePlainText(MenuBox? opened)
     {
-        var box = Surface.ActiveTextBox;
-        bool boxFocused = box != null && box.FocusState != FocusState.Unfocused;
+        var box = ReclaimMenuBox(opened);
         var clip = ReadClipboardShape();
-        if (PasteRoute.ForContextMenuPlain(boxFocused, clip) == PasteAction.TextIntoBox)
+        if (PasteRoute.ForContextMenuPlain(box != null, clip) == PasteAction.TextIntoBox)
             _ = PasteTextIntoBoxAsync(box, clip, plain: true);
+    }
+
+    /// <summary>§59.19 (older bug): the box that had the keyboard when the
+    /// canvas menu opened, and its selection. A <c>MenuFlyout</c> takes the
+    /// focus as it opens, and the box gives up being the active box on the
+    /// next tick, so by the time an item is clicked the box no longer looks
+    /// focused - the menu's Paste went to the canvas and its Paste as plain
+    /// text did nothing.</summary>
+    private sealed record MenuBox(RichEditBox Box, int Start, int End);
+
+    /// <summary>§59.19: the menu's box, focused again with its selection put
+    /// back, if it is still on the page (<see cref="PasteRoute.MenuBoxFocused"/>);
+    /// otherwise null and the canvas routes as before.</summary>
+    private RichEditBox? ReclaimMenuBox(MenuBox? opened)
+    {
+        if (!PasteRoute.MenuBoxFocused(opened != null, opened != null && Surface.IsLiveTextBox(opened.Box))) return null;
+        var box = opened!.Box;
+        try { box.Focus(FocusState.Programmatic); } catch { }
+        try { box.Document.Selection.SetRange(opened.Start, opened.End); } catch { }
+        return box;
     }
 
     // =======================================================================
@@ -11024,6 +11044,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         bool textSel = box != null && box.FocusState != FocusState.Unfocused &&
                        HasTextSelection(box);
         var world = Surface.ScreenToWorld(pos);
+        // §59.19: remembered NOW - the menu takes the focus as it opens.
+        MenuBox? opened = null;
+        if (box != null && box.FocusState != FocusState.Unfocused)
+        {
+            try { var s = box.Document.Selection; opened = new MenuBox(box, s.StartPosition, s.EndPosition); }
+            catch { opened = new MenuBox(box, 0, 0); }
+        }
 
         var copy = new MenuFlyoutItem { Text = "Copy", Icon = new FontIcon { Glyph = "" } };
         copy.IsEnabled = textSel || Surface.HasCanvasSelection;
@@ -11036,13 +11063,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         menu.Items.Add(cut);
 
         var paste = new MenuFlyoutItem { Text = "Paste", Icon = new FontIcon { Glyph = "" } };
-        paste.Click += (_, _) => ContextPaste(world);
+        paste.Click += (_, _) => ContextPaste(world, opened);
         menu.Items.Add(paste);
 
-        if (box != null && box.FocusState != FocusState.Unfocused)
+        if (opened != null)
         {
             var pastePlain = new MenuFlyoutItem { Text = "Paste as plain text" };
-            pastePlain.Click += (_, _) => PastePlainText();
+            pastePlain.Click += (_, _) => PastePlainText(opened);
             menu.Items.Add(pastePlain);
         }
         // right-clicked a typed equation -> reopen it in the editor with its
@@ -11228,12 +11255,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
-    private async void ContextPaste(System.Numerics.Vector2 world)
+    private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)
     {
         // §59.4: the same decision as Ctrl+V and the box's own Paste event, so a
         // focused box gets markdown conversion and one paste here too.
-        var box = Surface.ActiveTextBox;
-        bool boxFocused = box != null && box.FocusState != FocusState.Unfocused;
+        // §59.19: "focused" means focused when the menu OPENED, and that box
+        // is given the focus back.
+        var box = ReclaimMenuBox(opened);
+        bool boxFocused = box != null;
         var clip = ReadClipboardShape();
         switch (PasteRoute.ForContextMenu(boxFocused, clip))
         {

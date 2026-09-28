@@ -679,12 +679,30 @@ Pin("Ctrl+Shift+V's accelerator claims the key press, decides with ForPlainAccel
     "case PasteAction.Swallow: args.Handled = true; return;");
 Absent("Ctrl+Shift+V's accelerator types nothing itself (round 1 did: 'yy')",
     mw, "private void PastePlainTextAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
-    "TypeText(", "Selection.", "PastePlainText()");
-Pin("the canvas menu's Paste as plain text goes through the one inserter",
-    mw, "private void PastePlainText()",
-    "PasteRoute.ForContextMenuPlain(boxFocused, clip) == PasteAction.TextIntoBox",
+    "TypeText(", "Selection.", "PastePlainText(");
+const string menuPlainSig = "private void PastePlainText(MenuBox? opened)";
+Pin("the canvas menu's Paste as plain text goes through the one inserter, into the box focused when the menu OPENED (59.19)",
+    mw, menuPlainSig,
+    "var box = ReclaimMenuBox(opened);",
+    "PasteRoute.ForContextMenuPlain(box != null, clip) == PasteAction.TextIntoBox",
     "_ = PasteTextIntoBoxAsync(box, clip, plain: true);");
-Absent("the canvas menu's Paste as plain text types nothing itself", mw, "private void PastePlainText()", "TypeText(", "Selection.");
+Absent("the canvas menu's Paste as plain text types nothing itself and never asks the focus at click time",
+    mw, menuPlainSig, "TypeText(", "Selection.", "FocusState", "ActiveTextBox");
+Pin("(A5) the menu remembers the focused box and its selection as it OPENS, and hands it to both paste items",
+    mw, "private void ShowCanvasContextMenu(Point pos)",
+    "MenuBox? opened = null;",
+    "if (box != null && box.FocusState != FocusState.Unfocused)",
+    "opened = new MenuBox(box, s.StartPosition, s.EndPosition);",
+    "paste.Click += (_, _) => ContextPaste(world, opened);",
+    "if (opened != null)",
+    "pastePlain.Click += (_, _) => PastePlainText(opened);",
+    "menu.ShowAt(Surface, new FlyoutShowOptions { Position = pos });");
+Pin("(A5) the remembered box is used only while it is on the page, and gets the focus and its selection back",
+    mw, "private RichEditBox? ReclaimMenuBox(MenuBox? opened)",
+    "if (!PasteRoute.MenuBoxFocused(opened != null, opened != null && Surface.IsLiveTextBox(opened.Box))) return null;",
+    "box.Focus(FocusState.Programmatic);",
+    "box.Document.Selection.SetRange(opened.Start, opened.End);",
+    "return box;");
 Pin("the box's Paste event reads the plain chord, claims the key press, and decides with ForBoxPasteEvent",
     mw, "private void OnTextBoxPaste(RichEditBox box, TextControlPasteEventArgs e)",
     "var clip = ReadClipboardShape();",
@@ -741,15 +759,24 @@ Check("D (59.19) Quill calls Selection.Paste nowhere, and round 2's _selfPaste i
       Count(mw, "Selection.Paste(") == 0 && Count(mw, ".Paste(0)") == 0 && Count(mw, "_selfPaste") == 0 && Count(ink, "Selection.Paste(") == 0,
       $"{Count(mw, "Selection.Paste(")} Paste calls");
 Check("D (59.19) nothing in MainWindow types pasted text: no TypeText( anywhere in its paste members",
-      new[] { accelSig, plainSig, boxSig, insSig, "private void PastePlainText()" }.All(m => CountIn(mw, m, "TypeText(") == 0));
+      new[] { accelSig, plainSig, boxSig, insSig, menuPlainSig }.All(m => CountIn(mw, m, "TypeText(") == 0));
 Check("D the old second-paste path is gone", Count(mw, "HandleTextPasteAsync") == 0 && Count(mw, "MarkdownToRtf(") == 0);
 var boxPaste = CodeOf("src", "Quill", "Services", "BoxPaste.cs");
 Check("D (A8) BoxPaste never calls Paste or TypeText; its behaviour is tools/PasteEngineProof's to measure",
       Count(boxPaste, ".Paste(") == 0 && Count(boxPaste, "TypeText(") == 0);
-Pin("the canvas menu's Paste uses ForContextMenu",
-    mw, "private async void ContextPaste(System.Numerics.Vector2 world)",
+Pin("the canvas menu's Paste uses ForContextMenu, with the box focused when the menu OPENED (59.19)",
+    mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)",
+    "var box = ReclaimMenuBox(opened);",
+    "bool boxFocused = box != null;",
     "switch (PasteRoute.ForContextMenu(boxFocused, clip))",
-    "case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;");
+    "case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;",
+    "case PasteAction.CanvasImage: await PasteImageAsync(world); return;");
+Check("D (A5) the menu's Paste asks nothing about the focus at click time",
+      CountIn(mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)", "FocusState") == 0
+      && CountIn(mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)", "ActiveTextBox") == 0
+      && CountIn(mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)", "boxFocused=") == 1);
+Pin("(A5) IsLiveTextBox asks the page's live boxes", ink, "public bool IsLiveTextBox(RichEditBox box)",
+    "foreach (var ui in _textUi.Values)", "if (ReferenceEquals(ui.Box, box)) return true;", "return false;");
 // §59.19 (A4): Quill's own canvas copy.
 Pin("a canvas copy puts the mark with its token beside the PNG",
     mw, "private async Task PushSelectionToClipboardAsync()",
