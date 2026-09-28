@@ -5532,6 +5532,13 @@ public sealed class InkSurface : UserControl
     public static bool HasCanvasClipboard =>
         _clipStrokes is { Count: > 0 } || _clipShapes is { Count: > 0 } || _clipTexts is { Count: > 0 };
 
+    /// <summary>§59.19 (older bug): a token made fresh each time the canvas
+    /// clipboard is filled. <c>MainWindow</c> puts it beside the PNG it gives
+    /// the system clipboard (<see cref="Services.CanvasCopyMark"/>), so a paste
+    /// can tell Quill's own CURRENT copy from any other picture. Null until
+    /// the first copy.</summary>
+    public static string? CanvasClipboardToken { get; private set; }
+
     private static PenStroke CloneStroke(PenStroke s) =>
         s.CloneWithPoints(s.Points.Select(p => new StrokePoint(p.X, p.Y, p.Pressure)).ToList());
 
@@ -5567,12 +5574,14 @@ public sealed class InkSurface : UserControl
             _clipStrokes = _selected.Select(CloneStroke).ToList();
             _clipShapes = _selShapes.Select(CloneShape).ToList();
             _clipTexts = _selTexts.Select(CloneText).ToList();
+            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
         }
         else if (_activeShape != null)
         {
             _clipShapes = new List<ShapeElement> { CloneShape(_activeShape) };
             _clipStrokes = null;
             _clipTexts = null;
+            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
         }
     }
 

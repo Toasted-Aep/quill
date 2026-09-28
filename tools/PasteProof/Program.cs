@@ -750,6 +750,29 @@ Pin("the canvas menu's Paste uses ForContextMenu",
     mw, "private async void ContextPaste(System.Numerics.Vector2 world)",
     "switch (PasteRoute.ForContextMenu(boxFocused, clip))",
     "case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;");
+// §59.19 (A4): Quill's own canvas copy.
+Pin("a canvas copy puts the mark with its token beside the PNG",
+    mw, "private async Task PushSelectionToClipboardAsync()",
+    "string? token = InkSurface.CanvasClipboardToken;",
+    "dp.SetData(CanvasCopyMark.Format, CanvasCopyMark.Payload(token));",
+    "dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));",
+    "Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);");
+Pin("every image answer reads the mark first, and pastes the canvas clipboard for Quill's own copy",
+    mw, "private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)",
+    "bool own = await ClipboardIsOwnCanvasCopyAsync(content);",
+    "if (PasteRoute.ForImage(own, InkSurface.HasCanvasClipboard) == PasteAction.CanvasClipboard)",
+    "bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();",
+    "return; }",
+    "var streamRef = await content.GetBitmapAsync();");
+Pin("the mark is judged by CanvasCopyMark.IsOurs against the token held now",
+    mw, "private static async Task<bool> ClipboardIsOwnCanvasCopyAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content)",
+    "string? token = InkSurface.CanvasClipboardToken;",
+    "object data = await content.GetDataAsync(CanvasCopyMark.Format);",
+    "return CanvasCopyMark.IsOurs(mark, token);");
+Check("D (A4) CopySelection makes a fresh token each time it fills the canvas clipboard (both branches)",
+      CountIn(ink, "public void CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();") == 2,
+      CountIn(ink, "public void CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();").ToString());
+Check("D (A4) nothing else sets the token", Count(ink, "CanvasClipboardToken=") == 2 && Count(mw, "CanvasClipboardToken=") == 0);
 Pin("the constructor subscribes the box's Paste event", mw, "public MainWindow()", "Surface.TextBoxPasting += OnTextBoxPaste;");
 Pin("the Ctrl+Shift+V command runs PastePlainTextAccel_Invoked", mw,
     "private (string Id, string Label, TypedEventHandler<KeyboardAccelerator, KeyboardAcceleratorInvokedEventArgs> Run)[] KeyCommands",

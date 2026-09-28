@@ -11244,22 +11244,69 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
+    /// <summary>A canvas copy on the system clipboard: a PNG for other apps,
+    /// and (§59.19) Quill's private mark with this copy's token, so Quill's
+    /// own paste can bring back the editable ink and shapes instead of the
+    /// PNG. The token is read before the first await: it is the copy that
+    /// asked for this push. A selection too large to render still gets the
+    /// mark alone, so the clipboard never goes on holding an older picture
+    /// that a paste would take for this copy.</summary>
     private async Task PushSelectionToClipboardAsync()
     {
+        string? token = InkSurface.CanvasClipboardToken;
         try
         {
-            var cap = await Surface.CaptureSelectionAsync();
-            if (cap == null) return;
-            var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
-            var enc = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
-            enc.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
-                (uint)cap.Value.Width, (uint)cap.Value.Height, 96, 96, cap.Value.Pixels);
-            await enc.FlushAsync();
             var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));
+            bool marked = false;
+            // the mark must never cost other apps the PNG
+            try { if (token != null) { dp.SetData(CanvasCopyMark.Format, CanvasCopyMark.Payload(token)); marked = true; } } catch { }
+            var cap = await Surface.CaptureSelectionAsync();
+            if (cap != null)
+            {
+                var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+                var enc = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
+                enc.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                    (uint)cap.Value.Width, (uint)cap.Value.Height, 96, 96, cap.Value.Pixels);
+                await enc.FlushAsync();
+                dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));
+            }
+            else if (!marked) return;
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
         }
         catch { }
+    }
+
+    /// <summary>§59.19: does the system clipboard hold Quill's own CURRENT
+    /// canvas copy? Reads the private mark, however the clipboard stored the
+    /// string, and asks <see cref="CanvasCopyMark.IsOurs"/>. Any failure is
+    /// "not ours": the picture is then pasted as a picture, as before.</summary>
+    private static async Task<bool> ClipboardIsOwnCanvasCopyAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content)
+    {
+        try
+        {
+            string? token = InkSurface.CanvasClipboardToken;
+            if (token == null || !content.Contains(CanvasCopyMark.Format)) return false;
+            object data = await content.GetDataAsync(CanvasCopyMark.Format);
+            string? mark = data switch
+            {
+                string s => s,
+                byte[] b => CanvasCopyMark.FromBytes(b),
+                Windows.Storage.Streams.IRandomAccessStream st => CanvasCopyMark.FromBytes(await ReadAllAsync(st)),
+                Windows.Storage.Streams.IRandomAccessStreamReference r => CanvasCopyMark.FromBytes(await ReadAllAsync(await r.OpenReadAsync())),
+                Windows.Storage.Streams.IBuffer buf => CanvasCopyMark.FromBytes(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(buf)),
+                _ => data?.ToString(),
+            };
+            return CanvasCopyMark.IsOurs(mark, token);
+        }
+        catch { return false; }
+
+        static async Task<byte[]> ReadAllAsync(Windows.Storage.Streams.IRandomAccessStream st)
+        {
+            using var s = st.AsStreamForRead();
+            using var ms = new MemoryStream();
+            await s.CopyToAsync(ms);
+            return ms.ToArray();
+        }
     }
 
     private void SetSelectionFont(string font)
@@ -12270,11 +12317,23 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
+    /// <summary>Every route's image answer (<see cref="PasteAction.CanvasImage"/>)
+    /// lands here. §59.19 (older bug): when the clipboard holds Quill's own
+    /// current canvas copy, the canvas clipboard - editable ink and shapes -
+    /// is pasted where the image would have gone (<see cref="PasteRoute.ForImage"/>);
+    /// any other picture is a picture.</summary>
     private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)
     {
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+            bool own = await ClipboardIsOwnCanvasCopyAsync(content);
+            if (PasteRoute.ForImage(own, InkSurface.HasCanvasClipboard) == PasteAction.CanvasClipboard)
+            {
+                bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();
+                if (pasted) ShowStatus("Pasted.");
+                return;
+            }
             if (!content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
             {
                 ShowStatus("Clipboard has no image to paste.");
