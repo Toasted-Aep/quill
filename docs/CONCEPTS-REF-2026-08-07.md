@@ -14728,3 +14728,417 @@ about small windows. Screen run 28 ran item 1 only (59.19).)*
    does not.
 8. **Clipboard hygiene.** Save and restore the user's clipboard as run 27
    did. Keep guard.ps1 MATCH before and after, and no real library touched.
+
+### 59.19 Paste, round 3: what the engine showed (TODO 8.20, 8.25, 8.26) — 2026-09-28
+
+**The evidence this round starts from.**
+- **The round 2 review's headless engine probe** (outside the repository,
+  `scratchpad/sk27r2/probe`). It loads the `WinUIEdit.dll` Quill ships
+  (sha `758F8A13FB4B9EE2`, byte-identical to Quill's build output) in a
+  message-only window, as `tools/TrimEngineProof` does, and hands data
+  objects straight to `IRichEditOle::ImportDataObject` - never the system
+  clipboard. It showed two round 2 claims false on the engine:
+  - `Selection.Paste(0)` - RichEdit's best-format paste - puts a PICTURE in
+    the box when the clipboard holds text and a bitmap but no RTF (an Excel
+    range as other apps put it; HTML + text + a bitmap too). The text is
+    lost. RTF + text + bitmap keeps the text.
+  - converted markdown's LAST line loses its paragraph format: `- only` is
+    never a bullet, `# Title` newline `- one` gives no bullet, and `- a`
+    newline `- b` pasted at the end of a line turns the USER's line into
+    the first bullet. This dates from round 1 (lines separated by `\par`).
+  - `tools/PasteProof` had modelled `Paste(0)` as "the text went in", which
+    is how round 2 passed 1824 scenarios.
+- **Screen run 28** (2026-09-28, `vp28/RUN-LOG.md`, build 3829eaf) was CUT
+  SHORT after its first item when the owner came back. One Ctrl+Shift+V
+  inserted exactly one `y`, in the box's colour and size. The caret jump
+  (`alpha ynotes`) and the window maximizing seen there were the owner's
+  own clicks, confirmed in chat. One attempt, no Ctrl+V control; items 2
+  to 12 were never run, so nothing else is established on screen.
+
+**The owner's rulings (2026-09-28, binding):**
+- fix the older bugs too: Quill recognises its OWN canvas copy and pastes it
+  back as editable ink and shapes, a picture from another app still pastes
+  as a picture; the canvas menu remembers which box was focused when it
+  opened;
+- a markdown block pasted mid-line goes on its own lines: the block starts
+  on a new line, every pasted line keeps its heading or bullet (the last
+  included), text after the caret moves to a line below, the user's own
+  line is never turned into a bullet;
+- HTML + real markdown (VS Code) is converted as if plain text; RTF always
+  keeps its own formatting;
+- obvious fixes: text + bitmap with no RTF pastes the TEXT; a pending Text
+  caret also takes text over a picture; plain paste does not overwrite in
+  overtype; guards against a second paste being added back;
+- screen checks run MAXIMIZED, the way Quill opens by default.
+
+### 59.20 One inserter, measured on the engine (A0, A1, A2, A7)
+
+**Quill no longer calls `Selection.Paste`.** The new
+`src/Quill/Services/BoxPaste.cs` is the one place clipboard text goes into a
+box. `MainWindow.PasteTextIntoBoxAsync` reads the clipboard's text (and its
+RTF when `ClipboardShape.HasRtf`), asks `PasteRoute.ForText` which kind of
+insert it is, and calls `BoxPaste.Insert` once with `box.Document`. Like
+`TextTrim`, the file uses `RichEditTextDocument` and nothing else of WinUI,
+so a harness compiles it unchanged.
+
+| clipboard | `ForText` | how `BoxPaste` inserts it |
+|---|---|---|
+| any, with the plain chord or the menu's Paste as plain text | `PlainText` | the words, `SetText(None)` at the selection, then the caret after them |
+| RTF (Word, Excel, a browser that writes RTF), with or without a bitmap | `Rtf` | `SetText(FormatRtf, clipboard RTF)` - its own formatting |
+| text with a real markdown shape, bare or with HTML beside it (VS Code) | `Markdown` | `MarkdownRtf.Convert`, a block on lines of its own (59.21) |
+| anything else: words, words + bitmap, words + HTML | `Text` | the words in the box's own format at the caret, `SetText(None)` |
+
+- `SetText`, never `TypeText`: typing is subject to overtype, so the old
+  plain paste turned `abcdef` into `abcXYf` in overtype mode (the probe's
+  T6c). Line breaks become one paragraph mark each (`PasteRoute.ForTyping`).
+- "Inserted" is known only after `SetText` returns. A failed RTF or
+  markdown insert falls back to the words ONCE, only when nothing went in.
+- The whole paste is one undo group (`BeginUndoGroup`/`EndUndoGroup`).
+- The box's own paste (`BoxDefault`) now runs only when the clipboard holds
+  neither text nor a bitmap, so RichEdit's best-format choice can never
+  take a bitmap over text.
+- Round 2's `_selfPaste` is gone with the call it guarded;
+  `PasteRoute.ForBoxPasteEvent` lost its `selfPaste` parameter.
+- The RTF path is RichEdit's own RTF import in effect: for an Excel-like
+  range, a bold word and two paragraphs, `SetText(FormatRtf)` gives the
+  same story and the same first-character format as `ImportDataObject`
+  with the RTF format (PasteEngineProof F2).
+
+**`tools/PasteEngineProof` (new).** It links `BoxPaste.cs`, `MarkdownRtf.cs`
+and `PasteRoute.cs`, runs Quill's real insert against `WinUIEdit.dll`
+(the hash is checked against Quill's build output), and reads back the
+story text, each paragraph's list type, size and bold, character formats,
+the caret, and whether a picture went in. No screen and no clipboard: where
+RichEdit's own paste is compared, a `System.Windows.Forms.DataObject` goes
+straight to `IRichEditOle::ImportDataObject`. Parts:
+- A: the engine is Quill's; the PREMISE - RichEdit's own paste of text +
+  bitmap with no RTF gives a picture and no text;
+- B (A1): text + bitmap, HTML + text + bitmap, two rows + bitmap: the text
+  once, in the box's format, no picture, the caret after it; and into a
+  freshly materialised box (A6);
+- C (A2): HTML + `**b**` converts (bold `b`); HTML + `# Title` newline
+  `- one` gives a heading and a bullet; HTML + words are words in the box's
+  format; RTF whose plain form is `# Heading` keeps its Arial bold; a lone
+  `#` is one `#` in the box's format;
+- D (A3): the blocks, 59.21;
+- E (A7): plain `XY` at 3 of `abcdef` in OVERTYPE gives `abcXYdef`;
+  `L1\r\nL2` gives one mark; plain `# Title` is not converted; plain text +
+  bitmap is the text;
+- F: 960 pastes - ten texts x bitmap or not x HTML or not x plain or not x
+  overtype or not x six carets and selections - each leaving exactly the old
+  story with the words once in place of the selection, no picture, the
+  caret after them; and the RTF comparison above.
+
+What it cannot see: the XAML `RichEditBox` on top of the engine (template,
+focus, key routing), the real clipboard, and `MainWindow`'s glue - that is
+pinned in `tools/PasteProof` part D, and the screen run is the wiring gate.
+
+### 59.21 Markdown blocks on lines of their own (A3)
+
+`MarkdownRtf.HasBlock`: text with a heading or list line is a BLOCK.
+`MarkdownRtf.Convert` now ends EVERY block line with its own `\par` and
+starts it with `\pard\sl300\slmult1` and its own paragraph properties; a
+trailing newline in the clipboard is the last line's own mark, not an extra
+paragraph; a blank line inside a list is a plain empty line (measured, D7;
+round 2's list properties ran on into it, not measured on the engine). Text with inline marks only (`**b**`, a code span) is not a
+block and is separated as before, so one line pasted mid-line stays inline.
+`Convert` now uses `HeadingLevel`/`IsListItem`, the same shape test
+`LooksLikeMarkdown` uses, so `- ` or `# ` with nothing after are no longer
+made into an empty bullet or heading.
+
+`BoxPaste` places a block:
+1. a selection is replaced, as by any paste;
+2. if the caret is not at the start of a paragraph, the ENGINE inserts a
+   paragraph mark there - both halves of the user's line keep the user's
+   own paragraph format, so the user's line is never bulleted;
+3. the block goes in with `SetText(FormatRtf)`;
+4. if the clipboard did not end with a line break, the block's last mark is
+   Quill's: the caret goes before it, at the end of the pasted text; and if
+   nothing followed the caret, the last line takes the place of the empty
+   rest of the line and keeps its own paragraph format (no extra empty
+   paragraph);
+5. the caret's own character format is put back (round 2's restore), so
+   what is typed next has the box's body format.
+
+Measured on the engine (PasteEngineProof part D), with run 26/27's box A
+(`alpha notes`, Segoe UI 12 pt #282828):
+
+| paste | where | the paragraphs after it |
+|---|---|---|
+| `- only` | empty box | `only` bullet; no paragraph added |
+| `# Title` newline `- one` | empty box | `Title` 20 pt bold, `one` bullet; caret after `one` |
+| `- a` newline `- b` | end of `alpha notes` | `alpha notes` (unchanged, spacing kept), `a` bullet, `b` bullet; no extra paragraph |
+| `- a` newline `- b` | after `alpha ` | `alpha `, `a` bullet, `b` bullet, `notes` - both halves in the box's format |
+| `# Title` newline `- one` | after `alpha ` | `alpha `, heading, bullet, `notes` |
+| `- a` newline `- b` newline | end of `alpha notes` | two bullets, then the empty rest of the line with the caret on it |
+| `- a`, blank, `- b` | empty box | bullet, plain empty line, bullet |
+| `- x` | over the selected `notes` | `alpha `, `x` bullet; `notes` gone |
+| `# Title` | middle of a user's BULLET line | both halves stay bullets; the heading is not one |
+| ``**b** and `c` `` | after `alpha ` | one line `alpha b and cnotes`, `b` bold, `c` Courier New |
+
+In every case the next typed character is 12 pt, not bold, #282828, and one
+Undo gives the box back as it was. (A converted line itself is in
+`MarkdownRtf`'s default size and colour, as in rounds 1 and 2.)
+
+### 59.22 Quill's own canvas copy pastes back as ink and shapes (A4, TODO 8.25)
+
+**The older bug.** `CopyAccel_Invoked`, `CutAccel_Invoked` and the menu's
+Copy and Cut fill the in-memory canvas clipboard AND put a PNG of the
+selection on the system clipboard for other apps. Every route asked for the
+bitmap before the canvas clipboard, so Quill's own copy came back as a
+picture. (Seen at 3aaa9dc already.)
+
+**Now.**
+- `InkSurface.CopySelection` makes a fresh token each time it fills the
+  canvas clipboard (`CanvasClipboardToken`).
+- `PushSelectionToClipboardAsync` puts beside the PNG a private format,
+  `Quill.CanvasCopy`, carrying `CanvasCopyMark.Payload(token)`. The mark can
+  never cost other apps the PNG (its own `try`). A selection too big to
+  render still gets the mark alone, so the clipboard never goes on holding an
+  older picture a paste would take for this copy.
+- Every image answer lands in `PasteImageAsync`, which reads the mark first
+  (`ClipboardIsOwnCanvasCopyAsync`: a string, bytes in UTF-16 or UTF-8, a
+  stream or a buffer) and asks `CanvasCopyMark.IsOurs(mark, token now)`.
+  Ours: `PasteRoute.ForImage` answers `CanvasClipboard` and the canvas
+  clipboard is pasted where the image would have gone - at the menu's
+  point, or the view centre. Anything else - another app's picture, an
+  OLDER copy's token, another process's token - is a picture, as before.
+- Cut then paste goes the same way.
+
+The decision is read after the synchronous routing, in the async image
+path, so the box's `Paste` event still decides before its first await.
+`tools/PasteProof` A18 plays the mark (current, older, another process,
+null, UTF-16, UTF-8); control `OWNCOPY` exits 1. **Not established:** that
+WinUI's `DataPackage` round-trips a custom string format the way the reader
+expects. If it does not, the check answers "not ours" and the copy pastes as
+a picture, as before - never as something else. The screen run decides it.
+
+### 59.23 The canvas menu remembers its box; a pending caret takes text (A5, A6, TODO 8.26)
+
+**A5 (older bug).** `ShowCanvasContextMenu` now records the focused box and
+its selection as the menu OPENS (`MenuBox`). Paste and Paste as plain text
+hand it to `ReclaimMenuBox`, which uses it only while
+`InkSurface.IsLiveTextBox` says it is still on the page (an empty box is
+torn down when it loses the focus), gives it the focus back
+(`Focus(Programmatic)`) and puts its selection back, then routes as a
+focused box (`PasteRoute.MenuBoxFocused`, `ForContextMenu`,
+`ForContextMenuPlain`). Neither item asks the focus at click time. With no
+box focused at open time the canvas routes as before. `tools/PasteProof`
+models the menu this way; control `MENUFOCUS` (the click-time check) exits
+1 with 100 wrong scenarios.
+
+**A6.** `PasteRoute.ForAccelerator` asks for a pending Text caret with text
+BEFORE the bitmap, the same order as a focused box: an Excel range at a
+blinking caret is its text in the new box, not a picture. With neither a box
+nor a caret, a bitmap is still one canvas image. Control `CARETBITMAP`
+exits 1.
+
+### 59.24 Guards against ADDED lines, and the review's green mutants (A8)
+
+The round 2 review applied compiling mutants and found several still green,
+among them additive edits that bring a double paste back. Round 3's guards:
+- **Counts, not only pins** (`tools/PasteProof` part D, `CountIn` over one
+  member's code): `PasteAccel_Invoked` calls `PasteTextIntoBoxAsync` at most
+  once and names neither `LeaveToBox` nor `ActiveTextBox`; in
+  `OnTextBoxPaste` `fresh` and `plain` are each assigned once, with one
+  claim, one text insert and one image paste; `PastePlainTextAccel_Invoked`
+  has one claim, one `fresh`, one insert; `PasteTextIntoBoxAsync` calls
+  `BoxPaste.Insert` exactly once, reads the text once, and has no
+  `Selection.`, `SetText`, `TypeText` or `.Paste(` of its own; nothing in
+  MainWindow calls `Selection.Paste` or names `_selfPaste`; `BoxPaste` has no
+  `.Paste(` or `TypeText(`.
+- **Pins** now also read the Shift, Ctrl and Alt lines of
+  `PlainPasteChordHeld`, the bitmap and text reads of `ReadClipboardShape`,
+  the menu's remembered box, the mark and its check, and that the box's
+  `Paste` forward and its subscription are under no `#if` at all (round 2's
+  `SourcePins` drop only `#if false`).
+- **The engine, for the inserter.** `BoxPaste`'s own behaviour - once, in
+  the right place, nothing dropped - is measured by `tools/PasteEngineProof`
+  on the story text, not pinned.
+- **Outside paste:** `tools/PlacementProof` pins `ToolWheel.Disc` (PopOut,
+  on and shown, no `RingIn`) and `Attach(sv, verticalWheelMovesStrip,
+  seen)`; `tools/BitmapGateProof` pins `ok = true` right after `LoadAsync`
+  and counts it once.
+
+**The mutation run** (outside the repository, `scratchpad/sd28/mut.py` and
+`run_mutants.sh`): each mutant applied by exact byte replacement with the
+file's endings measured before and after, Quill built (every one compiled),
+each named harness built from deleted `bin`/`obj` and run, the file restored
+from a sha-checked backup, and `src/` and `tools/` checked against HEAD.
+35 mutants; 34 go red in a harness, 1 stays green:
+
+| mutant | what it does | caught by |
+|---|---|---|
+| C2, C2b | the Ctrl+V accelerator also pastes into the focused box (round 1's double), with and without naming `LeaveToBox` | PasteProof D counts |
+| W2, W4, W5 | the plain chord never read; Shift not read; the bitmap not read | PasteProof D pins |
+| W3 | an ADDED `fresh = true;` in `OnTextBoxPaste` | PasteProof D count |
+| W8, W8b | an ADDED `TypeText` after the insert; an ADDED second `BoxPaste.Insert` | PasteProof D counts |
+| W10 | the box's `Paste` forward under `#if QUILL_NEVER_DEFINED` | PasteProof D (no `#if`); Quill also warns CS0067 |
+| W11, W12 | the box's event not handled (round 1's C3); the menu's plain paste dead | PasteProof D pins |
+| N1, N2 | the menu asks the focus at click time; the menu's Paste not given the box | PasteProof D |
+| N3, N4, N5 | the own-copy check ignored; no mark; a multi-selection copy keeps the old token | PasteProof D |
+| R1 | HTML stops markdown | PasteProof A1 (14 wrong) and PasteEngineProof C1, C2 |
+| R2, R3, R4, R5 | a bitmap before the caret; `ForImage` always an image; the menu box used when gone; any Quill mark counts | PasteProof A1, A18, A19 |
+| E1, E2 | an ADDED insert after the markdown insert; the words inserted after a markdown insert that went in | PasteEngineProof (the story doubled) |
+| E3 | "inserted" with nothing inserted | PasteEngineProof B1 |
+| E4 | the words typed (overtype) | PasteEngineProof E1, F1; PasteProof D |
+| E5, E6 | no line of its own; no merge (an extra paragraph) | PasteEngineProof D |
+| E7, E8 | no caret-format restore; no undo group | PasteEngineProof D*t, D4d |
+| B2, B4 | `Disc` with `RingIn`; `Disc` always null | PlacementProof pins |
+| B8b | the Settings strips' handler takes plain notches (B8's intent) | PlacementProof pin |
+| D2, D2b | `ok = true` removed; an ADDED `ok = true` before the load | BitmapGateProof C1, C2b |
+| **B8 (literal)** | round 1's anchor in `OnWheel`: **still GREEN** | nothing - it is behaviour-neutral on this code (`PanelTakes` returns first), as the review said; no guard added for a change that changes nothing |
+
+W10 was first green in PasteProof (only the 0-warning Quill build caught it,
+CS0067); the `#if` guard was added after the run and W10 re-run red. The E
+mutants are green in PasteProof by design (its part D does not read
+`BoxPaste`'s logic); the engine catches them. **Pins and counts still catch
+deletion, gross edits and added CALLS only - they run nothing and prove no
+wiring. The screen run is the wiring gate.** Not mutated: `PasteRoute`'s
+round-2 decisions the review already covered (17 red then), and the XAML
+routing itself, which nothing headless can reach.
+
+
+### 59.25 Ctrl+Shift+V: still one insert, and how the next run tells who inserted (A9)
+
+Screen run 28 saw one Ctrl+Shift+V insert one `y` - one attempt, no
+control. Round 3 keeps the plain paste single and closes, by reading, every
+route Quill itself has:
+- each (key, modifiers) pair gets exactly ONE `KeyboardAccelerator` (the
+  first binding wins, `ApplyKeyPreset`), so Ctrl+Shift+V runs
+  `PastePlainTextAccel_Invoked` and not the Ctrl+V accelerator;
+- the only Quill code that inserts on that key is `PastePlainTextAccel_Invoked`
+  and the box's `Paste` event (`OnTextBoxPaste`); both claim the key press
+  through one `PasteOnce`, and both reach the box only through
+  `PasteTextIntoBoxAsync` -> one `BoxPaste.Insert` (counted in PasteProof
+  part D);
+- the pending-caret typing path (`InkSurface.OnCharacterReceived`) drops
+  control characters, so the chord's character (0x16) never types into a
+  new box;
+- Quill no longer calls `Selection.Paste`, so no Quill code can raise the
+  box's `Paste` event a second time.
+
+What reading cannot close is the box's OWN native paste on Ctrl+Shift+V
+without raising `Paste` (59.10). Run 28's single `y` is consistent with
+either Quill's plain insert OR a native paste with the accelerator never
+running; it rules out both inserting. **The next run tells them apart:**
+with an RTF clipboard (a bold `b`, plain text `b`), one Ctrl+Shift+V must
+insert ONE `b`, NOT bold, in the box's own format - a native paste would
+bring the RTF's bold. And with text + a bitmap and no RTF, Ctrl+Shift+V must
+insert the text, no picture.
+
+### 59.26 Build, harnesses, what is not established, and the screen plan (round 3 part A)
+
+Quill was built after deleting `src/Quill/bin/x64` and `src/Quill/obj/x64`:
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64
+--no-incremental` gave 0 warnings and 0 errors, and `Quill.exe` was present.
+Every harness under `tools/` was then built from deleted `bin`/`obj` and run
+from that output, by a script kept OUTSIDE the repository
+(`scratchpad/sd28/run_all.sh`, round 2's with the new harness and controls
+added). A build failure exits 2 and prints BUILD FAILED, so it can never be
+read as a failed check. All fifteen exited 0:
+- LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip, TextColourRoundTrip,
+  TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof, PaperProof,
+  SeatProof, TrimEngineProof, PlacementProof;
+- PasteProof: 1292 scenarios (6 paste keys x 17 clipboard shapes x box,
+  canvas or pending caret x the box's event firing or not x one or two plain
+  accelerator runs x both orders), 0 wrong, 0 with more than one insert,
+  160 checks;
+- BitmapGateProof: 39 checks;
+- PasteEngineProof (new): 55 checks, among them 960 pastes in F1.
+
+All twenty-four negative controls built with 0 warnings and exited 1:
+- `PanelProof`: `STATUS`, `SETTINGS`;
+- `PlacementProof`: `DIAL`, `WHEEL`, `WHEELR1`, `CLIP`;
+- `PasteProof`: `PASTE` (196 wrong, 84 doubles), `MARKDOWN`, `CARD`,
+  `PLAINDOUBLE` (108 wrong, 72 doubles), `BITMAPWINS` (38), `RICHLOST` (14),
+  `LOOSEMD` (14), and new `HTMLMD` (14), `CARETBITMAP` (16), `OWNCOPY` (26),
+  `MENUFOCUS` (100);
+- `BitmapGateProof`: `LAUNCH`, `GIVEUP`;
+- `PasteEngineProof`: `PASTE0` (round 2's `Paste(0)`: a picture in B1, B3,
+  B4, and F1), `LASTLINE` (round 2's conversion and insert: C2 and D1-D9 -
+  no last bullet, the user's line bulleted), `USERLINE` (the block with no
+  line of its own: D1-D9), `OVERTYPE` (round 2's `TypeText`: E1 `abcXYf`,
+  F1), `HTMLMD` (C1, C2).
+
+Line endings were measured in Python before and after every write: every
+file touched is CRLF with no BOM and no lone LF (the new files were written
+CRLF like their siblings). No `sed -i` touched the repository.
+
+**Not changed, recorded:**
+- the canvas menu's Copy and Cut still ask the focus at click time (the same
+  flyout-takes-focus pattern as 8.26); not in this part;
+- an RTF-only clipboard with a bitmap and no plain text in a focused box
+  becomes a canvas image (`ClipboardShape.HasText` is false); every RTF
+  source seen puts plain text beside it;
+- a converted markdown line is in `MarkdownRtf`'s default size and colour,
+  not the box's (as in rounds 1 and 2); only what is typed AFTER it takes the
+  box's body format back.
+
+**WHAT IS NOT ESTABLISHED (round 3 part A).** Quill was not launched. The
+engine harness drives the same `WinUIEdit.dll` but not the XAML
+`RichEditBox`, focus, the key routing or the real clipboard; pins catch
+deletion and gross edits only, and counts catch an added second call, but
+neither proves wiring - the SCREEN RUN is the wiring gate. Only the screen
+can settle:
+- that the box raises no native paste on Ctrl+Shift+V (59.25's RTF test);
+- that the real clipboard's text + bitmap (SetText + SetImage, where the
+  system synthesises CF_DIB) reaches `BoxPaste` as text;
+- that `DataPackage` round-trips `Quill.CanvasCopy` so Quill's copy comes
+  back as ink (59.22);
+- that the reclaimed box really gets the focus and its selection back after
+  the flyout closes (59.23);
+- that the Insert key puts a `RichEditBox` into overtype at all (if not,
+  A7's case cannot arise on screen, and the engine result stands).
+
+**The screen plan (paste items only).** Build the final commit fresh; a
+scratch library only (QUILL_DATA_FOLDER), run 27's seeds re-seeded before
+each item (`vp26/p2-trim1-seed-library.json`, box A `alpha notes`); guard
+snap/check around every launch; the presence gate before any input; save and
+restore the user's clipboard. **The window MAXIMIZED, as Quill opens by
+default** (seed `WinMaximized`/`StartMaximised` true, or maximize after
+launch; not a fixed 1700x1180 window, not full screen). On this screen that
+is about 1440x850 DIP (2880x1800 px at 200 %, less the taskbar): record the
+real client size at launch, and read every position from UIA at that size.
+Evidence per item: UIA text and caret offset, per-paragraph bullet, size,
+weight and colour (`redit2.ps1`), the saved JSON's RTF and shape/stroke
+counts, and a capture.
+1. **Ctrl+Shift+V (A9).** Caret at the end of `notes`, clipboard `y`, one
+   chord: one `y`. Control: Ctrl+V of `z`: one `z`. Then clipboard RTF bold
+   `b` + text `b`, one Ctrl+Shift+V: ONE `b`, not bold, 12 pt #282828 (a bold
+   `b` means the box pasted natively). Then text `A1<TAB>B1` + a 4x4 bitmap:
+   the text, no picture.
+2. **Text over bitmap (A1).** Text `A1<TAB>B1` + bitmap, no RTF, Ctrl+V into
+   the focused box: the text once, in the box's format, no U+FFFC in UIA and
+   no `\pict` in the saved RTF, the page's shape count unchanged. The same
+   with HTML + text `A1 B1` + bitmap. Then no box focused: exactly one
+   canvas image.
+3. **Pending caret (A6).** Text tool, click empty canvas (a caret, no box),
+   the same text + bitmap, Ctrl+V: a new box holding `A1<TAB>B1`, no image.
+4. **HTML and RTF (A2).** CF_HTML `<b>b</b>` + text `**b**`: a bold `b` and
+   "Markdown pasted as rich text."; CF_HTML + text `plain words`: the words
+   in the box's format, no status; RTF bold + text `# Heading`: the RTF's
+   bold word, no status.
+5. **Blocks (A3).** `# Title` newline `- one` at the end of `alpha notes`:
+   `alpha notes` unchanged, `Title` 20 pt bold, `one` a bullet, caret after
+   `one`; type `q`: 12 pt #282828. Again with the caret after `alpha `:
+   `alpha `, the heading, the bullet, `notes` below, neither half bulleted.
+   `- only` into a new empty box: a bullet. `**b**` after `alpha `: one
+   line. One Ctrl+Z after a block: the box as it was.
+6. **Overtype (A7).** Caret after `alpha`, press Insert, one Ctrl+Shift+V of
+   `XY`: `alphaXY notes`, nothing overwritten; press Insert again. Record
+   whether Insert toggled overtype at all (type one letter before and after).
+7. **Quill's own copy (A4).** Lasso some ink, Ctrl+C, Ctrl+V: the stroke
+   count rises by the copied strokes and no image shape is added; read the
+   clipboard's formats by script: a bitmap AND `Quill.CanvasCopy`. The
+   canvas menu's Paste at a point: the same, at that point. Ctrl+X then
+   Ctrl+V: the same. Then put another app's picture on the clipboard (a 4x4
+   bitmap by script) and Ctrl+V: one image. Copy in Quill, then script a
+   different bitmap: Ctrl+V gives that picture.
+8. **The menu's box (A5).** Box A focused, caret after `alpha`, clipboard
+   `y`; right-click empty canvas, "Paste as plain text": one `y` at the
+   caret, box A focused after (UIA HasKeyboardFocus). Again with "Paste" and
+   `z`: `z` in the box, nothing on the canvas. With no box focused, the
+   menu's Paste of text: "Nothing to paste.", nothing inserted.
+9. **Hygiene.** No `crash.log`; guard MATCH; the user's clipboard restored;
+   Quill closed.
