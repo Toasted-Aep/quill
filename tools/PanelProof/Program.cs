@@ -970,6 +970,8 @@ Console.WriteLine("  grounds per row: the plate over the page, over #000000 and 
                "using var _ = ChromeUi.PaneInk();",
                "_root.Background = new SolidColorBrush(PageTheme.PaneFill);",
                "_root.RequestedTheme = PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light;")),
+        ("CanvasPane assigns its plate's Background exactly once (an ADDED clear or repaint is caught)",
+            (QuillProof.SourcePins.Count(pane, "_root.Background") == 1, "")),
         ("CanvasPane.Rebuild builds the content in the pane scope",
             In(pane, "public void Rebuild()", "using (ChromeUi.PaneInk())", "_slot.Child = _build();")),
         ("CanvasPane.Repaint and Rebuild name neither the old page scope nor PageIsDark",

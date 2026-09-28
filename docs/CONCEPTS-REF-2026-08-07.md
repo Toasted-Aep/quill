@@ -14636,7 +14636,8 @@ screen and cannot be provoked there on purpose.
 Each is also marked where it stands, in italics *(59.19: the markers at
 59.3's part B sentence, 59.3.2, 59.7's scratch scripts and 59.7's pin counts
 were missing when this was written, as the round 2 review found; they are
-in place now)*:
+in place now. 59.29: checked by script, item by item - the 59.4 attribution
+was still unmarked, and is marked now)*:
 - **59.2:** "every pane's content keeps a 16 DIP right gutter" was true, and
   the gutter clipped every row on screen (59.12).
 - **59.3:** "a plain wheel is left unhandled for the panel's own scroller"
@@ -15073,7 +15074,13 @@ read as a failed check. All fifteen exited 0:
 - BitmapGateProof: 39 checks;
 - PasteEngineProof (new): 55 checks, among them 960 pastes in F1.
 
-All twenty-four negative controls built with 0 warnings and exited 1:
+All twenty-four negative controls built with 0 warnings and exited 1
+*(59.30: not quite - `BitmapGateProof -p:Negative=LAUNCH` builds with ONE
+warning, CS0649 on `Sim.Logs`, in part A's own log as in part B's; it
+compiles and exits 1, so it is still a control. The positive
+`TextColourRoundTrip` build also carries CS0436 warnings for its `Color`
+shim, 139 then and 144 now that `PageTheme.cs` has five more members; Quill
+itself builds with 0)*:
 - `PanelProof`: `STATUS`, `SETTINGS`;
 - `PlacementProof`: `DIAL`, `WHEEL`, `WHEELR1`, `CLIP`;
 - `PasteProof`: `PASTE` (196 wrong, 84 doubles), `MARKDOWN`, `CARD`,
@@ -15171,3 +15178,394 @@ counts, and a capture.
    menu's Paste of text: "Nothing to paste.", nothing inserted.
 9. **Hygiene.** No `crash.log`; guard MATCH; the user's clipboard restored;
    Quill closed.
+
+### 59.27 Panes on a solid plate in the panel colour (TODO 8.21, 8.27) — round 3 part B, 2026-09-28
+
+**The ruling.** The owner, in chat on 2026-09-28: "Panes get a solid panel
+colour: an opaque plate in the theme's panel colour behind Layers and every
+other pane; nothing on the page shows through." Screen run 27 had recorded
+why (`vp27/RUN-LOG.md`, 8.21): the pane had no fill, so on page R1H the
+seeded black bar ran straight through the Z row and hid its label
+(`vp27/i2-dock-TR.png`). And no chrome ink reaches 4.5:1 bare on Blueprint
+(59.1), so a bare pane could never meet the status line's floor there.
+
+**What changed.**
+- `CanvasPane` (Layers, Precision, Comments - every pane
+  `ChromeBars.MakePane` builds; Objects is a floating window and already had
+  a panel) paints its root `Grid` with `PageTheme.PaneFill` in `Repaint`,
+  which `ChromeBars.Refresh` runs on every `PageTheme.Changed`. The plate is
+  padded 12 / 8 / 6 / 12 DIP (left, top, right, bottom) with 12 DIP corners,
+  no border and no shadow. The pane keeps its outer width (320 / 340 / 320).
+- New tokens in `PageTheme`, each resolved against the plate:
+  `PaneFill` = `Panel` at alpha 255 (the colour Settings, the mode bar and the
+  status line already stand on); `PaneInk` = `LegibleOn(OnPanel, 4.5,
+  PaneFill)` for titles, headings, labels, switch and chip labels;
+  `PaneCaption` = `OnPanelCaption`; `PaneLink` = `PanelLink` (no pane draws a
+  link today); `PaneRule` = `PanelOutline`; `PaneIsDark` = `PanelIsDark`.
+- `ChromeUi`'s build-time scope is now the PANE scope (`ChromeUi.PaneInk()`):
+  inside it `Ink`, `Dim`, `Hairline` and `IsDark` hand out the pane tokens.
+  It replaces 2.1's on-page scope, whose only consumer was `CanvasPane`.
+  `PageTheme.OnPage` / `OnPageMuted` stay: `SelectionChrome` draws with them
+  on the page.
+- The stock Sliders (Layers' opacity, Precision's spacing and units per inch)
+  take their element theme from `PaneIsDark`, the plate, not the page.
+- The content is laid out narrower by the padding:
+  `PanelPlacement.PaneContentWidth(width, gutter, CanvasPane.PlateInsetX)` -
+  Layers 286, Precision 306, Comments 286 DIP (round 2: 304 / 324 / 304).
+- **TODO 8.27 (older, predates this branch):** the Comments pane faded its
+  words with `Opacity` - the Open/Resolved mark at 0.6 and a comment's text
+  at 0.78 (open) or 0.4 (resolved), on an ink that already sat near 4.5:1.
+  No word in a pane carries an `Opacity` now: an open comment reads in the row
+  ink, a resolved one in the caption ink, and the mark says which.
+
+**Measured (`tools/PanelProof` section 15).** Nine papers plus Quill's
+default page `#FAF9F5`, x the dark app theme, the light app theme and
+ThemeSource Page (identical rows: the plate follows the page), x 7 accents
+for the link. What the words stand on is the plate composited over the page,
+over `#000000` and over `#FFFFFF` drawn under the pane; being opaque, it is
+the plate each time.
+
+| page | plate | row ink | ratio | caption | ratio |
+|---|---|---|---|---|---|
+| Plain White | `#CACACA` | `#141414` | 11.24:1 | `#555555` | 4.55:1 |
+| Transparent | `#C7C7C7` | `#141414` | 10.90:1 | `#535353` | 4.55:1 |
+| Crumpled | `#C6C5C2` | `#141414` | 10.67:1 | `#535251` | 4.52:1 |
+| Lightweight | `#C8C7C5` | `#141414` | 10.91:1 | `#545352` | 4.54:1 |
+| Heavyweight | `#C4C2BF` | `#141414` | 10.37:1 | `#51504F` | 4.53:1 |
+| Rippled | `#C7C6C4` | `#141414` | 10.79:1 | `#535352` | 4.51:1 |
+| Blueprint | `#8CA4B8` | `#141414` | 7.12:1 | `#33393E` | 4.52:1 |
+| Brown Paper | `#B1A091` | `#141414` | 7.29:1 | `#3E3935` | 4.51:1 |
+| Darkprint | `#404143` | `#F2F2F2` | 9.13:1 | `#ACADAD` | 4.54:1 |
+| default `#FAF9F5` | `#C9C9C8` | `#141414` | 11.12:1 | `#555554` | 4.50:1 |
+
+Worst: row 7.121:1 (Blueprint), caption 4.504:1 (the default page), a chip's
+label on its selected wash or under the pointer 5.567:1 (Blueprint), a link at
+rest and hovered over 7 accents 4.500:1 (Brown Paper, `#788C5D`). Every plate
+is alpha 255 and equal to `PageTheme.Panel`, and the element theme agrees with
+the ink on every row. Not gated: a custom page on a 15-step sRGB lattice gives
+a row floor of 5.37:1 and a caption floor of 4.50:1.
+
+**Negative control** (`-p:Negative=PANE`, compiles with 0 warnings and exits
+1): the pre-fix bare pane - plate alpha 0, `OnPage` and `OnPageMuted` on the
+paper. With ink drawn under the pane, row text falls to 1.12:1 and a caption
+to 1.06:1; even on the paper alone, with nothing drawn, the bare captions
+measure 3.01:1 (Blueprint, Brown Paper) to 4.93:1 and the row ink 3.66:1 on
+Brown Paper (section 10).
+
+**Pins** (section 15; deletion and gross edits only): `Repaint` paints
+`PaneFill` inside the pane scope and themes from `PaneIsDark`; the plate's
+`Background` is assigned exactly once in `CanvasPane`; `Rebuild`
+builds in the pane scope; neither names the old scope or `PageIsDark`;
+`ChromeUi`'s four reads name the pane tokens; `BuildCommentsPanel`,
+`BuildLayersPanel` and `BuildPrecisionPanel` set no `Opacity`. They do not
+prove the plate is drawn: the screen run does.
+
+**Visible changes.**
+- Layers, Precision and Comments stand on a rounded plate in the panel colour
+  (light grey `#CACACA` on Plain White, `#8CA4B8` on Blueprint, `#404143` on
+  Darkprint); ink drawn under a pane no longer shows through it.
+- Their words are the panel's ink: on a light page the same `#141414` as
+  before; on Blueprint and Brown Paper dark ink (`#141414`) replaces the
+  white chrome ink the bare pane used; captions are `OnPanelCaption`.
+- Each pane's content is 18 DIP narrower (the plate's padding) and its
+  natural height 20 DIP taller; captions wrap a little sooner and the sliders
+  are 18 DIP shorter.
+- The whole pane rectangle now takes the pointer: a press between two rows
+  no longer draws on the canvas under the pane.
+- The stock Sliders follow the plate's lightness (on Blueprint and Brown Paper
+  they turn from the dark-theme style to the light-theme style).
+- Comments: an open comment's text is in the row ink (was the caption ink at
+  0.78), a resolved one in the caption ink (was 0.4), and the Open/Resolved
+  mark is caption ink (was the label ink at 0.6).
+
+**Not established.** The plate as drawn (antialiased glyphs measure a little
+under their colour); the WinUI Sliders' own header and track brushes on the
+plate (they come from the element theme, not PageTheme, and are not measured
+here); that the overlay scrollbar still fits the 16 DIP gutter inside the
+plate's 6 DIP right padding. The screen's.
+
+### 59.28 Fast Settings wheel notches add up, and the placement model at the MAXIMIZED size (TODO 8.24, 8.21) — round 3 part B
+
+**The wheel (B2).** The round 2 review read `StripScroll.ScrollPanel`: each
+plain notch over a Settings carousel computed the panel's target from the
+LIVE `VerticalOffset` and handed it to an ANIMATED `ChangeView`. A notch that
+lands while that animation is still running reads an offset the panel has
+not finished moving from, asks for nearly the same target again, and five
+fast notches move the panel little more than one. Screen run 27's criterion
+("vertical scroll increases") could not see it; run 28 never reached it.
+- Each notch is now measured from the target of the scroll still in flight:
+  `WheelRoute.PanelFrom(live, pending)` returns the pending target if there is
+  one, else the live offset. `StripScroll` keeps the pending target per panel
+  `ScrollViewer` (a `ConditionalWeakTable`), sets it only when `ChangeView`
+  accepts the new target, and forgets it on the panel's final `ViewChanged`
+  (`IsIntermediate` false: settled at the target, or wherever a scrollbar drag
+  or a key took it) or after `WheelRoute.PendingLifetimeMs` = 1000 ms with no
+  settle event.
+- Shift+wheel and tilt still move the carousel (`WheelRoute.StripTarget`,
+  unchanged; part B passes). The strip's own sideways step still reads its
+  live `HorizontalOffset`: fast Shift/tilt notches may coalesce the same way.
+  Not changed; nothing has been reported against it.
+
+`tools/PlacementProof` part B3 models the animated scroll (30 % of the
+remaining distance per 10 ms frame, settling within half a DIP and then
+raising the final `ViewChanged`) over Workspace's 744 DIP of travel (screen
+run 27: two notches = 12.9 %). Five fast notches (one frame apart) and five
+slow ones (40 frames apart) both end at 240 = 5 x 48; twenty fast notches stop
+at 744; three down then three up return to 0; a notch after a scrollbar drag
+to 100 lands at 148. **Control** `-p:Negative=WHEELFAST` (round 2: from the
+live offset) exits 1: five fast notches end at 105.6, twenty at 321.6. The
+model checks the arithmetic; that WinUI's animation and `ViewChanged` behave
+like it is the screen's.
+
+**The Settings wheel at the maximized size, by reading.** `SettingsWindow`
+creates no `ScrollViewer` of its own and no list control; every carousel is
+`HRow` -> `StripScroll.Horizontal(content, verticalWheelMovesStrip: false)`,
+whose own `ScrollViewer` has `VerticalScrollMode.Disabled`. So the nearest
+ancestor `ScrollViewer` that scrolls vertically is `FloatingWindow._scroller`
+(default vertical mode), and `ScrollPanel` reaches it at any window size. The
+Settings window's height is a fraction of the canvas (`_fracH`), so maximized
+it is taller than in run 27's 548 DIP canvas and Workspace scrolls less far,
+but its content (about 1150 DIP by run 27's figures) still exceeds it on this
+PC's 865 DIP canvas.
+
+**The placement model at the maximized size (B3).** The owner ruled on
+2026-09-28, in chat, that screen checks run with the window MAXIMIZED, as
+Quill opens by default. `tools/PlacementProof`'s hosts had been four guessed
+canvases around run 26's fixed window. They are now DERIVED:
+- Run 27's UIA (200 %): outer window 1700x1180 px at (120,90); client left
+  133 px, so a 6.5 DIP side border; the dial's centre at (418,460) px with the
+  dial at host (142.6,150) DIP puts the canvas 35 DIP below the window's outer
+  top (the caption-less top-bar row); the Layers pane's bottom at 1229 px is
+  host 534.5 = H - 14, so the canvas was 837x548.5 DIP and the bottom border
+  6.5 DIP. A restored window's canvas is (outer W - 13) x (outer H - 41.5).
+- Maximized, the borders fall outside the monitor's work area and the canvas
+  is the work area less the 35 DIP top row (at most; 33 DIP of it is the top
+  bar's buttons and border).
+- **This PC, measured 2026-09-28** (a DPI-aware query of
+  `GetSystemMetrics`, `SPI_GETWORKAREA` and `ABM_GETSTATE`, nothing launched):
+  2880x1800 px at 192 dpi = 1440x900 DIP, and the taskbar AUTO-HIDES (bottom
+  edge, 96 px when shown), so the work area is the whole screen and the
+  maximized canvas about **1440x865 DIP**. With the taskbar shown it would be
+  1440x817.
+- 1920x1080 at 100 %: work 1920x1032 -> canvas 1920x997. At 125 %: 1536x864
+  DIP, work 1536x816 -> 1536x781.
+- The small-window extra, a 1400x960 px window: 700x480 DIP at 200 % ->
+  687x438.5; at 125 % -> 1107x726.5; at 100 % -> 1387x918.5.
+- Pane heights: run 27 measured Layers at 482 DIP (a 22 DIP header over the
+  460 DIP body cap); Precision's 420 and Comments' 300 are still the model's
+  guesses. Each gains the plate's 20 DIP.
+
+Part A now places 864 panes (9 canvases x 2 dial scales x 8 docks x 1 to 3
+panes): 738 clear of the dial, 126 where no position keeps a minimum-height
+pane off it (all in the 700x480 DIP extra, run 26's canvas at touch scale and
+the tiny window), and none under the dial where it could be clear. New part
+A3 opens Layers, Precision and Comments together with the dial at its default
+dock and gates, at every MAXIMIZED canvas, that each pane is whole inside the
+canvas margins, clear of the dial and of the other panes, and at its natural
+height. Expected rectangles (canvas DIP; the chrome clusters' widths are run
+26's, so approximate):
+
+| canvas | Layers | Precision | Comments |
+|---|---|---|---|
+| this PC maximized, 1440x865 | (14,349) 320x502 | (344,411) 340x440 | (344,81) 320x320 |
+| taskbar shown, 1440x817 | (14,301) 320x502 | (344,363) 340x440 | (344,33) 320x320 |
+| 1920x1080 at 100 %, 1920x997 | (14,481) 320x502 | (344,543) 340x440 | (344,213) 320x320 |
+| 1920x1080 at 125 %, 1536x781 | (271,265) 320x502 | (601,327) 340x440 | (951,447) 320x320 |
+| 1400x960 px at 200 %, 687x438.5 | (271,50) 320x374, shortened | overlaps Layers, shortened | overlaps |
+
+At the two small 200 % canvases the three panes cannot stand side by side
+beside the dial, and the solver's documented fallback lets them overlap each
+other (never the dial where it can avoid it); a pane alone is clear there.
+Part D now includes the plate: the content's room is the pane width less the
+padding (18) and the gutter (16); control `-p:Negative=PLATECLIP` (round 2's
+width inside round 3's plate) exits 1, clipped 18 DIP. `CLIP` still exits 1.
+
+**Not established.** Where the panes really land at the maximized size (the
+model's chrome widths are run 26's), whether the top row is 33 or 35 DIP
+maximized, and whether WinUI's `ChangeView` animation and `ViewChanged` follow
+part B3's model. The screen's.
+
+### 59.29 Round 3's records: run 28, the rulings, and the corrections in place
+
+**Screen run 28** (2026-09-28, build 3829eaf, `vp28/RUN-LOG.md`; captures
+`vp28/i1-launch.png`, `i1-front.png`, `i1-focus.png`, `i1-ctrlshiftv.png`)
+was CUT SHORT after its first item when the owner came back to the PC. Its one
+result: with the caret at the end of `notes` in box A, one Ctrl+Shift+V of
+`y` inserted exactly ONE `y`, in the box's colour and size (`\cf1\fs24` in the
+saved RTF). The caret jump seen there (`alpha ynotes`) and the window
+maximizing were the owner's own clicks, confirmed in chat on 2026-09-28 - not
+a bug. The Ctrl+V control was not run, and items 2 to 12 (lone `#`, markdown
+blocks, rich over markdown, text over bitmap, the pane clip, the Settings
+wheel, the canvas menu, the canvas copy, HTML with markdown, overtype) were
+never run: nothing else is established on screen by run 28.
+
+**The rulings of 2026-09-28** - all the owner's, given in chat that day and
+recorded in the rulings file of that date:
+- fix the older bugs too: Quill's OWN canvas copy pastes back as editable ink
+  and shapes, another app's picture still as a picture; the canvas menu
+  remembers the box that was focused when it opened (59.22, 59.23);
+- a markdown block pasted mid-line goes on its own lines, every line keeping
+  its heading or bullet, the user's line never converted (59.21);
+- HTML + real markdown (VS Code) converts; RTF always keeps its own
+  formatting (59.20);
+- panes get a solid panel colour, an opaque plate behind every pane (59.27);
+- obvious fixes, no ruling needed: text + bitmap with no RTF pastes the text;
+  a pending Text caret takes text over a picture; plain paste does not
+  overwrite in overtype; fast Settings wheel notches add up (59.28); guards
+  against a second paste being added back (59.24);
+- screen checks run MAXIMIZED, the way the app opens by default - not true
+  full screen, not a fixed 1700x1180 window; a smaller window only as an
+  extra where an item is about small windows (59.28, 59.30);
+- run 28's caret jump and maximize were the owner's clicks.
+
+**What round 3 changed, both parts.** Part A (59.19 to 59.26, commits
+`347775a` to `c6b94eb`): one inserter (`BoxPaste`) measured on the
+`WinUIEdit.dll` Quill ships; markdown blocks on lines of their own; HTML +
+markdown converts; text over a bitmap; overtype-safe plain paste; Quill's own
+canvas copy (8.25) and the menu's box (8.26); guards that count calls. Part B
+(59.27, 59.28): the pane plate and 8.27, fast wheel notches, the placement
+model re-derived for the maximized window.
+
+**Corrections in place (the round 2 review's 59.16 finding, B4).** 59.16 said
+every correction it lists is marked where it stands, in italics. Round 3 part
+A added the missing markers at 59.3's part B sentence, 59.3.2, and 59.7's
+scratch scripts and pin counts (commit `e7eb290`). Part B checked every item
+in 59.16's list by script: all were marked except the owner's attribution in
+59.4, which had been reworded in place in round 2 without a marker; it is
+marked now. Part B also marked, in italics: 59.2's four placement windows
+(superseded, 59.28), 59.12's content widths (59.27), 59.13's per-notch target
+(59.28), 59.19's list of rulings (two missing), and 59.26's "about 1440x850
+DIP" (measured: 1440x900 client, about 1440x865 canvas), and 59.26's "all
+twenty-four negative controls built with 0 warnings" (LAUNCH has one).
+
+### 59.30 Build, harnesses, what is not established, and the round 3 screen plan (round 3 part B)
+
+Quill was built after deleting `src/Quill/bin/x64` and `src/Quill/obj/x64`:
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64
+--no-incremental` gave 0 warnings and 0 errors, and `Quill.exe` was present.
+Every harness under `tools/` was then built from deleted `bin`/`obj` and run
+from that output, by a script kept OUTSIDE the repository
+(`scratchpad/sd28/b/run_all.sh`, part A's with the three new controls). A
+build failure exits 2 and prints BUILD FAILED, so it can never be read as a
+failed check. All fifteen harnesses exited 0 - part A's included:
+LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip, TextColourRoundTrip,
+TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof (section 15 new),
+PaperProof, SeatProof, TrimEngineProof, PlacementProof (A3, B3 new; A and D
+re-derived), PasteProof (1292 scenarios, 0 wrong, 0 with more than one
+insert, 160 checks), BitmapGateProof (39 checks), PasteEngineProof (55
+checks). All twenty-seven negative controls built - with 0 warnings, except
+`BitmapGateProof -p:Negative=LAUNCH`'s one CS0649, as in part A - and exited
+1: part A's twenty-four
+(59.26) and `PanelProof -p:Negative=PANE`, `PlacementProof
+-p:Negative=PLATECLIP`, `-p:Negative=WHEELFAST`.
+
+**Mutants (part B).** Sixteen compiling mutants, each applied by exact bytes
+with line endings measured before and after, then Quill built (0 warnings,
+0 errors every time), the harness built from deleted `bin`/`obj` and run, the
+file restored from a sha-checked backup and `src`/`tools` checked clean. The
+plate never painted, painted at alpha 200, captions back to `OnPanelMuted`,
+the scope handing out `OnPage`, the build outside the scope, the Comments
+fade put back, the Sliders themed from the page, `PaneIsDark` answering for
+the page, the content width ignoring the plate, the padding removed, the
+notch measured from the live offset, the pending target never set, never
+forgotten, `PanelFrom` ignoring it, and a pending target trusted forever: all
+red (PanelProof or PlacementProof). One went green on the first run: an ADDED
+`_root.Background = null;` after the plate is painted. Section 15 now counts
+the assignments (exactly one), and that mutant is red too. As everywhere in
+section 59: pins and counts catch deletion, gross edits and added calls; they
+do not prove the wiring.
+
+Line endings were measured in Python before and after every write: every
+file touched is CRLF with no BOM and no lone LF. No `sed -i` touched the
+repository. Part A's paste code was not changed.
+
+**WHAT IS NOT ESTABLISHED (round 3).** Quill was not launched for round 3.
+Pins catch deletion and gross edits only; the counts catch an added second
+call; the models check arithmetic. None of them proves wiring: the SCREEN RUN
+is the wiring gate, and it is what caught 59.12 and 59.13 after every pin,
+harness and review had passed them. Beyond 59.26's list, only the screen can
+settle: that each pane draws its plate and nothing shows through; the
+Sliders' own brushes on it; the scrollbar inside the plate; where the panes
+land at the maximized size; and that fast notches add up under WinUI's own
+animation.
+
+**THE ROUND 3 SCREEN PLAN** (the whole recheck: 59.26's paste items, run 28's
+unrun items 2 to 7 and 9 to 12, and a clean rerun of item 1 with its Ctrl+V
+control; it supersedes 59.18's and 59.26's plans).
+
+Setup. Build the final commit fresh (0/0). Scratch data only
+(`QUILL_DATA_FOLDER`); `guard.ps1` snap before the first launch and MATCH
+after every close; the presence gate before any input; save the user's
+clipboard first and restore it at the end and before any stop. **The window
+MAXIMIZED**, as Quill opens by default (seed `WinMaximized` true, or maximize
+after launch; not full screen, not 1700x1180). Record the real client and
+canvas size at each launch (expected on this PC: client 2880x1800 px =
+1440x900 DIP, canvas about 1440x865 DIP from about 70 px down; the taskbar
+auto-hides) and read every position from UIA at that size. `vp28` helpers:
+`reseed.py` (paste items re-seed from `vp26/p2-trim1-seed-library.json`, box A
+`alpha notes`, before EACH item - `seed27-v-data` is run 27's end state),
+`clipset.ps1` (text / RTF / CF_HTML / text+bitmap), `redit2.ps1` (caret offset
+and per-paragraph list, size, weight, colour), `fg.ps1` (Quill can open behind
+a full-screen app). Evidence per item: UIA values, the saved JSON (RTF,
+stroke/shape counts), a capture.
+1. **Ctrl+Shift+V, clean rerun (run 28 item 1, A9).** Caret at the end of
+   `notes`, clipboard `y`, one chord: ONE `y` at offset 11 (no clicks between
+   the focus and the chord). Control: Ctrl+V of `z`: one `z`. Then RTF bold
+   `b` + text `b`, one Ctrl+Shift+V: one `b`, NOT bold, 12 pt #282828 (bold
+   means a native paste). Then text `A1<TAB>B1` + a 4x4 bitmap: the text, no
+   picture.
+2. **Lone `#` (run 28 item 2).** Clipboard `#`, Ctrl+V: one `#`, no
+   "Markdown pasted" status, the box's `\cf1\f0\fs24` kept; then `x`: same
+   run.
+3. **Markdown blocks (run 28 item 3, A3).** `# Title` newline `- one` at the
+   end of `alpha notes`: `alpha notes` unchanged, `Title` 20 pt bold, `one` a
+   bullet, caret after `one`; type `q`: 12 pt #282828. With the caret after
+   `alpha `: `alpha `, heading, bullet, `notes` below, neither half bulleted.
+   `- a` newline `- b` at the end of the text, with and without a trailing
+   newline: both bullets, the user's line not. `- only` into an empty box: a
+   bullet. `**b**` after `alpha `: one line. One Ctrl+Z: the box as it was.
+4. **Rich, HTML and markdown (run 28 items 4 and 11, A2).** RTF bold +
+   text `# Heading`: the RTF's bold word, no status. CF_HTML `<b>b</b>` + text
+   `**b**`: a bold `b` and "Markdown pasted as rich text.". CF_HTML + text
+   `# Title` newline `- one` (VS Code's shape): heading and bullet. CF_HTML +
+   `plain words`: the words in the box's format, no status.
+5. **Text over bitmap (run 28 item 5, A1, A6).** Text `A1<TAB>B1` + bitmap,
+   no RTF, Ctrl+V in the focused box: the text once, no U+FFFC, no `\pict`,
+   the page's shape count unchanged. The same with HTML + text + bitmap. No
+   box focused: exactly one canvas image. At a pending Text caret (Text tool,
+   click empty canvas): a new box holding the text, no image.
+6. **Panes (run 28 item 6, 59.27, 59.28).** Page R1H (`vp26/seed-library.json`),
+   Plain White, dark app theme, maximized. Open Layers: record its UIA rect
+   (expected about (14,349) 320x502 DIP on the canvas, i.e. about 28,768
+   640x1004 px on screen); it is whole on screen, clear of the dial. Sample
+   the plate inside the pane between rows: `#CACACA`, uniform over the seeded
+   black bar (nothing shows through); the Z/H/V labels readable; caption
+   right edge ragged (`edge.py`), switches whole, a 100 % thumb whole and
+   draggable, the scrollbar right of the thumbs and inside the plate. A press
+   between two rows draws nothing. Open Precision and Comments too: all three
+   whole, clear of the dial and of each other. Repeat the plate sample on
+   Blueprint (`#8CA4B8`, dark `#141414` words) and Darkprint (`#404143`,
+   `#F2F2F2` words) and once in the light app theme (identical). Extra: a
+   1400x960 px window - Layers alone whole and clear of the dial.
+7. **Settings wheel (run 28 item 7, 59.28).** Settings > Workspace,
+   maximized. Five plain notches over the Background carousel sent FAST
+   (under 40 ms apart), then five SLOW (400 ms apart) from the same start:
+   the panel's vertical offset rises by about 240 DIP each time (record both;
+   round 2 predicted fast << slow), the carousel's horizontal offset does not
+   move. The same over Grid. Shift+wheel and tilt: the carousel moves, the
+   panel does not.
+8. **Overtype (run 28 item 12, A7).** Caret after `alpha`, Insert, one
+   Ctrl+Shift+V of `XY`: `alphaXY notes`, nothing overwritten; record whether
+   Insert toggled overtype at all (type one letter before and after); leave it
+   off.
+9. **Quill's own copy (run 28 item 10, A4, 8.25).** Lasso seeded ink, Ctrl+C,
+   Ctrl+V: strokes added, no image; the clipboard holds a bitmap AND
+   `Quill.CanvasCopy`. Menu Paste at a point: the same there. Ctrl+X then
+   Ctrl+V: the same. Another app's 4x4 bitmap by script, Ctrl+V: one image.
+10. **The menu's box (run 28 item 9, A5, 8.26).** Box A focused, caret after
+    `alpha`, clipboard `y`, right-click empty canvas, "Paste as plain text":
+    one `y` at the caret, box A focused after. "Paste" with `z`: `z` in the
+    box, nothing on the canvas. No box focused, menu Paste of text: "Nothing
+    to paste.", nothing inserted.
+11. **Hygiene.** No `crash.log`; guard MATCH; the user's clipboard restored;
+    Quill closed.
