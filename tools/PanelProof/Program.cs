@@ -753,35 +753,71 @@ Console.WriteLine($"  worst link over 9 papers x 3 theme sources x 7 accents (re
 Console.WriteLine($"  worst caption over 9 papers x 3 theme sources: {worstCaption:F3}:1");
 Console.WriteLine();
 
-// ---- 14. SOURCE PINS: the wiring the two sections above assume ---------
+// ---- 14. SOURCE PINS: the call sites the two sections above assume -----
 //
 // Sections 12 and 13 prove the TOKENS. They prove nothing if the app stops
-// reading them, so the two call sites are pinned by reading the shipped source.
+// reading them. §59.11 (round 2): round 1's pins here were whole-file
+// Contains() over the raw text, so a doc comment's <see cref="PageTheme.StatusPlate"/>
+// satisfied them, and the call could be deleted from PaintStatusLine without a
+// failure. Now the C# is read as CODE (tools/Shared/SourcePins.cs: comments,
+// doc comments and #if false removed) and each needle must sit INSIDE the
+// member that uses it, in order; the XAML has its <!-- --> comments removed.
+//
+// What that buys, and what it does not: a pin catches the DELETION of a wired
+// call and GROSS edits to it (removed, commented out, moved to another member,
+// reordered, reworded). It runs nothing, and it does not catch an edit that
+// leaves the pinned text standing. It is NOT the wiring gate - the screen run
+// is: screen run 27 failed two fixes (TODO 8.21, 8.24) that passed every pin.
 bool pinsFailed = false;
 {
-    string Src(string rel) => File.ReadAllText(FindUp(rel) ?? throw new FileNotFoundException(rel));
-    var xaml = Src(Path.Combine("src", "Quill", "MainWindow.xaml"));
-    var cs = Src(Path.Combine("src", "Quill", "MainWindow.xaml.cs"));
-    var settings = Src(Path.Combine("src", "Quill", "Controls", "SettingsWindow.cs"));
+    string Raw(string rel) => File.ReadAllText(FindUp(rel) ?? throw new FileNotFoundException(rel));
+    string CodeOf(string rel) => QuillProof.SourcePins.Code(Raw(rel));
+    var xaml = System.Text.RegularExpressions.Regex.Replace(
+        Raw(Path.Combine("src", "Quill", "MainWindow.xaml")), "<!--.*?-->", "",
+        System.Text.RegularExpressions.RegexOptions.Singleline);
+    var cs = CodeOf(Path.Combine("src", "Quill", "MainWindow.xaml.cs"));
+    var settings = CodeOf(Path.Combine("src", "Quill", "Controls", "SettingsWindow.cs"));
     int st = xaml.IndexOf("x:Name=\"StatusText\"", StringComparison.Ordinal);
     string statusTag = st < 0 ? "" : xaml.Substring(st, Math.Max(0, xaml.IndexOf("/>", st, StringComparison.Ordinal) - st));
-    var pins = new (string What, bool Ok)[]
+    (bool, string) In(string code, string member, params string[] inOrder) => QuillProof.SourcePins.PinIn(code, member, inOrder);
+    var pins = new (string What, (bool Ok, string Why) R)[]
     {
-        ("MainWindow.xaml: StatusText exists", st >= 0),
-        ("MainWindow.xaml: StatusText no longer takes {ThemeResource InkBrush}", st >= 0 && !statusTag.Contains("InkBrush")),
-        ("MainWindow.xaml: the status line sits in a plate named StatusPlate", xaml.Contains("x:Name=\"StatusPlate\"")),
-        ("MainWindow.xaml.cs: the plate is filled from PageTheme.StatusPlate", cs.Contains("PageTheme.StatusPlate")),
-        ("MainWindow.xaml.cs: the text is inked from PageTheme.StatusInk", cs.Contains("PageTheme.StatusInk")),
-        ("MainWindow.xaml.cs: the action is inked from PageTheme.StatusAction", cs.Contains("PageTheme.StatusAction")),
-        ("SettingsWindow.cs: the Restore link is inked from PageTheme.PanelLink", settings.Contains("PageTheme.PanelLink")),
-        ("SettingsWindow.cs: the Restore caption is inked from PageTheme.OnPanelCaption", settings.Contains("PageTheme.OnPanelCaption")),
+        ("MainWindow.xaml: StatusText exists outside a comment", (st >= 0, "")),
+        ("MainWindow.xaml: StatusText no longer takes {ThemeResource InkBrush}", (st >= 0 && !statusTag.Contains("InkBrush"), statusTag)),
+        ("MainWindow.xaml: the plate StatusPlate and its fill StatusPlateFill exist outside a comment",
+            (xaml.Contains("x:Name=\"StatusPlate\"") && xaml.Contains("x:Name=\"StatusPlateFill\""), "")),
+        ("PaintStatusLine fills the plate, inks the text and the action from their tokens, and themes the plate",
+            In(cs, "private void PaintStatusLine()",
+               "StatusPlateFill.Background = new SolidColorBrush(PageTheme.StatusPlate);",
+               "StatusText.Foreground = new SolidColorBrush(PageTheme.StatusInk);",
+               "if (StatusAction.Content is TextBlock label) label.Foreground = new SolidColorBrush(PageTheme.StatusAction);",
+               "StatusPlate.RequestedTheme = PageTheme.PanelIsDark ? ElementTheme.Dark : ElementTheme.Light;")),
+        ("ShowStatus gives the action a TextBlock label and then paints the line",
+            In(cs, "private void ShowStatus(string message, string? actionLabel, Action? action)",
+               "StatusAction.Content = withAction ? new TextBlock { Text = actionLabel } : null;",
+               "PaintStatusLine();")),
+        ("the constructor repaints the line on PageTheme.Changed",
+            In(cs, "public MainWindow()", "PageTheme.Changed += () => DispatcherQueue.TryEnqueue(PaintStatusLine);")),
+        ("BuildRestoreRow inks the link from PanelLink and the caption from OnPanelCaption",
+            In(settings, "private FrameworkElement BuildRestoreRow()",
+               "Foreground = B(PageTheme.PanelLink),",
+               "link.Content = text;",
+               "caption.Foreground = B(PageTheme.OnPanelCaption);",
+               "col.Children.Add(link); col.Children.Add(caption); return col;")),
+        ("BuildWorkspace adds the Restore row",
+            In(settings, "private FrameworkElement BuildWorkspace()", "stack.Children.Add(BuildRestoreRow());")),
     };
-    Console.WriteLine("== 14. source pins for §59.1 / §59.3 ==");
-    foreach (var (what, ok) in pins)
+    Console.WriteLine("== 14. source pins for §59.1 / §59.3 (deletion and gross edits only; the screen run is the wiring gate) ==");
+    foreach (var (what, (ok, why)) in pins)
     {
-        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}");
+        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}{(ok || why.Length == 0 ? "" : "  :: " + why)}");
         if (!ok) pinsFailed = true;
     }
+    // The helper itself: a doc comment's cref must not count as a call.
+    string probe = "class K { /// <see cref=\"PageTheme.StatusPlate\"/>\nvoid PaintStatusLine() { X(); } }";
+    bool probeOk = !QuillProof.SourcePins.PinIn(QuillProof.SourcePins.Code(probe), "void PaintStatusLine()", "PageTheme.StatusPlate").Ok;
+    Console.WriteLine($"  {(probeOk ? "PASS" : "FAIL")}  a doc comment's cref does not satisfy a pin");
+    if (!probeOk) pinsFailed = true;
     Console.WriteLine();
 }
 
@@ -836,7 +872,7 @@ if (pinsFailed)
 Console.WriteLine("  PASS: muted-on-panel clears the 3:1 floor on all nine shipped papers.");
 Console.WriteLine("  PASS: the status line's text and action clear 4.5:1 on all nine shipped papers, both app themes and Page, every accent preset.");
 Console.WriteLine("  PASS: Restore Default Settings' link and caption clear 4.5:1 on the Settings panel, same sweep.");
-Console.WriteLine("  PASS: the §59 call sites read their tokens.");
+Console.WriteLine("  PASS: the §59 call sites still name their tokens inside the members that use them (a pin, not a wiring proof).");
 Console.WriteLine("  PASS: the bare pane's ink and muted ink clear the 3:1 floor on all nine shipped papers.");
 Console.WriteLine("  PASS: the text editor's ink clears the 3:1 floor on all nine shipped papers, and over the gamut.");
 return 0;

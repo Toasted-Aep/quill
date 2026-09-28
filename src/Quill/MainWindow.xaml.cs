@@ -12230,19 +12230,29 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 catch (Exception ex) { ShowStatus("Failed to paste plain text: " + ex.Message); }
                 return;
             case TextInsert.Markdown:
+            {
+                // §59.10: the clipboard paste below is a fallback for an insert
+                // that did NOT happen. Once SetText has gone through, the text is
+                // in the box, and a failure in the caret tidying after it must
+                // not fall through to a second insert.
+                Microsoft.UI.Text.ITextSelection? sel = null;
+                Microsoft.UI.Text.ITextCharacterFormat? caretFormat = null;
+                bool inserted = false;
                 try
                 {
-                    var sel = target.Document.Selection;
-                    var caretFormat = sel.CharacterFormat.GetClone();
+                    sel = target.Document.Selection;
+                    caretFormat = sel.CharacterFormat.GetClone();
                     sel.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf,
                         MarkdownRtf.Convert(text!, _library.DefaultFont, _library.DefaultFontSize));
-                    sel.Collapse(false);   // the caret after the pasted text; nothing left selected
-                    sel.CharacterFormat.SetClone(caretFormat);   // what is typed next keeps the caret's look
-                    ShowStatus("Markdown pasted as rich text.");
-                    return;
+                    inserted = true;
                 }
-                catch { }   // fall back to the clipboard paste below
-                break;
+                catch { }
+                if (!inserted) break;   // nothing went in: the one clipboard paste below
+                try { sel!.Collapse(false); } catch { }   // the caret after the pasted text; nothing left selected
+                try { if (caretFormat != null) sel!.CharacterFormat.SetClone(caretFormat); } catch { }   // what is typed next keeps the caret's look
+                ShowStatus("Markdown pasted as rich text.");
+                return;
+            }
         }
         _selfPaste = true;
         try { target.Document.Selection.Paste(0); }

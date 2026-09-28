@@ -29,7 +29,7 @@ namespace Quill.Services;
 /// did not capture the control's state. So this gate does not bet on one
 /// cause: a repaint is asked for only when the control is ready, a failed or
 /// deferred one is OWED and paid by the next ready moment (a new device, the
-/// control loading, or a bounded retry), and a load that straddled a device
+/// control loading, or a retry that slows down but does not give up), and a load that straddled a device
 /// change is not cached.</para>
 ///
 /// <para><b>Pure on purpose.</b> No Win2D: <c>InkSurface</c> drives it with
@@ -69,12 +69,24 @@ public sealed class BitmapLoadGate
     /// repaint that goes through.</summary>
     public int FailedRepaints { get; private set; }
 
-    /// <summary>Retries after a failed repaint stop here; a later ready
-    /// moment (new device, the control loading) still pays the debt.</summary>
-    public const int MaxRepaintRetries = 20;
+    /// <summary>§59.14 (TODO 8.23): the first this many failed repaints in a
+    /// row are retried every <see cref="FastRetryMs"/>; after that every
+    /// <see cref="SlowRetryMs"/>, for as long as the repaint is owed. Round 1
+    /// GAVE UP after 20 x 100 ms (about 2 s): an image whose Invalidate kept
+    /// failing then waited for an unrelated repaint, and crash.log gained a
+    /// line per attempt.</summary>
+    public const int FastRetries = 20;
 
-    /// <summary>The retry interval after a failed repaint, in milliseconds.</summary>
-    public const int RetryIntervalMs = 100;
+    /// <summary>The retry interval for the first <see cref="FastRetries"/>
+    /// failed repaints, in milliseconds.</summary>
+    public const int FastRetryMs = 100;
+
+    /// <summary>The retry interval after that, in milliseconds - until the
+    /// repaint goes through. Never given up.</summary>
+    public const int SlowRetryMs = 1000;
+
+    /// <summary>The delay before the next retry of a failed repaint.</summary>
+    public int RetryDelayMs => FailedRepaints <= FastRetries ? FastRetryMs : SlowRetryMs;
 
     public bool RepaintOwed => _repaintOwed;
     public bool IsLoading(string path) => _loading.Contains(path);
@@ -132,13 +144,15 @@ public sealed class BitmapLoadGate
 
     public void RepaintDone() => FailedRepaints = 0;
 
-    /// <summary>Invalidate threw. The debt stands. True: schedule one retry
-    /// after <see cref="RetryIntervalMs"/>; false: the retries are spent and
-    /// the next ready moment pays.</summary>
+    /// <summary>Invalidate threw. The debt stands and is retried after
+    /// <see cref="RetryDelayMs"/>, however many times it takes. Returns true
+    /// only for the FIRST failure of a run of failures - the one attempt that
+    /// is logged - so crash.log gains one line per run, not one per
+    /// attempt.</summary>
     public bool RepaintFailed()
     {
         _repaintOwed = true;
         FailedRepaints++;
-        return FailedRepaints <= MaxRepaintRetries;
+        return FailedRepaints == 1;
     }
 }

@@ -59,9 +59,11 @@ double restingRimTop = half + 10 - R * Num(wheelSrc, @"const double RingOut = ([
 double topInset = Math.Max(0, Num(barsSrc, @"const double DialRimTop = ([\d.]+);", "ChromeBars.DialRimTop") - restingRimTop);
 double menuScale = Num(menuSrc, @"const double Scale = ([\d.]+);", "BottomMenu.Scale");
 double cellRise = Num(menuSrc, @"const double CellRise = ([\d.]+);", "BottomMenu.CellRise");
-if (!menuSrc.Contains("CellHeight = (30 + 2 * CellRise) * Scale"))
+// §59.11: read as CODE (comments stripped), so a comment quoting the formula
+// cannot stand in for it.
+if (Count(Code(menuSrc), "CellHeight = (30 + 2 * CellRise) * Scale") == 0)
     throw new InvalidOperationException("source pin broken: BottomMenu.CellHeight's formula changed");
-if (!wheelSrc.Contains("BottomMenu.Metrics.BottomInset + BottomMenu.Metrics.CellHeight + 10"))
+if (Count(Code(wheelSrc), "BottomMenu.Metrics.BottomInset + BottomMenu.Metrics.CellHeight + 10") == 0)
     throw new InvalidOperationException("source pin broken: ToolWheel.BottomReserve's formula changed");
 double bottomReserve = Num(menuSrc, @"const double BottomInset = ([\d.]+);", "BottomMenu.BottomInset")
                        + (30 + 2 * cellRise) * menuScale + 10;

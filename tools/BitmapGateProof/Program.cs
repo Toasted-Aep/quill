@@ -1,5 +1,5 @@
-using System.Text.RegularExpressions;
 using Quill.Services;
+using static QuillProof.SourcePins;
 
 // =====================================================================
 // §59.6 (TODO 8.23): an image on the page draws with the page, and nothing
@@ -9,7 +9,10 @@ using Quill.Services;
 //           BitmapLoadGate and a restatement of the three InkSurface methods
 //           that drive it (RequestBitmap, RepaintIfOwed, OnCanvasDeviceReady).
 //   Part B  the gate's own answers, one by one.
-//   Part C  source pins: InkSurface still drives it that way.
+//   Part C  source pins (tools/Shared/SourcePins.cs): they catch the
+//           deletion of the calls that drive the gate and gross edits to
+//           them, nothing more. Whether Win2D behaves as modelled, and
+//           whether the image draws with the page, is the screen run's.
 //
 // Win2D is NOT run. The control is a model: "ready" is a device plus being in
 // the tree, a draw needs a repaint to be asked for, and Invalidate can be told
@@ -25,18 +28,6 @@ void Check(string name, bool ok, string detail = "")
     fails++;
     Console.WriteLine($"  FAIL  {name}{(detail.Length > 0 ? "  :: " + detail : "")}");
 }
-
-static string? FindUp(string rel)
-{
-    for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
-    {
-        var p = Path.Combine(d.FullName, rel);
-        if (File.Exists(p)) return p;
-    }
-    return null;
-}
-static string Src(params string[] rel) =>
-    File.ReadAllText(FindUp(Path.Combine(rel)) ?? throw new FileNotFoundException(Path.Combine(rel)));
 
 #if NEGATIVE_LAUNCH
 Console.WriteLine("NEGATIVE CONTROL: the pre-fix RequestBitmap");
@@ -104,21 +95,39 @@ Console.WriteLine("Part A: launch sequences");
     Check("A6 a missing file is loaded once, not on every draw", s.Loads == 1, $"{s.Loads} loads");
     Check("A6b and never drawn as an image", s.FirstImageAt == null);
 }
-// A7: Invalidate fails for a long time. The retries stop; the next ready
-// moment (the control loading again at 5 s) still pays the debt.
+// A7: §59.14 - Invalidate fails for almost 5 s and NOTHING else repaints (no
+// device, no Loaded). Round 1 gave up after 20 x 100 ms and the image waited
+// for an unrelated repaint; now the retries slow down and never stop, so the
+// image arrives within one slow interval of Invalidate working again, and
+// crash.log gains one line for the whole run of failures.
 {
     var s = new Sim { InvalidateFailures = 1000, LoadMs = 100 };
     s.At(0, s.Draw);
     s.At(4900, () => s.InvalidateFailures = 0);
-    s.At(5000, s.ControlLoaded);
-    s.Run(8000);
+    s.Run(12000);
 #if NEGATIVE_LAUNCH
-    int allowed = 1;
+    int slow = 1000, fast = 20;
 #else
-    int allowed = BitmapLoadGate.MaxRepaintRetries + 1;
+    int slow = BitmapLoadGate.SlowRetryMs, fast = BitmapLoadGate.FastRetries;
 #endif
-    Check("A7 failing repaints are retried a bounded number of times", s.InvalidateAttemptsBefore(4900) <= allowed, $"{s.InvalidateAttemptsBefore(4900)} attempts");
-    Check("A7b and the next ready moment draws the image", s.FirstImageAt is >= 5000 and <= 5100, $"first drawn at {s.FirstImageAt?.ToString() ?? "never"} ms");
+    Check("A7 retries never give up: drawn within one slow interval of Invalidate working again",
+          s.FirstImageAt is >= 4900 && s.FirstImageAt <= 4900 + slow + 100, $"first drawn at {s.FirstImageAt?.ToString() ?? "never"} ms");
+    int early = s.InvalidateAttemptsBefore(100 + (fast + 1) * 100 + 50);
+    int late = s.InvalidateAttemptsBefore(4900) - early;
+    Check("A7b the first attempts are fast, then about one a second",
+          early <= fast + 2 && late <= (4900 - (100 + (fast + 1) * 100)) / slow + 1, $"{early} fast, {late} after");
+    Check("A7c one crash.log line for the whole run of failures", s.Logs == 1, $"{s.Logs} lines");
+}
+// A8: a second run of failures after a repaint went through is logged once
+// more (one line per run), and its retries start fast again.
+{
+    var s = new Sim { InvalidateFailures = 2, LoadMs = 100 };
+    s.At(0, s.Draw);
+    s.At(2000, s.NewDevice);
+    s.At(2001, () => s.InvalidateFailures = 3);
+    s.Run(6000);
+    Check("A8 two runs of failures: two log lines, image drawn after each",
+          s.Logs == 2 && s.LastImageAt >= 2000 && s.LastImageAt <= 2600, $"{s.Logs} lines, last drawn {s.LastImageAt}");
 }
 
 // ---------------------------------------------------------------------
@@ -142,12 +151,23 @@ Console.WriteLine("Part B: the gate");
     g.Request("d", false, true, 1);
     Check("B10 the device went during the load: retry", g.Finished("d", false, false, 1) == BitmapLoadGate.Outcome.Retry);
     g.TakeRepaint(true);
-    int n = 0;
-    while (g.RepaintFailed()) n++;
-    Check("B11 failed repaints retry exactly MaxRepaintRetries times, and the debt stands",
-          n == BitmapLoadGate.MaxRepaintRetries && g.RepaintOwed, $"{n}");
+    var delays = new List<int>();
+    int logged = 0;
+    for (int k = 0; k < 200; k++)
+    {
+        if (g.RepaintFailed()) logged++;
+        delays.Add(g.RetryDelayMs);
+    }
+    Check("B11 failed repaints never give up: the first FastRetries retry fast, every later one slow, and the debt stands",
+          delays.Take(BitmapLoadGate.FastRetries).All(d => d == BitmapLoadGate.FastRetryMs) &&
+          delays.Skip(BitmapLoadGate.FastRetries).All(d => d == BitmapLoadGate.SlowRetryMs) &&
+          BitmapLoadGate.SlowRetryMs > BitmapLoadGate.FastRetryMs && g.RepaintOwed,
+          string.Join(",", delays.Take(24)));
+    Check("B11b only the first failure of a run is logged", logged == 1, $"{logged}");
     g.TakeRepaint(true); g.RepaintDone();
-    Check("B12 a repaint that goes through resets the count", g.FailedRepaints == 0);
+    Check("B12 a repaint that goes through resets the count, and the next failure is logged again",
+          g.FailedRepaints == 0 && g.RepaintFailed() && g.RetryDelayMs == BitmapLoadGate.FastRetryMs);
+    g.TakeRepaint(true); g.RepaintDone();
     g.Request("e", false, true, 1); g.Forget("e");
     Check("B13 a path that left the page is forgotten", !g.IsLoading("e"));
 }
@@ -155,38 +175,68 @@ Console.WriteLine("Part B: the gate");
 // ---------------------------------------------------------------------
 // Part C - source pins
 // ---------------------------------------------------------------------
-Console.WriteLine("Part C: source pins");
-string StripComments(string s) => Regex.Replace(s, @"(?m)^\s*//.*$|(?<![:""])//(?![^\r\n]*"").*$", "");
-string Member(string src, string signature)
+// §59.11: through tools/Shared/SourcePins.cs - comments (doc comments
+// included) and #if false blocks removed, each needle anchored to the member
+// that must hold it, in order. Round 2 replaced a regex that stripped only
+// line comments and, for C7 and C8, searched the whole file. A pin catches
+// the DELETION of a wired call and GROSS edits to it; it runs nothing and
+// does not catch an edit that leaves the pinned text standing. The screen run
+// is the wiring gate.
+Console.WriteLine("Part C: source pins (deletion and gross edits only)");
+var ink = CodeOf("src", "Quill", "Controls", "InkSurface.cs");
+void Pin(string label, string member, params string[] inOrder)
 {
-    int at = src.IndexOf(signature, StringComparison.Ordinal);
-    if (at < 0 || src.IndexOf(signature, at + 1, StringComparison.Ordinal) >= 0) return "";
-    int open = src.IndexOf('{', at);
-    int depth = 0;
-    for (int i = open; i < src.Length; i++)
-    {
-        if (src[i] == '{') depth++;
-        else if (src[i] == '}' && --depth == 0) return src[at..(i + 1)];
-    }
-    return "";
+    var (ok, why) = PinIn(ink, member, inOrder);
+    Check(label, ok, why);
 }
-var ink = StripComments(Src("src", "Quill", "Controls", "InkSurface.cs"));
-var req = Member(ink, "private async void RequestBitmap(string path)");
-Check("C1 RequestBitmap asks the gate before loading",
-      Regex.IsMatch(req, @"if \(_bitmapGate\.Request\(path, _bitmaps\.ContainsKey\(path\), CanvasReady, generation\)\s*!= BitmapLoadGate\.Start\.Load\)\s*return;"));
-Check("C2 RequestBitmap lets the gate decide what is cached", req.Contains("_bitmapGate.Finished(path, ok, CanvasReady, _deviceGeneration)"));
-Check("C3 RequestBitmap never calls Invalidate itself; its repaint goes through the dispatcher",
-      !req.Contains("_canvas.Invalidate(") && req.Contains("DispatcherQueue.TryEnqueue(RepaintIfOwed);"));
-var rep = Member(ink, "private void RepaintIfOwed()");
-Check("C4 RepaintIfOwed calls Invalidate only inside its try, and only when the gate says so",
-      Regex.IsMatch(rep, @"if \(!_bitmapGate\.TakeRepaint\(CanvasReady\)\) return;\s*try\s*\{\s*_canvas\.Invalidate\(\);\s*_bitmapGate\.RepaintDone\(\);\s*\}\s*catch \(Exception ex\)"));
-Check("C5 a failed repaint is owed and retried on a timer", rep.Contains("_bitmapGate.RepaintFailed()") && rep.Contains("_repaintRetry.Start();"));
-var dev = Member(ink, "private void OnCanvasDeviceReady()");
-Check("C6 a different device drops every cached bitmap", Regex.IsMatch(dev, @"_deviceGeneration\+\+;[\s\S]*_bitmaps\.Clear\(\);\s*_bitmapGate\.DeviceReplaced\(\);"));
-Check("C7 CreateResources and the control's Loaded both pay the debt",
-      Regex.IsMatch(ink, @"PaperTextures\.SetDisplayDpi\(_canvas\.Dpi\);\s*OnCanvasDeviceReady\(\);\s*\};") &&
-      ink.Contains("_canvas.Loaded += (_, _) => OnCanvasDeviceReady();"));
-Check("C8 the old loading set is gone", !ink.Contains("_bitmapLoading"));
+const string ReqSig = "private async void RequestBitmap(string path)";
+const string RepSig = "private void RepaintIfOwed()";
+Pin("C1 RequestBitmap asks the gate before loading, lets it decide what is cached, and repaints through the dispatcher",
+    ReqSig,
+    "if (_bitmapGate.Request(path, _bitmaps.ContainsKey(path), CanvasReady, generation) != BitmapLoadGate.Start.Load) return;",
+    "b = await CanvasBitmap.LoadAsync(_canvas, path);",
+    "switch (_bitmapGate.Finished(path, ok, CanvasReady, _deviceGeneration))",
+    "DispatcherQueue.TryEnqueue(RepaintIfOwed);");
+{
+    var (ok, why) = AbsentIn(ink, ReqSig, "_canvas.Invalidate(", "Invalidate();");
+    Check("C2 RequestBitmap never calls Invalidate itself", ok, why);
+}
+Pin("C3 RepaintIfOwed calls Invalidate only inside its try, only when the gate says so; a failure logs only when the gate says so, then retries",
+    RepSig,
+    "if (!_bitmapGate.TakeRepaint(CanvasReady)) return;",
+    "try { _canvas.Invalidate(); _bitmapGate.RepaintDone(); }",
+    "catch (Exception ex) { if (_bitmapGate.RepaintFailed()) {",
+    "System.IO.File.AppendAllText(",
+    "} ScheduleRepaintRetry(); }");
+{
+    string rep = Member(ink, RepSig) ?? "";
+    Check("C4 RepaintIfOwed writes crash.log in one place and calls Invalidate once",
+          Count(rep, "AppendAllText(") == 1 && Count(rep, "Invalidate(") == 1,
+          $"{Count(rep, "AppendAllText(")} writes, {Count(rep, "Invalidate(")} Invalidates");
+}
+Pin("C5 the retry timer re-runs RepaintIfOwed after the gate's current delay",
+    "private void ScheduleRepaintRetry()",
+    "_repaintRetry.Tick += (_, _) => RepaintIfOwed();",
+    "_repaintRetry.Stop();",
+    "_repaintRetry.Interval = TimeSpan.FromMilliseconds(_bitmapGate.RetryDelayMs);",
+    "_repaintRetry.Start();");
+Pin("C6 a different device drops every cached bitmap and owes a repaint",
+    "private void OnCanvasDeviceReady()",
+    "if (now != null && _lastDevice != null && !ReferenceEquals(now, _lastDevice)) { _deviceGeneration++;",
+    "_bitmaps.Clear(); _bitmapGate.DeviceReplaced(); }",
+    "DispatcherQueue.TryEnqueue(RepaintIfOwed);");
+Pin("C7 CreateResources and the control's Loaded both pay the debt",
+    "public InkSurface()",
+    "_canvas.CreateResources += (_, args) =>",
+    "PaperTextures.SetDisplayDpi(_canvas.Dpi); OnCanvasDeviceReady(); };",
+    "_canvas.Loaded += (_, _) => OnCanvasDeviceReady();");
+Check("C8 the old loading set is gone", Count(ink, "_bitmapLoading") == 0);
+// The pin helper itself: a doc comment or #if false must not satisfy a pin.
+{
+    string probe = "class K { /// <see cref=\"RepaintIfOwed\"/> ScheduleRepaintRetry();\nvoid M() {\n// ScheduleRepaintRetry();\n#if false\nScheduleRepaintRetry();\n#endif\nX(); } }";
+    Check("C9 the pin helper ignores comments and #if false",
+          !PinIn(Code(probe), "void M()", "ScheduleRepaintRetry();").Ok && Count(Code(probe), "ScheduleRepaintRetry") == 0);
+}
 
 Console.WriteLine();
 Console.WriteLine($"{checks} checks, {fails} failed");
@@ -204,6 +254,7 @@ sealed class Sim
     public int? FirstImageAt;
     public int LastImageAt = -1;
     public int DeadDeviceDraws, Escaped, Loads;
+    public int Logs;   // crash.log lines written by a failed repaint
     readonly List<int> _invalidateAttempts = new();
     public int InvalidateAttemptsBefore(int t) => _invalidateAttempts.Count(a => a < t);
 
@@ -300,7 +351,9 @@ sealed class Sim
         });
     }
 
-    // InkSurface.RepaintIfOwed, restated.
+    // InkSurface.RepaintIfOwed and ScheduleRepaintRetry, restated (§59.14):
+    // log only when the gate says this is the first failure of a run, and
+    // always schedule one retry after the gate's current delay.
     void RepaintIfOwed()
     {
         _retryQueued = false;
@@ -308,11 +361,24 @@ sealed class Sim
         try { Invalidate(); _gate.RepaintDone(); }
         catch
         {
-            if (_gate.RepaintFailed() && !_retryQueued)
+#if NEGATIVE_GIVEUP
+            // Round 1's policy (ff5563d): a line per attempt, 20 retries at
+            // 100 ms, then nothing until another ready moment.
+            _gate.RepaintFailed();
+            Logs++;
+            if (_gate.FailedRepaints <= 20 && !_retryQueued)
             {
                 _retryQueued = true;
-                At(_now + BitmapLoadGate.RetryIntervalMs, RepaintIfOwed);
+                At(_now + 100, RepaintIfOwed);
             }
+#else
+            if (_gate.RepaintFailed()) Logs++;
+            if (!_retryQueued)
+            {
+                _retryQueued = true;
+                At(_now + _gate.RetryDelayMs, RepaintIfOwed);
+            }
+#endif
         }
     }
 

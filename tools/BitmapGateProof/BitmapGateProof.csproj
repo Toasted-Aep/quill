@@ -17,6 +17,9 @@
          -p:Negative=LAUNCH  the pre-fix RequestBitmap: Invalidate unguarded
                              after the load, any failure cached, bitmaps kept
                              across a device change
+         -p:Negative=GIVEUP  round 1's repaint retry policy, restated in the
+                             simulation (§59.14): a crash.log line per
+                             attempt and no retry after 20 x 100 ms
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/BitmapGateProof/BitmapGateProof.csproj -c Release [-p:Negative=X]
@@ -40,6 +43,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\Quill\Services\BitmapLoadGate.cs" Link="BitmapLoadGate.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
   </ItemGroup>
 
 </Project>

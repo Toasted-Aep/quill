@@ -8464,12 +8464,18 @@ public sealed class InkSurface : UserControl
         try { DispatcherQueue.TryEnqueue(RepaintIfOwed); } catch { }
     }
 
-    /// <summary>§59.6: pays an owed repaint if the control can take one now,
-    /// and never throws. A failed Invalidate is retried on a short timer, a
-    /// bounded number of times; after that the next ready moment - a new
-    /// device, the control loading - pays it (both call this).</summary>
+    /// <summary>§59.6 / §59.14: pays an owed repaint if the control can take
+    /// one now, and never throws. A failed Invalidate is retried until it goes
+    /// through - every 100 ms for the first 20 attempts, then every second
+    /// (<see cref="BitmapLoadGate.RetryDelayMs"/>) - and the next ready moment
+    /// (a new device, the control loading; both call this) pays it too. Round 1
+    /// gave up after about 2 s and logged every attempt; now a run of failures
+    /// writes ONE crash.log line, at its first failure.</summary>
     private void RepaintIfOwed()
     {
+        // Not ready: the debt stands, and the next ready moment (CreateResources
+        // or Loaded, through OnCanvasDeviceReady) pays it - no timer runs
+        // against a control that is out of the tree or has no device.
         if (!_bitmapGate.TakeRepaint(CanvasReady)) return;
         try
         {
@@ -8478,29 +8484,38 @@ public sealed class InkSurface : UserControl
         }
         catch (Exception ex)
         {
-            bool retry = _bitmapGate.RepaintFailed();
-            try
+            if (_bitmapGate.RepaintFailed())
             {
-                System.IO.File.AppendAllText(
-                    System.IO.Path.Combine(LibraryStore.Dir, "crash.log"),
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] image repaint deferred ({_bitmapGate.FailedRepaints}, " +
-                    $"{(retry ? "retrying" : "waiting for the next ready moment")}): {DescribeRenderFailure(ex)}" + Environment.NewLine);
-            }
-            catch { }
-            if (!retry) return;
-            try
-            {
-                if (_repaintRetry == null)
+                try
                 {
-                    _repaintRetry = DispatcherQueue.CreateTimer();
-                    _repaintRetry.Interval = TimeSpan.FromMilliseconds(BitmapLoadGate.RetryIntervalMs);
-                    _repaintRetry.IsRepeating = false;
-                    _repaintRetry.Tick += (_, _) => RepaintIfOwed();
+                    System.IO.File.AppendAllText(
+                        System.IO.Path.Combine(LibraryStore.Dir, "crash.log"),
+                        $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] image repaint deferred (retrying until drawn; " +
+                        $"logged once): {DescribeRenderFailure(ex)}" + Environment.NewLine);
                 }
-                _repaintRetry.Start();
+                catch { }
             }
-            catch { }
+            ScheduleRepaintRetry();
         }
+    }
+
+    /// <summary>§59.14: one retry of an owed repaint after the gate's current
+    /// delay. The timer is one-shot and re-armed by each failure.</summary>
+    private void ScheduleRepaintRetry()
+    {
+        try
+        {
+            if (_repaintRetry == null)
+            {
+                _repaintRetry = DispatcherQueue.CreateTimer();
+                _repaintRetry.IsRepeating = false;
+                _repaintRetry.Tick += (_, _) => RepaintIfOwed();
+            }
+            _repaintRetry.Stop();
+            _repaintRetry.Interval = TimeSpan.FromMilliseconds(_bitmapGate.RetryDelayMs);
+            _repaintRetry.Start();
+        }
+        catch { }
     }
 
     /// <summary>§59.6: the control has (or has again) a device. A device other

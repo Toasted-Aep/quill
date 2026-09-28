@@ -628,10 +628,13 @@ Pin("the one inserter: ForText decides; plain is typed; markdown keeps the caret
     "case TextInsert.PlainText:",
     "target.Document.Selection.TypeText(PasteRoute.ForTyping(text));",
     "case TextInsert.Markdown:",
-    "var caretFormat = sel.CharacterFormat.GetClone();",
+    "caretFormat = sel.CharacterFormat.GetClone();",
     "sel.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf, MarkdownRtf.Convert(text!, _library.DefaultFont, _library.DefaultFontSize));",
-    "sel.Collapse(false);",
-    "sel.CharacterFormat.SetClone(caretFormat);",
+    "inserted = true; } catch { }",
+    "if (!inserted) break;",
+    "try { sel!.Collapse(false); } catch { }",
+    "try { if (caretFormat != null) sel!.CharacterFormat.SetClone(caretFormat); } catch { }",
+    "return; }",
     "_selfPaste = true; try { target.Document.Selection.Paste(0); }",
     "finally { _selfPaste = false; }");
 Check("D exactly one Selection.Paste( in MainWindow's code", Count(mw, "Selection.Paste(") == 1, Count(mw, "Selection.Paste(").ToString());
