@@ -13653,6 +13653,11 @@ Round 3 part A (2026-09-28, 59.19 to 59.26) is the paste again, driven by
 the round 2 review's headless engine probe: one inserter measured on the
 RichEdit engine Quill ships, markdown blocks on lines of their own, and two
 older bugs (Quill's own canvas copy, the canvas menu's lost box).
+Round 3 part B (2026-09-28, 59.27 to 59.30) is the panes and the wheel: every
+pane on a solid plate in the panel colour (the owner's ruling), fast Settings
+wheel notches that add up, the placement model re-derived for the MAXIMIZED
+window the screen run now uses, the records of round 3, and the whole round 3
+screen plan.
 **Quill was not launched for any of it.** Every number
 below is computed by a harness that links the shipping source, except where a
 number is quoted from the screen run and says so.
@@ -13822,6 +13827,13 @@ Screen run 26's own case: home (14,42) 320x494 -> (271,50) 320x486, clear.
 Pinned panes: dropped clear at (700,300) -> kept exactly; dropped under the
 dial at (60,60) -> moved to (271,60), clear; dial off screen -> the pane stays
 at its bottom-left home.
+*(Round 3, 59.28: those four "windows" were canvas sizes, three of them
+guesses, and none is the size the screen run now uses - the owner ruled on
+2026-09-28 that screen checks run MAXIMIZED. Part A now runs nine derived
+canvases, among them this PC maximized (1440x865 DIP) and 1920x1080 at 100 %
+and 125 %; run 26's canvas is 837x548.5, measured in run 27; the pane heights
+are run 27's 482 DIP plus the plate of 59.27. 864 placements, 738 clear of the
+dial, the other 126 infeasible, none under the dial where it could be clear.)*
 
 **Negative control** (`-p:Negative=DIAL`, compiles and exits 1): 111 failed checks,
 beginning with the screen-run case - Layers at (14,50) under the default dial.
@@ -13944,7 +13956,9 @@ Nothing in this section has been seen on screen. Only the screen can confirm:
 Run 26 saw one injected Ctrl+V put `!!` and `##` into a focused box. The owner
 confirmed the double paste with a real keyboard, in chat on 2026-09-26; screen
 run 26 had used only injected input, so that confirmation is the owner's
-report in conversation, not a screen-run measurement (59.15).
+report in conversation, not a screen-run measurement (59.15). *(Reworded in
+round 2 and marked here in 59.29: stage 2 said only that "the owner has since
+confirmed the double paste with a real keyboard", without saying where.)*
 
 **The cause, both paths.** Two handlers answered the one key.
 - The RichEditBox pasted on its own, as any focused edit control does.
@@ -14495,6 +14509,9 @@ content is 16 DIP narrower than the pane, as 59.2 said, and it now wraps
 inside that width instead of being cut. Compared with before round 1,
 Layers' and Precision's rows are 16 DIP narrower and their sliders 16 DIP
 shorter. Comments' content is 4 DIP WIDER than before (304, was 300).
+*(Round 3, 59.27: every pane now stands on a plate padded 12 DIP left and
+6 DIP right, so the content is laid out at 286 / 306 / 286; part D and its
+control `PLATECLIP` include the padding.)*
 
 `tools/PlacementProof` part D reads each pane's width and builder from the
 source and computes the laid-out and clipped width. Its control `CLIP`
@@ -14529,7 +14546,10 @@ strip's ScrollViewer does. Its handler is added with `handledEventsToo`.
   scrolls vertically (Settings' own panel scroller) and calls `ChangeView`
   to `WheelRoute.PanelTarget`, which is 48 DIP a notch, clamped to the
   panel's range. It then marks the notch handled, so the strip does not move,
-  even at the panel's end.
+  even at the panel's end. *(Round 3, 59.28: each notch was measured from the
+  panel's LIVE offset while an animated `ChangeView` was still moving it, so
+  fast notches under-scrolled - the round 2 review's finding. A notch is now
+  measured from the target in flight.)*
 - **The strip-level handler** still runs for the same event. A plain notch
   the catcher did NOT see (the pointer on the scroller's own template,
   outside its content) scrolls the panel from there. A notch the catcher saw
@@ -14770,6 +14790,12 @@ about small windows. Screen run 28 ran item 1 only (59.19).)*
   caret also takes text over a picture; plain paste does not overwrite in
   overtype; guards against a second paste being added back;
 - screen checks run MAXIMIZED, the way Quill opens by default.
+
+*(Marked here in 59.29: two rulings of the same day are missing from this
+list - every pane gets a solid panel colour, an opaque plate so nothing on the
+page shows through (59.27), and, among the obvious fixes, fast Settings wheel
+notches add up (59.28). Every ruling above and these two are the owner's,
+given in chat on 2026-09-28, and recorded in the rulings file of that day.)*
 
 ### 59.20 One inserter, measured on the engine (A0, A1, A2, A7)
 
@@ -15100,6 +15126,9 @@ default** (seed `WinMaximized`/`StartMaximised` true, or maximize after
 launch; not a fixed 1700x1180 window, not full screen). On this screen that
 is about 1440x850 DIP (2880x1800 px at 200 %, less the taskbar): record the
 real client size at launch, and read every position from UIA at that size.
+*(59.28: measured on 2026-09-28, this PC's taskbar AUTO-HIDES, so the work
+area is the whole 2880x1800 px screen: a maximized client of 1440x900 DIP and
+a canvas of about 1440x865. 59.30's plan supersedes this one and merges it.)*
 Evidence per item: UIA text and caret offset, per-paragraph bullet, size,
 weight and colour (`redit2.ps1`), the saved JSON's RTF and shape/stroke
 counts, and a capture.
