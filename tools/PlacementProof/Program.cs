@@ -435,6 +435,11 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
             PinIn(wheel, "private Point AnchorPoint(DialAnchor a)", "PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);")),
         ("ToolWheel.Place announces the disc", PinIn(wheel, "private void Place()", "AnnounceDisc();")),
         ("ToolWheel.Shut announces the disc", PinIn(wheel, "private void Shut()", "AnnounceDisc();")),
+        // §59.19 (round 2 review's green mutants B2 and B4)
+        ("ToolWheel.Disc is the PAINTED dial (PopOut, not RingIn) whenever the dial is on and shown",
+            PinIn(wheel, "public PanelPlacement.Disc? Disc =>",
+                  "_on && _layer.Visibility == Visibility.Visible ? new PanelPlacement.Disc(_centre.X, _centre.Y, PopOut * _scale)")),
+        ("ToolWheel.Disc names RingIn nowhere", AbsentIn(wheel, "public PanelPlacement.Disc? Disc =>", "RingIn")),
         ("ChromeBars.MakePane lays the content out at PaneContentWidth and lets the pane shrink",
             PinIn(bars, "private CanvasPane MakePane(string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width)",
                   "var body = build();",
@@ -450,6 +455,7 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
             PinIn(strip, "public static ScrollViewer Horizontal(UIElement content, bool verticalWheelMovesStrip = true)",
                   "if (!verticalWheelMovesStrip) {", "catcher = new Border", "Child = content,", "inner = catcher;",
                   "Content = inner,",
+                  "Attach(sv, verticalWheelMovesStrip, seen);",   // §59.19: round 2 review's B8b
                   "catcher?.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnPlainWheel(sv, e, seen)), handledEventsToo: true);")),
         ("StripScroll.OnPlainWheel scrolls the panel and marks the notch handled",
             PinIn(strip, "private static void OnPlainWheel(ScrollViewer strip, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, PlainWheelSeen seen)",

@@ -194,12 +194,16 @@ const string RepSig = "private void RepaintIfOwed()";
 Pin("C1 RequestBitmap asks the gate before loading, lets it decide what is cached, and repaints through the dispatcher",
     ReqSig,
     "if (_bitmapGate.Request(path, _bitmaps.ContainsKey(path), CanvasReady, generation) != BitmapLoadGate.Start.Load) return;",
-    "b = await CanvasBitmap.LoadAsync(_canvas, path);",
+    "b = await CanvasBitmap.LoadAsync(_canvas, path); ok = true;",   // §59.19: round 2 review's D2
     "switch (_bitmapGate.Finished(path, ok, CanvasReady, _deviceGeneration))",
     "DispatcherQueue.TryEnqueue(RepaintIfOwed);");
 {
     var (ok, why) = AbsentIn(ink, ReqSig, "_canvas.Invalidate(", "Invalidate();");
     Check("C2 RequestBitmap never calls Invalidate itself", ok, why);
+    // §59.19 (round 2 review's D2, and its additive twin): a load is 'ok' in
+    // exactly one place, right after LoadAsync returns.
+    int oks = Member(ink, ReqSig) is { } body ? Count(body, "ok = true;") : -1;
+    Check("C2b RequestBitmap sets ok = true exactly once", oks == 1, $"{oks}");
 }
 Pin("C3 RepaintIfOwed calls Invalidate only inside its try, only when the gate says so; a failure logs only when the gate says so, then retries",
     RepSig,
