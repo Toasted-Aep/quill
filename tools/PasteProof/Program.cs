@@ -400,6 +400,9 @@ Check("A17 no clipboard text reads as words (nothing to insert)", ForText(null, 
     Check("A18f ours pastes the canvas clipboard; ours with no canvas clipboard in memory, or anyone else's, is a picture",
           Image(true, true) == PasteAction.CanvasClipboard && Image(true, false) == PasteAction.CanvasImage
           && Image(false, true) == PasteAction.CanvasImage);
+    Check("A18g (round 4) a canvas copy replaces the clipboard with a picture always, with NO picture only when the mark went in (the mark alone), and otherwise leaves it",
+          CanvasCopyMark.ShouldPush(true, true) && CanvasCopyMark.ShouldPush(false, true)
+          && CanvasCopyMark.ShouldPush(true, false) && !CanvasCopyMark.ShouldPush(false, false));
 }
 // §59.19 (A5): the canvas menu's box.
 Check("A19 the canvas menu acts on the box focused when it OPENED, if it is still on the page",
@@ -730,14 +733,19 @@ Pin("the one inserter (59.19): the text and the RTF read, then ForText and ONE B
     mw, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain)",
     "text = await content.GetTextAsync();",
     "rtf = await content.GetRtfAsync();",
-    "var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf, _library.DefaultFont, _library.DefaultFontSize);");
+    "var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf, _library.DefaultFont, _library.DefaultFontSize);",
+    "else if (done == BoxPasteOutcome.Nothing) ShowStatus(\"Could not paste that text.\");");
 Absent("the one inserter inserts nothing itself: no Selection, SetText, TypeText or Paste of its own",
     mw, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain)",
     "Selection.", "SetText(", "TypeText(", ".Paste(");
 
-// §59.19 (A8): guards against ADDED lines, not only deletions. A pin finds
-// its needles in order; these count, so a second call or a reassignment
-// added beside a pinned line is caught.
+// §59.19 (A8): guards against some ADDED lines, not only deletions. A pin
+// finds its needles in order; these count the literal texts named in each
+// check. They catch an added second call of a counted name and an added
+// 'fresh='/'plain=' - NOT a compound assignment ('fresh |= plain'), an
+// added call of any other name, or an assignment to any other variable
+// (the round 3 review's W3b, C2g, W12', N11 were green). Round 4's
+// fingerprints below count those.
 int CountIn(string code, string member, string needle) => Member(code, member) is { } body ? Count(body, needle) : -1;
 const string accelSig = "private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)";
 const string plainSig = "private void PastePlainTextAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)";
@@ -755,6 +763,63 @@ Check("D (A8) Ctrl+Shift+V's accelerator: one claim, 'fresh' assigned once, one 
       $"fresh= {CountIn(mw, plainSig, "fresh=")}, inserts {CountIn(mw, plainSig, "PasteTextIntoBoxAsync(")}");
 Check("D (A8) the one inserter calls BoxPaste.Insert exactly once and reads the clipboard's text once",
       CountIn(mw, insSig, "BoxPaste.Insert(") == 1 && CountIn(mw, insSig, "GetTextAsync(") == 1, $"{CountIn(mw, insSig, "BoxPaste.Insert(")} inserts");
+// Round 4 (the round 3 review's W3b, C2g, W12', N11): FINGERPRINTS of the
+// paste members. (1) Every call in the member, counted by name: a
+// call-shaped token - a name directly before '(' in the squashed code, so a
+// keyword run together with it ('await', 'new', 'return') is part of the
+// name - and the sorted list must be exactly the one written here. An added
+// call of ANY method (a second paste, a helper that pastes, a Focus) is red;
+// so is a removed one. (2) Each local that decides a paste is counted by
+// every mention (a substring count on the squashed code, so a longer name
+// containing it counts too): an added assignment of it, plain or compound
+// ('fresh |= plain', 'box = null', 'own &= ...'), or an added read or pass of
+// it, is red. NOT caught: an edit that adds no call and no mention of a
+// counted local - a changed literal, operator or condition outside the
+// pinned text, a property read, a field set elsewhere, a change inside a
+// callee - and nothing here runs the code. The screen run is the wiring gate.
+string CallsIn(string code, string member) => Member(code, member) is { } body
+    ? string.Join(" ", Regex.Matches(body, @"[A-Za-z_][A-Za-z0-9_]*(?=\()").Select(m => m.Value).OrderBy(x => x, StringComparer.Ordinal))
+    : "(member missing or not unique)";
+void Fingerprint(string label, string code, string member, string calls, params (string Local, int Mentions)[] locals)
+{
+    string got = CallsIn(code, member);
+    Check($"D (round 4) {label}: exactly these calls, by name: {calls}", got == calls, "got: " + got);
+    foreach (var (local, mentions) in locals)
+        Check($"D (round 4) {label}: '{local}' is mentioned exactly {mentions} times (an added assignment, compound or not, or an added use is red)",
+              CountIn(code, member, local) == mentions, $"{CountIn(code, member, local)} mentions");
+}
+const string ctxSig = "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)";
+const string imgSig = "private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)";
+const string pushSig = "private async Task PushSelectionToClipboardAsync()";
+// (The member text includes its signature, so a signature's name and
+// parameters are in the lists and the counts.)
+Fingerprint("Ctrl+V's accelerator", mw, accelSig,
+    "ForAccelerator PasteCanvasAtViewCenter PasteImageAsync PasteTextIntoBoxAsync ReadClipboardShape privatevoidPasteAccel_Invoked switch",
+    ("clip", 3));
+Fingerprint("Ctrl+Shift+V's accelerator", mw, plainSig,
+    "ForPlainAccelerator PasteTextIntoBoxAsync ReadClipboardShape TryClaim privatevoidPastePlainTextAccel_Invoked switch",
+    ("fresh", 2), ("box", 2));
+Fingerprint("the box's Paste event", mw, boxSig,
+    "ForBoxPasteEvent PasteImageAsync PasteTextIntoBoxAsync PlainPasteChordHeld ReadClipboardShape TryClaim privatevoidOnTextBoxPaste switch",
+    ("fresh", 2), ("plain", 3));
+Fingerprint("the canvas menu's Paste as plain text", mw, menuPlainSig,
+    "ForContextMenuPlain PasteTextIntoBoxAsync ReadClipboardShape ReclaimMenuBox if privatevoidPastePlainText",
+    ("box", 3));
+Fingerprint("the canvas menu's Paste", mw, ctxSig,
+    "ForContextMenu PasteCanvasAt ReadClipboardShape ReclaimMenuBox ShowStatus awaitPasteImageAsync awaitPasteTextIntoBoxAsync privateasyncvoidContextPaste switch",
+    ("box", 5), ("world", 3));
+Fingerprint("the one inserter", mw, insSig,
+    "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert MaterializePendingText ShowStatus ShowStatus elseif if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
+    ("target", 5), ("done", 3));
+Fingerprint("every image answer", mw, imgSig,
+    "AsRandomAccessStream CanCreateOnActiveLayer Combine Combine Contains CreateAsync CreateAsync CreateDirectory FlushAsync ForImage GetBitmapAsync GetContent "
+    + "GetSoftwareBitmapAsync InsertImage InsertImageAt NewGuid OpenReadAsync PasteCanvasAt PasteCanvasAtViewCenter SelectTool SetMouseMode SetSoftwareBitmap "
+    + "ShowStatus ShowStatus ShowStatus ShowStatus awaitClipboardIsOwnCanvasCopyAsync if if if if if if if if newFileStream privateasyncTaskPasteImageAsync using",
+    ("own", 2), ("worldTopLeft", 3));
+Fingerprint("the canvas copy's clipboard push", mw, pushSig,
+    "CaptureSelectionAsync CreateAsync CreateFromStream DataPackage FlushAsync InMemoryRandomAccessStream Payload SetBitmap SetContent SetData SetPixelData ShouldPush if if if privateasyncTaskPushSelectionToClipboardAsync",
+    ("marked", 3), ("token", 3), ("cap", 6));
+
 Check("D (59.19) Quill calls Selection.Paste nowhere, and round 2's _selfPaste is gone",
       Count(mw, "Selection.Paste(") == 0 && Count(mw, ".Paste(0)") == 0 && Count(mw, "_selfPaste") == 0 && Count(ink, "Selection.Paste(") == 0,
       $"{Count(mw, "Selection.Paste(")} Paste calls");
@@ -770,7 +835,8 @@ Pin("the canvas menu's Paste uses ForContextMenu, with the box focused when the 
     "bool boxFocused = box != null;",
     "switch (PasteRoute.ForContextMenu(boxFocused, clip))",
     "case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;",
-    "case PasteAction.CanvasImage: await PasteImageAsync(world); return;");
+    "case PasteAction.CanvasImage: await PasteImageAsync(world); return;",
+    "case PasteAction.CanvasClipboard: Surface.PasteCanvasAt(world); return;");
 Check("D (A5) the menu's Paste asks nothing about the focus at click time",
       CountIn(mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)", "FocusState") == 0
       && CountIn(mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)", "ActiveTextBox") == 0
@@ -803,6 +869,7 @@ Pin("a canvas copy puts the mark with its token beside the PNG",
     mw, "private async Task PushSelectionToClipboardAsync()",
     "string? token = InkSurface.CanvasClipboardToken;",
     "dp.SetData(CanvasCopyMark.Format, CanvasCopyMark.Payload(token));",
+    "if (!CanvasCopyMark.ShouldPush(marked, cap != null)) return;",
     "dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));",
     "Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);");
 Pin("every image answer reads the mark first, and pastes the canvas clipboard for Quill's own copy",

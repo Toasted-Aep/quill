@@ -109,14 +109,21 @@ public static class BoxPaste
         return true;
     }
 
-    /// <summary>The clipboard's RTF, formatting and all; the caret after it.</summary>
+    /// <summary>The clipboard's RTF, formatting and all; the caret after it.
+    /// §59.19 (round 4): false - and the caller inserts the plain words, or
+    /// reports that nothing went in - when the payload is not RTF
+    /// (<see cref="PasteRoute.IsRtf"/>; round 3 put a non-RTF payload into the
+    /// box as literal text) or when the engine inserted nothing from it
+    /// (round 3 then reported an RTF paste and the words were lost).</summary>
     private static bool InsertRtf(RichEditTextDocument doc, string rtf)
     {
+        if (!PasteRoute.IsRtf(rtf)) return false;
         ITextSelection sel;
         try
         {
             sel = doc.Selection;
             sel.SetText(TextSetOptions.FormatRtf, rtf);
+            if (sel.StartPosition == sel.EndPosition) return false;
         }
         catch { return false; }
         try { sel.Collapse(false); } catch { }

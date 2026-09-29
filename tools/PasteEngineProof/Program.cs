@@ -37,6 +37,10 @@
 //         every position (empty box, new box, empty line mid-box, the final
 //         paragraph, after a user's bullet, selections), and every other
 //         kind of paste at the same positions.
+// Part H  (round 4) an RTF that is empty, not RTF, or inserts nothing: the
+//         words instead, or outcome Nothing - never the raw payload. (F3,
+//         round 4: the caret after an RTF paste is where RichEdit's own RTF
+//         paste leaves it.)
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -128,6 +132,25 @@ static class Proof
         BoxPaste.Insert(d, how, c.Text, c.Shape.HasRtf ? c.Rtf : null, Font, Size);
     }
 
+    // Part H's paste of a clipboard with RTF (and words, or none): Quill's
+    // path, or under RTFRAW round 3's RTF insert restated.
+    static BoxPasteOutcome PasteRtf(RichEditTextDocument d, string? words, string rtf)
+    {
+#if NEGATIVE_RTFRAW
+        // Round 3 (2cac661): whatever the payload, SetText(FormatRtf), and
+        // the outcome is Rtf unless the engine threw.
+        try
+        {
+            var sel = d.Selection;
+            sel.SetText(TextSetOptions.FormatRtf, rtf);
+            sel.Collapse(false);
+            return BoxPasteOutcome.Rtf;
+        }
+        catch { }
+#endif
+        return BoxPaste.Insert(d, PasteRoute.ForText(words, new ClipboardShape(false, words != null, false, true, false)), words, rtf, Font, Size);
+    }
+
 #if NEGATIVE_UNDOMERGE
     static void Round3Block(RichEditTextDocument doc, string md)
     {
@@ -182,6 +205,8 @@ static class Proof
         Console.WriteLine("  NEGATIVE CONTROL HTMLMD: round 2's text rule (HTML stops markdown)");
 #elif NEGATIVE_UNDOMERGE
         Console.WriteLine("  NEGATIVE CONTROL UNDOMERGE: round 3's merge (the block's own mark deleted, the format set after)");
+#elif NEGATIVE_RTFRAW
+        Console.WriteLine("  NEGATIVE CONTROL RTFRAW: round 3's RTF insert (any payload through SetText(FormatRtf))");
 #endif
         // ---- Part A: the engine is Quill's; the premise ---------------------
         Console.WriteLine("Part A: the engine, and RichEdit's own paste");
@@ -460,6 +485,72 @@ static class Proof
             Check($"F2 RTF '{name}' + bitmap: Quill's insert gives the story RichEdit's own RTF paste gives, and no picture",
                   Story(d1) == Story(d2) && !HasPicture(d1), $"Quill {Esc(Story(d1))} / RichEdit {Esc(Story(d2))}");
             Check($"F2b RTF '{name}': the same character format at the first pasted character", Fmt(d1, 6) == Fmt(d2, 6), Fmt(d1, 6) + " / " + Fmt(d2, 6));
+        }
+        {
+            // Round 4 (the round 3 review's E9): WHERE the caret ends after an
+            // RTF paste - the same place RichEdit's own RTF paste leaves it.
+            int n = 0, bad = 0;
+            string first = "";
+            foreach (var (name, rtf) in new[]
+            {
+                ("centred, no final \\par", @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\pard\qc\f0\fs20 centred}"),
+                ("centred + \\par", @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\pard\qc\f0\fs20 centred\par}"),
+                ("Word-like two paragraphs", @"{\rtf1\ansi\deff0{\fonttbl{\f0\froman Times New Roman;}}\pard\sa200\sl276\slmult1\f0\fs22 one\par\pard\sa200\sl276\slmult1 two\par}"),
+                ("bulleted list", @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}{\f1\fnil\fcharset2 Symbol;}}\pard{\pntext\f1\'B7\tab}{\*\pn\pnlvlblt\pnf1\pnindent0{\pntxtb\'B7}}\fi-360\li720\f0\fs20 a\par{\pntext\f1\'B7\tab}b\par}"),
+                ("bulleted, no final \\par", @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}{\f1\fnil\fcharset2 Symbol;}}\pard{\pntext\f1\'B7\tab}{\*\pn\pnlvlblt\pnf1\pnindent0{\pntxtb\'B7}}\fi-360\li720\f0\fs20 a}"),
+                ("indented", @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\pard\li1440\f0\fs20 indented}"),
+                ("a browser's colour and bold", @"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0\fswiss Calibri;}}{\colortbl;\red255\green0\blue0;}\pard\f0\fs24\cf1 red {\b bold}\par}"),
+            })
+            foreach (var (s0, e0) in new[] { (0, 0), (6, 6), (11, 11), (6, 11) })
+            {
+                var (d1, ole1) = Doc(Box("alpha notes"), s0);
+                d1.Selection.SetRange(s0, e0);
+                Paste(d1, ole1, new Clip(name, new(false, true, false, true, false), "plain form", Rtf: rtf));
+                var (d2, ole2) = Doc(Box("alpha notes"), s0);
+                d2.Selection.SetRange(s0, e0);
+                Import(ole2, new Clip(name, default, "plain form", Rtf: rtf), (ushort)WinForms.DataFormats.GetFormat(WinForms.DataFormats.Rtf).Id);
+                n++;
+                if ((Caret(d1) != Caret(d2) || Caret(d1) < 0 || Story(d1) != Story(d2)) && bad++ == 0)
+                    first = $"'{name}' at {s0}..{e0}: caret {Caret(d1)} vs RichEdit's {Caret(d2)}, story {Esc(Story(d1))} vs {Esc(Story(d2))}";
+            }
+            Check($"F3 after an RTF paste the caret sits where RichEdit's own RTF paste leaves it, after the pasted text ({n} pastes: 7 RTFs x caret at start, middle, end, and over a selection)",
+                  bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+        }
+
+        // ---- Part H: round 4, an RTF that is not RTF --------------------------
+        Console.WriteLine("Part H: an RTF that is empty or not RTF falls back to the words, or reports nothing went in (round 4)");
+        foreach (var (name, bad) in new[] { ("words offered as RTF", "not rtf at all"), ("an empty RTF string", ""), ("RTF that holds nothing", @"{\rtf1\ansi }") })
+        foreach (var (s0, e0) in new[] { (6, 6), (6, 11) })
+        {
+            {
+                var (d, _) = Doc(Box("alpha notes"), s0);
+                d.Selection.SetRange(s0, e0);
+                string before = Story(d);
+                var outcome = PasteRtf(d, "fallback words", bad);
+                string want = before[..s0] + "fallback words" + before[e0..];
+                Check($"H1 {name} beside the words 'fallback words', {(s0 == e0 ? "at the caret" : "over a selection")}: the WORDS go in once, in the box's format, the caret after them, never the raw payload (outcome {outcome})",
+                      outcome == BoxPasteOutcome.FellBackToText && Story(d) == want && IsBody(d, s0) && Caret(d) == s0 + "fallback words".Length
+                      && (bad.Length == 0 || bad.StartsWith('{') || !Story(d).Contains(bad)), Esc(Story(d)));
+            }
+            {
+                var (d, _) = Doc(Box("alpha notes"), s0);
+                d.Selection.SetRange(s0, e0);
+                string before = Story(d);
+                var outcome = PasteRtf(d, null, bad);
+                // A payload that is not RTF is never handed to the engine, so
+                // a selection stays; real RTF that holds nothing has already
+                // replaced the selection (inside the paste's one undo step).
+                bool handed = bad.StartsWith(@"{\rtf", StringComparison.Ordinal);
+                Check($"H2 {name} and NO words, {(s0 == e0 ? "at the caret" : "over a selection")}: outcome Nothing (Quill then says 'Could not paste that text.'), the payload never inserted",
+                      outcome == BoxPasteOutcome.Nothing && Story(d) == (handed ? before[..s0] + before[e0..] : before)
+                      && (bad.Length == 0 || bad.StartsWith('{') || !Story(d).Contains(bad)), $"{outcome} {Esc(Story(d))}");
+            }
+        }
+        {
+            var (d, _) = Doc(Box("alpha notes"), 11);
+            var outcome = PasteRtf(d, "w", @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\f0\fs20{\b bold} word}");
+            Check("H3 real RTF still goes in as RTF (outcome Rtf, its own formatting)", outcome == BoxPasteOutcome.Rtf && Story(d).StartsWith("alpha notesbold word\r", StringComparison.Ordinal)
+                  && Bold(d, 11), $"{outcome} {Esc(Story(d))}");
         }
 
         // ---- Part G: round 4, one Undo, at every position ----------------------

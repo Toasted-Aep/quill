@@ -203,6 +203,13 @@ public static class PasteRoute
         return text != null && LooksLikeMarkdown(text) ? TextInsert.Markdown : TextInsert.Text;
     }
 
+    /// <summary>§59.19 (round 4): the clipboard's RTF is RTF - it starts with
+    /// <c>{\rtf</c>, ordinal. Anything else offered as RTF (an empty string,
+    /// plain words) is not inserted as RTF: <see cref="BoxPaste"/> falls back
+    /// to the clipboard's plain text instead of putting the raw payload in
+    /// the box.</summary>
+    public static bool IsRtf(string? rtf) => rtf != null && rtf.StartsWith(@"{\rtf", StringComparison.Ordinal);
+
     /// <summary>Whether a key binding's chord is held right now: its key is
     /// down and the held modifiers are exactly the binding's.</summary>
     public static bool ChordHeld(bool bindingKeyDown, int bindingModifiers, int heldModifiers)
@@ -297,6 +304,14 @@ public static class CanvasCopyMark
     public static bool IsOurs(string? markReadBack, string? currentToken)
         => !string.IsNullOrEmpty(currentToken) && markReadBack != null
            && markReadBack.Contains(Payload(currentToken), StringComparison.Ordinal);
+
+    /// <summary>§59.19 (round 4, the round 3 review's N9): whether a canvas
+    /// copy replaces the system clipboard. With a picture, always. With NO
+    /// picture (a selection too large to render), only when the mark went in:
+    /// the clipboard then holds the mark alone, so it never goes on holding
+    /// an older picture that a paste would take for this copy. Neither: the
+    /// clipboard is left as it was.</summary>
+    public static bool ShouldPush(bool marked, bool rendered) => rendered || marked;
 
     /// <summary>The mark's bytes as text, whichever way the clipboard stored
     /// the string: UTF-16 (little-endian) or UTF-8, a terminating NUL

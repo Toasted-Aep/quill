@@ -41,6 +41,10 @@
                                mark deleted over an empty line, the format set
                                after - one Undo leaves an empty bullet line
                                (part G, round 4)
+         -p:Negative=RTFRAW    round 3's RTF insert: any payload through
+                               SetText(FormatRtf), outcome Rtf - words offered
+                               as RTF go in as literal text, an empty RTF
+                               loses the words (part H, round 4)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PasteEngineProof/PasteEngineProof.csproj -c Release [-p:Negative=X]

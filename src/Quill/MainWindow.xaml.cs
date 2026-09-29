@@ -11290,6 +11290,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             // the mark must never cost other apps the PNG
             try { if (token != null) { dp.SetData(CanvasCopyMark.Format, CanvasCopyMark.Payload(token)); marked = true; } } catch { }
             var cap = await Surface.CaptureSelectionAsync();
+            // §59.19 (round 4): the decision is CanvasCopyMark.ShouldPush,
+            // which tools/PasteProof checks; with no picture the mark alone.
+            if (!CanvasCopyMark.ShouldPush(marked, cap != null)) return;
             if (cap != null)
             {
                 var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
@@ -11299,7 +11302,6 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 await enc.FlushAsync();
                 dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));
             }
-            else if (!marked) return;
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
         }
         catch { }
@@ -12297,7 +12299,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf,
                                    _library.DefaultFont, _library.DefaultFontSize);
         if (done == BoxPasteOutcome.Markdown) ShowStatus("Markdown pasted as rich text.");
-        else if (done == BoxPasteOutcome.Nothing && text != null) ShowStatus("Could not paste that text.");
+        // §59.19 (round 4): nothing went in - no words, an RTF that was not
+        // RTF or inserted nothing and no words beside it - is always said.
+        else if (done == BoxPasteOutcome.Nothing) ShowStatus("Could not paste that text.");
     }
 
     /// <summary>CONCEPTS-REF 16.2's paperclip. The bar offers it only when the
