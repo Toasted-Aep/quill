@@ -51,7 +51,12 @@ public enum BoxPasteOutcome
 /// "inserted" is known only after it returns. A failed RTF or markdown insert
 /// falls back to the words ONCE, and only when nothing went in; nothing is
 /// inserted after a successful insert. The whole paste is one undo group where
-/// the engine offers one.</para>
+/// the engine offers one. <i>(Round 4: round 3's "one undo step" was false
+/// for a block whose last line is a list item pasted onto an EMPTY line - one
+/// Undo left that line a bullet. Now measured on the engine at every
+/// position: one Undo gives back the text and every paragraph's and
+/// character's format, and a second Undo undoes exactly the edit before the
+/// paste - tools/PasteEngineProof part G.)</i></para>
 ///
 /// <para>Over <see cref="RichEditTextDocument"/> and nothing else of WinUI, so
 /// tools/PasteEngineProof compiles THIS file and runs it against
@@ -180,10 +185,19 @@ public static class BoxPaste
                     // place of the empty rest of the line and keeps its own
                     // paragraph format (its bullet), instead of leaving an
                     // extra empty paragraph behind.
-                    var mark = doc.GetRange(end - 1, end);
-                    var own = mark.ParagraphFormat.GetClone();
-                    mark.SetText(TextSetOptions.None, "");
-                    doc.GetRange(end - 1, end - 1).ParagraphFormat.SetClone(own);
+                    // §59.20 (round 4): the empty paragraph's mark is given
+                    // the last line's paragraph format BEFORE the block's own
+                    // mark is deleted. Round 3 deleted first and set the
+                    // format after (a no-op: the engine had already kept it),
+                    // and then ONE Undo put the text back but left the empty
+                    // line a bullet, and the next Undo undid the user's
+                    // previous edit. Measured at every position by
+                    // tools/PasteEngineProof part G; a deletion of the empty
+                    // paragraph instead cannot work on the story's final
+                    // paragraph, whose mark the engine never deletes.
+                    var own = doc.GetRange(end - 1, end).ParagraphFormat.GetClone();
+                    doc.GetRange(end, end + 1).ParagraphFormat.SetClone(own);
+                    doc.GetRange(end - 1, end).SetText(TextSetOptions.None, "");
                 }
             }
         }

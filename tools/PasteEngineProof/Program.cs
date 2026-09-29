@@ -31,6 +31,12 @@
 // Part E  (A7) plain paste never overwrites, even in overtype.
 // Part F  exactly once, nothing dropped: a sweep of words x positions x
 //         overtype, and the RTF path against RichEdit's own RTF import.
+// Part G  (round 4) one Undo gives the box back exactly - the story, every
+//         paragraph's and every character's format - and a second Undo
+//         undoes exactly the edit before the paste: every block shape at
+//         every position (empty box, new box, empty line mid-box, the final
+//         paragraph, after a user's bullet, selections), and every other
+//         kind of paste at the same positions.
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -113,8 +119,53 @@ static class Proof
             return;
         }
 #endif
+#if NEGATIVE_UNDOMERGE
+        // Round 3's block insert (2cac661), restated: when nothing followed
+        // the caret, the block's OWN last mark was deleted first and its
+        // format set afterwards on a degenerate range.
+        if (how == TextInsert.Markdown && MarkdownRtf.HasBlock(c.Text!)) { Round3Block(d, c.Text!); return; }
+#endif
         BoxPaste.Insert(d, how, c.Text, c.Shape.HasRtf ? c.Rtf : null, Font, Size);
     }
+
+#if NEGATIVE_UNDOMERGE
+    static void Round3Block(RichEditTextDocument doc, string md)
+    {
+        doc.BeginUndoGroup();
+        try
+        {
+            var sel = doc.Selection;
+            var caretFormat = sel.CharacterFormat.GetClone();
+            string rtf = MarkdownRtf.Convert(md, Font, Size);
+            if (sel.StartPosition != sel.EndPosition) sel.SetText(TextSetOptions.None, "");
+            sel.Collapse(true);
+            if (sel.StartPosition > 0 && At(doc, sel.StartPosition - 1) != '\r') { sel.SetText(TextSetOptions.None, "\r"); sel.Collapse(false); }
+            int start = sel.StartPosition;
+            sel.SetText(TextSetOptions.FormatRtf, rtf);
+            int end = sel.EndPosition, caret = end;
+            if (!MarkdownRtf.EndsWithLineBreak(md) && end > start && At(doc, end - 1) == '\r')
+            {
+                caret = end - 1;
+                if (At(doc, end) == '\r')
+                {
+                    var mark = doc.GetRange(end - 1, end);
+                    var own = mark.ParagraphFormat.GetClone();
+                    mark.SetText(TextSetOptions.None, "");
+                    doc.GetRange(end - 1, end - 1).ParagraphFormat.SetClone(own);
+                }
+            }
+            sel.SetRange(caret, caret);
+            sel.CharacterFormat.SetClone(caretFormat);
+        }
+        finally { doc.EndUndoGroup(); }
+    }
+
+    static char At(RichEditTextDocument d, int at)
+    {
+        d.GetRange(at, at + 1).GetText(TextGetOptions.None, out string c);
+        return c.Length > 0 ? c[0] : '\0';
+    }
+#endif
 
     public static int Run()
     {
@@ -129,6 +180,8 @@ static class Proof
         Console.WriteLine("  NEGATIVE CONTROL OVERTYPE: round 2's TypeText plain paste");
 #elif NEGATIVE_HTMLMD
         Console.WriteLine("  NEGATIVE CONTROL HTMLMD: round 2's text rule (HTML stops markdown)");
+#elif NEGATIVE_UNDOMERGE
+        Console.WriteLine("  NEGATIVE CONTROL UNDOMERGE: round 3's merge (the block's own mark deleted, the format set after)");
 #endif
         // ---- Part A: the engine is Quill's; the premise ---------------------
         Console.WriteLine("Part A: the engine, and RichEdit's own paste");
@@ -409,6 +462,126 @@ static class Proof
             Check($"F2b RTF '{name}': the same character format at the first pasted character", Fmt(d1, 6) == Fmt(d2, 6), Fmt(d1, 6) + " / " + Fmt(d2, 6));
         }
 
+        // ---- Part G: round 4, one Undo, at every position ----------------------
+        // The round 3 review: a block whose last line is a list item, pasted
+        // onto an EMPTY line, came back from one Undo as an empty BULLET line,
+        // and the next Undo undid the user's previous edit. Every position x
+        // every block shape: the user's edit before the paste deletes "zz" at
+        // the caret (S0 -> S1), the paste (S1 -> S2), then Undo must give S1
+        // exactly - the story, every paragraph's format, every character's
+        // format - and a second Undo S0 exactly.
+        Console.WriteLine("Part G: one Undo gives the box back exactly, a second Undo the edit before the paste (round 4)");
+        var seedA = new List<(string, bool)> { ("alpha notes", false) };
+        for (int i = 0; i < 48; i++) seedA.Add(("", false));
+        int seedFinal = "alpha notes".Length + 1 + 48;
+        var positions = new (string Name, string Rtf, int S, int E)[]
+        {
+            ("an empty box (an empty line, then the final paragraph)", Lines(false, ("", false)), 0, 0),
+            ("a new box (only the story's final paragraph)", Lines(true, ("", false)), 0, 0),
+            ("seed box A (run 27), the empty line at offset 12", Lines(false, seedA.ToArray()), 12, 12),
+            ("seed box A, its LAST empty line", Lines(false, seedA.ToArray()), seedFinal - 1, seedFinal - 1),
+            ("seed box A, the story's final paragraph", Lines(false, seedA.ToArray()), seedFinal, seedFinal),
+            ("the empty second line of a two-line box", Lines(false, ("first", false), ("", false), ("", false)), 6, 6),
+            ("an empty LAST line (the final paragraph) after 'first'", Lines(true, ("first", false), ("", false)), 6, 6),
+            ("the end of a user's bullet line", Lines(false, ("item one", true), ("", false)), 8, 8),
+            ("the end of a user's bullet line that is the final paragraph", Lines(true, ("item one", true)), 8, 8),
+            ("an empty line after a user's bullet line", Lines(false, ("item one", true), ("", false), ("", false)), 9, 9),
+            ("an empty BULLET line after a user's bullet line", Lines(false, ("item one", true), ("", true), ("", false)), 9, 9),
+            ("an empty BULLET line that is the final paragraph", Lines(true, ("item one", true), ("", true)), 9, 9),
+            ("the end of 'alpha notes'", Lines(false, ("alpha notes", false), ("", false)), 11, 11),
+            ("the end of 'alpha notes', the final paragraph", Lines(true, ("alpha notes", false)), 11, 11),
+            ("mid-line, after 'alpha '", Lines(false, ("alpha notes", false), ("", false)), 6, 6),
+            ("the start of 'alpha notes'", Lines(false, ("alpha notes", false), ("", false)), 0, 0),
+            ("the whole line 'alpha notes' selected", Lines(false, ("alpha notes", false), ("", false)), 0, 11),
+            ("the whole final line 'alpha notes' selected", Lines(true, ("alpha notes", false)), 0, 11),
+            ("Ctrl+A over seed box A", Lines(false, seedA.ToArray()), 0, -1),
+            ("'second' selected, the final paragraph", Lines(true, ("first", false), ("second", false)), 6, 12),
+        };
+        var blocks = new[] { "- only", "# Title", "- a\n- b", "# Title\n- one", "- one\n# Title", "- a\n\n- b", "- only\n", "# Title\r\n- one\r\n", "- a\r\n- b" };
+        foreach (var (name, rtf, s, e) in positions)
+        {
+            int n = 0, badShape = 0, badOne = 0, badTwo = 0;
+            string firstShape = "", firstOne = "", firstTwo = "";
+            foreach (var text in blocks)
+            {
+                var (d, ole) = Doc(rtf, 0);
+                int end = e < 0 ? Story(d).Length : e;
+                d.GetRange(s, s).SetText(TextSetOptions.None, "zz");
+                string s0 = Snap(d);
+                d.GetRange(s, s + 2).SetText(TextSetOptions.None, "");
+                string s1 = Snap(d), before = Story(d);
+                d.Selection.SetRange(s, end);
+                Paste(d, ole, M(text));
+                n++;
+
+                // What the block leaves: the story round 3 specified, the
+                // caret after the pasted text, the last line's own format.
+                // (a selection that takes in the story's final mark leaves it:
+                // the engine never deletes that one)
+                string pre = before[..s], rest = before[Math.Min(end, before.Length - 1)..];
+                bool split = s > 0 && before[s - 1] != '\r', lf = text.EndsWith('\n');
+                var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+                if (lf) lines.RemoveAt(lines.Count - 1);
+                string joined = string.Join("\r", lines.Select(l => MarkdownRtf.IsListItem(l) ? l[2..] : MarkdownRtf.HeadingLevel(l) > 0 ? l[(MarkdownRtf.HeadingLevel(l) + 1)..] : l));
+                bool merged = !lf && rest.StartsWith('\r');
+                string want = pre + (split ? "\r" : "") + joined + (merged ? "" : "\r") + rest;
+                int caret = (pre + (split ? "\r" : "") + joined).Length + (lf ? 1 : 0);
+                var last = lines[^1];
+                var lastPara = d.GetRange(caret - (lf ? 2 : 1), caret - (lf ? 2 : 1));
+                lastPara.Expand(TextRangeUnit.Paragraph);
+                bool lastOk = MarkdownRtf.IsListItem(last) ? lastPara.ParagraphFormat.ListType == MarkerType.Bullet
+                            : lastPara.ParagraphFormat.ListType == MarkerType.None && d.GetRange(lastPara.StartPosition, lastPara.StartPosition + 1).CharacterFormat.Size == 20;
+                if (!(Story(d) == want && Caret(d) == caret && lastOk) && badShape++ == 0)
+                    firstShape = $"{Esc(text)}: story {Esc(Story(d)[..Math.Min(40, Story(d).Length)])} want {Esc(want[..Math.Min(40, want.Length)])}, caret {Caret(d)} want {caret}, last line's format {(lastOk ? "right" : "WRONG")}";
+
+                d.Undo();
+                string u1 = Snap(d);
+                d.Undo();
+                string u2 = Snap(d);
+                if (u1 != s1 && badOne++ == 0) firstOne = $"{Esc(text)}: before {Short(s1)} | undone {Short(u1)}";
+                if (u2 != s0 && badTwo++ == 0) firstTwo = $"{Esc(text)}: want {Short(s0)} | got {Short(u2)}";
+            }
+            Check($"G1 at {name}: {n} blocks each give the story round 3 specified, the caret after the pasted text, and the last line its own format",
+                  badShape == 0, badShape == 0 ? "" : $"{badShape} wrong; first {firstShape}");
+            Check($"G2 at {name}: after each of the {n} blocks ONE Undo gives the box back exactly (story, every paragraph's and every character's format)",
+                  badOne == 0, badOne == 0 ? "" : $"{badOne} wrong; first {firstOne}");
+            Check($"G3 at {name}: after each of the {n} blocks a SECOND Undo undoes exactly the user's edit before the paste",
+                  badTwo == 0, badTwo == 0 ? "" : $"{badTwo} wrong; first {firstTwo}");
+        }
+        {
+            // Every other kind of paste, at the positions that matter: one
+            // Undo, then the edit before it.
+            var kinds = new (string Name, Clip C, bool Plain)[]
+            {
+                ("inline markdown '**b** word'", M("**b** word"), false),
+                ("words 'plain words'", new Clip("words", new(false, true, false), "plain words"), false),
+                ("plain '# Title'", new Clip("plain", new(false, true, false), "# Title"), true),
+                ("RTF with a paragraph", new Clip("rtf", new(false, true, false, true, false), "w", Rtf: @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\pard\qc\f0\fs20{\b bold} word\par}"), false),
+            };
+            int n = 0, bad = 0;
+            string first = "";
+            foreach (var (kname, c, plain) in kinds)
+            foreach (var (name, rtf, s, e) in positions)
+            {
+                var (d, ole) = Doc(rtf, 0);
+                int end = e < 0 ? Story(d).Length : e;
+                d.GetRange(s, s).SetText(TextSetOptions.None, "zz");
+                string s0 = Snap(d);
+                d.GetRange(s, s + 2).SetText(TextSetOptions.None, "");
+                string s1 = Snap(d);
+                d.Selection.SetRange(s, end);
+                Paste(d, ole, c, plain);
+                n++;
+                d.Undo();
+                string u1 = Snap(d);
+                d.Undo();
+                string u2 = Snap(d);
+                if ((u1 != s1 || u2 != s0) && bad++ == 0) first = $"{kname} at {name}: {(u1 != s1 ? "one Undo " + Short(u1) + " want " + Short(s1) : "second Undo " + Short(u2) + " want " + Short(s0))}";
+            }
+            Check($"G4 inline markdown, words, plain and RTF at every position ({n} pastes): one Undo gives the box back exactly, a second the edit before it",
+                  bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+        }
+
         Console.WriteLine();
         Console.WriteLine($"{_checks} checks, {_fails} failed");
         return _fails == 0 ? 0 : 1;
@@ -532,6 +705,55 @@ static class Proof
         @"{\*\generator Riched20 3.1.0008}\viewkind4\uc1 " + Nl +
         @"\pard{\pntext\f1\'B7\tab}{\*\pn\pnlvlblt\pnf1\pnindent0{\pntxtb\'B7}}\fi-360\li720\sl300\slmult1\cf1\f0\fs24 " + body + @"\par" + Nl +
         @"\pard\sl300\slmult1\par" + Nl + "}" + Nl;
+
+    // Part G's boxes: each line plain or a user's bullet, as RichEdit writes
+    // them; lastIsFinal leaves the last line without \par, so it is the
+    // story's final paragraph (a new box is only that paragraph).
+    static string Lines(bool lastIsFinal, params (string Text, bool Bullet)[] lines)
+    {
+        var sb = new StringBuilder();
+        sb.Append(@"{\rtf1\fbidis\ansi\ansicpg1252\deff0\nouicompat\deflang2057{\fonttbl{\f0\fnil Segoe UI;}{\f1\fnil\fcharset2 Symbol;}}").Append(Nl);
+        sb.Append(@"{\colortbl ;\red40\green40\blue40;}").Append(Nl);
+        sb.Append(@"{\*\generator Riched20 3.1.0008}\viewkind4\uc1 ").Append(Nl);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            sb.Append(lines[i].Bullet ? @"\pard{\pntext\f1\'B7\tab}{\*\pn\pnlvlblt\pnf1\pnindent0{\pntxtb\'B7}}\fi-360\li720\sl300\slmult1\cf1\f0\fs24 "
+                                      : @"\pard\sl300\slmult1\cf1\f0\fs24 ").Append(lines[i].Text);
+            if (!(lastIsFinal && i == lines.Length - 1)) sb.Append(@"\par");
+            sb.Append(Nl);
+        }
+        return sb.Append('}').Append(Nl).ToString();
+    }
+
+    // Everything Undo must give back: the story, every paragraph's format and
+    // every character's format (run-length).
+    static string Snap(RichEditTextDocument d)
+    {
+        var sb = new StringBuilder();
+        string s = Story(d);
+        sb.Append(Esc(s)).Append(" || ");
+        for (int at = 0, guard = 0; at < s.Length && guard < 400; guard++)
+        {
+            var p = d.GetRange(at, at);
+            p.Expand(TextRangeUnit.Paragraph);
+            var f = p.ParagraphFormat;
+            sb.Append($"[{f.ListType} {f.ListStyle} li{f.LeftIndent} fi{f.FirstLineIndent} ri{f.RightIndent} ls{f.LineSpacing}/{f.LineSpacingRule} sb{f.SpaceBefore} sa{f.SpaceAfter} {f.Alignment}]");
+            if (p.EndPosition <= at) break;
+            at = p.EndPosition;
+        }
+        sb.Append(" || ");
+        string prev = "";
+        for (int i = 0; i < s.Length; i++)
+        {
+            var c = d.GetRange(i, i + 1).CharacterFormat;
+            var col = c.ForegroundColor;
+            string k = $"{c.Size}/{(c.Bold == FormatEffect.On ? "b" : "")}{(c.Italic == FormatEffect.On ? "i" : "")}/{c.Name}/{col.R:X2}{col.G:X2}{col.B:X2}";
+            if (k != prev) { sb.Append($"@{i}:{k} "); prev = k; }
+        }
+        return sb.ToString();
+    }
+
+    static string Short(string snap) => snap.Length > 300 ? snap[..300] + "..." : snap;
 
     static (RichEditTextDocument Doc, IntPtr Ole) Doc(string rtf, int caret)
     {

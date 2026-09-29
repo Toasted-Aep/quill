@@ -37,6 +37,10 @@
                                turns into overwriting
          -p:Negative=HTMLMD    round 2's text rule: HTML beside the text stops
                                markdown conversion (VS Code)
+         -p:Negative=UNDOMERGE round 3's merge (2cac661): the block's own last
+                               mark deleted over an empty line, the format set
+                               after - one Undo leaves an empty bullet line
+                               (part G, round 4)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PasteEngineProof/PasteEngineProof.csproj -c Release [-p:Negative=X]
