@@ -29,6 +29,10 @@
                                back as a picture (59.19)
          -p:Negative=MENUFOCUS before round 3: the canvas menu asks at click
                                time whether the box is focused (59.19)
+         -p:Negative=STALECANVAS  rounds 3 and 4 before the owner's "Stale
+                               canvas copy" ruling (2026-09-29): with no box
+                               and no caret, Quill's old canvas clipboard is
+                               pasted over text copied after it (59.35)
 
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.

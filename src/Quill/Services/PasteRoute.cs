@@ -11,13 +11,25 @@ public enum PasteAction
     /// does NOTHING; the box's own <c>Paste</c> event is the one owner of the
     /// paste (<see cref="PasteRoute.ForBoxPasteEvent"/>).</summary>
     LeaveToBox,
-    /// <summary>The clipboard's image becomes a resizable canvas object.</summary>
+    /// <summary>The clipboard's image becomes a resizable canvas object - or,
+    /// when <c>MainWindow.PasteImageAsync</c> reads Quill's own CURRENT mark
+    /// (§59.35: also an answer for a mark with no picture), the canvas
+    /// clipboard (<see cref="PasteRoute.ForImage"/>).</summary>
     CanvasImage,
     /// <summary>The clipboard's text goes into a text box, once, through
     /// <c>MainWindow.PasteTextIntoBoxAsync</c>; <see cref="PasteRoute.ForText"/>
     /// says how.</summary>
     TextIntoBox,
-    /// <summary>The canvas clipboard (copied or cut writing and shapes).</summary>
+    /// <summary>§59.35 (round 4, the owner's "Stale canvas copy" ruling):
+    /// TEXT on the clipboard with no box focused and no pending caret lands
+    /// as a NEW text box, created the way the Text tool creates one, at the
+    /// point <see cref="PasteRoute.NewBoxAt"/> picks. Text copied after a
+    /// Quill canvas copy is the user's latest copy; Quill's old ink is not
+    /// pasted over it.</summary>
+    TextIntoNewBox,
+    /// <summary>The canvas clipboard (copied or cut writing and shapes).
+    /// §59.35: only <see cref="PasteRoute.ForImage"/> answers it, after the
+    /// mark's token has been read; the routes never do.</summary>
     CanvasClipboard,
     /// <summary>Inside the box's <c>Paste</c> event: let the box's own default
     /// paste run (<c>Handled</c> stays false). Only answered when the
@@ -52,9 +64,14 @@ public enum TextInsert
 
 /// <summary>What the clipboard holds, read synchronously. <paramref name="HasRtf"/>
 /// and <paramref name="HasHtml"/> are the rich formats a Word document or a
-/// browser puts beside the plain text.</summary>
+/// browser puts beside the plain text. <paramref name="HasCanvasClipboard"/>
+/// is Quill's canvas clipboard IN MEMORY; <paramref name="HasCanvasMark"/> is
+/// Quill's private <see cref="CanvasCopyMark.Format"/> ON THE SYSTEM
+/// clipboard (§59.35). Presence only: whether that mark is the CURRENT copy
+/// takes the async read in <c>MainWindow.PasteImageAsync</c>, which every
+/// answer that could paste the canvas clipboard goes through.</summary>
 public readonly record struct ClipboardShape(bool HasBitmap, bool HasText, bool HasCanvasClipboard,
-                                             bool HasRtf = false, bool HasHtml = false)
+                                             bool HasRtf = false, bool HasHtml = false, bool HasCanvasMark = false)
 {
     /// <summary>The clipboard carries real formatting of its own.</summary>
     public bool HasRich => HasRtf || HasHtml;
@@ -91,6 +108,18 @@ public readonly record struct ClipboardShape(bool HasBitmap, bool HasText, bool 
 /// HTML); anything else goes in as words in the box's own format
 /// (<see cref="ForText"/>).</para>
 ///
+/// <para><b>Quill's old canvas copy (§59.35, the owner's ruling of
+/// 2026-09-29).</b> Quill's canvas clipboard is pasted ONLY while the system
+/// clipboard still holds Quill's own CURRENT copy. With no box and no pending
+/// caret, text copied since is a NEW text box (<see cref="PasteAction.TextIntoNewBox"/>,
+/// at <see cref="NewBoxAt"/>); files, or an emptied clipboard, paste nothing.
+/// Round 3's oracle wrote the stale paste in as correct (text + canvas
+/// clipboard -> old ink); round 4 corrects it. No route here answers
+/// <see cref="PasteAction.CanvasClipboard"/> itself: Quill's mark is only
+/// PRESENT in <see cref="ClipboardShape"/>, and the answer that can paste the
+/// canvas clipboard is <see cref="PasteAction.CanvasImage"/>, whose handler
+/// reads the mark's token first (<see cref="ForImage"/>).</para>
+///
 /// <para><b>Pure on purpose.</b> No WinUI: <c>tools/PasteProof</c> links this
 /// file and runs every key x clipboard shape x focus through a model of the
 /// handlers, in every order.</para>
@@ -100,7 +129,10 @@ public static class PasteRoute
     /// <summary>The window's Ctrl+V accelerator.</summary>
     /// <param name="boxFocused">A text box has the keyboard (<c>MainWindow.TextBoxFocused</c>).</param>
     /// <param name="pendingCaret">A Text-tool caret is blinking with no box yet.</param>
-    public static PasteAction ForAccelerator(bool boxFocused, bool pendingCaret, ClipboardShape clip)
+    /// <param name="otherInputFocused">§59.35: a text control that is not a
+    /// canvas box (Settings, the calculator, the chat) has the keyboard and
+    /// pastes into itself; text must not also make a canvas box.</param>
+    public static PasteAction ForAccelerator(bool boxFocused, bool pendingCaret, ClipboardShape clip, bool otherInputFocused)
     {
         // The box gets the key too, and its own Paste event is the only place
         // that can stop the box's own paste. So it owns the whole decision.
@@ -113,9 +145,23 @@ public static class PasteRoute
         // No box: images become canvas objects (unchanged); Quill's own copy
         // is turned back into ink and shapes by ForImage.
         if (clip.HasBitmap) return PasteAction.CanvasImage;
-        if (clip.HasCanvasClipboard) return PasteAction.CanvasClipboard;
+        // §59.35 (owner's ruling): TEXT from elsewhere beats Quill's old
+        // canvas copy - a new box, not the old ink.
+        if (clip.HasText) return otherInputFocused ? PasteAction.NotMine : PasteAction.TextIntoNewBox;
+        // §59.35: the canvas clipboard is pasted ONLY while the system
+        // clipboard still holds Quill's own mark; the async read of the
+        // token is PasteImageAsync's (a stale or foreign mark pastes nothing).
+        if (clip.HasCanvasMark && clip.HasCanvasClipboard) return PasteAction.CanvasImage;
         return PasteAction.NotMine;
     }
+
+    /// <summary>§59.35: where a text pasted with no box lands. The canvas
+    /// menu's Paste: the click point. Ctrl+V: the pointer's place on the page,
+    /// or the view's centre when the pointer is off the page. Pure, so
+    /// tools/PasteProof checks it; the call sites are pinned.</summary>
+    public static System.Numerics.Vector2 NewBoxAt(System.Numerics.Vector2? click, System.Numerics.Vector2? pointer,
+                                                  System.Numerics.Vector2 viewCentre)
+        => click ?? pointer ?? viewCentre;
 
     /// <summary>§59.19 (older bug): what a <see cref="PasteAction.CanvasImage"/>
     /// answer does once the clipboard's mark has been read. Quill puts a PNG
@@ -176,7 +222,10 @@ public static class PasteRoute
             var a => a,
         };
         if (clip.HasBitmap) return PasteAction.CanvasImage;
-        if (clip.HasCanvasClipboard) return PasteAction.CanvasClipboard;
+        // §59.35: as ForAccelerator - text from elsewhere is a new box at the
+        // click point; the canvas clipboard only for Quill's own mark.
+        if (clip.HasText) return PasteAction.TextIntoNewBox;
+        if (clip.HasCanvasMark && clip.HasCanvasClipboard) return PasteAction.CanvasImage;
         return PasteAction.NotMine;
     }
 

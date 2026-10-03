@@ -11268,7 +11268,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;
             case PasteAction.CanvasImage: await PasteImageAsync(world); return;
-            case PasteAction.CanvasClipboard: Surface.PasteCanvasAt(world); return;
+            case PasteAction.TextIntoNewBox:
+                // §59.35 (owner's ruling): text from elsewhere is a NEW box at the click point
+                await PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(world, null, Surface.ViewCentreWorld));
+                return;
             default: ShowStatus("Nothing to paste."); return;
         }
     }
@@ -12127,6 +12130,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private bool TextBoxFocused =>
         Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused;
 
+    /// <summary>§59.35: a text control that is not a canvas box has the
+    /// keyboard - Settings, the calculator, the chat. It pastes into itself;
+    /// Ctrl+V must not also make a canvas box from the same text.</summary>
+    private bool OtherTextInputFocused
+    {
+        get
+        {
+            try { return FocusManager.GetFocusedElement(RootGrid.XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox; }
+            catch { return false; }
+        }
+    }
+
     private async void CopyAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (TextBoxFocused) { args.Handled = false; return; } // text box keeps its own Ctrl+C
@@ -12162,7 +12177,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // formatting instead of being converted from its plain form.
     private static ClipboardShape ReadClipboardShape()
     {
-        bool hasBitmap = false, hasText = false, hasRtf = false, hasHtml = false;
+        bool hasBitmap = false, hasText = false, hasRtf = false, hasHtml = false, hasMark = false;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
@@ -12170,9 +12185,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             hasText = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text);
             hasRtf = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf);
             hasHtml = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Html);
+            // §59.35: Quill's own canvas-copy mark is on the clipboard (presence only)
+            hasMark = content.Contains(CanvasCopyMark.Format);
         }
         catch { }
-        return new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml);
+        return new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark);
     }
 
     /// <summary>§59.4 (TODO 8.20): ONE CTRL+V, ONE PASTE. The decision is
@@ -12184,7 +12201,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         var clip = ReadClipboardShape();
-        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip))
+        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip, OtherTextInputFocused))
         {
             case PasteAction.CanvasImage:
                 // no box focused: images become resizable canvas objects
@@ -12198,10 +12215,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 args.Handled = true;
                 _ = PasteTextIntoBoxAsync(null, clip, plain: false);
                 return;
-            case PasteAction.CanvasClipboard:
-                // paste copied / cut writings or shapes near the centre of the view
-                Surface.PasteCanvasAtViewCenter();
+            case PasteAction.TextIntoNewBox:
+                // §59.35 (owner's ruling): text from elsewhere, no box, no caret:
+                // a NEW box at the pointer (the view centre if it is off the
+                // page). Quill's old canvas copy is not pasted over it.
                 args.Handled = true;
+                _ = PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(null, Surface.PointerWorld, Surface.ViewCentreWorld));
                 return;
             default:
                 // LeaveToBox and NotMine: not this handler's paste
@@ -12275,7 +12294,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// §59.19: Quill no longer calls <c>Selection.Paste</c>, which took a
     /// clipboard's bitmap over its text; tools/PasteEngineProof runs
     /// <c>BoxPaste</c> against the engine.</summary>
-    private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain)
+    private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)
     {
         string? text = null, rtf = null;
         try
@@ -12288,11 +12307,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch { }
 
-        // a pending Text caret becomes the paste target (#5-batch4)
+        // a pending Text caret becomes the paste target (#5-batch4). §59.35:
+        // with no caret and a point (text from elsewhere, no box), a NEW box
+        // there, made the way the Text tool makes one.
         if (target == null)
         {
-            if (text == null || !Surface.HasPendingText) return;
-            target = Surface.MaterializePendingText();
+            if (text == null)
+            {
+                if (newBoxAt != null) ShowStatus("Could not paste that text.");
+                return;
+            }
+            target = Surface.HasPendingText ? Surface.MaterializePendingText()
+                   : newBoxAt is { } at ? Surface.SpawnTextBoxAt(at) : null;
             if (target == null) return;   // §58.11 R1 refused it, and said so
         }
 

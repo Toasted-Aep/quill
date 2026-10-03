@@ -9090,6 +9090,26 @@ public sealed class InkSurface : UserControl
 
     public bool HasPendingText => _pendingTextPos != null;
 
+    /// <summary>§59.35: the pointer's place on the page, in world coordinates;
+    /// null while the pointer is off the canvas.</summary>
+    public Vector2? PointerWorld => _hover;
+
+    /// <summary>§59.35: the centre of the visible page, in world coordinates.</summary>
+    public Vector2 ViewCentreWorld => ToWorld(new Vector2((float)ActualWidth / 2, (float)ActualHeight / 2));
+
+    /// <summary>§59.35 (owner's "Stale canvas copy" ruling): a new, empty,
+    /// focused text box with its caret at <paramref name="world"/> - made by
+    /// the same <c>SpawnTextBox</c> a Text-tool tap and a first typed
+    /// character use, so it has the box's default format and its creation is
+    /// one history step. Null when §58.11 R1 refused it (the layer draws
+    /// nothing; the refusal is already said). A pending caret is dropped.</summary>
+    public RichEditBox? SpawnTextBoxAt(Vector2 world)
+    {
+        if (_page == null) return null;
+        CancelPendingText();
+        return SpawnTextBox(world, null);
+    }
+
     /// <summary>§59.4 (TODO 8.20): a text box's own <c>Paste</c> event, raised
     /// before anything is inserted. MainWindow decides with
     /// <see cref="Quill.Services.PasteRoute.ForBoxPasteEvent"/> and sets

@@ -41,6 +41,14 @@
 //         words instead, or outcome Nothing - never the raw payload. (F3,
 //         round 4: the caret after an RTF paste is where RichEdit's own RTF
 //         paste leaves it.)
+// Part I  (round 4, the owner's "Stale canvas copy" ruling) a NEW box made
+//         for pasted text: what each kind of text leaves in an empty box that
+//         has only the story's final paragraph, with the caret in the box's
+//         default format as SpawnTextBox sets it - the story, every
+//         paragraph's format, the caret, what is typed next, no picture - and
+//         one Undo gives the empty box back exactly. The XAML box,
+//         SpawnTextBox itself and the click point are not here: PasteProof
+//         pins them, and the screen run is the wiring gate.
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -671,6 +679,72 @@ static class Proof
             }
             Check($"G4 inline markdown, words, plain and RTF at every position ({n} pastes): one Undo gives the box back exactly, a second the edit before it",
                   bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+        }
+
+        // ---- Part I: round 4, a new box for pasted text ------------------------
+        Console.WriteLine("Part I: text pasted with no box makes a new box that holds exactly the text (round 4, owner's ruling)");
+        {
+            const string newBox = "a new box (only the story's final paragraph)";
+            // A new box as InkSurface.SpawnTextBox leaves it: only the story's
+            // final paragraph, and the caret's character format set to the
+            // box's default - the font and size, and the control's ink.
+            (RichEditTextDocument D, IntPtr Ole) NewBox()
+            {
+                var (nd, nole) = Doc(Lines(true, ("", false)), 0);
+                var cf = nd.Selection.CharacterFormat;
+                cf.Name = Font;
+                cf.Size = (float)Size;
+                cf.ForegroundColor = Windows.UI.Color.FromArgb(255, 0x28, 0x28, 0x28);
+                return (nd, nole);
+            }
+            bool IsDefault(RichEditTextDocument nd, int at)
+            {
+                var cf = nd.GetRange(at, at + 1).CharacterFormat;
+                var col = cf.ForegroundColor;
+                return cf.Size == (float)Size && cf.Name == Font && cf.Bold != FormatEffect.On && col.R == 0x28 && col.G == 0x28 && col.B == 0x28;
+            }
+            var cases = new (string Name, Clip C, string Story, int Caret, Func<RichEditTextDocument, string?> Extra)[]
+            {
+                ("words 'plain words'", new Clip("words", new(false, true, true), "plain words"), "plain words\r", 11,
+                    d => Paras(d).Count == 1 && IsDefault(d, 0) && IsDefault(d, 10) ? null : "paragraphs/format " + Show(Paras(d)) + " " + Fmt(d, 0)),
+                ("CRLF words", new Clip("words2", new(false, true, true), "line one\r\nline two"), "line one\rline two\r", 17,
+                    d => Paras(d).Count == 2 && IsDefault(d, 0) && IsDefault(d, 9) ? null : "paragraphs/format " + Show(Paras(d)) + " " + Fmt(d, 0)),
+                ("markdown block '# Title' + two bullets", M("# Title\n- one\n- two"), "Title\rone\rtwo\r", 13,
+                    d => { var p = Paras(d); return p.Count == 3 && p[0].Size == 20 && p[0].Bold && p[0].List == MarkerType.None
+                        && p[1].List == MarkerType.Bullet && p[2].List == MarkerType.Bullet && p[2].Text == "two" ? null : "paragraphs " + Show(p); }),
+                ("markdown '- only'", M("- only"), "only\r", 4,
+                    d => { var p = Paras(d); return p.Count == 1 && p[0].List == MarkerType.Bullet ? null : "paragraphs " + Show(p); }),
+                ("markdown block with a trailing newline", M("# T\n- x\n"), "T\rx\r\r", 4,
+                    d => { var p = Paras(d); return p.Count == 3 && p[0].Size == 20 && p[1].List == MarkerType.Bullet && p[2].List == MarkerType.None
+                        && p[2].Text == "" ? null : "paragraphs " + Show(p); }),
+                ("inline markdown '**b** word'", M("**b** word"), "b word\r", 6,
+                    d => Bold(d, 0) && !Bold(d, 2) && Paras(d).Count == 1 ? null : "format " + Fmt(d, 0) + " / " + Fmt(d, 2)),
+                ("RTF with its own bold word", new Clip("rtf", new(false, true, true, true, false), "w", Rtf: @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\f0\fs20{\b bold} word}"), "bold word\r", 9,
+                    d => Bold(d, 0) && !Bold(d, 5) ? null : "format " + Fmt(d, 0) + " / " + Fmt(d, 5)),
+            };
+            foreach (var (name, c, story, caret, extra) in cases)
+            {
+                var (d, ole) = NewBox();
+                string empty = Snap(d);
+                Paste(d, ole, c);
+                string bad = Story(d) != story ? $"story {Esc(Story(d))} want {Esc(story)}"
+                           : Caret(d) != caret ? $"caret {Caret(d)} want {caret}"
+                           : HasPicture(d) ? "a picture went in"
+                           : extra(d) ?? "";
+                Check($"I1 {name} into {newBox}: exactly the text, its formats, the caret after it, no picture", bad.Length == 0, bad);
+                d.Undo();
+                string u = Snap(d);
+                Check($"I2 {name} into {newBox}: one Undo gives the empty box back exactly (story and every format)", u == empty,
+                      u == empty ? "" : $"before {Short(empty)} | undone {Short(u)}");
+            }
+            foreach (var (name, c) in new[] { ("a markdown block", M("# Title\n- one")), ("inline markdown", M("**b** word")), ("plain words", new Clip("words", new(false, true, true), "plain words")) })
+            {
+                var (d, ole) = NewBox();
+                Paste(d, ole, c);
+                int at = Caret(d);
+                d.Selection.TypeText("q");
+                Check($"I3 after {name} into {newBox}, the next typed character has the box's default format", at >= 0 && IsDefault(d, at), at >= 0 ? Fmt(d, at) : "no caret");
+            }
         }
 
         Console.WriteLine();
