@@ -14820,7 +14820,16 @@ so a harness compiles it unchanged.
   T6c). Line breaks become one paragraph mark each (`PasteRoute.ForTyping`).
 - "Inserted" is known only after `SetText` returns. A failed RTF or
   markdown insert falls back to the words ONCE, only when nothing went in.
+  *(59.33, round 4: not for an RTF payload that was not RTF - words offered
+  as RTF went into the box as literal text, and an empty RTF inserted
+  nothing with the outcome `Rtf`, so the words were lost and nothing was
+  said. The RTF path now takes only a payload starting with `{\rtf` that
+  inserts something; otherwise the words, or "Could not paste that text.")*
 - The whole paste is one undo group (`BeginUndoGroup`/`EndUndoGroup`).
+  *(59.32, round 4: one undo GROUP, but not always one undo STEP - after a
+  block whose last line is a list item pasted onto an EMPTY line, one Undo
+  gave the text back but left that line an empty bullet, and the next Undo
+  undid the user's previous edit. Fixed and measured at every position.)*
 - The box's own paste (`BoxDefault`) now runs only when the clipboard holds
   neither text nor a bitmap, so RichEdit's best-format choice can never
   take a bitmap over text.
@@ -14883,7 +14892,11 @@ made into an empty bullet or heading.
    Quill's: the caret goes before it, at the end of the pasted text; and if
    nothing followed the caret, the last line takes the place of the empty
    rest of the line and keeps its own paragraph format (no extra empty
-   paragraph);
+   paragraph); *(59.32, round 4: round 3 did this by deleting the block's
+   own last mark and then setting the format - a no-op, the engine had
+   already kept it - which broke one-step Undo over an empty line. Now the
+   empty paragraph's mark gets the last line's format FIRST, then the
+   block's mark is deleted; the pasted result is the same.)*
 5. the caret's own character format is put back (round 2's restore), so
    what is typed next has the box's body format.
 
@@ -14906,6 +14919,15 @@ Measured on the engine (PasteEngineProof part D), with run 26/27's box A
 In every case the next typed character is 12 pt, not bold, #282828, and one
 Undo gives the box back as it was. (A converted line itself is in
 `MarkdownRtf`'s default size and colour, as in rounds 1 and 2.)
+*(59.32, round 4: "one Undo gives the box back as it was" was FALSE for three
+of the rows above - `- only` into an empty box, `# Title` newline `- one`
+into an empty box, `- a`, blank, `- b` into an empty box - and for any block
+ending in a list line pasted onto an empty line: one Undo restored the text
+but left the line an empty BULLET, and a second Undo undid the user's
+previous edit. Only the mid-line row (D4d) had an undo check, and it
+compared the text only. Fixed in round 4 and measured on the engine at 20
+positions x 9 blocks, text and every paragraph's and character's format:
+PasteEngineProof part G.)*
 
 ### 59.22 Quill's own canvas copy pastes back as ink and shapes (A4, TODO 8.25)
 
@@ -14922,7 +14944,11 @@ picture. (Seen at 3aaa9dc already.)
   `Quill.CanvasCopy`, carrying `CanvasCopyMark.Payload(token)`. The mark can
   never cost other apps the PNG (its own `try`). A selection too big to
   render still gets the mark alone, so the clipboard never goes on holding an
-  older picture a paste would take for this copy.
+  older picture a paste would take for this copy. *(59.34, round 4: in round
+  3 only the 0-warning build guarded that branch - `else return;` in place of
+  `else if (!marked) return;` compiled with a CS0219 warning and passed
+  every harness. The decision is now `CanvasCopyMark.ShouldPush`,
+  truth-tabled in PasteProof A18g, and its call is pinned and counted.)*
 - Every image answer lands in `PasteImageAsync`, which reads the mark first
   (`ClipboardIsOwnCanvasCopyAsync`: a string, bytes in UTF-16 or UTF-8, a
   stream or a buffer) and asks `CanvasCopyMark.IsOurs(mark, token now)`.
@@ -14973,7 +14999,14 @@ among them additive edits that bring a double paste back. Round 3's guards:
   `BoxPaste.Insert` exactly once, reads the text once, and has no
   `Selection.`, `SetText`, `TypeText` or `.Paste(` of its own; nothing in
   MainWindow calls `Selection.Paste` or names `_selfPaste`; `BoxPaste` has no
-  `.Paste(` or `TypeText(`.
+  `.Paste(` or `TypeText(`. *(59.34, round 4: these count LITERAL texts -
+  "`fresh` and `plain` are each assigned once" meant the text `fresh=`
+  occurs once, so a compound `fresh |= plain;` was not seen; an added call
+  of any other name (`PastePlainText(...)` in the accelerator) and an added
+  `box = null;` or `own &= ...` passed too. The round 3 review's W3b, C2g,
+  W12' and N11 were green. Round 4 adds fingerprints: every call in eight
+  paste members counted by name, and each deciding local counted by every
+  mention; all four are red now.)*
 - **Pins** now also read the Shift, Ctrl and Alt lines of
   `PlainPasteChordHeld`, the bitmap and text reads of `ReadClipboardShape`,
   the menu's remembered box, the mark and its check, and that the box's
@@ -15021,7 +15054,11 @@ CS0067); the `#if` guard was added after the run and W10 re-run red. The E
 mutants are green in PasteProof by design (its part D does not read
 `BoxPaste`'s logic); the engine catches them. **Pins and counts still catch
 deletion, gross edits and added CALLS only - they run nothing and prove no
-wiring. The screen run is the wiring gate.** Not mutated: `PasteRoute`'s
+wiring. The screen run is the wiring gate.** *(59.34, round 4: "added
+CALLS" overclaimed - round 3's counts caught an added call only of the
+names they counted, and no compound assignment. Round 4's fingerprints
+catch an added call of any name and any added mention of a counted local;
+still nothing that adds neither, and still no wiring.)* Not mutated: `PasteRoute`'s
 round-2 decisions the review already covered (17 red then), and the XAML
 routing itself, which nothing headless can reach.
 
@@ -15111,7 +15148,8 @@ CRLF like their siblings). No `sed -i` touched the repository.
 **WHAT IS NOT ESTABLISHED (round 3 part A).** Quill was not launched. The
 engine harness drives the same `WinUIEdit.dll` but not the XAML
 `RichEditBox`, focus, the key routing or the real clipboard; pins catch
-deletion and gross edits only, and counts catch an added second call, but
+deletion and gross edits only, and counts catch an added second call
+*(59.34: of a counted name only)*, but
 neither proves wiring - the SCREEN RUN is the wiring gate. Only the screen
 can settle:
 - that the box raises no native paste on Ctrl+Shift+V (59.25's RTF test);
@@ -15160,7 +15198,9 @@ counts, and a capture.
    `one`; type `q`: 12 pt #282828. Again with the caret after `alpha `:
    `alpha `, the heading, the bullet, `notes` below, neither half bulleted.
    `- only` into a new empty box: a bullet. `**b**` after `alpha `: one
-   line. One Ctrl+Z after a block: the box as it was.
+   line. One Ctrl+Z after a block: the box as it was. *(59.32: after
+   `- only` into an empty box this was predicted to FAIL on round 3's code;
+   59.36 replaces the step.)*
 6. **Overtype (A7).** Caret after `alpha`, press Insert, one Ctrl+Shift+V of
    `XY`: `alphaXY notes`, nothing overwritten; press Insert again. Record
    whether Insert toggled overtype at all (type one letter before and after).
@@ -15473,7 +15513,8 @@ red (PanelProof or PlacementProof). One went green on the first run: an ADDED
 `_root.Background = null;` after the plate is painted. Section 15 now counts
 the assignments (exactly one), and that mutant is red too. As everywhere in
 section 59: pins and counts catch deletion, gross edits and added calls; they
-do not prove the wiring.
+do not prove the wiring. *(59.34: "added calls" - of the counted names only,
+in round 3; round 4's fingerprints widen that for eight paste members.)*
 
 Line endings were measured in Python before and after every write: every
 file touched is CRLF with no BOM and no lone LF. No `sed -i` touched the
@@ -15481,7 +15522,7 @@ repository. Part A's paste code was not changed.
 
 **WHAT IS NOT ESTABLISHED (round 3).** Quill was not launched for round 3.
 Pins catch deletion and gross edits only; the counts catch an added second
-call; the models check arithmetic. None of them proves wiring: the SCREEN RUN
+call *(59.34: of a counted name only)*; the models check arithmetic. None of them proves wiring: the SCREEN RUN
 is the wiring gate, and it is what caught 59.12 and 59.13 after every pin,
 harness and review had passed them. Beyond 59.26's list, only the screen can
 settle: that each pane draws its plate and nothing shows through; the
@@ -15524,6 +15565,9 @@ stroke/shape counts), a capture.
    `- a` newline `- b` at the end of the text, with and without a trailing
    newline: both bullets, the user's line not. `- only` into an empty box: a
    bullet. `**b**` after `alpha `: one line. One Ctrl+Z: the box as it was.
+   *(59.32: on round 3's code one Ctrl+Z after `- only` into an empty box was
+   predicted to leave an empty bullet; round 4 fixed it, and 59.36 adds the
+   undo steps to this item.)*
 4. **Rich, HTML and markdown (run 28 items 4 and 11, A2).** RTF bold +
    text `# Heading`: the RTF's bold word, no status. CF_HTML `<b>b</b>` + text
    `**b**`: a bold `b` and "Markdown pasted as rich text.". CF_HTML + text
