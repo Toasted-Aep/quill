@@ -5,7 +5,9 @@ namespace Quill.Services;
 public enum PasteAction
 {
     /// <summary>Not a paste this handler owns: <c>Handled</c> stays false and
-    /// nothing is done.</summary>
+    /// nothing is done - no status either. §59.37: this is also the answer
+    /// while ANOTHER text control has the keyboard, so that control does its
+    /// own paste.</summary>
     NotMine,
     /// <summary>A text box has the keyboard. The window's Ctrl+V accelerator
     /// does NOTHING; the box's own <c>Paste</c> event is the one owner of the
@@ -35,6 +37,13 @@ public enum PasteAction
     /// paste run (<c>Handled</c> stays false). Only answered when the
     /// clipboard holds neither text nor a bitmap.</summary>
     BoxDefault,
+    /// <summary>§59.37 (round 5, an obvious fix): Ctrl+V with no box, no other
+    /// text control and nothing pasteable on the clipboard (files, an emptied
+    /// clipboard). The accelerator says "Nothing to paste." - the words the
+    /// canvas menu's Paste already says for the same clipboard. Only
+    /// <see cref="PasteRoute.ForAccelerator"/> answers it; the menu's own
+    /// <see cref="NotMine"/> keeps its status as before.</summary>
+    NothingToPaste,
     /// <summary>This key press has already pasted (<see cref="PasteOnce"/>):
     /// <c>Handled = true</c> and nothing else, so neither this handler nor the
     /// box's own default paste inserts a second time.</summary>
@@ -120,6 +129,18 @@ public readonly record struct ClipboardShape(bool HasBitmap, bool HasText, bool 
 /// canvas clipboard is <see cref="PasteAction.CanvasImage"/>, whose handler
 /// reads the mark's token first (<see cref="ForImage"/>).</para>
 ///
+/// <para><b>Another text control has the keyboard (§59.37, round 5).</b> A
+/// Settings field, the calculator or the chat pastes into itself. While one
+/// has the keyboard, <see cref="ForAccelerator"/> answers
+/// <see cref="PasteAction.NotMine"/> for EVERY clipboard shape, with or
+/// without a pending caret - not an image, not Quill's own ink, not a new
+/// box. (Round 4 guarded the new-box route only: a picture or Quill's ink
+/// copied earlier went onto the page from inside the Settings field.) A
+/// Shift+Insert reaches the window only if the user rebinds Paste to it; the
+/// focused control owns it otherwise. With no box, no other control and
+/// nothing pasteable, Ctrl+V says "Nothing to paste."
+/// (<see cref="PasteAction.NothingToPaste"/>), as the menu does.</para>
+///
 /// <para><b>Pure on purpose.</b> No WinUI: <c>tools/PasteProof</c> links this
 /// file and runs every key x clipboard shape x focus through a model of the
 /// handlers, in every order.</para>
@@ -129,14 +150,21 @@ public static class PasteRoute
     /// <summary>The window's Ctrl+V accelerator.</summary>
     /// <param name="boxFocused">A text box has the keyboard (<c>MainWindow.TextBoxFocused</c>).</param>
     /// <param name="pendingCaret">A Text-tool caret is blinking with no box yet.</param>
-    /// <param name="otherInputFocused">§59.35: a text control that is not a
-    /// canvas box (Settings, the calculator, the chat) has the keyboard and
-    /// pastes into itself; text must not also make a canvas box.</param>
+    /// <param name="otherInputFocused">§59.37 (round 5; §59.35 had it on the
+    /// new-box route only): a text control that is not a canvas box (a
+    /// Settings field, the calculator, the chat) has the keyboard and pastes
+    /// into itself. NOTHING is pasted onto the canvas then, by any route:
+    /// not an image, not Quill's own ink, not a new box, not a pending
+    /// caret.</param>
     public static PasteAction ForAccelerator(bool boxFocused, bool pendingCaret, ClipboardShape clip, bool otherInputFocused)
     {
         // The box gets the key too, and its own Paste event is the only place
         // that can stop the box's own paste. So it owns the whole decision.
         if (boxFocused) return PasteAction.LeaveToBox;
+        // §59.37: ONE guard, ahead of every canvas route below, so the focused
+        // control does its own paste and no route (including one added later)
+        // can also paste onto the page. Not a status: the control pastes.
+        if (otherInputFocused) return PasteAction.NotMine;
         // A blinking caret is not a focused box, so no box pastes on its own:
         // the caret is materialised and the text goes in once (#5). §59.19:
         // before the bitmap, the same as a focused box - an Excel range at a
@@ -147,12 +175,14 @@ public static class PasteRoute
         if (clip.HasBitmap) return PasteAction.CanvasImage;
         // §59.35 (owner's ruling): TEXT from elsewhere beats Quill's old
         // canvas copy - a new box, not the old ink.
-        if (clip.HasText) return otherInputFocused ? PasteAction.NotMine : PasteAction.TextIntoNewBox;
+        if (clip.HasText) return PasteAction.TextIntoNewBox;
         // §59.35: the canvas clipboard is pasted ONLY while the system
         // clipboard still holds Quill's own mark; the async read of the
         // token is PasteImageAsync's (a stale or foreign mark pastes nothing).
         if (clip.HasCanvasMark && clip.HasCanvasClipboard) return PasteAction.CanvasImage;
-        return PasteAction.NotMine;
+        // §59.37: nothing pasteable (files, an emptied clipboard): say so, as
+        // the canvas menu does.
+        return PasteAction.NothingToPaste;
     }
 
     /// <summary>§59.35: where a text pasted with no box lands. The canvas

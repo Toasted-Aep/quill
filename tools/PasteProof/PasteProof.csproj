@@ -33,6 +33,16 @@
                                canvas copy" ruling (2026-09-29): with no box
                                and no caret, Quill's old canvas clipboard is
                                pasted over text copied after it (59.35)
+         -p:Negative=OTHERIMAGE | OTHERINK | OTHERCARET | OTHERNEWBOX
+                               round 5 (59.37): another text control (a
+                               Settings field, the calculator, the chat) has
+                               the keyboard and every canvas route for Ctrl+V
+                               is guarded EXCEPT one - the picture, Quill's
+                               own ink, the pending caret, the new box - which
+                               still pastes onto the page
+         -p:Negative=NOTHINGSTATUS  round 4: Ctrl+V with nothing pasteable
+                               (files, an emptied clipboard) shows no status
+                               (59.37)
 
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.

@@ -12130,9 +12130,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private bool TextBoxFocused =>
         Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused;
 
-    /// <summary>§59.35: a text control that is not a canvas box has the
-    /// keyboard - Settings, the calculator, the chat. It pastes into itself;
-    /// Ctrl+V must not also make a canvas box from the same text.</summary>
+    /// <summary>§59.35 / §59.37: a text control that is not the active canvas
+    /// box has the keyboard - Settings, the calculator, the chat. It pastes
+    /// into itself; Ctrl+V must not also paste onto the canvas by any route
+    /// (<see cref="PasteRoute.ForAccelerator"/>). A canvas box that has the
+    /// focus without being the active box counts here too: its own Paste event
+    /// (<see cref="OnTextBoxPaste"/>) is then the one paste.</summary>
     private bool OtherTextInputFocused
     {
         get
@@ -12222,8 +12225,15 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 args.Handled = true;
                 _ = PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(null, Surface.PointerWorld, Surface.ViewCentreWorld));
                 return;
+            case PasteAction.NothingToPaste:
+                // §59.37: no box, no other text control, nothing pasteable:
+                // the words the canvas menu's Paste says for the same clipboard.
+                args.Handled = true;
+                ShowStatus("Nothing to paste.");
+                return;
             default:
-                // LeaveToBox and NotMine: not this handler's paste
+                // LeaveToBox and NotMine: not this handler's paste (NotMine
+                // is also another text control owning the key, §59.37)
                 args.Handled = false;
                 return;
         }

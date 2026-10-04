@@ -13,7 +13,10 @@ using static QuillProof.SourcePins;
 //           (a box, the canvas, a pending Text caret), through a model of
 //           every handler that gets the key, in every order, with the box's
 //           Paste event firing or not and the plain accelerator running once
-//           or twice. Each scenario is checked for the NUMBER of inserts,
+//           or twice. Round 5 (59.37) adds the focus "another text control
+//           has the keyboard" (with and without a stale pending caret) and the
+//           status "Nothing to paste." to every scenario. Each scenario is
+//           checked for the NUMBER of inserts,
 //           WHERE they land and HOW the text goes in, against an oracle
 //           written here, not by calling the route. §59.19: HOW is only the
 //           KIND chosen (TextInsert); what the engine then does with it is
@@ -45,7 +48,7 @@ static string Show(string s) => s.Replace("\r", "\\r").Replace("\n", "\\n").Repl
 // Round 0 (3aaa9dc): the accelerator pastes into a focused box as well, and
 // the box had no Paste handler.
 Console.WriteLine("  NEGATIVE CONTROL PASTE: the round-0 Ctrl+V routing");
-static PasteAction Accel(bool box, bool caret, ClipboardShape c) =>
+static PasteAction Accel(bool box, bool caret, ClipboardShape c, bool other) =>
     c.HasBitmap ? PasteAction.CanvasImage
     : (box || (caret && c.HasText)) ? PasteAction.TextIntoBox
     : c.HasCanvasClipboard ? PasteAction.CanvasClipboard
@@ -56,7 +59,7 @@ static PasteAction BoxEvent(ClipboardShape c, bool fresh, bool plain) => PasteAc
 // Round 2 (3829eaf): the accelerator asked for the bitmap before the pending
 // Text caret, so an Excel range at a caret became a picture.
 Console.WriteLine("  NEGATIVE CONTROL CARETBITMAP: round 2's ForAccelerator order (bitmap before the caret)");
-static PasteAction Accel(bool box, bool caret, ClipboardShape c) =>
+static PasteAction Accel(bool box, bool caret, ClipboardShape c, bool other) =>
     box ? PasteAction.LeaveToBox : c.HasBitmap ? PasteAction.CanvasImage
     : (caret && c.HasText) ? PasteAction.TextIntoBox
     : c.HasCanvasClipboard ? PasteAction.CanvasClipboard : PasteAction.NotMine;
@@ -66,14 +69,46 @@ static PasteAction Accel(bool box, bool caret, ClipboardShape c) =>
 // pasted whatever else the clipboard holds - TEXT copied after a Quill copy
 // pasted Quill's OLD ink.
 Console.WriteLine("  NEGATIVE CONTROL STALECANVAS: the old canvas clipboard is pasted over text copied after it");
-static PasteAction Accel(bool box, bool caret, ClipboardShape c) =>
+static PasteAction Accel(bool box, bool caret, ClipboardShape c, bool other) =>
     box ? PasteAction.LeaveToBox
     : (caret && c.HasText) ? PasteAction.TextIntoBox
     : c.HasBitmap ? PasteAction.CanvasImage
     : c.HasCanvasClipboard ? PasteAction.CanvasClipboard
     : PasteAction.NotMine;
+#elif NEGATIVE_OTHERIMAGE || NEGATIVE_OTHERINK || NEGATIVE_OTHERCARET || NEGATIVE_OTHERNEWBOX
+// Round 5 (59.37): another text control has the keyboard and every canvas
+// route is guarded EXCEPT one - the guard dropped on that route alone. The
+// route the canvas would take is the shipped one (other = false); the
+// guard is restated here, per route.
+#if NEGATIVE_OTHERIMAGE
+Console.WriteLine("  NEGATIVE CONTROL OTHERIMAGE: the other-control guard dropped on the picture route");
+static bool Unguarded(PasteAction a, ClipboardShape c) => a == PasteAction.CanvasImage && c.HasBitmap;
+#elif NEGATIVE_OTHERINK
+Console.WriteLine("  NEGATIVE CONTROL OTHERINK: the other-control guard dropped on Quill's own ink route");
+static bool Unguarded(PasteAction a, ClipboardShape c) => a == PasteAction.CanvasImage && !c.HasBitmap;
+#elif NEGATIVE_OTHERCARET
+Console.WriteLine("  NEGATIVE CONTROL OTHERCARET: the other-control guard dropped on the pending caret route");
+static bool Unguarded(PasteAction a, ClipboardShape c) => a == PasteAction.TextIntoBox;
 #else
-static PasteAction Accel(bool box, bool caret, ClipboardShape c) => PasteRoute.ForAccelerator(box, caret, c, false);
+Console.WriteLine("  NEGATIVE CONTROL OTHERNEWBOX: the other-control guard dropped on the new-box route");
+static bool Unguarded(PasteAction a, ClipboardShape c) => a == PasteAction.TextIntoNewBox;
+#endif
+static PasteAction Accel(bool box, bool caret, ClipboardShape c, bool other)
+{
+    var a = PasteRoute.ForAccelerator(box, caret, c, false);
+    if (!other || box) return a;
+    return Unguarded(a, c) ? a : PasteAction.NotMine;
+}
+#elif NEGATIVE_NOTHINGSTATUS
+// Round 4: Ctrl+V with nothing pasteable answers NotMine - no status.
+Console.WriteLine("  NEGATIVE CONTROL NOTHINGSTATUS: Ctrl+V with nothing pasteable shows no status");
+static PasteAction Accel(bool box, bool caret, ClipboardShape c, bool other)
+{
+    var a = PasteRoute.ForAccelerator(box, caret, c, other);
+    return a == PasteAction.NothingToPaste ? PasteAction.NotMine : a;
+}
+#else
+static PasteAction Accel(bool box, bool caret, ClipboardShape c, bool other) => PasteRoute.ForAccelerator(box, caret, c, other);
 #endif
 #if NEGATIVE_PLAINDOUBLE
 // Round 1 (ff5563d): the box's event knew nothing of the plain chord or of a
@@ -207,7 +242,11 @@ var shapes = new (string Name, ClipboardShape Clip, string? Text, TextInsert Ric
 // Where an insert lands, and how the text went in (null: not text).
 // BoxNative is the box's own default paste; BoxInlineImage a picture in it.
 var keys = new[] { "Ctrl+V", "Shift+Insert", "Ctrl+Shift+V", "box menu Paste", "canvas menu Paste", "canvas menu Paste as plain text" };
-var focuses = new[] { "box", "canvas", "caret" };
+// Round 5: "other" = another text control (a Settings field, the calculator,
+// the chat) has the keyboard; "caret+other" = a Text caret was left pending
+// and then another control took the keyboard. Only the keyboard keys run
+// there; the canvas menu is a click on the canvas.
+var focuses = new[] { "box", "canvas", "caret", "other", "caret+other" };
 
 List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardShape clip, string? text, bool own,
                                           bool eventFires, int plainReps, bool boxFirst)
@@ -215,7 +254,7 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
     var got = new List<(string, TextInsert?)>();
     var once = new PasteOnce();
     long now = 10_000;
-    bool box = focus == "box", caret = focus == "caret";
+    bool box = focus == "box", caret = focus is "caret" or "caret+other", other = focus is "other" or "caret+other";
 
     void Text(bool plain)
     {
@@ -239,6 +278,8 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
             case PasteAction.TextIntoNewBox:
                 if (clip.HasText && text != null) got.Add((caret ? "BoxText" : "NewBoxText", ForText(text, clip, plain)));
                 break;
+            // §59.37: Ctrl+V with nothing pasteable says so, as the menu does
+            case PasteAction.NothingToPaste: got.Add(("StatusNothing", null)); break;
         }
     }
     void Native()
@@ -272,7 +313,7 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
     switch (key)
     {
         case "Ctrl+V":
-            handlers.Add(() => Act(Accel(box, caret, clip), false));
+            handlers.Add(() => Act(Accel(box, caret, clip, other), false));
             if (box) handlers.Add(() => BoxKey(false));
             break;
         case "Shift+Insert":
@@ -290,7 +331,8 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
             if (box) handlers.Add(() => BoxKey(false));
             break;
         case "canvas menu Paste":
-            handlers.Add(() => Act(Menu(menuBox, clip), false));
+            // ContextPaste's default case: NotMine says "Nothing to paste."
+            handlers.Add(() => { var m = Menu(menuBox, clip); if (m == PasteAction.NotMine) got.Add(("StatusNothing", null)); else Act(m, false); });
             break;
         case "canvas menu Paste as plain text":
             if (menuBox) handlers.Add(() => Act(PasteRoute.ForContextMenuPlain(menuBox, clip), true));   // offered only then
@@ -324,6 +366,7 @@ List<(string Dest, TextInsert? Kind)> Expected(string key, string focus, (string
         }
         if (text) e.Add(("BoxText", s.RichKind));                 // TEXT WINS in a focused box
         else if (c.HasBitmap) e.Add(image);
+        else if (key == "canvas menu Paste") e.Add(("StatusNothing", null));   // the menu says so; the box's own paste says nothing
         return e;
     }
     // Round 4, the owner's ruling "Stale canvas copy" (2026-09-29), written
@@ -334,12 +377,20 @@ List<(string Dest, TextInsert? Kind)> Expected(string key, string focus, (string
     // wrote the old ink in as correct for 'text + canvas clipboard' and for
     // 'canvas clipboard only' - that was the stale paste.)
     bool ownMarkOnly = !c.HasBitmap && !text && c.HasCanvasMark && c.HasCanvasClipboard && s.Own;
+    // Nothing the clipboard holds can be pasted: no picture, no text, no Quill mark.
+    bool nothing = !c.HasBitmap && !text && !(c.HasCanvasMark && c.HasCanvasClipboard);
+    // Round 5 (59.37), written by hand: ANOTHER text control has the keyboard
+    // (with or without a stale pending caret): that control pastes into itself
+    // and NOTHING lands on the page, whatever the clipboard holds - no picture,
+    // no Quill ink, no new box, no caret box, and no status either.
+    if (focus is "other" or "caret+other") return e;
     if (key == "Ctrl+V")
     {
         if (focus == "caret" && text) e.Add(("BoxText", s.RichKind));   // A6: a pending caret takes TEXT first
         else if (c.HasBitmap) e.Add(image);                       // no box: the canvas behaviour
         else if (text) e.Add(("NewBoxText", s.RichKind));         // 59.35: a new box
         else if (ownMarkOnly) e.Add(("CanvasClip", null));
+        else if (nothing) e.Add(("StatusNothing", null));         // 59.37: said, as the menu says it
         return e;
     }
     if (key == "canvas menu Paste")
@@ -347,6 +398,7 @@ List<(string Dest, TextInsert? Kind)> Expected(string key, string focus, (string
         if (c.HasBitmap) e.Add(image);
         else if (text) e.Add((focus == "caret" ? "BoxText" : "NewBoxText", s.RichKind));   // a pending caret takes it
         else if (ownMarkOnly) e.Add(("CanvasClip", null));
+        else if (nothing) e.Add(("StatusNothing", null));
     }
     return e;
 }
@@ -363,6 +415,7 @@ foreach (int reps in new[] { 1, 2 })
 foreach (bool boxFirst in new[] { false, true })
 {
     if (key == "box menu Paste" && focus != "box") continue;       // no box, no box menu
+    if (focus is "other" or "caret+other" && key is "canvas menu Paste" or "canvas menu Paste as plain text") continue;   // the menu is a click on the canvas
     if (reps == 2 && key != "Ctrl+Shift+V") continue;
     var got = Run(key, focus, s.Clip, s.Text, s.Own, fires, reps, boxFirst);
     var want = Expected(key, focus, s, fires);
@@ -409,10 +462,10 @@ Check("A11 (59.19) text + bitmap with NO RTF: words, never RichEdit's own paste 
 foreach (bool b in new[] { false, true })
 foreach (bool t in new[] { false, true })
     Check($"A12 Ctrl+V's accelerator with a box focused leaves it to the box (bitmap={b} text={t})",
-          Accel(true, false, new(b, t, true)) == PasteAction.LeaveToBox);
+          Accel(true, false, new(b, t, true), false) == PasteAction.LeaveToBox);
 var textBitmap = new ClipboardShape(true, true, false);
 Check("A12b (59.19, A6) a pending Text caret takes the TEXT of text + bitmap, as a focused box does",
-      Accel(false, true, textBitmap) == PasteAction.TextIntoBox && Accel(false, false, textBitmap) == PasteAction.CanvasImage);
+      Accel(false, true, textBitmap, false) == PasteAction.TextIntoBox && Accel(false, false, textBitmap, false) == PasteAction.CanvasImage);
 
 // Round 4, the owner's ruling "Stale canvas copy" (2026-09-29).
 var afterQuillCopy = new ClipboardShape(false, true, true);                       // text copied after a Quill copy
@@ -420,13 +473,13 @@ var staleMarkText = new ClipboardShape(false, true, true, false, false, true);
 var filesAfterCopy = new ClipboardShape(false, false, true);
 var ownMarkAlone = new ClipboardShape(false, false, true, false, false, true);
 Check("A12c text copied after a Quill canvas copy, no box and no caret: a NEW box, never the old ink (Ctrl+V and the canvas menu's Paste)",
-      Accel(false, false, afterQuillCopy) == PasteAction.TextIntoNewBox && Menu(false, afterQuillCopy) == PasteAction.TextIntoNewBox
-      && Accel(false, false, staleMarkText) == PasteAction.TextIntoNewBox && Menu(false, staleMarkText) == PasteAction.TextIntoNewBox);
-Check("A12d files, or an emptied clipboard, after a Quill copy: nothing (the menu then says 'Nothing to paste.')",
-      Accel(false, false, filesAfterCopy) == PasteAction.NotMine && Menu(false, filesAfterCopy) == PasteAction.NotMine
-      && Accel(false, false, default) == PasteAction.NotMine && Menu(false, default) == PasteAction.NotMine);
+      Accel(false, false, afterQuillCopy, false) == PasteAction.TextIntoNewBox && Menu(false, afterQuillCopy) == PasteAction.TextIntoNewBox
+      && Accel(false, false, staleMarkText, false) == PasteAction.TextIntoNewBox && Menu(false, staleMarkText) == PasteAction.TextIntoNewBox);
+Check("A12d files, or an emptied clipboard, after a Quill copy: nothing is pasted, and BOTH say 'Nothing to paste.' (Ctrl+V since round 5; the menu always)",
+      Accel(false, false, filesAfterCopy, false) == PasteAction.NothingToPaste && Menu(false, filesAfterCopy) == PasteAction.NotMine
+      && Accel(false, false, default, false) == PasteAction.NothingToPaste && Menu(false, default) == PasteAction.NotMine);
 Check("A12e Quill's own mark with no picture is routed to the async mark check (CanvasImage), never straight to the ink",
-      Accel(false, false, ownMarkAlone) == PasteAction.CanvasImage && Menu(false, ownMarkAlone) == PasteAction.CanvasImage);
+      Accel(false, false, ownMarkAlone, false) == PasteAction.CanvasImage && Menu(false, ownMarkAlone) == PasteAction.CanvasImage);
 {
     // No route answers CanvasClipboard before the token has been read: that
     // answer is ForImage's alone. Every shape x focus x caret.
@@ -439,23 +492,68 @@ Check("A12e Quill's own mark with no picture is routed to the async mark check (
         var c = new ClipboardShape((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0, (bits & 32) != 0);
         n++;
         if (PasteRoute.ForAccelerator(bf, pc, c, other) == PasteAction.CanvasClipboard || PasteRoute.ForContextMenu(bf, c) == PasteAction.CanvasClipboard
-            || Accel(bf, pc, c) == PasteAction.CanvasClipboard || Menu(bf, c) == PasteAction.CanvasClipboard) bad++;
+            || Accel(bf, pc, c, other) == PasteAction.CanvasClipboard || Menu(bf, c) == PasteAction.CanvasClipboard) bad++;
     }
     Check($"A12f no paste route answers CanvasClipboard itself ({n} shape x focus combinations): the canvas clipboard is pasted only through ForImage, after the mark's token is read",
           bad == 0, $"{bad} combinations");
 }
 {
-    // Another text control (Settings, the calculator, the chat) has the keyboard:
-    // Ctrl+V's text must not also make a canvas box. Images route as before.
+    // Round 5 (59.37): another text control (a Settings field, the calculator,
+    // the chat) has the keyboard. Ctrl+V's accelerator pastes NOTHING onto the
+    // canvas by ANY route - not a picture, not Quill's ink, not a new box, not
+    // a pending caret - and shows no status: the focused control pastes.
+    // Every clipboard shape (64) x a pending caret or not, through the
+    // harness's Accel (which a control replaces) and the shipped function.
+    int n = 0, wrong = 0, routed = 0;
+    string first = "";
+    for (int bits = 0; bits < 64; bits++)
+    foreach (bool pc in new[] { false, true })
+    {
+        var c = new ClipboardShape((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0, (bits & 32) != 0);
+        n++;
+        foreach (var got in new[] { Accel(false, pc, c, true), PasteRoute.ForAccelerator(false, pc, c, true) })
+            if (got != PasteAction.NotMine && wrong++ == 0) first = $"bitmap={c.HasBitmap} text={c.HasText} canvasClip={c.HasCanvasClipboard} mark={c.HasCanvasMark} caret={pc}: {got}";
+        // the same clipboard with NO other control does paste or say something (the guard is not a blanket NotMine)
+        if (PasteRoute.ForAccelerator(false, pc, c, false) != PasteAction.NotMine) routed++;
+    }
+    Check($"A12g with another text control focused, Ctrl+V's accelerator answers NotMine for every clipboard shape, with and without a pending caret ({n} combinations): no picture, no Quill ink, no new box, no caret box, no status",
+          wrong == 0, $"{wrong} wrong; first {first}");
+    Check("A12g2 the guard is not a blanket: the same shapes with no other control do paste or say 'Nothing to paste.' (every combination answers something)",
+          routed == n, $"{routed} of {n}");
     var text = new ClipboardShape(false, true, false);
-    Check("A12g with another text control focused, Ctrl+V's accelerator makes no box from text (NotMine); it still makes one without",
-          PasteRoute.ForAccelerator(false, false, text, true) == PasteAction.NotMine
+    var bitmap = new ClipboardShape(true, false, false);
+    Check("A12g3 one route at a time, by hand, with another control focused: a picture, Quill's own ink, text after a Quill copy, text at a pending caret, text + picture",
+          PasteRoute.ForAccelerator(false, false, bitmap, true) == PasteAction.NotMine
+          && PasteRoute.ForAccelerator(false, false, ownMarkAlone, true) == PasteAction.NotMine
+          && PasteRoute.ForAccelerator(false, false, new ClipboardShape(true, false, true, false, false, true), true) == PasteAction.NotMine
           && PasteRoute.ForAccelerator(false, false, afterQuillCopy, true) == PasteAction.NotMine
-          && PasteRoute.ForAccelerator(false, false, text, false) == PasteAction.TextIntoNewBox);
-    Check("A12h the other-control guard changes nothing else: a pending caret, a focused box and a picture route as before",
-          PasteRoute.ForAccelerator(false, true, text, true) == PasteAction.TextIntoBox
-          && PasteRoute.ForAccelerator(true, false, text, true) == PasteAction.LeaveToBox
-          && PasteRoute.ForAccelerator(false, false, new ClipboardShape(true, false, false), true) == PasteAction.CanvasImage);
+          && PasteRoute.ForAccelerator(false, true, text, true) == PasteAction.NotMine
+          && PasteRoute.ForAccelerator(false, false, new ClipboardShape(true, true, false), true) == PasteAction.NotMine
+          && PasteRoute.ForAccelerator(false, false, default, true) == PasteAction.NotMine);
+    Check("A12h the other-control guard changes nothing else: a focused canvas box still owns the key (LeaveToBox, other or not), and with no other control every route is as before",
+          PasteRoute.ForAccelerator(true, false, text, true) == PasteAction.LeaveToBox && PasteRoute.ForAccelerator(true, false, text, false) == PasteAction.LeaveToBox
+          && PasteRoute.ForAccelerator(false, true, text, false) == PasteAction.TextIntoBox
+          && PasteRoute.ForAccelerator(false, false, text, false) == PasteAction.TextIntoNewBox
+          && PasteRoute.ForAccelerator(false, false, bitmap, false) == PasteAction.CanvasImage
+          && PasteRoute.ForAccelerator(false, false, ownMarkAlone, false) == PasteAction.CanvasImage);
+    // Round 5 (59.37): Ctrl+V with nothing pasteable says "Nothing to paste." exactly when
+    // the canvas menu's Paste does - the oracle is the shape's own three fields, by hand.
+    int say = 0, sayWrong = 0;
+    for (int bits = 0; bits < 64; bits++)
+    foreach (bool pc in new[] { false, true })
+    foreach (bool other in new[] { false, true })
+    foreach (bool bx in new[] { false, true })
+    {
+        var c = new ClipboardShape((bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0, (bits & 16) != 0, (bits & 32) != 0);
+        bool nothing = !c.HasBitmap && !c.HasText && !(c.HasCanvasMark && c.HasCanvasClipboard);
+        bool says = Accel(bx, pc, c, other) == PasteAction.NothingToPaste;
+        bool should = nothing && !bx && !other;                         // never with a box, never over another control
+        if (says) say++;
+        if (says != should) sayWrong++;
+        if (!bx && !other && says != (Menu(false, c) == PasteAction.NotMine)) sayWrong++;   // the menu says it for exactly these
+    }
+    Check($"A12j Ctrl+V says 'Nothing to paste.' for exactly the clipboards the canvas menu says it for (no picture, no text, no current-looking Quill mark), never with a box focused and never over another text control ({say} of 512 combinations)",
+          sayWrong == 0 && say > 0, $"{sayWrong} wrong");
 }
 {
     var click = new System.Numerics.Vector2(40, 50);
@@ -770,6 +868,7 @@ Pin("Ctrl+V's accelerator decides with ForAccelerator and leaves LeaveToBox unha
     "switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip, OtherTextInputFocused))",
     "case PasteAction.TextIntoBox: args.Handled = true; _ = PasteTextIntoBoxAsync(null, clip, plain: false); return;",
     "case PasteAction.TextIntoNewBox: args.Handled = true; _ = PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(null, Surface.PointerWorld, Surface.ViewCentreWorld)); return;",
+    "case PasteAction.NothingToPaste: args.Handled = true; ShowStatus(\"Nothing to paste.\"); return;",
     "default: args.Handled = false; return;");
 Pin("(round 4, 59.35) the other-control guard asks the focused element whether it is a text control",
     mw, "private bool OtherTextInputFocused",
@@ -905,7 +1004,7 @@ const string pushSig = "private async Task PushSelectionToClipboardAsync()";
 // (The member text includes its signature, so a signature's name and
 // parameters are in the lists and the counts.)
 Fingerprint("Ctrl+V's accelerator", mw, accelSig,
-    "ForAccelerator NewBoxAt PasteImageAsync PasteTextIntoBoxAsync PasteTextIntoBoxAsync ReadClipboardShape privatevoidPasteAccel_Invoked switch",
+    "ForAccelerator NewBoxAt PasteImageAsync PasteTextIntoBoxAsync PasteTextIntoBoxAsync ReadClipboardShape ShowStatus privatevoidPasteAccel_Invoked switch",
     ("clip", 4), ("OtherTextInputFocused", 1));
 Fingerprint("Ctrl+Shift+V's accelerator", mw, plainSig,
     "ForPlainAccelerator PasteTextIntoBoxAsync ReadClipboardShape TryClaim privatevoidPastePlainTextAccel_Invoked switch",
