@@ -16276,6 +16276,86 @@ stand (59.33, 59.36) and recorded here.
    Undone state, en-GB, ar-SA and it-IT; four further sweeps without it had no
    failure). 59.32 carries a marker.
 
+### 59.39 Build, harnesses, mutants, and what is not established (round 5)
+
+**Build and harnesses, from fresh output.** `dotnet build
+src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after
+deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors, `Quill.exe` present.
+Then every harness under `tools/` built from deleted `bin`/`obj` and run, by a
+script kept outside the repository (`scratchpad/sd31/run_all.sh`; a build
+failure exits 2 and prints BUILD FAILED, so it can never be read as a failed
+check). All fifteen exited 0: LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip,
+TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof,
+PaperProof, SeatProof, TrimEngineProof, PlacementProof, BitmapGateProof (39
+checks); PasteProof 221 checks (round 4: 198) over 2484 scenarios (round 4:
+1748; 5 focuses x 23 shapes), 0 wrong, 0 with more than one insert;
+PasteEngineProof 166 checks (round 4: 147). All 36 negative controls built and
+exited 1 (none exited 2): round 4's thirty and round 5's `PasteProof OTHERIMAGE`
+(14 checks fail), `OTHERINK` (10), `OTHERCARET` (14), `OTHERNEWBOX` (14),
+`NOTHINGSTATUS` (15) and `PasteEngineProof RTFLITERAL` (17 of 166);
+`RTFRAW` fails 29, `UNDOMERGE` 14 and `STALECANVAS` 19 of 233 (its figure
+moved because the model grew). **Every harness positive was then rebuilt from
+deleted output a second time, last, and exited 0, so `tools/*/bin` holds
+positive builds and no negative control** (round 4's review found the last
+control build left there).
+
+**Mutants.** `scratchpad/sd31/mut.py` re-ran round 4's 103 mutants - nine
+anchors re-cut because the code they sit in changed (`C2f`, `C2e`, `RT4`, `E9`,
+`S1`, `S2`, `S3`, `S3c`, `S4`) - and added 26 of round 5's own: the guard
+dropped on each route alone (4), the guard answering `NothingToPaste` or
+`LeaveToBox`, `NothingToPaste` turned into `NotMine` or answered for a stale
+mark, the accelerator's `NothingToPaste` case without its status, unhandled,
+with the status's words changed, with an added call and removed, the
+other-control test missing `PasswordBox` or `RichEditBox`, `IsRtf` as round 4,
+case-insensitive and "contains", `InsertedAsLiteral` never, always, on the raw
+payload, and accepting an empty insert, the read-back gone, the literal left in
+the box, the prefix test gone, and the selection collapsed before the
+read-back. 129 compiling mutants, run in three disposable byte-identical copies
+of the tracked files (the worktree itself was never mutated; every copy's tree
+hash was identical after every mutant and every backup restored). The 66 that
+touch app code compiled with 0 errors, and the only Quill warnings were the
+expected CS0067 (`W10`) and CS0219 (`N9d`). **126 go red; 3 stay green, the
+same three as round 4, all behaviour-neutral:** `B8`, `E14`, `R12` (59.34). Of
+round 5's own: every guard mutant is red in PasteProof (A12g); the status
+mutants in PasteProof's pin and fingerprint; the `IsRtf` and `InsertedAsLiteral`
+mutants in both PasteProof (A20, A21) and the engine (H1, H2, H4); the
+selection-collapsed mutant (`R5_26`) in the engine only. **Four are red only
+because of a PIN or a pure table, not because anything ran:** `R5_23` (the
+read-back removed), `R5_24` (the literal noticed but left in the box), `R5_20`
+and `R5_21` (the literal decision's variants). The engine does not see the
+read-back branch because no payload that passes `IsRtf` reaches it (59.38): the
+branch is pinned and its decision is checked, but it has never been driven.
+Pins and counts catch deletion, gross edits and some added calls; they run
+nothing.
+
+Line endings were measured in Python before and after every write: every
+repository file touched is CRLF with no BOM and no lone LF. No `sed -i` touched
+the repository; scratch scripts, the engine probes and the mutants' copies
+live outside it. Neither `library.json` nor `%LOCALAPPDATA%\Quill\paint` was
+touched.
+
+**WHAT IS NOT ESTABLISHED (round 5).** Quill was not launched. The engine
+harness drives the same `WinUIEdit.dll` as the XAML `RichEditBox`, but not the
+box itself, its Ctrl+Z, focus, key routing or the real clipboard. Only the
+screen can settle, beyond 59.26's, 59.30's and 59.36's lists: whether the
+window accelerator fires at all while a Settings field, the calculator or the
+chat has the keyboard, and that the control then pastes once into itself; that
+Ctrl+V's status line really reads "Nothing to paste." for files; what a mouse
+right-click does to a pending Text caret (59.37's caveat, parked); and how
+real Word, browser and Excel clipboards look to `IsRtf` (they write
+`{\rtf1`). The engine's RTF rule is an inference from 61 payloads (59.38).
+
+**Parked, not guessed (open questions).**
+1. A mouse right-click dismisses the pending Text caret before the menu opens
+   (by reading), so the owner's ruling "the menu's Paste goes into the caret"
+   holds only for the Menu key or Shift+F10. Should a right press leave the
+   caret alone (it also starts the right-drag lasso)?
+2. An RTF-only clipboard (CF_RTF, no text) pasted into a focused box goes to the
+   box's own paste, outside Quill's RTF guard; with no box it says "Nothing to
+   paste.". Should Quill's inserter take an RTF-only clipboard too? Real
+   Word and browser clipboards always carry text, so this is a scripted
+   clipboard only.
+
 ### 59.40 THE WHOLE SCREEN-DEFECTS RECHECK - one ordered list (round 5; supersedes 59.30's plan and 59.36's additions)
 
 *How this list was made.* It merges 59.30's eleven items (which already
