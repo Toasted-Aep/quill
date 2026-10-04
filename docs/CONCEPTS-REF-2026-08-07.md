@@ -15541,7 +15541,10 @@ animation.
 
 **THE ROUND 3 SCREEN PLAN** (the whole recheck: 59.26's paste items, run 28's
 unrun items 2 to 7 and 9 to 12, and a clean rerun of item 1 with its Ctrl+V
-control; it supersedes 59.18's and 59.26's plans).
+control; it supersedes 59.18's and 59.26's plans). *(Round 5: superseded in
+turn by 59.40, the whole screen-defects recheck as one ordered list, which
+merges this plan, 59.36's additions and round 5's. Step 10's last sentence and
+item 5 are corrected there.)*
 
 Setup. Build the final commit fresh (0/0). Scratch data only
 (`QUILL_DATA_FOLDER`); `guard.ps1` snap before the first launch and MATCH
@@ -15728,7 +15731,10 @@ last, heading last, with and without a trailing line break.
 All 61 G checks pass. Control `-p:Negative=UNDOMERGE` (round 3's merge,
 restated in the harness) exits 1: 14 of 147 checks fail (G2 at 10 positions, G3 at 2, and part I's I2 at 2). The XAML `RichEditBox` runs
 this engine, but its own Ctrl+Z handling was not driven: the screen run
-checks it (59.36).
+checks it (59.36). *(Round 5, 59.38: "exactly" means every property
+`PasteEngineProof`'s `Snap` reads - the story, ten paragraph properties and
+five character properties per run. The engine's `LanguageTag` is not read: the
+engine re-detects it nondeterministically on this machine.)*
 
 ### 59.33 An RTF that is empty or not RTF (item 4)
 
@@ -15752,6 +15758,14 @@ stays. Real RTF still goes in as RTF (H3). Control `-p:Negative=RTFRAW`
 (round 3's insert) exits 1: 12 of 147 checks fail (every H1 and H2 case). An RTF that starts with `{\rtf` but is
 malformed (`{\rtf1 unterminated`) is left to RichEdit's own reader, as
 before. Whether a real clipboard can carry such a CF_RTF is the screen's.
+*(Round 5, 59.38: `IsRtf` asks for `{\rtf1`, the six characters the engine
+itself needs. `{\rtf`, `{\rtfx some words`, `{\rtf2 words}` and `{\rtf some code
+in text}` are literal text to the engine, and round 4's `StartsWith("{\rtf")`
+called them RTF; they now fall back to the words. "Left to RichEdit's own
+reader" holds for `{\rtf1...` only. H2's "with no words: `Nothing`" is measured
+on `BoxPaste` directly; the routes never hand an RTF-only clipboard to the
+inserter, so the status "Could not paste that text." is not what an RTF with no
+text produces - 59.38 correction 1.)*
 
 ### 59.34 What the checks catch, measured by mutation (items 2 and 3)
 
@@ -15855,7 +15869,8 @@ off the page) - created the way the Text tool creates one, in the box's
 default format, markdown converted by the same rules as a box paste, one
 undo step. **Files or an emptied clipboard paste nothing, with the existing
 "Nothing to paste." status: that is the orchestrator's default, not the
-owner's words.**
+owner's words.** *(Round 5: that status was the MENU's only; Ctrl+V says it too
+since round 5, an orchestrator call, 59.37.)*
 
 **What was wrong.** `PasteRoute.ForAccelerator` and `ForContextMenu` fell
 through to `if (clip.HasCanvasClipboard) return CanvasClipboard` whenever
@@ -15875,7 +15890,7 @@ caret route as before):
 | a bitmap (Quill's own copy has one; so does another app's picture) | `CanvasImage`: `PasteImageAsync` reads the mark's token; ours = the canvas clipboard (editable ink), anything else = a picture. Unchanged. |
 | text (any beside: Quill's old mark, RTF, HTML), no bitmap | a NEW box (`TextIntoNewBox`) |
 | Quill's mark and a canvas clipboard in memory, no bitmap and no text (a selection too large to render) | `CanvasImage`: the token is read; ours pastes the ink, a stale or foreign mark pastes nothing |
-| files, an emptied clipboard, anything else | nothing (`NotMine`; the menu says "Nothing to paste.") |
+| files, an emptied clipboard, anything else | nothing (`NotMine`; the menu says "Nothing to paste.") *(round 5: Ctrl+V's answer is now `NothingToPaste`, with the same status; the menu's `NotMine` is unchanged, 59.37)* |
 
 - `ClipboardShape` gains `HasCanvasMark` (the private format is present;
   read synchronously in `ReadClipboardShape`). **No route answers
@@ -15903,13 +15918,18 @@ caret route as before):
   as one Ctrl+Z is the screen's (59.36). With a pending caret at the menu's
   Paste the text goes in the caret (the inserter prefers it) - an
   orchestrator default, not a ruling; a failed clipboard read says "Could not
-  paste that text.".
+  paste that text.". *(Round 5, 59.37: now the owner's ruling of 2026-10-04,
+  with the caveat that by reading a mouse right-click dismisses the caret
+  before the menu opens.)*
 - **Other controls.** `ForAccelerator` takes `otherInputFocused`
   (`MainWindow.OtherTextInputFocused`: the focused element is a `TextBox`,
   `PasswordBox`, `RichEditBox` or `AutoSuggestBox`): Settings, the
   calculator and the chat paste into themselves, and Ctrl+V's text must not
   also make a canvas box. Only the NEW route has this guard; an image
-  or Quill's own copy in the same situation routes as it did.
+  or Quill's own copy in the same situation routes as it did. *(Round 5,
+  59.37: that was wrong as a design. Every route is now guarded, by one guard
+  ahead of all of them, and the key is no longer marked handled over another
+  control.)*
 - **Measured** (`tools/PasteProof`): the oracle is corrected and the model
   now plays 23 clipboard shapes (17 in round 3) x 6 keys x 3 focuses x every
   handler order, 1748 scenarios; A12c-A12i name the ruling's cases; control `-p:Negative=STALECANVAS` (rounds 3 and 4's
@@ -15926,7 +15946,9 @@ caret route as before):
 focused and takes the paste; that Ctrl+V in Settings makes no box; that the
 click point is where the box appears. Not covered, and parked below:
 text + a bitmap from another app with no box (an Excel range) is still a
-PICTURE (59.19's rule, which the ruling does not touch).
+PICTURE (59.19's rule, which the ruling does not touch). *(Round 5: the owner
+ruled on 2026-10-04 that it stays the PICTURE with no box and no caret, and
+the text with a box or a caret, 59.37.)*
 
 ### 59.36 Build, harnesses, what is not established, and what round 4 adds to the screen plan
 
@@ -15967,6 +15989,15 @@ before; that a real clipboard whose RTF is empty or not RTF pastes the words;
 that the canvas menu's paste of Quill's own copy lands at the click point;
 that text copied after a Quill copy makes a new box at the click point or the
 pointer, with its default format, and that one Ctrl+Z (or two) takes it away.
+*(Round 5, 59.38: "that a real clipboard whose RTF is empty or not RTF pastes
+the words" is narrowed to a clipboard with text AND such an RTF; an RTF-only
+clipboard never reaches the inserter.)*
+
+*(Round 5: the list that follows is superseded by 59.40, which merges it with
+59.30's plan into one ordered list. Step 4a below is wrong in its second half
+- an RTF with no text cannot produce "Could not paste that text." (59.38) - and
+step 9b's last two sentences are widened there: Ctrl+V on files now says
+"Nothing to paste." too, and the other-control guard covers every route.)*
 
 **WHAT ROUND 4 ADDS TO THE SCREEN RECHECK** (59.30's plan stands whole -
 same setup, scratch data only, guard snap/MATCH, the presence gate, the
@@ -16014,3 +16045,481 @@ items, or run after item 10):
   a file in Explorer, Ctrl+V and the menu's Paste: nothing is added, the menu
   says "Nothing to paste.". With the focus in the calculator or a Settings
   text field, Ctrl+V of text: it pastes there and no canvas box appears.
+
+### 59.37 Paste, round 5: the owner's rulings of 2026-10-04 and two obvious fixes (TODO 8.20, 8.25, 8.26) — 2026-10-04
+
+**Where this round starts.** Round 4 (76d0de0) passed its review "holds with
+caveats" (no blocker, no major): Undo, the fingerprints, the RTF fallback, the
+caret after RTF and the new-box route were reproduced headless, and the review
+left five open questions and four minor findings. The owner answered the
+questions in chat on 2026-10-04 (`RULINGS-2026-09-25.md`, "Paste follow-ups
+(2026-10-04)"). Round 5 is the last fix round before the screen run. Quill was
+not launched and no screen, mouse, keyboard or clipboard was used: everything
+below is a build, harnesses that run the shipped decisions and the shipped
+inserter against the engine, source pins and counts, and mutants. **Pins and
+counts catch deletion, gross edits and some added calls; they run nothing.
+The screen run is the wiring gate.** Every claim is worded to what was run.
+
+**The owner's rulings (the owner, in chat, 2026-10-04).** Recorded here with
+their source; the code already did both, so nothing changed for them.
+1. **A pending Text caret wins over the menu's click point.** Right-click
+   Paste of text while a Text-tool caret is waiting puts the text INTO THE
+   CARET (as Ctrl+V does); no new box at the click. Round 4 had taken this as
+   a default (59.35); it is now the owner's ruling. This closes round 4's
+   open question 1.
+2. **Text + picture on the canvas with no box and no caret is the PICTURE**
+   (an Excel range, an image copied from a browser). Inside a box, or at a
+   caret, the text still wins. This is 59.19's rule, unchanged; it is now the
+   owner's ruling and closes round 4's open question 3.
+3. **The screen is allowed again.** The maximized recheck of the screen
+   defects runs right after round 5 builds and passes review; the owner steps
+   away; Opus runs it (59.40).
+
+*A caveat on ruling 1, found by reading, not a ruling and not run.* A mouse
+right-click is a pointer press, and `InkSurface.OnPointerPressed` begins with
+`CancelPendingText()` ("a fresh press dismisses any blinking caret") before
+the right-button branch. By that reading a right-click dismisses the caret
+before the menu opens, so the menu's Paste then meets no caret and makes a NEW
+box at the click point. The caret can reach the menu's Paste only when the
+menu opens without a press: the Menu key or Shift+F10 (`OnRightTapped` says it
+is raised "with no PointerPressed in front of it at all"). So ruling 1's
+mouse reading cannot hold with the current press handler, and what the ruling
+asks for is true in code only on the keyboard route. Making it true for the
+mouse (not cancelling the caret on a right press, which also starts the
+right-drag lasso) is a NEW design choice: it is **parked**, not guessed
+(open question 1 below). PasteProof's "caret" focus models the state in which
+the caret is still pending when the menu's Paste runs; whether the real menu
+ever gets there with a mouse is the screen's (59.40 step 18).
+
+**The orchestrator's two obvious fixes (calls, not owner's words).**
+
+1. **While ANOTHER text control has the keyboard, Ctrl+V pastes nothing onto
+   the canvas, by any route.** A Settings field, the calculator and the chat
+   paste into themselves. Round 4 had the guard on the new-box route only
+   (59.35's "Other controls" bullet, corrected in place): a picture, or Quill's
+   own ink, copied earlier still went onto the page from inside a Settings
+   field (the accelerator marked the key handled).
+   Now `PasteRoute.ForAccelerator` answers `NotMine` for EVERY clipboard
+   shape - picture, Quill's own ink, text after a Quill copy, a pending
+   caret's text, text + picture, files, nothing - with or without a pending
+   caret, in one guard ahead of every canvas route, so a route added later is
+   covered too. `NotMine` leaves the key unhandled and shows no status: the
+   control pastes. A focused canvas box still owns the key first
+   (`LeaveToBox`); a canvas box that has the focus without being the active box
+   is also "another control" to `OtherTextInputFocused` and so, by reading, is
+   left to its own `Paste` event, which is correct. The menu's Paste is a click on the
+   canvas and is not guarded. **Shift+Insert:** Quill has no accelerator for
+   it. It reaches Quill only through a focused canvas box's `Paste` event
+   (unchanged: the box owns it), or if the user rebinds Paste to it, in which
+   case it is `PasteAccel_Invoked` and the guard applies; a focused Settings
+   field handles its own Shift+Insert and no Quill handler runs.
+2. **Ctrl+V with nothing pasteable says "Nothing to paste."** exactly as the
+   canvas menu does, for the same clipboards: no picture, no text and no
+   Quill mark with a canvas clipboard in memory (files, an emptied clipboard,
+   an RTF with no text). New answer `PasteAction.NothingToPaste`, answered only
+   by `ForAccelerator`, with no box focused and no other control focused; the
+   accelerator marks the key handled and shows the status. The menu's own
+   `NotMine` keeps its status as before. **No other status changes.** A
+   focused box's own paste of an empty clipboard still shows nothing; a stale
+   mark alone is still `CanvasImage` and `PasteImageAsync` says "Clipboard has
+   no image to paste." as before.
+
+**Measured** (`tools/PasteProof`, headless; the model plays every handler of
+each key). The model has two new focuses: "another text control has the
+keyboard" and "a pending caret was left and another control took the
+keyboard"; 5 focuses x 23 clipboard shapes, 2484 scenarios, 0 wrong, 0 with
+more than one insert. The oracle is written by hand: over another control the
+expected result of Ctrl+V, Shift+Insert and Ctrl+Shift+V is nothing at all.
+- A12g: all 64 clipboard shapes x a pending caret or not, through the shipped
+  function and through the harness's `Accel` (which a control replaces):
+  `NotMine` every time. A12g2: the guard is not a blanket - the same shapes
+  with no other control answer something every time. A12g3: the five routes
+  one at a time, by hand. A12h: a focused box still owns the key, and every
+  route is as before with no other control.
+- A12j: Ctrl+V says "Nothing to paste." for exactly the clipboards the menu
+  says it for (512 combinations of shape x caret x other control x box), by an
+  oracle from the shape's own three fields, never with a box focused and never
+  over another control.
+- The model now carries the status: the menu's `NotMine` is "Nothing to
+  paste." in the model and the oracle expects it, so the focused-box menu
+  Paste with nothing a box can take is covered too.
+- Controls, each a compiling restatement that exits 1: `OTHERIMAGE`,
+  `OTHERINK`, `OTHERCARET`, `OTHERNEWBOX` (the guard dropped on ONE route:
+  the picture, Quill's own ink, the pending caret, the new box) and
+  `NOTHINGSTATUS` (Ctrl+V with nothing pasteable shows no status).
+- Part D pins the new `NothingToPaste` case (`Handled = true`,
+  `ShowStatus("Nothing to paste.")`) and the fingerprint of
+  `PasteAccel_Invoked` lists the added `ShowStatus` call. Pins and counts catch
+  deletion, gross edits and some added calls; they run nothing.
+
+**What the screen has to settle** (59.40): that the window accelerator fires
+at all while a Settings field, the calculator or the chat has the keyboard
+(if it does not, the guard is never reached and nothing can paste onto the
+canvas anyway); that the focused control then pastes once into itself; that
+the status line really reads "Nothing to paste." after Ctrl+V on files; and
+what a mouse right-click does to a pending caret (the caveat above).
+
+**uiChanges, as round 5 states them.**
+- Ctrl+V while a Settings field, the calculator or the chat has the keyboard
+  pastes into that control only: no canvas image, no Quill ink, no new box,
+  no status (round 4 guarded only the text route).
+- Ctrl+V on the canvas with nothing pasteable (files, an emptied clipboard,
+  an RTF with no text) and no box or other control focused now shows
+  "Nothing to paste.", as the menu does.
+- An RTF payload the engine reads as literal text pastes the clipboard's words
+  instead (59.38).
+
+### 59.38 An RTF the engine reads as literal text, and round 4's wording corrected (round 5 items 4 and 5)
+
+**The finding** (the round 4 review, minor, real-world likelihood very low).
+Round 4's `PasteRoute.IsRtf` was `StartsWith("{\rtf")`. The payloads `{\rtf`,
+`{\rtfx some words`, `{\rtf2 words}` and `{\rtf some code in text}` pass it, and
+the engine inserts every one of them as LITERAL text: `BoxPaste` reported an
+RTF paste, the raw payload was in the box, and the clipboard's words were
+dropped.
+
+**The engine's rule, measured** (`tools/PasteEngineProof` H4, against the
+`WinUIEdit.dll` Quill ships; no clipboard, no screen). 61 RTF-shaped
+payloads are each handed to `SetText(FormatRtf)` at a caret in a fresh box;
+"literal" means the story grew by exactly the raw payload. 17 are literal and
+44 are parsed. The literal ones: `{\rtf`, `{\rtfx some words`, `{\rtf2 words}`,
+`{\rtf0 hello}`, `{\rtf-1 hello}`, `{\rtf\ansi hello}`, `{\rtf \ansi hello}`,
+`{\rtf some code in text}`, `{\RTF1 hello}`, a leading space, `{ \rtf1 hello}`,
+`{\urtf1 hello}`, `x{\rtf1 hello}`, `not rtf at all`, `{\par hello}`,
+`\rtf1 hello`, and 5000 braces before `\rtf1`. The parsed ones all begin with
+the six characters `{\rtf1`, whatever follows: `{\rtf12 hello}`,
+`{\rtf1x hello}`, an unterminated payload, 5000 braces or 5000 closing
+braces after it, `\bin`, pictures, objects, tables and a lone `\par`. Several
+parsed payloads insert nothing (`{\rtf1}`, `{\rtf1 }`, `{\rtf1\ansi`, a font
+table only, a picture only, `{\rtf1\bin2147483647 x}`); round 4's empty-insert
+check already sent those to the words. That the engine's rule is exactly "the
+six-character prefix `{\rtf1`" is an inference from these 61 payloads, not a
+statement from its source.
+
+**The fix.**
+- `PasteRoute.IsRtf` asks for what the engine asks for: ordinal `{\rtf1`.
+  H4a: for each of the 61 payloads `IsRtf` says "RTF" exactly when the engine
+  parsed it (17 literal, 44 parsed, 0 disagree).
+- `BoxPaste.InsertRtf` reads back what the engine inserted
+  (`Selection.GetText` after `SetText(FormatRtf)`); if the story it put in is
+  the raw payload (`PasteRoute.InsertedAsLiteral`: equal to the payload with
+  its line breaks as the engine stores them, never true for a parsed RTF), it
+  takes that text out again with `SetText(None, "")`, inside the paste's one
+  undo group, and returns false so the words go in. H4b: `InsertedAsLiteral`
+  recognises exactly the 17 literal inserts and none of the 44 parsed ones.
+  **No payload that passes `IsRtf` has been seen to reach this read-back**: it
+  is a second line of defence behind the prefix test, pinned in
+  `tools/PasteProof` part D (a pin, which runs nothing), and its decision is
+  checked on the engine's own results (H4b), but the branch that removes the
+  text has no payload that drives it.
+
+**Measured.**
+- H1 and H2 (PasteEngineProof): the four review payloads join words offered
+  as RTF, an empty RTF and an RTF that holds nothing - 7 payloads, each at the
+  caret and over a selection, each with words (`fallback words` go in once, in
+  the box's format, the caret after them, never the raw payload) and with none
+  (outcome `Nothing`; a payload that is not `{\rtf1` never reaches the engine,
+  so a selection stays; one that is `{\rtf1` and holds nothing has already
+  replaced it). Round 4's check let any payload starting with `{` pass the
+  "raw payload not in the box" test; that exemption is gone.
+- H5: after a fallback, ONE Undo gives the box back and a second Undo undoes
+  the edit before the paste (7 payloads x caret, selection, end = 21 pastes).
+  G4 adds the literal-text RTF to the other kinds of paste at all 20 positions.
+- Real RTF still goes in as RTF with its own formatting (H3).
+- PasteProof A20 (18 payloads, written by hand from the measurement) and A21
+  (`InsertedAsLiteral`, including CRLF and LF payloads).
+- Control `-p:Negative=RTFLITERAL` (round 4's insert restated: a payload that
+  starts `{\rtf` goes to the engine, a literal insert is not noticed) exits 1:
+  17 of 166 checks fail (every H1 and H2 case for the four new payloads).
+  Control `RTFRAW` still exits 1.
+
+**Corrections to round 4's wording (item 5).** Marked in place where they
+stand (59.33, 59.36) and recorded here.
+1. **59.36 step 4a was wrong in its second half.** "CF_RTF = an empty string and
+   NO text: Ctrl+V: nothing inserted and the status line says 'Could not paste
+   that text.'" cannot be produced. The routes send text to the inserter only
+   when `ClipboardShape.HasText`. An RTF-only clipboard (a) in a focused box
+   routes to `BoxDefault` - the box's own paste runs and Quill shows no status;
+   (b) with no box and no other control, `ForAccelerator` answers
+   `NothingToPaste` and the menu says "Nothing to paste." (before round 5 Ctrl+V
+   showed no status there; the menu always did).
+   "Could not paste that text." can appear only when `HasText` was true at the
+   synchronous check but `GetTextAsync` then returned nothing (the clipboard
+   changed in between), which no screen step can arrange. A screen run
+   following 4a as written would have recorded a false FAIL. 59.40 step 9
+   replaces it.
+2. **Round 4's uiChanges bullet** "An RTF that is empty or not RTF pastes the
+   clipboard's plain words, or shows 'Could not paste that text.'" is narrowed
+   to: when the clipboard also carries text, an RTF that is empty or not RTF
+   pastes those words and never the raw payload; an RTF-only clipboard never
+   reaches the inserter. 59.36's list of what only the screen can settle
+   ("that a real clipboard whose RTF is empty or not RTF pastes the words") is
+   narrowed the same way.
+3. **TODO 8.25's "Ctrl+V has never shown a status and still shows none"**
+   (and round 4's "Ctrl+V with nothing to paste still shows no status") was
+   true only of files and an emptied clipboard. `PasteImageAsync` has always
+   shown statuses on Ctrl+V: "Pasted." for Quill's own ink, "Image pasted —
+   drag it with the mouse to move, drag a corner to resize.", "Clipboard has
+   no image to paste." (for instance a stale Quill mark alone) and "Could not
+   paste that image."; the text routes show "Markdown pasted as rich text."
+   and, since round 4, "Could not paste that text.". Round 5 adds "Nothing to
+   paste." for files and an emptied clipboard (59.37). TODO 8.25 now says so.
+4. **The Undo checks do not compare the engine's `LanguageTag`.** What
+   `PasteEngineProof`'s `Snap` reads is the story, ten paragraph properties
+   (list type and style, the three indents, line spacing and rule, space
+   before and after, alignment) and, per run, five character properties (size,
+   bold, italic, font name, colour). "One Undo gives the box back exactly"
+   (59.32, 59.36) means exactly those. The engine's `LanguageTag` is not
+   Quill's and is not read: the round 4 review found it re-detected
+   nondeterministically on this machine (one unloaded sweep had about 12 % of
+   scenarios differ ONLY in `LanguageTag` between the pre-paste state and the
+   Undone state, en-GB, ar-SA and it-IT; four further sweeps without it had no
+   failure). 59.32 carries a marker.
+
+### 59.40 THE WHOLE SCREEN-DEFECTS RECHECK - one ordered list (round 5; supersedes 59.30's plan and 59.36's additions)
+
+*How this list was made.* It merges 59.30's eleven items (which already
+absorbed 59.26's and run 28's unrun items), 59.36's steps 3a, 4a, 4b, 9a and 9b,
+and round 5's additions (59.37, 59.38), in the order the screen agent should run
+them: panes and Settings first (no clipboard), then pastes into a focused box,
+then pastes onto the canvas with no box, then the other-control and
+nothing-to-paste cases. Anything that can no longer happen is dropped or
+corrected, and the corrections are listed at the end. **The agent follows it
+literally: each step names the action and the exact expected result, and where
+a step cannot be run it records WHY and goes on - that is "not runnable", not
+"failed".** Nothing here has been run: Quill was not launched for rounds 3, 4
+or 5. Pins and counts catch deletion, gross edits and some added calls; the
+screen run is the wiring gate.
+
+**SETUP (once).**
+- Build the final commit fresh: delete `src/Quill/bin/x64` and
+  `src/Quill/obj/x64`, then `dotnet build src/Quill/Quill.csproj -c Debug
+  -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors. Record the commit.
+- **Scratch libraries only** (`QUILL_DATA_FOLDER`); never either `library.json`
+  or `%LOCALAPPDATA%\Quill\paint`. `guard.ps1` snap before the first launch and
+  MATCH after every close; the presence gate before any input; save the user's
+  clipboard first and restore it at the end and before any stop.
+- **The window MAXIMIZED**, as Quill opens by default (seed `WinMaximized` true,
+  or maximize after launch; not full screen, not 1700x1180). Record the real
+  client and canvas size at each launch (expected on this PC: client 2880x1800
+  px = 1440x900 DIP, canvas about 1440x865 DIP from about 70 px down; the
+  taskbar auto-hides) and read every position from UIA at that size.
+- Helpers (`vp28`): `reseed.py` (re-seed from `vp26/p2-trim1-seed-library.json`:
+  box A holds `alpha notes`, 12 pt #282828 Segoe UI, `\cf1\f0\fs24`, followed by
+  empty lines - run it before EACH paste step), `clipset.ps1` (text / RTF /
+  CF_HTML / text + bitmap; extend it, or use a few PowerShell lines, for: a 4x4
+  bitmap alone, CF_RTF alone with no text, a file drop, an emptied clipboard),
+  `redit2.ps1` (caret offset and per-paragraph list type, size, weight, colour),
+  `fg.ps1` (Quill can open behind a full-screen app). Evidence per step: UIA
+  values, the status line's text, the saved JSON (RTF, stroke/shape/box/image
+  counts), a capture.
+- **Injected mouse drags leave no ink on this machine.** To put ink on the page
+  use the seeded library's strokes; to select them, click one, or lasso; if a
+  lasso drag selects nothing, run the mid-canvas control first and record it -
+  that is the harness, not the paste.
+- **Status words to read** (status line, by UIA): `Markdown pasted as rich
+  text.`, `Pasted.` (Quill's own ink), `Image pasted — drag it with the mouse to
+  move, drag a corner to resize.` (a picture), `Nothing to paste.`, `Clipboard
+  has no image to paste.`, `Could not paste that text.`. A plain-words paste
+  shows no status.
+- "The page's counts" = strokes, shapes, images, text boxes, from the saved JSON
+  or UIA. "The box's format" = the seed's 12 pt #282828 Segoe UI.
+
+**PART 1 - panes and Settings (no clipboard)**
+
+1. **Panes (59.27, 59.28).** Page R1H (`vp26/seed-library.json`), Plain White,
+   dark app theme, maximized. Open Layers: record its UIA rect (expected about
+   (14,349) 320x502 DIP on the canvas, i.e. about 28,768 640x1004 px on
+   screen); it is whole on screen, clear of the dial. EXPECT: sampled inside the
+   pane between rows the plate is `#CACACA`, uniform over the seeded black bar
+   (nothing shows through); the Z/H/V labels readable; the caption's right edge
+   ragged (`edge.py`), the switches whole, a 100 % thumb whole and draggable,
+   the scrollbar right of the thumbs and inside the plate. A press between two
+   rows draws nothing. Open Precision and Comments too: all three whole, clear
+   of the dial and of each other. Repeat the plate sample on Blueprint
+   (`#8CA4B8`, dark `#141414` words) and Darkprint (`#404143`, `#F2F2F2` words)
+   and once in the light app theme (identical plate colours). Extra, 1400x960 px
+   window (not part of the maximized rule): Layers alone is whole and clear of
+   the dial.
+2. **Settings wheel (59.28).** Settings > Workspace, maximized. Five plain wheel
+   notches over the Background carousel sent FAST (under 40 ms apart), then
+   five SLOW (400 ms apart) from the same start. EXPECT: the panel's vertical
+   offset rises by about 240 DIP each time (record both numbers; round 2 had
+   fast << slow), the carousel's horizontal offset does not move. The same over
+   Grid. Shift+wheel and a tilt wheel: the carousel moves, the panel does not.
+
+**PART 2 - paste into a focused box (re-seed before each step; box A focused,
+caret as stated)**
+
+3. **Ctrl+Shift+V, clean rerun (59.25).** Caret at the end of `notes`,
+   clipboard text `y`, ONE Ctrl+Shift+V (no clicks between the focus and the
+   chord). EXPECT: exactly one `y`, at offset 11. Control: Ctrl+V of `z`: one
+   `z`. Then RTF bold `b` + text `b`, one Ctrl+Shift+V: one `b`, NOT bold, 12 pt
+   #282828 (bold means a native paste). Then text `A1<TAB>B1` + a 4x4 bitmap:
+   the text, no picture. Record whether the box raised its own Paste event or
+   only the accelerator inserted (59.25 says how to tell).
+4. **Lone `#`.** Clipboard `#`, Ctrl+V. EXPECT: one `#`, NO "Markdown pasted"
+   status, the box's `\cf1\f0\fs24` kept; type `x`: the same run.
+5. **Markdown blocks (59.21).** Clipboard `# Title` newline `- one`, caret at the
+   end of `alpha notes`: EXPECT `alpha notes` unchanged, `Title` 20 pt bold,
+   `one` a bullet, the caret after `one`; type `q`: 12 pt #282828. With the
+   caret after `alpha `: `alpha `, the heading, the bullet, `notes` below,
+   neither half bulleted. `- a` newline `- b` at the end of the text, with and
+   without a trailing newline: both bullets, the user's line not. `- only` into
+   an empty box: a bullet. `**b**` after `alpha `: one line, status "Markdown
+   pasted as rich text.". One Ctrl+Z after each: the box as it was.
+6. **Undo after a block (59.32).** Before each paste make ONE earlier edit in
+   the same box: type `zz` at the paste point, select the two letters, Delete.
+   (a) A new empty box (Text tool, click empty canvas, type nothing; if an empty
+   box is torn down unfocused, use seed box A's final empty line instead):
+   clipboard `- only`, Ctrl+V: `only`, a bullet. One Ctrl+Z: EXPECT the box empty
+   and NOT a bullet (list type none on every paragraph, the paragraph count as
+   before). A second Ctrl+Z: `zz` back, nothing else changed. (b) Seed box A,
+   caret on the empty line at offset 12: `- a` newline `- b`, Ctrl+V: two
+   bullets, `alpha notes` untouched; one Ctrl+Z: every paragraph as before (list
+   none, 12 pt #282828); a second: `zz` back. (c) The same with `# Title`
+   newline `- one` on box A's LAST empty line. (d) The same with `- a`, blank,
+   `- b` into an empty box. Evidence: the box's paragraphs after the paste and
+   after each Ctrl+Z, and the saved JSON's RTF after the second Ctrl+Z equal to
+   the seed's. Compare text, list type, size, weight and colour; do NOT compare
+   the language tag (the engine re-detects it; 59.38).
+7. **Rich, HTML and markdown (59.19, 59.20).** RTF bold + text `# Heading`: the
+   RTF's bold word, no status. CF_HTML `<b>b</b>` + text `**b**`: a bold `b` and
+   "Markdown pasted as rich text.". CF_HTML + text `# Title` newline `- one`
+   (VS Code's shape): a heading and a bullet. CF_HTML + `plain words`: the words
+   in the box's format, no status.
+8. **Text over a bitmap, in a box (59.19).** Text `A1<TAB>B1` + a bitmap, no
+   RTF, Ctrl+V in the focused box: EXPECT the text once, no U+FFFC, no `\pict`,
+   the page's image count unchanged. The same with HTML + text + bitmap.
+9. **An RTF that is not RTF (59.33, 59.38).** Caret after `alpha `, clipboard
+   text `fallback words`, then for each CF_RTF below, Ctrl+V; re-seed between:
+   `not rtf at all`; an empty string; `{\rtf some code in text}`;
+   `{\rtfx some words`; `{\rtf2 words}`; and, as the control, a real RTF
+   `{\rtf1\ansi{\b bold} word}`. EXPECT, for the first five: `fallback words` in
+   the box's format (12 pt #282828), once, the caret after them, and the payload
+   text NOWHERE in UIA or the saved RTF; for the control: `bold` bold and
+   ` word`, no `{\rtf` anywhere. Then RTF-ONLY clipboards (CF_RTF `not rtf at
+   all`, no text): (a) box A focused, caret after `alpha `, Ctrl+V - the box's
+   OWN paste runs, Quill shows no status; EXPECT NO "Could not paste that
+   text."; record exactly what the box then holds (Quill's RTF guard is not on
+   this path; whether the engine inserts the payload text as words is the
+   answer for the parked question 2); (b) no box focused, no caret: Ctrl+V, and
+   right-click an empty point > Paste: EXPECT "Nothing to paste." both times and
+   nothing added to the page. Record if the system refuses to put such a CF_RTF
+   on the clipboard (then it is not runnable).
+10. **The caret after an RTF paste.** CF_RTF bold `b` + ` word` and text
+    `b word`, caret after `alpha `, Ctrl+V, then type `q`. EXPECT `q` right after
+    `word`, before `notes`.
+11. **Overtype (59.20).** Caret after `alpha`, press Insert, one Ctrl+Shift+V of
+    `XY`. EXPECT `alphaXY notes`, nothing overwritten. Record whether Insert
+    toggled overtype at all (type one letter before and after); leave it off.
+12. **The menu's box (59.23).** Box A focused, caret after `alpha`, clipboard
+    `y`, right-click an empty canvas point, "Paste as plain text". EXPECT one `y`
+    at the caret, box A focused afterwards. Then the clipboard `z`, "Paste":
+    `z` in the box, nothing new on the canvas. With the box focused and a
+    clipboard of files only (step 19's), the menu's Paste says "Nothing to
+    paste." and the box is unchanged.
+
+**PART 3 - paste onto the canvas, no box focused**
+
+13. **Text + bitmap with no box and no caret (59.19; the owner's ruling of
+    2026-10-04).** Clipboard text `A1<TAB>B1` + a 4x4 bitmap, no RTF. EXPECT
+    Ctrl+V: exactly ONE canvas image (the page's image count + 1), NO new text
+    box, status "Image pasted — drag it with the mouse to move, drag a corner to
+    resize.". Right-click a far empty point, Paste: one image there, no box.
+14. **Text + bitmap at a pending Text caret (the ruling: inside a caret the text
+    wins).** Text tool, click empty canvas (the caret blinks, no box), the same
+    clipboard, Ctrl+V. EXPECT a new box holding the text at the caret, NO image.
+15. **Quill's own copy (59.22).** Select seeded ink (click a stroke, or lasso),
+    Ctrl+C. EXPECT the clipboard to hold a bitmap AND `Quill.CanvasCopy`. Ctrl+V:
+    strokes added, NO image, status "Pasted.". Right-click an empty point FAR
+    from the view centre (record it in DIP and the world point), Paste: EXPECT
+    the new strokes' top-left at that point (from the saved JSON's stroke
+    bounds), not near the view centre. Ctrl+X then Ctrl+V: the same. Another
+    app's 4x4 bitmap by script, Ctrl+V: ONE image (the status for a picture).
+16. **Text copied after a Quill copy (59.35; the owner's ruling "Stale canvas
+    copy").** Select seeded ink, Ctrl+C (the clipboard now holds Quill's copy).
+    Then set the clipboard to the text `fresh words` by script. On the canvas, no
+    box focused and no caret, pointer over a known empty spot: Ctrl+V. EXPECT a
+    NEW box with `fresh words` at the pointer, in the Text tool's default format for
+    a new box (record its font, size and colour and compare with a box made by a
+    Text-tool tap; they must be the same), the page's stroke count UNCHANGED (no
+    old ink), no status. Move the pointer off
+    the page (onto the toolbar) and Ctrl+V again: a second box at the view
+    centre. Right-click a far empty point, Paste: a box at that point. The
+    clipboard `# T` newline `- x`, the same way: a heading and a bullet, status
+    "Markdown pasted as rich text.". Ctrl+Z once and again after one of them;
+    RECORD what each takes away (the box's creation is one page-history step and
+    its text one RichEdit group; whether a user sees one or two Ctrl+Z is the
+    answer wanted). Then Ctrl+C on ink again and Ctrl+V: ink, no box.
+17. **The menu's Paste of text with no box and no caret (59.35).** Clipboard
+    `menu words`, right-click a known empty point, Paste. EXPECT a NEW box at the
+    click point with `menu words`, no status. (59.30's "Nothing to paste." for
+    this case is gone since round 4.)
+18. **A pending Text caret and the menu's Paste (the owner's ruling of
+    2026-10-04: into the caret).** Clipboard `caret words`. (a) Keyboard: Text
+    tool, click an empty spot A (the caret blinks, no box); press the Menu key or
+    Shift+F10 with the canvas focused. EXPECT the canvas menu to open (record
+    where; if it does not, record it and go on); click Paste: `caret words` in a
+    box at spot A (the caret is materialised), NO second box at the menu's
+    position. (b) Mouse: Text tool, click an empty spot A (caret blinks), then
+    right-click a different empty spot B. BEFORE choosing anything record whether
+    the caret at A is still blinking. Click Paste. RECORD where the text landed.
+    By reading, the right-click press dismissed the caret (59.37) and the text
+    lands in a NEW box at B, which is not the ruling and not a code defect of
+    this build; if the caret survived, the text lands in a box at A. Either
+    answer is the evidence the parked question 1 needs; neither is a FAIL.
+19. **Nothing pasteable (59.37).** Canvas focused, no box, no caret. (a) Copy a
+    file in Explorer (or `Set-Clipboard -Path` on a scratch file): Ctrl+V. EXPECT
+    status "Nothing to paste." and NOTHING added to the page (counts unchanged).
+    Right-click an empty point > Paste: "Nothing to paste.", nothing added. (b)
+    The same with an emptied clipboard (`[Windows.Forms.Clipboard]::Clear()`).
+    (c) The same with CF_RTF alone (step 9's). (d) A focused box, files only,
+    Ctrl+V: the box's own paste, NO "Nothing to paste." status; record whether
+    the box changed. (e) A stale Quill mark: not arrangeable from outside; skip.
+
+**PART 4 - another text control has the keyboard (59.37)**
+
+20. **Settings field, calculator, chat.** For EACH of: the first text field in
+    Settings (record which), the calculator's input, the chat's input - click
+    into it, then for each clipboard below press Ctrl+V once. THE PAGE'S COUNTS
+    NEVER CHANGE in any sub-step: no image, no strokes, no new box, no box at any
+    old pending caret, and the status line does NOT read "Pasted.", "Image
+    pasted ...", "Markdown pasted ..." or "Nothing to paste.". (a) A 4x4 bitmap
+    alone: the field is unchanged (a text field takes no picture). (b) Quill's own
+    current copy (select ink, Ctrl+C, then click into the control): the field is
+    unchanged. (c) Text `field words`: the field holds `field words` ONCE and
+    nothing is added to the page; then Shift+Insert with `more`: `more` once, in
+    the field. (d) Text with a stale pending caret: Text tool, click an empty
+    canvas spot (caret blinks), click into the field (record whether the caret
+    was dismissed by that click), Ctrl+V of text: the text in the field once, no
+    box at the old caret or anywhere. (e) Files only, then an emptied clipboard:
+    the field is unchanged and NO "Nothing to paste." appears (the field owns the
+    key). RECORD whether the window accelerator ran at all (it cannot be seen
+    directly: if the page never changes and the field pastes once, the result is
+    a pass either way).
+
+**PART 5 - hygiene**
+
+21. No `crash.log`; guard MATCH; the user's clipboard restored; Quill closed;
+    the maximized client and canvas sizes recorded at each launch.
+
+**What was dropped or corrected from the earlier lists.**
+- 59.30 item 10's last sentence ("No box focused, menu Paste of text: 'Nothing
+  to paste.', nothing inserted") has been false since round 4 (a new box);
+  step 17 replaces it, and 59.35's italic note already said so.
+- 59.36 step 4a's "CF_RTF = an empty string and NO text ... 'Could not paste
+  that text.'" cannot happen (59.38): an RTF-only clipboard never reaches the
+  inserter. Step 9 replaces it with what can: the words case with five
+  payloads, and the RTF-only cases that give the box's own paste or "Nothing
+  to paste.".
+- 59.36 step 9b's "files ... the menu says 'Nothing to paste.'" now holds for
+  Ctrl+V too (step 19); its "with the focus in the calculator or a Settings
+  text field, Ctrl+V of text pastes there and no canvas box appears" is widened
+  to every route and every clipboard (step 20).
+- 59.30 item 5's "No box focused: exactly one canvas image" is kept (step 13)
+  and now carries the owner's ruling; its "at a pending Text caret: a new box
+  holding the text, no image" is step 14.
+- Run 28's items already folded into 59.30 (the Ctrl+V control with Ctrl+Shift+V,
+  the lone `#`, blocks, rich/HTML, text over bitmap, panes, the wheel, overtype,
+  Quill's own copy, the menu's box) are steps 3 to 15.
