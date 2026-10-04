@@ -40,7 +40,11 @@
 // Part H  (round 4) an RTF that is empty, not RTF, or inserts nothing: the
 //         words instead, or outcome Nothing - never the raw payload. (F3,
 //         round 4: the caret after an RTF paste is where RichEdit's own RTF
-//         paste leaves it.)
+//         paste leaves it.) Round 5 (59.38): the engine's own verdict on a
+//         table of RTF-shaped payloads, and PasteRoute.IsRtf equal to it on
+//         every one ({\rtf, {\rtfx some words, {\rtf2 words}, {\rtf some code
+//         in text} are literal text to the engine); one Undo after each
+//         fallback.
 // Part I  (round 4, the owner's "Stale canvas copy" ruling) a NEW box made
 //         for pasted text: what each kind of text leaves in an empty box that
 //         has only the story's final paragraph, with the caret in the box's
@@ -155,6 +159,20 @@ static class Proof
             return BoxPasteOutcome.Rtf;
         }
         catch { }
+#elif NEGATIVE_RTFLITERAL
+        // Round 4 (76d0de0): IsRtf was only StartsWith("{\rtf"), and a payload
+        // the engine took as literal text was never noticed - the box got the
+        // raw payload and the words were dropped, outcome Rtf.
+        if (rtf.StartsWith(@"{\rtf", StringComparison.Ordinal))
+        {
+            try
+            {
+                var sel = d.Selection;
+                sel.SetText(TextSetOptions.FormatRtf, rtf);
+                if (sel.StartPosition != sel.EndPosition) { sel.Collapse(false); return BoxPasteOutcome.Rtf; }
+            }
+            catch { }
+        }
 #endif
         return BoxPaste.Insert(d, PasteRoute.ForText(words, new ClipboardShape(false, words != null, false, true, false)), words, rtf, Font, Size);
     }
@@ -215,6 +233,8 @@ static class Proof
         Console.WriteLine("  NEGATIVE CONTROL UNDOMERGE: round 3's merge (the block's own mark deleted, the format set after)");
 #elif NEGATIVE_RTFRAW
         Console.WriteLine("  NEGATIVE CONTROL RTFRAW: round 3's RTF insert (any payload through SetText(FormatRtf))");
+#elif NEGATIVE_RTFLITERAL
+        Console.WriteLine("  NEGATIVE CONTROL RTFLITERAL: round 4's RTF insert (a payload starting {\\rtf is handed to the engine, a literal insert goes unnoticed)");
 #endif
         // ---- Part A: the engine is Quill's; the premise ---------------------
         Console.WriteLine("Part A: the engine, and RichEdit's own paste");
@@ -526,8 +546,17 @@ static class Proof
         }
 
         // ---- Part H: round 4, an RTF that is not RTF --------------------------
-        Console.WriteLine("Part H: an RTF that is empty or not RTF falls back to the words, or reports nothing went in (round 4)");
-        foreach (var (name, bad) in new[] { ("words offered as RTF", "not rtf at all"), ("an empty RTF string", ""), ("RTF that holds nothing", @"{\rtf1\ansi }") })
+        Console.WriteLine("Part H: an RTF that is empty or not RTF falls back to the words, or reports nothing went in (rounds 4 and 5)");
+        // The round 4 review's payloads (59.38) are the last four: the engine
+        // inserts each of them as LITERAL text, so round 4's StartsWith("{\rtf")
+        // test called them RTF and the box got the raw payload.
+        var notRtf = new (string Name, string Bad)[]
+        {
+            ("words offered as RTF", "not rtf at all"), ("an empty RTF string", ""), ("RTF that holds nothing", @"{\rtf1\ansi }"),
+            ("'{\\rtf' alone", @"{\rtf"), ("'{\\rtfx' and words", @"{\rtfx some words"), ("'{\\rtf2' and words", @"{\rtf2 words}"),
+            ("'{\\rtf' and code-like text", @"{\rtf some code in text}"),
+        };
+        foreach (var (name, bad) in notRtf)
         foreach (var (s0, e0) in new[] { (6, 6), (6, 11) })
         {
             {
@@ -538,7 +567,7 @@ static class Proof
                 string want = before[..s0] + "fallback words" + before[e0..];
                 Check($"H1 {name} beside the words 'fallback words', {(s0 == e0 ? "at the caret" : "over a selection")}: the WORDS go in once, in the box's format, the caret after them, never the raw payload (outcome {outcome})",
                       outcome == BoxPasteOutcome.FellBackToText && Story(d) == want && IsBody(d, s0) && Caret(d) == s0 + "fallback words".Length
-                      && (bad.Length == 0 || bad.StartsWith('{') || !Story(d).Contains(bad)), Esc(Story(d)));
+                      && (bad.Length == 0 || !Story(d).Contains(bad)), Esc(Story(d)));
             }
             {
                 var (d, _) = Doc(Box("alpha notes"), s0);
@@ -548,10 +577,11 @@ static class Proof
                 // A payload that is not RTF is never handed to the engine, so
                 // a selection stays; real RTF that holds nothing has already
                 // replaced the selection (inside the paste's one undo step).
-                bool handed = bad.StartsWith(@"{\rtf", StringComparison.Ordinal);
+                // The engine's rule, by hand: it reads {\rtf1 and nothing else.
+                bool handed = bad.StartsWith(@"{\rtf1", StringComparison.Ordinal);
                 Check($"H2 {name} and NO words, {(s0 == e0 ? "at the caret" : "over a selection")}: outcome Nothing (Quill then says 'Could not paste that text.'), the payload never inserted",
                       outcome == BoxPasteOutcome.Nothing && Story(d) == (handed ? before[..s0] + before[e0..] : before)
-                      && (bad.Length == 0 || bad.StartsWith('{') || !Story(d).Contains(bad)), $"{outcome} {Esc(Story(d))}");
+                      && (bad.Length == 0 || !Story(d).Contains(bad)), $"{outcome} {Esc(Story(d))}");
             }
         }
         {
@@ -559,6 +589,71 @@ static class Proof
             var outcome = PasteRtf(d, "w", @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\f0\fs20{\b bold} word}");
             Check("H3 real RTF still goes in as RTF (outcome Rtf, its own formatting)", outcome == BoxPasteOutcome.Rtf && Story(d).StartsWith("alpha notesbold word\r", StringComparison.Ordinal)
                   && Bold(d, 11), $"{outcome} {Esc(Story(d))}");
+        }
+        {
+            // H4 (round 5, 59.38): THE ENGINE'S OWN VERDICT on RTF-shaped
+            // payloads, read by handing each to SetText(FormatRtf) at a caret:
+            // 'literal' = the story grew by exactly the raw payload. Then
+            // PasteRoute.IsRtf must say "not RTF" for exactly those, and
+            // PasteRoute.InsertedAsLiteral must recognise exactly those.
+            var table = new[]
+            {
+                @"{\rtf", @"{\rtfx some words", @"{\rtf2 words}", @"{\rtf some code in text}", @"{\rtf0 hello}", @"{\rtf-1 hello}", @"{\rtf\ansi hello}", @"{\rtf \ansi hello}",
+                @"{\RTF1 hello}", @" {\rtf1 hello}", @"{ \rtf1 hello}", @"{\urtf1 hello}", "x{\\rtf1 hello}", "not rtf at all", @"{\par hello}", @"\rtf1 hello",
+                @"{\rtf1}", @"{\rtf1 }", @"{\rtf1", @"{\rtf1\", @"{\rtf1\ansi", @"{\rtf1 hello}", @"{\rtf1hello}", @"{\rtf12 hello}", @"{\rtf1x hello}", @"{\rtf1  hello}",
+                @"{\rtf1 unterminated", @"{\rtf1 hello world", @"{\rtf1}}", @"{\rtf1 hello} trailing", "{\\rtf1\n hello}", @"{\rtf1\ansi hello}", @"{\rtf1\ansi\deff0 hello",
+                @"{\rtf1\par}", @"{\rtf1{\b hello}}", @"{\rtf1\b hello}", @"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\f0 hello}", @"{\rtf1 {\*\generator X} hello}", @"{\rtf1 {\*\generator X}}",
+                @"{\rtf1\ansi\ansicpg1252 {\fonttbl{\f0 A;}}}", @"{\rtf1\ansi{\colortbl;\red1\green1\blue1;}}", "{\\rtf1\\ansié}", @"{\rtf1\bin2147483647 x}", @"{\rtf1\bin99999 x}",
+                @"{\rtf1 \u-99999999? x}", @"{\rtf1\ansicpg99999 hello}", @"{\rtf1\*\foo bar hello}", @"{\rtf1{\pict\pngblip 89504e47}}", @"{\rtf1\object\objemb{\*\objclass X}}",
+                @"{\rtf1{\field{\*\fldinst HYPERLINK ""x""}{\fldrslt link}}}", "{\\rtf1\0 hello}", "{\\rtf1 hello\0", @"{\rtf1\trowd\cellx1000\intbl a\cell\row}", @"{\rtf1\mac hello}",
+                @"{\rtf1\pc hello}", @"{\rtf1\ansi\uc0\u233 x}", @"{\rtf1\ansi\bin0 hello}", @"{\rtf1\ansi\viewkind4\uc1\pard hello}",
+                new string('{', 5000) + @"\rtf1 hello", @"{\rtf1" + new string('{', 5000) + " hello", @"{\rtf1 hello" + new string('}', 5000),
+            };
+            int literal = 0, badRtf = 0, badLit = 0;
+            string firstRtf = "", firstLit = "";
+            foreach (var p in table)
+            {
+                var (d, _) = Doc(Box("alpha"), 5);
+                int len0 = Story(d).Length;
+                d.Selection.SetText(TextSetOptions.FormatRtf, p);
+                string after = Story(d);
+                string ins = after.Substring(5, Math.Max(0, after.Length - len0));
+                // the raw payload, its line breaks as the engine stores them (restated here by hand)
+                bool engineLiteral = ins == p.Replace("\r\n", "\r").Replace('\n', '\r');
+                if (engineLiteral) literal++;
+                if (PasteRoute.IsRtf(p) == engineLiteral && badRtf++ == 0) firstRtf = $"{Esc(p.Length > 40 ? p[..20] : p)}: engine literal={engineLiteral}, IsRtf={PasteRoute.IsRtf(p)}";
+                if (PasteRoute.InsertedAsLiteral(ins, p) != engineLiteral && badLit++ == 0) firstLit = $"{Esc(p.Length > 40 ? p[..20] : p)}: engine literal={engineLiteral}, InsertedAsLiteral={PasteRoute.InsertedAsLiteral(ins, p)}";
+            }
+            Check($"H4a PasteRoute.IsRtf is the engine's own verdict: for each of {table.Length} RTF-shaped payloads ({literal} the engine inserts as literal text, {table.Length - literal} it parses) IsRtf says RTF exactly when the engine parses it",
+                  badRtf == 0 && literal > 10 && table.Length - literal > 20, badRtf == 0 ? $"{literal} literal" : $"{badRtf} disagree; first {firstRtf}");
+            Check($"H4b PasteRoute.InsertedAsLiteral recognises exactly the payloads the engine took as literal text, and no parsed one ({table.Length} payloads)",
+                  badLit == 0, badLit == 0 ? "" : $"{badLit} disagree; first {firstLit}");
+        }
+        {
+            // H5 (round 5): after a fallback, ONE Undo gives the box back
+            // exactly and a second Undo undoes the edit before the paste.
+            int n = 0, bad = 0;
+            string first = "";
+            foreach (var (name, p) in notRtf)
+            foreach (var (s0, e0) in new[] { (6, 6), (6, 11), (11, 11) })
+            {
+                var (d, _) = Doc(Box("alpha notes"), 0);
+                d.GetRange(s0, s0).SetText(TextSetOptions.None, "zz");
+                string a0 = Snap(d);
+                d.GetRange(s0, s0 + 2).SetText(TextSetOptions.None, "");
+                string a1 = Snap(d);
+                d.Selection.SetRange(s0, e0);
+                var outcome = PasteRtf(d, "fallback words", p);
+                n++;
+                d.Undo();
+                string u1 = Snap(d);
+                d.Undo();
+                string u2 = Snap(d);
+                if ((outcome != BoxPasteOutcome.FellBackToText || u1 != a1 || u2 != a0) && bad++ == 0)
+                    first = $"{name} at {s0}..{e0}: outcome {outcome}, {(u1 != a1 ? "one Undo " + Short(u1) + " want " + Short(a1) : "second Undo " + Short(u2) + " want " + Short(a0))}";
+            }
+            Check($"H5 an RTF that is not RTF falls back to the words ({n} pastes: 7 payloads x caret, selection, end): ONE Undo gives the box back exactly, a second Undo the edit before it",
+                  bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
         }
 
         // ---- Part G: round 4, one Undo, at every position ----------------------
@@ -656,6 +751,7 @@ static class Proof
                 ("words 'plain words'", new Clip("words", new(false, true, false), "plain words"), false),
                 ("plain '# Title'", new Clip("plain", new(false, true, false), "# Title"), true),
                 ("RTF with a paragraph", new Clip("rtf", new(false, true, false, true, false), "w", Rtf: @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\pard\qc\f0\fs20{\b bold} word\par}"), false),
+                ("an RTF the engine takes as literal text, with words (round 5)", new Clip("rtf-literal", new(false, true, false, true, false), "w", Rtf: @"{\rtf some code in text}"), false),
             };
             int n = 0, bad = 0;
             string first = "";

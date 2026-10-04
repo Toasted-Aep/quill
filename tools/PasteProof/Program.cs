@@ -580,6 +580,21 @@ Check("A15 ChordHeld: the key down and exactly the binding's modifiers",
 Check("A16 ForTyping: every line break becomes one CR, nothing dropped",
       PasteRoute.ForTyping("a\r\nb\nc\rd") == "a\rb\rc\rd" && PasteRoute.ForTyping("") == "");
 Check("A17 no clipboard text reads as words (nothing to insert)", ForText(null, default, false) == TextInsert.Text);
+// Round 5 (59.38): what counts as RTF is what the engine parses (measured in
+// tools/PasteEngineProof H4 against WinUIEdit.dll, which agrees on every
+// payload there); the table here is written by hand from that measurement.
+foreach (var (p, want) in new (string?, bool)[]
+{
+    (null, false), ("", false), ("not rtf at all", false), (@"{\rtf", false), (@"{\rtfx some words", false), (@"{\rtf2 words}", false), (@"{\rtf0 hello}", false),
+    (@"{\rtf some code in text}", false), (@"{\RTF1 hello}", false), (@" {\rtf1 hello}", false), (@"{ \rtf1 hello}", false), (@"{\urtf1 hello}", false), (@"\rtf1 hello", false),
+    (@"{\rtf1", true), (@"{\rtf1}", true), (@"{\rtf1\ansi hello}", true), (@"{\rtf12 hello}", true), (@"{\rtf1 unterminated", true),
+})
+    Check($"A20 IsRtf({(p == null ? "null" : "\"" + Show(p) + "\"")}) == {want}", PasteRoute.IsRtf(p) == want);
+Check("A21 InsertedAsLiteral: the box holding the raw payload is literal, a parsed payload or nothing is not",
+      PasteRoute.InsertedAsLiteral(@"{\rtf some code in text}", @"{\rtf some code in text}")
+      && PasteRoute.InsertedAsLiteral("{\\rtf a\rb}", "{\\rtf a\r\nb}") && PasteRoute.InsertedAsLiteral("{\\rtf a\rb}", "{\\rtf a\nb}")
+      && !PasteRoute.InsertedAsLiteral("hello", @"{\rtf1 hello}") && !PasteRoute.InsertedAsLiteral("", @"{\rtf1}") && !PasteRoute.InsertedAsLiteral("", "")
+      && !PasteRoute.InsertedAsLiteral(@"{\rtf1 x}", @"{\rtf1 y}"));
 
 // §59.19 (A4): Quill's own canvas copy, by its mark.
 {
@@ -1039,6 +1054,13 @@ Check("D the old second-paste path is gone", Count(mw, "HandleTextPasteAsync") =
 var boxPaste = CodeOf("src", "Quill", "Services", "BoxPaste.cs");
 Check("D (A8) BoxPaste never calls Paste or TypeText; its behaviour is tools/PasteEngineProof's to measure",
       Count(boxPaste, ".Paste(") == 0 && Count(boxPaste, "TypeText(") == 0);
+Pin("(round 5, 59.38) the RTF insert asks IsRtf first, reads back what the engine inserted, and takes a literal insert back out",
+    boxPaste, "private static bool InsertRtf(RichEditTextDocument doc, string rtf)",
+    "if (!PasteRoute.IsRtf(rtf)) return false;",
+    "sel.SetText(TextSetOptions.FormatRtf, rtf);",
+    "if (sel.StartPosition == sel.EndPosition) return false;",
+    "sel.GetText(TextGetOptions.None, out string put);",
+    "if (PasteRoute.InsertedAsLiteral(put, rtf)) { sel.SetText(TextSetOptions.None, \"\"); return false; }");
 Pin("the canvas menu's Paste uses ForContextMenu, with the box focused when the menu OPENED (59.19)",
     mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)",
     "var box = ReclaimMenuBox(opened);",

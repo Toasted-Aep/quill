@@ -282,12 +282,30 @@ public static class PasteRoute
         return text != null && LooksLikeMarkdown(text) ? TextInsert.Markdown : TextInsert.Text;
     }
 
-    /// <summary>§59.19 (round 4): the clipboard's RTF is RTF - it starts with
-    /// <c>{\rtf</c>, ordinal. Anything else offered as RTF (an empty string,
-    /// plain words) is not inserted as RTF: <see cref="BoxPaste"/> falls back
-    /// to the clipboard's plain text instead of putting the raw payload in
-    /// the box.</summary>
-    public static bool IsRtf(string? rtf) => rtf != null && rtf.StartsWith(@"{\rtf", StringComparison.Ordinal);
+    /// <summary>§59.19 (round 4) and §59.38 (round 5): the clipboard's RTF is
+    /// RTF as the ENGINE reads it - it starts with <c>{\rtf1</c>, ordinal.
+    /// Anything else offered as RTF (an empty string, plain words, and every
+    /// <c>{\rtf</c> the engine does not parse: <c>{\rtf</c> alone,
+    /// <c>{\rtfx some words</c>, <c>{\rtf2 words}</c>, <c>{\rtf0 x}</c>,
+    /// <c>{\rtf some code in text}</c>, <c>{\RTF1 x}</c>, a leading space,
+    /// <c>{\urtf1</c>) is not inserted as RTF: <see cref="BoxPaste"/> falls
+    /// back to the clipboard's plain text instead of putting the raw payload in
+    /// the box. Round 4 tested <c>{\rtf</c> only, and the engine put those
+    /// payloads in the box as literal text. tools/PasteEngineProof part H
+    /// measures this test against the engine on a table of RTF-shaped payloads:
+    /// it agrees with the engine's own verdict on every one.</summary>
+    public static bool IsRtf(string? rtf) => rtf != null && rtf.StartsWith(@"{\rtf1", StringComparison.Ordinal);
+
+    /// <summary>§59.38 (round 5): did the engine insert the RTF payload as
+    /// LITERAL text - the story it put in the box is the raw payload (line
+    /// breaks as the engine stores them) rather than text parsed out of it?
+    /// A parsed RTF can never read back as its own source, so this is never
+    /// true for real RTF. <see cref="BoxPaste"/> takes the literal text back
+    /// out and falls back to the words. A second line of defence behind
+    /// <see cref="IsRtf"/>: no payload that passes <see cref="IsRtf"/> has
+    /// been seen to reach it.</summary>
+    public static bool InsertedAsLiteral(string inserted, string rtf)
+        => inserted.Length > 0 && string.Equals(inserted, ForTyping(rtf), StringComparison.Ordinal);
 
     /// <summary>Whether a key binding's chord is held right now: its key is
     /// down and the held modifiers are exactly the binding's.</summary>

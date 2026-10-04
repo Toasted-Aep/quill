@@ -45,6 +45,12 @@
                                SetText(FormatRtf), outcome Rtf - words offered
                                as RTF go in as literal text, an empty RTF
                                loses the words (part H, round 4)
+         -p:Negative=RTFLITERAL round 4's RTF insert (76d0de0): a payload that
+                               starts {\rtf is handed to the engine, which
+                               inserts {\rtf, {\rtfx some words, {\rtf2 words}
+                               and {\rtf some code in text} as literal text;
+                               the box gets the raw payload and the words are
+                               dropped (part H, round 5)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PasteEngineProof/PasteEngineProof.csproj -c Release [-p:Negative=X]

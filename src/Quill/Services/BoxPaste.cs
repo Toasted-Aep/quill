@@ -114,7 +114,12 @@ public static class BoxPaste
     /// reports that nothing went in - when the payload is not RTF
     /// (<see cref="PasteRoute.IsRtf"/>; round 3 put a non-RTF payload into the
     /// box as literal text) or when the engine inserted nothing from it
-    /// (round 3 then reported an RTF paste and the words were lost).</summary>
+    /// (round 3 then reported an RTF paste and the words were lost).
+    /// §59.38 (round 5): <see cref="PasteRoute.IsRtf"/> now asks for what the
+    /// engine asks for (<c>{\rtf1</c>); and if the engine still took a payload
+    /// as literal text (the box now holds the raw payload,
+    /// <see cref="PasteRoute.InsertedAsLiteral"/>), that text is taken back
+    /// out - inside the paste's one undo group - and the words go in instead.</summary>
     private static bool InsertRtf(RichEditTextDocument doc, string rtf)
     {
         if (!PasteRoute.IsRtf(rtf)) return false;
@@ -124,6 +129,8 @@ public static class BoxPaste
             sel = doc.Selection;
             sel.SetText(TextSetOptions.FormatRtf, rtf);
             if (sel.StartPosition == sel.EndPosition) return false;
+            sel.GetText(TextGetOptions.None, out string put);
+            if (PasteRoute.InsertedAsLiteral(put, rtf)) { sel.SetText(TextSetOptions.None, ""); return false; }
         }
         catch { return false; }
         try { sel.Collapse(false); } catch { }
