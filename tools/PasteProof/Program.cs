@@ -630,6 +630,86 @@ Check("A21 InsertedAsLiteral: the box holding the raw payload is literal, a pars
           CanvasCopyMark.ShouldPush(true, true) && CanvasCopyMark.ShouldPush(false, true)
           && CanvasCopyMark.ShouldPush(true, false) && !CanvasCopyMark.ShouldPush(false, false));
 }
+// Round 6 (59.45, screen run 29 step 16): Quill's own FRESH copy pasted as a
+// picture - a read of the mark that FAILED was taken for "not ours". The loop in
+// MainWindow.ClipboardIsOwnCanvasCopyAsync is modelled here with the SHIPPED
+// decisions (CanvasCopyMark.ShouldRetry and RetryDelayMs); the loop itself is
+// pinned in part D, which runs nothing. A script is what each successive read
+// of the clipboard returns.
+#if NEGATIVE_MARKBUSY
+Console.WriteLine("  NEGATIVE CONTROL MARKBUSY: one read of the mark; a read that failed is 'not ours'");
+#endif
+static (bool Ours, int Reads, int WaitedMs) ReadModel(CanvasCopyMark.MarkRead[] script, bool shapeSawMark)
+{
+    int waited = 0;
+    for (int attempt = 0; ; attempt++)
+    {
+        var read = script[Math.Min(attempt, script.Length - 1)];
+#if NEGATIVE_MARKBUSY
+        return (read == CanvasCopyMark.MarkRead.Ours, attempt + 1, waited);
+#else
+        if (!CanvasCopyMark.ShouldRetry(read, shapeSawMark)) return (read == CanvasCopyMark.MarkRead.Ours, attempt + 1, waited);
+        int w = CanvasCopyMark.RetryDelayMs(attempt);
+        if (w < 0) return (false, attempt + 1, waited);
+        waited += w;
+#endif
+    }
+}
+{
+    var O = CanvasCopyMark.MarkRead.Ours; var S = CanvasCopyMark.MarkRead.Stale; var N = CanvasCopyMark.MarkRead.NoMark; var B = CanvasCopyMark.MarkRead.Busy;
+    string t1 = CanvasCopyMark.NewToken(), t2 = CanvasCopyMark.NewToken();
+    Check("A18h Judge: no mark is NoMark; the current token is Ours; another token is Stale (an older copy, another Quill); an empty mark is Stale",
+          CanvasCopyMark.Judge(false, null, t1) == N && CanvasCopyMark.Judge(false, CanvasCopyMark.Payload(t1), t1) == N
+          && CanvasCopyMark.Judge(true, CanvasCopyMark.Payload(t1), t1) == O
+          && CanvasCopyMark.Judge(true, CanvasCopyMark.Payload(t2), t1) == S && CanvasCopyMark.Judge(true, "", t1) == S && CanvasCopyMark.Judge(true, null, t1) == S);
+    var a = ReadModel(new[] { B, O }, true);
+    var b = ReadModel(new[] { B, B, N, O }, true);
+    var c = ReadModel(new[] { B }, true);
+    Check("A18i a read that FAILED is tried again, and Quill's own copy then pastes as ink (the run 29 failure: it pasted a picture): busy then ours; busy, busy, no-mark, ours; and a clipboard busy for every try gives up after 4 waits",
+          a.Ours && a.Reads == 2 && a.WaitedMs == 40 && b.Ours && b.Reads == 4 && b.WaitedMs == 40 + 80 + 160 && !c.Ours && c.Reads == 5 && c.WaitedMs == 600,
+          $"{a} {b} {c}");
+    var d = ReadModel(new[] { S, O }, true);
+    var e = ReadModel(new[] { S }, false);
+    Check("A18j a mark that was READ and carries another token is final: a stale mark is not retried, never becomes ink even if the next read would say ours, and waits for nothing",
+          !d.Ours && d.Reads == 1 && d.WaitedMs == 0 && !e.Ours && e.Reads == 1 && e.WaitedMs == 0);
+    var f = ReadModel(new[] { N }, false);
+    var g = ReadModel(new[] { N, O }, true);
+    var h = ReadModel(new[] { N }, true);
+    Check("A18k 'no mark' is final when the shape read at the same key press saw none (another app's picture waits for nothing), is read again when the shape DID see the mark (the two disagree: one was a failure), and gives up after 600 ms if it stays absent",
+          !f.Ours && f.Reads == 1 && f.WaitedMs == 0 && g.Ours && g.Reads == 2 && !h.Ours && h.Reads == 5 && h.WaitedMs == 600, $"{f} {g} {h}");
+    {
+        // Every script of up to 5 reads over the four outcomes x the shape's answer, against an
+        // oracle written here from the rule alone: the first read that is Ours wins, the first
+        // that is Stale loses, a Busy (or a NoMark the shape contradicts) goes on to the next, and
+        // after the fifth read nothing is ours.
+        int n = 0, bad = 0, maxWait = 0, staleInk = 0;
+        string first = "";
+        var all = new[] { O, S, N, B };
+        foreach (bool saw in new[] { false, true })
+        for (int code = 0; code < 1024; code++)
+        {
+            var script = Enumerable.Range(0, 5).Select(i => all[(code >> (2 * i)) & 3]).ToArray();
+            var got = ReadModel(script, saw);
+            bool want = false;
+            for (int i = 0; i < 5; i++)
+            {
+                var r = script[i];
+                if (r == O) { want = true; break; }
+                if (r == S) break;
+                if (r == N && !saw) break;
+            }
+            n++;
+            if (got.WaitedMs > maxWait) maxWait = got.WaitedMs;
+            if (got.Ours && script.TakeWhile(x => x != O).Contains(S)) staleInk++;
+            if (got.Ours != want && bad++ == 0) first = $"{string.Join(",", script)} saw={saw}: got {got.Ours}, want {want}";
+        }
+        Check($"A18l every script of five reads x the shape's answer ({n} runs): ink exactly when the oracle says so, NEVER after a stale read, and never more than 600 ms of waiting (worst {maxWait} ms)",
+              bad == 0 && staleInk == 0 && maxWait <= 600, bad == 0 ? $"{staleInk} stale-then-ink" : $"{bad} wrong; first {first}");
+    }
+    Check("A18m the retry schedule is 40, 80, 160, 320 ms and then gives up",
+          CanvasCopyMark.RetryDelayMs(0) == 40 && CanvasCopyMark.RetryDelayMs(1) == 80 && CanvasCopyMark.RetryDelayMs(2) == 160
+          && CanvasCopyMark.RetryDelayMs(3) == 320 && CanvasCopyMark.RetryDelayMs(4) == -1 && CanvasCopyMark.RetryDelayMs(100) == -1);
+}
 // §59.19 (A5): the canvas menu's box.
 Check("A19 the canvas menu acts on the box focused when it OPENED, if it is still on the page",
       MenuBox(true, true) && !MenuBox(true, false) && !MenuBox(false, true));
@@ -1078,7 +1158,7 @@ void Fingerprint(string label, string code, string member, string calls, params 
 }
 const string ctxSig = "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)";
 const string imgSig = "private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)";
-const string pushSig = "private async Task PushSelectionToClipboardAsync()";
+const string pushSig = "private async Task<bool> PushSelectionToClipboardAsync()";
 // (The member text includes its signature, so a signature's name and
 // parameters are in the lists and the counts.)
 Fingerprint("Ctrl+V's accelerator", mw, accelSig,
@@ -1100,13 +1180,13 @@ Fingerprint("the one inserter", mw, insSig,
     "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert IsLiveTextBox MaterializePendingText NotePastedNewBox ShowStatus ShowStatus ShowStatus SpawnTextBoxAt WhenBoxLoadedAsync elseif if if if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
     ("target", 8), ("done", 4), ("newBoxAt", 3), ("madeHere", 3));
 Fingerprint("every image answer", mw, imgSig,
-    "AsRandomAccessStream CanCreateOnActiveLayer Combine Combine Contains CreateAsync CreateAsync CreateDirectory FlushAsync ForImage GetBitmapAsync GetContent "
+    "AsRandomAccessStream CanCreateOnActiveLayer Combine Combine Contains Contains CreateAsync CreateAsync CreateDirectory FlushAsync ForImage GetBitmapAsync GetContent "
     + "GetSoftwareBitmapAsync InsertImage InsertImageAt NewGuid OpenReadAsync PasteCanvasAt PasteCanvasAtViewCenter SelectTool SetMouseMode SetSoftwareBitmap "
     + "ShowStatus ShowStatus ShowStatus ShowStatus awaitClipboardIsOwnCanvasCopyAsync if if if if if if if if newFileStream privateasyncTaskPasteImageAsync using",
-    ("own", 2), ("worldTopLeft", 3));
+    ("own", 2), ("worldTopLeft", 3), ("sawMark", 3));
 Fingerprint("the canvas copy's clipboard push", mw, pushSig,
-    "CaptureSelectionAsync CreateAsync CreateFromStream DataPackage FlushAsync InMemoryRandomAccessStream Payload SetBitmap SetContent SetData SetPixelData ShouldPush if if if privateasyncTaskPushSelectionToClipboardAsync",
-    ("marked", 3), ("token", 3), ("cap", 6));
+    "CaptureSelectionAsync CreateAsync CreateFromStream DataPackage DataPackagePackage Delay FlushAsync InMemoryRandomAccessStream Package Package Payload PushSelectionToClipboardAsync RetryDelayMs SetBitmap SetContent SetData SetPixelData ShouldPush for if if if if if if",
+    ("marked", 5), ("token", 4), ("attempt", 4));
 
 Check("D (59.19) Quill calls Selection.Paste nowhere, and round 2's _selfPaste is gone",
       Count(mw, "Selection.Paste(") == 0 && Count(mw, ".Paste(0)") == 0 && Count(mw, "_selfPaste") == 0 && Count(ink, "Selection.Paste(") == 0,
@@ -1165,25 +1245,58 @@ Check("D (A8) the constructor's subscription is compiled: exactly one, under no 
       IfDepthOf(Path.Combine("src", "Quill", "MainWindow.xaml.cs"), "Surface.TextBoxPasting += OnTextBoxPaste;") == 0);
 
 // §59.19 (A4): Quill's own canvas copy.
-Pin("a canvas copy puts the mark with its token beside the PNG",
-    mw, "private async Task PushSelectionToClipboardAsync()",
+Pin("a canvas copy puts the mark with its token beside the PNG, tries SetContent again while another program holds the clipboard, and says whether it landed (round 6, 59.45)",
+    mw, "private async Task<bool> PushSelectionToClipboardAsync()",
     "string? token = InkSurface.CanvasClipboardToken;",
     "dp.SetData(CanvasCopyMark.Format, CanvasCopyMark.Payload(token));",
-    "if (!CanvasCopyMark.ShouldPush(marked, cap != null)) return;",
     "dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));",
-    "Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);");
+    "if (!CanvasCopyMark.ShouldPush(markedFirst, cap != null)) return true;",
+    "if (token != InkSurface.CanvasClipboardToken) return true;",
+    "Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(attempt == 0 ? first : Package(out _)); return true;",
+    "int wait = CanvasCopyMark.RetryDelayMs(attempt);",
+    "if (wait < 0) return false;",
+    "await Task.Delay(wait);");
+Pin("(round 6, 59.45) a cut whose copy did not reach the clipboard deletes nothing, on both routes",
+    mw, "private async void CutAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
+    "if (!await PushSelectionToClipboardAsync()) { ShowStatus(ClipboardBusyCut); args.Handled = true; return; }",
+    "Surface.DeleteSelection();");
+Pin("(round 6, 59.45) the menu's cut deletes nothing when the copy did not land",
+    mw, "private async void ContextCut()",
+    "if (!await PushSelectionToClipboardAsync()) { ShowStatus(ClipboardBusyCut); return; }",
+    "Surface.DeleteSelection();");
 Pin("every image answer reads the mark first, and pastes the canvas clipboard for Quill's own copy",
     mw, "private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)",
-    "bool own = await ClipboardIsOwnCanvasCopyAsync(content);",
+    "bool own = await ClipboardIsOwnCanvasCopyAsync(content, sawMark);",
     "if (PasteRoute.ForImage(own, InkSurface.HasCanvasClipboard) == PasteAction.CanvasClipboard)",
     "bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();",
     "return; }",
     "var streamRef = await content.GetBitmapAsync();");
-Pin("the mark is judged by CanvasCopyMark.IsOurs against the token held now",
-    mw, "private static async Task<bool> ClipboardIsOwnCanvasCopyAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content)",
+// Round 6 (59.45): the read is a LOOP over single reads, and only a read that
+// succeeded and found another token is final. The control restates the old
+// one-read member and the pin is run against it.
+#if NEGATIVE_MARKBUSY
+var markLoop = Code("private static async Task<bool> ClipboardIsOwnCanvasCopyAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content, bool shapeSawMark) { "
+    + "string? token = InkSurface.CanvasClipboardToken; try { if (token == null || !content.Contains(CanvasCopyMark.Format)) return false; "
+    + "object data = await content.GetDataAsync(CanvasCopyMark.Format); return CanvasCopyMark.IsOurs(data?.ToString(), token); } catch { return false; } }");
+#else
+var markLoop = mw;
+#endif
+Pin("(round 6, 59.45) a read of the mark that failed is tried again, with a fresh view of the clipboard, by CanvasCopyMark.ShouldRetry and RetryDelayMs - not taken for 'not ours'",
+    markLoop, "private static async Task<bool> ClipboardIsOwnCanvasCopyAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content, bool shapeSawMark)",
     "string? token = InkSurface.CanvasClipboardToken;",
+    "if (token == null) return false;",
+    "var read = await ReadMarkAsync(content, token);",
+    "if (!CanvasCopyMark.ShouldRetry(read, shapeSawMark)) return read == CanvasCopyMark.MarkRead.Ours;",
+    "int wait = CanvasCopyMark.RetryDelayMs(attempt);",
+    "if (wait < 0) return false;",
+    "await Task.Delay(wait);",
+    "content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();");
+Pin("(round 6, 59.45) one read of the mark: no mark, the token judged by CanvasCopyMark.Judge, and a read that threw is Busy - never 'not ours'",
+    mw, "private static async Task<CanvasCopyMark.MarkRead> ReadMarkAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content, string token)",
+    "if (!content.Contains(CanvasCopyMark.Format)) return CanvasCopyMark.MarkRead.NoMark;",
     "object data = await content.GetDataAsync(CanvasCopyMark.Format);",
-    "return CanvasCopyMark.IsOurs(mark, token);");
+    "return CanvasCopyMark.Judge(true, mark, token);",
+    "catch { return CanvasCopyMark.MarkRead.Busy; }");
 Check("D (A4) CopySelection makes a fresh token each time it fills the canvas clipboard (both branches)",
       CountIn(ink, "public void CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();") == 2,
       CountIn(ink, "public void CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();").ToString());

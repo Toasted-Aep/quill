@@ -436,6 +436,62 @@ public static class CanvasCopyMark
     /// clipboard is left as it was.</summary>
     public static bool ShouldPush(bool marked, bool rendered) => rendered || marked;
 
+    // =====================================================================
+    // §59.45 (round 6, screen run 29 step 16): THE MARK READ, AND WHAT A
+    // FAILED READ MUST NOT BECOME. Quill's own FRESH copy pasted as a PICTURE,
+    // twice in one launch and never again in five tries (a Windows battery
+    // dialog had taken the foreground). Every way the read can go wrong ended
+    // the same way: "not ours", and a picture - the safe answer for a foreign
+    // or stale picture, the wrong one for Quill's own copy whose read merely
+    // FAILED. The read is now one of four outcomes, and only a read that
+    // succeeded and found another token is final.
+    // =====================================================================
+
+    /// <summary>One read of the clipboard's mark.</summary>
+    public enum MarkRead
+    {
+        /// <summary>The mark was read and carries the current token.</summary>
+        Ours,
+        /// <summary>The mark was read and carries another token (an older copy,
+        /// another Quill): FINAL. Never retried, never pasted as ink.</summary>
+        Stale,
+        /// <summary>The clipboard says it holds no mark.</summary>
+        NoMark,
+        /// <summary>The read threw (the clipboard was locked, the data was
+        /// being rendered): it says nothing about whose copy this is.</summary>
+        Busy,
+    }
+
+    /// <summary>The outcome of a read that did not throw: no mark, Quill's
+    /// current token, or another token.</summary>
+    public static MarkRead Judge(bool containsMark, string? markReadBack, string? currentToken)
+        => !containsMark ? MarkRead.NoMark : IsOurs(markReadBack, currentToken) ? MarkRead.Ours : MarkRead.Stale;
+
+    /// <summary>Whether a read is tried again. A read that THREW always is
+    /// (bounded by <see cref="RetryDelayMs"/>). "No mark" is tried again only
+    /// when the clipboard's shape, read a moment earlier at the same key press,
+    /// had SEEN the mark - the two disagree, so one of them was a failure. A
+    /// STALE mark is never tried again, and never becomes ink: pasting old ink
+    /// for a stale mark is the one wrong answer that loses nothing visible and
+    /// puts the wrong thing on the page.</summary>
+    /// <param name="shapeSawMark">The synchronous shape read (the Ctrl+V that
+    /// routed here) found the mark's format.</param>
+    public static bool ShouldRetry(MarkRead read, bool shapeSawMark)
+        => read == MarkRead.Busy || (read == MarkRead.NoMark && shapeSawMark);
+
+    /// <summary>The wait before the next try, after <paramref name="attemptsMade"/>
+    /// reads (or writes), or -1 when it is time to give up: 40, 80, 160 and 320
+    /// ms - 600 ms at most, and a paste of another app's picture, which
+    /// reads "no mark" and is not retried, waits for nothing.</summary>
+    public static int RetryDelayMs(int attemptsMade) => attemptsMade switch
+    {
+        0 => 40,
+        1 => 80,
+        2 => 160,
+        3 => 320,
+        _ => -1,
+    };
+
     /// <summary>The mark's bytes as text, whichever way the clipboard stored
     /// the string: UTF-16 (little-endian) or UTF-8, a terminating NUL
     /// dropped. Both readings are returned joined, so <see cref="IsOurs"/>

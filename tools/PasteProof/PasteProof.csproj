@@ -43,6 +43,13 @@
          -p:Negative=NOTHINGSTATUS  round 4: Ctrl+V with nothing pasteable
                                (files, an emptied clipboard) shows no status
                                (59.37)
+         -p:Negative=MARKBUSY  rounds 3 to 5: one read of Quill's mark, and a
+                               read that failed is "not ours" - Quill's own
+                               fresh copy then pastes as a picture (59.45,
+                               screen run 29 step 16)
+         -p:Negative=NEWBOXEARLY  round 5's order: a box a paste makes is pasted
+                               into before it has loaded - the pin on the order
+                               is run against that member (59.42)
 
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.
