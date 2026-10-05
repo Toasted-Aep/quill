@@ -50,6 +50,10 @@
                                undone stays in the model, so the save keeps
                                the text the box no longer shows (part J,
                                round 6, screen run 29 step 6)
+         -p:Negative=BOXHAND    the removal of a pasted box without the redo
+                               test: a box a user emptied by hand (select
+                               all, Delete) is taken off the page as if its
+                               paste had been undone (part K, round 6)
          -p:Negative=RTFLITERAL round 4's RTF insert (76d0de0): a payload that
                                starts {\rtf is handed to the engine, which
                                inserts {\rtf, {\rtfx some words, {\rtf2 words}

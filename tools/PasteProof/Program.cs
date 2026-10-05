@@ -273,10 +273,13 @@ List<(string Dest, TextInsert? Kind)> Run(string key, string focus, ClipboardSha
                 break;
             case PasteAction.CanvasClipboard: got.Add(("CanvasClip", null)); break;
             case PasteAction.TextIntoBox: Text(plain); break;
-            // §59.35: text from elsewhere, no box: a NEW box (the inserter takes a
-            // pending caret first, so the menu's Paste at a caret fills the caret)
+            // §59.35: text from elsewhere, no box: a NEW box. Round 6 (59.46): the
+            // owner's ruling "the menu's Paste goes into a pending caret" is
+            // RETIRED - a right-click removes the caret before the menu opens
+            // (run 29 steps 18 and E4), so the menu's Paste with a caret
+            // "pending" in this model is a new box at the click like any other.
             case PasteAction.TextIntoNewBox:
-                if (clip.HasText && text != null) got.Add((caret ? "BoxText" : "NewBoxText", ForText(text, clip, plain)));
+                if (clip.HasText && text != null) got.Add(("NewBoxText", ForText(text, clip, plain)));
                 break;
             // §59.37: Ctrl+V with nothing pasteable says so, as the menu does
             case PasteAction.NothingToPaste: got.Add(("StatusNothing", null)); break;
@@ -396,7 +399,7 @@ List<(string Dest, TextInsert? Kind)> Expected(string key, string focus, (string
     if (key == "canvas menu Paste")
     {
         if (c.HasBitmap) e.Add(image);
-        else if (text) e.Add((focus == "caret" ? "BoxText" : "NewBoxText", s.RichKind));   // a pending caret takes it
+        else if (text) e.Add(("NewBoxText", s.RichKind));        // 59.46: never a pending caret's box - the right-click removed it
         else if (ownMarkOnly) e.Add(("CanvasClip", null));
         else if (nothing) e.Add(("StatusNothing", null));
     }
@@ -562,6 +565,17 @@ Check("A12e Quill's own mark with no picture is routed to the async mark check (
     Check("A12i where the new box goes: the canvas menu's click point; Ctrl+V's pointer; the view centre when the pointer is off the page",
           PasteRoute.NewBoxAt(click, null, centre) == click && PasteRoute.NewBoxAt(click, pointer, centre) == click
           && PasteRoute.NewBoxAt(null, pointer, centre) == pointer && PasteRoute.NewBoxAt(null, null, centre) == centre);
+}
+
+// Round 6 (59.42): the box a paste made is taken off whole by the one Ctrl+Z.
+{
+    bool all = true;
+    foreach (bool e in new[] { false, true })
+    foreach (bool r in new[] { false, true })
+    foreach (bool top in new[] { false, true })
+        all &= PasteRoute.PastedBoxUndone(e, r, top) == (e && r && top);
+    Check("A12k a pasted box is taken off exactly when it is empty AND the control has an undone paste to redo AND the box's creation is the last page action (a box emptied by hand has nothing to redo; one with later history is left to the history)",
+          all && !PasteRoute.PastedBoxUndone(true, false, true) && PasteRoute.PastedBoxUndone(true, true, true));
 }
 
 // PasteOnce, on its own.
@@ -885,9 +899,18 @@ Pin("Ctrl+V's accelerator decides with ForAccelerator and leaves LeaveToBox unha
     "case PasteAction.TextIntoNewBox: args.Handled = true; _ = PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(null, Surface.PointerWorld, Surface.ViewCentreWorld)); return;",
     "case PasteAction.NothingToPaste: args.Handled = true; ShowStatus(\"Nothing to paste.\"); return;",
     "default: args.Handled = false; return;");
-Pin("(round 4, 59.35) the other-control guard asks the focused element whether it is a text control",
+Pin("(round 4, 59.35; round 6 adds the catch, the round 5 review's mutant N2) the other-control guard asks the focused element whether it is a text control, and a focus query that throws answers FALSE - never 'a text control has it', which would drop every canvas Ctrl+V",
     mw, "private bool OtherTextInputFocused",
-    "FocusManager.GetFocusedElement(RootGrid.XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox");
+    "FocusManager.GetFocusedElement(RootGrid.XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox",
+    "catch { return false; }");
+// Round 6 (the round 5 review's N12): Ctrl+V at a pending caret is routed BEFORE
+// any focus question is asked of a text control, because the caret takes the
+// keyboard focus itself - SetPendingText focuses the surface, which takes it off
+// any Settings, search or chat field. Without that Focus call the guard would
+// read the stale field and Ctrl+V would answer NotMine at the caret.
+Pin("(round 6, 59.46) a pending Text caret takes the keyboard focus itself, off any text control - the coupling Ctrl+V at a caret relies on",
+    ink, "private void SetPendingText(Vector2 worldPos)",
+    "_pendingTextPos = worldPos;", "IsTabStop = true;", "Focus(FocusState.Programmatic);");
 Pin("(round 4, 59.35) a new box from pasted text is the Text tool's box: SpawnTextBoxAt drops a caret and calls the same SpawnTextBox",
     ink, "public RichEditBox? SpawnTextBoxAt(Vector2 world)",
     "if (_page == null) return null;", "CancelPendingText();", "return SpawnTextBox(world, null);");
@@ -957,9 +980,49 @@ Pin("the one inserter (59.19): the text and the RTF read, then ForText and ONE B
     mw, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)",
     "text = await content.GetTextAsync();",
     "rtf = await content.GetRtfAsync();",
-    "target = Surface.HasPendingText ? Surface.MaterializePendingText() : newBoxAt is { } at ? Surface.SpawnTextBoxAt(at) : null;",
+    "target = newBoxAt is { } at ? Surface.SpawnTextBoxAt(at) : Surface.HasPendingText ? Surface.MaterializePendingText() : null;",
+    "madeHere = true;",
+    "await Surface.WhenBoxLoadedAsync(target);",
     "var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf, _library.DefaultFont, _library.DefaultFontSize);",
+    "if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);",
     "else if (done == BoxPasteOutcome.Nothing) ShowStatus(\"Could not paste that text.\");");
+// Round 6 (59.42, run 29 step 16): a box a paste just made has not been through
+// its template; the text goes in after its Loaded, as an existing box's does.
+// ORDER is the pin: the wait is between making the box and inserting.
+#if NEGATIVE_NEWBOXEARLY
+// Round 5's member, restated: the box is made and the text inserted at once.
+Console.WriteLine("  NEGATIVE CONTROL NEWBOXEARLY: a new box is pasted into before it has loaded (round 5's order)");
+var insForOrder = Code("private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null) { "
+    + "target = newBoxAt is { } at ? Surface.SpawnTextBoxAt(at) : null; madeHere = true; "
+    + "var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf, _library.DefaultFont, _library.DefaultFontSize); "
+    + "if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target); }");
+#else
+var insForOrder = mw;
+#endif
+Pin("(round 6, 59.42) a new box is made, then WAITED FOR until it has loaded, then pasted into, then remembered as the box this paste made",
+    insForOrder, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)",
+    "SpawnTextBoxAt(at)", "madeHere = true;", "await Surface.WhenBoxLoadedAsync(target);", "BoxPaste.Insert(", "Surface.NotePastedNewBox(target);");
+Pin("(round 6, 59.42) WhenBoxLoadedAsync returns for a box that has loaded, waits for Loaded (never longer than BoxLoadWaitMs), then one idle tick",
+    ink, "public async Task WhenBoxLoadedAsync(RichEditBox box)",
+    "if (box.IsLoaded) return;", "box.Loaded += h;", "await Task.WhenAny(loaded.Task, Task.Delay(BoxLoadWaitMs));",
+    "DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => settled.TrySetResult());");
+Pin("(round 6, 59.42) the box's own TextChanged asks, for the box a paste made only, whether its undo emptied it",
+    ink, "private void BuildTextUi(TextElement t)",
+    "if (_pasteBorn is { } pb && ReferenceEquals(pb.Box, box))",
+    "DispatcherQueue.TryEnqueue(() => RemovePastedBoxIfUndone(pb));");
+Pin("(round 6, 59.42) the box is taken off through PAGE HISTORY - Undo, with the pasted RTF put back after its flush - only when PasteRoute.PastedBoxUndone says so",
+    ink, "private void RemovePastedBoxIfUndone(PasteBorn pb)",
+    "if (!ReferenceEquals(_pasteBorn, pb) || _page == null) return;",
+    "canRedo = pb.Box.Document.CanRedo();",
+    "UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);",
+    "if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;",
+    "_afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;", "Undo();");
+Pin("(round 6, 59.42) Undo runs the one-shot hook AFTER the flush and BEFORE the history pop, so the model holds the pasted text when the box comes off",
+    ink, "public void Undo()",
+    "FlushTexts();", "_afterUndoFlush?.Invoke();", "UndoManager.Undo(_page);");
+Check("D (round 6, 59.42) nothing but RemovePastedBoxIfUndone sets the one-shot hook, and it is set once",
+      Count(ink, "_afterUndoFlush=") == 2 && CountIn(ink, "private void RemovePastedBoxIfUndone(PasteBorn pb)", "_afterUndoFlush=") == 2,
+      $"{Count(ink, "_afterUndoFlush=")} assignments");
 Absent("the one inserter inserts nothing itself: no Selection, SetText, TypeText or Paste of its own",
     mw, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)",
     "Selection.", "SetText(", "TypeText(", ".Paste(");
@@ -1034,8 +1097,8 @@ Fingerprint("the canvas menu's Paste", mw, ctxSig,
     "ForContextMenu NewBoxAt ReadClipboardShape ReclaimMenuBox ShowStatus awaitPasteImageAsync awaitPasteTextIntoBoxAsync awaitPasteTextIntoBoxAsync privateasyncvoidContextPaste switch",
     ("box", 5), ("world", 3), ("clip", 4));
 Fingerprint("the one inserter", mw, insSig,
-    "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert MaterializePendingText ShowStatus ShowStatus ShowStatus SpawnTextBoxAt elseif if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
-    ("target", 5), ("done", 3), ("newBoxAt", 3));
+    "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert IsLiveTextBox MaterializePendingText NotePastedNewBox ShowStatus ShowStatus ShowStatus SpawnTextBoxAt WhenBoxLoadedAsync elseif if if if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
+    ("target", 8), ("done", 4), ("newBoxAt", 3), ("madeHere", 3));
 Fingerprint("every image answer", mw, imgSig,
     "AsRandomAccessStream CanCreateOnActiveLayer Combine Combine Contains CreateAsync CreateAsync CreateDirectory FlushAsync ForImage GetBitmapAsync GetContent "
     + "GetSoftwareBitmapAsync InsertImage InsertImageAt NewGuid OpenReadAsync PasteCanvasAt PasteCanvasAtViewCenter SelectTool SetMouseMode SetSoftwareBitmap "

@@ -12319,7 +12319,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
         // a pending Text caret becomes the paste target (#5-batch4). §59.35:
         // with no caret and a point (text from elsewhere, no box), a NEW box
-        // there, made the way the Text tool makes one.
+        // there, made the way the Text tool makes one. §59.46: a point wins over
+        // a pending caret - the canvas menu is the only route that passes one,
+        // and a right-click removes the caret before the menu opens (screen run
+        // 29, steps 18 and E4), so no caret is pending when it does.
+        bool madeHere = false;
         if (target == null)
         {
             if (text == null)
@@ -12327,13 +12331,21 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 if (newBoxAt != null) ShowStatus("Could not paste that text.");
                 return;
             }
-            target = Surface.HasPendingText ? Surface.MaterializePendingText()
-                   : newBoxAt is { } at ? Surface.SpawnTextBoxAt(at) : null;
+            target = newBoxAt is { } at ? Surface.SpawnTextBoxAt(at)
+                   : Surface.HasPendingText ? Surface.MaterializePendingText() : null;
             if (target == null) return;   // §58.11 R1 refused it, and said so
+            madeHere = true;
+            // §59.42: the box is a moment old and has not been through its
+            // template; the paste goes in after it has (an existing box's
+            // heading is 20 pt, a new box's was 12).
+            await Surface.WhenBoxLoadedAsync(target);
+            if (!Surface.IsLiveTextBox(target)) return;
         }
 
         var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf,
                                    _library.DefaultFont, _library.DefaultFontSize);
+        // §59.42: a box this paste made is taken off whole by the one Ctrl+Z.
+        if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);
         if (done == BoxPasteOutcome.Markdown) ShowStatus("Markdown pasted as rich text.");
         // §59.19 (round 4): nothing went in - no words, an RTF that was not
         // RTF or inserted nothing and no words beside it - is always said.

@@ -52,6 +52,13 @@
 //         the model's text, loaded back, equals the box's, and a box back at
 //         the document it was reached with gets its pre-edit text back
 //         byte for byte (stored run colours kept, nothing re-serialised).
+// Part K  (round 6, the owner's ruling of 2026-10-05, screen run 29 step 16)
+//         ONE Ctrl+Z after text pasted as a NEW box removes the whole box: the
+//         facts the removal rests on, on the engine - the control's own undo
+//         leaves a new box EMPTY with the undone paste still to REDO (a box a
+//         user empties by hand has nothing to redo), the same after typing
+//         over the paste, and the RTF taken after the paste is what a Redo
+//         brings back. The decision is PasteRoute.PastedBoxUndone.
 // Part I  (round 4, the owner's "Stale canvas copy" ruling) a NEW box made
 //         for pasted text: what each kind of text leaves in an empty box that
 //         has only the story's final paragraph, with the caret in the box's
@@ -242,6 +249,8 @@ static class Proof
         Console.WriteLine("  NEGATIVE CONTROL RTFRAW: round 3's RTF insert (any payload through SetText(FormatRtf))");
 #elif NEGATIVE_STALESAVE
         Console.WriteLine("  NEGATIVE CONTROL STALESAVE: the flush before round 6 (a paste that is undone stays in the model)");
+#elif NEGATIVE_BOXHAND
+        Console.WriteLine("  NEGATIVE CONTROL BOXHAND: a pasted box is taken off whenever it is empty, undone or emptied by hand");
 #elif NEGATIVE_RTFLITERAL
         Console.WriteLine("  NEGATIVE CONTROL RTFLITERAL: round 4's RTF insert (a payload starting {\\rtf is handed to the engine, a literal insert goes unnoticed)");
 #endif
@@ -978,6 +987,92 @@ static class Proof
             Check("J8 after a restore the next edit is remembered afresh: paste, undo, paste again, undo - the model is the original both times",
                   or1 == TextTrim.FlushOutcome.Restored && or2 == TextTrim.FlushOutcome.Restored && d2.Model == d2.Original && Saved(d2) == Shown(d2),
                   $"{or1}, {or2}, model == original: {d2.Model == d2.Original}");
+        }
+
+        // ---- Part K: round 6, one Ctrl+Z removes a box a paste made ---------------
+        Console.WriteLine("Part K: the facts behind 'one Ctrl+Z removes the whole box' (round 6, 59.42)");
+        {
+            // A new box as InkSurface.SpawnTextBox leaves it (part I's).
+            (RichEditTextDocument D, IntPtr Ole) NewBoxK()
+            {
+                var (nd, nole) = Doc(Lines(true, ("", false)), 0);
+                var cf = nd.Selection.CharacterFormat;
+                cf.Name = Font;
+                cf.Size = (float)Size;
+                cf.ForegroundColor = Windows.UI.Color.FromArgb(255, 0x28, 0x28, 0x28);
+                return (nd, nole);
+            }
+            // What InkSurface.RemovePastedBoxIfUndone reads: the box is empty (the
+            // test an empty box is discarded by), the control has something to
+            // redo, and the box's creation is the last page action (taken as true
+            // here: the history is not the engine's).
+            bool Removable(RichEditTextDocument d)
+            {
+                bool empty = string.IsNullOrWhiteSpace(Story(d));
+#if NEGATIVE_BOXHAND
+                return empty;
+#else
+                return PasteRoute.PastedBoxUndone(empty, d.CanRedo(), true);
+#endif
+            }
+            var kinds = new (string Name, Clip C, bool Plain)[]
+            {
+                ("a markdown block '# Title' + a bullet", M("# Title\n- one"), false),
+                ("markdown bullets", M("- a\n- b"), false),
+                ("inline markdown", M("**b** word"), false),
+                ("plain words", new Clip("words", new(false, true, true), "plain words"), false),
+                ("CRLF words", new Clip("words2", new(false, true, true), "line one\r\nline two"), false),
+                ("plain '# Title'", new Clip("plain", new(false, true, true), "# Title"), true),
+                ("RTF with a bold word", new Clip("rtf", new(false, true, true, true, false), "w", Rtf: @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\f0\fs20{\b bold} word}"), false),
+            };
+            int n = 0, badUndo = 0, badTyped = 0, badHand = 0, badRedo = 0, badFresh = 0;
+            string fUndo = "", fTyped = "", fHand = "", fRedo = "", fFresh = "";
+            foreach (var (name, c, plain) in kinds)
+            {
+                n++;
+                // (a) a fresh new box, and the box right after the paste: nothing to remove
+                var (d, ole) = NewBoxK();
+                bool freshRemovable = Removable(d);
+                Paste(d, ole, c, plain);
+                string pastedStory = Story(d);
+                string pastedRtf = Rtf(d);                                  // NotePastedNewBox's snapshot
+                if ((freshRemovable || Removable(d)) && badFresh++ == 0) fFresh = $"{name}: removable fresh {freshRemovable}, after the paste {Removable(d)}";
+                // (b) ONE Undo: empty, and the paste is waiting in the redo queue
+                d.Undo();
+                if (!Removable(d) && badUndo++ == 0) fUndo = $"{name}: after one Undo the box shows {Esc(Story(d))}, can redo {d.CanRedo()}";
+                // (c) what a Redo brings back: the snapshot, loaded, is the pasted story
+                var back = Doc(pastedRtf, 0).Doc;
+                if (Story(back).TrimEnd('\r') != pastedStory.TrimEnd('\r') && badRedo++ == 0) fRedo = $"{name}: the snapshot reads {Esc(Story(back))}, the paste left {Esc(pastedStory)}";
+                // (d) typed over the paste, then Undo: the typing goes first (not empty), the next Undo empties it
+                var (d2, ole2) = NewBoxK();
+                Paste(d2, ole2, c, plain);
+                d2.Selection.TypeText("q");
+                d2.Undo();
+                bool afterTyping = Removable(d2);
+                d2.Undo();
+                if ((afterTyping || !Removable(d2)) && badTyped++ == 0) fTyped = $"{name}: after undoing the typing removable {afterTyping}; after the second Undo {Esc(Story(d2))}, can redo {d2.CanRedo()}";
+                // (e) a user empties the box BY HAND: select all, Delete - nothing to redo, not removable
+                var (d3, ole3) = NewBoxK();
+                Paste(d3, ole3, c, plain);
+                d3.Selection.SetRange(0, Story(d3).Length);
+                d3.Selection.SetText(TextSetOptions.None, "");
+                if (string.IsNullOrWhiteSpace(Story(d3)) && Removable(d3) && badHand++ == 0) fHand = $"{name}: emptied by hand, empty, can redo {d3.CanRedo()}, still removable";
+            }
+            Check($"K1 a new box, and the same box right after the paste: nothing to remove ({n} kinds of paste)", badFresh == 0, badFresh == 0 ? "" : $"{badFresh} wrong; first {fFresh}");
+            Check($"K2 ONE Undo after the paste leaves the new box EMPTY with the paste still in the control's redo queue - the state the box is taken off the page in ({n} kinds of paste)",
+                  badUndo == 0, badUndo == 0 ? "" : $"{badUndo} wrong; first {fUndo}");
+            Check($"K3 typed over the paste: the first Undo takes the typing (the pasted text is back, nothing removed), the second empties the box and the paste is waiting to be redone ({n} kinds)",
+                  badTyped == 0, badTyped == 0 ? "" : $"{badTyped} wrong; first {fTyped}");
+            Check($"K4 a box the user EMPTIED BY HAND (select all, Delete) is not taken off: it is empty but there is nothing to redo, so a paste they typed over and deleted does not make the box vanish under their caret ({n} kinds)",
+                  badHand == 0, badHand == 0 ? "" : $"{badHand} wrong; first {fHand}");
+            Check($"K5 the RTF read right after the paste, loaded into a new box, is the pasted text - what Redo brings back after the box has been taken off ({n} kinds)",
+                  badRedo == 0, badRedo == 0 ? "" : $"{badRedo} wrong; first {fRedo}");
+            bool table = true;
+            foreach (bool e in new[] { false, true })
+            foreach (bool r in new[] { false, true })
+            foreach (bool top in new[] { false, true })
+                table &= PasteRoute.PastedBoxUndone(e, r, top) == (e && r && top);
+            Check("K6 PasteRoute.PastedBoxUndone is true exactly when the box is empty, there is something to redo, and the box's creation is the last page action (8 combinations)", table);
         }
 
         Console.WriteLine();

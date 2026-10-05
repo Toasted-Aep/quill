@@ -239,6 +239,32 @@ public static class PasteRoute
         return PasteAction.BoxDefault;
     }
 
+    /// <summary>CONCEPTS-REF 59.42 (the owner's ruling of 2026-10-05, screen run 29
+    /// step 16): ONE CTRL+Z AFTER TEXT PASTED AS A NEW CANVAS BOX REMOVES THE
+    /// WHOLE BOX, as if the paste never happened. The box a paste made has two
+    /// undo layers - its creation on Quill's page history and the text in the
+    /// control's own undo group - and the control's Ctrl+Z only ever reached the
+    /// second: the first press emptied the box, the second did nothing, and the
+    /// empty box went only when it was left.
+    ///
+    /// <para>Whether the key reaches the control before or after the window's
+    /// Ctrl+Z accelerator is not known (59.4: the accelerator's Handled did not
+    /// stop the box's own paste), so nothing here depends on the key. The box
+    /// raises <c>TextChanged</c> when its own undo has run; when the box is EMPTY
+    /// again and the control still has something to REDO (so it was undone, not
+    /// emptied by hand: a Delete leaves nothing to redo), and the box's creation
+    /// is still the last thing on the page's history, the box is taken off
+    /// through that history - <c>InkSurface.Undo</c> - so Redo brings it back
+    /// with the pasted text and the save round-trips it.</para></summary>
+    /// <param name="empty">The box's text is empty (the test an empty box is
+    /// discarded by).</param>
+    /// <param name="canRedo">The control's own redo queue holds the undone
+    /// paste.</param>
+    /// <param name="creationIsLastAction">Page history's top is this box's
+    /// creation - nothing (a move, a stroke) was done after it.</param>
+    public static bool PastedBoxUndone(bool empty, bool canRedo, bool creationIsLastAction)
+        => empty && canRedo && creationIsLastAction;
+
     /// <summary>The canvas right-click menu's Paste.</summary>
     /// <param name="boxFocused">§59.19 (older bug): a box was focused when the
     /// menu OPENED and is still on the page (<see cref="MenuBoxFocused"/>) -

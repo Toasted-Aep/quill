@@ -1180,6 +1180,7 @@ public sealed class InkSurface : UserControl
         var act = UndoManager.PeekUndo;
         bool touchesText = act?.TouchesText ?? true;
         FlushTexts();
+        _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it
         UndoManager.Undo(_page);
         _gridDirty = true;
         ClearSelection();
@@ -9140,6 +9141,104 @@ public sealed class InkSurface : UserControl
         return SpawnTextBox(at, null);
     }
 
+    // =======================================================================
+    // 59.42: a box that a PASTE made
+    // =======================================================================
+
+    /// <summary>The box a paste made (a new box at the pointer or the click
+    /// point, or a pending Text caret materialised for the paste), the model it
+    /// belongs to, and its RTF as the paste left it - what Redo has to bring
+    /// back, because the control's own undo has emptied the live box by the
+    /// time the box is taken off the page.</summary>
+    private sealed record PasteBorn(TextElement Text, RichEditBox Box, string PastedRtf);
+
+    private PasteBorn? _pasteBorn;
+
+    /// <summary>One-shot, set only around <see cref="RemovePastedBoxIfUndone"/>'s
+    /// call of <see cref="Undo"/>: run after the flush, before the history pop,
+    /// so the model holds the pasted text when the page history takes the box
+    /// off - the flush itself would have stored the emptied box.</summary>
+    private Action? _afterUndoFlush;
+
+    /// <summary>59.42: the text a paste put in <paramref name="box"/> is in; the
+    /// box is the one that paste made. From now until it is undone away, the
+    /// control's undo back to empty takes the whole box off the page.</summary>
+    public void NotePastedNewBox(RichEditBox box)
+    {
+        if (_page == null) return;
+        foreach (var (id, ui) in _textUi)
+        {
+            if (!ReferenceEquals(ui.Box, box)) continue;
+            var t = _page.Texts.FirstOrDefault(x => x.Id == id);
+            if (t == null) return;
+            try
+            {
+                box.Document.GetText(TextGetOptions.FormatRtf, out string rtf);
+                _pasteBorn = new PasteBorn(t, box, rtf);
+            }
+            catch { _pasteBorn = null; }
+            return;
+        }
+    }
+
+    /// <summary>59.42: the box's own undo has run (its <c>TextChanged</c>). If it
+    /// left the box empty with the undone paste still to redo, and the box's
+    /// creation is the last page action, the box goes through page history -
+    /// <see cref="Undo"/> - as if the paste had never happened; the next Ctrl+Z
+    /// then undoes what came before. The decision is
+    /// <see cref="PasteRoute.PastedBoxUndone"/>.</summary>
+    private void RemovePastedBoxIfUndone(PasteBorn pb)
+    {
+        if (!ReferenceEquals(_pasteBorn, pb) || _page == null) return;
+        if (!IsLiveTextBox(pb.Box)) { _pasteBorn = null; return; }
+        bool empty, canRedo;
+        try
+        {
+            pb.Box.Document.GetText(TextGetOptions.None, out string plain);
+            empty = string.IsNullOrWhiteSpace(plain);
+            canRedo = pb.Box.Document.CanRedo();
+        }
+        catch { return; }
+        bool creationOnTop = UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);
+        if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;
+        _pasteBorn = null;
+        try
+        {
+            _afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;
+            Undo();
+        }
+        finally { _afterUndoFlush = null; }
+    }
+
+    /// <summary>59.42 (run 29 step 16: a markdown heading pasted as a NEW box was
+    /// 12 pt bold, 20 pt inside an existing box): completes once the box has been
+    /// through its template - its <c>Loaded</c> - or after
+    /// <see cref="BoxLoadWaitMs"/>. A box built a moment ago has not had its
+    /// template applied, and 40.5 and 46.1 measured what the template does to a
+    /// document at that point (<c>Foreground</c> pushed in, run colours
+    /// flattened, already done by the first <c>Loaded</c>); text inserted before
+    /// that is formatted by the flatten, not by the paste. Waiting is what an
+    /// existing box has already done.</summary>
+    public async Task WhenBoxLoadedAsync(RichEditBox box)
+    {
+        if (box.IsLoaded) return;
+        var loaded = new TaskCompletionSource();
+        RoutedEventHandler? h = null;
+        h = (_, _) => { box.Loaded -= h; loaded.TrySetResult(); };
+        box.Loaded += h;
+        await Task.WhenAny(loaded.Task, Task.Delay(BoxLoadWaitMs));
+        box.Loaded -= h;
+        // ...and one idle tick more, so layout after Loaded has run too (46.2
+        // read the document at a Low-priority tick for the same reason).
+        var settled = new TaskCompletionSource();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => settled.TrySetResult());
+        await Task.WhenAny(settled.Task, Task.Delay(BoxLoadWaitMs));
+    }
+
+    /// <summary>How long <see cref="WhenBoxLoadedAsync"/> waits for a box that
+    /// never loads (a hidden layer): the paste then goes in anyway.</summary>
+    public const int BoxLoadWaitMs = 750;
+
     /// <summary>Rotates the focused text box by the given delta in degrees (#20).</summary>
     public void RotateActiveText(double deltaDeg)
     {
@@ -10695,6 +10794,10 @@ public sealed class InkSurface : UserControl
             // ink cache, which stuttered text entry on big pages (#13-batch4)
             _inkCacheTextOnly = true;
             try { ContentChanged?.Invoke(); } finally { _inkCacheTextOnly = false; }
+            // 59.42: a box a paste made, undone back to empty, goes whole. Only
+            // that box, and only after the control's own undo has run.
+            if (_pasteBorn is { } pb && ReferenceEquals(pb.Box, box))
+                DispatcherQueue.TryEnqueue(() => RemovePastedBoxIfUndone(pb));
         };
         box.LostFocus += (_, _) =>
         {
