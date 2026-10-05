@@ -113,7 +113,10 @@ internal static class StripScroll
     /// <para>§59.28: measured from the target of the scroll still in flight
     /// (<see cref="WheelRoute.PanelFrom"/>), not from the live offset, so fast
     /// notches add up instead of re-asking for the target the panel is already
-    /// animating to.</para></summary>
+    /// animating to. §59.43 (run 29): the target is forgotten only when the
+    /// panel settles AT it (<see cref="WheelRoute.ForgetPending"/>), not on the
+    /// final event of an animation this very call interrupted, and a notch is
+    /// the panel's own step, <see cref="WheelRoute.PanelStep"/>.</para></summary>
     private static void ScrollPanel(ScrollViewer strip, int wheelDelta)
     {
         DependencyObject? at = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(strip);
@@ -124,7 +127,7 @@ internal static class StripScroll
                 var flight = InFlight(panel);
                 double from = WheelRoute.PanelFrom(panel.VerticalOffset, flight.Live());
                 double? y = WheelRoute.PanelTarget(panel.ScrollableHeight, from,
-                                                    wheelDelta, WheelRoute.PanelPerNotch);
+                                                    wheelDelta, WheelRoute.PanelStep(panel.ViewportHeight));
                 if (y is { } to && panel.ChangeView(null, to, null, false)) flight.Set(to);
                 return;
             }
@@ -141,6 +144,10 @@ internal static class StripScroll
         private long _at;
         public void Set(double target) { _target = target; _at = Environment.TickCount64; }
         public void Clear() => _target = null;
+        /// <summary>The target, trusted or not (<see cref="Live"/> adds the age limit).</summary>
+        public double? Target => _target;
+        /// <summary>Milliseconds since Quill's last <c>ChangeView</c> for it.</summary>
+        public long AgeMs => Environment.TickCount64 - _at;
         /// <summary>The target, while it is still trusted.</summary>
         public double? Live() =>
             _target is { } t && Environment.TickCount64 - _at <= WheelRoute.PendingLifetimeMs ? t : null;
@@ -153,10 +160,17 @@ internal static class StripScroll
         if (_flights.TryGetValue(panel, out var f)) return f;
         f = new PanelFlight();
         _flights.Add(panel, f);
-        // The final ViewChanged is the panel settling - at the target, or
-        // wherever a scrollbar drag or a key took it instead - and either way
-        // the next notch is measured from where it really is.
-        panel.ViewChanged += (_, e) => { if (!e.IsIntermediate) f.Clear(); };
+        // §59.43 (run 29): a final ViewChanged is NOT always the panel settling.
+        // ChangeView on a panel that is already animating ends the old animation
+        // with a final event of its own, offset mid-way, so clearing on every
+        // final event forgot the target on every fast notch. It is forgotten
+        // when the panel is AT it, or when the event comes well after Quill's
+        // own call with the panel elsewhere (a scrollbar drag, a key).
+        panel.ViewChanged += (_, e) =>
+        {
+            if (e.IsIntermediate || f.Target is not { } target) return;
+            if (WheelRoute.ForgetPending(panel.VerticalOffset, target, f.AgeMs)) f.Clear();
+        };
         return f;
     }
 

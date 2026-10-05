@@ -13,9 +13,14 @@ using static QuillProof.SourcePins;
 //   Part B2 and a model of how one notch is routed, which shows a plain notch
 //           reaching the PANEL (round 1 left it to a ScrollViewer that, on
 //           screen, turned it sideways).
-//   Part B3 (§59.28) fast plain notches add up: each is measured from the
-//           target still in flight (WheelRoute.PanelFrom), in a model of the
-//           animated scroll.
+//   Part B3 (§59.28, corrected in round 6, §59.43) fast plain notches add up:
+//           each is measured from the target still in flight
+//           (WheelRoute.PanelFrom), in a model of the animated scroll that
+//           now raises what screen run 29 saw WinUI raise - the final
+//           ViewChanged of an animation a new ChangeView interrupted - and is
+//           held to run 29's numbers: round 3's rule loses notches at 20 ms
+//           gaps (134-260 DIP for five, run 29), the shipped rule moves the
+//           panel exactly as far as the panel's own wheel (324.0).
 //   Part A3 (§59.28) every pane whole, clear of the dial and of each other at
 //           the MAXIMIZED canvases the screen run uses, and at the
 //           small-window extras.
@@ -399,7 +404,7 @@ bool round2 = true;
         if (round2 && overContent && plainTakes)
         {
             seen = true;
-            if (WheelRoute.PanelTarget(panelScrollable, panelOff, delta, WheelRoute.PanelPerNotch) != null) panel++;
+            if (WheelRoute.PanelTarget(panelScrollable, panelOff, delta, WheelRoute.PanelStep(648)) != null) panel++;
             handled = true;
         }
         // 2. the strip ScrollViewer's own wheel handling (screen run 27)
@@ -407,7 +412,7 @@ bool round2 = true;
         // 3. StripScroll's handler (handledEventsToo)
         if (round2 && plainTakes)
         {
-            if (!seen && WheelRoute.PanelTarget(panelScrollable, panelOff, delta, WheelRoute.PanelPerNotch) != null) panel++;
+            if (!seen && WheelRoute.PanelTarget(panelScrollable, panelOff, delta, WheelRoute.PanelStep(648)) != null) panel++;
             handled = true;
         }
         else if (!plainTakes)
@@ -438,9 +443,9 @@ bool round2 = true;
     }
     Console.WriteLine($"  {(bad == 0 ? "PASS" : "FAIL")}  {total} notches: a plain notch scrolls the panel once and never the carousel it is over; Shift/tilt move the carousel only");
     if (bad > 0) failed = true;
-    double? down = WheelRoute.PanelTarget(744, 0, -120, WheelRoute.PanelPerNotch);
-    double? up = WheelRoute.PanelTarget(744, 0, 120, WheelRoute.PanelPerNotch);
-    double? atEnd = WheelRoute.PanelTarget(744, 744, -120, WheelRoute.PanelPerNotch);
+    double? down = WheelRoute.PanelTarget(744, 0, -120, WheelRoute.PanelStep(648));
+    double? up = WheelRoute.PanelTarget(744, 0, 120, WheelRoute.PanelStep(648));
+    double? atEnd = WheelRoute.PanelTarget(744, 744, -120, WheelRoute.PanelStep(648));
     bool dirOk = down is { } d && d > 0 && up == null && atEnd == null;
     Console.WriteLine($"  {(dirOk ? "PASS" : "FAIL")}  PanelTarget: wheel down moves the panel toward its end ({down}), up at the top and down at the end do nothing");
     if (!dirOk) failed = true;
@@ -449,49 +454,81 @@ Console.WriteLine();
 
 // =====================================================================
 // Part B3: fast plain notches over a Settings carousel ADD UP (§59.28,
-// TODO 8.24, the round 2 review)
+// TODO 8.24, the round 2 review; corrected to screen run 29 in §59.43)
 // =====================================================================
-// Round 2 measured each notch from the panel's LIVE VerticalOffset and handed
-// the target to an ANIMATED ChangeView; a notch landing mid-animation re-asked
-// for nearly the same target, so fast notches under-scrolled. StripScroll now
-// measures from the target still in flight (WheelRoute.PanelFrom) and forgets
-// it when the panel settles (the final ViewChanged). The model below animates
-// the panel (30 % of the remaining distance per 10 ms frame, settling within
-// half a DIP, then raising the final ViewChanged) and sends notches either
-// fast (one frame apart) or slowly (40 frames apart). It checks the ARITHMETIC
-// of the fix; that WinUI's animation and ViewChanged behave like this model is
-// the screen run's to establish.
-// NEGATIVE CONTROL -p:Negative=WHEELFAST: round 2 (from the live offset).
+// SCREEN RUN 29 (2026-10-04, step 2, maximized, the injected wheel):
+//   five notches that START over a carousel, panel offset after them
+//     20 ms gaps  : 134.0, 134.0 (rect-checked), 177.6, 197.3, 194.2, 136.0 DIP
+//     10 ms, 35 ms: 249.2, 259.6
+//     400 ms gaps : 268 (rect-checked), 278.3, 307.4
+//   five notches over the panel's OWN margin (no carousel)
+//     20 ms gaps  : 324.0, 324.0      400 ms: 321.9
+// Round 3's model forgot the pending target on every final ViewChanged. WinUI
+// raises a final ViewChanged for the view a new ChangeView interrupts, with the
+// offset still mid-animation, so every fast notch's own call forgot the target
+// the last one had set, and the next notch was measured from the live offset:
+// notches were LOST. (The slow trials were 48 a notch for the notches that
+// started over a carousel and the panel's own 64.8 for the ones after the
+// panel had scrolled out from under the pointer - hence 268 to 307, not 240.)
+// The model below animates the panel (30 % of the remaining distance per
+// 10 ms frame, settling within half a DIP), delivers the interrupted view's
+// final event on the frame after the interrupting call - as run 29 requires -
+// and raises the settle event at the end. It checks the ARITHMETIC and the
+// ARRIVAL ORDER; that WinUI's animation behaves like this model beyond that
+// is the screen run's to establish.
+// NEGATIVE CONTROLS: -p:Negative=WHEELFAST restates round 3's rule (any final
+// event forgets the target); -p:Negative=WHEELSTEP restates round 2 and 3's
+// 48 DIP a notch, which is not the panel's own step.
 #if NEGATIVE_WHEELFAST
-Console.WriteLine("== B3. FAST NOTCHES ADD UP  ***NEGATIVE CONTROL: round 2 (each notch from the live offset)*** ==");
+Console.WriteLine("== B3. FAST NOTCHES ADD UP  ***NEGATIVE CONTROL: round 3 (any final ViewChanged forgets the target)*** ==");
+#elif NEGATIVE_WHEELSTEP
+Console.WriteLine("== B3. FAST NOTCHES ADD UP  ***NEGATIVE CONTROL: round 3's step (48 DIP a notch)*** ==");
 #else
-Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§59.28, TODO 8.24) ==");
+Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§59.28, §59.43, TODO 8.24) ==");
 #endif
 {
     const double scrollable = 744;              // Workspace, screen run 27 (2 notches = 12.9 %)
-    const double per = WheelRoute.PanelPerNotch;
+    const double viewport = 648;                // the panel's viewport at the maximized size, run 29: 1296 px at 200 %
+#if NEGATIVE_WHEELSTEP
+    double per = 48;
+#else
+    double per = WheelRoute.PanelStep(viewport);
+#endif
     double live = 0; double? anim = null, pending = null;
-    void Frames(int n)
-    {
-        for (int i = 0; i < n && anim is { } a; i++)
-        {
-            live += (a - live) * 0.3;
-            if (Math.Abs(a - live) < 0.5) { live = a; anim = null; pending = null; }   // the final ViewChanged
-        }
-    }
-    void Notch(int delta)
+    long now = 0, setAt = 0, calledAt = long.MinValue / 2;
+    int interrupted = 0;                        // final events of interrupted views, delivered next frame
+    void Final(double offset)
     {
 #if NEGATIVE_WHEELFAST
-        double from = live;
+        pending = null;                         // round 3: every final ViewChanged is "the panel settled"
 #else
-        double from = WheelRoute.PanelFrom(live, pending);
+        if (pending is { } p && WheelRoute.ForgetPending(offset, p, now - calledAt)) pending = null;
 #endif
+    }
+    void Frame()
+    {
+        now += 10;
+        for (; interrupted > 0; interrupted--) Final(live);          // the interrupted view's final event
+        if (pending != null && now - setAt > WheelRoute.PendingLifetimeMs) pending = null;
+        if (anim is { } a)
+        {
+            live += (a - live) * 0.3;
+            if (Math.Abs(a - live) < 0.5) { live = a; anim = null; Final(live); }   // settled
+        }
+    }
+    void Frames(int n) { for (int i = 0; i < n; i++) Frame(); }
+    void Notch(int delta)
+    {
+        double from = WheelRoute.PanelFrom(live, pending);
         var to = WheelRoute.PanelTarget(scrollable, from, delta, per);
-        if (to is { } t) { anim = t; pending = t; }
+        if (to is not { } tgt) return;
+        if (anim != null) interrupted++;       // ChangeView on a moving panel ends the old animation
+        anim = tgt; calledAt = now;            // panel.ChangeView(null, to, null, false)
+        pending = tgt; setAt = now;            // flight.Set(to), straight after the call
     }
     double Run(double start, IEnumerable<int> deltas, int gap)
     {
-        live = start; anim = null; pending = null;
+        live = start; anim = null; pending = null; interrupted = 0; now = 0; calledAt = long.MinValue / 2;
         foreach (var d in deltas) { Notch(d); Frames(gap); }
         Frames(10_000);
         return live;
@@ -503,26 +540,74 @@ Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§
         if (!ok) failed = true;
     }
     var down5 = Enumerable.Repeat(-120, 5).ToArray();
-    Expect("five fast notches down from the top", Run(0, down5, 1), 5 * per);
-    Expect("five slow notches down from the top", Run(0, down5, 40), 5 * per);
-    Expect("twenty fast notches down stop at the end", Run(0, Enumerable.Repeat(-120, 20), 1), scrollable);
-    Expect("three fast down then three fast up return to the top", Run(0, new[] { -120, -120, -120, 120, 120, 120 }, 1), 0);
-    Expect("five fast notches down from 700 stop at the end", Run(700, down5, 1), scrollable);
+    // 1. the panel's own step, from run 29: 324.0 for five notches at a 648 DIP viewport
+    {
+        bool ok = Math.Abs(per * 5 - 324.0) < 0.5 && Math.Abs(WheelRoute.PanelStep(viewport) - 64.8) < 1e-9;
+        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  a notch is the panel's own step: {per:F1} DIP at a {viewport} DIP viewport, five notches {per * 5:F1} (run 29: the panel's own wheel moved it 324.0, 324.0 and 321.9)");
+        if (!ok) failed = true;
+    }
+    // 2. fast == slow == the panel's own wheel, at every gap
+    foreach (int gap in new[] { 1, 2, 3, 4, 10, 40 })
+        Expect($"five notches down from the top, {gap * 10} ms apart", Run(0, down5, gap), 5 * per);
+    Expect("twenty fast notches down stop at the end", Run(0, Enumerable.Repeat(-120, 20), 2), scrollable);
+    Expect("three fast down then three fast up return to the top", Run(0, new[] { -120, -120, -120, 120, 120, 120 }, 2), 0);
+    Expect("five fast notches down from 700 stop at the end", Run(700, down5, 2), scrollable);
     Expect("two notches in one frame each, from 200", Run(200, new[] { -120, -120 }, 1), 200 + 2 * per);
     {
-        // A scrollbar drag lands mid-animation: the panel settles where the
-        // user put it and the next notch is measured from THERE.
-        live = 0; anim = null; pending = null;
-        Notch(-120); Frames(1); Notch(-120); Frames(1);
-        live = 100; anim = null; pending = null;     // the drag's final ViewChanged
+        // 3. the panel settles and the user drags the scrollbar: the next notch
+        // is measured from where the panel really is.
+        live = 0; anim = null; pending = null; interrupted = 0; now = 0; calledAt = long.MinValue / 2;
+        Notch(-120); Frames(1); Notch(-120); Frames(14);     // 150 ms after the last call, still moving
+        live = 100; anim = null; Final(live);                // the drag's final ViewChanged, late and elsewhere
         Notch(-120); Frames(10_000);
         Expect("a notch after a scrollbar drag to 100", live, 100 + per);
     }
+    // 4. the model against run 29's FAST trials: round 3's rule (forget on any
+    // final event), at the old 48 a notch, loses notches at 20 ms gaps and is
+    // not lossy at 400 ms - which is what the screen saw. Restated here, not the
+    // shipped rule, and compared as a band: run 29's trials ranged from 134 to
+    // 260 DIP with the injected timing's jitter.
+    {
+        double Round3(int gap, double step)
+        {
+            double lv = 0, tick = 0; double? an = null, pend = null; int intr = 0;
+            void Fin() => pend = null;
+            void Fr()
+            {
+                tick += 10;
+                for (; intr > 0; intr--) Fin();
+                if (an is { } a) { lv += (a - lv) * 0.3; if (Math.Abs(a - lv) < 0.5) { lv = a; an = null; Fin(); } }
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                double from = pend ?? lv;
+                var to = Math.Clamp(from + step, 0, scrollable);
+                if (an != null) intr++;
+                an = to; pend = to;
+                for (int g = 0; g < gap; g++) Fr();
+            }
+            for (int g = 0; g < 10_000; g++) Fr();
+            return lv;
+        }
+        var fastBand = new[] { 1, 2, 3, 4 }.Select(g => Round3(g, 48)).ToArray();
+        double slowRound3 = Round3(40, 48);
+        bool lossy = fastBand.Any(v => v >= 134 && v <= 260) && fastBand.All(v => v < 5 * 48 + 0.5) && fastBand.Min() < 5 * 48 - 20;
+        bool slowOk = Math.Abs(slowRound3 - 240) < 0.5;
+        Console.WriteLine($"  {(lossy && slowOk ? "PASS" : "FAIL")}  the model reproduces run 29's fast loss under round 3's rule: five notches at 48, gaps 10/20/30/40 ms end at {string.Join(", ", fastBand.Select(v => v.ToString("F0")))} DIP (run 29: 134 to 260), slow 400 ms ends at {slowRound3:F0} (240 when nothing interferes)");
+        if (!(lossy && slowOk)) failed = true;
+    }
+    // 5. the helpers
     double? fromNone = WheelRoute.PanelFrom(123, null), fromPending = WheelRoute.PanelFrom(123, 456);
     long life = WheelRoute.PendingLifetimeMs;
     bool fromOk = fromNone == 123 && fromPending == 456 && life > 0 && life <= 2000;
     Console.WriteLine($"  {(fromOk ? "PASS" : "FAIL")}  PanelFrom: the live offset with nothing in flight, the pending target otherwise; a pending target is trusted {WheelRoute.PendingLifetimeMs} ms at most");
     if (!fromOk) failed = true;
+    bool forget = WheelRoute.ForgetPending(300, 300.2, 10)                 // settled at the target: forget
+               && !WheelRoute.ForgetPending(150, 300, 10)                  // the interrupted animation's own end, mid-way, right after our call: keep
+               && !WheelRoute.ForgetPending(150, 300, WheelRoute.InterruptEventMs)
+               && WheelRoute.ForgetPending(150, 300, WheelRoute.InterruptEventMs + 1);   // a later final event elsewhere: someone else moved the panel
+    Console.WriteLine($"  {(forget ? "PASS" : "FAIL")}  ForgetPending: forgets when the panel is at the target or when a final event arrives more than {WheelRoute.InterruptEventMs} ms after Quill's own call with the panel elsewhere; keeps it for the interrupted view's own final event");
+    if (!forget) failed = true;
 }
 Console.WriteLine();
 
@@ -645,14 +730,19 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
             PinIn(strip, "private static void ScrollPanel(ScrollViewer strip, int wheelDelta)",
                   "var flight = InFlight(panel);",
                   "double from = WheelRoute.PanelFrom(panel.VerticalOffset, flight.Live());",
-                  "WheelRoute.PanelTarget(panel.ScrollableHeight, from, wheelDelta, WheelRoute.PanelPerNotch);",
+                  "WheelRoute.PanelTarget(panel.ScrollableHeight, from, wheelDelta, WheelRoute.PanelStep(panel.ViewportHeight));",
                   "if (y is { } to && panel.ChangeView(null, to, null, false)) flight.Set(to);")),
         ("StripScroll.ScrollPanel no longer measures a notch from the live offset alone",
             AbsentIn(strip, "private static void ScrollPanel(ScrollViewer strip, int wheelDelta)",
                      "WheelRoute.PanelTarget(panel.ScrollableHeight, panel.VerticalOffset,")),
-        ("StripScroll.InFlight forgets the target when the panel settles",
+        ("StripScroll.InFlight forgets the target only when the panel settles AT it or someone else moved it (§59.43), not on every final ViewChanged",
             PinIn(strip, "private static PanelFlight InFlight(ScrollViewer panel)",
-                  "panel.ViewChanged += (_, e) => { if (!e.IsIntermediate) f.Clear(); };")),
+                  "panel.ViewChanged += (_, e) => {",
+                  "if (e.IsIntermediate || f.Target is not { } target) return;",
+                  "if (WheelRoute.ForgetPending(panel.VerticalOffset, target, f.AgeMs)) f.Clear();")),
+        ("StripScroll.InFlight no longer clears the target on every final ViewChanged (round 3's rule, the one that lost notches on screen)",
+            AbsentIn(strip, "private static PanelFlight InFlight(ScrollViewer panel)",
+                     "{ if (!e.IsIntermediate) f.Clear(); }")),
         ("CanvasPane pads its plate by the constants PlacementProof reads",
             PinIn(CodeOf("src", "Quill", "Controls", "CanvasPane.cs"),
                   "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",

@@ -65,10 +65,25 @@ public static class WheelRoute
     // which the event reaches first - and the PANEL is scrolled by it here.
     // =====================================================================
 
-    /// <summary>DIPs one wheel notch scrolls the Settings panel when Quill
-    /// scrolls it on the carousel's behalf. Three lines of about 16 DIP, the
-    /// Windows default; not measured against WinUI's own step.</summary>
-    public const double PanelPerNotch = 48;
+    /// <summary>§59.43 (round 6, screen run 29 step 2): THE PANEL'S OWN WHEEL
+    /// STEP, as a fraction of its viewport's height. Rounds 2 and 3 scrolled 48
+    /// DIP a notch - "three lines of about 16 DIP, not measured against WinUI's
+    /// own step". Run 29 measured the panel's own wheel (the pointer over its left
+    /// margin, no carousel): five notches moved it 324.0 DIP and 324.0 DIP at
+    /// 20 ms gaps and 321.9 at 400 ms, 64.8 a notch, at a viewport of 648 DIP
+    /// (1296 px at 200 %) - one tenth of the viewport. So a notch that starts over
+    /// a carousel now moves the panel as far as one that does not; with 48, the
+    /// slow trials of run 29 (268 to 307 DIP) were a mixture, because the panel
+    /// scrolls out from under a pointer that started on a carousel and the later
+    /// notches were then native ones. "One tenth" is an inference from that one
+    /// viewport size, not a statement from WinUI; the screen run records the
+    /// panel's own step again.</summary>
+    public const double PanelNotchFraction = 0.10;
+
+    /// <summary>DIPs one notch moves a panel whose viewport is
+    /// <paramref name="viewportHeight"/> tall - <see cref="PanelNotchFraction"/>
+    /// of it.</summary>
+    public static double PanelStep(double viewportHeight) => viewportHeight * PanelNotchFraction;
 
     /// <summary>Whether a notch over a strip belongs to the panel behind it: a
     /// plain vertical wheel over a strip that does not take it (Settings).</summary>
@@ -107,6 +122,34 @@ public static class WheelRoute
 
     /// <summary>How long a pending target is trusted with no settle event -
     /// far longer than an animated ChangeView takes, short enough that a lost
-    /// settle event cannot make a later, unrelated notch jump.</summary>
+    /// settle event cannot make a later, unrelated notch jump. Counted from the
+    /// LAST notch, which refreshes it.</summary>
     public const long PendingLifetimeMs = 1000;
+
+    // =====================================================================
+    // §59.43 (round 6, screen run 29 step 2): ROUND 3's MODEL WAS WRONG ON
+    // WINUI. It forgot the pending target on EVERY final ViewChanged, on the
+    // reading that a final event means "the panel settled at the target". A
+    // ChangeView that supersedes a running animation raises the final
+    // ViewChanged of the view it interrupted, with the offset still
+    // mid-animation: with notches 20 ms apart every notch's own call made the
+    // previous animation end, the pending target was forgotten, and the next
+    // notch was measured from the live offset again - five notches moved the
+    // panel 134 to 260 DIP where the panel's own wheel moves it 324.0 (run 29).
+    // =====================================================================
+
+    /// <summary>How long after Quill's own <c>ChangeView</c> a final
+    /// <c>ViewChanged</c> that is NOT at the target is still taken to be the
+    /// interrupted animation's own end - a frame or two - rather than someone
+    /// else (a scrollbar drag, a key) having moved the panel.</summary>
+    public const long InterruptEventMs = 120;
+
+    /// <summary>Whether a FINAL <c>ViewChanged</c> forgets the pending target:
+    /// when the panel is at it (settled where Quill sent it), or when the event
+    /// comes later than <see cref="InterruptEventMs"/> after Quill's last
+    /// <c>ChangeView</c> and the panel is somewhere else (the user moved it). A
+    /// final event right after Quill's own call, with the panel elsewhere, is
+    /// the interrupted animation ending and forgets nothing.</summary>
+    public static bool ForgetPending(double liveOffset, double pendingTarget, long msSinceOurChangeView)
+        => System.Math.Abs(liveOffset - pendingTarget) < 0.5 || msSinceOurChangeView > InterruptEventMs;
 }
