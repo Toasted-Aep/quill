@@ -1105,7 +1105,10 @@ Pin("(round 6, 59.42) the box is taken off through PAGE HISTORY - Undo, with the
     "canRedo = pb.Box.Document.CanRedo();",
     "UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);",
     "if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;",
-    "_afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;", "Undo();");
+    "_afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;", "Undo();",
+    "try { Focus(FocusState.Programmatic); } catch { }");
+Check("D (round 6, 59.42) the wait for a box's Loaded is 750 ms at most (a value, so a zero or a huge one is red)",
+      Count(ink, "public const int BoxLoadWaitMs = 750;") == 1);
 Pin("(round 6, 59.42) Undo runs the one-shot hook AFTER the flush and BEFORE the history pop, so the model holds the pasted text when the box comes off",
     ink, "public void Undo()",
     "FlushTexts();", "_afterUndoFlush?.Invoke();", "UndoManager.Undo(_page);");
