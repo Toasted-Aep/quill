@@ -983,6 +983,15 @@ Pin("(round 4, 59.35; round 6 adds the catch, the round 5 review's mutant N2) th
     mw, "private bool OtherTextInputFocused",
     "FocusManager.GetFocusedElement(RootGrid.XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox",
     "catch { return false; }");
+// Round 6 (59.46): the premise of the RETIRED ruling "the menu's Paste goes into a
+// pending caret" is that no right-click reaches the menu with a caret still
+// pending: the press that opens the menu dismisses it first (run 29 steps 18
+// and E4). Pinned, so that a change to the press handler that kept the caret
+// alive across a right-click is noticed - the menu's Paste would then meet a
+// caret again, which the router (ForContextMenu has no caret input) ignores.
+Pin("(round 6, 59.46) every press, a right-click included, dismisses a pending Text caret before anything else is decided",
+    ink, "private void OnPointerPressed(object sender, PointerRoutedEventArgs e)",
+    "if (_page == null || _replaying) return;", "CancelPendingText();", "props.IsRightButtonPressed");
 // Round 6 (the round 5 review's N12): Ctrl+V at a pending caret is routed BEFORE
 // any focus question is asked of a text control, because the caret takes the
 // keyboard focus itself - SetPendingText focuses the surface, which takes it off

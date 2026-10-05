@@ -9206,6 +9206,9 @@ public sealed class InkSurface : UserControl
         {
             _afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;
             Undo();
+            // The box had the keyboard and is gone: the surface takes it, so the
+            // next Ctrl+Z reaches the page history (the ruling's second press).
+            try { Focus(FocusState.Programmatic); } catch { }
         }
         finally { _afterUndoFlush = null; }
     }

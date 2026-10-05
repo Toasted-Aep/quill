@@ -1039,6 +1039,7 @@ static class Proof
                 if ((freshRemovable || Removable(d)) && badFresh++ == 0) fFresh = $"{name}: removable fresh {freshRemovable}, after the paste {Removable(d)}";
                 // (b) ONE Undo: empty, and the paste is waiting in the redo queue
                 d.Undo();
+                Info($"K probe: {name}: after one Undo canUndo={d.CanUndo()} canRedo={d.CanRedo()}");
                 if (!Removable(d) && badUndo++ == 0) fUndo = $"{name}: after one Undo the box shows {Esc(Story(d))}, can redo {d.CanRedo()}";
                 // (c) what a Redo brings back: the snapshot, loaded, is the pasted story
                 var back = Doc(pastedRtf, 0).Doc;
