@@ -45,6 +45,11 @@
                                SetText(FormatRtf), outcome Rtf - words offered
                                as RTF go in as literal text, an empty RTF
                                loses the words (part H, round 4)
+         -p:Negative=STALESAVE  the flush before round 6 (TextTrim.FlushBox
+                               without the pre-edit text): a paste that is
+                               undone stays in the model, so the save keeps
+                               the text the box no longer shows (part J,
+                               round 6, screen run 29 step 6)
          -p:Negative=RTFLITERAL round 4's RTF insert (76d0de0): a payload that
                                starts {\rtf is handed to the engine, which
                                inserts {\rtf, {\rtfx some words, {\rtf2 words}
@@ -90,6 +95,10 @@
     <Compile Include="..\..\src\Quill\Services\BoxPaste.cs" Link="BoxPaste.cs" />
     <Compile Include="..\..\src\Quill\Services\MarkdownRtf.cs" Link="MarkdownRtf.cs" />
     <Compile Include="..\..\src\Quill\Services\PasteRoute.cs" Link="PasteRoute.cs" />
+    <!-- Round 6 (59.41): the flush InkSurface.FlushTexts runs per box, so part J
+         can replay a paste, an Undo and the saves around them. -->
+    <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <Compile Include="..\..\src\Quill\Services\TextTrim.cs" Link="TextTrim.cs" />
   </ItemGroup>
 
 </Project>

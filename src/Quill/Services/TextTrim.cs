@@ -28,6 +28,11 @@ public static class TextTrim
         Written,
         /// <summary>Written, trimmed.</summary>
         Trimmed,
+        /// <summary>59.41: the live document is back at the one the box was
+        /// reached with, and an earlier flush had written an edit over the
+        /// model; the model gets its pre-edit text back
+        /// (<see cref="TextFlushPolicy.StoredToRestore"/>).</summary>
+        Restored,
     }
 
     /// <summary>CONCEPTS-REF 56.9: ONE BOX'S PART OF <c>InkSurface.FlushTexts</c>,
@@ -95,6 +100,47 @@ public static class TextTrim
         }
         toStore = rtf;
         return FlushOutcome.Written;
+    }
+
+    /// <summary>CONCEPTS-REF 59.41 (round 6): <see cref="FlushBox"/> with the
+    /// one thing it cannot do alone - remember what the model held BEFORE the
+    /// first edit this reach wrote over it, so that an Undo (or a deleted
+    /// keystroke) that brings the live box back to the document it was reached
+    /// with puts the same text back into the model. <c>InkSurface.FlushTexts</c>
+    /// carries <paramref name="storedBeforeEdit"/> per box, beside the refused-
+    /// trim latch, and clears it with the reach latches.
+    ///
+    /// <para>A flush that writes (<see cref="FlushOutcome.Written"/> or
+    /// <see cref="FlushOutcome.Trimmed"/>) keeps the model's previous text the
+    /// first time. A flush section 50 would refuse as "not edited"
+    /// (<see cref="FlushOutcome.NotWritten"/>) instead restores it, once, when
+    /// <see cref="TextFlushPolicy.StoredToRestore"/> says the document is the
+    /// baseline and the model is not the pre-edit text; <paramref name="toStore"/>
+    /// is then that text and <paramref name="storedBeforeEdit"/> is cleared, so
+    /// the next edit remembers it afresh. Nothing else changes: the refusal
+    /// stays a refusal for a box that was never written.</para></summary>
+    public static FlushOutcome FlushBox(
+        RichEditTextDocument doc, string? stored, bool reached, bool touched, string? baseline, bool releasing,
+        ref string? refusedLive, ref string? storedBeforeEdit, out string? live, out string? toStore)
+    {
+        var outcome = FlushBox(doc, stored, reached, touched, baseline, releasing, ref refusedLive, out live, out toStore);
+        switch (outcome)
+        {
+            case FlushOutcome.Written:
+            case FlushOutcome.Trimmed:
+                storedBeforeEdit ??= stored ?? string.Empty;
+                break;
+            case FlushOutcome.NotWritten when live != null:
+                string? back = TextFlushPolicy.StoredToRestore(storedBeforeEdit, stored, baseline, live);
+                if (back != null)
+                {
+                    toStore = back;
+                    storedBeforeEdit = null;
+                    return FlushOutcome.Restored;
+                }
+                break;
+        }
+        return outcome;
     }
 
     /// <summary>§56: deletes a released box's trailing empty paragraphs past

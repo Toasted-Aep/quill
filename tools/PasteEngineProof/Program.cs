@@ -45,6 +45,13 @@
 //         every one ({\rtf, {\rtfx some words, {\rtf2 words}, {\rtf some code
 //         in text} are literal text to the engine); one Undo after each
 //         fallback.
+// Part J  (round 6, screen run 29 step 6, TODO 8.20) what is SAVED after an
+//         Undo is what the box shows: the flush InkSurface runs per box
+//         (TextTrim.FlushBox, linked) replayed across a paste, the autosave
+//         after it, the Undo, the autosave after that, the close, a Redo -
+//         the model's text, loaded back, equals the box's, and a box back at
+//         the document it was reached with gets its pre-edit text back
+//         byte for byte (stored run colours kept, nothing re-serialised).
 // Part I  (round 4, the owner's "Stale canvas copy" ruling) a NEW box made
 //         for pasted text: what each kind of text leaves in an empty box that
 //         has only the story's final paragraph, with the caret in the box's
@@ -233,6 +240,8 @@ static class Proof
         Console.WriteLine("  NEGATIVE CONTROL UNDOMERGE: round 3's merge (the block's own mark deleted, the format set after)");
 #elif NEGATIVE_RTFRAW
         Console.WriteLine("  NEGATIVE CONTROL RTFRAW: round 3's RTF insert (any payload through SetText(FormatRtf))");
+#elif NEGATIVE_STALESAVE
+        Console.WriteLine("  NEGATIVE CONTROL STALESAVE: the flush before round 6 (a paste that is undone stays in the model)");
 #elif NEGATIVE_RTFLITERAL
         Console.WriteLine("  NEGATIVE CONTROL RTFLITERAL: round 4's RTF insert (a payload starting {\\rtf is handed to the engine, a literal insert goes unnoticed)");
 #endif
@@ -843,6 +852,134 @@ static class Proof
             }
         }
 
+        // ---- Part J: round 6, what is saved after an Undo ------------------------
+        // Screen run 29, step 6: paste into a focused box, ONE Ctrl+Z (the screen
+        // shows the paste undone), and library.json - re-written 0.2 s later and
+        // again on a polite close - held the pasted text. TextFlushPolicy's
+        // "unedited" test compares the live document with the one the box was
+        // reached with; after an Undo they are the same, while the model already
+        // held the paste from the autosave in between. Replayed here through the
+        // linked TextTrim.FlushBox, in InkSurface's order, on the engine.
+        Console.WriteLine("Part J: what is SAVED after an Undo is what the box shows (round 6, 59.41)");
+        {
+            // The run colours a user chose must survive: a box whose stored RTF has
+            // a red run (\\cf2), the shape section 50 protects.
+            string red = Box("alpha notes").Replace(@"{\colortbl ;\red40\green40\blue40;}", @"{\colortbl ;\red40\green40\blue40;\red200\green30\blue30;}")
+                                         .Replace(@"\cf1\f0\fs24 alpha notes", @"\cf1\f0\fs24 alpha \cf2 notes\cf1 ");
+            var seeds = new (string Name, string Rtf, int S, int E)[]
+            {
+                ("alpha notes, caret after 'alpha '", Box("alpha notes"), 6, 6),
+                ("alpha notes, caret at the end", Box("alpha notes"), 11, 11),
+                ("alpha notes, 'notes' selected", Box("alpha notes"), 6, 11),
+                ("an empty box", Box(""), 0, 0),
+                ("seed box A (48 empty lines), the empty line at 12", Lines(false, seedA.ToArray()), 12, 12),
+                ("a box with a red run the user chose", red, 6, 6),
+            };
+            var pastes = new (string Name, Clip C, bool Plain)[]
+            {
+                ("markdown block '# Title' + a bullet", M("# Title\n- one"), false),
+                ("markdown bullets", M("- a\n- b"), false),
+                ("inline markdown '**b** word'", M("**b** word"), false),
+                ("plain words", new Clip("words", new(false, true, false), "plain words"), false),
+                ("plain '# Title' (Paste as plain text)", new Clip("plain", new(false, true, false), "# Title"), true),
+                ("RTF with a bold word", new Clip("rtf", new(false, true, false, true, false), "w", Rtf: @"{\rtf1\ansi{\fonttbl{\f0\fswiss Arial;}}\f0\fs20{\b bold} word}"), false),
+            };
+            int n = 0, sameBase = 0, badShown = 0, badBack = 0, badRedo = 0, badFirst = 0;
+            string firstShown = "", firstBack = "", firstRedo = "", firstFirst = "";
+            foreach (var (sname, srtf, s0, e0) in seeds)
+            foreach (var (pname, c, plain) in pastes)
+            {
+                var b = new Sim(srtf, 0);
+                Reach(b);                                            // GotFocus: the reach baseline
+                b.D.Selection.SetRange(s0, e0);
+                Paste(b.D, b.Ole, c, plain);
+                n++;
+                string pastedShown = Shown(b);
+                Flush(b, false);                                     // the autosave after the paste
+                if (Saved(b) != pastedShown && badFirst++ == 0) firstFirst = $"{sname} + {pname}: saved {Esc(Saved(b))} but the box shows {Esc(pastedShown)}";
+                b.D.Undo();                                          // ONE Ctrl+Z
+                bool back = Rtf(b.D) == b.Baseline;
+                if (back) sameBase++;
+                Flush(b, false);                                     // the autosave 0.2 s after the undo
+                bool ok1 = Saved(b) == Shown(b) && (!back || b.Model == b.Original);
+                Flush(b, true);                                      // the polite close, the box still focused
+                bool ok2 = Saved(b) == Shown(b) && (!back || b.Model == b.Original);
+                if (!(ok1 && ok2) && badBack++ == 0)
+                    firstBack = $"{sname} + {pname}: after the undo the box shows {Esc(Shown(b))}, the model holds {Esc(Saved(b))} (back at the baseline: {back}, model == original: {b.Model == b.Original})";
+                // Redo: the paste again, saved; then undone and closed again.
+                var sim2 = new Sim(srtf, 0);
+                Reach(sim2);
+                sim2.D.Selection.SetRange(s0, e0);
+                Paste(sim2.D, sim2.Ole, c, plain);
+                Flush(sim2, false);
+                sim2.D.Undo(); Flush(sim2, false);
+                sim2.D.Redo(); Flush(sim2, false);
+                bool redoOk = Saved(sim2) == Shown(sim2) && Shown(sim2) == pastedShown;
+                sim2.D.Undo(); Flush(sim2, true);
+                redoOk &= Saved(sim2) == Shown(sim2);
+                if (!redoOk && badRedo++ == 0)
+                    firstRedo = $"{sname} + {pname}: after redo/undo the box shows {Esc(Shown(sim2))}, the model {Esc(Saved(sim2))}";
+                if (Saved(b) != Shown(b) && badShown++ == 0) firstShown = $"{sname} + {pname}: {Esc(Saved(b))} vs {Esc(Shown(b))}";
+            }
+            Info($"J: after ONE Undo the live serialisation is the reach baseline byte for byte in {sameBase} of {n} pastes");
+            Check($"J1 a paste, the autosave after it: the model holds what the box shows ({n} pastes: {seeds.Length} boxes x {pastes.Length} kinds)",
+                  badFirst == 0, badFirst == 0 ? "" : $"{badFirst} wrong; first {firstFirst}");
+            Check($"J2 the same paste, ONE Undo, the autosave after it and then the close with the box still focused: the model holds what the box shows, and a box back at its reach baseline has its text from before the paste back BYTE FOR BYTE ({n} pastes)",
+                  badBack == 0 && badShown == 0, badBack == 0 ? (badShown == 0 ? "" : $"{badShown} wrong; first {firstShown}") : $"{badBack} wrong; first {firstBack}");
+            Check($"J3 Redo after the Undo saves the paste again, and one more Undo and a close saves the box as it shows ({n} pastes)",
+                  badRedo == 0, badRedo == 0 ? "" : $"{badRedo} wrong; first {firstRedo}");
+            Check($"J4 the engine returns the reach baseline byte for byte after one Undo, so the restore is reached on every paste measured here",
+                  sameBase == n, $"{sameBase} of {n}");
+        }
+        {
+            // A keystroke typed and deleted again: the same defect without a paste.
+            var b = new Sim(Box("alpha notes"), 11);
+            Reach(b);
+            b.D.Selection.TypeText("q");
+            Flush(b, false);
+            bool typedSaved = Saved(b).Contains("alpha notesq", StringComparison.Ordinal);
+            b.D.Selection.SetRange(11, 12);
+            b.D.Selection.SetText(TextSetOptions.None, "");
+            Flush(b, false);
+            bool back = Rtf(b.D) == b.Baseline;
+            Flush(b, true);
+            Check("J5 a character typed, saved, then deleted again: the model holds what the box shows (and, back at the baseline, its original text)",
+                  typedSaved && Saved(b) == Shown(b) && (!back || b.Model == b.Original), $"typed saved: {typedSaved}, shown {Esc(Shown(b))}, saved {Esc(Saved(b))}, at baseline: {back}");
+        }
+        {
+            // The protections stay: a box that is reached and never edited is never
+            // written; an Undo that does NOT reach the baseline (an earlier edit of
+            // the user's) stores what the box shows; a second edit is remembered afresh.
+            var b = new Sim(Box("alpha notes"), 11);
+            Reach(b);
+            var o1 = Flush(b, false); var o2 = Flush(b, false); var o3 = Flush(b, true);
+            Check("J6 section 50 is intact: a box reached and never edited is not written by any flush, and nothing is remembered for it",
+                  o1 == TextTrim.FlushOutcome.NotWritten && o2 == TextTrim.FlushOutcome.NotWritten && o3 == TextTrim.FlushOutcome.NotWritten
+                  && b.Model == b.Original && b.Before == null, $"{o1} {o2} {o3}");
+
+            var c2 = new Sim(Box("alpha notes"), 11);
+            Reach(c2);
+            c2.D.Selection.TypeText("zz");                            // the user's earlier edit
+            Flush(c2, false);
+            Paste(c2.D, c2.Ole, M("- a\n- b"));
+            Flush(c2, false);
+            c2.D.Undo();                                              // the paste undone; 'zz' stays
+            var oz = Flush(c2, false);
+            Check("J7 an Undo that does not reach the reach baseline (an earlier edit of the user's stays): the flush writes what the box shows, and the earlier edit is in it",
+                  oz == TextTrim.FlushOutcome.Written && Saved(c2) == Shown(c2) && Shown(c2).Contains("zz", StringComparison.Ordinal) && !Saved(c2).Contains("a\rb", StringComparison.Ordinal),
+                  $"{oz}, saved {Esc(Saved(c2))}");
+
+            var d2 = new Sim(Box("alpha notes"), 6);
+            Reach(d2);
+            Paste(d2.D, d2.Ole, M("**b** word")); Flush(d2, false);
+            d2.D.Undo(); var or1 = Flush(d2, false);
+            Paste(d2.D, d2.Ole, M("- x\n- y")); Flush(d2, false);
+            d2.D.Undo(); var or2 = Flush(d2, true);
+            Check("J8 after a restore the next edit is remembered afresh: paste, undo, paste again, undo - the model is the original both times",
+                  or1 == TextTrim.FlushOutcome.Restored && or2 == TextTrim.FlushOutcome.Restored && d2.Model == d2.Original && Saved(d2) == Shown(d2),
+                  $"{or1}, {or2}, model == original: {d2.Model == d2.Original}");
+        }
+
         Console.WriteLine();
         Console.WriteLine($"{_checks} checks, {_fails} failed");
         return _fails == 0 ? 0 : 1;
@@ -854,6 +991,38 @@ static class Proof
     record Para(string Text, MarkerType List, float Size, bool Bold, float LineSpacing);
 
     static void Info(string s) => Console.WriteLine("  info " + s);
+
+    // ---------------------------------------------------------------------
+    // Part J: one box's flush state, as InkSurface carries it
+    // ---------------------------------------------------------------------
+    sealed class Sim
+    {
+        public RichEditTextDocument D;
+        public IntPtr Ole;
+        public string Original, Model;
+        public string? Baseline, Refused, Before;
+        public Sim(string rtf, int caret) { (D, Ole) = Doc(rtf, caret); Original = rtf; Model = rtf; }
+    }
+
+    static string Rtf(RichEditTextDocument d) { d.GetText(TextGetOptions.FormatRtf, out string r); return r; }
+
+    // GotFocus -> NoteTextReached: the document as it stands when the box is reached.
+    static void Reach(Sim b) => b.Baseline = Rtf(b.D);
+
+    // InkSurface.FlushTexts' per-box step: reached, not touched; the caller stores toStore.
+    static TextTrim.FlushOutcome Flush(Sim b, bool releasing)
+    {
+#if NEGATIVE_STALESAVE
+        var o = TextTrim.FlushBox(b.D, b.Model, true, false, b.Baseline, releasing, ref b.Refused, out _, out string? ts);
+#else
+        var o = TextTrim.FlushBox(b.D, b.Model, true, false, b.Baseline, releasing, ref b.Refused, ref b.Before, out _, out string? ts);
+#endif
+        if (ts != null) b.Model = ts;
+        return o;
+    }
+
+    static string Shown(Sim b) => Story(b.D).TrimEnd('\r');
+    static string Saved(Sim b) => Story(Doc(b.Model, 0).Doc).TrimEnd('\r');
 
     static List<Para> Paras(RichEditTextDocument d)
     {

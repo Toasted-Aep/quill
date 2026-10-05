@@ -52,20 +52,30 @@ int boxTrims = Regex.Matches(trimCode, @"= TrimTrailingEmptyParagraphs\(doc\);")
 // rebuild clears it AFTER its own flush. Read from the source - InkSurface
 // cannot be linked - so this is a text check, and says so.
 bool latchRead = inkCode.Contains("_trimRefused.TryGetValue(id, out string? refusedLive);", StringComparison.Ordinal)
-                 && inkCode.Contains("ref refusedLive, out string? live, out string? toStore);", StringComparison.Ordinal);
+                 && inkCode.Contains("ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);", StringComparison.Ordinal);
 bool latchKept = inkCode.Contains("else _trimRefused[id] = refusedLive;", StringComparison.Ordinal);
 int rebuildAt = inkCode.IndexOf("public void RebuildTextLayer()", StringComparison.Ordinal);
 int rebuildFlush = rebuildAt < 0 ? -1 : inkCode.IndexOf("FlushTexts(releasing: true);", rebuildAt, StringComparison.Ordinal);
 int rebuildClear = rebuildAt < 0 ? -1 : inkCode.IndexOf("_trimRefused.Clear();", rebuildAt, StringComparison.Ordinal);
 bool clearAfterFlush = rebuildFlush > rebuildAt && rebuildClear > rebuildFlush;
+// 59.41 (round 6): the same hand-over for the model's pre-edit text, which is
+// what lets a box back at its reach baseline get its text from before the
+// edit back (tools/PasteEngineProof part J replays it on the engine).
+bool beforeRead = inkCode.Contains("_textStoredBeforeEdit.TryGetValue(id, out string? storedBeforeEdit);", StringComparison.Ordinal);
+bool beforeKept = inkCode.Contains("else _textStoredBeforeEdit[id] = storedBeforeEdit;", StringComparison.Ordinal);
+int rebuildBefore = rebuildAt < 0 ? -1 : inkCode.IndexOf("_textStoredBeforeEdit.Clear();", rebuildAt, StringComparison.Ordinal);
+bool beforeClearedAfterFlush = rebuildFlush > rebuildAt && rebuildBefore > rebuildFlush;
+int beforeRemoves = Regex.Matches(inkCode, @"_textStoredBeforeEdit\.Remove\(t\.Id\);").Count;   // BuildTextUi, and an empty box's LostFocus
 Check("56.9 [8a] InkSurface.FlushTexts calls the linked TextTrim.FlushBox(ui.Box.Document, ...) once, asks none "
       + "of its questions itself and keeps no private copy of the trim, and FlushBox is what calls "
       + "TrimTrailingEmptyParagraphs - so what runs below is what the app runs. And (read from the source) it hands "
       + "FlushBox each box's refused-trim latch, keeps what comes back, and RebuildTextLayer clears the latches only "
-      + "after its own flush",
-      calls == 1 && ownAsks == 0 && !privateCopy && boxTrims == 1 && latchRead && latchKept && clearAfterFlush,
+      + "after its own flush; and (59.41, round 6) the same for the model's pre-edit text",
+      calls == 1 && ownAsks == 0 && !privateCopy && boxTrims == 1 && latchRead && latchKept && clearAfterFlush
+      && beforeRead && beforeKept && beforeClearedAfterFlush && beforeRemoves == 2,
       $"{calls} FlushBox call(s); policy/trim asked directly in InkSurface: {ownAsks}; private copy present: {privateCopy}; "
-      + $"FlushBox trims: {boxTrims}; latch handed in: {latchRead}, kept: {latchKept}, cleared after the rebuild's flush: {clearAfterFlush}");
+      + $"FlushBox trims: {boxTrims}; latch handed in: {latchRead}, kept: {latchKept}, cleared after the rebuild's flush: {clearAfterFlush}; "
+      + $"59.41 pre-edit text handed in: {beforeRead}, kept: {beforeKept}, cleared after the rebuild's flush: {beforeClearedAfterFlush}, removed with the reach latches in {beforeRemoves} of 2 other places");
 
 // ---- 8b. THE ENGINE IS THE APP'S ENGINE ------------------------------------
 string ownDll = Path.Combine(AppContext.BaseDirectory, "WinUIEdit.dll");

@@ -120,6 +120,41 @@ public static class TextFlushPolicy
         return !string.Equals(documentWhenReached, live, System.StringComparison.Ordinal);
     }
 
+    /// <summary>CONCEPTS-REF 59.41 (round 6, screen run 29 step 6): WHAT TO STORE
+    /// WHEN A BOX IS BACK AT THE DOCUMENT IT WAS REACHED WITH, AFTER AN EARLIER
+    /// FLUSH WROTE AN EDIT OVER IT.
+    ///
+    /// <para><b>The defect.</b> <see cref="ShouldWriteBack"/> refuses a reached
+    /// box whose live document is the one it was reached with, because then
+    /// "nothing was edited" and the stored copy is already right. That reasoning
+    /// holds only while the stored copy still IS what the box was reached with.
+    /// A box that is pasted into, flushed (the autosave runs 0.2 s later), and
+    /// then undone is back at the reach baseline while the model already holds
+    /// the pasted text: the flush that follows the undo, and the one on close,
+    /// both read "unedited" and write nothing, so library.json keeps text the
+    /// user took back and the next launch shows it again. Run 29 saw it with a
+    /// markdown paste and with a plain one, 0.2 s after the Ctrl+Z and again on
+    /// a polite close. Typing a character and deleting it does the same. It is
+    /// older than this branch: main's <c>ShouldWriteBack</c> and
+    /// <c>FlushTexts</c> are the same code.</para>
+    ///
+    /// <para><b>The answer.</b> The model's text from BEFORE the first write of
+    /// this reach (<paramref name="storedBeforeEdit"/>) is remembered, and when
+    /// the live document is the baseline again - byte for byte, the same
+    /// comparison <see cref="ShouldWriteBack"/> makes - THAT text goes back into
+    /// the model, not the live serialisation. It is the text the box was built
+    /// from, so section 50's protection of stored run colours is kept (nothing
+    /// is re-serialised over them) and section 50's extra paragraph is not added.
+    /// Null when nothing was written yet, when there is no baseline to compare
+    /// with, when the document is not the baseline, or when the model already
+    /// holds that text.</para></summary>
+    public static string? StoredToRestore(string? storedBeforeEdit, string? stored, string? documentWhenReached, string live)
+    {
+        if (storedBeforeEdit is null || documentWhenReached is null) return null;
+        if (!string.Equals(documentWhenReached, live, System.StringComparison.Ordinal)) return null;
+        return string.Equals(stored, storedBeforeEdit, System.StringComparison.Ordinal) ? null : storedBeforeEdit;
+    }
+
     // =======================================================================
     // CONCEPTS-REF 56: TRIM ON NEXT EDIT ONLY
     // =======================================================================

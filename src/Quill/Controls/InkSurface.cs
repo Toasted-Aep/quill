@@ -1057,6 +1057,14 @@ public sealed class InkSurface : UserControl
     /// reach latches, by every path that clears them.</summary>
     private readonly Dictionary<Guid, string> _trimRefused = new();
 
+    /// <summary>59.41 (round 6): per box, the model's text from BEFORE the first
+    /// edit this reach wrote over it (<c>TextTrim.FlushBox</c>). It is what the
+    /// model gets back when the live box returns to the document it was reached
+    /// with - an Undo of a paste, a typed character deleted - so that
+    /// library.json never keeps text the box no longer shows. Cleared with the
+    /// reach latches, by every path that clears them.</summary>
+    private readonly Dictionary<Guid, string> _textStoredBeforeEdit = new();
+
     /// <summary>§50: the box has been reached, so record what its document looked
     /// like at that moment. Once per build — a second focus must not move the
     /// baseline forward over an edit made during the first.</summary>
@@ -1121,6 +1129,7 @@ public sealed class InkSurface : UserControl
             bool touched = _textTouched.Contains(id);
             _textReached.TryGetValue(id, out string? baseline);
             _trimRefused.TryGetValue(id, out string? refusedLive);
+            _textStoredBeforeEdit.TryGetValue(id, out string? storedBeforeEdit);
             // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
             // UNTRIMMED document (so the trim can never be the difference that
             // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
@@ -1128,9 +1137,11 @@ public sealed class InkSurface : UserControl
             // so that tools/TrimEngineProof can compile it and replay this
             // flush order against the RichEdit engine this box is built on.
             var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
-                                            ref refusedLive, out string? live, out string? toStore);
+                                            ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
             if (refusedLive is null) _trimRefused.Remove(id);
             else _trimRefused[id] = refusedLive;
+            if (storedBeforeEdit is null) _textStoredBeforeEdit.Remove(id);
+            else _textStoredBeforeEdit[id] = storedBeforeEdit;
             // §46.2: this is where a flattened document is written OVER the
             // model, so the probe records what is about to be saved.
             if (GeometryProbe.On && live != null)
@@ -1142,6 +1153,8 @@ public sealed class InkSurface : UserControl
                     GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
                 else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
                     GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
+                else if (outcome == TextTrim.FlushOutcome.Restored)
+                    GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED the pre-edit text: the box is back at its reach baseline");
             }
             if (toStore != null) model.Rtf = toStore;
         }
@@ -10206,6 +10219,7 @@ public sealed class InkSurface : UserControl
         _textReached.Clear();
         _textTouched.Clear();
         _trimRefused.Clear();   // 56.9: the release is over
+        _textStoredBeforeEdit.Clear();   // 59.41
         ActiveTextBox = null;
         LastTextBox = null;
         if (_page == null) return;
@@ -10261,6 +10275,7 @@ public sealed class InkSurface : UserControl
         _textReached.Remove(t.Id);
         _textTouched.Remove(t.Id);
         _trimRefused.Remove(t.Id);
+        _textStoredBeforeEdit.Remove(t.Id);   // 59.41
 
         var container = new Grid();
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -10707,6 +10722,7 @@ public sealed class InkSurface : UserControl
                 _textReached.Remove(t.Id);   // §50: the box is gone with its baseline
                 _textTouched.Remove(t.Id);
                 _trimRefused.Remove(t.Id);
+                _textStoredBeforeEdit.Remove(t.Id);   // 59.41
                 ContentChanged?.Invoke();
             }
         };
