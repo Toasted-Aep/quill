@@ -33,6 +33,9 @@
        colours (App.xaml's app-theme InkBrush, bare on the page) back in, and
        -p:Negative=SETTINGS the pre-fix Restore link and caption, and (§59.27)
        -p:Negative=PANE the pre-fix bare pane: no plate, the page's own ink.
+       Round 6 (§59.44): -p:Negative=SLIDER the stock slider brushes screen run
+       29 measured on the plate (the empty track ControlStrongFill, the filled
+       track the system accent's own shade).
        Each must make this harness exit non-zero; a control that does not
        compile is not one. -->
   <PropertyGroup Condition="'$(Negative)' != ''">

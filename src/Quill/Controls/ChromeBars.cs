@@ -1529,6 +1529,7 @@ public sealed class ChromeBars
             _h.Surface().LayersChanged(visibilityChanged: false);
             ops.Save();
         };
+        ChromeUi.PaneSlider(opacity);   // §59.44: a track that reaches 3:1 on the plate
         row.Children.Add(opacity);
         return row;
     }
@@ -1641,6 +1642,7 @@ public sealed class ChromeBars
             Margin = new Thickness(0, 4, 0, 0),
         };
         spacing.ValueChanged += (_, e) => ops.SetGridSpacing(e.NewValue);
+        ChromeUi.PaneSlider(spacing);   // §59.44
         panel.Children.Add(spacing);
 
         // ---- Snap (designed, not built) ----------------------------------
@@ -1668,6 +1670,7 @@ public sealed class ChromeBars
             Value = Math.Clamp(page?.UnitsPerInch > 0 ? page!.UnitsPerInch : 96, 48, 300),
         };
         upi.ValueChanged += (_, e) => ops.SetUnitsPerInch(e.NewValue);
+        ChromeUi.PaneSlider(upi);   // §59.44
         panel.Children.Add(upi);
         if (page != null)
         {

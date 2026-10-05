@@ -129,6 +129,27 @@ internal static class ChromeUi
 
     public static Color Accent => PageTheme.Accent;
 
+    /// <summary>§59.44 (round 6, screen run 29 E3): puts the pane's own track
+    /// brushes on a stock Slider that stands on a pane's plate, through the
+    /// control's own resources (the template's <c>SliderTrackFill</c> and
+    /// <c>SliderTrackValueFill</c> and their pointer states, and the thumb).
+    /// The empty part is <see cref="PageTheme.PaneSliderRail"/> and the filled
+    /// part and thumb <see cref="PageTheme.PaneSliderFill"/>, each at least 3:1
+    /// on the plate; a disabled slider keeps the stock disabled brushes. Call it
+    /// on every Slider a pane builds.</summary>
+    public static Slider PaneSlider(Slider slider)
+    {
+        foreach (var key in new[] { "SliderTrackFill", "SliderTrackFillPointerOver", "SliderTrackFillPressed" })
+            slider.Resources[key] = new SolidColorBrush(PageTheme.PaneSliderRail);
+        foreach (var key in new[]
+                 {
+                     "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
+                     "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed",
+                 })
+            slider.Resources[key] = new SolidColorBrush(PageTheme.PaneSliderFill);
+        return slider;
+    }
+
     /// <summary>Fetches a theme brush by key, or null. Same lookup the settings
     /// window does, kept here so both surfaces read one implementation.</summary>
     public static Brush? Res(string key, bool themed = true)

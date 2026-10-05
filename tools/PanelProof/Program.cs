@@ -996,6 +996,154 @@ Console.WriteLine("  grounds per row: the plate over the page, over #000000 and 
 }
 Console.WriteLine();
 
+// ---- 16. §59.44: SLIDER TRACKS ON THE PANE PLATE (round 6, screen run 29 E3) -
+//
+// Screen run 29 measured the stock WinUI Slider's brushes on the pane plate
+// (Layers' Opacity, Precision's two): empty track 3.02:1 on Plain White and
+// 2.70:1 on Blueprint, filled track (the system accent's shade #BE684C) 2.43:1
+// and 1.54:1; Darkprint passed (4.34 and 4.68). WCAG 1.4.11 asks 3:1 of the
+// parts of a control, and this section holds both parts to it, on every shipped
+// paper and the default page x both app themes and ThemeSource Page x seven
+// accent presets, against the plate (PageTheme.PaneFill). The empty part is
+// PageTheme.PaneSliderRail (the pane ink at alpha 140, raised only as far as
+// 3:1 needs); the filled part and the thumb are PageTheme.PaneSliderFill (the
+// accent, moved along L* only as far as 3:1 needs, untouched where it already
+// clears - the way the status pill's StatusAction is moved to 4.5:1).
+// NEGATIVE CONTROL: -p:Negative=SLIDER puts the stock brushes back (as run 29
+// measured them: the empty track the ink at 0x72 black / 0x8B white over the
+// plate, the filled track #BE684C on a light plate and #E49F89 on a dark one
+// for the default accent) and must exit 1.
+//
+// NOT measured here: that the Slider takes these brushes from its Resources
+// (ChromeUi.PaneSlider is pinned, which runs nothing) - the screen run is.
+static (Color Rail, Color Fill) SliderColours()
+{
+#if NEGATIVE_SLIDER
+    var plate = PageTheme.PaneFill;
+    var rail = PageTheme.PaneIsDark
+        ? PageTheme.Over(Color.FromArgb(0x8B, 255, 255, 255), plate)
+        : PageTheme.Over(Color.FromArgb(0x72, 0, 0, 0), plate);
+    bool defaultAccent = PageTheme.Accent.R == 0xD9 && PageTheme.Accent.G == 0x77 && PageTheme.Accent.B == 0x57;
+    var fill = defaultAccent ? (PageTheme.PaneIsDark ? Color.FromArgb(255, 0xE4, 0x9F, 0x89) : Color.FromArgb(255, 0xBE, 0x68, 0x4C))
+                             : PageTheme.Accent;
+    return (rail, fill);
+#else
+    return (PageTheme.PaneSliderRail, PageTheme.PaneSliderFill);
+#endif
+}
+#if NEGATIVE_SLIDER
+Console.WriteLine("== 16. §59.44 slider tracks  ***NEGATIVE CONTROL: the stock brushes screen run 29 measured*** ==");
+#else
+Console.WriteLine("== 16. §59.44 slider tracks on the pane plate: both parts at 3:1 ==");
+#endif
+Console.WriteLine("| page | app theme | plate | empty track | ratio | filled track (accent #D97757) | ratio | worst over 7 accents (both parts) |");
+Console.WriteLine("|---|---|---|---|---|---|---|---|");
+bool sliderFailed = false;
+double worstRail = 99, worstFill = 99;
+string worstRailAt = "", worstFillAt = "";
+int untouchedChecked = 0, untouchedWrong = 0;
+{
+    var pages = papers.Select(p => (p.Name, Ground: GroundOf(p.Kind)))
+                      .Append(("default page #FAF9F5", Color.FromArgb(255, 0xFA, 0xF9, 0xF5)))
+                      .ToArray();
+    foreach (var (name, pg) in pages)
+    {
+        foreach (var (sname, shell) in themeSources)
+        {
+            PageTheme.Accent = HexColor("#D97757");
+            PageTheme.SetGrounds(shell ?? pg, pg);
+            var plate = PageTheme.PaneFill;
+            var (rail0, fill0) = SliderColours();
+            double rRail0 = Ratio(rail0, plate), rFill0 = Ratio(fill0, plate);
+            double worstBoth = Math.Min(rRail0, rFill0);
+            string worstAcc = "#D97757";
+            foreach (var acc in accents)
+            {
+                PageTheme.Accent = HexColor(acc);
+                var (rail, fill) = SliderColours();
+                double r1 = Ratio(rail, plate), r2 = Ratio(fill, plate);
+                if (Math.Min(r1, r2) < worstBoth) { worstBoth = Math.Min(r1, r2); worstAcc = acc; }
+                if (r1 < worstRail) { worstRail = r1; worstRailAt = $"{name}, {sname}"; }
+                if (r2 < worstFill) { worstFill = r2; worstFillAt = $"{name}, {sname}, accent {acc}"; }
+#if !NEGATIVE_SLIDER
+                // "only as far as needed": an accent that already clears the floor is returned untouched.
+                if (Ratio(HexColor(acc), plate) >= PageTheme.TrackFloor)
+                {
+                    untouchedChecked++;
+                    if (fill.R != HexColor(acc).R || fill.G != HexColor(acc).G || fill.B != HexColor(acc).B) untouchedWrong++;
+                }
+#endif
+            }
+            PageTheme.Accent = HexColor("#D97757");
+            bool bad = worstBoth < PageTheme.TrackFloor;
+            if (bad) sliderFailed = true;
+            Console.WriteLine($"| {name} | {sname} | `{Hex(plate)}` | `{Hex(rail0)}` | {rRail0:F2}:1 | `{Hex(fill0)}` | {rFill0:F2}:1 | {worstBoth:F2}:1 ({worstAcc}){(bad ? "  <- FAILS" : "")} |");
+        }
+    }
+}
+PageTheme.Accent = accentWas;
+Console.WriteLine();
+Console.WriteLine($"  worst empty track: {worstRail:F3}:1 ({worstRailAt})");
+Console.WriteLine($"  worst filled track and thumb, 7 accents: {worstFill:F3}:1 ({worstFillAt})");
+#if !NEGATIVE_SLIDER
+if (untouchedWrong > 0) sliderFailed = true;
+Console.WriteLine($"  an accent that already clears 3:1 on the plate comes back untouched: {untouchedChecked - untouchedWrong} of {untouchedChecked} ({(untouchedWrong == 0 ? "PASS" : "FAIL")})");
+#endif
+{
+    // The run 29 figures, reproduced from the stock brushes by the same
+    // arithmetic, so the table above is comparable with its table (E3).
+    string Plain(string label, Color shellC, Color pg, Color expectRail, Color expectFill)
+    {
+        PageTheme.Accent = HexColor("#D97757");
+        PageTheme.SetGrounds(shellC, pg);
+        var plate = PageTheme.PaneFill;
+        var rail = PageTheme.PaneIsDark ? PageTheme.Over(Color.FromArgb(0x8B, 255, 255, 255), plate) : PageTheme.Over(Color.FromArgb(0x72, 0, 0, 0), plate);
+        var fill = PageTheme.PaneIsDark ? Color.FromArgb(255, 0xE4, 0x9F, 0x89) : Color.FromArgb(255, 0xBE, 0x68, 0x4C);
+        bool ok = Math.Abs(rail.R - expectRail.R) <= 1 && Math.Abs(rail.G - expectRail.G) <= 1 && Math.Abs(rail.B - expectRail.B) <= 1;
+        return $"{label}: plate {Hex(plate)}, stock empty track {Hex(rail)} = {Ratio(rail, plate):F2}:1 (run 29 {Hex(expectRail)}{(ok ? ", reproduced" : ", NOT reproduced")}), stock filled {Hex(fill)} = {Ratio(fill, plate):F2}:1";
+    }
+    var dark = Color.FromArgb(255, 0x0F, 0x0E, 0x10);
+    Console.WriteLine("  run 29's stock brushes, reproduced on the plate (info): ");
+    Console.WriteLine("    " + Plain("Plain White", dark, GroundOf(PaperKind.PlainWhite), Color.FromArgb(255, 0x70, 0x70, 0x70), Color.FromArgb(255, 0xBE, 0x68, 0x4C)));
+    Console.WriteLine("    " + Plain("Blueprint", dark, GroundOf(PaperKind.Blueprint), Color.FromArgb(255, 0x4D, 0x5B, 0x66), Color.FromArgb(255, 0xBE, 0x68, 0x4C)));
+    Console.WriteLine("    " + Plain("Darkprint", dark, GroundOf(PaperKind.Darkprint), Color.FromArgb(255, 0xA8, 0xA9, 0xA9), Color.FromArgb(255, 0xE4, 0x9F, 0x89)));
+    PageTheme.Accent = accentWas;
+}
+{
+    string Raw(string rel) => File.ReadAllText(FindUp(rel) ?? throw new FileNotFoundException(rel));
+    string CodeOf(string rel) => QuillProof.SourcePins.Code(Raw(rel));
+    var ui = CodeOf(Path.Combine("src", "Quill", "Controls", "ChromeUi.cs"));
+    var bars = CodeOf(Path.Combine("src", "Quill", "Controls", "ChromeBars.cs"));
+    var theme = CodeOf(Path.Combine("src", "Quill", "Services", "PageTheme.cs"));
+    (bool, string) In(string code, string member, params string[] inOrder) => QuillProof.SourcePins.PinIn(code, member, inOrder);
+    int Cnt(string code, string needle) => QuillProof.SourcePins.Count(code, needle);
+    var pins = new (string What, (bool Ok, string Why) R)[]
+    {
+        ("PageTheme.PaneSliderRail is the pane ink's alpha walked to TrackFloor on the plate, composited; PaneSliderFill is the accent moved by LegibleOn to TrackFloor on the plate",
+            (Cnt(theme, "public static Color PaneSliderRail => Over(MutedWithFloor(OnPanel, PaneFill, 140, TrackFloor), PaneFill);") == 1
+             && Cnt(theme, "public static Color PaneSliderFill => LegibleOn(Accent, TrackFloor, PaneFill);") == 1
+             && Cnt(theme, "public const double TrackFloor = Quill.Controls.PagePlate.MarkFloor;") == 1, "")),
+        ("ChromeUi.PaneSlider puts the rail on the template's empty-track keys and the fill on the filled-track and thumb keys",
+            In(ui, "public static Slider PaneSlider(Slider slider)",
+               "\"SliderTrackFill\", \"SliderTrackFillPointerOver\", \"SliderTrackFillPressed\"",
+               "slider.Resources[key] = new SolidColorBrush(PageTheme.PaneSliderRail);",
+               "\"SliderTrackValueFill\", \"SliderTrackValueFillPointerOver\", \"SliderTrackValueFillPressed\"",
+               "\"SliderThumbBackground\", \"SliderThumbBackgroundPointerOver\", \"SliderThumbBackgroundPressed\"",
+               "slider.Resources[key] = new SolidColorBrush(PageTheme.PaneSliderFill);",
+               "return slider;")),
+        ("every Slider a pane builds goes through ChromeUi.PaneSlider: Layers' Opacity, Precision's Grid spacing and Units per inch (and there are no others in ChromeBars)",
+            (Cnt(bars, "new Slider") == 3 && Cnt(bars, "ChromeUi.PaneSlider(opacity);") == 1 && Cnt(bars, "ChromeUi.PaneSlider(spacing);") == 1
+             && Cnt(bars, "ChromeUi.PaneSlider(upi);") == 1, $"{Cnt(bars, "new Slider")} sliders")),
+    };
+    Console.WriteLine("  source pins for §59.44 (deletion and gross edits only; the screen run is the wiring gate):");
+    foreach (var (what, (ok, why)) in pins)
+    {
+        Console.WriteLine($"    {(ok ? "PASS" : "FAIL")}  {what}{(ok || why.Length == 0 ? "" : "  :: " + why)}");
+        if (!ok) sliderFailed = true;
+    }
+}
+Console.WriteLine();
+
 // ---- 9. THE GATE, and it is loud -------------------------------------
 //
 // Job 3: a non-zero exit, not a printed line. Section 2's per-paper FLAG loop
@@ -1050,6 +1198,12 @@ if (paneFailed)
     Console.Error.WriteLine("PanelProof FAILED: a pane's plate is not opaque panel colour, or a word on it is under 4.5:1, or a §59.27 pin broke - see section 15.");
     return 1;
 }
+if (sliderFailed)
+{
+    Console.WriteLine("  FAIL: a pane slider's track (empty or filled) is under 3:1 on the plate, or a §59.44 pin broke - see section 16.");
+    Console.Error.WriteLine("PanelProof FAILED: a pane slider's track is under 3:1 on the plate, or a §59.44 pin broke - see section 16.");
+    return 1;
+}
 Console.WriteLine("  PASS: muted-on-panel clears the 3:1 floor on all nine shipped papers.");
 Console.WriteLine("  PASS: the status line's text and action clear 4.5:1 on all nine shipped papers, both app themes and Page, every accent preset.");
 Console.WriteLine("  PASS: Restore Default Settings' link and caption clear 4.5:1 on the Settings panel, same sweep.");
@@ -1057,4 +1211,5 @@ Console.WriteLine("  PASS: the §59 call sites still name their tokens inside th
 Console.WriteLine("  PASS: the page-keyed ink and muted ink (section 10; SelectionChrome's guides, no longer the panes') clear the 3:1 floor on all nine shipped papers.");
 Console.WriteLine("  PASS: every pane stands on an opaque plate in the panel colour, and its rows, captions, chips and links clear 4.5:1 on it over anything drawn under it, on every shipped paper and the default page, both app themes and Page, every accent.");
 Console.WriteLine("  PASS: the text editor's ink clears the 3:1 floor on all nine shipped papers, and over the gamut.");
+Console.WriteLine("  PASS: both parts of a pane slider's track (empty and filled) clear 3:1 on the pane plate, on every shipped paper and the default page, both app themes and Page, every accent.");
 return 0;

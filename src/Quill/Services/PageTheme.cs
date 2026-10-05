@@ -272,6 +272,37 @@ public static class PageTheme
     /// WinUI controls a pane hosts (the opacity and spacing Sliders).</summary>
     public static bool PaneIsDark => PanelIsDark;
 
+    // =====================================================================
+    // §59.44 (round 6, screen run 29 E3): SLIDER TRACKS ON THE PANE PLATE.
+    // The stock WinUI Slider in Layers (Opacity) and Precision (Grid spacing,
+    // Units per inch) draws its track from the element theme: the empty part in
+    // ControlStrongFill (the ink at about 45 % light, 54 % dark) and the filled
+    // part in the system accent's own shade (#BE684C for Quill's #D97757 on a
+    // light plate). Measured on the plate: the filled part 2.43:1 on Plain White
+    // and 1.54:1 on Blueprint, the empty part 2.70:1 on Blueprint - under the
+    // 3:1 WCAG 1.4.11 asks of a part of a control. The brushes below are what
+    // ChromeUi.PaneSlider puts on every pane slider.
+    // =====================================================================
+
+    /// <summary>§59.44: the 3:1 floor for a non-text part of a control - the
+    /// same number as <see cref="Quill.Controls.PagePlate.MarkFloor"/>, named
+    /// for what it is held to here.</summary>
+    public const double TrackFloor = Quill.Controls.PagePlate.MarkFloor;
+
+    /// <summary>§59.44: the EMPTY part of a pane slider's track, as drawn - the
+    /// pane's ink at the stock strength (alpha 140, what a muted ink is) with the
+    /// alpha raised only as far as the plate needs to reach
+    /// <see cref="TrackFloor"/> (<c>MutedWithFloor</c>), composited onto the
+    /// plate so it is an opaque brush.</summary>
+    public static Color PaneSliderRail => Over(MutedWithFloor(OnPanel, PaneFill, 140, TrackFloor), PaneFill);
+
+    /// <summary>§59.44: the FILLED part of a pane slider's track and its thumb -
+    /// the user's accent, moved along L* only as far as it has to go to reach
+    /// <see cref="TrackFloor"/> on the plate, the way <see cref="StatusAction"/>
+    /// moves it to reach <see cref="TextFloor"/>; untouched when it already
+    /// clears.</summary>
+    public static Color PaneSliderFill => LegibleOn(Accent, TrackFloor, PaneFill);
+
     /// <summary>The fill a stock WinUI button lays over its ground under the
     /// pointer (SubtleFillColorSecondary: 3.5% black on a light theme, 6% white
     /// on a dark one), approximated generously as 6.3% of the ink that stands
