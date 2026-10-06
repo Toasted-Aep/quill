@@ -190,7 +190,11 @@ public static class TextFlushPolicy
     public static bool StoredIsWhatTheBoxShows(string? candidate, string live)
     {
         if (string.IsNullOrEmpty(candidate)) return false;
-        return string.Equals(RtfPlainText.Extract(candidate), RtfPlainText.Extract(live), System.StringComparison.Ordinal);
+        // This runs inside every flush that finds a box back at its baseline: a
+        // document the walker cannot read is simply not "what the box shows", and
+        // the box's own serialisation is written - never an exception out of a save.
+        try { return string.Equals(RtfPlainText.Extract(candidate), RtfPlainText.Extract(live), System.StringComparison.Ordinal); }
+        catch { return false; }
     }
 
     // =======================================================================

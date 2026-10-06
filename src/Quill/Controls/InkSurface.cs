@@ -1058,11 +1058,14 @@ public sealed class InkSurface : UserControl
     private readonly Dictionary<Guid, string> _trimRefused = new();
 
     /// <summary>59.41 (round 6): per box, the model's text from BEFORE the first
-    /// edit this reach wrote over it (<c>TextTrim.FlushBox</c>). It is what the
-    /// model gets back when the live box returns to the document it was reached
-    /// with - an Undo of a paste, a typed character deleted - so that
-    /// library.json never keeps text the box no longer shows. Cleared with the
-    /// reach latches, by every path that clears them.</summary>
+    /// edit this reach wrote over it (<c>TextTrim.FlushBox</c>); an empty string
+    /// records that the model WAS empty (a new box). When the live box returns to
+    /// the document it was reached with - an Undo of a paste, a typed character
+    /// deleted - the model gets back what the box shows: this text when it has
+    /// the box's words, else the box's own serialisation (round 7,
+    /// <c>TextFlushPolicy.StoredToRestore</c>), so that library.json never keeps
+    /// text the box no longer shows and never an empty or older text over words
+    /// it does. Cleared with the reach latches, by every path that clears them.</summary>
     private readonly Dictionary<Guid, string> _textStoredBeforeEdit = new();
 
     /// <summary>§50: the box has been reached, so record what its document looked
@@ -1154,7 +1157,7 @@ public sealed class InkSurface : UserControl
                 else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
                     GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
                 else if (outcome == TextTrim.FlushOutcome.Restored)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED the pre-edit text: the box is back at its reach baseline");
+                    GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED: the box is back at its reach baseline and the model gets what it shows (the pre-edit text if that is its words, else the box's own serialisation)");
             }
             if (toStore != null) model.Rtf = toStore;
         }

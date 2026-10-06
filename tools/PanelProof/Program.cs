@@ -1018,6 +1018,9 @@ Console.WriteLine();
 //
 // NOT measured here: that the Slider takes these brushes from its Resources
 // (ChromeUi.PaneSlider is pinned, which runs nothing) - the screen run is.
+// The bar this section holds the brushes to, as a LITERAL (the 3:1 floor plus 0.05): it is not read
+// from PageTheme.TrackTarget, so a change to that constant is a measured failure and not a quiet one.
+const double SliderMin = 3.05;
 static (Color Rail, Color Fill) SliderColours()
 {
 #if NEGATIVE_SLIDER
@@ -1069,7 +1072,7 @@ int untouchedChecked = 0, untouchedWrong = 0;
                 if (r2 < worstFill) { worstFill = r2; worstFillAt = $"{name}, {sname}, accent {acc}"; }
 #if !NEGATIVE_SLIDER
                 // "only as far as needed": an accent that already clears the floor is returned untouched.
-                if (Ratio(HexColor(acc), plate) >= PageTheme.TrackTarget)
+                if (Ratio(HexColor(acc), plate) >= SliderMin)
                 {
                     untouchedChecked++;
                     if (fill.R != HexColor(acc).R || fill.G != HexColor(acc).G || fill.B != HexColor(acc).B) untouchedWrong++;
@@ -1077,7 +1080,7 @@ int untouchedChecked = 0, untouchedWrong = 0;
 #endif
             }
             PageTheme.Accent = HexColor("#D97757");
-            bool bad = worstBoth < PageTheme.TrackTarget;
+            bool bad = worstBoth < SliderMin;
             if (bad) sliderFailed = true;
             Console.WriteLine($"| {name} | {sname} | `{Hex(plate)}` | `{Hex(rail0)}` | {rRail0:F2}:1 | `{Hex(fill0)}` | {rFill0:F2}:1 | {worstBoth:F2}:1 ({worstAcc}){(bad ? "  <- FAILS" : "")} |");
         }
@@ -1203,8 +1206,8 @@ if (paneFailed)
 }
 if (sliderFailed)
 {
-    Console.WriteLine("  FAIL: a pane slider's track (empty or filled) is under 3:1 on the plate, or a §59.44 pin broke - see section 16.");
-    Console.Error.WriteLine("PanelProof FAILED: a pane slider's track is under 3:1 on the plate, or a §59.44 pin broke - see section 16.");
+    Console.WriteLine("  FAIL: a pane slider's track (empty or filled) is under 3.05:1 (the 3:1 floor plus 0.05) on the plate, or a §59.44 pin broke - see section 16.");
+    Console.Error.WriteLine("PanelProof FAILED: a pane slider's track is under 3.05:1 on the plate, or a §59.44 pin broke - see section 16.");
     return 1;
 }
 Console.WriteLine("  PASS: muted-on-panel clears the 3:1 floor on all nine shipped papers.");
