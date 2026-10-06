@@ -4793,6 +4793,9 @@ It was never deleted. `MainWindow.xaml` still carries the whole thing —
 references still live in `MainWindow.xaml.cs`**. The 2026-08-07 rebuild
 (`27aaf93`) added `Controls/PenBar.cs` alongside it rather than replacing it,
 and the old row simply stopped being shown.
+*(§60.9, 2026-09-29: docked LEFT or RIGHT the old row is now the PEN TRAY - lying
+pens, a 2-wide tool block, horizontal dividers, a hide arrow at its edge. Top and
+bottom are as described here.)*
 
 So this is a **switch, not a restoration**. Do not resurrect anything from
 history; find why the existing row is never surfaced and give the user control
@@ -5356,6 +5359,12 @@ Every choice here was made by asking what the row already does:
   own midline.
 
 The row is therefore still a shelf of pens; it now has a tool rack beside it.
+*(§60.9, 2026-09-29: the "kept recognisably" list above - the same 26 x 40
+seat, the same 8 DIP lift, the row's own `AppBarSeparator` - is SUPERSEDED on a
+LEFT or RIGHT dock only: the pen's seat is 40 x 26 lying, the live PEN slides 10
+DIP toward the page (the eraser chip and the tool cells keep the 8 DIP lift),
+the tool rack is a 2-wide block and the dividers are horizontal rules. On a
+top or bottom dock all of it stands exactly. See 60.9 and 60.10.)*
 
 #### `ToolCellLive` and the Select/Mouse fold
 
@@ -16886,18 +16895,20 @@ Line endings were measured in Python before and after every write: every reposit
 
 ---
 
-## 60 The dial: a ring that is never transparent, a size the user sets, a pinch to set it — 2026-10-06 (branch `dial-menus-tray`, cut from `screen-defects-26` at `f843f32`)
+## 60 The dial, the menu triangle and the pen tray: a ring that is never transparent, a size the user sets, a triangle on every menu button, a tray for the side-docked pens — 2026-10-06 (branch `dial-menus-tray`, cut from `screen-defects-26` at `f843f32`)
 
-**Part A of the owner's rulings of 2026-09-29, "Dial, menus, pen row"** (the
-scratchpad's `RULINGS-2026-09-25.md`, section "Dial, menus, pen row"). Parts B
-and C of those rulings - the menu triangle on every square button that opens a
-dropdown, and the side-docked pen tray - are not in this section. This section
-records A1 (the ring), A2 (pinch to resize), A3 (Settings' slider), where each
-came from in the source, what the harness proves, and what only the screen can
-confirm.
+**The owner's rulings of 2026-09-29, "Dial, menus, pen row"** (the
+scratchpad's `RULINGS-2026-09-25.md`, section "Dial, menus, pen row"), all
+three: A1 (the ring), A2 (pinch to resize) and A3 (Settings' slider) in 60.1 to
+60.7; B1, the menu triangle on every square button that opens a dropdown, in
+60.8; B2, the side-docked pen tray, in 60.9; the rules they supersede in 60.5
+and 60.10; what the harnesses prove in 60.6 and 60.11; and the whole screen
+plan for both parts in 60.12. For each: where it came from in the source, what
+the harness proves, and what only the screen can confirm.
 
 **Quill was not launched for any of it** (the owner postponed all screen use).
-Every number below is computed by `tools/DialProof`, which compiles the shipping
+Every number in 60.1 to 60.7 is computed by `tools/DialProof` (those of 60.8 to
+60.12 by `tools/MenuMarkProof` and `tools/PenTrayProof`), which compile the shipping
 `DialRing.cs`, `DialSize.cs`, `DialPinch.cs`, `PanelPlacement.cs`, `PagePlate.cs`,
 `PageTheme.cs`, `PaperGrain.cs` and `NoteModels.cs`; the one thing it cannot link
 (`ToolWheel.cs` and `SettingsWindow.cs` are WinUI partials) it checks as source
@@ -17141,7 +17152,7 @@ on the panel plate over every paper and app theme.
 
 ### 60.5 Superseded rules, recorded where they stand
 
-Each is also marked in italics at its own place: §1.1 (sector fill), §7 (the
+Part B's are in 60.10. Each of A's is also marked in italics at its own place: §1.1 (sector fill), §7 (the
 transparent dark ring), §17.4 (its premise), §19.1's note, §24.12's first bullet,
 §29.2's "third contributor" and §41.1. Summary:
 
@@ -17244,3 +17255,302 @@ screen. For every pixel measurement, zoom into the physical pixels (the ring is
    160 %); pinch in touch mode. (f) A pen or mouse never pinches.
 7. **Hygiene.** No `crash.log`; `guard.ps1` MATCH after every close; the user's
    `library.json` and `%LOCALAPPDATA%\Quill\paint` untouched; Quill closed.
+
+### 60.8 The menu triangle (B1)
+
+**The ruling, as given.** "Every SQUARE button that opens a dropdown menu gets a
+small right triangle in its bottom-right corner, less saturated / grey-ish
+(owner's reference pictures: #CBCCCD on white, #26282A on black - about 20% from
+the button's plate toward its ink, slightly cool). Buttons with no menu get
+none." The brief adds: round buttons are out of scope; one `PageTheme` token for
+the colour; the triangle is drawn geometry, never a glyph, and never steals
+hit-testing; enumerate every such button; a pin per site and a count.
+
+**The pictures, measured** (`images/1.png` light, `2.png` dark; scratchpad
+`ui29/meas2.py`, `meas4.py`): the triangle is flat `#CBCCCD` on a white plate
+(the glyph's own ink is `#1D2022`) and flat `#262829` on black (the brief's
+`#26282A` is one level off); **16 x 16 px** in the light picture and 15 x 15 px in
+the dark one, beside a glyph 31 px wide, so **half the glyph's width**; the right
+angle is bottom-right. Against its plate: 1.61:1 light, 1.42:1 dark.
+
+**The token: `PageTheme.MenuMark(plate, ink)`**, one rule of the button it sits
+on. The plate's CIE L* moved `MenuMarkMix` = **20 %** of the way to the ink's
+(the pictures imply 20.5 % on white and 16 % on black), hue and chroma the
+PLATE's (so it can never be more saturated than the button), then one level
+cooler (red down one, blue up one). Where 20 % would be under
+`MenuMarkFloor` = 1.25:1 against the plate - a mid-tone plate with a white ink
+(Blueprint's and Brown Paper's shell under ThemeSource Page, 1.16 and 1.17:1) -
+it walks further, to the least that reaches 1.25:1. It is deliberately not held
+to 3:1: a mark that cleared 3:1 would not be the quiet corner cue the pictures
+show. For the two pictures the token gives `#CCCDCE` on white (1 level off,
+1.59:1) and **`#2F3031` on black (9 levels off, 1.59:1 against the picture's
+1.42:1)**: a little paler than the dark picture, because the ruling's number is
+20 % and the picture's walk on black is 16 %. Reported, not tuned (open
+question, TODO 10.22).
+
+On every paper x dark and light app theme x ThemeSource Page (30 cases per
+ground) and the four grounds a menu button stands on, the mark is 1.25 to 2.5:1
+against the plate, 20 % +- 4 of the way (or the floor's walk), never more
+saturated than the plate by more than 3 channel levels, and never the plate:
+
+| ground | where | ratio min..max | L* walk of the plate-to-ink distance | floor-bound |
+|---|---|---|---|---|
+| shell (`Surface` / `OnSurface`) | top bar, writing bar, notebook panel, gallery | 1.26:1 (Brown Paper, ThemeSource Page) .. 1.69:1 (Plain White, dark) | 20 % .. 31 % | 2 of 30 |
+| panel (`Panel` / `OnPanel`) | Settings' page-size ellipsis | 1.49:1 (Blueprint, dark) .. 1.64:1 (Darkprint, dark) | 20 % | 0 |
+| bars (`PagePlate.Of(ground, Full)` / `PagePlate.Ink`) | the two code-built chrome bars | 1.34:1 (Brown Paper, dark) .. 1.70:1 (Darkprint, dark) | 20 % | 0 |
+| accent (`Accent` under white) | the notebook panel's "+" | 1.29:1 (Plain White, dark) | 20 % | 0 |
+
+**The shape** (`MenuMarkModel`, pure): a right triangle whose legs are
+`LegFraction` = 0.23 of the button's shorter side, held to 6..10 DIP (7 on a
+30 DIP button, 8 on the chrome bars' 34, 10 on touch mode's 44 x 42), the right
+angle **2 DIP in** from the button's bottom and right edges (inside the button's
+rounded corner at both 4 and 6 DIP radius), and the diagonal toward the glyph.
+It is drawn as a three-point `Polygon` with `IsHitTestVisible = false` and no
+automation name, so a press on it is a press on the button under it. A button
+qualifies when its **measured** shorter side is at least 24 DIP and its aspect
+at most 1.25:1, on every layout: touch mode growing a button to 44 x 42 keeps
+it; a wide button (Zoom, the text buttons) never has it. For the glyphs'
+real ink extents the clearance between the legs and the glyph is 3.0 to 15.0 DIP
+(table in `MenuMarkProof` section 2). `MenuMark.Attach` wraps the button's
+content in a one-cell Grid with the button's own padding as margin and sets the
+button's padding to 0; the button keeps its template, flyout, handlers, tooltip,
+name and auto-size rule. `PageTheme.Changed` re-tints every live mark. On the
+chrome bars (`ChromeBars.Slot`) the triangle is drawn in the PLATE's corner (34
+DIP), not the 42 DIP target's.
+
+**The list - every button that opens a dropdown on click, enumerated from the
+source** (the XAML by walking its `*.Flyout` properties, the code by every
+`.Flyout =` assignment and every `.ShowAt(`):
+
+| # | button | where | ground | kind |
+|---|---|---|---|---|
+| 1 | `TopBarAppMenuBtn` | top bar | shell | XAML |
+| 2 | `ShapeBtn` | top bar | shell | XAML |
+| 3 | `BtnAi` | top bar | shell | XAML |
+| 4 | `PageSettingsBtn` | top bar | shell | XAML |
+| 5 | `ExportBtn` | top bar | shell | XAML |
+| 6 | `TextColourBtn` ("A") | writing bar | shell | XAML (named for this) |
+| 7 | `HighlightBtn` ("ab") | writing bar | shell | XAML (named for this) |
+| 8 | `SymbolBtn` (omega) | writing bar | shell | XAML (named for this) |
+| 9 | `SearchBtn` | notebook panel | shell | XAML |
+| 10 | `OrderBtn` | notebook panel | shell | XAML (named for this) |
+| 11 | `AddMenuBtn` ("+") | notebook panel | accent | XAML (named for this) |
+| 12 | `GalleryAppMenuBtn` | gallery | shell | XAML |
+| 13 | `GallerySearchBtn` | gallery | shell | XAML; opens `SearchBtn`'s flyout from its Click |
+| 14 | the AI button | fullscreen / minimal chrome bar (`ChromeBars`) | bars | code, `menu: true` |
+| 15 | the Import button | the same bar (`BarMenuButton`) | bars | code, `menu: true` |
+| 16 | the page-size ellipsis | Settings > Artboard | panel | code, `MenuMark.Attach` |
+
+**Excluded, each with its reason** (`MenuMarkProof` section 4 fails the build of
+the harness for a flyout owner that is neither marked nor in this list):
+`ZoomBtn` (the bottom bar's `DropDownButton`: about 75 x 30, not square, and it
+already carries WinUI's own drop-down chevron); `GallerySaveBtn` ("Save...") and
+`CalcConstBtn` ("Const"): text buttons, not square, opened from Click with
+`ShowAt`; `ChromeUi.IconMenuButton`: a ROUND button (`CornerRadius = box / 2`)
+with no caller. **Not buttons that open a menu on click, so no triangle:** every
+`ContextFlyout` (pens, the eraser chip, cards, pages: they open on right-click);
+the canvas and notebook-tree right-click menus and the comment and ruler flyouts (`InkSurface` x1 and four of `MainWindow`'s nine `ShowAt`s; the other five are three that open `SearchBtn`'s flyout - the gallery search, marked, and Ctrl+F - and the two text buttons, excluded);
+the ROUND dial's own flyouts (`ToolWheel` x4); `PenBar`'s two colour-picker
+`Flyout`s, which are a Border swatch's fallback when no `ColourPickerHook` is set.
+The reviewed counts of `.ShowAt(` calls per file are pinned (InkSurface 1,
+MainWindow 9, PenBar 2, ToolWheel 4), so a new one needs a decision.
+
+**What the rule does to two of the sixteen.** `SearchBtn` and `OrderBtn` are
+marked in the source, but at their expected size (about 21 x 20 DIP: padding
+4,2 round an 11 DIP icon) they are under the 24 DIP floor, so in normal mode they
+carry NO visible triangle (a 6 DIP leg would be 29 % of the button and meet the
+glyph) and touch mode's 44 x 42 gives them one. The expected size is arithmetic;
+the screen run records the measured one. Whether those two should get a smaller
+mark is an open question (TODO 10.21).
+
+### 60.9 The pen tray (B2): the legacy pen row docked LEFT or RIGHT
+
+**The ruling, as given.** "Side-docked pen row (legacy 'Old pen row', docked
+Left/Right) = PEN TRAY: pens lie on their side, nib toward the page; the active
+pen slides out toward the page; the seven tools sit in a 2-wide block at the top;
+real horizontal dividers; the hide arrow points at its edge; if it still
+overflows, a fade, end arrows and pen-drag scrolling. Top/bottom docking stays
+exactly as it is." Files: `PenTrayModel.cs` (pure, linked by `tools/PenTrayProof`),
+`MainWindow.PenTray.cs` (WinUI), four one-line hooks in `MainWindow.xaml.cs`.
+
+**Top and bottom are the legacy row, byte for byte.** Every hook is ONE line
+ending in the marker `// [tray]`, in `ApplyPenDock` (last statement:
+`PenTrayApply(dock);`), `BuildPenStrip` (first: `if (PenTrayBuild()) return;`),
+`RefreshPenSelection` (first: `if (PenTrayRefresh()) return;`) and
+`ApplyPenRowVisibility` (`if (PenTrayFadeIn(showRow)) { } else`). Each answers a
+top or bottom dock with "not mine" before doing anything (a dock that was never
+the tray returns at once; one that was restores the XAML-defined parts and
+rebuilds the legacy strip). **The proof's prop:** thirteen legacy members of
+`MainWindow.xaml.cs` (`ApplyPenDock`, `SetShowBtn`, `DockPenRowFromPosition`,
+`RefreshPenSelection`, `BuildPenStrip`, `BuildToolCells`, `BuildToolCell`,
+`BuildEraserChip`, `BuildTwoToneChip`, `CreatePresetFlyout`,
+`ApplyPenRowVisibility`, `PenRowCollapse_Click`, `ApplyTouchMode`) are read as raw
+text, the lines carrying the marker are removed, and the rest is hashed (SHA-256,
+first 16 hex digits) against what the member was at `f843f32`; the marker must
+appear on exactly four lines, each the expected hook, the first or last
+statement. The tray never sets the row's margin, orientation or horizontal scroll
+mode, so the horizontal dock's numbers (a 1280 x 96 scroller; margins (24, 12, 24,
+0) on top and (24, 0, 24, 16) at the bottom) are the legacy `ApplyPenDock`'s.
+
+**What a side dock now is** (all numbers are `PenTrayModel`'s, DIP):
+
+- **Pens lie on their side, nib at the page.** The legacy chip art has its nib at
+  the bottom; it is turned **-90 degrees on a left dock (nib to the right) and +90
+  on a right dock (nib to the left)** inside a 40 x 26 seat (the legacy 26 x 40
+  turned), resting against the dock's own edge, held in a `Canvas` so the 31 DIP
+  chip is not clipped by a 26 DIP seat. The colour, the body grey, the tooltip,
+  the click and the right-click edit flyout are the legacy pen's.
+- **The live pen slides 10 DIP toward the page, along its own axis** (+x on a left
+  dock, -x on a right dock): it can never enter the pen above or below it, and it
+  stays inside the column (the column is 54 wide; a pen and its slide are 50), so
+  the scroller does not clip it. The eraser chip and the tool cells keep the
+  legacy 8 DIP lift inside their seat (they sit in a block; there is no room to
+  slide).
+- **The block: the eraser chip and the seven tools, 2 wide**, 4 rows, at the top:
+  54 x 166 DIP (normal), 90 x 174 (touch). The eraser chip is `ToolOrder[0]`,
+  built by its own routine (so its right-click point/stroke flyout and size
+  slider are untouched) and only MOVED into cell (0, 0); the seven others are
+  `BuildToolCell(order[k])` for `ToolWheel.ToolOrder[1..7]`, laid out left to
+  right then downward by `PenTrayModel.CellAt`.
+- **Real horizontal dividers:** a 1 DIP rule with 2 DIP of air above and below,
+  hit-test off, in `DividerStrokeColorDefaultBrush`: under the block, above the
+  colour dot and above the hide arrow (three). The stack's own vertical
+  `AppBarSeparator` is collapsed (and shown again on a switch back).
+- **The hide arrow** is a stroked chevron from `Icons` (`ChevronLeft` on a left
+  dock, `ChevronRight` on a right one): it points at the edge the panel hides
+  into. The row comes back sliding in from that edge (24 DIP), not up from the
+  bottom. The grip is **two rows of six drawn dots (26 x 12) laid across the
+  panel**, a handle for a vertical panel; the legacy braille glyph stays for top
+  and bottom. The add and hide buttons are 30 DIP tall (the colour dot's).
+- **Touch mode** (`ApplyTouchMode`, which walks `PenRow`'s visual tree, is
+  re-run after each rebuild): every button gets at least 44 x 42, so a cell is 44
+  x 42 and a pen 42 tall. The model uses those.
+
+**Does twelve fit the maximized canvas? Yes.** `PenTrayModel.TotalHeight` (border
+and padding 15 + grip 16 + block 166 + three 30 DIP buttons + three dividers of 5
++ six 4 DIP stack gaps and two 2 DIP preset gaps, + n pens of 26 with 2 between):
+
+| pens | panel, normal | panel, touch | pens' scroller at a 865 DIP canvas (normal / touch) | scrolls? |
+|---|---|---|---|---|
+| 8 | 552 | 724 | 222 / 350 (all) | no / no |
+| 12 | **664** | 900 | 334 (all) / 443 (of 526) | **no** / yes |
+| 20 | 888 | 1252 | 487 (of 558) / 443 (of 878) | yes / yes |
+
+The canvas allows 865 - 48 (the side dock's 24 + 24 margins) = 817 DIP, so twelve
+pens (664) leave 153 DIP spare; **the most that fit is 17 in normal mode and 10 in
+touch mode** (720 DIP canvas: 12 and 6; 640: 9 and 5; 560: 6 and 3). Twelve pens
+need a canvas of 712 DIP. The pens' scroller is never shorter than two seats.
+
+**If the user has more pens than fit:** the scroller takes the height the canvas
+has (`PenTrayFit`, on the canvas's and the panel's size changes). An **arrow bar**
+(16 DIP, a stroked chevron) shows at each end that has more behind it, and a click
+scrolls nearly a page (one pen kept in view); the pens near a **cut edge fade**
+(opacity ramps from 1 to 0.15 over 28 DIP, ONLY at an edge that cuts the pens, so
+a column at rest shows its first and last pen whole; an opacity ramp on the pens
+themselves, because the panel is acrylic and a gradient laid over it would not
+match what is behind); the **mouse wheel** over any part of the panel moves the
+pens two seats a notch; and **a PEN drags the column**: a pen press that moves 6
+DIP along it (a smaller one stays a tap) takes the pointer from the pen's Button
+(which drops its pressed state, so no Click follows), the pens follow the pen's
+tip, clamped at both ends. (A pen does not pan a `ScrollViewer`; touch does, and
+the mouse has the wheel.) The scroll position survives the rebuild every pen click
+causes.
+
+### 60.10 Superseded rules, recorded where they stand (B)
+
+Each is also marked in italics at its own place.
+
+- *§17.21 "Kept recognisably the old row": the same 26 x 40 seat, the same 8 DIP
+  lift for the live cell, the row's own `AppBarSeparator` between the tool rack
+  and the pen shelf, "the row's height does not change": SUPERSEDED on a LEFT or
+  RIGHT dock only, by 60.9 - the pen's seat is 40 x 26 lying, the live PEN slides
+  10 DIP toward the page (the eraser chip and the tool cells keep the 8 DIP lift),
+  the dividers are horizontal rules, and the panel's height is the pens'. On top
+  and bottom docks they stand exactly, and a harness hashes the legacy members to
+  say so.*
+- *§17.17's old row as "a bottom-centred horizontally scrolling strip" and its
+  grip (`PenGrip`'s braille glyph), hide chevron (`FontIcon E70D`, a down chevron)
+  and `AppBarSeparator`: unchanged for top and bottom; on a side dock the grip is
+  six-by-two drawn dots across the panel, the hide arrow points at its edge and
+  the separators are horizontal (60.9).*
+- *No earlier rule about a cue on a menu button existed; the triangle (60.8)
+  supersedes nothing. `ZoomBtn`'s own chevron stands.*
+
+### 60.11 What the harnesses prove, and what they do not (B)
+
+**`tools/MenuMarkProof`** (links `MenuMarkModel.cs`, `PageTheme.cs`,
+`PagePlate.cs`, `PaperGrain.cs`, `NoteModels.cs`): 1 the token against the two
+pictures; 2 the shape and the clearance of the glyph on every real button size;
+3 the one token on every paper x both app themes x ThemeSource Page on four
+grounds; 4 the sites: every flyout owner in the XAML marked or excluded with a
+reason, **a pin per XAML site (13) and a count of `MenuMark.Attach` calls (13)**,
+the code-built sites (ChromeBars' two, Settings' one), every `.Flyout =` assignment
+in the source and the reviewed `ShowAt` counts. 76 PASS lines. **Negative controls
+(each builds, then exits 1):** `INK` (the triangle is the full ink), `PLATE` (the
+plate's own colour), `DROP` (**one flyout-owning button loses its triangle**: the
+count and the pin fail), `WIDE` (no squareness rule), `GLYPH` (the leg is half
+the button).
+
+**`tools/PenTrayProof`** (links `PenTrayModel.cs`): 1 the docks (left and right are
+the tray, everything else answers with the legacy value); 2 the nib at the page,
+the slide along the pen's own axis and never into a neighbour, inside the column,
+the arrow at its edge, per dock and per mode; 3 the block (2 wide, four rows, one
+cell per tool of `ToolOrder`); 4 the heights at 8, 12 and 20 pens, the fit at the
+maximized canvas and smaller ones; 5 the overflow cues; 6 the width; 7 the tray's
+source, **24 pins with a count** and every call it makes into the model; 8 the
+byte pin on top and bottom (above). **Negative controls (each builds, then exits
+1):** `LIFT` (the live pen lifts 8 DIP up, the legacy cue, on a side dock: 8 FAIL
+lines), `ANGLE` (the nib toward the dock's edge: 4), `ARROW` (the hide arrow away
+from its edge: 2), `FIT` (a canvas too short for twelve pens: 3), `ONEWIDE` (the
+block one cell wide: 2), `DRAG` (the pens move against the pen: 3), `HORIZ` (**an
+edit to the horizontal path: `PenScroll.MaxWidth` 1280 to 1281**: the legacy hash
+and the readable number fail), `HOOK` (a fifth line carries the marker: 3),
+`UNMARKED` (a hook line loses its marker: 4).
+
+**What none of it proves.** The pins catch the deletion or a gross edit of a call;
+**they do not prove wiring, and nothing here was seen on screen**. The numbers are
+what the code ASKS for: whether WinUI gives the column exactly them (a Button's
+template, the 1.5 DIP border, an `AppBarSeparator` taking no spacing once
+collapsed, `StackPanel` skipping a collapsed child's spacing) is for the screen
+run, which reads the live `PenRow.ActualHeight` against `TotalHeight`. Also not
+established: that the lying chip's nib really points at the page (the proof turns
+the art's bottom nib by the shipped angle; the screen shows it); that a pen's
+press-move-capture reaches the handlers (`handledEventsToo`) and that taking the
+capture suppresses the Button's Click; that the wheel over the pens scrolls two
+seats a notch and not twice (the pens' own `ScrollViewer` and the panel's
+handler); that the end arrows, the fade and the block lay out as drawn; the
+ThemeResource colours of the tray's own marks (divider, grip, arrows) on every
+paper (they are the shell's, as the legacy row's controls are, not `PageTheme`
+tokens - open question, TODO 10.34).
+
+### 60.12 The screen plan, parts A and B (maximized, 2880 x 1800 at 200 %, about 1440 x 865 DIP)
+
+This is the whole recheck of the branch. 60.7 holds part A's detail (the numbers
+to expect); the plan below is what an Opus screen agent runs, once.
+
+```
+SCREEN PLAN, PARTS A AND B. Opus screen agent, vp29's helpers. Scratch library only (QUILL_DATA_FOLDER); never the user's library.json or %LOCALAPPDATA%\Quill\paint. Quill MAXIMIZED on the 2880 x 1800 display at 200 % (about 1440 x 865 DIP canvas); record the client and canvas size first. Zoom into physical pixels for every colour read. Nothing here has ever been seen on screen: report each step as seen / not seen, and say what was NOT checked.
+
+A. THE DIAL (details in 60.7)
+A1. Ring, nine papers + default page, dark / light / ThemeSource Page (dark, light and Page on Plain White, Blueprint, Darkprint; the other six papers under dark): a 40 x 40 px patch inside one sector's band. EXPECT mean within 3 L* of the page's L* + 2, spread 3 to 5 L*, no hue shift, same bytes 5 s apart, page grain/grid not showing through. RECORD crisp or smeared grain.
+A2. Ten separators (>= 10 L* at worst), outer hairline (22 L*), ring edge on a light page; hover a live sector (about 6 L* wash, record per paper); an unavailable cell: no hole, no wash.
+A3. RECORD (not a fail): the popped sector under the default dark shell on Plain White (predicted 1.09:1); the seats on Blueprint and Brown Paper (1.52, 1.51:1).
+A4. Settings > Tool Setup: Dial size heading, caption, percentage, slider, Reset to 100%. Drag 100 -> 160 -> 70: the dial follows live; at 70, 100, 160 and at each dock the popped rim stays inside the window and Layers, Precision, Comments open clear of it. Reset = 100 %. Bar chosen: both controls disabled, caption says why.
+A5. 135 % survives close and reopen (settings.json holds "DialScale":1.35); a scratch library.json without the key opens at 100 %.
+A6. Pinch (touch hardware, else InjectTouchInput): two fingers on the dial grow it to 160 % and stop, shrink to 70 % and stop; lift one: size kept, grain crisp, panes (open Layers first) move once, the other finger does nothing. One finger still taps, scrubs and drags the rim. A pinch that starts on the page zooms the page as before. Touch mode: dial = 1.1 x chosen. Pen and mouse never pinch.
+
+B1. THE MENU TRIANGLE (60.8), default page + Blueprint + Brown Paper + Darkprint, dark / light / ThemeSource Page
+B1a. Zoom on each of the 16 buttons: top bar (app menu, Shape, AI, Page settings, Export), writing bar (A, highlight, omega), notebook panel (Search, Order, "+"), gallery (app menu, search), the fullscreen/minimal chrome bar (AI, Import), Settings > Artboard page-size ellipsis. EXPECT a flat, quiet right triangle in the bottom-right corner, right angle at the corner 2 DIP in, legs about half the glyph's width (7 DIP on a 30 DIP button), colour 1.3 to 1.7:1 against the plate, never touching the glyph. Record measured size, colour and ratio each.
+B1b. NO triangle on: Zoom (own chevron), Save..., Const, any round button, any pen/tool/eraser cell.
+B1c. A click on the triangle's own pixels opens the menu. Touch mode: Search and Order gain one (44 x 42); RECORD their measured sizes in normal mode (expected about 21 x 20 = no triangle, 60.8).
+
+B2. THE PEN TRAY (60.9). Settings: switch "Old pen row" on. Seed 12 pens, later 20.
+B2a. Drag the grip to the LEFT edge. EXPECT: pens lying, nib pointing RIGHT; eraser chip + seven tools in a 2-wide, 4-row block at the top (eraser top-left); three horizontal dividers (under the block, above the colour dot, above the hide arrow), no vertical separator; hide arrow = left chevron; grip = two rows of six dots across the panel. Click a pen: it slides about 10 DIP right, never into a neighbour; a tool cell lifts 8 DIP up inside its seat. Right-click the eraser chip: its point/stroke flyout opens; right-click a pen: the edit flyout opens. Hide, then show: the panel slides toward/from the left edge.
+B2b. RIGHT edge: mirror (nib LEFT, slides left, right chevron, pens against the right edge).
+B2c. 12 pens: PenRow.ActualHeight = 664 DIP +- 2 (1328 px), no arrows, no fade, no scrolling. 20 pens: the panel stays inside the canvas (<= 817 DIP), a down arrow shows and none at the top, the pens near the cut edge fade, a wheel notch moves about two seats ONCE (not twice), an arrow click moves nearly a page, the arrows disappear at the ends. PEN drag (injected pen): a drag over 6 DIP scrolls with the tip and does not select the pen; a short press-release under 6 DIP still selects it. Mouse and touch scroll as usual.
+B2d. Touch mode: cells 44 x 42, panel 900 DIP at 12 pens (so it scrolls, 10 fit), eraser flyout still opens, pens still select.
+B2e. TOP and BOTTOM docks against a build of f843f32 (same scratch library): identical: upright pens, 8 DIP lift, braille grip, down chevron, vertical separator, same size and place. Then Left -> Top -> Left and Left -> Right: no leftover divider, arrow, hidden separator or odd alignment.
+B2f. RECORD the tray's divider, grip and arrow colours on Blueprint, Brown Paper, Darkprint under dark and light shells (ThemeResource colours, not PageTheme: 60.11).
+
+C. HYGIENE. No crash.log; guard.ps1 MATCH after every close; both protected libraries untouched; Quill closed.
+```
