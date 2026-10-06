@@ -50,6 +50,10 @@
          -p:Negative=NEWBOXEARLY  round 5's order: a box a paste makes is pasted
                                into before it has loaded - the pin on the order
                                is run against that member (59.42)
+         -p:Negative=TABSTOP   round 6's hand-off of the keyboard after a pasted
+                               box comes off: Focus on a surface that is not a
+                               tab stop, no IsTabStop flip - the pin on the
+                               flip is run against that member (59.42, round 7)
 
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.

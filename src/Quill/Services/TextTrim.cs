@@ -30,8 +30,9 @@ public static class TextTrim
         Trimmed,
         /// <summary>59.41: the live document is back at the one the box was
         /// reached with, and an earlier flush had written an edit over the
-        /// model; the model gets its pre-edit text back
-        /// (<see cref="TextFlushPolicy.StoredToRestore"/>).</summary>
+        /// model; the model gets what the box shows - its pre-edit text when
+        /// that is what the box shows, else the box's own serialisation
+        /// (<see cref="TextFlushPolicy.StoredToRestore"/>, round 7).</summary>
         Restored,
     }
 
@@ -112,13 +113,19 @@ public static class TextTrim
     ///
     /// <para>A flush that writes (<see cref="FlushOutcome.Written"/> or
     /// <see cref="FlushOutcome.Trimmed"/>) keeps the model's previous text the
-    /// first time. A flush section 50 would refuse as "not edited"
-    /// (<see cref="FlushOutcome.NotWritten"/>) instead restores it, once, when
-    /// <see cref="TextFlushPolicy.StoredToRestore"/> says the document is the
-    /// baseline and the model is not the pre-edit text; <paramref name="toStore"/>
-    /// is then that text and <paramref name="storedBeforeEdit"/> is cleared, so
-    /// the next edit remembers it afresh. Nothing else changes: the refusal
-    /// stays a refusal for a box that was never written.</para></summary>
+    /// first time - an EMPTY text too, which is what a new box's model holds, so
+    /// that a write having happened is remembered; whether that text may ever be
+    /// put back is <see cref="TextFlushPolicy.StoredToRestore"/>'s question, not
+    /// this one's. A flush section 50 would refuse as "not edited"
+    /// (<see cref="FlushOutcome.NotWritten"/>) instead writes, once, what
+    /// <see cref="TextFlushPolicy.StoredToRestore"/> answers when the document is
+    /// the baseline and the model is not what the box shows: the pre-edit text
+    /// when THAT is what the box shows, else the box's own serialisation
+    /// (round 7: never an empty or older text over a box that shows words).
+    /// <paramref name="toStore"/> is then that text and
+    /// <paramref name="storedBeforeEdit"/> is cleared, so the next edit remembers
+    /// the model afresh. Nothing else changes: the refusal stays a refusal for a
+    /// box that was never written.</para></summary>
     public static FlushOutcome FlushBox(
         RichEditTextDocument doc, string? stored, bool reached, bool touched, string? baseline, bool releasing,
         ref string? refusedLive, ref string? storedBeforeEdit, out string? live, out string? toStore)

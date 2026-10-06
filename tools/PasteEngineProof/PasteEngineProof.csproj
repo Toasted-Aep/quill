@@ -50,6 +50,12 @@
                                undone stays in the model, so the save keeps
                                the text the box no longer shows (part J,
                                round 6, screen run 29 step 6)
+         -p:Negative=EMPTYSAVE  round 6's flush (1019021): the remembered text
+                               goes back whenever the box is at its reach
+                               baseline - an empty one too, an older one too -
+                               so a new box that shows 'k' is saved as the
+                               empty string (part J, round 7, the round 6
+                               review's P1 and P2)
          -p:Negative=BOXHAND    the removal of a pasted box without the redo
                                test: a box a user emptied by hand (select
                                all, Delete) is taken off the page as if its
@@ -102,6 +108,8 @@
     <!-- Round 6 (59.41): the flush InkSurface.FlushTexts runs per box, so part J
          can replay a paste, an Undo and the saves around them. -->
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <!-- Round 7: StoredToRestore compares words (RtfPlainText) so it never puts an empty or older text over a box that shows something else. -->
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
     <Compile Include="..\..\src\Quill\Services\TextTrim.cs" Link="TextTrim.cs" />
   </ItemGroup>
 

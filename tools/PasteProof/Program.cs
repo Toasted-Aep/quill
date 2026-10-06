@@ -1099,14 +1099,43 @@ Pin("(round 6, 59.42) the box's own TextChanged asks, for the box a paste made o
     ink, "private void BuildTextUi(TextElement t)",
     "if (_pasteBorn is { } pb && ReferenceEquals(pb.Box, box))",
     "DispatcherQueue.TryEnqueue(() => RemovePastedBoxIfUndone(pb));");
-Pin("(round 6, 59.42) the box is taken off through PAGE HISTORY - Undo, with the pasted RTF put back after its flush - only when PasteRoute.PastedBoxUndone says so",
+Pin("(round 6, 59.42; round 7) the box is taken off through PAGE HISTORY - Undo, with the pasted RTF put back after its flush - only when PasteRoute.PastedBoxUndone says so, 'empty' read by PasteRoute.StoryIsEmpty, and the surface then takes the keyboard (its returned value looked at)",
     ink, "private void RemovePastedBoxIfUndone(PasteBorn pb)",
     "if (!ReferenceEquals(_pasteBorn, pb) || _page == null) return;",
+    "empty = PasteRoute.StoryIsEmpty(plain);",
     "canRedo = pb.Box.Document.CanRedo();",
     "UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);",
     "if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;",
     "_afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;", "Undo();",
-    "try { Focus(FocusState.Programmatic); } catch { }");
+    "if (!TakeKeyboardForSurface())");
+// Round 7 (the round 6 review's M8): the 'empty' line is pinned, and the two
+// readings a mutant would use instead - a zero length, which an emptied
+// RichEdit story never has (it holds its final paragraph mark), and the
+// framework test spelled out again - are absent from the member.
+Absent("(round 7) RemovePastedBoxIfUndone reads 'empty' only through PasteRoute.StoryIsEmpty: no Length == 0 (an emptied story is never zero-length) and no second spelling of the test",
+    ink, "private void RemovePastedBoxIfUndone(PasteBorn pb)", "Length==0", "IsNullOrEmpty(", "IsNullOrWhiteSpace(");
+// Round 7 (the round 6 review's finding 1): the surface is not a tab stop except
+// while a Text caret is pending, and a control that is not a tab stop cannot take
+// focus - Focus returns false and does nothing, which is what round 6's bare
+// call did. The flip around the call and the returned value are pinned; the
+// control restates round 6's member with the bare call and the pin is run
+// against it.
+#if NEGATIVE_TABSTOP
+Console.WriteLine("  NEGATIVE CONTROL TABSTOP: round 6's hand-off - Focus on a surface that is not a tab stop (no IsTabStop flip)");
+var takeCode = Code("private bool TakeKeyboardForSurface() { bool took = false; try { took = Focus(FocusState.Programmatic); } catch { } return took; }");
+#else
+var takeCode = ink;
+#endif
+Pin("(round 7) the surface can take the keyboard for the call: IsTabStop is remembered, set, Focus called with its answer kept, IsTabStop put back, the answer returned - the flip CancelTextEditing and SetPendingText also make",
+    takeCode, "private bool TakeKeyboardForSurface()",
+    "bool tab = IsTabStop;", "IsTabStop = true;", "took = Focus(FocusState.Programmatic);", "IsTabStop = tab;", "return took;");
+Check("(round 7) the surface's constructor makes it NOT a tab stop (the premise of the flip), and nothing but the flip sets it besides SetPendingText, CancelPendingText and CancelTextEditing",
+      Count(ink, "IsTabStop=false;") == 2 && Count(ink, "IsTabStop=true;") == 3 && Count(ink, "IsTabStop=tab;") == 2,
+      $"false {Count(ink, "IsTabStop=false;")}, true {Count(ink, "IsTabStop=true;")}, tab {Count(ink, "IsTabStop=tab;")}");
+Pin("(round 7) when the surface could not take the keyboard it is tried once more a tick later, and a second failure is written to the probe",
+    ink, "private void RemovePastedBoxIfUndone(PasteBorn pb)",
+    "if (!TakeKeyboardForSurface())", "DispatcherQueue.TryEnqueue(() =>", "if (!TakeKeyboardForSurface() && GeometryProbe.On)",
+    "the surface could not take the keyboard");
 Check("D (round 6, 59.42) the wait for a box's Loaded is 750 ms at most (a value, so a zero or a huge one is red)",
       Count(ink, "public const int BoxLoadWaitMs = 750;") == 1);
 Pin("(round 6, 59.42) Undo runs the one-shot hook AFTER the flush and BEFORE the history pop, so the model holds the pasted text when the box comes off",

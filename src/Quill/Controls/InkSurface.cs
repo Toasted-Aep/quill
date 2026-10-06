@@ -9195,7 +9195,7 @@ public sealed class InkSurface : UserControl
         try
         {
             pb.Box.Document.GetText(TextGetOptions.None, out string plain);
-            empty = string.IsNullOrWhiteSpace(plain);
+            empty = PasteRoute.StoryIsEmpty(plain);
             canRedo = pb.Box.Document.CanRedo();
         }
         catch { return; }
@@ -9206,11 +9206,40 @@ public sealed class InkSurface : UserControl
         {
             _afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;
             Undo();
-            // The box had the keyboard and is gone: the surface takes it, so the
-            // next Ctrl+Z reaches the page history (the ruling's second press).
-            try { Focus(FocusState.Programmatic); } catch { }
         }
         finally { _afterUndoFlush = null; }
+        // The box had the keyboard and is gone: the surface takes it, so the
+        // next Ctrl+Z / Ctrl+Y reach the page history (the ruling's second
+        // press) and not a rebuilt box WinUI focused (MainWindow's accelerators
+        // hand the key to ActiveTextBox whenever one has focus).
+        if (!TakeKeyboardForSurface())
+        {
+            // Not taken: try once more when the focus move the removal started
+            // has settled, and say so if that fails too (the screen run reads it).
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!TakeKeyboardForSurface() && GeometryProbe.On)
+                    GeometryProbe.Write("[8.7]", "pasted box removed: the surface could not take the keyboard");
+            });
+        }
+    }
+
+    /// <summary>Round 7 (the round 6 review's finding 1): puts the keyboard on
+    /// this surface and says whether it took. The surface is NOT a tab stop
+    /// except while a Text caret is pending (constructor, SetPendingText), and a
+    /// control that is not a tab stop cannot take focus - <c>Focus</c> returns
+    /// false and does nothing, which is what round 6's bare call did. So the flip
+    /// around the call is the whole of it, the same two lines
+    /// <see cref="CancelTextEditing"/> and <see cref="SetPendingText"/> run, and
+    /// the returned value is what a caller has to look at.</summary>
+    private bool TakeKeyboardForSurface()
+    {
+        bool tab = IsTabStop;
+        IsTabStop = true;
+        bool took = false;
+        try { took = Focus(FocusState.Programmatic); } catch { }
+        IsTabStop = tab;
+        return took;
     }
 
     /// <summary>59.42 (run 29 step 16: a markdown heading pasted as a NEW box was

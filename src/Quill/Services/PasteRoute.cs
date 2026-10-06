@@ -265,6 +265,17 @@ public static class PasteRoute
     public static bool PastedBoxUndone(bool empty, bool canRedo, bool creationIsLastAction)
         => empty && canRedo && creationIsLastAction;
 
+    /// <summary>Round 7 (the round 6 review's M8): THE SENSE OF "THE BOX IS
+    /// EMPTY" that <see cref="PastedBoxUndone"/>'s first input is read in - the
+    /// one the box's own LostFocus discard uses (<c>IsNullOrWhiteSpace</c> over
+    /// <c>GetText(None)</c>). It is NOT <c>Length == 0</c>: a RichEdit story
+    /// that has been emptied still holds its final paragraph mark, so a zero
+    /// length is never what an emptied box reads, and a test for it would never
+    /// remove the box. tools/PasteEngineProof part K asks it of a REAL emptied
+    /// story on the engine, and pins that <c>InkSurface.RemovePastedBoxIfUndone</c>
+    /// asks exactly this.</summary>
+    public static bool StoryIsEmpty(string? plain) => string.IsNullOrWhiteSpace(plain);
+
     /// <summary>The canvas right-click menu's Paste.</summary>
     /// <param name="boxFocused">§59.19 (older bug): a box was focused when the
     /// menu OPENED and is still on the page (<see cref="MenuBoxFocused"/>) -

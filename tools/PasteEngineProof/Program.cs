@@ -52,13 +52,24 @@
 //         the model's text, loaded back, equals the box's, and a box back at
 //         the document it was reached with gets its pre-edit text back
 //         byte for byte (stored run colours kept, nothing re-serialised).
+//         ROUND 7 (the round 6 review's P1 to P4): that restore never writes
+//         an EMPTY or OLDER text over a box that shows something else - a new
+//         box whose model is empty at its first write and whose words were in
+//         it before it was reached (the Text tool's first key, a paste), two
+//         writes between the reach and the return, paste then type then two
+//         Undos, two typed characters deleted - and when the remembered text is
+//         not what the box shows the box's own serialisation is written.
 // Part K  (round 6, the owner's ruling of 2026-10-05, screen run 29 step 16)
 //         ONE Ctrl+Z after text pasted as a NEW box removes the whole box: the
 //         facts the removal rests on, on the engine - the control's own undo
 //         leaves a new box EMPTY with the undone paste still to REDO (a box a
 //         user empties by hand has nothing to redo), the same after typing
 //         over the paste, and the RTF taken after the paste is what a Redo
-//         brings back. The decision is PasteRoute.PastedBoxUndone.
+//         brings back. The decision is PasteRoute.PastedBoxUndone. ROUND 7
+//         (the review's M8): "empty" is asked of a REAL emptied story with
+//         PasteRoute.StoryIsEmpty, the sense the LostFocus discard uses - an
+//         emptied RichEdit story still holds its final paragraph mark, so a
+//         test for a zero length would never remove the box (K7).
 // Part I  (round 4, the owner's "Stale canvas copy" ruling) a NEW box made
 //         for pasted text: what each kind of text leaves in an empty box that
 //         has only the story's final paragraph, with the caret in the box's
@@ -67,6 +78,14 @@
 //         one Undo gives the empty box back exactly. The XAML box,
 //         SpawnTextBox itself and the click point are not here: PasteProof
 //         pins them, and the screen run is the wiring gate.
+//         CORRECTED (round 7, the round 6 review; 59.35 and 59.42 say it where
+//         they stand): this part's box is NOT "exactly as SpawnTextBox leaves
+//         it". It is a SETTLED engine document (Lines(true, ("", false)) with
+//         the caret's format set), which the app's box is not at the moment a
+//         paste meets it - a box just built has not been through its template
+//         (40.5, 46.1). Run 29 found the 12 pt heading this model could not
+//         show (TODO 8.30). Part I proves what the paste does to a document the
+//         engine has settled; nothing in it says what the template does first.
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -249,6 +268,8 @@ static class Proof
         Console.WriteLine("  NEGATIVE CONTROL RTFRAW: round 3's RTF insert (any payload through SetText(FormatRtf))");
 #elif NEGATIVE_STALESAVE
         Console.WriteLine("  NEGATIVE CONTROL STALESAVE: the flush before round 6 (a paste that is undone stays in the model)");
+#elif NEGATIVE_EMPTYSAVE
+        Console.WriteLine("  NEGATIVE CONTROL EMPTYSAVE: round 6's flush (1019021) - the remembered text goes back whenever the box is at its baseline, an empty one too");
 #elif NEGATIVE_BOXHAND
         Console.WriteLine("  NEGATIVE CONTROL BOXHAND: a pasted box is taken off whenever it is empty, undone or emptied by hand");
 #elif NEGATIVE_RTFLITERAL
@@ -989,6 +1010,167 @@ static class Proof
                   $"{or1}, {or2}, model == original: {d2.Model == d2.Original}");
         }
 
+        // ---- Part J, round 7: the round 6 review's P1 to P4 ------------------------
+        // Round 6 remembered the model's text from before the first write and put
+        // it back whenever the box returned to its reach baseline. For a NEW box
+        // that text is EMPTY (TextElement.Rtf defaults to ""), and the box has its
+        // words in it before GotFocus lands: SpawnTextBox(at, "k") focuses and
+        // types "k" in one pass, a pasted box has its paste in before it is first
+        // reached. Back at that baseline the restore wrote "" over a box showing
+        // "k". The invariant now: what is written is what the box shows.
+        Console.WriteLine("Part J (round 7): what is written is what the box shows - never an empty or an older text (the round 6 review's P1 to P4)");
+        {
+            var firsts = new (string Name, Action<Sim> Make)[]
+            {
+                ("the Text tool's first key 'k'", s => s.D.Selection.TypeText("k")),
+                ("pasted plain words", s => Paste(s.D, s.Ole, new Clip("words", new(false, true, false), "pasted words"))),
+                ("a pasted markdown block", s => Paste(s.D, s.Ole, M("# Title\n- one"))),
+            };
+            int n = 0, atBase = 0, bad = 0, emptied = 0, restored = 0, merged = 0, mergedOther = 0;
+            string first = "";
+            foreach (var (fname, make) in firsts)
+            foreach (int writes in new[] { 1, 2, 3 })
+            foreach (bool byUndo in new[] { false, true })
+            {
+                var b = new Sim(Lines(true, ("", false)), 0);
+                b.Model = ""; b.Original = "";                       // a new box: nothing stored yet
+                make(b);                                              // the words are in BEFORE the reach
+                string words = Shown(b);
+                Reach(b);
+                n++;
+                string err = "";
+                void Look(string where)
+                {
+                    if (Saved(b).Length == 0 && Shown(b).Length > 0) emptied++;
+                    if (err.Length == 0 && Saved(b) != Shown(b)) err = $"{where}: the box shows {Esc(Shown(b))}, the model holds {Esc(Saved(b))}";
+                }
+                Flush(b, false); Look("the autosave after the words went in");
+                int at = Caret(b.D);
+                for (int i = 0; i < writes; i++)
+                {
+                    b.D.Selection.TypeText(i == 0 ? "e" : "y");
+                    Flush(b, false); Look($"the autosave after typing character {i + 1}");
+                }
+                if (byUndo) { for (int g = 0; g < writes + 3 && Shown(b) != words; g++) b.D.Undo(); }
+                else { b.D.Selection.SetRange(at, at + writes); b.D.Selection.SetText(TextSetOptions.None, ""); }
+                // The engine joins consecutive typing into ONE undo group: an Undo after the Text
+                // tool's 'k' and the typed 'ey' takes all three, and the box is EMPTY (not at its
+                // baseline). That is the engine's, and the invariant must hold for it too, so such a
+                // scenario is counted and still looked at after every flush.
+                bool wentPast = byUndo && Shown(b).Length == 0 && words.Length > 0;
+                if (wentPast) { merged++; if (!fname.StartsWith("the Text tool", StringComparison.Ordinal)) mergedOther++; }
+                if (Rtf(b.D) == b.Baseline) atBase++;
+                var o1 = Flush(b, false); Look("the autosave after the box is back at its baseline");
+                if (o1 == TextTrim.FlushOutcome.Restored) restored++;
+                Flush(b, true); Look("the close with the box still focused");
+                if (Shown(b) != words && !wentPast) err += " (the harness's box does not show its starting words)";
+                if (err.Length > 0 && bad++ == 0) first = $"{fname}, {writes} write(s), {(byUndo ? "Undo" : "deleted by hand")}: {err}";
+            }
+            Info($"J (round 7): back at the reach baseline byte for byte in {atBase} of {n}; the flush that returned to it wrote in {restored}; an Undo that took the Text tool's typed 'k' with the typing: {merged}");
+            Check($"J9 a NEW box (its model empty at the first write) whose words were in it before it was reached: after the first autosave, each of 1 to 3 typed characters, the return to the baseline by hand or by Undo and the close, the model holds what the box shows ({n} scenarios: 3 first texts x 3 write counts x 2 ways back)",
+                  bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+            Check($"J10 ... and the model is never the EMPTY string over a box that shows words (counted at every flush of the {n} scenarios)", emptied == 0, $"{emptied} flushes saved nothing over a box that showed words");
+            Check($"J11 ... and the box does come back to its baseline byte for byte (every scenario but the Undos that take the Text tool's first key with the typing, which is one engine undo group), and the flush that finds it there writes - so the restore path was the one run",
+                  atBase + merged == n && restored == atBase && mergedOther == 0, $"at baseline {atBase}, merged into one undo group {merged} (other kinds {mergedOther}), wrote {restored}, of {n}");
+        }
+        {
+            // P3 and P4 on a box that has stored text: two writes between the reach and
+            // the return to the baseline must still give the FIRST pre-edit text back
+            // byte for byte (the latest one would be an edited text).
+            string redBox = Box("alpha notes").Replace(@"{\colortbl ;\red40\green40\blue40;}", @"{\colortbl ;\red40\green40\blue40;\red200\green30\blue30;}")
+                                              .Replace(@"\cf1\f0\fs24 alpha notes", @"\cf1\f0\fs24 alpha \cf2 notes\cf1 ");
+            var seeds3 = new (string Name, string Rtf, int At)[]
+            {
+                ("alpha notes", Box("alpha notes"), 6),
+                ("a box with a red run the user chose", redBox, 6),
+                ("seed box A (48 empty lines)", Lines(false, seedA.ToArray()), 12),
+            };
+            var pastes3 = new (string Name, Clip C)[]
+            {
+                ("a markdown block", M("# Title\n- one")),
+                ("plain words", new Clip("words", new(false, true, false), "plain words")),
+            };
+            int n3 = 0, bad3 = 0, base3 = 0, n4 = 0, bad4 = 0, base4 = 0;
+            string f3 = "", f4 = "";
+            foreach (var (sname, srtf, s0) in seeds3)
+            {
+                foreach (var (pname, c) in pastes3)
+                {
+                    // P3: paste, autosave, type, autosave, Undo, Undo, then the autosave and the close.
+                    var b = new Sim(srtf, 0);
+                    Reach(b);
+                    b.D.Selection.SetRange(s0, s0);
+                    Paste(b.D, b.Ole, c);
+                    Flush(b, false);
+                    b.D.Selection.TypeText("q");
+                    Flush(b, false);
+                    for (int g = 0; g < 4 && Rtf(b.D) != b.Baseline; g++) b.D.Undo();
+                    bool back = Rtf(b.D) == b.Baseline;
+                    n3++; if (back) base3++;
+                    Flush(b, false); Flush(b, true);
+                    if (!(Saved(b) == Shown(b) && back && b.Model == b.Original) && bad3++ == 0)
+                        f3 = $"{sname} + {pname}: shows {Esc(Shown(b))}, model {Esc(Saved(b))}, at baseline {back}, model == original {b.Model == b.Original}";
+                }
+                foreach (bool byUndo in new[] { false, true })
+                {
+                    // P4: two typed characters, each autosaved, both taken back.
+                    var b = new Sim(srtf, 0);
+                    Reach(b);
+                    b.D.Selection.SetRange(s0, s0);
+                    int at = Caret(b.D);
+                    b.D.Selection.TypeText("q"); Flush(b, false);
+                    b.D.Selection.TypeText("z"); Flush(b, false);
+                    if (byUndo) { for (int g = 0; g < 4 && Rtf(b.D) != b.Baseline; g++) b.D.Undo(); }
+                    else { b.D.Selection.SetRange(at, at + 2); b.D.Selection.SetText(TextSetOptions.None, ""); }
+                    bool back = Rtf(b.D) == b.Baseline;
+                    n4++; if (back) base4++;
+                    Flush(b, false); Flush(b, true);
+                    if (!(Saved(b) == Shown(b) && back && b.Model == b.Original) && bad4++ == 0)
+                        f4 = $"{sname}, {(byUndo ? "Undo" : "by hand")}: shows {Esc(Shown(b))}, model {Esc(Saved(b))}, at baseline {back}, model == original {b.Model == b.Original}";
+                }
+            }
+            Check($"J12 paste, autosave, type, autosave, Undo, Undo (two writes between the reach and the return): the box is back at its baseline, the model holds what it shows, and it is the ORIGINAL text byte for byte, run colours kept ({n3} scenarios)",
+                  bad3 == 0 && base3 == n3, bad3 == 0 ? $"back at baseline {base3} of {n3}" : $"{bad3} wrong; first {f3}");
+            Check($"J13 two typed characters, each autosaved, both taken back by hand or by Undo: the original text byte for byte ({n4} scenarios)",
+                  bad4 == 0 && base4 == n4, bad4 == 0 ? $"back at baseline {base4} of {n4}" : $"{bad4} wrong; first {f4}");
+        }
+        {
+            // An OLDER text: the model holds "alpha" but the box was reached showing "alpha notes"
+            // (something changed the box between its build and its reach). Back at that baseline
+            // the model must not be put back to "alpha".
+            var o = new Sim(Box("alpha notes"), 11);
+            o.Model = Box("alpha"); o.Original = o.Model;
+            Reach(o);
+            o.D.Selection.TypeText("q");
+            Flush(o, false);
+            o.D.Selection.SetRange(11, 12);
+            o.D.Selection.SetText(TextSetOptions.None, "");
+            bool back = Rtf(o.D) == o.Baseline;
+            Flush(o, false); Flush(o, true);
+            Check("J14 a box reached showing 'alpha notes' over a model that holds the OLDER 'alpha': a typed and deleted character is saved as 'alpha notes' - the older text is never put back over what the box shows",
+                  back && Shown(o) == "alpha notes" && Saved(o) == Shown(o), $"at baseline {back}, shows {Esc(Shown(o))}, model {Esc(Saved(o))}");
+        }
+        {
+            // The two decisions as functions, so a restatement in the harness cannot hide them.
+            string a = Box("alpha"), an = Box("alpha notes"), ae = Box("");
+            string aExtra = a.Replace(Nl + "}" + Nl, Nl + @"\pard\sl300\slmult1\par" + Nl + "}" + Nl);
+            bool ok = true; string why = "";
+            void T(string label, bool cond) { if (!cond && ok) { ok = false; why = label; } }
+            T("a remembered text that has the box's words", TextFlushPolicy.StoredIsWhatTheBoxShows(a, a));
+            T("the words of an RTF that carries one more final paragraph (section 50)", aExtra != a && TextFlushPolicy.StoredIsWhatTheBoxShows(a, aExtra));
+            T("an older text is not what the box shows", !TextFlushPolicy.StoredIsWhatTheBoxShows(a, an));
+            T("an empty string is never what the box shows, even over an empty box", !TextFlushPolicy.StoredIsWhatTheBoxShows("", ae));
+            T("a missing text is never what the box shows", !TextFlushPolicy.StoredIsWhatTheBoxShows(null, an));
+            T("nothing remembered: nothing to put back", TextFlushPolicy.StoredToRestore(null, an, an, an) == null);
+            T("no baseline: nothing to put back", TextFlushPolicy.StoredToRestore(a, an, null, an) == null);
+            T("not at the baseline: nothing to put back", TextFlushPolicy.StoredToRestore(a, an, a, an) == null);
+            T("a model that is empty before the first write is never put back: the box's own text is", TextFlushPolicy.StoredToRestore("", a, an, an) == an);
+            T("an older text is never put back over a box that shows more: the box's own text is", TextFlushPolicy.StoredToRestore(a, aExtra, an, an) == an);
+            T("the pre-edit text that has the box's words is put back, byte for byte", TextFlushPolicy.StoredToRestore(a, an, aExtra, aExtra) == a);
+            T("the model already holds what is to be written: nothing", TextFlushPolicy.StoredToRestore(a, a, aExtra, aExtra) == null &&TextFlushPolicy.StoredToRestore("", a, an, an) is { } x0 && TextFlushPolicy.StoredToRestore("", x0, an, an) == null);
+            Check("J15 StoredToRestore and StoredIsWhatTheBoxShows as functions (12 cases): an empty or older remembered text is never written over a box that shows something else", ok, why);
+        }
+
         // ---- Part K: round 6, one Ctrl+Z removes a box a paste made ---------------
         Console.WriteLine("Part K: the facts behind 'one Ctrl+Z removes the whole box' (round 6, 59.42)");
         {
@@ -1008,7 +1190,7 @@ static class Proof
             // here: the history is not the engine's).
             bool Removable(RichEditTextDocument d)
             {
-                bool empty = string.IsNullOrWhiteSpace(Story(d));
+                bool empty = PasteRoute.StoryIsEmpty(Story(d));
 #if NEGATIVE_BOXHAND
                 return empty;
 #else
@@ -1074,6 +1256,36 @@ static class Proof
             foreach (bool top in new[] { false, true })
                 table &= PasteRoute.PastedBoxUndone(e, r, top) == (e && r && top);
             Check("K6 PasteRoute.PastedBoxUndone is true exactly when the box is empty, there is something to redo, and the box's creation is the last page action (8 combinations)", table);
+
+            // Round 7 (the round 6 review's M8): "empty" is asked of a REAL emptied story.
+            // A RichEdit story that has been emptied still holds its final paragraph mark,
+            // so its length is not 0; PasteRoute.StoryIsEmpty (IsNullOrWhiteSpace, the
+            // LostFocus discard's own sense) is what reads it as empty. A test for
+            // Length == 0 would never remove the pasted box.
+            int n7 = 0, zero = 0, notEmpty = 0, handZero = 0, handNotEmpty = 0;
+            string f7 = "";
+            foreach (var (name, c, plain) in kinds)
+            {
+                var (d, ole) = NewBoxK();
+                Paste(d, ole, c, plain);
+                d.Undo();
+                string s = Story(d);
+                n7++;
+                if (s.Length == 0) zero++;
+                if (!PasteRoute.StoryIsEmpty(s) && notEmpty++ == 0) f7 = $"{name}: after the Undo the story is {Esc(s)}";
+                var (d2, ole2) = NewBoxK();
+                Paste(d2, ole2, c, plain);
+                d2.Selection.SetRange(0, Story(d2).Length);
+                d2.Selection.SetText(TextSetOptions.None, "");
+                string s2 = Story(d2);
+                if (s2.Length == 0) handZero++;
+                if (!PasteRoute.StoryIsEmpty(s2)) handNotEmpty++;
+            }
+            Check($"K7 a story the control's own Undo emptied (and one the user emptied by hand) is NOT zero-length - it holds its final paragraph mark - and PasteRoute.StoryIsEmpty reads it as empty, as the LostFocus discard does; a test for Length == 0 would never remove the box ({n7} kinds, both ways)",
+                  zero == 0 && notEmpty == 0 && handZero == 0 && handNotEmpty == 0,
+                  $"zero-length after Undo {zero}, not empty after Undo {notEmpty}, zero-length by hand {handZero}, not empty by hand {handNotEmpty}{(f7.Length > 0 ? "; first " + f7 : "")}");
+            Check("K8 StoryIsEmpty as a function: null, empty, only paragraph marks and spaces are empty; any word is not",
+                  PasteRoute.StoryIsEmpty(null) && PasteRoute.StoryIsEmpty("") && PasteRoute.StoryIsEmpty("\r") && PasteRoute.StoryIsEmpty("\r\r \r") && !PasteRoute.StoryIsEmpty("a\r") && !PasteRoute.StoryIsEmpty("\rb"));
         }
 
         Console.WriteLine();
@@ -1110,6 +1322,18 @@ static class Proof
     {
 #if NEGATIVE_STALESAVE
         var o = TextTrim.FlushBox(b.D, b.Model, true, false, b.Baseline, releasing, ref b.Refused, out _, out string? ts);
+#elif NEGATIVE_EMPTYSAVE
+        // Round 6 (1019021): the model's text from before the first write is remembered
+        // (an empty one too) and put back whenever the live document is the baseline -
+        // whatever the box shows. TextFlushPolicy.StoredToRestore's round 6 body, restated.
+        var o = TextTrim.FlushBox(b.D, b.Model, true, false, b.Baseline, releasing, ref b.Refused, out string? lv, out string? ts);
+        if (o == TextTrim.FlushOutcome.Written || o == TextTrim.FlushOutcome.Trimmed)
+            b.Before ??= b.Model ?? string.Empty;
+        else if (o == TextTrim.FlushOutcome.NotWritten && lv != null && b.Before != null && b.Baseline != null
+                 && string.Equals(b.Baseline, lv, StringComparison.Ordinal) && !string.Equals(b.Model, b.Before, StringComparison.Ordinal))
+        {
+            ts = b.Before; b.Before = null; o = TextTrim.FlushOutcome.Restored;
+        }
 #else
         var o = TextTrim.FlushBox(b.D, b.Model, true, false, b.Baseline, releasing, ref b.Refused, ref b.Before, out _, out string? ts);
 #endif
