@@ -587,7 +587,7 @@ public static class LibraryStore
     {
         "DefaultBackground", "DefaultGrid", "DefaultGridSpacing", "DefaultPaper",
         "Theme", "ThemeSource", "Language", "DefaultFont", "DefaultFontSize",
-        "DefaultTextColor", "PenDock",
+        "DefaultTextColor", "PenDock", "DialScale",
         "NotebookPanelW", "NotebookPanelH", "StartMaximised", "StartOnGallery",
         "AccentColor", "TouchMode", "Liquidness", "RecentColors", "CustomColors",
         "Palettes", "ColorUses",

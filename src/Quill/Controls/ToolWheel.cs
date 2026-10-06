@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.UI;
@@ -79,9 +80,14 @@ public enum DialAnchor
 /// ── THEME ────────────────────────────────────────────────────────────────
 /// Every colour comes from <see cref="PageTheme"/>, which derives the whole
 /// shell from the PAGE GROUND. Nothing here reads Settings.Theme and nothing
-/// hard-codes a grey. §7's rule is honoured literally: on a dark ground
-/// (Blueprint, Brown Paper, Darkprint) the RING goes fully transparent - only
-/// separators, marks and labels survive - while the inner disc stays opaque.
+/// hard-codes a grey. §7's rule was honoured literally: on a dark ground
+/// (Blueprint, Brown Paper, Darkprint) the RING went fully transparent - only
+/// separators, marks and labels survived - while the inner disc stayed opaque.
+/// §60 (the owner's ruling of 2026-09-29) OVERRULES THAT FOR THE RING'S FILL:
+/// every tool sector is the PAGE's colour plus a fine still grain, on every
+/// paper, light ones included (their light-grey ring is gone). See
+/// <see cref="DialRing"/>. The seats, the marks and the popped sector are as
+/// they were.
 ///
 /// ── INPUT ────────────────────────────────────────────────────────────────
 /// Everything arrives on <see cref="_shield"/>, one transparent circle exactly
@@ -477,6 +483,12 @@ public sealed class ToolWheel
     private readonly TranslateTransform[] _seatT = new TranslateTransform[Slots];
     private readonly Path[] _sep = new Path[Slots];
     private readonly Ellipse _ringEdge = new();
+    // §60: the grain over the ten sector fills. ONE image the size of the dial,
+    // baked once per (page colour, size) at one texel per physical pixel and
+    // cached; see DialRing for why it is an overlay and not a brush.
+    private readonly Image _grain = new();
+    private readonly List<(uint Colour, int Px, WriteableBitmap Bmp)> _grains = new();
+    private (uint Colour, int Px) _grainNow;
     private readonly Path _pop = new();            // the active sector, at 1.19 R
     // 10.2 item 7: the same geometry as _pop, in Accent, faded out over the
     // selection. "Rises AND LIGHTS UP" is two things and this is the second.
@@ -957,6 +969,7 @@ public sealed class ToolWheel
 
     private void Place()
     {
+        SyncScale();
         PlaceAt(AnchorPoint(CurrentAnchor));
         AnnounceDisc();
     }
@@ -993,6 +1006,96 @@ public sealed class ToolWheel
         if (d == _announcedDisc) return;
         _announcedDisc = d;
         DiscChanged?.Invoke();
+    }
+
+    // ===================================================================
+    // §60 - the dial's size, and the ring's grain
+    // ===================================================================
+
+    /// <summary>A size in flight: a pinch's live value, which is NOT yet the
+    /// library's. Null otherwise.</summary>
+    private double? _pinchUser;
+
+    /// <summary>The size the dial is saved at (70%..160%, 100% when absent).</summary>
+    public double UserScale => DialSize.FromStored(_h.Library().DialScale);
+
+    /// <summary>Raised when a PINCH lands a new size, carrying it, so an open
+    /// Settings slider can show it. Not raised by <see cref="SetUserScale"/>:
+    /// the slider that called it already shows it.</summary>
+    public event Action<double>? ScaleChanged;
+
+    /// <summary>The size from Settings' slider and its reset: written to the
+    /// library only when it changes, then the dial is re-laid out live - the same
+    /// Place() a pinch and a window resize get.</summary>
+    public void SetUserScale(double scale)
+    {
+        double v = DialSize.ForStore(scale);
+        var lib = _h.Library();
+        if (Math.Abs(lib.DialScale - v) > 1e-9)
+        {
+            lib.DialScale = v;
+            try { _h.Save(); } catch { }
+        }
+        if (_on) { Place(); Refresh(); }
+    }
+
+    /// <summary>Works out the scale the dial is DRAWN at and, when it moved, puts
+    /// it on the render transform. The user's size times touch mode's 1.1, held to
+    /// what the window fits and never below today's size unless the user asked
+    /// for smaller (<see cref="DialSize.Effective"/>). Everything that reads the
+    /// dial's radius reads <c>_scale</c>, so this is the one place the size
+    /// enters: docking, the disc panes keep clear of, the value popover, the
+    /// shield and the colour wheel's clearance.</summary>
+    private bool SyncScale()
+    {
+        var lib = _h.Library();
+        double user = _pinchUser ?? DialSize.FromStored(lib.DialScale);
+        double was = _scale;
+        _scale = DialSize.Effective(user, lib.TouchMode, Half,
+                                    _host.ActualWidth, _host.ActualHeight, _topInset, BottomReserve);
+        if (Math.Abs(was - _scale) <= 0.0005) return false;
+        var st = (ScaleTransform)_wheel.RenderTransform;
+        st.ScaleX = st.ScaleY = _scale;
+        return true;
+    }
+
+    /// <summary>§60: keeps the grain image the right one for the page colour and
+    /// the size on screen. The bitmap is baked at ONE TEXEL PER PHYSICAL PIXEL
+    /// (the dial's footprint times its scale times the display's rasterization
+    /// scale), so at 200% it is 530 px across and crisp; it is cached by
+    /// (colour, size) and a repaint that changes neither costs a comparison. It
+    /// is never regenerated per frame, and not at all while a pinch is in flight
+    /// - the old bitmap is simply scaled with the dial for those moments and the
+    /// right one is baked when the fingers lift.</summary>
+    private void SyncGrain(Color ground)
+    {
+        if (_pinchUser != null) return;
+        double rs = 1.0;
+        try { rs = _host.XamlRoot?.RasterizationScale ?? 1.0; } catch { }
+        int px = (int)Math.Round(Footprint * _scale * rs);
+        if (px < 16) return;
+        uint colour = ((uint)ground.R << 16) | ((uint)ground.G << 8) | ground.B;
+        if (_grainNow == (colour, px) && _grain.Source != null) { _grain.Visibility = Visibility.Visible; return; }
+
+        WriteableBitmap? bmp = null;
+        foreach (var g in _grains) if (g.Colour == colour && g.Px == px) { bmp = g.Bmp; break; }
+        if (bmp == null)
+        {
+            try
+            {
+                var bytes = DialRing.Bake(ground, px, px / Footprint, RingIn, RingOut);
+                bmp = new WriteableBitmap(px, px);
+                using (var s = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
+                    s.Write(bytes, 0, bytes.Length);
+                bmp.Invalidate();
+                _grains.Add((colour, px, bmp));
+                if (_grains.Count > 4) _grains.RemoveAt(0);
+            }
+            catch { _grain.Visibility = Visibility.Collapsed; return; }
+        }
+        _grain.Source = bmp;
+        _grainNow = (colour, px);
+        _grain.Visibility = Visibility.Visible;
     }
 
     /// <summary>The one place the wheel's parts are laid out against a centre.
@@ -1046,20 +1149,25 @@ public sealed class ToolWheel
     {
         if (!Enforce()) return;
         var lib = _h.Library();
-        double scaleWas = _scale;
-        _scale = lib.TouchMode ? 1.1 : 1.0;
-        if (Math.Abs(scaleWas - _scale) > 0.001)
-        {
-            ((ScaleTransform)_wheel.RenderTransform).ScaleX = _scale;
-            ((ScaleTransform)_wheel.RenderTransform).ScaleY = _scale;
-            Place();
-        }
+        // §60: the size is the user's (Library.DialScale, or a pinch in flight)
+        // times touch mode's 1.1, held to what the window fits - DialSize.
+        if (SyncScale()) Place();
 
         // ---- the palette, all of it from the page ground -----------------
         var onSurface = PageTheme.OnSurface;
         var surface = PageTheme.Surface;
         var outline = PageTheme.Outline;
-        bool dark = PageTheme.IsDark;
+
+        // ---- §60: THE RING, ON THE PAGE'S OWN GROUND ---------------------
+        //
+        // Everything that stands ON the ring - its fill, the hover wash, the two
+        // hairlines and the size labels - comes from DialRing, keyed to the PAGE
+        // ground (the paper the user is drawing on) and to nothing in the shell.
+        // The ring used to be keyed to PageTheme.Ground / Surface / OnSurface, the
+        // SHELL's tokens, which agree with the paper only under ThemeSource
+        // "Page"; under the default "Manual" a dark shell over white paper drew
+        // F2F2F2 hairlines on a white ring.
+        var look = DialRing.For(PageGround);
 
         // ---- §24: THE DIAL'S PLATES, AND THEY COME OFF THE PAGE ----------
         //
@@ -1162,7 +1270,13 @@ public sealed class ToolWheel
         // shell-keying items 2.1 and 2.2 removed elsewhere; §34 flags it and
         // leaves it, because the ring is a large visible surface and re-keying
         // it is a ruling rather than a tuning.
-        var ringFill = dark ? Colors.Transparent : PagePlate.RingFill(surface, PageTheme.Ground);
+        //
+        // §60 SUPERSEDES §1.1's "Surface lightened toward the ground" AND §7'S
+        // TRANSPARENT DARK RING FOR THIS FILL: one rule, no branch, the page's
+        // own colour, opaque, with the grain laid over it (SyncGrain). The 17.4 /
+        // 17.19 text above and below still describes the seats and marks, which
+        // did not move.
+        var ringFill = look.Fill;
 
         // ---- 17.4: what is actually BEHIND a mark ------------------------
         //
@@ -1247,8 +1361,14 @@ public sealed class ToolWheel
         // THE LIGHT BRANCH IS UNTOUCHED. ringFill is opaque there, the mix never
         // saw a transparent operand, and light mode measures the same -4.75 to
         // -5.28 L* it did before.
-        var hoverFill = dark ? PageTheme.WithAlpha(onSurface, 26)
-                             : Mix(ringFill, onSurface, 0.07);
+        //
+        // §60: AND THE WASH IS NOW KEYED TO THE PAGE TOO. The ring is opaque
+        // page colour on every paper, so the cue is the page's ink washed over it
+        // to a fixed 6 L* step (DialRing.HoverStep; the floor is the 4.75 the
+        // light side always measured), the same on every paper, light or dark -
+        // not 0.07 / 10% of the SHELL's ink, which on a dark shell over a white
+        // paper was a LIFT of an already-white ring.
+        var hoverFill = look.Hover;
 
         _shadow.Fill = ShadowBrush();
         // §24: the disc is the "background" of the size / opacity / stability
@@ -1265,7 +1385,12 @@ public sealed class ToolWheel
         // left holding the outer edge. Read as "the outline token's colour at
         // 40%" it is a hairline you can actually see, which is what the
         // reference shows, so that is the reading taken.
-        _ringEdge.Stroke = new SolidColorBrush(PageTheme.WithAlpha(onSurface, 92));
+        //
+        // §60: the ring is the page's colour now, so this hairline is the ONLY
+        // thing that says where the ring ends. It is the page's ink at the least
+        // alpha that stands 22 L* off the ring's worst grain pixel (92 on the
+        // light papers, as before; stronger on Blueprint and Brown Paper).
+        _ringEdge.Stroke = new SolidColorBrush(look.Edge);
         _ringEdge.Fill = null;
 
         var ids = ResolveSlots();
@@ -1281,7 +1406,7 @@ public sealed class ToolWheel
             string id = ids[i];
             bool live = Available(id);
             bool act = i == active;
-            bool hover = _hoverSlot == i && !act;
+            bool hover = _hoverSlot == i && !act && live;
             // 11.2 item 11: an EMPTY cell is not a dead cell. It carries a
             // muted + and answers a tap by opening the same assignment list a
             // press-hold does, which is the only way a user could ever fill it.
@@ -1293,7 +1418,9 @@ public sealed class ToolWheel
                 act ? Colors.Transparent
                 : hover ? hoverFill
                 : ringFill);
-            _sector[i].Opacity = live ? 1 : 0;
+            // §60: never transparent - an unavailable cell keeps its solid
+            // ring (it still paints no seat and no mark, 16.3).
+            _sector[i].Opacity = 1;
 
             // §24: the seat, on every sector including the popped one - the pop
             // is the SECTOR's cue and the seat is the CELL's, they are different
@@ -1313,7 +1440,7 @@ public sealed class ToolWheel
 
             // §1.1: separators are hairlines in Outline from 0.70 R to 1.00 R,
             // and §7 keeps them when the ring itself has gone.
-            _sep[i].Stroke = new SolidColorBrush(outline);
+            _sep[i].Stroke = new SolidColorBrush(look.Separator);   // §60: the page's ink, 10 L* off the grain
 
             // §24 keeps §17.19's mark rule and re-points its ground: the mark
             // is WHITE OR BLACK, whichever contrasts better with the seat it is
@@ -1331,7 +1458,7 @@ public sealed class ToolWheel
             // PenColourInIcon, which is where the numbers are written down. The
             // constant is read SECOND so the compiler never sees a constant-false
             // left operand and never reports the right one unreachable.
-            Color fg = onSurface;
+            Color fg = look.LabelInk;          // §60: the + stands on the ring, which is the page's
             if (seat is { } pc)
             {
                 fg = seatInk;
@@ -1343,7 +1470,10 @@ public sealed class ToolWheel
 
             var pen = PenOf(id);
             _label[i].Text = pen != null ? SizeLabel(pen.Size) : "";
-            _label[i].Foreground = new SolidColorBrush(act ? surface : onSurface);
+            // §60: a label stands on the ring (the page's colour), so it takes the
+            // ring's own ink - pure white or black, >= 4.5:1 on every grain pixel
+            // - and the popped sector's label keeps §1.2's (its fill is unchanged).
+            _label[i].Foreground = new SolidColorBrush(act ? surface : look.LabelInk);
 
             double a = live ? 1 : empty ? 0.45 : 0;
             _mark[i].Opacity = a;
@@ -1372,6 +1502,8 @@ public sealed class ToolWheel
             if (bar != null) taken.Add(bar);
         }
         if (!taken.SetEquals(_taken)) { _taken = taken; SlotsChanged?.Invoke(_taken); }
+
+        SyncGrain(PageGround);
 
         // ---- §1.2 the active sector, pulled outward ----------------------
         if (active >= 0)
@@ -1734,6 +1866,18 @@ public sealed class ToolWheel
             _sector[i] = p;
             _wheel.Children.Add(p);
         }
+
+        // §60: the ring's grain. Above the ten fills (so a hover wash shows
+        // through it and the fills stay exact geometry), below the disc, the
+        // colour bars, the separators, the pop, the seats and the marks - so
+        // nothing that carries meaning is ever under it. Its bitmap is its own
+        // annulus (anti-aliased), which is why it needs no clip: WinUI's
+        // UIElement.Clip is a rectangle and cannot be a ring.
+        _grain.Width = _grain.Height = Footprint;
+        _grain.Stretch = Stretch.Fill;
+        _grain.IsHitTestVisible = false;
+        _grain.Visibility = Visibility.Collapsed;
+        _wheel.Children.Add(_grain);
 
         // 11.2 item 8: the colour bars used to sit ON THE DISC's rim, inside
         // the inner circle. They are part of the TOOLS ring now, so they are

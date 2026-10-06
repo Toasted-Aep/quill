@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CONCEPTS-REF §60's acceptance harness (the dial's ring, its size and its
+       placement; docs/CONCEPTS-REF-2026-08-07.md §60).
+
+       IT LINKS THE SHIPPING SOURCE, as tools/SeatProof and tools/PlacementProof
+       do. DialRing.cs is the colour and pixel arithmetic ToolWheel paints the
+       ring with, DialSize.cs the clamp, scale and fit it sizes the dial with,
+       PanelPlacement.cs the dock and pane solver, and NoteModels.cs the real
+       Library, so the persistence check is run on the model the app saves.
+       ToolWheel.cs and SettingsWindow.cs are WinUI partials and cannot be
+       compiled into a console app: what they call is asserted against their
+       SOURCE TEXT (section 7), which catches deletion and gross edits and
+       proves nothing about wiring - the screen run is the wiring gate.
+
+       Negative controls (each must build and then exit non-zero):
+         -p:Negative=RING    the pre-ruling ring: transparent on a dark ground,
+                             a light grey mixed from the shell's tokens on a
+                             light one (§7 / §1.1), no grain
+         -p:Negative=CLAMP   the size is not held to 70%..160%
+         -p:Negative=PANE    a pane keeps clear of the dial's 100% radius
+                             whatever size it is drawn at
+         -p:Negative=GRAIN   a grain with no spread (a flat ring)
+         -p:Negative=HOVER   the hover wash keyed to the SHELL's ink (as the old
+                             comments measured), not the page's
+
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/DialProof/DialProof.csproj -c Release [-p:Negative=X]
+       and run bin/Release/net8.0/DialProof.exe. A build failure exits non-zero
+       exactly like a failing check, so read the build's own result first: a
+       control that does not compile is not a control. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DialProof</RootNamespace>
+    <AssemblyName>DialProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PanelPlacement.cs" Link="PanelPlacement.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialRing.cs" Link="DialRing.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialSize.cs" Link="DialSize.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+  </ItemGroup>
+
+</Project>

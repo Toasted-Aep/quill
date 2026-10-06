@@ -56,9 +56,14 @@ void Assert(string label, string haystack, string needle)
 // (a) BestInk, transcribed above.
 Assert("ToolWheel.BestInk is still white-or-black by ratio", wheelSrc,
        "Contrast(Colors.White, plate) > Contrast(Colors.Black, plate) ? Colors.White : Colors.Black;");
-// (b) The ring's fill is the linked constant, not a second copy of 0.62.
-Assert("ToolWheel.Refresh takes its ring fill from PagePlate.RingFill", wheelSrc,
-       "var ringFill = dark ? Colors.Transparent : PagePlate.RingFill(surface, PageTheme.Ground);");
+// (b) The ring's fill. §60 (2026-09-29) SUPERSEDES §7 / §1.1 FOR THE RING'S
+//     FILL: it is the page's own colour on every paper (DialRing.Fill, measured
+//     in tools/DialProof), no longer transparent on a dark ground and no longer
+//     PagePlate.RingFill's shell grey on a light one. PagePlate.RingFill and the
+//     "ring gone" columns below are KEPT as the record of what §34 measured; the
+//     seats' own arithmetic (PagePlate.Seat against SeatBackdrop) did not move.
+Assert("ToolWheel.Refresh takes its ring fill from DialRing (§60), not PagePlate.RingFill", wheelSrc,
+       "var ringFill = look.Fill;");
 // (c) The shadow's alpha is the linked constant, and its gradient is still
 //     SOLID out to solid*0.98 - which is what makes the wash under a seat flat.
 Assert("ToolWheel.ShadowBrush takes its alpha from PagePlate.ShadowAlpha", wheelSrc,
