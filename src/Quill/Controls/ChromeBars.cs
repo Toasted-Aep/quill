@@ -678,7 +678,7 @@ public sealed class ChromeBars
         if (_fullscreen && Metrics.ProBadgeVisible) right.Children.Add(ProBadge());
         // K.18: the AI button sits immediately to the LEFT of Import. It carries
         // the top bar's own flyout rather than a second copy of the menu.
-        var ai = BarButton(Icons.Ai, "AI assistant — summarise, tag, ask, improve", () => { });
+        var ai = BarButton(Icons.Ai, "AI assistant — summarise, tag, ask, improve", () => { }, menu: true);
         try { ai.Flyout = _h.AiMenu(); } catch { }
         right.Children.Add(ai);
         right.Children.Add(BarMenuButton(Icons.Import, "Import", BuildImportMenu()));
@@ -705,7 +705,7 @@ public sealed class ChromeBars
 
     /// <summary>One status-bar glyph on its measured 42 DIP hit target, with the
     /// 40 x 2 DIP underline slot beneath it. Bare: no background, no border.</summary>
-    private Grid Slot(FrameworkElement? art, string tip, bool underline)
+    private Grid Slot(FrameworkElement? art, string tip, bool underline, bool menu = false)
     {
         var cell = new Grid
         {
@@ -733,6 +733,12 @@ public sealed class ChromeBars
             art.VerticalAlignment = VerticalAlignment.Center;
             cell.Children.Add(art);
         }
+        // §60.8: a square button that opens a dropdown carries the menu triangle
+        // in its PLATE's bottom-right corner (not the 42 DIP target's), after the
+        // glyph so it is drawn over the plate and never in the way of a click.
+        if (menu)
+            cell.Children.Add(MenuMark.OnPlate(Metrics.IconPitch, Metrics.GroundDiameter,
+                PageTheme.MenuMark(PagePlate.Of(PageGround(), PagePlate.Full), BarInk())));
         if (underline)
             cell.Children.Add(new Border
             {
@@ -772,20 +778,20 @@ public sealed class ChromeBars
         return b;
     }
 
-    private Button BarButton(string geometry, string tip, Action click, bool stroked = false)
+    private Button BarButton(string geometry, string tip, Action click, bool stroked = false, bool menu = false)
     {
         var ink = BarInk();
         var art = stroked
             ? Icons.Stroked(geometry, ink, Metrics.GlyphSize, 1.6)
             : Icons.Filled(geometry, ink, Metrics.GlyphSize);
-        var b = Bare(Slot(art, tip, underline: false), tip);
+        var b = Bare(Slot(art, tip, underline: false, menu: menu), tip);
         b.Click += (_, _) => click();
         return b;
     }
 
     private Button BarMenuButton(string geometry, string tip, FlyoutBase flyout)
     {
-        var b = BarButton(geometry, tip, () => { });
+        var b = BarButton(geometry, tip, () => { }, menu: true);
         b.Flyout = flyout;
         return b;
     }

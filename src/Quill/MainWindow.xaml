@@ -501,7 +501,7 @@
 
                     <AppBarSeparator/>
 
-                    <Button AllowFocusOnInteraction="False" ToolTipService.ToolTip="Text colour">
+                    <Button x:Name="TextColourBtn" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Text colour">
                         <TextBlock Text="A" Foreground="{StaticResource BrandOrangeBrush}" FontWeight="SemiBold"/>
                         <Button.Flyout>
                             <Flyout Opening="TextColorFlyout_Opening">
@@ -510,7 +510,7 @@
                             </Flyout>
                         </Button.Flyout>
                     </Button>
-                    <Button AllowFocusOnInteraction="False" ToolTipService.ToolTip="Highlight colour">
+                    <Button x:Name="HighlightBtn" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Highlight colour">
                         <Border Background="Yellow" Padding="4,0"><TextBlock Text="ab" Foreground="Black"/></Border>
                         <Button.Flyout>
                             <Flyout>
@@ -572,7 +572,7 @@
 
                     <AppBarSeparator/>
 
-                    <Button AllowFocusOnInteraction="False" ToolTipService.ToolTip="Insert maths symbol">
+                    <Button x:Name="SymbolBtn" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Insert maths symbol">
                         <TextBlock Text="&#x03A9;" FontSize="14"/>
                         <Button.Flyout>
                             <Flyout>
@@ -672,7 +672,7 @@
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
-                            <Button Padding="4,2" Background="Transparent" BorderThickness="0"
+                            <Button x:Name="OrderBtn" Padding="4,2" Background="Transparent" BorderThickness="0"
                                     ToolTipService.ToolTip="Order notebooks, sections or pages by date">
                                 <FontIcon Glyph="&#xE8CB;" FontSize="11"/>
                                 <Button.Flyout>
@@ -701,7 +701,7 @@
                         </StackPanel>
                     </Grid>
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4" Margin="0,0,0,6">
-                        <Button Padding="10,4" Style="{StaticResource AccentButtonStyle}"
+                        <Button x:Name="AddMenuBtn" Padding="10,4" Style="{StaticResource AccentButtonStyle}"
                                 ToolTipService.ToolTip="Add a page, section or notebook">
                             <FontIcon Glyph="&#xE710;" FontSize="12"/>
                             <Button.Flyout>

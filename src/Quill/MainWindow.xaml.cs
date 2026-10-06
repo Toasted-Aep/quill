@@ -231,6 +231,7 @@ public sealed partial class MainWindow : Window
         // switches them on only when GlowMode == "Comet".
         AttachCometRim(PenRow);
         AttachCometRim(NotebookPanel);   // floating panels only — never the docked top bar
+        AttachMenuMarks();
         // the rims stay idle until FinishStartup reads the saved GlowMode
 
         // nothing that escapes the canvas row (unclipped text-box overlays) may
@@ -2960,6 +2961,41 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         ScheduleSave();
         ShowStatus(_library.Theme == "Dark" ? "Dark mode on." : "Light mode on.");
+    }
+
+    // =======================================================================
+    // §60.8: THE MENU TRIANGLE on every square XAML button that opens a
+    // dropdown. One statement per site, so tools/MenuMarkProof can pin each by
+    // name and COUNT them against the flyout-owning buttons in MainWindow.xaml
+    // (it fails on one that is neither here nor excluded with a reason). The two
+    // code-built bars (ChromeBars' AI and Import) and Settings' page-size
+    // ellipsis draw theirs where they build the button. Not here, with the
+    // reason: ZoomBtn (a DropDownButton - wide, with its own chevron), the
+    // gallery's text buttons (GallerySaveBtn "Save...", CalcConstBtn "Const").
+    // The colour is the shell's (Surface / OnSurface) because these buttons
+    // stand on the shell's glass; the accent "+" stands on the accent. Whether a
+    // button is square is decided on its MEASURED size by MenuMarkModel, on
+    // every layout, so touch mode's 44 x 42 keeps the mark and a wide one never
+    // has it.
+    // =======================================================================
+    private static (Color Plate, Color Ink) ShellGrounds() => (PageTheme.Surface, PageTheme.OnSurface);
+    private static (Color Plate, Color Ink) AccentGrounds() => (PageTheme.Accent, Colors.White);
+
+    private void AttachMenuMarks()
+    {
+        MenuMark.Attach(TopBarAppMenuBtn, ShellGrounds);
+        MenuMark.Attach(ShapeBtn, ShellGrounds);
+        MenuMark.Attach(BtnAi, ShellGrounds);
+        MenuMark.Attach(PageSettingsBtn, ShellGrounds);
+        MenuMark.Attach(ExportBtn, ShellGrounds);
+        MenuMark.Attach(TextColourBtn, ShellGrounds);
+        MenuMark.Attach(HighlightBtn, ShellGrounds);
+        MenuMark.Attach(SymbolBtn, ShellGrounds);
+        MenuMark.Attach(SearchBtn, ShellGrounds);
+        MenuMark.Attach(OrderBtn, ShellGrounds);
+        MenuMark.Attach(AddMenuBtn, AccentGrounds);
+        MenuMark.Attach(GalleryAppMenuBtn, ShellGrounds);
+        MenuMark.Attach(GallerySearchBtn, ShellGrounds);
     }
 
     // =======================================================================

@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CONCEPTS-REF §60.8's acceptance harness (part B1: the menu triangle on every
+       square button that opens a dropdown; docs/CONCEPTS-REF-2026-08-07.md §60).
+
+       IT LINKS THE SHIPPING SOURCE: MenuMarkModel.cs is the size, shape and
+       visibility rule MenuMark draws with, PageTheme.cs the colour token
+       (PageTheme.MenuMark), PagePlate.cs the page-keyed plates the two code-built
+       bars stand on. MenuMark.cs and the buttons themselves are WinUI and cannot
+       be compiled into a console app: what they call is asserted against their
+       SOURCE TEXT (section 4), which catches deletion and gross edits and proves
+       nothing about wiring - the screen run (maximized) is the wiring gate.
+
+       Negative controls (each must build and then exit non-zero):
+         -p:Negative=INK     the triangle is the full ink (a second glyph, not a
+                             quiet corner cue)
+         -p:Negative=PLATE   the triangle is the plate's own colour (invisible)
+         -p:Negative=DROP    one flyout-owning button loses its triangle (the
+                             per-site pin list is one short)
+         -p:Negative=ROUND   a round button is given a triangle (the squareness
+                             rule is gone)
+         -p:Negative=GLYPH   the leg is 0.5 of the button (it runs into a glyph)
+
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/MenuMarkProof/MenuMarkProof.csproj -c Release [-p:Negative=X]
+       and run bin/Release/net8.0/MenuMarkProof.exe. A build failure exits non-zero
+       exactly like a failing check, so read the build's own result first: a
+       control that does not compile is not a control. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MenuMarkProof</RootNamespace>
+    <AssemblyName>MenuMarkProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
+    <Compile Include="..\..\src\Quill\Controls\MenuMarkModel.cs" Link="MenuMarkModel.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+  </ItemGroup>
+
+</Project>

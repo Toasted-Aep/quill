@@ -321,6 +321,63 @@ public static class PageTheme
     /// (201,201,200) to (194,194,193) under the pointer.</summary>
     public static Color HoverOver(Color ground, Color ink) => Over(WithAlpha(ink, 16), ground);
 
+    // =====================================================================
+    // §60.8 (the owner's ruling of 2026-09-29, "Dial, menus, pen row"): THE
+    // MENU TRIANGLE'S COLOUR. Every square button that opens a dropdown gets a
+    // small right triangle in its bottom-right corner, "less saturated /
+    // grey-ish ... about 20% from the button's plate toward its ink, slightly
+    // cool" (the owner's two pictures: #CBCCCD on white, #26282A on black).
+    // =====================================================================
+
+    /// <summary>§60.8: how far the menu triangle goes from the plate toward the
+    /// ink, in CIE L* - the owner's "about 20%". Measured off the two pictures it
+    /// is 20.5% on white (L* 100 to 82 on an ink at L* 12) and 16% on black (L* 0
+    /// to 16 on a white ink); 0.20 is the round number between them and lands
+    /// within 2 levels of #CBCCCD on white and within 10 of #26282A on
+    /// black (tools/MenuMarkProof section 1).</summary>
+    public const double MenuMarkMix = 0.20;
+
+    /// <summary>§60.8: the least the triangle may differ from its plate, as a
+    /// contrast ratio. The owner's pictures are 1.59:1 and 1.42:1; a plain 20% on
+    /// a MID-TONE plate with a white ink - Blueprint's and Brown Paper's shell
+    /// under ThemeSource Page - is 1.16:1 and 1.17:1, which is a mark nobody
+    /// sees. Below this the walk goes further (never less than
+    /// <see cref="MenuMarkMix"/>) until it clears it; tools/MenuMarkProof
+    /// section 3 measures every ground.</summary>
+    public const double MenuMarkFloor = 1.25;
+
+    /// <summary>§60.8: THE ONE TOKEN FOR A MENU TRIANGLE, as a rule of the
+    /// button it sits on: the plate's own colour, its lightness moved
+    /// <see cref="MenuMarkMix"/> of the way to the ink's (further, only as far as
+    /// it takes to reach <see cref="MenuMarkFloor"/> against the plate), then one
+    /// level cooler (red down one, blue up one - "slightly cool").
+    ///
+    /// <para>Hue and chroma are the PLATE's, carried through in CIELAB the way
+    /// every plate in this file is moved, so the mark can never be MORE
+    /// saturated than the button it sits on - on a grey plate it is a grey, on
+    /// Blueprint's panel it is a paler panel blue. It is deliberately NOT held
+    /// to a 3:1 floor: the owner's pictures are 1.59:1 and 1.42:1 against
+    /// their plates, and a mark that clears 3:1 would not be the quiet corner
+    /// cue the owner drew. What is gated is that it is neither lost
+    /// (<c>MenuMarkProof</c>: at least <see cref="MenuMarkFloor"/> on every
+    /// plate) nor a second glyph (at most 2.5:1).</para>
+    ///
+    /// <para>The caller passes the plate and the ink the button is really drawn
+    /// with, so one rule is right on all three grounds the buttons stand on: the
+    /// shell (<see cref="Surface"/> / <see cref="OnSurface"/>), a floating panel
+    /// (<see cref="Panel"/> / <see cref="OnPanel"/>), and the page-keyed bars
+    /// (<c>PagePlate.Of(ground, Full)</c> / <c>PagePlate.Ink(ground)</c>).</para></summary>
+    public static Color MenuMark(Color plate, Color ink)
+    {
+        plate = WithAlpha(plate, 255);
+        double lp = Lightness(plate), li = Lightness(WithAlpha(ink, 255));
+        static Color Cool(Color m) => Color.FromArgb(255, (byte)Math.Max(0, m.R - 1), m.G, (byte)Math.Min(255, m.B + 1));
+        var mark = Cool(WithLightness(plate, lp + (li - lp) * MenuMarkMix));
+        for (double t = MenuMarkMix + 0.01; t < 0.95 && Contrast(mark, plate) < MenuMarkFloor; t += 0.01)
+            mark = Cool(WithLightness(plate, lp + (li - lp) * t));
+        return mark;
+    }
+
     /// <summary>§59: A MARK HELD TO A FLOOR AGAINST EVERY GROUND IT CAN STAND
     /// ON. Returns <paramref name="mark"/> untouched when it already clears
     /// <paramref name="floor"/> on all of them; otherwise moves it along L*
