@@ -289,19 +289,29 @@ public static class PageTheme
     /// for what it is held to here.</summary>
     public const double TrackFloor = Quill.Controls.PagePlate.MarkFloor;
 
+    /// <summary>§59.44, round 7: what the slider brushes are SEARCHED to - the
+    /// floor plus 0.05. Round 6 searched to exactly <see cref="TrackFloor"/>, and
+    /// the worst accent on every shipped paper came out at 3.000:1 (PanelProof
+    /// section 16, round 6's table): an accent moved TO the floor sits on it, and
+    /// the 8-bit rounding of a channel can put the colour that is drawn a hair
+    /// under 3. Every pane slider pair is now at least <c>TrackFloor + 0.05</c> =
+    /// 3.05:1 on the plate, and an accent is moved only when it is under
+    /// THAT.</summary>
+    public const double TrackTarget = TrackFloor + 0.05;
+
     /// <summary>§59.44: the EMPTY part of a pane slider's track, as drawn - the
     /// pane's ink at the stock strength (alpha 140, what a muted ink is) with the
     /// alpha raised only as far as the plate needs to reach
-    /// <see cref="TrackFloor"/> (<c>MutedWithFloor</c>), composited onto the
+    /// <see cref="TrackTarget"/> (<c>MutedWithFloor</c>), composited onto the
     /// plate so it is an opaque brush.</summary>
-    public static Color PaneSliderRail => Over(MutedWithFloor(OnPanel, PaneFill, 140, TrackFloor), PaneFill);
+    public static Color PaneSliderRail => Over(MutedWithFloor(OnPanel, PaneFill, 140, TrackTarget), PaneFill);
 
     /// <summary>§59.44: the FILLED part of a pane slider's track and its thumb -
     /// the user's accent, moved along L* only as far as it has to go to reach
-    /// <see cref="TrackFloor"/> on the plate, the way <see cref="StatusAction"/>
+    /// <see cref="TrackTarget"/> on the plate, the way <see cref="StatusAction"/>
     /// moves it to reach <see cref="TextFloor"/>; untouched when it already
     /// clears.</summary>
-    public static Color PaneSliderFill => LegibleOn(Accent, TrackFloor, PaneFill);
+    public static Color PaneSliderFill => LegibleOn(Accent, TrackTarget, PaneFill);
 
     /// <summary>The fill a stock WinUI button lays over its ground under the
     /// pointer (SubtleFillColorSecondary: 3.5% black on a light theme, 6% white

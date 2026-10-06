@@ -18,9 +18,16 @@ using static QuillProof.SourcePins;
 //           (WheelRoute.PanelFrom), in a model of the animated scroll that
 //           now raises what screen run 29 saw WinUI raise - the final
 //           ViewChanged of an animation a new ChangeView interrupted - and is
-//           held to run 29's numbers: round 3's rule loses notches at 20 ms
-//           gaps (134-260 DIP for five, run 29), the shipped rule moves the
-//           panel exactly as far as the panel's own wheel (324.0).
+//           held to run 29's numbers where they can be: round 3's rule loses
+//           notches at EVERY fast gap tried (round 7 checks each of 10, 20, 30
+//           and 40 ms, not "any one of four"), the shipped rule moves the
+//           panel exactly as far as the panel's own wheel (324.0). Round 7
+//           says what it is NOT: the model's loss (116 to 203 DIP for five at
+//           48 a notch) is the KIND of loss run 29 saw (134 to 260), not its
+//           individual trials, and InterruptEventMs (120 ms) is not measured -
+//           the model only holds it between the longest interrupted-event lag
+//           it assumes (80 ms, an assumption) and the age of a scrollbar
+//           drag's event (140 ms).
 //   Part A3 (§59.28) every pane whole, clear of the dial and of each other at
 //           the MAXIMIZED canvases the screen run uses, and at the
 //           small-window extras.
@@ -467,15 +474,20 @@ Console.WriteLine();
 // raises a final ViewChanged for the view a new ChangeView interrupts, with the
 // offset still mid-animation, so every fast notch's own call forgot the target
 // the last one had set, and the next notch was measured from the live offset:
-// notches were LOST. (The slow trials were 48 a notch for the notches that
-// started over a carousel and the panel's own 64.8 for the ones after the
-// panel had scrolled out from under the pointer - hence 268 to 307, not 240.)
+// notches were LOST. (CORRECTED, round 7: round 6 wrote that the slow trials,
+// 268 to 307, were a mixture of notches at 48 and at the panel's own 64.8.
+// They are not explained by one: five notches mixed from 48 and 64.8 end at
+// 240, 256.8, 273.6, 290.4, 307.2 or 324.0, and run 29's 278.3, seen three
+// times, is none of them; 307.4 is within 0.2 of 307.2 and 268 is the rect
+// cross-check of one of the 278.3 trials, not a trial of its own. What
+// explains the slow trials is not established.)
 // The model below animates the panel (30 % of the remaining distance per
 // 10 ms frame, settling within half a DIP), delivers the interrupted view's
-// final event on the frame after the interrupting call - as run 29 requires -
-// and raises the settle event at the end. It checks the ARITHMETIC and the
-// ARRIVAL ORDER; that WinUI's animation behaves like this model beyond that
-// is the screen run's to establish.
+// final event a LAG after the interrupting call - one frame, the case run 29
+// requires, and up to eight (80 ms), an assumption that only constrains
+// WheelRoute.InterruptEventMs from below - and raises the settle event at the
+// end. It checks the ARITHMETIC and the ARRIVAL ORDER; that WinUI's animation
+// behaves like this model beyond that is the screen run's to establish.
 // NEGATIVE CONTROLS: -p:Negative=WHEELFAST restates round 3's rule (any final
 // event forgets the target); -p:Negative=WHEELSTEP restates round 2 and 3's
 // 48 DIP a notch, which is not the panel's own step.
@@ -496,7 +508,8 @@ Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§
 #endif
     double live = 0; double? anim = null, pending = null;
     long now = 0, setAt = 0, calledAt = long.MinValue / 2;
-    int interrupted = 0;                        // final events of interrupted views, delivered next frame
+    int lagFrames = 1;                          // frames between an interrupting call and the interrupted view's final event
+    var interrupted = new Queue<long>();        // when each interrupted view's final event is delivered
     void Final(double offset)
     {
 #if NEGATIVE_WHEELFAST
@@ -508,7 +521,7 @@ Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§
     void Frame()
     {
         now += 10;
-        for (; interrupted > 0; interrupted--) Final(live);          // the interrupted view's final event
+        while (interrupted.Count > 0 && interrupted.Peek() <= now) { interrupted.Dequeue(); Final(live); }   // the interrupted view's final event
         if (pending != null && now - setAt > WheelRoute.PendingLifetimeMs) pending = null;
         if (anim is { } a)
         {
@@ -522,13 +535,13 @@ Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§
         double from = WheelRoute.PanelFrom(live, pending);
         var to = WheelRoute.PanelTarget(scrollable, from, delta, per);
         if (to is not { } tgt) return;
-        if (anim != null) interrupted++;       // ChangeView on a moving panel ends the old animation
+        if (anim != null) interrupted.Enqueue(now + lagFrames * 10L);       // ChangeView on a moving panel ends the old animation
         anim = tgt; calledAt = now;            // panel.ChangeView(null, to, null, false)
         pending = tgt; setAt = now;            // flight.Set(to), straight after the call
     }
     double Run(double start, IEnumerable<int> deltas, int gap)
     {
-        live = start; anim = null; pending = null; interrupted = 0; now = 0; calledAt = long.MinValue / 2;
+        live = start; anim = null; pending = null; interrupted.Clear(); now = 0; calledAt = long.MinValue / 2;
         foreach (var d in deltas) { Notch(d); Frames(gap); }
         Frames(10_000);
         return live;
@@ -556,17 +569,23 @@ Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§
     {
         // 3. the panel settles and the user drags the scrollbar: the next notch
         // is measured from where the panel really is.
-        live = 0; anim = null; pending = null; interrupted = 0; now = 0; calledAt = long.MinValue / 2;
+        live = 0; anim = null; pending = null; interrupted.Clear(); now = 0; calledAt = long.MinValue / 2;
         Notch(-120); Frames(1); Notch(-120); Frames(14);     // 150 ms after the last call, still moving
         live = 100; anim = null; Final(live);                // the drag's final ViewChanged, late and elsewhere
         Notch(-120); Frames(10_000);
         Expect("a notch after a scrollbar drag to 100", live, 100 + per);
     }
     // 4. the model against run 29's FAST trials: round 3's rule (forget on any
-    // final event), at the old 48 a notch, loses notches at 20 ms gaps and is
-    // not lossy at 400 ms - which is what the screen saw. Restated here, not the
-    // shipped rule, and compared as a band: run 29's trials ranged from 134 to
-    // 260 DIP with the injected timing's jitter.
+    // final event), at the old 48 a notch, loses notches at EVERY fast gap - each
+    // of 10, 20, 30 and 40 ms is checked, not "any one of four" (the round 6
+    // review's finding) - and is not lossy at 400 ms. Restated here, not the
+    // shipped rule. WHAT THIS DOES NOT SHOW: run 29's own trials (134.0, 134.0,
+    // 177.6, 197.3, 194.2, 136.0 at 20 ms; 249.2 at 10 ms; 259.6 at 35 ms) are
+    // not reproduced one by one - the model gives one value per gap, and its
+    // value at 10 ms (116) is far from run 29's 249.2. The injected wheel's
+    // timing was not regular and the model's frame is. Only the KIND of loss
+    // (a fast gap moves the panel two to four notches of five, far less than
+    // the 240 DIP nothing-lost figure) is common to both.
     {
         double Round3(int gap, double step)
         {
@@ -589,12 +608,40 @@ Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§
             for (int g = 0; g < 10_000; g++) Fr();
             return lv;
         }
-        var fastBand = new[] { 1, 2, 3, 4 }.Select(g => Round3(g, 48)).ToArray();
+        var gaps = new[] { 1, 2, 3, 4 };
+        var fastBand = gaps.Select(g => Round3(g, 48)).ToArray();
         double slowRound3 = Round3(40, 48);
-        bool lossy = fastBand.Any(v => v >= 134 && v <= 260) && fastBand.All(v => v < 5 * 48 + 0.5) && fastBand.Min() < 5 * 48 - 20;
+        // each gap: more than one notch moved (48), at least 20 DIP short of the 240 nothing-lost figure
+        var eachLossy = gaps.Select((g, i) => fastBand[i] > 48 && fastBand[i] <= 5 * 48 - 20).ToArray();
+        bool lossy = eachLossy.All(x => x);
         bool slowOk = Math.Abs(slowRound3 - 240) < 0.5;
-        Console.WriteLine($"  {(lossy && slowOk ? "PASS" : "FAIL")}  the model reproduces run 29's fast loss under round 3's rule: five notches at 48, gaps 10/20/30/40 ms end at {string.Join(", ", fastBand.Select(v => v.ToString("F0")))} DIP (run 29: 134 to 260), slow 400 ms ends at {slowRound3:F0} (240 when nothing interferes)");
+        Console.WriteLine($"  {(lossy && slowOk ? "PASS" : "FAIL")}  round 3's rule loses notches at EACH fast gap: five notches at 48, gaps 10/20/30/40 ms, end at {string.Join(", ", fastBand.Select(v => v.ToString("F0")))} DIP (every one more than 48 and at most 220 where 240 is nothing lost), slow 400 ms ends at {slowRound3:F0}; run 29's trials ranged 134 to 260 and are NOT reproduced one by one (the model's 10 ms value is far from run 29's 249.2)");
         if (!(lossy && slowOk)) failed = true;
+    }
+    // 4b. THE INTERRUPTED EVENT'S LAG AND InterruptEventMs. The shipped rule keeps the
+    // target when the interrupted view's final event arrives within InterruptEventMs of
+    // Quill's own call. The model's lag is ONE frame (what run 29 requires) and is swept
+    // up to eight (80 ms) here as an ASSUMPTION - nothing measured says how late WinUI
+    // delivers it. So InterruptEventMs (120) is NOT measured; the model constrains it from
+    // below by the lag it assumes (a value of 20, round 6's review mutant M13a, loses
+    // notches at a 40 ms lag and is red here) and from above by the age of a scrollbar
+    // drag's final event in part 3 (140 ms). Anything between is untested.
+    {
+        int old = lagFrames;
+        bool all = true; string firstBad = "";
+        foreach (int lag in new[] { 1, 2, 3, 4, 6, 8 })
+        foreach (int gap in new[] { 1, 2, 4 })
+        {
+            lagFrames = lag;
+            double got = Run(0, down5, gap);
+            if (Math.Abs(got - 5 * per) >= 0.5 && all) { all = false; firstBad = $"lag {lag * 10} ms, gap {gap * 10} ms: {got:F1}"; }
+        }
+        lagFrames = old;
+        Console.WriteLine($"  {(all ? "PASS" : "FAIL")}  the interrupted view's final event may arrive up to 80 ms after the interrupting call (an assumption, not a measurement) and five notches still end at the panel's own {5 * per:F1}{(all ? "" : "  -- " + firstBad)}");
+        if (!all) failed = true;
+        bool window = WheelRoute.InterruptEventMs >= 80 && WheelRoute.InterruptEventMs < 140;
+        Console.WriteLine($"  {(window ? "PASS" : "FAIL")}  InterruptEventMs = {WheelRoute.InterruptEventMs} ms is NOT measured: the model holds it only in [80, 140) - above the longest lag it assumes, below the age of a scrollbar drag's final event - and nothing here says where in that window WinUI's own delay lies (the screen run records the events' timing)");
+        if (!window) failed = true;
     }
     // 5. the helpers
     double? fromNone = WheelRoute.PanelFrom(123, null), fromPending = WheelRoute.PanelFrom(123, 456);

@@ -1002,7 +1002,9 @@ Console.WriteLine();
 // (Layers' Opacity, Precision's two): empty track 3.02:1 on Plain White and
 // 2.70:1 on Blueprint, filled track (the system accent's shade #BE684C) 2.43:1
 // and 1.54:1; Darkprint passed (4.34 and 4.68). WCAG 1.4.11 asks 3:1 of the
-// parts of a control, and this section holds both parts to it, on every shipped
+// parts of a control, and this section holds both parts to it PLUS 0.05 (round 7:
+// PageTheme.TrackTarget = 3.05, so a pair that sat at exactly 3.000 cannot be
+// pushed under the floor by rounding), on every shipped
 // paper and the default page x both app themes and ThemeSource Page x seven
 // accent presets, against the plate (PageTheme.PaneFill). The empty part is
 // PageTheme.PaneSliderRail (the pane ink at alpha 140, raised only as far as
@@ -1034,7 +1036,7 @@ static (Color Rail, Color Fill) SliderColours()
 #if NEGATIVE_SLIDER
 Console.WriteLine("== 16. §59.44 slider tracks  ***NEGATIVE CONTROL: the stock brushes screen run 29 measured*** ==");
 #else
-Console.WriteLine("== 16. §59.44 slider tracks on the pane plate: both parts at 3:1 ==");
+Console.WriteLine("== 16. §59.44 slider tracks on the pane plate: both parts at 3.05:1 (the 3:1 floor plus 0.05, round 7) ==");
 #endif
 Console.WriteLine("| page | app theme | plate | empty track | ratio | filled track (accent #D97757) | ratio | worst over 7 accents (both parts) |");
 Console.WriteLine("|---|---|---|---|---|---|---|---|");
@@ -1067,7 +1069,7 @@ int untouchedChecked = 0, untouchedWrong = 0;
                 if (r2 < worstFill) { worstFill = r2; worstFillAt = $"{name}, {sname}, accent {acc}"; }
 #if !NEGATIVE_SLIDER
                 // "only as far as needed": an accent that already clears the floor is returned untouched.
-                if (Ratio(HexColor(acc), plate) >= PageTheme.TrackFloor)
+                if (Ratio(HexColor(acc), plate) >= PageTheme.TrackTarget)
                 {
                     untouchedChecked++;
                     if (fill.R != HexColor(acc).R || fill.G != HexColor(acc).G || fill.B != HexColor(acc).B) untouchedWrong++;
@@ -1075,7 +1077,7 @@ int untouchedChecked = 0, untouchedWrong = 0;
 #endif
             }
             PageTheme.Accent = HexColor("#D97757");
-            bool bad = worstBoth < PageTheme.TrackFloor;
+            bool bad = worstBoth < PageTheme.TrackTarget;
             if (bad) sliderFailed = true;
             Console.WriteLine($"| {name} | {sname} | `{Hex(plate)}` | `{Hex(rail0)}` | {rRail0:F2}:1 | `{Hex(fill0)}` | {rFill0:F2}:1 | {worstBoth:F2}:1 ({worstAcc}){(bad ? "  <- FAILS" : "")} |");
         }
@@ -1119,10 +1121,11 @@ Console.WriteLine($"  an accent that already clears 3:1 on the plate comes back 
     int Cnt(string code, string needle) => QuillProof.SourcePins.Count(code, needle);
     var pins = new (string What, (bool Ok, string Why) R)[]
     {
-        ("PageTheme.PaneSliderRail is the pane ink's alpha walked to TrackFloor on the plate, composited; PaneSliderFill is the accent moved by LegibleOn to TrackFloor on the plate",
-            (Cnt(theme, "public static Color PaneSliderRail => Over(MutedWithFloor(OnPanel, PaneFill, 140, TrackFloor), PaneFill);") == 1
-             && Cnt(theme, "public static Color PaneSliderFill => LegibleOn(Accent, TrackFloor, PaneFill);") == 1
-             && Cnt(theme, "public const double TrackFloor = Quill.Controls.PagePlate.MarkFloor;") == 1, "")),
+        ("PageTheme.PaneSliderRail is the pane ink's alpha walked to TrackTarget (the 3:1 floor plus 0.05) on the plate, composited; PaneSliderFill is the accent moved by LegibleOn to TrackTarget on the plate",
+            (Cnt(theme, "public static Color PaneSliderRail => Over(MutedWithFloor(OnPanel, PaneFill, 140, TrackTarget), PaneFill);") == 1
+             && Cnt(theme, "public static Color PaneSliderFill => LegibleOn(Accent, TrackTarget, PaneFill);") == 1
+             && Cnt(theme, "public const double TrackFloor = Quill.Controls.PagePlate.MarkFloor;") == 1
+             && Cnt(theme, "public const double TrackTarget = TrackFloor + 0.05;") == 1, "")),
         ("ChromeUi.PaneSlider puts the rail on the template's empty-track keys and the fill on the filled-track and thumb keys",
             In(ui, "public static Slider PaneSlider(Slider slider)",
                "\"SliderTrackFill\", \"SliderTrackFillPointerOver\", \"SliderTrackFillPressed\"",
@@ -1211,5 +1214,5 @@ Console.WriteLine("  PASS: the §59 call sites still name their tokens inside th
 Console.WriteLine("  PASS: the page-keyed ink and muted ink (section 10; SelectionChrome's guides, no longer the panes') clear the 3:1 floor on all nine shipped papers.");
 Console.WriteLine("  PASS: every pane stands on an opaque plate in the panel colour, and its rows, captions, chips and links clear 4.5:1 on it over anything drawn under it, on every shipped paper and the default page, both app themes and Page, every accent.");
 Console.WriteLine("  PASS: the text editor's ink clears the 3:1 floor on all nine shipped papers, and over the gamut.");
-Console.WriteLine("  PASS: both parts of a pane slider's track (empty and filled) clear 3:1 on the pane plate, on every shipped paper and the default page, both app themes and Page, every accent.");
+Console.WriteLine("  PASS: both parts of a pane slider's track (empty and filled) clear 3.05:1 (the 3:1 floor plus 0.05) on the pane plate, on every shipped paper and the default page, both app themes and Page, every accent.");
 return 0;

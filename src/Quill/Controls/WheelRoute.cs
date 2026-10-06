@@ -72,12 +72,16 @@ public static class WheelRoute
     /// margin, no carousel): five notches moved it 324.0 DIP and 324.0 DIP at
     /// 20 ms gaps and 321.9 at 400 ms, 64.8 a notch, at a viewport of 648 DIP
     /// (1296 px at 200 %) - one tenth of the viewport. So a notch that starts over
-    /// a carousel now moves the panel as far as one that does not; with 48, the
-    /// slow trials of run 29 (268 to 307 DIP) were a mixture, because the panel
-    /// scrolls out from under a pointer that started on a carousel and the later
-    /// notches were then native ones. "One tenth" is an inference from that one
-    /// viewport size, not a statement from WinUI; the screen run records the
-    /// panel's own step again.</summary>
+    /// a carousel now moves the panel as far as one that does not. (Round 6
+    /// wrote that run 29's slow trials, 268 to 307 DIP, were a mixture of 48 and
+    /// 64.8 notches because the panel scrolls out from under a pointer that
+    /// started on a carousel. CORRECTED, round 7: no mixture gives 278.3, which
+    /// run 29 saw three times - five notches mixed from 48 and 64.8 end at 240,
+    /// 256.8, 273.6, 290.4, 307.2 or 324.0 - and 268 was the rect cross-check of
+    /// one of those trials; only 307.4 fits one. What explains the slow trials
+    /// is not established.) "One tenth" is an inference from that one viewport
+    /// size, not a statement from WinUI; the screen run records the panel's own
+    /// step again.</summary>
     public const double PanelNotchFraction = 0.10;
 
     /// <summary>DIPs one notch moves a panel whose viewport is
@@ -141,7 +145,12 @@ public static class WheelRoute
     /// <summary>How long after Quill's own <c>ChangeView</c> a final
     /// <c>ViewChanged</c> that is NOT at the target is still taken to be the
     /// interrupted animation's own end - a frame or two - rather than someone
-    /// else (a scrollbar drag, a key) having moved the panel.</summary>
+    /// else (a scrollbar drag, a key) having moved the panel. <b>NOT MEASURED</b>
+    /// (round 7): 120 ms is a margin chosen above "a frame or two", not a figure
+    /// from run 29. <c>tools/PlacementProof</c> holds it only between the longest
+    /// lag it assumes for the interrupted event (80 ms, an assumption) and the
+    /// age of a scrollbar drag's event (140 ms); the screen run records the
+    /// events' timing.</summary>
     public const long InterruptEventMs = 120;
 
     /// <summary>Whether a FINAL <c>ViewChanged</c> forgets the pending target:
