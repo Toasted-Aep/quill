@@ -1,0 +1,483 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Quill.Controls;
+using static QuillProof.SourcePins;
+
+// =====================================================================
+// §60.9 (the owner's ruling of 2026-09-29, "Dial, menus, pen row"), part B2:
+// THE PEN TRAY - the legacy pen row docked LEFT or RIGHT. Measured against the
+// SHIPPED arithmetic: PenTrayModel.cs is compiled in, not copied.
+//
+//   1. THE DOCKS        left and right are the tray; top and bottom are not,
+//                       and every function answers them with the legacy value.
+//   2. LYING AND LIFT   the nib points at the page (the art's nib is at its
+//                       bottom, turned by the shipped angle), the live pen
+//                       slides toward it along its own axis, never into a
+//                       neighbour, and stays inside the column; the hide arrow
+//                       points at its edge.
+//   3. THE BLOCK        eight cells, two wide, four rows, the eraser chip
+//                       first; one cell per tool of ToolWheel.ToolOrder.
+//   4. HEIGHTS          the whole panel at 8, 12 and 20 pens, normal and touch,
+//                       against the maximized canvas (about 865 DIP) and
+//                       smaller ones: where twelve fit, how many fit.
+//   5. OVERFLOW         the fade at a cut edge (and only at a cut edge), the
+//                       end arrows, the wheel, the pen-drag offset and its
+//                       threshold.
+//   6. WIDTH            the column is the block, and holds a pen and its slide.
+//   7. THE TRAY'S SOURCE every call the tray makes, pinned, with a count.
+//   8. TOP AND BOTTOM   the legacy members of MainWindow.xaml.cs, with the four
+//                       marked hook lines removed, hash to what they were at
+//                       f843f32; the markers are exactly the four hooks.
+//
+// SOURCE PINS CATCH DELETION AND GROSS EDITS; THEY DO NOT PROVE WIRING. The
+// screen run (maximized) is the wiring gate. NOTHING HERE WAS SEEN ON SCREEN.
+// =====================================================================
+
+bool failed = false;
+void Fail(string why) { failed = true; Console.WriteLine("  FAIL  " + why); }
+void Pass(string what) => Console.WriteLine("  PASS  " + what);
+void Check(bool ok, string what, string? detail = null)
+{
+    if (ok) Pass(what); else Fail(what + (detail != null ? "  :: " + detail : ""));
+}
+
+static string Src(params string[] rel) =>
+    File.ReadAllText(FindUp(Path.Combine(rel)) ?? throw new FileNotFoundException(Path.Combine(rel)));
+
+// ---- the model, through seams the negative controls can break -----------
+(double X, double Y) LiftOf(string dock, bool live)
+{
+#if NEGATIVE_LIFT
+    return live ? (0, -8) : (0, 0);
+#else
+    return PenTrayModel.Lift(dock, live);
+#endif
+}
+
+double AngleOf(string dock)
+{
+#if NEGATIVE_ANGLE
+    return dock == "Left" ? 90 : dock == "Right" ? -90 : 0;
+#else
+    return PenTrayModel.LyingAngle(dock);
+#endif
+}
+
+(int X, int Y) HideOf(string dock)
+{
+#if NEGATIVE_ARROW
+    var (ex, ey) = PenTrayModel.HideArrow(dock);
+    return PenTrayModel.IsSide(dock) ? (-ex, -ey) : (ex, ey);
+#else
+    return PenTrayModel.HideArrow(dock);
+#endif
+}
+
+int ColumnsOf()
+{
+#if NEGATIVE_ONEWIDE
+    return 1;
+#else
+    return PenTrayModel.ToolColumns;
+#endif
+}
+
+#if NEGATIVE_FIT
+const double Maximized = 640;           // a canvas too short for twelve pens
+#else
+const double Maximized = 865;           // 2880 x 1800 at 200 %, maximized: about 1440 x 865 DIP
+#endif
+
+double DragOf(double off0, double y0, double y, double ext, double vp)
+{
+#if NEGATIVE_DRAG
+    return Math.Clamp(off0 + (y - y0), 0, Math.Max(0, ext - vp));
+#else
+    return PenTrayModel.DragOffset(off0, y0, y, ext, vp);
+#endif
+}
+
+// the art: the legacy chip's nib is at the BOTTOM of its 30 x 46 grid; WinUI's
+// RotateTransform is clockwise on a y-down screen
+(double X, double Y) Turn(double deg, (double X, double Y) v)
+{
+    double a = deg * Math.PI / 180, c = Math.Cos(a), s = Math.Sin(a);
+    return (Math.Round(v.X * c - v.Y * s, 6), Math.Round(v.X * s + v.Y * c, 6));
+}
+
+Console.WriteLine("== 1. THE DOCKS ==");
+{
+    Check(PenTrayModel.IsSide("Left") && PenTrayModel.IsSide("Right"), "Left and Right are the tray");
+    foreach (var d in new[] { "Top", "Bottom", "", "bottom", "Centre" })
+        Check(!PenTrayModel.IsSide(d), $"'{d}' is not the tray (the legacy row)");
+    Check(!PenTrayModel.IsSide(null), "no dock (null) is not the tray");
+    foreach (var d in new[] { "Top", "Bottom" })
+    {
+        Check(PenTrayModel.LyingAngle(d) == 0, $"{d}: no lying angle (the pens stand)");
+        Check(PenTrayModel.Lift(d, true) == (0, -8) && PenTrayModel.Lift(d, false) == (0, 0), $"{d}: the lift is the legacy (0, -8) DIP up, and 0 at rest");
+        Check(PenTrayModel.HideArrow(d) == (0, 1), $"{d}: the hide arrow is the legacy down chevron");
+        Check(PenTrayModel.NibDirection(d) == (0, 1), $"{d}: the nib points down, as the art does");
+    }
+    Check(PenTrayModel.LegacyLift == 8, "the legacy lift constant is 8 DIP");
+    Check(PenTrayModel.EdgeDirection("Left") == (-1, 0) && PenTrayModel.EdgeDirection("Right") == (1, 0)
+          && PenTrayModel.EdgeDirection("Top") == (0, -1) && PenTrayModel.EdgeDirection("Bottom") == (0, 1), "the edge each dock stands at");
+}
+
+Console.WriteLine();
+Console.WriteLine("== 2. LYING AND LIFT: the nib at the page, the slide along the pen, the arrow at its edge ==");
+foreach (var dock in new[] { "Left", "Right" })
+{
+    var edge = PenTrayModel.EdgeDirection(dock);
+    var toPage = (X: -edge.X, Y: -edge.Y);
+    var nib = Turn(AngleOf(dock), (0, 1));
+    Check(nib == (toPage.X, toPage.Y), $"{dock} dock: the art's bottom nib, turned {AngleOf(dock):0} degrees, points {Dir(nib)} (at the page, away from the {dock.ToLower()} edge)");
+    var lift = LiftOf(dock, true);
+    Check(Math.Sign(lift.X) == toPage.X && lift.Y == 0, $"{dock} dock: the live pen slides {lift.X:0} DIP along x toward the page and 0 across it", $"lift = {lift}");
+    Check(Math.Sign(lift.X) == Math.Sign(nib.X) && Math.Abs(nib.Y) < 1e-9, $"{dock} dock: it slides the way its nib points");
+    Check(LiftOf(dock, false) == (0, 0), $"{dock} dock: a pen at rest is not moved");
+    Check(PenTrayModel.NibDirection(dock) == (toPage.X, toPage.Y), $"{dock} dock: the model's nib direction is toward the page");
+    var hide = HideOf(dock);
+    Check(hide == edge, $"{dock} dock: the hide arrow points {Dir(hide)} - at the {dock.ToLower()} edge it hides into");
+    foreach (bool touch in new[] { false, true })
+    {
+        double w = PenTrayModel.TrayWidth(touch), pitch = PenTrayModel.PenPitch(touch), h = PenTrayModel.PenHeight(touch);
+        var (rest, live) = PenTrayModel.PenX(dock, touch);
+        if (dock == "Left") Check(rest == 0, $"{dock}{(touch ? " (touch)" : "")}: a pen rests against the dock's own edge (x = {rest:0})");
+        else Check(Math.Abs(rest + PenTrayModel.SeatLong - w) < 1e-9, $"{dock}{(touch ? " (touch)" : "")}: a pen rests against the dock's own edge (right edge at {rest + PenTrayModel.SeatLong:0} of {w:0})");
+        // the live pen's rectangle against the resting rectangles of the pens above and below it, and the column
+        var lifted = (X0: rest + lift.X, Y0: 0 + lift.Y, W: PenTrayModel.SeatLong, H: h);
+        bool hits = false;
+        foreach (int nb in new[] { -1, 1 })
+        {
+            double ny = nb * pitch;
+            bool overlapY = lifted.Y0 < ny + h && ny < lifted.Y0 + lifted.H;
+            bool overlapX = lifted.X0 < rest + PenTrayModel.SeatLong && rest < lifted.X0 + lifted.W;
+            hits |= overlapX && overlapY;
+        }
+        Check(!hits, $"{dock}{(touch ? " (touch)" : "")}: the live pen never enters the rectangle of the pen above or below it");
+        Check(lifted.X0 >= -1e-9 && lifted.X0 + lifted.W <= w + 1e-9, $"{dock}{(touch ? " (touch)" : "")}: the slid pen ({lifted.X0:0}..{lifted.X0 + lifted.W:0}) stays inside the {w:0} DIP column, so the scroller does not clip it");
+    }
+}
+Check(PenTrayModel.Slide > 0 && PenTrayModel.Slide <= PenTrayModel.TrayWidth(false) - PenTrayModel.SeatLong, $"the slide ({PenTrayModel.Slide} DIP) fits the spare width of the column");
+
+Console.WriteLine();
+Console.WriteLine("== 3. THE BLOCK: the eraser chip and the seven tools, two wide ==");
+{
+    int cols = ColumnsOf();
+    var cells = Enumerable.Range(0, PenTrayModel.ToolCells).Select(PenTrayModel.CellAt).ToList();
+    Check(cols == 2, "the block is two cells wide", $"{cols}");
+    Check(cells.All(c => c.Col < cols) && cells.Select(c => c.Col).Distinct().Count() == 2, $"every one of the {PenTrayModel.ToolCells} cells is in column 0 or 1");
+    Check(cells.Distinct().Count() == PenTrayModel.ToolCells, "no two cells share a place");
+    Check(PenTrayModel.CellAt(0) == (0, 0), "the eraser chip (ToolOrder[0]) is the top-left cell");
+    Check(PenTrayModel.CellAt(7) == (3, 1) && PenTrayModel.ToolRows == 4, "eight cells make four rows, the last cell bottom-right");
+    var tk = Regex.Match(Src("src", "Quill", "Controls", "ToolWheel.cs"), @"ToolKinds\s*=\s*\{([^}]*)\}");
+    int kinds = tk.Success ? Regex.Matches(tk.Groups[1].Value, "\"").Count / 2 : -1;
+    Check(kinds == PenTrayModel.ToolCells, $"ToolWheel.ToolKinds holds {kinds} tools = the eraser chip plus seven, the block's {PenTrayModel.ToolCells} cells");
+    Check(PenTrayModel.BlockWidth(false) == 54 && PenTrayModel.BlockHeight(false) == 166, $"the block is {PenTrayModel.BlockWidth(false):0} x {PenTrayModel.BlockHeight(false):0} DIP (four 40 DIP cells, three 2 DIP gaps)");
+}
+
+Console.WriteLine();
+Console.WriteLine("== 4. HEIGHTS: the whole panel at 8, 12 and 20 pens ==");
+{
+    Console.WriteLine("  panel height (DIP, border and padding included) and the pens' scroller, normal | touch:");
+    foreach (int n in new[] { 8, 12, 20 })
+    {
+        Console.WriteLine($"    {n,2} pens   total {PenTrayModel.TotalHeight(n, false),6:0.0} | {PenTrayModel.TotalHeight(n, true),6:0.0}   pens {PenTrayModel.PensExtent(n, false),6:0.0} | {PenTrayModel.PensExtent(n, true),6:0.0}"
+                          + $"   scroller at {Maximized:0}: {PenTrayModel.PensViewport(n, false, Maximized),6:0.0} | {PenTrayModel.PensViewport(n, true, Maximized),6:0.0}"
+                          + $"   fits {(PenTrayModel.Fits(n, false, Maximized) ? "yes" : "NO ")} | {(PenTrayModel.Fits(n, true, Maximized) ? "yes" : "NO ")}");
+    }
+    Check(PenTrayModel.TotalHeight(12, false) <= PenTrayModel.Available(Maximized),
+          $"twelve pens: the panel is {PenTrayModel.TotalHeight(12, false):0} DIP, the maximized canvas ({Maximized:0}) allows {PenTrayModel.Available(Maximized):0}",
+          "twelve pens do not fit the maximized canvas");
+    Check(PenTrayModel.Fits(12, false, Maximized), "twelve pens fit the maximized canvas with nothing scrolling");
+    Check(PenTrayModel.PensViewport(12, false, Maximized) == PenTrayModel.PensExtent(12, false), "so their scroller is exactly their height (no cut edge)");
+    Check(PenTrayModel.PensViewport(8, false, Maximized) == PenTrayModel.PensExtent(8, false), "eight pens fit too");
+    Check(!PenTrayModel.Fits(20, false, Maximized), "twenty pens do NOT fit: the column scrolls, and the cues are in play");
+    Check(PenTrayModel.PensViewport(20, false, Maximized) < PenTrayModel.PensExtent(20, false), "twenty pens: the scroller is shorter than its content");
+    Check(PenTrayModel.TotalHeight(20, false) > PenTrayModel.Available(Maximized) &&
+          PenTrayModel.ChromeV + PenTrayModel.FixedHeight(false) + PenTrayModel.PensViewport(20, false, Maximized) <= PenTrayModel.Available(Maximized) + 1e-9,
+          "twenty pens: the panel with the scroller as short as it must be is within the canvas, and the full list is not");
+    int most = PenTrayModel.MaxPensThatFit(false, Maximized);
+    Check(PenTrayModel.Fits(most, false, Maximized) && !PenTrayModel.Fits(most + 1, false, Maximized),
+          $"{most} is the most pens that fit {Maximized:0} DIP (normal); one more scrolls");
+    int mostTouch = PenTrayModel.MaxPensThatFit(true, Maximized);
+    Check(PenTrayModel.Fits(mostTouch, true, Maximized) && !PenTrayModel.Fits(mostTouch + 1, true, Maximized),
+          $"{mostTouch} is the most pens that fit {Maximized:0} DIP in TOUCH mode (every cell grows to 44 x 42): twelve {(PenTrayModel.Fits(12, true, Maximized) ? "fit" : "scroll")}");
+    // the canvas twelve need
+    double need = PenTrayModel.TotalHeight(12, false) + PenTrayModel.EdgeGapV;
+    Check(PenTrayModel.Fits(12, false, need) && !PenTrayModel.Fits(12, false, need - 1), $"twelve pens need a canvas {need:0} DIP tall (normal); one DIP less and they scroll");
+    Console.WriteLine("  the most pens, by canvas height (normal | touch):");
+    foreach (double ch in new[] { 865.0, 800, 720, 640, 560 })
+        Console.WriteLine($"    canvas {ch,4:0}: {PenTrayModel.MaxPensThatFit(false, ch),2} | {PenTrayModel.MaxPensThatFit(true, ch),2}");
+    Check(PenTrayModel.PensViewport(20, false, 200) == PenTrayModel.MinViewport(false), "a canvas too short for the chrome still leaves two pens in view");
+    Check(PenTrayModel.PensViewport(12, false, 0) == PenTrayModel.PensExtent(12, false) && PenTrayModel.Fits(12, false, 0), "an unmeasured canvas shows every pen");
+    Check(PenTrayModel.PensExtent(0, false) == 0 && PenTrayModel.PensExtent(1, false) == 26, "no pens: no height; one pen: its 26 DIP seat");
+    Check(PenTrayModel.TotalHeight(13, false) - PenTrayModel.TotalHeight(12, false) == PenTrayModel.PenPitch(false), "each pen adds one pitch (26 + 2)");
+    Check(Math.Abs(PenTrayModel.TotalHeight(12, false) - 664) < 1e-9, "twelve pens, 664 DIP: 15 (border, padding) + 315 (grip, block, three buttons, three dividers, six gaps) + 334 (pens)");
+}
+
+Console.WriteLine();
+Console.WriteLine("== 5. OVERFLOW: the fade, the arrows, the wheel, the pen drag ==");
+{
+    double vp = 300, ext = 700;
+    Check(!PenTrayModel.CanScrollUp(0) && PenTrayModel.CanScrollDown(0, ext, vp), "at the top: no up arrow, a down arrow");
+    Check(PenTrayModel.CanScrollUp(100) && PenTrayModel.CanScrollDown(100, ext, vp), "in the middle: both arrows");
+    Check(PenTrayModel.CanScrollUp(400) && !PenTrayModel.CanScrollDown(400, ext, vp), "at the bottom: an up arrow, no down arrow");
+    Check(!PenTrayModel.CanScrollDown(0, 300, 300), "a column that fits has no arrows");
+    // fade
+    Check(PenTrayModel.EdgeOpacity(0, 26, vp, false, false) == 1 && PenTrayModel.EdgeOpacity(274, 26, vp, false, false) == 1, "a column at rest shows its first and last pen whole (no cut edge, no fade)");
+    double mid = PenTrayModel.EdgeOpacity(137, 26, vp, true, true);
+    Check(mid == 1, "a pen in the middle of a cut column is whole");
+    double atBottom = PenTrayModel.EdgeOpacity(287, 26, vp, false, true), atBottomCut = PenTrayModel.EdgeOpacity(287, 26, vp, true, true);
+    Check(atBottom < 0.5 && atBottom >= PenTrayModel.FadeFloor, $"a pen cut by the bottom edge fades ({atBottom:0.00})");
+    Check(atBottomCut == atBottom, "and the top being cut as well does not change it");
+    double outside = PenTrayModel.EdgeOpacity(310, 26, vp, false, true);
+    Check(Math.Abs(outside - PenTrayModel.FadeFloor) < 1e-9, "a pen past the edge is at the floor, not below it");
+    double prev = 0; bool mono = true;
+    for (double top = 100; top >= -13 - 1e-9; top -= 4) { double o = PenTrayModel.EdgeOpacity(top, 26, vp, true, false); if (o > prev + 1e-9 && prev != 0) { } prev = o; }
+    prev = 2;
+    for (double top = 120; top >= -26; top -= 2) { double o = PenTrayModel.EdgeOpacity(top, 26, vp, true, false); if (o > prev + 1e-9) mono = false; prev = o; }
+    Check(mono, "toward the top edge the fade only deepens");
+    // arrows and the wheel
+    Check(PenTrayModel.ArrowTarget(0, 1, ext, vp, false) > 0 && PenTrayModel.ArrowTarget(0, 1, ext, vp, false) < vp, "the down arrow takes nearly a page (not past it)");
+    Check(PenTrayModel.ArrowTarget(0, -1, ext, vp, false) == 0 && PenTrayModel.ArrowTarget(390, 1, ext, vp, false) == ext - vp, "the arrows stop at both ends");
+    Check(PenTrayModel.WheelTarget(100, -120, ext, vp, false) == 100 + 2 * PenTrayModel.PenPitch(false), "a wheel notch down moves the pens two seats down");
+    Check(PenTrayModel.WheelTarget(100, 120, ext, vp, false) == 100 - 2 * PenTrayModel.PenPitch(false), "a wheel notch up moves them two seats up");
+    Check(PenTrayModel.WheelTarget(0, 120, ext, vp, false) == 0 && PenTrayModel.WheelTarget(399, -120, ext, vp, false) == ext - vp, "the wheel stops at both ends");
+    // the pen drag
+    Check(!PenTrayModel.DragStarts(100, 105.9) && PenTrayModel.DragStarts(100, 106) && PenTrayModel.DragStarts(100, 94), "a pen press is a tap until it has moved 6 DIP either way");
+    Check(DragOf(100, 200, 170, ext, vp) == 130, "dragging the pen UP 30 DIP moves the pens up with it (the offset grows by 30)", $"{DragOf(100, 200, 170, ext, vp)}");
+    Check(DragOf(100, 200, 230, ext, vp) == 70, "dragging it DOWN 30 DIP moves them down (the offset falls by 30)");
+    Check(DragOf(10, 200, 260, ext, vp) == 0 && DragOf(390, 200, 100, ext, vp) == ext - vp, "a drag past either end stops at the end");
+    Check(DragOf(0, 0, -50, 200, 300) == 0, "a column that fits (extent under the viewport) does not scroll at all");
+}
+
+Console.WriteLine();
+Console.WriteLine("== 6. WIDTH ==");
+foreach (bool touch in new[] { false, true })
+{
+    double w = PenTrayModel.TrayWidth(touch);
+    Check(w == PenTrayModel.BlockWidth(touch), $"{(touch ? "touch" : "normal")}: the column is the block, {w:0} DIP wide");
+    Check(w >= PenTrayModel.SeatLong + PenTrayModel.Slide, $"{(touch ? "touch" : "normal")}: it holds a pen ({PenTrayModel.SeatLong:0}) and its slide ({PenTrayModel.Slide:0})");
+    Check(w <= 200, $"{(touch ? "touch" : "normal")}: it is inside the 200 DIP cap ApplyPenDock puts on a vertical row's scroller");
+}
+Check(PenTrayModel.CellWidth(true) == 44 && PenTrayModel.CellHeight(true) == 42 && PenTrayModel.PenHeight(true) == 42, "touch mode grows a cell to 44 x 42 and a pen to 42, as ApplyTouchMode does");
+
+// =====================================================================
+// 7. THE TRAY'S SOURCE
+// =====================================================================
+Console.WriteLine();
+Console.WriteLine("== 7. THE TRAY'S SOURCE: every call it makes, pinned, with a count ==");
+Console.WriteLine("  (a pin catches deletion and gross edits only; the screen run is the wiring gate)");
+var tray = CodeOf("src", "Quill", "MainWindow.PenTray.cs");
+int pins = 0;
+void Pin(string what, string sig, params string[] needles)
+{
+    pins++;
+    var (ok, why) = PinIn(tray, sig, needles);
+    Check(ok, what, why);
+}
+Pin("PenTrayApply: a top or bottom dock that was never the tray does nothing; leaving the tray restores and rebuilds the legacy row",
+    "private void PenTrayApply(string dock)",
+    "if(!PenTrayModel.IsSide(dock))", "if(_trayDock==null)return;", "PenTrayRestore();", "_trayDock=null;", "BuildPenStrip();",
+    "boolchanged=_trayDock!=dock;", "if(changed)BuildPenStrip();", "else{PenTrayDress(dock);PenTrayFit();}");
+Pin("PenTrayBuild: a legacy dock returns false before building anything",
+    "private bool PenTrayBuild()",
+    "if(!PenTrayModel.IsSide(dock))", "returnfalse;");
+Pin("PenTrayBuild: the eraser chip is MOVED into the block, the tools come from ToolOrder, laid out by PenTrayModel.CellAt",
+    "private bool PenTrayBuild()",
+    "BuildEraserChip();", "PresetPanel.Children.Remove(_eraserChip);", "ToolWheel.ToolOrder", "BuildToolCell(order[k])",
+    "PenTrayModel.CellAt(k)", "block.Children.Add(cell);", "PresetPanel.Children.Add(block);", "PresetPanel.Children.Add(TrayDivider());");
+Pin("PenTrayBuild: the block has PenTrayModel.ToolColumns auto columns and ToolRows auto rows",
+    "private bool PenTrayBuild()",
+    "c<PenTrayModel.ToolColumns", "block.ColumnDefinitions.Add(", "r<PenTrayModel.ToolRows", "block.RowDefinitions.Add(");
+Pin("PenTrayBuild: the pens are built lying, in a vertical scroller with its own host",
+    "private bool PenTrayBuild()",
+    "BuildTrayPen(preset,dock)", "VerticalScrollMode=ScrollMode.Enabled", "HorizontalScrollMode=ScrollMode.Disabled",
+    "_trayUp=TrayArrow(top:true);", "_trayDown=TrayArrow(top:false);", "host.Children.Add(sv);", "PresetPanel.Children.Add(host);");
+Pin("PenTrayBuild: the pen-drag handlers are attached with handledEventsToo, and the same strip honours touch, selection and colour as the legacy build",
+    "private bool PenTrayBuild()",
+    "UIElement.PointerPressedEvent", "TrayPenPressed),true", "UIElement.PointerMovedEvent", "TrayPenMoved),true",
+    "UIElement.PointerReleasedEvent", "UIElement.PointerCanceledEvent", "UIElement.PointerCaptureLostEvent",
+    "ApplyTouchMode(true)", "RefreshPenSelection();", "SyncPenRowColour();", "PenTrayFit();", "returntrue;");
+Pin("PenTrayBuild: the scroll position survives a rebuild (every pen click rebuilds the strip)",
+    "private bool PenTrayBuild()", "double keep=_trayPens?.VerticalOffset??0;", "ChangeView(null,keep,null,true)");
+Pin("BuildTrayPen: a stretched button holding the lying chip, resting at the dock's own edge, with the legacy click and context flyout",
+    "private Button BuildTrayPen(PenPreset p, string dock)",
+    "BuildLyingChip(", "_penLifts[p.Id]=lift;", "Height=PenTrayModel.SeatThick", "HorizontalAlignment=HorizontalAlignment.Stretch",
+    "HorizontalContentAlignment=dock==\"Right\"?HorizontalAlignment.Right:HorizontalAlignment.Left",
+    "btn.Click+=(_,_)=>ApplyPreset(p);", "btn.ContextFlyout=CreatePresetFlyout(p,bodyPath,colPath);");
+Pin("BuildLyingChip: the chip is turned by PenTrayModel.LyingAngle, slid by the lift transform, and held in a Canvas so a 31 DIP chip is not clipped by a 26 DIP seat",
+    "private FrameworkElement BuildLyingChip(string bodyData, string colData, Color color, string dock,",
+    "newViewbox", "Width=20,Height=31", "newRotateTransform{Angle=PenTrayModel.LyingAngle(dock)}", "turn.Children.Add(lift);",
+    "chip.RenderTransformOrigin=newPoint(0.5,0.5);", "chip.RenderTransform=turn;", "newCanvas{Width=PenTrayModel.SeatLong,Height=PenTrayModel.SeatThick}", "Canvas.SetLeft(chip,", "Canvas.SetTop(chip,");
+Pin("PenTrayRefresh: pens slide by PenTrayModel.Lift (along x), the eraser chip and the tools keep the 8 DIP lift",
+    "private bool PenTrayRefresh()",
+    "if(_trayDock==null)returnfalse;", "kv.Value.X=PenTrayModel.Lift(_trayDock,penMode&&kv.Key==_activePresetId).X;",
+    "_eraserLift.Y=Surface.Tool==ToolType.Eraser?-PenTrayModel.LegacyLift:0;", "kv.Value.Y=ToolCellLive(kv.Key)?-PenTrayModel.LegacyLift:0;", "returntrue;");
+Pin("PenTrayFadeIn: the row slides in from the edge it hides into",
+    "private bool PenTrayFadeIn(bool showRow)",
+    "if(!showRow||_trayDock==null)returnfalse;", "FadeIn(PenRow,slideX:PenTrayModel.EdgeDirection(_trayDock).X*24);", "returntrue;");
+Pin("PenTrayDress: the add and hide buttons take the model's height, the hide arrow is drawn for the dock, the AppBarSeparator is hidden, two horizontal dividers go in",
+    "private void PenTrayDress(string dock)",
+    "BtnAddPreset.Height=PenTrayModel.ButtonH;", "BtnPenRowCollapse.Height=PenTrayModel.ButtonH;", "BtnPenRowCollapse.Content=TrayHideArrow(dock);",
+    "cisAppBarSeparator", "Visibility.Collapsed", "PenStack.Children.Insert(PenStack.Children.IndexOf(BtnPenRowCollapse),TrayDivider());",
+    "PenStack.Children.Insert(PenStack.Children.IndexOf(PenRowColourBtn),TrayDivider());", "PenScroll.MaxHeight=double.PositiveInfinity;");
+Pin("PenTrayDress: the grip is drawn across the panel",
+    "private void PenTrayDress(string dock)", "PenGrip.Child=TrayGripArt();", "PenGrip.HorizontalAlignment=HorizontalAlignment.Stretch;");
+Pin("PenTrayRestore: every XAML-defined thing the tray changed goes back (grip, glyph, heights, separator, alignments)",
+    "private void PenTrayRestore()",
+    "PenGrip.Child=_trayGripOriginal;", "PenGrip.HorizontalAlignment=HorizontalAlignment.Center;", "PresetPanel.HorizontalAlignment=HorizontalAlignment.Center;",
+    "BtnAddPreset.ClearValue(FrameworkElement.HeightProperty);", "BtnPenRowCollapse.ClearValue(FrameworkElement.HeightProperty);",
+    "BtnPenRowCollapse.Content=_trayHideOriginal;", "cisAppBarSeparator", "Visibility.Visible");
+Pin("TrayHideArrow: a left chevron on a left dock, a right chevron on a right dock - chosen by PenTrayModel.HideArrow",
+    "private static FrameworkElement TrayHideArrow(string dock)",
+    "PenTrayModel.HideArrow(dock).X<0?Icons.ChevronLeft:Icons.ChevronRight");
+Pin("TrayDivider: a 1 DIP horizontal rule with 2 DIP of air, hit-test off, tagged so a switch back removes it",
+    "private static FrameworkElement TrayDivider()", "Height='1'Margin='0,2,0,2'HorizontalAlignment='Stretch'", "el.Tag=TrayDividerTag;", "el.IsHitTestVisible=false;");
+Pin("PenTrayFit: the scroller takes PenTrayModel.PensViewport for the live canvas height and touch flag",
+    "private void PenTrayFit()", "PenTrayModel.PensViewport(_trayPenButtons.Count,_library.TouchMode,CanvasArea.ActualHeight)", "_trayPensHost.Height=h;", "PenTrayEdges();");
+Pin("PenTrayEdges: arrows from CanScrollUp / CanScrollDown, pens faded by EdgeOpacity",
+    "private void PenTrayEdges()", "PenTrayModel.CanScrollUp(off)", "PenTrayModel.CanScrollDown(off,ext,vp)", "_trayUp.Visibility=", "_trayDown.Visibility=", "b.Opacity=PenTrayModel.EdgeOpacity(top,b.ActualHeight,vp,up,down);");
+Pin("HookTray: the canvas, the panel's own size and the wheel re-fit or scroll the pens",
+    "private void HookTray()", "CanvasArea.SizeChanged+=(_,_)=>PenTrayFit();", "PenRow.SizeChanged+=(_,_)=>PenTrayFit();", "PenRow.PointerWheelChanged+=", "PenTrayModel.WheelTarget(", "e.Handled=true;");
+Pin("TrayPenPressed: only a PEN arms the drag",
+    "private void TrayPenPressed(object sender, PointerRoutedEventArgs e)", "PointerDeviceType!=Microsoft.UI.Input.PointerDeviceType.Pen", "_trayDragArmed=true;");
+Pin("TrayPenMoved: past the threshold the scroller takes the pointer, and the offset is PenTrayModel.DragOffset",
+    "private void TrayPenMoved(object sender, PointerRoutedEventArgs e)", "PenTrayModel.DragStarts(_trayDragY0,y)", "sv.CapturePointer(e.Pointer)", "_trayDragging=true;",
+    "sv.ChangeView(null,PenTrayModel.DragOffset(_trayDragOffset0,_trayDragY0,y,sv.ExtentHeight,sv.ViewportHeight),null,true);", "e.Handled=true;");
+Pin("TrayPenEnded: the drag is disarmed and the capture released",
+    "private void TrayPenEnded(object sender, PointerRoutedEventArgs e)", "_trayDragArmed=_trayDragging=false;", "sv.ReleasePointerCapture(e.Pointer)");
+Pin("TrayArrow: an end arrow scrolls by PenTrayModel.ArrowTarget",
+    "private Border TrayArrow(bool top)", "Visibility=Visibility.Collapsed", "PenTrayModel.ArrowTarget(sv.VerticalOffset,top?-1:1,sv.ExtentHeight,sv.ViewportHeight,_library.TouchMode)");
+{
+    var icons = CodeOf("src", "Quill", "Helpers", "Icons.cs");
+    pins++;
+    Check(icons.Contains(Squash("public const string ChevronRight = \"M8.5 4.5 L16 12 L8.5 19.5\";")) && icons.Contains(Squash("public const string ChevronUp = \"M5 15.5 L12 8.5 L19 15.5\";"))
+          && icons.Contains(Squash("public const string ChevronLeft = \"M15.5 4.5 L8 12 L15.5 19.5\";")),
+          "Icons has the left, right and up chevrons the arrows draw (authored geometry, no font glyph)");
+}
+{
+    int dispositions = Count(tray, "PenTrayModel.");
+    Console.WriteLine($"  ({pins} pins; the tray source calls PenTrayModel {dispositions} times)");
+    Check(pins == 24, $"the tray carries exactly 24 pins (found {pins}) - a pin added or lost needs this number and the section 60 list changed with it");
+    Check(dispositions >= 25, "the tray draws its numbers from PenTrayModel, not its own literals", $"{dispositions}");
+}
+
+// =====================================================================
+// 8. TOP AND BOTTOM DOCKS: THE LEGACY PATH, BYTE FOR BYTE
+// =====================================================================
+Console.WriteLine();
+Console.WriteLine("== 8. TOP AND BOTTOM DOCKS ARE BYTE-FOR-BYTE WHAT THEY WERE ==");
+Console.WriteLine("  Every legacy member of MainWindow.xaml.cs the pen row runs through is read as");
+Console.WriteLine("  raw text (comments and all), the lines that carry the hook marker are removed,");
+Console.WriteLine("  and the rest is hashed (SHA-256, first 16 hex digits) against what the member");
+Console.WriteLine("  was at f843f32, the tip this branch was cut from. A member that gained, lost or");
+Console.WriteLine("  changed an UNMARKED line fails; a marked line is one of the four hooks below,");
+Console.WriteLine("  each of which answers a top or bottom dock with 'not mine'.");
+const string Marker = "[tray]";
+string mw = Src("src", "Quill", "MainWindow.xaml.cs").Replace("\r\n", "\n");
+#if NEGATIVE_HORIZ
+mw = mw.Replace("PenScroll.MaxWidth = vertical ? 200 : 1280;", "PenScroll.MaxWidth = vertical ? 200 : 1281;");
+#endif
+#if NEGATIVE_HOOK
+mw = mw.Replace("        PenRow.RenderTransform = null;\n", "        PenRow.RenderTransform = null;   // [tray]\n");
+#endif
+#if NEGATIVE_UNMARKED
+mw = mw.Replace("        if (PenTrayBuild()) return;   // [tray]\n", "        if (PenTrayBuild()) return;\n");
+#endif
+
+static string? MemberRaw(string text, string prefix, bool dropMarked)
+{
+    var lines = text.Split('\n');
+    var at = Enumerable.Range(0, lines.Length).Where(i => lines[i].StartsWith(prefix, StringComparison.Ordinal)).ToList();
+    if (at.Count != 1) return null;
+    int j = at[0] + 1;
+    while (j < lines.Length && lines[j] != "    }") j++;
+    if (j >= lines.Length) return null;
+    var body = lines.Skip(at[0]).Take(j - at[0] + 1).Where(l => !dropMarked || !l.Contains(Marker, StringComparison.Ordinal));
+    return string.Join("\n", body) + "\n";
+}
+static string Digest(string s) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))).ToLowerInvariant()[..16];
+
+var legacy = new (string Prefix, string Hash)[]
+{
+    ("    private void ApplyPenDock()", "f317fc67ee3006bb"),
+    ("    private void SetShowBtn(", "dc1a56a4ab16e0b1"),
+    ("    private void DockPenRowFromPosition()", "f8066c4fec789c95"),
+    ("    private void RefreshPenSelection()", "d203095cc5d3b583"),
+    ("    private void BuildPenStrip()", "6bcbac3280379b31"),
+    ("    private void BuildToolCells()", "b1de84ed83961ef8"),
+    ("    private Button BuildToolCell(string tag)", "9bd98ced30f262e1"),
+    ("    private void BuildEraserChip()", "53c5d6f7d29f0137"),
+    ("    private FrameworkElement BuildTwoToneChip(", "fb7fd09ddc4989ec"),
+    ("    private Flyout CreatePresetFlyout(", "5e0bdbda830448fe"),
+    ("    private void ApplyPenRowVisibility()", "9fa01768c281a315"),
+    ("    private void PenRowCollapse_Click(", "4a583c0cb94cf9ad"),
+    ("    private void ApplyTouchMode(bool on)", "86c3fc8765998e81"),
+};
+foreach (var (prefix, want) in legacy)
+{
+    var text = MemberRaw(mw, prefix, dropMarked: true);
+    string name = prefix.Trim();
+    if (text == null) { Fail($"legacy member '{name}' is not in MainWindow.xaml.cs exactly once"); continue; }
+    string got = Digest(text);
+    Check(got == want, $"{name}: unmarked text = what it was at f843f32 ({want})", $"hash is {got}");
+}
+Check(legacy.Length == 13, "thirteen legacy members are pinned");
+{
+    var hookLines = mw.Split('\n').Select((l, i) => (l, n: i + 1)).Where(t => t.l.Contains(Marker, StringComparison.Ordinal)).ToList();
+    Check(hookLines.Count == 4, $"the marker appears on exactly four lines of MainWindow.xaml.cs (found {hookLines.Count})", string.Join(" | ", hookLines.Select(h => h.n + ": " + h.l.Trim())));
+    var want = new (string Member, string Line)[]
+    {
+        ("    private void ApplyPenDock()", "PenTrayApply(dock);   // [tray]"),
+        ("    private void BuildPenStrip()", "if (PenTrayBuild()) return;   // [tray]"),
+        ("    private void RefreshPenSelection()", "if (PenTrayRefresh()) return;   // [tray]"),
+        ("    private void ApplyPenRowVisibility()", "if (PenTrayFadeIn(showRow)) { } else   // [tray]"),
+    };
+    foreach (var (member, line) in want)
+    {
+        var withMarks = MemberRaw(mw, member, dropMarked: false);
+        var marked = withMarks == null ? new List<string>() : withMarks.Split('\n').Where(l => l.Contains(Marker, StringComparison.Ordinal)).Select(l => l.Trim()).ToList();
+        Check(marked.Count == 1 && marked[0] == line, $"{member.Trim()}: its one marked line is '{line}'", string.Join(" | ", marked));
+    }
+    // position: the legacy body of each stays AROUND the hook (first / last statement)
+    string ApplyBody = MemberRaw(mw, "    private void ApplyPenDock()", false) ?? "";
+    var al = ApplyBody.Split('\n');
+    Check(al.Length > 3 && al[^3].Trim() == "PenTrayApply(dock);   // [tray]" && al[^2] == "    }", "the ApplyPenDock hook is its LAST statement, after the whole legacy switch");
+    foreach (var (member, prefix2) in new[] { ("    private void BuildPenStrip()", "BuildPenStrip"), ("    private void RefreshPenSelection()", "RefreshPenSelection") })
+    {
+        var bl = (MemberRaw(mw, member, false) ?? "").Split('\n');
+        Check(bl.Length > 3 && bl[2].Contains(Marker, StringComparison.Ordinal), $"the {prefix2} hook is its FIRST statement, ahead of the whole legacy body");
+    }
+    // the legacy horizontal numbers, readable
+    string apd = MemberRaw(mw, "    private void ApplyPenDock()", true) ?? "";
+    Check(apd.Contains("PenScroll.MaxWidth = vertical ? 200 : 1280;") && apd.Contains("PenScroll.MaxHeight = vertical ? 760 : 96;"), "legacy numbers: the horizontal row's scroller is 1280 x 96 (the vertical cap 200 x 760 is the legacy side dock's, which the tray overrides)");
+    Check(apd.Contains("PenRow.Margin = new Thickness(24, 12, 24, 0);") && apd.Contains("PenRow.Margin = new Thickness(24, 0, 24, 16);"), "legacy numbers: the top margin is (24, 12, 24, 0), the bottom (24, 0, 24, 16)");
+}
+{
+    // the hook lines are reached for a top or bottom dock only through guards that say "not mine"
+    var (ok, why) = PinIn(tray, "private bool PenTrayBuild()", "if(!PenTrayModel.IsSide(dock))", "if(_trayDock!=null){PenTrayRestore();_trayDock=null;}", "returnfalse;");
+    Check(ok, "PenTrayBuild on a legacy dock: restores only if the tray was ever up, then 'not mine'", why);
+    var (ok2, why2) = PinIn(tray, "private bool PenTrayRefresh()", "if(_trayDock==null)returnfalse;");
+    Check(ok2, "PenTrayRefresh: 'not mine' while the tray is not up", why2);
+    var (ok3, why3) = PinIn(tray, "private bool PenTrayFadeIn(bool showRow)", "if(!showRow||_trayDock==null)returnfalse;");
+    Check(ok3, "PenTrayFadeIn: 'not mine' while the tray is not up", why3);
+    var (ok4, why4) = PinIn(tray, "private void PenTrayApply(string dock)", "if(!PenTrayModel.IsSide(dock)){if(_trayDock==null)return;");
+    Check(ok4, "PenTrayApply on a legacy dock the tray was never on: returns before it does anything", why4);
+    Check(!tray.Contains("PenRow.Margin=") && !tray.Contains("PenStack.Orientation=") && !tray.Contains("PenScroll.HorizontalScrollMode="), "the tray never sets the row's margin, its orientation or its horizontal scroll mode: the legacy ApplyPenDock keeps them");
+}
+
+Console.WriteLine();
+if (failed)
+{
+    Console.WriteLine("RESULT: FAILED");
+    Console.Error.WriteLine("PenTrayProof FAILED - see the FAIL lines above.");
+    return 1;
+}
+Console.WriteLine("RESULT: PASS");
+return 0;
+
+static string Dir((double X, double Y) v) =>
+    v.X > 0.5 ? "right" : v.X < -0.5 ? "left" : v.Y > 0.5 ? "down" : v.Y < -0.5 ? "up" : "nowhere";

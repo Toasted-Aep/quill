@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CONCEPTS-REF §60.9's acceptance harness (part B2: the pen tray, the legacy
+       pen row docked left or right; docs/CONCEPTS-REF-2026-08-07.md §60).
+
+       IT LINKS THE SHIPPING SOURCE: PenTrayModel.cs is the arithmetic
+       MainWindow.PenTray.cs lays the tray out with (which docks, the lying
+       angle, the slide, the sizes, the heights at any number of pens, how many
+       fit a canvas, the fade, the arrows, the pen-drag offset, the wheel).
+       MainWindow.PenTray.cs and MainWindow.xaml.cs are WinUI and cannot be
+       compiled into a console app: what they call - and that TOP AND BOTTOM
+       DOCKS ARE BYTE-FOR-BYTE WHAT THEY WERE - is asserted against their SOURCE
+       TEXT (sections 7 and 8). That catches deletion and gross edits and
+       proves nothing about wiring: the screen run (maximized) is the wiring
+       gate.
+
+       Negative controls (each must build and then exit non-zero):
+         -p:Negative=LIFT    the live pen lifts 8 DIP UP on a side dock (the
+                             legacy cue: it would ride into its neighbour)
+         -p:Negative=ANGLE   the pens lie with the nib toward the dock's edge
+         -p:Negative=ARROW   the hide arrow points away from its edge
+         -p:Negative=FIT     the canvas is too short for twelve pens
+         -p:Negative=ONEWIDE the tool block is one cell wide
+         -p:Negative=DRAG    the pens move against the pen
+         -p:Negative=HORIZ   an edit to a legacy member that no marker covers
+                             (the horizontal path's byte pin)
+         -p:Negative=HOOK    a fifth line in MainWindow.xaml.cs carries the
+                             marker (a hook that was not reviewed)
+         -p:Negative=UNMARKED a hook line loses its marker (so it is part of
+                             the legacy member's text)
+
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/PenTrayProof/PenTrayProof.csproj -c Release [-p:Negative=X]
+       and run bin/Release/net8.0/PenTrayProof.exe. A build failure exits non-zero
+       exactly like a failing check, so read the build's own result first: a
+       control that does not compile is not a control. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>PenTrayProof</RootNamespace>
+    <AssemblyName>PenTrayProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Controls\PenTrayModel.cs" Link="PenTrayModel.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+  </ItemGroup>
+
+</Project>
