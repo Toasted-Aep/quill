@@ -463,6 +463,13 @@ public static class Icons
     /// does not, and that difference is the whole of 17.9's last clause.</para></summary>
     public const string ChevronLeft = "M15.5 4.5 L8 12 L15.5 19.5";
 
+    /// <summary>The same chevron turned to the other three sides: the pen tray's
+    /// hide arrow points at the edge it hides into (right dock: right), and its
+    /// end arrows point at the pens that are cut off (CONCEPTS-REF 60.9).
+    /// Stroked.</summary>
+    public const string ChevronRight = "M8.5 4.5 L16 12 L8.5 19.5";
+    public const string ChevronUp = "M5 15.5 L12 8.5 L19 15.5";
+
     // ---- fullscreen chrome (CONCEPTS-REF 15.3) ---------------------------
     // Both literals below are DELIBERATELY ONE LINE EACH, however wide that
     // makes them. A C# path literal split with `+` renders BLANK if a break

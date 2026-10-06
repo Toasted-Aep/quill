@@ -3044,6 +3044,7 @@ public sealed partial class MainWindow : Window
                 break;
         }
         PenRow.RenderTransform = null;
+        PenTrayApply(dock);   // [tray]
     }
 
     private void SetShowBtn(HorizontalAlignment h, VerticalAlignment v, Thickness m)
@@ -3184,6 +3185,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, TranslateTransform> _toolLifts = new();
     private void RefreshPenSelection()
     {
+        if (PenTrayRefresh()) return;   // [tray]
         bool penMode = Surface.Tool == ToolType.Pen;
         foreach (var kv in _penLifts)
             kv.Value.Y = (penMode && kv.Key == _activePresetId) ? -8 : 0;
@@ -3218,6 +3220,7 @@ public sealed partial class MainWindow : Window
 
     private void BuildPenStrip()
     {
+        if (PenTrayBuild()) return;   // [tray]
         PresetPanel.Children.Clear();
         // 17.21: the eraser chip is ToolOrder[0] and stays exactly where it has
         // always been - first cell, immediately before the shelf. It is not
@@ -8261,6 +8264,7 @@ public sealed partial class MainWindow : Window
         _penBar?.SetVisible(conceptsBar);
         _chromeBars?.SetVisible(surfaceOn);   // the floating bars are chrome for both (V3 I)
         // slide in from the bottom edge the dock lives on, like the other bars
+        if (PenTrayFadeIn(showRow)) { } else   // [tray]
         if (showRow) FadeIn(PenRow, slideY: 24); else FadeOut(PenRow);
         if (showChip) FadeIn(PenRowShowBtn); else FadeOut(PenRowShowBtn);
         // 15.3's fold depends on whether the floating clusters are up, and this

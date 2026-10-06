@@ -1,0 +1,264 @@
+using System;
+
+namespace Quill.Controls;
+
+/// <summary>
+/// §60.9 (the owner's ruling of 2026-09-29, "Dial, menus, pen row"): THE PEN
+/// TRAY - the pure half, with no WinUI in it, so that <c>tools/PenTrayProof</c>
+/// links this file and checks the very numbers <c>MainWindow.PenTray.cs</c> lays
+/// the legacy pen row out with.
+///
+/// <para><b>The ruling.</b> "Side-docked pen row (legacy 'Old pen row', docked
+/// Left/Right) = PEN TRAY: pens lie on their side, nib toward the page; the
+/// active pen slides out toward the page; the seven tools sit in a 2-wide block
+/// at the top; real horizontal dividers; the hide arrow points at its edge; if
+/// it still overflows, a fade, end arrows and pen-drag scrolling. Top/bottom
+/// docking stays exactly as it is."</para>
+///
+/// <para><b>What is pure here.</b> Which docks are the tray at all
+/// (<see cref="IsSide"/>); which way a lying pen is turned
+/// (<see cref="LyingAngle"/>) and which way the live one slides
+/// (<see cref="Lift"/>); the sizes of everything that stands in the column
+/// (the cells, the 2-wide block, the pens, the buttons, the dividers); the
+/// height of the whole tray at any number of pens and how many fit a canvas
+/// (<see cref="TotalHeight"/>, <see cref="PensViewport"/>,
+/// <see cref="MaxPensThatFit"/>); and the arithmetic of the overflow cues (the
+/// fade at the cut edge, the end arrows, the pen-drag offset, the wheel).</para>
+///
+/// <para><b>What is NOT measured here.</b> These are the numbers the code
+/// ASKS for. Whether WinUI gives the column exactly them (a Button's template,
+/// the border's 1.5 DIP edge, a hidden AppBarSeparator taking no spacing) is for
+/// the maximized screen run, which reads the live <c>PenRow.ActualHeight</c>
+/// against <see cref="TotalHeight"/>.</para>
+/// </summary>
+public static class PenTrayModel
+{
+    // ---- which docks -----------------------------------------------------
+
+    /// <summary>Left and right are the tray. Top and bottom are the legacy
+    /// horizontal row and are never touched by anything in this file: every
+    /// function here returns the LEGACY value for them or says it does not
+    /// apply.</summary>
+    public static bool IsSide(string? dock) => dock is "Left" or "Right";
+
+    /// <summary>The unit vector from the panel toward the edge it docks to.</summary>
+    public static (int X, int Y) EdgeDirection(string? dock) => dock switch
+    {
+        "Left" => (-1, 0),
+        "Right" => (1, 0),
+        "Top" => (0, -1),
+        _ => (0, 1),
+    };
+
+    /// <summary>The way the pen's nib points, as a unit vector: toward the page,
+    /// so AWAY from the dock edge. Applies to a side dock only; the legacy row's
+    /// pens stand upright with the nib down.</summary>
+    public static (int X, int Y) NibDirection(string? dock)
+    {
+        if (!IsSide(dock)) return (0, 1);
+        var (ex, ey) = EdgeDirection(dock);
+        return (-ex, -ey);
+    }
+
+    /// <summary>The way the hide arrow points: at the edge the panel hides into.
+    /// On a side dock that is the edge itself. The legacy row's arrow (a down
+    /// chevron on top and bottom docks alike) is unchanged - on a TOP dock it
+    /// points away from its edge, which is the legacy row's and out of this
+    /// ruling's reach.</summary>
+    public static (int X, int Y) HideArrow(string? dock) => IsSide(dock) ? EdgeDirection(dock) : (0, 1);
+
+    /// <summary>The RotateTransform angle, in degrees clockwise (WinUI's
+    /// convention: y down), that turns the legacy chip art - whose nib is at its
+    /// BOTTOM - so that the nib points <see cref="NibDirection"/>: left dock
+    /// -90 (the nib goes to the right), right dock +90 (to the left). Zero for
+    /// the legacy row.</summary>
+    public static double LyingAngle(string? dock) => dock switch { "Left" => -90, "Right" => 90, _ => 0 };
+
+    // ---- the lift: how the live pen shows ---------------------------------
+
+    /// <summary>The legacy lift: the live pen, tool or eraser stands 8 DIP up out
+    /// of its seat. Unchanged on top and bottom docks, and the tool cells and the
+    /// eraser chip keep it on a side dock too (they sit in a block, so there is
+    /// no room to slide).</summary>
+    public const double LegacyLift = 8;
+
+    /// <summary>How far the live pen slides out toward the page.</summary>
+    public const double Slide = 10;
+
+    /// <summary>The translation of a PEN's chip, in DIP: legacy (0, -8) on a top
+    /// or bottom dock; (+Slide, 0) on a left dock and (-Slide, 0) on a right dock
+    /// - along the pen's own axis, toward its nib, and never across it, so it
+    /// cannot enter its neighbour.</summary>
+    public static (double X, double Y) Lift(string? dock, bool live)
+    {
+        if (!live) return (0, 0);
+        return dock switch
+        {
+            "Left" => (Slide, 0),
+            "Right" => (-Slide, 0),
+            _ => (0, -LegacyLift),
+        };
+    }
+
+    // ---- sizes (DIP) -------------------------------------------------------
+
+    /// <summary>A lying pen's seat: the legacy chip's 26 x 40 seat turned on its
+    /// side.</summary>
+    public const double SeatLong = 40, SeatThick = 26;
+    /// <summary>The gap between lying pens (the legacy PresetPanel's Spacing).</summary>
+    public const double PenGap = 2;
+
+    /// <summary>A tool cell and the eraser chip: the legacy 26 x 40 seat,
+    /// unchanged, in a block two cells wide.</summary>
+    public const double CellW = 26, CellH = 40, CellGap = 2;
+    public const int ToolColumns = 2;
+    /// <summary>The eraser chip plus the seven tools of ToolWheel.ToolOrder.</summary>
+    public const int ToolCells = 8;
+
+    /// <summary>Touch mode (ApplyTouchMode) gives every ButtonBase in the row at
+    /// least this.</summary>
+    public const double TouchMinW = 44, TouchMinH = 42;
+
+    /// <summary>The grip: two rows of six drawn dots (a handle laid across a
+    /// vertical panel), 12 DIP tall inside the grip Border's 2 DIP padding.</summary>
+    public const double GripH = 16;
+    /// <summary>A horizontal divider and its air: 1 DIP line, 2 above, 2
+    /// below.</summary>
+    public const double DividerSlot = 5;
+    /// <summary>The colour dot, the add button and the hide button, 30 DIP tall
+    /// on a side dock (the add and hide buttons are given the colour dot's own
+    /// 30).</summary>
+    public const double ButtonH = 30;
+    /// <summary>PenStack's Spacing, and PresetPanel's.</summary>
+    public const double StackGap = 4, PresetGap = 2;
+
+    /// <summary>The PenRow border (1.5 DIP each side) and padding (8, 6): what
+    /// stands between the column and the canvas edge.</summary>
+    public const double ChromeV = 15, ChromeH = 19;
+    /// <summary>The side dock's margin above and below (24 + 24) - the canvas
+    /// height the panel may not use.</summary>
+    public const double EdgeGapV = 48;
+
+    public static double CellWidth(bool touch) => touch ? Math.Max(CellW, TouchMinW) : CellW;
+    public static double CellHeight(bool touch) => touch ? Math.Max(CellH, TouchMinH) : CellH;
+    public static int ToolRows => (ToolCells + ToolColumns - 1) / ToolColumns;
+    public static double BlockWidth(bool touch) => ToolColumns * CellWidth(touch) + (ToolColumns - 1) * CellGap;
+    public static double BlockHeight(bool touch) => ToolRows * CellHeight(touch) + (ToolRows - 1) * CellGap;
+
+    /// <summary>The row and column of tool cell <paramref name="k"/> (0 is the
+    /// eraser chip) in the block, filled left to right then downward.</summary>
+    public static (int Row, int Col) CellAt(int k) => (k / ToolColumns, k % ToolColumns);
+
+    public static double PenHeight(bool touch) => touch ? Math.Max(SeatThick, TouchMinH) : SeatThick;
+    public static double PenPitch(bool touch) => PenHeight(touch) + PenGap;
+    public static double ButtonHeight(bool touch) => touch ? Math.Max(ButtonH, TouchMinH) : ButtonH;
+
+    /// <summary>The width of the column: the block, or a pen and its slide,
+    /// whichever is wider (the block, in both modes).</summary>
+    public static double TrayWidth(bool touch) => Math.Max(BlockWidth(touch), SeatLong + Slide);
+
+    /// <summary>The x of a pen's left edge, at rest and lifted, in the column.
+    /// A pen rests against the dock's own edge and slides toward the page.</summary>
+    public static (double AtRest, double Live) PenX(string? dock, bool touch)
+    {
+        double w = TrayWidth(touch);
+        double rest = dock == "Right" ? w - SeatLong : 0;
+        return (rest, rest + Lift(dock, true).X);
+    }
+
+    // ---- heights -----------------------------------------------------------
+
+    /// <summary>The height of the pens: n seats and the gaps between.</summary>
+    public static double PensExtent(int n, bool touch) =>
+        n <= 0 ? 0 : n * PenHeight(touch) + (n - 1) * PenGap;
+
+    /// <summary>Everything in the column that is not a pen: the grip, the block,
+    /// the three buttons, the two dividers in the stack and the one in the preset
+    /// panel, and the gaps between them.</summary>
+    public static double FixedHeight(bool touch) =>
+        GripH
+        + BlockHeight(touch) + PresetGap + DividerSlot + PresetGap        // the preset panel above the pens
+        + DividerSlot + 3 * ButtonHeight(touch) + DividerSlot            // the stack below it
+        + 6 * StackGap;                                                  // seven children, six gaps
+
+    /// <summary>The whole panel, border and padding included, with every pen
+    /// showing.</summary>
+    public static double TotalHeight(int pens, bool touch) => ChromeV + FixedHeight(touch) + PensExtent(pens, touch);
+
+    /// <summary>The height the panel may have on a canvas this tall.</summary>
+    public static double Available(double canvasHeight) => canvasHeight - EdgeGapV;
+
+    /// <summary>What the pens may use of it.</summary>
+    public static double PensRoom(double canvasHeight, bool touch) =>
+        Available(canvasHeight) - ChromeV - FixedHeight(touch);
+
+    /// <summary>The pens always keep at least two seats of the column.</summary>
+    public static double MinViewport(bool touch) => PensExtent(2, touch);
+
+    /// <summary>The height of the pens' own scroller: every pen when they fit,
+    /// otherwise the room there is (never under two seats). An unmeasured canvas
+    /// (zero or less) shows every pen.</summary>
+    public static double PensViewport(int pens, bool touch, double canvasHeight)
+    {
+        double extent = PensExtent(pens, touch);
+        if (!(canvasHeight > 0)) return extent;
+        return Math.Min(extent, Math.Max(PensRoom(canvasHeight, touch), MinViewport(touch)));
+    }
+
+    public static bool Fits(int pens, bool touch, double canvasHeight) =>
+        !(canvasHeight > 0) || PensExtent(pens, touch) <= PensRoom(canvasHeight, touch);
+
+    /// <summary>How many pens the column shows without scrolling.</summary>
+    public static int MaxPensThatFit(bool touch, double canvasHeight) =>
+        Math.Max(0, (int)Math.Floor((PensRoom(canvasHeight, touch) + PenGap) / PenPitch(touch)));
+
+    // ---- the overflow cues -------------------------------------------------
+
+    /// <summary>The band at a cut edge, in DIP, over which pens fade out - one
+    /// pen pitch - and the least a pen at the very edge shows of itself.</summary>
+    public const double FadeBand = 28, FadeFloor = 0.15;
+
+    public static bool CanScrollUp(double offset) => offset > 0.5;
+    public static bool CanScrollDown(double offset, double extent, double viewport) => extent - viewport - offset > 0.5;
+
+    /// <summary>The opacity of a pen whose top is <paramref name="top"/> from the
+    /// viewport's top (it may be negative) and that is <paramref name="height"/>
+    /// tall: 1 in the middle, falling to <see cref="FadeFloor"/> over
+    /// <see cref="FadeBand"/> at an edge - but ONLY at an edge that cuts the pens
+    /// (<paramref name="cutTop"/> / <paramref name="cutBottom"/>), so a column at
+    /// rest shows its first and last pen whole.</summary>
+    public static double EdgeOpacity(double top, double height, double viewport, bool cutTop, bool cutBottom)
+    {
+        double c = top + height / 2, o = 1;
+        if (cutTop) o = Math.Min(o, Ramp(c / FadeBand));
+        if (cutBottom) o = Math.Min(o, Ramp((viewport - c) / FadeBand));
+        return o;
+    }
+
+    private static double Ramp(double t) => FadeFloor + (1 - FadeFloor) * Math.Clamp(t, 0, 1);
+
+    /// <summary>Where an end arrow takes the pens: nearly a page, keeping one
+    /// pen in view, clamped to the ends. <paramref name="dir"/> is -1 up, +1
+    /// down.</summary>
+    public static double ArrowTarget(double offset, int dir, double extent, double viewport, bool touch) =>
+        Math.Clamp(offset + dir * Math.Max(PenPitch(touch), viewport - PenPitch(touch)), 0, Math.Max(0, extent - viewport));
+
+    /// <summary>A wheel notch (120 units) over any part of the panel moves the
+    /// pens two seats.</summary>
+    public static double WheelTarget(double offset, int wheelDelta, double extent, double viewport, bool touch) =>
+        Math.Clamp(offset - wheelDelta / 120.0 * 2 * PenPitch(touch), 0, Math.Max(0, extent - viewport));
+
+    // ---- pen-drag scrolling ------------------------------------------------
+
+    /// <summary>A pen press that moves this far (DIP, along the column) is a
+    /// scroll and not a tap. Under it the press stays a click on the pen.</summary>
+    public const double DragThreshold = 6;
+
+    public static bool DragStarts(double y0, double y) => Math.Abs(y - y0) >= DragThreshold;
+
+    /// <summary>The offset of a column dragged from (<paramref name="y0"/>,
+    /// <paramref name="offset0"/>) to <paramref name="y"/>: the pens follow the
+    /// pen tip, clamped to the ends.</summary>
+    public static double DragOffset(double offset0, double y0, double y, double extent, double viewport) =>
+        Math.Clamp(offset0 - (y - y0), 0, Math.Max(0, extent - viewport));
+}
