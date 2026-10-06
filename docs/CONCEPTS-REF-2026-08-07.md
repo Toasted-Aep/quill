@@ -17486,10 +17486,10 @@ grounds; 4 the sites: every flyout owner in the XAML marked or excluded with a
 reason, **a pin per XAML site (13) and a count of `MenuMark.Attach` calls (13)**,
 the code-built sites (ChromeBars' two, Settings' one), every `.Flyout =` assignment
 in the source and the reviewed `ShowAt` counts. 76 PASS lines. **Negative controls
-(each builds, then exits 1):** `INK` (the triangle is the full ink), `PLATE` (the
-plate's own colour), `DROP` (**one flyout-owning button loses its triangle**: the
-count and the pin fail), `WIDE` (no squareness rule), `GLYPH` (the leg is half
-the button).
+(each builds, then exits 1; FAIL lines in brackets):** `INK` (the triangle is the
+full ink: 240), `PLATE` (the plate's own colour: 363), `DROP` (**one
+flyout-owning button loses its triangle**: the count and the pin fail: 2), `WIDE`
+(no squareness rule: 2), `GLYPH` (the leg is half the button: 7).
 
 **`tools/PenTrayProof`** (links `PenTrayModel.cs`): 1 the docks (left and right are
 the tray, everything else answers with the legacy value); 2 the nib at the page,
@@ -17506,6 +17506,14 @@ block one cell wide: 2), `DRAG` (the pens move against the pen: 3), `HORIZ` (**a
 edit to the horizontal path: `PenScroll.MaxWidth` 1280 to 1281**: the legacy hash
 and the readable number fail), `HOOK` (a fifth line carries the marker: 3),
 `UNMARKED` (a hook line loses its marker: 4).
+
+**The run of record** (2026-10-06, from deleted `bin`/`obj`): Quill built
+`--no-incremental` with **0 warnings and 0 errors**; 18 harnesses positive
+(`DialProof` 97 PASS, `MenuMarkProof` 76, `PenTrayProof` 146, and the fifteen
+older ones), 48 negative controls, every one of which built and exited 1 (none
+printed BUILD FAILED). The run script's first pass lost two controls to a
+pasted-together argument (`PenTrayProof:UNMARKED` and `PanelProof:STATUS`);
+both were run again from fresh output and exit 1.
 
 **What none of it proves.** The pins catch the deletion or a gross edit of a call;
 **they do not prove wiring, and nothing here was seen on screen**. The numbers are
