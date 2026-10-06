@@ -41,7 +41,9 @@ scaled by the user's dial-size setting.
 - **8 sectors, 45° each.** Sector 0 is centred on 315° (up-and-left); they run
   clockwise from there.
 - Sector fill is `Surface` lightened toward the ground — near-white on a paper
-  page. Separators are hairlines in `Outline`, drawn radially from `0.70 R` to
+  page. *(§60, 2026-09-29: SUPERSEDED for the fill. Every tool sector is the
+  page's own colour plus a fine still grain, on every paper; see 60.1.)*
+  Separators are hairlines in `Outline`, drawn radially from `0.70 R` to
   `1.00 R`.
 - The whole dial casts one soft drop shadow (y+2, blur 12, black at 18%).
 
@@ -300,6 +302,10 @@ a *darker* grey dial disc, while blue, brown and near-black pages all get a
 On Blueprint, Brown Paper and Darkprint the dial **ring** goes fully
 transparent — only the separators, icons and labels remain, letting the page
 show through. The inner disc stays opaque.
+*(§60, 2026-09-29: SUPERSEDED for the ring's fill. The ring's tool sectors are
+never transparent: the page's own colour plus a fine still grain, on every
+paper, light ones included. The inner disc, the seats, the marks and the popped
+sector are as they were. See 60.1.)*
 
 ---
 
@@ -3861,6 +3867,10 @@ correct in one theme and transparent in the other usually means a colour is
 resolved from a token with no definition on that side, which §0 warns about
 directly.
 
+*(§60, 2026-09-29: the premise here - that a dark ground leaves the ring
+transparent - no longer holds for the ring's fill, which is the page's colour on
+every paper. The marks' own plates, §17.19 / §24 / §29 / §34, are unchanged.)*
+
 ### 17.5 The panel close and help marks fill their corner
 
 A square covering the **whole corner** of the panel, with **one** corner rounded
@@ -4610,7 +4620,9 @@ impossible, and a white that means nothing makes the glow ambiguous.
 
 Note this sits directly on §17.4's fix: on a dark ground the ring has no fill,
 so a glow drawn there composites onto the page. Read what `markSeat` does before
-adding a second colour to that same spot.
+adding a second colour to that same spot. *(§60: the ring is filled on every
+ground now; a glow on a sector composites onto the page's colour plus its
+grain.)*
 
 ### 19.2 The readouts follow the selection
 
@@ -6328,7 +6340,10 @@ changed, not asked for.
 - **The ring's sector fill and hover wash** still branch on
   `PageTheme.IsDark` — the **shell's** ground. On a pinned-dark shell over white
   paper, §7's *"the ring goes fully transparent"* fires on a light page. Same
-  root cause, but §1.1 and §7 rule the ring and no ruling covers it.
+  root cause, but §1.1 and §7 rule the ring and no ruling covers it. *(§60,
+2026-09-29: the ruling came. The ring's fill, its hover wash, its hairlines and
+its size labels no longer read the shell at all - they take the PAGE's ground,
+60.1.)*
 - **`ChromeUi.Ink` itself is unchanged.** It is read by panes, popups and the
   settings window, which stand on `Surface` and `Panel`, not on the page. Only
   `ChromeBars`' own two bars were re-keyed.
@@ -7522,6 +7537,9 @@ those two reports are consistent, not contradictory.
 page at all. It stands on `ringFill`, where it measures **1.14–1.29:1** — worse
 than seat-versus-page. §7 removes that fill only on a dark ground, which is
 exactly where the seat is left alone on the paper.
+*(§60, 2026-09-29: SUPERSEDED. The ring is the page's colour on every ground, so
+no seat stands on the shadow any more; what each seat stands against now is
+60.2's table.)*
 
 ### 29.3 What was built
 
@@ -9161,6 +9179,11 @@ recorded in the commit. This section is written from that code and that commit,
 **not from having seen it on screen**, and §29's screen check does not cover it.
 
 ### 41.1 What §29 measured, and why it was the wrong surface
+
+*(§60, 2026-09-29: the surface changed again. With the ring never transparent, a
+seat stands on the ring - the page's colour plus grain - and not on the dial's
+shadow over the page. `PagePlate.Seat` and `SeatBackdrop` were not changed; the
+numbers against the new surface are 60.2's.)*
 
 §29 gave the dial's ten tool seats a contrast floor because the user reported
 them as *"transparent when page colour and indirectly the theme is black"*. It
@@ -16860,3 +16883,351 @@ Line endings were measured in Python before and after every write: every reposit
 13. **The menu's Paste of text with no box and no caret.** Clipboard `menu words`, right-click an empty point, Paste: a new box at the click point, no status (run 29 step 17).
 
 **What was dropped.** 59.40's steps 1 to 19 and E1 to E4 ran in run 29 and passed except where 59.41 to 59.45 name; they are not repeated. 59.40 step 18 (a pending caret and the menu's Paste) is closed by the ruling of 2026-10-05: no caret survives a right-click, and no keyboard route opens the canvas menu.
+
+---
+
+## 60 The dial: a ring that is never transparent, a size the user sets, a pinch to set it — 2026-10-06 (branch `dial-menus-tray`, cut from `screen-defects-26` at `f843f32`)
+
+**Part A of the owner's rulings of 2026-09-29, "Dial, menus, pen row"** (the
+scratchpad's `RULINGS-2026-09-25.md`, section "Dial, menus, pen row"). Parts B
+and C of those rulings - the menu triangle on every square button that opens a
+dropdown, and the side-docked pen tray - are not in this section. This section
+records A1 (the ring), A2 (pinch to resize), A3 (Settings' slider), where each
+came from in the source, what the harness proves, and what only the screen can
+confirm.
+
+**Quill was not launched for any of it** (the owner postponed all screen use).
+Every number below is computed by `tools/DialProof`, which compiles the shipping
+`DialRing.cs`, `DialSize.cs`, `DialPinch.cs`, `PanelPlacement.cs`, `PagePlate.cs`,
+`PageTheme.cs`, `PaperGrain.cs` and `NoteModels.cs`; the one thing it cannot link
+(`ToolWheel.cs` and `SettingsWindow.cs` are WinUI partials) it checks as source
+text. **A source pin catches the deletion or a gross edit of a call; it does NOT
+prove the call is wired or does anything. The maximized screen run is the wiring
+gate** - screen run 27 failed two fixes that had passed every pin.
+
+### 60.1 The ring (A1)
+
+**The ruling, as given.** "The ring's tool sectors are never transparent: filled
+with the page background colour plus a fine, still, single-colour grain like
+paper tooth (about 4% contrast) so the buttons read as solid and distinct. Light
+pages change from their light-grey ring to this too."
+
+**What it was.** `ToolWheel.Refresh` filled the ten sectors with
+`dark ? Colors.Transparent : PagePlate.RingFill(surface, PageTheme.Ground)`,
+where `dark` is `PageTheme.IsDark` - the SHELL's ground. So on a dark shell
+(Blueprint, Brown Paper and Darkprint under ThemeSource Page, and *every* paper
+under a pinned dark shell, §24.12) the ring had no fill and showed the page, and
+on a light shell it took a grey mixed from the shell's `Surface` and `Ground`.
+The hover wash, the separators (`PageTheme.Outline`), the outer hairline
+(`OnSurface` at alpha 92) and the size labels (`OnSurface`) were all the
+SHELL's ink - correct only while the ring was keyed to the shell too.
+
+**What it is.** One rule, no branch:
+
+- **The fill is the page's own ground, opaque** (`DialRing.Fill`, from
+  `PagePlate.Ground(page)` - the same ground the inner disc and the seats
+  already take; never `PageTheme.Ground`, which under the default
+  `ThemeSource = "Manual"` is one fixed shell colour).
+- **The grain** is laid over the ten fills. It is ONE colour (black specks on a
+  light page, white specks on a dark one, by `PagePlate.BaseIsDark`'s L* split),
+  so only lightness moves, never hue. **The measure: the grain's PEAK-TO-PEAK
+  SPREAD in L* is 4.0 (4% of the 0..100 scale)**, which for the uniform noise
+  used is a standard deviation of 4 / sqrt(12) = 1.15 L*. The peak alpha is
+  searched per ground (`DialRing.GrainPeakAlpha`: 11 to 12 of 255 on the light
+  papers, 22 on Blueprint, 21 on Brown Paper, 11 on Darkprint) so the spread is
+  4.0 on a pale paper and on a near-black one alike - one fixed alpha would be 4
+  L* on one and 1 on another. The mean sits half the spread (2.0 L*) toward the
+  ink, which is what makes a ring of "page colour plus tooth" a hair off the page.
+- **Measured on every paper, on the BAKED BITMAP**, at 200 % and at 160 % x 200
+  % (gated 3.5 to 4.5, because the compositor works in bytes):
+
+| paper | page | ink | peak alpha | spread, 530 px | sigma | mean shift | spread, 848 px |
+|---|---|---|---|---|---|---|---|
+| Plain White | `#FCFCFC` | black | 12 | 4.17 | 1.30 | 2.08 | 4.17 |
+| Transparent | `#F2F2F2` | black | 12 | 3.85 | 1.21 | 2.02 | 3.85 |
+| Crumpled | `#F0ECE3` | black | 12 | 3.87 | 1.17 | 1.95 | 3.87 |
+| Lightweight | `#F5F3EE` | black | 12 | 3.92 | 1.24 | 2.05 | 3.92 |
+| Heavyweight | `#E9E4D9` | black | 12 | 3.87 | 1.18 | 1.90 | 3.87 |
+| Rippled | `#F3F0E8` | black | 12 | 3.85 | 1.19 | 2.00 | 3.85 |
+| Blueprint | `#2E80C2` | white | 22 | 4.02 | 1.22 | 1.95 | 4.02 |
+| Brown Paper | `#A9713F` | white | 21 | 4.03 | 1.20 | 1.99 | 4.03 |
+| Darkprint | `#262B31` | white | 11 | 4.17 | 1.31 | 2.12 | 4.17 |
+| default page `#FAF9F5` | | black | 11 | 3.83 | 1.20 | 1.92 | 3.83 |
+
+**Why the grain is a bitmap, and why this bitmap.** The dial is XAML `Path`
+geometry (never Win2D, nothing in `InkSurface` - the ink renderer pays nothing
+for chrome) and that stays. XAML has no tiling brush: an `ImageBrush` on each of
+ten sector paths maps the bitmap to *that path's own bounding box*, so each
+sector would need its own pre-scaled bitmap and the render transform that scales
+the dial would blur all ten. Instead the grain is **one overlay `Image` the size
+of the dial** (`ToolWheel._grain`), drawn above the ten fills and below the
+disc, the colour bars, the separators, the popped sector, the seats and the
+marks. Its pixels carry the ring's own annulus (a one-pixel anti-aliased ramp at
+each edge), so it needs no clip - and `UIElement.Clip` is a rectangle and cannot
+be a ring. Being an *overlay*, the hover wash painted on a sector shows through
+it, and the sector fills stay exact geometry.
+
+- **Still.** The noise is an integer hash of the texel's coordinates and a fixed
+  seed: the same bytes on every bake (the harness bakes twice and compares) and
+  never regenerated per frame.
+- **Crisp at 200 %.** The bitmap is baked at one texel per PHYSICAL pixel: the
+  dial's footprint x its live scale x `XamlRoot.RasterizationScale` - 530 px across
+  at 100 % x 200 %, 848 at 160 % x 200 %. (Whether the compositor places those
+  texels exactly on the display's pixels - a half-pixel offset would blur the
+  grain slightly - only the screen can say.)
+- **Cheap.** 0.8 to 3.0 ms per bake in Release (this PC), once per
+  (page colour, size) and then cached (`_grains`, the last four). `Refresh` pays a
+  comparison. It does NOT bake mid-pinch (the old bitmap scales with the dial for
+  those moments); it bakes when the fingers lift.
+- **Only the ring.** Texels outside the annulus are alpha 0 (the harness counts
+  them); the disc, the colour bars and the dock's shadow are as before.
+
+**What stands on the ring, re-keyed to the page.** All of it from
+`DialRing.For(PageGround)`, cached per colour, and none of it from the shell:
+
+| what | before | now | measured, every paper x dark / light app theme / ThemeSource Page |
+|---|---|---|---|
+| hover wash | shell ink at 10 % (dark) or 7 % (light) | the page's ink, at the least alpha that moves the sector **6.0 L*** | 6.01 to 6.32 L*; floor 5.0 (the old light side measured 4.75 to 5.28) |
+| separators | `PageTheme.Outline`, shell ink at alpha 36 | the page's ink, alpha 36 where that clears **10 L*** off the ring's WORST grain pixel, more where not | alpha 36 on the light papers and Darkprint, 66 on Blueprint, 65 on Brown Paper; 10.10 L* at worst |
+| outer hairline | shell ink at alpha 92 | the page's ink, alpha 92 where that clears **22 L***, more where not | alpha 92 (light papers, Darkprint), 143 (Blueprint, Brown Paper); 22.09 L* at worst |
+| size labels | `OnSurface` | pure white or black, whichever is better against the worse of the ring's pixels | 4.98:1 at worst (Blueprint), 12.55 to 18.43 elsewhere; floor 4.5 |
+
+The outer hairline matters more than before: the ring is the page's colour now,
+so on a light page it is the only thing that says where the ring ends (the
+drop shadow does the rest). The hover step is the same size on every paper where
+the old one ranged from "nothing" (Darkprint -0.53 L*) to 10.6.
+
+**The grain's direction on a mid-tone page.** Black specks on a light page and
+white on a dark one is the rule, *except where neither pure ink clears 6:1 on
+the flat ring* (`DialRing.GrainMargin`): there the grain moves AWAY from the
+better label ink. That is Blueprint and Brown Paper only (4.58:1 and 4.6:1 at
+best). With black specks, Blueprint's darkest grain pixel put the black label at
+4.34:1 and Brown Paper's at 4.43:1 - both under 4.5. With white specks the
+label's worst pixel is the flat ring: 4.98 and 5.12:1. It is measured, not
+guessed, and it is why the table above says "white" for those two.
+
+**A sector is never transparent, even an unavailable one.** `_sector[i].Opacity`
+was `live ? 1 : 0`, so an unavailable cell (16.3) vanished. It is 1 now: the
+cell keeps its solid ring and still paints no seat and no mark. A hover wash
+shows only on a live sector. The empty + cell keeps 11.2 item 11's muted + (the
+label ink at 45 % opacity; 2.34:1 on Blueprint, 3.17 to 3.91 elsewhere -
+reported, not gated, it is a placeholder).
+
+**Unchanged by the ruling:** the inner disc (§24), the seats and the marks on
+them (§17.19, §24, §29, §34), the colour bars, the popped sector and its label
+(§1.2), the drop shadow. See 60.2 for what two of those now stand against.
+
+### 60.2 What the ruling leaves with open numbers - PARKED FOR THE OWNER, not guessed
+
+The ruling says the seats and the popped sector are unchanged, so they are. But
+both were chosen against a ring that is no longer there, and the harness prints
+(section 3 of `tools/DialProof`) what they stand against now:
+
+- **The seat against the ring.** §34 floors the seat at 2:1 against the SHADOW
+  over the page, because with a transparent ring that is what it stood on. It now
+  stands on the ring - the page's colour. Seat against the flat ring: the six
+  white stocks and the default page **3.02 to 3.07:1** (they were 2.00:1 against
+  the shadow - better), **Blueprint 1.52:1, Brown Paper 1.51:1, Darkprint
+  1.81:1** (they were 2.10, 2.08, 2.01 - worse; the mark on the seat is keyed to
+  the seat and is unaffected). Against the grain's strongest pixel Blueprint is
+  1.32:1. The seat is a coloured disc on a differently coloured ring, so it still
+  reads, but this is the dial's weakest separation now. The option: aim
+  `PagePlate.SeatBackdrop` (and so `PagePlate.Seat`'s floor) at the page's colour
+  instead of the shadow, which moves the seats on every paper. **Not done: it is
+  the ruling's "seats unchanged".**
+- **The popped sector against the ring, when the shell and the page disagree.**
+  The popped sector's fill and its label are the SHELL's ink (§1.2) and were not
+  touched. Against the ring (the page's colour) the pop is **17.96:1** on Plain
+  White under a light shell and under ThemeSource Page, but **1.09:1 under the
+  dark shell** that is the default install (`Theme = "Dark"`, `ThemeSource =
+  "Manual"`) over the default white pages (1.00 to 1.13:1 on all six white
+  stocks), and **1.29:1 on Darkprint under the light shell**. This is the SAME
+  contrast it had before this section - the pop was `F2F2F2` over a transparent
+  ring over a white page - so it is not a regression, but it is exactly §24's
+  "shell colour where the page colour was meant", and the ring becoming solid
+  makes it more visible. The option: key the pop's fill and label to
+  `PageTheme.OnPage` / `PageSurface` (byte-identical wherever the shell and the
+  page agree). **Not done: it is the ruling's "popped sector unchanged".**
+- **Settings' own `Caption()` helper** is `OnPanelMuted` (alpha 143), which
+  measures **3.03:1** on Blueprint under a dark app theme - under 4.5:1. §59.3
+  moved the Restore row's caption to `PageTheme.OnPanelCaption` for exactly this;
+  every other caption in Settings still takes the helper. Not this section's; the
+  dial-size caption below takes `OnPanelCaption`.
+
+### 60.3 The size (A2): 70 % to 160 %, remembered
+
+**The field.** `Library.DialScale`, a `double`, default `1.0`. **Absent means
+1.0**: an older `library.json` carries no such key and deserialises to the
+initialiser, so the dial is exactly the size it was - the harness loads a library
+written before the field (with `TouchMode`, `DialAnchor`, `PenDock` and `Theme`
+set) and finds 100 % and its other fields intact, writes 135 % and reads 1.35
+back, and reads a hand-edited `0`, `-1`, `400` and `0.1` as 1.0, 1.0, 1.6 and 0.7
+(`DialSize.FromStored`). `LibraryStore.SettingFields` lists it with `PenDock`
+and the other settings, so it also rides `settings.json`; an older
+`settings.json` without the key is skipped by `ApplySettings`. Neither library
+file was touched in making this.
+
+**How it enters.** `ToolWheel._scale` already existed (touch mode's 1.1) and
+everything that uses the dial's radius already read it, so the size enters in
+ONE place, `SyncScale`: `DialSize.Effective(user, touch, Half, host, topInset,
+bottomReserve)`. Through it: docking (`PanelPlacement.DialDockCentre` with
+`Half * _scale`), the disc panes keep clear of (`Disc`, `PopOut * _scale`), the
+value popover (`DiscR * 0.8 * _scale`), the shield, the hit test (`Aim` divides
+by `_scale`), the colour wheel's clearance (`PopOut * _scale`) and `Bounds`.
+The undo and redo glyphs and the three readouts live in the scaled canvas.
+(There are no satellites any more: 10.2 item 5 put undo and redo inside the
+disc.) The stroke preview (`PreviewBox`, 420 DIP) is a separate canvas and is
+not scaled.
+
+**How touch mode's 1.1 combines with the user's size: it multiplies.** The size
+the user chose is the size in normal use, and touch mode adds its tenth on top:
+100 % is 110 %, 70 % is 77 %, 160 % is 176 %. The product is held to what the
+window can hold (`DialSize.FitScale`: the footprint and the dock's padding, between
+the chrome above and the mode bar below) and is **never below today's size** for
+that touch state unless the user asked for smaller. At the two maximized
+canvases the fit is 286 % and 335 %, so it never binds; a 560 x 420 window fits
+118 %, where 160 % is drawn at 117.9 %. The stored size is untouched either way.
+
+**The harness at 70 / 100 / 160 %**, both maximized canvases (2880 x 1800 at 200 %
+= 1440 x 865 DIP; 1920 x 1080 at 100 % = 1920 x 997), touch off and on, all
+eight docks, all three panes: the dial's painted rim lies inside the window at
+all 96 dial placements; the footprint clears the chrome above and the mode bar
+below; and **288 of 288 pane placements are clear of the disc**, none shortened.
+At 160 % in the top-left dock the dial's centre is (222.2, 229.6) with a rim of
+186.6 DIP; at 70 %, (102.8, 110.2).
+
+**The pinch.** `DialPinch` (pure) takes the decisions; `ToolWheel` does what they
+say with the pointers.
+
+- **Who counts.** Two FINGERS (touch pointers only; a pen or a mouse never
+  pinches) that both pressed on the dial's shield. The shield only ever sees a
+  press that starts on the dial, so **a pinch that starts on the page never
+  reaches it and `InkSurface` zooms the page exactly as it did** - nothing in
+  `InkSurface` changed. A first finger on the page and a second on the dial is one
+  finger on the dial, as before.
+- **One finger is unchanged.** Tap, scrub, the press-and-hold menu and the rim
+  drag run the one-pointer machine as they did; the only change is that a second
+  press no longer re-arms it on its own pointer (it used to, which orphaned the
+  first finger's gesture).
+- **A pinch needs a resting first finger.** One that has not moved past the slop
+  into a scrub and is not carrying the dial. A second finger after that is
+  swallowed; so is a third.
+- **The size** is the size when the second finger landed times the ratio of the
+  gap between the fingers now and then, held to 70 % to 160 %; proportional,
+  monotone (the harness opens the fingers in 40 steps), parked at the ends.
+  Live: each move sets the render scale, the shield and the dock - no repaint,
+  no grain bake, and `DiscChanged` is NOT raised, so panes do not chase the dial.
+- **It lands once.** When either finger lifts the size is written (one whole
+  percent, only on a change), the dial is placed, repainted (the grain is baked at
+  the settled size) and announced once - panes move once. The finger still down
+  is ignored until it lifts: it can neither tap nor scrub.
+- **If the dial goes away mid-pinch** (`Shut`) every finger is forgotten and the
+  unsaved size is dropped.
+
+### 60.4 Settings (A3): the dial-size slider
+
+Settings > Tool Setup, under the dock picker: a **Dial size** heading, a caption,
+the percentage, a slider from 70 to 160 in steps of 1, and **Reset to 100%**.
+Live: every step resizes the dial at once (`Host.SetDialScale` ->
+`ToolWheel.SetUserScale`, which writes the library only on a change). A pinch
+while Settings is open rebuilds the section (`ToolWheel.ScaleChanged`), as the dock
+picker does for a rim drag. With Bar chosen both controls are REAL disabled
+controls and the caption says why (§17.1's rule). The slider's words and contrast
+follow the rules in place: the heading and percentage are Settings' own (OnPanel,
+7.12:1 at worst); the caption is `PageTheme.OnPanelCaption` (§59.3, 4.50:1 at
+worst - NOT `Caption()`'s `OnPanelMuted`, see 60.2); the track and thumb are
+`ChromeUi.PaneSlider`'s (§59.44), 3.073:1 (empty) and 3.050:1 (filled) at worst
+on the panel plate over every paper and app theme.
+
+### 60.5 Superseded rules, recorded where they stand
+
+Each is also marked in italics at its own place: §1.1 (sector fill), §7 (the
+transparent dark ring), §17.4 (its premise), §19.1's note, §24.12's first bullet,
+§29.2's "third contributor" and §41.1. Summary:
+
+- *§1.1 "Sector fill is `Surface` lightened toward the ground" and §7 "the dial
+  ring goes fully transparent" on Blueprint, Brown Paper and Darkprint: SUPERSEDED
+  for the ring's fill by 60.1.*
+- *§24.12's "the ring's sector fill and hover wash still branch on
+  `PageTheme.IsDark`... no ruling covers it": covered now; the ring and its hover
+  wash no longer read the shell at all.*
+- *§17.4 / §41's "the seat stands on the shadow wherever §7 takes the ring away":
+  the premise is gone for the ring; the seats' own arithmetic did not move
+  (60.2).*
+- *The ring-colour comments in `ToolWheel.Refresh` that describe `dark ?`
+  branches are kept for the seats and marks they still explain, each with a §60
+  note beside the changed line.*
+
+### 60.6 What the harness proves, and what it does not
+
+`tools/DialProof` (run from fresh output). Sections: 1 the ring on the baked
+bitmap; 2 the cues on every paper x three theme sources; 3 the seats and the
+popped sector (reported); 4 the size, the clamp, the pinch, touch mode, 4b the pinch
+state machine, 4c Settings' contrast; 5 placement; 6 persistence; 7 source pins.
+
+**Negative controls, each of which builds and then exits 1:** `RING` (the
+pre-ruling ring: transparent on a dark ground, the shell's grey on a light one -
+12 FAIL lines), `GRAIN` (no grain: spread 0.00, 22), `HOVER` (the wash keyed to the
+shell's ink: Plain White under a dark shell moves 0.35 L*, 30), `CLAMP` (no range:
+10), `PANE` (a pane keeps clear of the 100 % radius at every size: 42 - the first
+pane under the dial is at 110 %, touch mode on a 100 % dial), `PINCH` (a second
+finger re-arms the one-pointer machine: 3), `SETTINGS` (the stock WinUI track:
+4, the empty track 1.33:1 on Blueprint).
+
+**What none of it proves:** that the overlay `Image` is drawn where it is added
+(or at all); that its texels land on the display's pixels; that a hover wash shows
+through it; that a two-finger press on the shield reaches `OnPressed` as touch
+pointers and `CapturePointer` succeeds for both; that `Slider.ValueChanged` fires
+through `ChromeUi.PaneSlider`'s resources. The pins catch deletion and gross
+edits only.
+
+### 60.7 The screen plan for part A (maximized, 2880 x 1800 at 200 %, about 1440 x 865 DIP)
+
+Run **maximized** (the app's default), never 1700 x 1180 and never true full
+screen. For every pixel measurement, zoom into the physical pixels (the ring is
+~400 px across at 200 %). Record the maximized client and canvas sizes first.
+
+1. **The ring on every paper.** For each of the nine papers and the default page,
+   dark and light app theme and ThemeSource Page (7 combinations suffice: dark,
+   light and Page on Plain White, Blueprint and Darkprint; then the other six
+   papers under dark): crop a 40 x 40 px patch from the middle of one sector's
+   band, away from marks. EXPECT the mean within 3 L* of the page's L* plus 2, the
+   spread (max - min of L*) 3 to 5, no hue shift, no ring transparency (the page's
+   own grain or grid never shows through the ring), and the same patch bytes on two
+   screenshots 5 s apart (still). Record each paper's spread; RECORD whether the
+   grain looks fine and crisp or smeared (the half-pixel risk, 60.1).
+2. **Distinct buttons.** On each paper: ten separators visible against the ring
+   (EXPECT 10 L* at worst), the outer hairline visible against the page (22 L*),
+   and the ring edge readable on a LIGHT page where the ring equals the page.
+   Hover each live sector: the wash lifts or sinks it ~6 L* (record the measured L*
+   on each paper); an unavailable cell shows no wash and no hole. Hover the disc's
+   five controls and the colour dot: unchanged.
+3. **Seats, marks, popped sector.** Select a tool: the pop, its label, the seats
+   and marks are as before (EXPECT no visible change). RECORD (not a fail) the
+   pop's visibility under the default dark shell on Plain White (60.2 predicts
+   1.09:1) and the seats on Blueprint and Brown Paper (60.2: 1.52:1, 1.51:1).
+4. **The size slider.** Settings > Tool Setup (Wheel chosen): the Dial size
+   heading, caption, "100%", slider and Reset. Drag the slider from 100 to 160 and
+   to 70: the dial follows live; at each of 70, 100 and 160 % at every dock (use the
+   dock picker) the whole popped rim stays inside the window, and open Layers,
+   Precision and Comments: none under the dial, none shortened (60.3's 288 of
+   288). Press Reset: 100 % and the dial back at today's size. Read the slider's
+   track and thumb and the caption (3.05:1 / 4.5:1 floors). With Bar chosen: both
+   controls disabled and the caption says so.
+5. **Remembered.** Set 135 %, close Quill, reopen: the dial is 135 % and the slider
+   reads 135 (and `settings.json`, in the scratch data folder, holds
+   `"DialScale":1.35`). Then a scratch library whose `library.json` lacks the key:
+   100 %.
+6. **The pinch** (needs touch hardware; if the machine has none, say so and use
+   `InjectTouchInput` from a script). (a) Two fingers on the dial, spread apart:
+   the dial grows smoothly with them to 160 % and stops; together: 70 % and stops;
+   lift one finger: the size is kept, the grain is crisp again, panes (open Layers
+   first) move once, and the remaining finger neither taps a sector nor scrubs.
+   (b) One finger on the dial still taps a tool, scrubs size and opacity, and drags
+   the rim to a new dock. (c) A pinch that starts on the PAGE zooms the page exactly
+   as before (compare zoom per spread with a build from `f843f32` if in doubt). (d)
+   One finger on the page and one on the dial: the dial finger acts alone. (e)
+   Touch mode on (Settings): the dial is 1.1 x the chosen size (record at 100 and
+   160 %); pinch in touch mode. (f) A pen or mouse never pinches.
+7. **Hygiene.** No `crash.log`; `guard.ps1` MATCH after every close; the user's
+   `library.json` and `%LOCALAPPDATA%\Quill\paint` untouched; Quill closed.

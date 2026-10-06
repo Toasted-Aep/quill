@@ -778,6 +778,9 @@ public sealed class ToolWheel
         _scrubbing = false;
         _pressed = false;
         _pointer = null;
+        // §60: a pinch cannot outlive the dial - drop it unsaved, as a lost
+        // pointer would, and forget every finger.
+        _pinch.Reset(); _pinchUser = null;
         _preview.Visibility = Visibility.Collapsed;
         _bottom.Visibility = Visibility.Collapsed;
         _taken = new HashSet<string>(StringComparer.Ordinal);
@@ -1015,6 +1018,89 @@ public sealed class ToolWheel
     /// <summary>A size in flight: a pinch's live value, which is NOT yet the
     /// library's. Null otherwise.</summary>
     private double? _pinchUser;
+
+    // ---- the pinch (§60) ------------------------------------------------
+    // The decisions about each finger are DialPinch's (pure, run by
+    // tools/DialProof); this class does what they say with the pointers, the
+    // capture and the layout. The shield only ever sees a press that starts on
+    // the dial, so a pinch that starts on the page never gets here and
+    // InkSurface zooms the page exactly as it always did.
+    private readonly DialPinch _pinch = new();
+    private bool _firstTouch;           // the armed press (_pointer) is a finger
+
+    /// <summary>A finger lands on the shield. Returns true when DialPinch took it -
+    /// as the second finger of a pinch, or swallowed (a third finger, a second
+    /// finger after the first began scrubbing or dragging, a finger while a
+    /// pinch's leftover finger is still down) - and false when the ordinary
+    /// press logic should run. A swallowed finger does NOT re-arm the
+    /// one-pointer machine on its own pointer, which is what a second press used
+    /// to do and which orphaned the first finger's gesture.</summary>
+    private bool TryPinch(PointerRoutedEventArgs e, Point at)
+    {
+        uint id = e.Pointer.PointerId;
+        bool resting = _firstTouch && !_dragMoved && !_scrubbing;
+        var take = _pinch.Down(id, at.X, at.Y, _pressed ? _pointer : null, resting,
+                               DialSize.FromStored(_h.Library().DialScale));
+        if (take == PinchTake.Ordinary) return false;
+        e.Handled = true;
+        if (take == PinchTake.Swallowed) return true;
+
+        // Started: keep the second finger's moves coming here, or give up on it.
+        bool captured;
+        try { captured = _shield.CapturePointer(e.Pointer); }
+        catch (ArgumentException) { captured = false; }
+        if (!captured) { _pinch.Cancel(id); return true; }
+
+        // The first finger's own gesture ends here: no tap, no scrub, no drag, no
+        // press-and-hold menu, no open value card.
+        _assign.Stop(); _assignSlot = -1;
+        _dragProp = null; _scrubbing = false;
+        _dragging = false; _dragMoved = false;
+        _popover.Close();
+        _hoverSlot = -1; _hoverZone = Zone.None;
+        _pinchUser = _pinch.Scale;
+        return true;
+    }
+
+    /// <summary>The fingers moved: the size follows them, proportionally, at
+    /// once. Only the render scale, the shield and the dock move - no Refresh, no
+    /// grain bake, and no DiscChanged, so panes move once when the fingers
+    /// lift rather than chasing the dial.</summary>
+    private void UpdatePinch(double scale)
+    {
+        _pinchUser = scale;
+        if (SyncScale()) PlaceAt(AnchorPoint(CurrentAnchor));
+    }
+
+    /// <summary>A finger of the pinch lifted (or its pointer was lost): the size
+    /// the fingers reached is remembered - one whole percent, written only when
+    /// it changed - and the dial is laid out, painted and announced ONCE at it.
+    /// Reentrancy: ReleasePointerCapture raises PointerCaptureLost
+    /// synchronously, so DialPinch has already closed the pinch BEFORE the
+    /// release below.</summary>
+    private void EndPinch(double scale, PointerRoutedEventArgs? e)
+    {
+        _pressed = false; _pointer = null;
+        if (e != null)
+        {
+            e.Handled = true;
+            try { _shield.ReleasePointerCapture(e.Pointer); } catch { }
+        }
+
+        var lib = _h.Library();
+        double v = DialSize.ForStore(scale);
+        _pinchUser = null;
+        bool changed = Math.Abs(lib.DialScale - v) > 1e-9;
+        if (changed)
+        {
+            lib.DialScale = v;
+            try { _h.Save(); } catch { }
+        }
+        SyncScale();
+        Place();
+        Refresh();                  // bakes the grain at the settled size
+        if (changed) ScaleChanged?.Invoke(v);
+    }
 
     /// <summary>The size the dial is saved at (70%..160%, 100% when absent).</summary>
     public double UserScale => DialSize.FromStored(_h.Library().DialScale);
@@ -2415,6 +2501,10 @@ public sealed class ToolWheel
         var (z, idx) = Aim(pt.Position);
         if (z == Zone.None) return;                 // the empty band: never claim it
 
+        // §60: a second finger on the dial is a pinch, not a second gesture.
+        bool finger = e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch;
+        if (finger && TryPinch(e, pt.Position)) return;
+
         // CAPTURE FIRST, THEN ARM. CapturePointer throws when the pointer already
         // belongs to another element or is no longer in contact; the old order
         // armed on a pointer id it did not own, and every later pointer was then
@@ -2426,6 +2516,8 @@ public sealed class ToolWheel
 
         _pointer = e.Pointer.PointerId;
         _pressed = true;
+        _firstTouch = finger;
+        if (finger) _pinch.Register(_pointer.Value, pt.Position.X, pt.Position.Y);
         _pressPt = pt.Position;
         _pressMs = Environment.TickCount64;
 
@@ -2495,6 +2587,16 @@ public sealed class ToolWheel
     private void OnMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_on) return;
+        uint movedId = e.Pointer.PointerId;
+        var at = e.GetCurrentPoint(_host).Position;
+        var pinched = _pinch.Move(movedId, at.X, at.Y);
+        if (_pinch.Active)
+        {
+            if (pinched is { } scale) UpdatePinch(scale);
+            e.Handled = true;
+            return;
+        }
+        if (_pinch.IsRest(movedId)) return;
         if (_pointer != null && e.Pointer.PointerId != _pointer) return;
         var p = e.GetCurrentPoint(_host).Position;
         if (_pressed && _assignSlot >= 0 && Dist(p, _pressPt) > TapSlop) { _assign.Stop(); _assignSlot = -1; }
@@ -2541,6 +2643,15 @@ public sealed class ToolWheel
     private void OnReleased(object sender, PointerRoutedEventArgs e)
     {
         if (!_on) return;
+        double pinchScale = _pinch.Scale;
+        switch (_pinch.Up(e.Pointer.PointerId))
+        {
+            case PinchLift.Ended: EndPinch(pinchScale, e); return;
+            case PinchLift.RestLifted:
+                e.Handled = true;
+                try { _shield.ReleasePointerCapture(e.Pointer); } catch { }
+                return;
+        }
         _assign.Stop(); _assignSlot = -1;
         if (_pointer != null && e.Pointer.PointerId != _pointer) return;
         var p = e.GetCurrentPoint(_host).Position;
@@ -2621,6 +2732,12 @@ public sealed class ToolWheel
 
     private void OnLost(object sender, PointerRoutedEventArgs e)
     {
+        double lostScale = _pinch.Scale;
+        switch (_pinch.Up(e.Pointer.PointerId))
+        {
+            case PinchLift.Ended: EndPinch(lostScale, null); return;
+            case PinchLift.RestLifted: return;
+        }
         _assign.Stop(); _assignSlot = -1;
         if (_pointer != null && e.Pointer.PointerId != _pointer) return;
         _pressed = false;

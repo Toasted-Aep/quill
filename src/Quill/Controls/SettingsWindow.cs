@@ -99,6 +99,20 @@ public sealed class SettingsWindow
         /// Settings is open. Handed the dial's own <c>DockChanged</c> event.</summary>
         public Action<Action<DialAnchor>>? DialDockChanged { get; init; }
 
+        // ---- §60: the radial dial's size ------------------------------------
+        /// <summary>The size the dial is saved at, 0.70 to 1.60 (1.0 = today's).
+        /// Null only so an older host construction still compiles; without all
+        /// of the three below the size slider does not appear.</summary>
+        public Func<double>? DialScale { get; init; }
+        /// <summary>Resizes the dial through <see cref="ToolWheel.SetUserScale"/> -
+        /// live, written to <c>Library.DialScale</c> only on an actual change. The
+        /// slider must never write the library itself: the pinch and the slider
+        /// are two writers of one size and both go through the dial.</summary>
+        public Action<double>? SetDialScale { get; init; }
+        /// <summary>Subscribe to be told when a PINCH lands a size, so Settings,
+        /// if open, shows it. Handed the dial's own <c>ScaleChanged</c>.</summary>
+        public Action<Action<double>>? DialScaleChanged { get; init; }
+
         // ---- §11.11's Stylus and Gestures tabs -----------------------------
         /// <summary>Push the eraser's behaviour and width at the live surface, and
         /// the shape recogniser's switch. Optional only so an older host
@@ -393,6 +407,8 @@ public sealed class SettingsWindow
         // is the picker-moves-the-dial direction, this is the dial-moves-the-
         // picker direction.
         _h.DialDockChanged?.Invoke(_ => { if (IsOpen) Touch("Tool Setup"); });
+        // §60: and a pinch moves the size from outside the slider the same way.
+        _h.DialScaleChanged?.Invoke(_ => { if (IsOpen) Touch("Tool Setup"); });
     }
 
     // =======================================================================
@@ -2178,6 +2194,58 @@ public sealed class SettingsWindow
                 : "Choose where the dial docks. Only takes effect with Wheel chosen above - Bar " +
                   "has no dial to dock, so this does nothing until you switch."));
             box.Children.Add(BuildDockPicker(dialActive, _h.DialDock()));
+        }
+
+        // ---- §60: the dial's size, for a mouse or a trackpad ---------------
+        //
+        // The owner's ruling (2026-09-29): "Settings gets a dial-size slider with
+        // a reset (mouse/trackpad)". A touch screen pinches the dial itself with
+        // two fingers that both start on it; this is the same size, from the same
+        // field, through the same ToolWheel.SetUserScale, so the two can never
+        // disagree.
+        //
+        // Live: every step of the slider resizes the dial at once. The slider's
+        // track and thumb are the pane slider's (ChromeUi.PaneSlider, §59.44),
+        // which reach 3.05:1 on the panel plate this window stands on; its words
+        // are Settings' own Label / Caption in OnPanel / OnPanelMuted. With Bar
+        // chosen both controls are REAL disabled controls, never live-looking
+        // ones that change nothing (§17.1).
+        if (_h.DialScale != null && _h.SetDialScale != null)
+        {
+            bool dialActive = cur == ToolSurface.Wheel;
+            int percent = DialSize.ToPercent(_h.DialScale());
+            box.Children.Add(Spacer(6));
+            box.Children.Add(SubHead("Dial size"));
+            // §59.3's rule for a caption that carries meaning: PageTheme.OnPanelCaption
+            // (4.5:1 on the panel), not Caption()'s OnPanelMuted, which measures
+            // 3.03:1 on Blueprint under a dark app theme (tools/DialProof 4c).
+            var note = Caption(dialActive
+                ? "Resize the dial from 70% to 160% of its usual size. On a touch screen, pinch it with two " +
+                  "fingers that both start on the dial instead. Touch mode makes it 10% larger again."
+                : "Resize the dial. Only takes effect with Wheel chosen above - Bar has no dial to " +
+                  "resize, so this does nothing until you switch.");
+            note.Foreground = B(PageTheme.OnPanelCaption);
+            box.Children.Add(note);
+            var readout = Label(percent + "%");
+            box.Children.Add(readout);
+            var slider = ChromeUi.PaneSlider(new Slider
+            {
+                Minimum = 70, Maximum = 160, StepFrequency = 1, SmallChange = 1, LargeChange = 10,
+                Value = percent, IsEnabled = dialActive,
+            });
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, "Dial size");
+            slider.ValueChanged += (_, e) =>
+            {
+                int pct = (int)Math.Round(e.NewValue);
+                readout.Text = pct + "%";
+                _h.SetDialScale!(DialSize.FromPercent(pct));
+            };
+            box.Children.Add(slider);
+            var reset = (Button)Chip("Reset to 100%", false, () => slider.Value = 100);
+            reset.IsEnabled = dialActive;
+            reset.HorizontalAlignment = HorizontalAlignment.Left;
+            reset.Margin = new Thickness(0, 6, 0, 0);
+            box.Children.Add(reset);
         }
 
         // ---- §17.17: which pen row "Bar" means ---------------------------

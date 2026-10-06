@@ -6166,6 +6166,11 @@ public sealed partial class MainWindow : Window
             DialDock = () => _toolWheel?.Dock ?? DialAnchor.TopLeft,
             SetDialDock = a => _toolWheel?.SetDock(a),
             DialDockChanged = cb => { if (_toolWheel != null) _toolWheel.DockChanged += cb; },
+            // §60: the dial's size, through the dial - the slider here and a
+            // two-finger pinch on the dial are two writers of one field.
+            DialScale = () => _toolWheel?.UserScale ?? DialSize.Default,
+            SetDialScale = v => _toolWheel?.SetUserScale(v),
+            DialScaleChanged = cb => { if (_toolWheel != null) _toolWheel.ScaleChanged += cb; },
             ApplyTheme = ApplyTheme,
             Save = ScheduleSave,
             TouchDraw = () => TouchDrawToggle.IsChecked == true,

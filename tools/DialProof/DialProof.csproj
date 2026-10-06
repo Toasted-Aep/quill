@@ -23,6 +23,11 @@
          -p:Negative=GRAIN   a grain with no spread (a flat ring)
          -p:Negative=HOVER   the hover wash keyed to the SHELL's ink (as the old
                              comments measured), not the page's
+         -p:Negative=PINCH   a second finger re-arms the one-pointer machine
+                             (the state before this section: it orphaned the
+                             first finger's gesture and never pinched)
+         -p:Negative=SETTINGS  Settings' slider track and thumb are the stock
+                             WinUI ones (not ChromeUi.PaneSlider's)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/DialProof/DialProof.csproj -c Release [-p:Negative=X]
@@ -51,6 +56,7 @@
     <Compile Include="..\..\src\Quill\Controls\PanelPlacement.cs" Link="PanelPlacement.cs" />
     <Compile Include="..\..\src\Quill\Controls\DialRing.cs" Link="DialRing.cs" />
     <Compile Include="..\..\src\Quill\Controls\DialSize.cs" Link="DialSize.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialPinch.cs" Link="DialPinch.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />

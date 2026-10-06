@@ -134,6 +134,16 @@ Color HoverOf(Color page, Color shell)
 #endif
 }
 
+PinchTake DownOf(DialPinch p, uint id, uint? first, bool resting, double scale)
+{
+    var take = p.Down(id, 0, 0, first, resting, scale);
+#if NEGATIVE_PINCH
+    return PinchTake.Ordinary;          // the old state: any second press is just another press
+#else
+    return take;
+#endif
+}
+
 double Clamp(double v)
 {
 #if NEGATIVE_CLAMP
@@ -161,6 +171,10 @@ Console.WriteLine("***NEGATIVE CONTROL: the hover wash keyed to the shell's ink*
 Console.WriteLine("***NEGATIVE CONTROL: the size is not held to 70%..160%***");
 #elif NEGATIVE_PANE
 Console.WriteLine("***NEGATIVE CONTROL: a pane keeps clear of the dial's 100% radius at every size***");
+#elif NEGATIVE_PINCH
+Console.WriteLine("***NEGATIVE CONTROL: a second finger re-arms the one-pointer machine***");
+#elif NEGATIVE_SETTINGS
+Console.WriteLine("***NEGATIVE CONTROL: Settings' slider uses the stock WinUI track***");
 #endif
 
 // =====================================================================
@@ -380,6 +394,110 @@ foreach (var (hn, w, h) in hosts)
 Console.WriteLine();
 
 // =====================================================================
+// 4b. THE PINCH: which fingers count, and what the rest do
+// =====================================================================
+Console.WriteLine("== 4b. THE PINCH (DialPinch, the decisions ToolWheel takes about each finger) ==");
+{
+    // ToolWheel's shield only ever sees a press that starts ON the dial. A pinch
+    // that starts on the page never reaches DialPinch, so InkSurface's zoom is
+    // not in this model at all - that is the point, and section 7 pins that only
+    // touch pointers are routed here.
+    var q = new DialPinch();
+    Check(DownOf(q, 5, null, false, 1.0) == PinchTake.Ordinary, "a finger with no first finger down is an ordinary press (tap, scrub, drag all unchanged)");
+    q.Register(5, 100, 100);
+    Check(!q.Active, "one finger down on the dial is no pinch");
+    Check(q.Down(5, 100, 100, 5, true, 1.0) == PinchTake.Ordinary, "the same finger pressing again is an ordinary press");
+
+    var a = new DialPinch(); a.Register(1, 100, 100);
+    var take = DownOf(a, 2, 1, true, 1.0);
+    Check(take == PinchTake.Started && a.Active, "a second finger on a resting first finger starts a pinch", take.ToString());
+    // DownOf measures from (0,0); restart the pair at known points so the numbers below mean something.
+    var m = new DialPinch(); m.Register(1, 100, 100);
+    Check(m.Down(2, 200, 100, 1, true, 1.0) == PinchTake.Started, "(setup) a pair 100 apart");
+    double up150 = m.Move(2, 250, 100) ?? double.NaN;
+    Check(Math.Abs(up150 - 1.5) < 1e-9, "opening the fingers from 100 to 150 apart asks for 150 %", up150.ToString());
+    double wide = m.Move(1, 50, 100) ?? double.NaN;
+    Check(Math.Abs(wide - 1.6) < 1e-9, "moving the FIRST finger moves the size too: 200 apart is twice, held at 160 %", wide.ToString());
+    Check(m.Move(9, 0, 0) == null, "a finger that is not one of the pair does not move the size");
+    Check(m.Down(3, 0, 0, 1, true, 1.0) == PinchTake.Swallowed && m.Active, "a third finger is swallowed and the pinch goes on");
+
+    var b = new DialPinch(); b.Register(1, 100, 100);
+    var scrubbing = b.Down(2, 200, 100, 1, false, 1.0);
+    Check(scrubbing == PinchTake.Swallowed && !b.Active, "a second finger while the first is scrubbing or dragging the dial is swallowed: no pinch, and it does not re-arm", scrubbing.ToString());
+
+    // either finger lifting ends it; the other is ignored until it lifts
+    var c = new DialPinch(); c.Register(1, 100, 100); c.Down(2, 200, 100, 1, true, 1.0); c.Move(2, 300, 100);
+    var up1 = c.Up(1);
+    Check(up1 == PinchLift.Ended && !c.Active, "lifting the first finger ends the pinch", up1.ToString());
+    Check(c.IsRest(2) && c.Move(2, 400, 100) == null, "the finger still down is ignored (it can neither tap nor scrub nor resize)");
+    Check(c.Down(3, 0, 0, null, false, 1.0) == PinchTake.Swallowed, "a new finger while the leftover finger is down is swallowed");
+    Check(c.Up(2) == PinchLift.RestLifted && c.Fingers == 0, "when the leftover finger lifts, everything is forgotten");
+    Check(c.Down(4, 0, 0, null, false, 1.0) == PinchTake.Ordinary, "and the dial takes ordinary presses again");
+
+    var d = new DialPinch(); d.Register(1, 100, 100); d.Down(2, 200, 100, 1, true, 1.0);
+    Check(d.Up(2) == PinchLift.Ended && d.IsRest(1), "lifting the SECOND finger ends it too, and the first becomes the leftover");
+    var f = new DialPinch(); f.Register(1, 100, 100);
+    Check(f.Down(2, 200, 100, 1, true, 1.0) == PinchTake.Started, "(setup) started");
+    f.Cancel(2);
+    Check(!f.Active && f.Fingers == 1, "a second finger that could not be captured is forgotten and the first goes on");
+    var g = new DialPinch(); g.Register(1, 100, 100); g.Down(2, 200, 100, 1, true, 0.7);
+    Check(Math.Abs((g.Move(2, 110, 100) ?? 99) - 0.70) < 1e-9, "from 70 %, pinching the fingers together stays at 70 %");
+    var h2 = new DialPinch(); h2.Register(1, 100, 100); h2.Down(2, 200, 100, 1, true, 1.6);
+    Check(Math.Abs((h2.Move(2, 1000, 100) ?? 99) - 1.60) < 1e-9, "from 160 %, spreading the fingers stays at 160 %");
+}
+Console.WriteLine();
+
+// =====================================================================
+// 4c. SETTINGS: the slider's words and contrast follow the Settings rules
+// =====================================================================
+Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its track, thumb and words ==");
+{
+    double worstRail = 99, worstFill = 99, worstInk = 99, worstCap = 99;
+    string atRail = "", atFill = "", atInk = "", atCap = "";
+    var accentWas = PageTheme.Accent;
+    foreach (var (name, pg) in papers)
+        foreach (var (sname, shellOpt) in themeSources)
+        {
+            PageTheme.Accent = Color.FromArgb(255, 0xD9, 0x77, 0x57);
+            PageTheme.SetGrounds(shellOpt ?? pg, pg);
+            var plate = Over(PageTheme.WithAlpha(PageTheme.Panel, 255), pg);
+#if NEGATIVE_SETTINGS
+            // the stock WinUI Slider on a light/dark plate: a mid grey rail, the system accent filled
+            var rail = Over(Color.FromArgb(255, 0x8A, 0x8A, 0x8A), plate);
+            var fill = Color.FromArgb(255, 0xBE, 0x68, 0x4C);
+#else
+            var rail = Over(PageTheme.PaneSliderRail, plate);
+            var fill = Over(PageTheme.PaneSliderFill, plate);
+#endif
+            double rr = Ratio(rail, plate), rf = Ratio(fill, plate);
+            double ri = Ratio(Over(PageTheme.OnPanel, plate), plate);
+            double rc = Ratio(Over(PageTheme.OnPanelCaption, plate), plate);
+            string at = $"{name}, {sname}";
+            if (rr < worstRail) { worstRail = rr; atRail = at; }
+            if (rf < worstFill) { worstFill = rf; atFill = at; }
+            if (ri < worstInk) { worstInk = ri; atInk = at; }
+            if (rc < worstCap) { worstCap = rc; atCap = at; }
+        }
+    PageTheme.Accent = accentWas;
+    Check(worstRail >= PageTheme.TrackTarget - 1e-9, $"the empty track is at least {PageTheme.TrackTarget}:1 on the plate on every paper and app theme", $"{worstRail:F3}:1 at {atRail}");
+    Check(worstFill >= PageTheme.TrackTarget - 1e-9, $"the filled track and thumb are at least {PageTheme.TrackTarget}:1 on the plate", $"{worstFill:F3}:1 at {atFill}");
+    Check(worstInk >= PageTheme.TextFloor, $"the label (the percentage) and the section words are at least {PageTheme.TextFloor}:1", $"{worstInk:F3}:1 at {atInk}");
+    Check(worstCap >= PageTheme.TextFloor, $"the caption under the heading (PageTheme.OnPanelCaption, §59.3's rule) is at least {PageTheme.TextFloor}:1", $"{worstCap:F3}:1 at {atCap}");
+    double mutedWorst = 99; string mutedAt = "";
+    foreach (var (name, pg) in papers)
+        foreach (var (sname, shellOpt) in themeSources)
+        {
+            PageTheme.SetGrounds(shellOpt ?? pg, pg);
+            var plate = Over(PageTheme.WithAlpha(PageTheme.Panel, 255), pg);
+            double r = Ratio(Over(PageTheme.OnPanelMuted, plate), plate);
+            if (r < mutedWorst) { mutedWorst = r; mutedAt = $"{name}, {sname}"; }
+        }
+    Console.WriteLine($"  weakest track {worstRail:F3}:1 ({atRail}); weakest filled part {worstFill:F3}:1 ({atFill}); Label ink {worstInk:F2}:1; this caption {worstCap:F2}:1 ({atCap})");
+    Console.WriteLine($"  reported, not gated and not this section's: Settings' own Caption() helper is OnPanelMuted, {mutedWorst:F2}:1 at worst ({mutedAt}), under 4.5:1 - every other caption in Settings");
+}
+Console.WriteLine();
+
+// =====================================================================
 // 5. PLACEMENT at 70 / 100 / 160 % at the maximized canvases
 // =====================================================================
 Console.WriteLine("== 5. PLACEMENT AT 70 / 100 / 160 %: docking, the dial inside the window, panes clear of the disc ==");
@@ -498,8 +616,29 @@ Console.WriteLine();
 Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove NO wiring - the maximized SCREEN RUN is the wiring gate) ==");
 {
     var wheel = CodeOf("src", "Quill", "Controls", "ToolWheel.cs");
+    var settings = CodeOf("src", "Quill", "Controls", "SettingsWindow.cs");
+    var main = CodeOf("src", "Quill", "MainWindow.xaml.cs");
     var pins = new List<(string What, (bool Ok, string Why) R)>
     {
+        ("SettingsWindow.BuildToolSetup has a 70..160 dial-size slider on the pane slider's track, enabled only with Wheel, live through SetDialScale, with a reset",
+            PinIn(settings, "private UIElement BuildToolSetup()",
+                  "if (_h.DialScale != null && _h.SetDialScale != null)",
+                  "SubHead(\"Dial size\")",
+                  "ChromeUi.PaneSlider(new Slider",
+                  "Minimum = 70, Maximum = 160, StepFrequency = 1",
+                  "IsEnabled = dialActive",
+                  "_h.SetDialScale!(DialSize.FromPercent(pct));",
+                  "Chip(\"Reset to 100%\", false, () => slider.Value = 100);",
+                  "reset.IsEnabled = dialActive;")),
+        ("SettingsWindow's words on that slider: the heading and percentage are Settings' own (OnPanel), the caption is PageTheme.OnPanelCaption (§59.3)",
+            PinIn(settings, "private UIElement BuildToolSetup()", "var note = Caption(dialActive", "note.Foreground = B(PageTheme.OnPanelCaption);", "var readout = Label(percent + \"%\");")),
+        ("SettingsWindow answers a pinch by rebuilding Tool Setup, and never writes DialScale itself",
+            (Count(settings, "_h.DialScaleChanged?.Invoke(_ => { if (IsOpen) Touch(\"Tool Setup\"); });") == 1
+             && Count(settings, ".DialScale =") == 0, "")),
+        ("MainWindow hands Settings the dial's own size, setter and pinch event",
+            (Count(main, "DialScale = () => _toolWheel?.UserScale ?? DialSize.Default,") == 1
+             && Count(main, "SetDialScale = v => _toolWheel?.SetUserScale(v),") == 1
+             && Count(main, "DialScaleChanged = cb => { if (_toolWheel != null) _toolWheel.ScaleChanged += cb; },") == 1, "")),
         ("ToolWheel.Refresh reads the ring from DialRing (the page ground), then paints fill, hover, edge, separators and labels from it",
             PinIn(wheel, "public void Refresh()",
                   "var look = DialRing.For(PageGround);",
@@ -535,6 +674,30 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             PinIn(wheel, "public PanelPlacement.Disc? Disc =>", "new PanelPlacement.Disc(_centre.X, _centre.Y, PopOut * _scale)")),
         ("ToolWheel.AnchorPoint docks at the live half-footprint", PinIn(wheel, "private Point AnchorPoint(DialAnchor a)", "PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);")),
         ("ToolWheel.PlacePopover leans on the live scale", PinIn(wheel, "private void PlacePopover()", "_centre.X - DiscR * 0.8 * _scale - ValuePopover.W", ": _centre.X + DiscR * 0.8 * _scale;")),
+        ("ToolWheel.OnPressed routes only FINGERS to the pinch, before it arms (a mouse or pen never pinches)",
+            PinIn(wheel, "private void OnPressed(object sender, PointerRoutedEventArgs e)",
+                  "bool finger = e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch;",
+                  "if (finger && TryPinch(e, pt.Position)) return;",
+                  "bool got;",
+                  "_firstTouch = finger;",
+                  "if (finger) _pinch.Register(")),
+        ("ToolWheel.TryPinch asks DialPinch, captures the second finger and ends the first finger's gesture",
+            PinIn(wheel, "private bool TryPinch(PointerRoutedEventArgs e, Point at)",
+                  "_pinch.Down(", "_shield.CapturePointer(e.Pointer)", "_assign.Stop();", "_dragProp = null;", "_popover.Close();", "_pinchUser = _pinch.Scale;")),
+        ("ToolWheel.OnMoved lets a pinch resize before anything else and ignores the leftover finger",
+            PinIn(wheel, "private void OnMoved(object sender, PointerRoutedEventArgs e)",
+                  "_pinch.Move(", "if (_pinch.Active)", "UpdatePinch(scale);", "if (_pinch.IsRest(movedId)) return;")),
+        ("ToolWheel.UpdatePinch resizes live without announcing (panes move once, on release)",
+            AbsentIn(wheel, "private void UpdatePinch(double scale)", "Place();", "AnnounceDisc", "Refresh();", "_h.Save")),
+        ("ToolWheel.OnReleased and OnLost end a pinch through EndPinch",
+            (PinIn(wheel, "private void OnReleased(object sender, PointerRoutedEventArgs e)", "switch (_pinch.Up(e.Pointer.PointerId))", "case PinchLift.Ended: EndPinch(pinchScale, e); return;").Ok
+             && PinIn(wheel, "private void OnLost(object sender, PointerRoutedEventArgs e)", "switch (_pinch.Up(e.Pointer.PointerId))", "case PinchLift.Ended: EndPinch(lostScale, null); return;").Ok, "")),
+        ("ToolWheel.EndPinch remembers a whole percent once, then places, repaints (bakes the grain) and announces once",
+            PinIn(wheel, "private void EndPinch(double scale, PointerRoutedEventArgs? e)",
+                  "double v = DialSize.ForStore(scale);", "lib.DialScale = v;", "_h.Save();", "SyncScale();", "Place();", "Refresh();", "ScaleChanged?.Invoke(v);")),
+        ("ToolWheel.Shut forgets every finger and drops an unsaved pinch", PinIn(wheel, "private void Shut()", "_pinch.Reset(); _pinchUser = null;")),
+        ("ToolWheel.SetUserScale writes the library only on a change, then re-lays the dial out live",
+            PinIn(wheel, "public void SetUserScale(double scale)", "DialSize.ForStore(scale)", "lib.DialScale = v;", "_h.Save();", "Place(); Refresh();")),
         ("ToolWheel.Aim divides by the live scale", PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "double dx = (p.X - _centre.X) / _scale, dy = (p.Y - _centre.Y) / _scale;")),
     };
     foreach (var (what, (ok, why)) in pins)
