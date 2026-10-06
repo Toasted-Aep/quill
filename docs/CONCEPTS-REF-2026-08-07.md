@@ -17174,6 +17174,19 @@ pane under the dial is at 110 %, touch mode on a 100 % dial), `PINCH` (a second
 finger re-arms the one-pointer machine: 3), `SETTINGS` (the stock WinUI track:
 4, the empty track 1.33:1 on Blueprint).
 
+**Mutants of the shipped source** (hand-run: one edit, a fresh build of
+`DialProof`, the run, then `git checkout` of the file; the tool is
+`scratchpad/ui29/mutate.py`): 14, each caught - the grain's sync removed; an
+unavailable sector made transparent again; the pinch never offered; the size back
+to touch-only; the pinch's size never written; Settings' slider on the stock
+track; the disc back to the 100 % radius; `DialScale` taken out of
+`SettingFields`; Settings not told of a pinch; the ring back on its dark branch;
+the hover back on the shell's ink; `DialSize.Clamp` without its range; the grain
+spread constant at 0 - and ONE that first SURVIVED: deleting
+`box.Children.Add(reset)` (the Reset button never added) passed, because the pin
+stopped one line short of it. The pin now runs through the slider's and the
+button's `Children.Add`, and that mutant is caught.
+
 **What none of it proves:** that the overlay `Image` is drawn where it is added
 (or at all); that its texels land on the display's pixels; that a hover wash shows
 through it; that a two-finger press on the shield reaches `OnPressed` as touch
