@@ -28,6 +28,9 @@
                              first finger's gesture and never pinched)
          -p:Negative=SETTINGS  Settings' slider track and thumb are the stock
                              WinUI ones (not ChromeUi.PaneSlider's)
+         -p:Negative=ANCHOR  the dial's flyouts anchored with the UNSCALED
+                             numbers (PopOut, PopOut) and (at - (Half - PopOut)),
+                             right only at 100 % - the first round's defect
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/DialProof/DialProof.csproj -c Release [-p:Negative=X]
@@ -57,6 +60,7 @@
     <Compile Include="..\..\src\Quill\Controls\DialRing.cs" Link="DialRing.cs" />
     <Compile Include="..\..\src\Quill\Controls\DialSize.cs" Link="DialSize.cs" />
     <Compile Include="..\..\src\Quill\Controls\DialPinch.cs" Link="DialPinch.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialReach.cs" Link="DialReach.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />

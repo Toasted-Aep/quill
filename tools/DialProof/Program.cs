@@ -82,6 +82,11 @@ double menuScale = Num(menuSrc, @"const double Scale = ([\d.]+);", "BottomMenu.S
 double cellRise = Num(menuSrc, @"const double CellRise = ([\d.]+);", "BottomMenu.CellRise");
 double bottomReserve = Num(menuSrc, @"const double BottomInset = ([\d.]+);", "BottomMenu.BottomInset")
                        + (30 + 2 * cellRise) * menuScale + 10;
+double arcStroke = Num(wheelSrc, @"const double ArcStroke = ([\d.]+);", "ToolWheel.ArcStroke");
+double markBox = Num(wheelSrc, @"const double MarkBox = ([\d.]+);", "ToolWheel.MarkBox");
+double markR = ringIn + arcStroke + 1.2 + markBox / 2;          // pinned in section 7: MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2
+double sector0 = Num(wheelSrc, @"const double Sector0 = ([\d.]+);", "ToolWheel.Sector0");
+int slotCount = (int)Num(wheelSrc, @"public const int Slots = ([\d]+);", "ToolWheel.Slots");
 Console.WriteLine($"dial: R {R}  RingIn {ringIn:F1}  RingOut {ringOut:F1}  PopOut {popOut:F1}  Half {half:F1}  footprint {footprint:F1}  topInset {topInset:F1}  bottomReserve {bottomReserve:F1}  (read from source)");
 Console.WriteLine();
 
@@ -144,6 +149,24 @@ PinchTake DownOf(DialPinch p, uint id, uint? first, bool resting, double scale)
 #endif
 }
 
+// Where a flyout aimed at the dial's middle, and one aimed at a sector's mark, open IN THE SHIELD'S OWN COORDINATES.
+(double X, double Y) ShieldAnchor(double scale)
+{
+#if NEGATIVE_ANCHOR
+    return (popOut, popOut);                                    // ShieldAt() as the first round shipped it: the centre only at 100 %
+#else
+    return DialReach.ShieldCentre(popOut, scale);
+#endif
+}
+(double X, double Y) SlotAnchor(double scale, double wx, double wy)
+{
+#if NEGATIVE_ANCHOR
+    return (wx - (half - popOut), wy - (half - popOut));        // the assignment flyout as the first round shipped it
+#else
+    return DialReach.ShieldPoint(popOut, half, scale, wx, wy);
+#endif
+}
+
 double Clamp(double v)
 {
 #if NEGATIVE_CLAMP
@@ -175,6 +198,8 @@ Console.WriteLine("***NEGATIVE CONTROL: a pane keeps clear of the dial's 100% ra
 Console.WriteLine("***NEGATIVE CONTROL: a second finger re-arms the one-pointer machine***");
 #elif NEGATIVE_SETTINGS
 Console.WriteLine("***NEGATIVE CONTROL: Settings' slider uses the stock WinUI track***");
+#elif NEGATIVE_ANCHOR
+Console.WriteLine("***NEGATIVE CONTROL: the dial's flyouts are anchored with the unscaled numbers (right only at 100 %)***");
 #endif
 
 // =====================================================================
@@ -498,6 +523,79 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
 Console.WriteLine();
 
 // =====================================================================
+// 4d. THE DIAL'S FLYOUT ANCHORS follow the live size
+// =====================================================================
+Console.WriteLine("== 4d. FLYOUT ANCHORS AT 70 / 100 / 160 % AND IN TOUCH MODE (DialReach: what ToolWheel anchors its flyouts, shield, bounds and clearance with) ==");
+Console.WriteLine("The dial is DRAWN by a scale about its centre at the live scale; its shield is an ellipse laid out at 2 x PopOut x scale and NOT transformed, and a");
+Console.WriteLine("flyout's Position is in the shield's own coordinates. Oracle: the on-screen point is centre + (wheel point - Half) x scale; the shield's corner is");
+Console.WriteLine("centre - PopOut x scale (ToolWheel.PlaceAt, pinned in section 7). The Mouse-mode menu, the Shape and extra-command flyouts and the colour-picker");
+Console.WriteLine("fallback open at the shield's centre; the assignment list opens on the pressed sector's mark.");
+Console.WriteLine();
+{
+    var centres = new (double X, double Y)[] { (700.5, 410.25), (166.3, 301.7), (1273.9, 702.2) };
+    var scalesUnderTest = new List<(string Name, double S)>
+    {
+        ("70 %", 0.70), ("100 %", 1.0), ("160 %", 1.60),
+        ("100 % + touch (110 %)", 1.1), ("160 % + touch (176 %)", 1.76), ("70 % + touch (77 %)", 0.77),
+    };
+    foreach (var (hn, w, h) in hosts)
+        foreach (double u in new[] { 0.70, 1.0, 1.60 })
+            foreach (bool touch in new[] { false, true })
+            {
+                double eff = DialSize.Effective(u, touch, half, w, h, topInset, bottomReserve);
+                string nm = $"{u * 100:0} %{(touch ? " + touch" : "")} on {w:0}x{h:0} (drawn {eff * 100:0.#} %)";
+                scalesUnderTest.Add((nm, eff));
+            }
+    scalesUnderTest = scalesUnderTest.GroupBy(t => Math.Round(t.S, 6)).Select(g => g.First()).ToList();      // the two maximized canvases draw the same sizes
+    Console.WriteLine("  | scale | shield side | mid-dial flyout lands this far from the dial's centre | sector flyouts, worst of 10 | the unscaled anchor was this far out (mid-dial / sector 0) |");
+    Console.WriteLine("  |---|---|---|---|---|");
+    int bad = 0;
+    foreach (var (name, s) in scalesUnderTest)
+    {
+        double worstMid = 0, worstSlot = 0;
+        foreach (var (cx, cy) in centres)
+        {
+            double rim = DialReach.Rim(popOut, s);
+            double ox = cx - rim, oy = cy - rim;                             // _shield.Margin (ToolWheel.PlaceAt)
+            var m = ShieldAnchor(s);
+            worstMid = Math.Max(worstMid, Math.Sqrt((ox + m.X - cx) * (ox + m.X - cx) + (oy + m.Y - cy) * (oy + m.Y - cy)));
+            for (int k = 0; k < slotCount; k++)
+            {
+                double bearing = ((sector0 + 360.0 / slotCount * k) % 360 + 360) % 360;
+                double t = (bearing - 90) * Math.PI / 180;
+                double wx = half + markR * Math.Cos(t), wy = half + markR * Math.Sin(t);
+                var a = SlotAnchor(s, wx, wy);
+                double tx = cx + (wx - half) * s, ty = cy + (wy - half) * s;       // the oracle: the render transform
+                double e = Math.Sqrt((ox + a.X - tx) * (ox + a.X - tx) + (oy + a.Y - ty) * (oy + a.Y - ty));
+                worstSlot = Math.Max(worstSlot, e);
+                var hp = DialReach.HostPoint(cx, cy, half, s, wx, wy);
+                if (Math.Abs(hp.X - tx) > 1e-9 || Math.Abs(hp.Y - ty) > 1e-9) { Fail($"{name}: DialReach.HostPoint disagrees with the render transform at sector {k}"); bad++; }
+                // the sector's mark is inside the shield (the flyout opens on the dial)
+                if (Math.Sqrt((a.X - rim) * (a.X - rim) + (a.Y - rim) * (a.Y - rim)) > rim + 1e-9) { Fail($"{name}: sector {k}'s anchor is outside the shield"); bad++; }
+            }
+        }
+        double oldMid = Math.Sqrt(2) * popOut * Math.Abs(1 - s);
+        double oldSlot0 = 0;
+        {
+            double t0 = (sector0 - 90) * Math.PI / 180;
+            double wx = half + markR * Math.Cos(t0), wy = half + markR * Math.Sin(t0);
+            double ux = wx - (half - popOut), uy = wy - (half - popOut);      // the first round's assignment anchor
+            double cxx = popOut * s + (wx - half) * s, cyy = popOut * s + (wy - half) * s;       // where the mark is, in the shield's coordinates
+            oldSlot0 = Math.Sqrt((ux - cxx) * (ux - cxx) + (uy - cyy) * (uy - cyy));
+        }
+        Console.WriteLine($"  | {name} | {2 * DialReach.Rim(popOut, s):F1} | {worstMid:F6} DIP | {worstSlot:F6} DIP | {oldMid:F1} / {oldSlot0:F1} DIP |");
+        if (worstMid > 1e-6) { Fail($"{name}: the mid-dial flyout opens {worstMid:F2} DIP from the dial's centre"); bad++; }
+        if (worstSlot > 1e-6) { Fail($"{name}: an assignment flyout opens {worstSlot:F2} DIP from its sector's mark"); bad++; }
+    }
+    Check(bad == 0, $"every dial flyout anchor lands on the dial at {scalesUnderTest.Count} sizes (70, 100, 160 %, touch mode, and what each maximized canvas draws), at 3 dial centres, for the middle and all {slotCount} sectors");
+    // the same single rule serves the shield, Bounds, Disc and the colour wheel's clearance
+    foreach (double s in new[] { 0.70, 1.0, 1.1, 1.6, 1.76 })
+        Check(Math.Abs(DialReach.Rim(popOut, s) - popOut * s) < 1e-12 && DialReach.ShieldCentre(popOut, s).X == DialReach.Rim(popOut, s),
+              $"the rim at {s * 100:0.#} % is PopOut x scale ({popOut * s:F1} DIP) and the shield's centre is one rim in");
+}
+Console.WriteLine();
+
+// =====================================================================
 // 5. PLACEMENT at 70 / 100 / 160 % at the maximized canvases
 // =====================================================================
 Console.WriteLine("== 5. PLACEMENT AT 70 / 100 / 160 %: docking, the dial inside the window, panes clear of the disc ==");
@@ -613,6 +711,31 @@ Console.WriteLine();
 // =====================================================================
 // 7. SOURCE PINS - deletion and gross edits only
 // =====================================================================
+// Every occurrence of PopOut in ToolWheel's code, accounted for. A new bare PopOut (an unscaled radius, the first round's defect and the
+// reviewer's P11 / P12 / P13 / P18 mutants) leaves the sum short or long and this goes red. Pins catch deletion and gross edits only.
+static (bool Ok, string Why) PopOutAllowlist(string code)
+{
+    var known = new (string Frag, int Uses)[]
+    {
+        ("private const double PopOut = 1.19 * R;", 1),
+        ("private const double Half = PopOut + 16;", 1),
+        ("_shield = HitCircle(PopOut * 2);", 1),                                   // the construction-time size; PlaceAt resizes it
+        ("DialReach.Rim(PopOut, _scale)", 1),
+        ("DialReach.ShieldCentre(PopOut, _scale)", 1),
+        ("DialReach.ShieldPoint(PopOut, Half, _scale, at.X, at.Y)", 1),
+        ("double push = act ? (PopOut - RingOut) / 2 : 0;", 1),                    // wheel-canvas geometry, scaled by the transform
+        ("double from = RingOut / PopOut;", 1),
+        ("double dB = k / PopOut * 180 / Math.PI;", 1),
+        ("Pt(b0, PopOut - k)", 1), ("Pt(b0 + dB, PopOut)", 1), ("Pt(b1 - dB, PopOut)", 1), ("Size(PopOut, PopOut)", 2), ("Pt(b1, PopOut - k)", 1),
+        ("if (r <= PopOut + 2)", 1),                                               // Aim: r is already divided by the scale
+    };
+    int total = Count(code, "PopOut"), seen = 0;
+    foreach (var (frag, uses) in known) seen += Count(code, frag) * uses;
+    int rim = Count(code, "DialReach.Rim(PopOut, _scale)");
+    if (rim != 7) return (false, $"expected 7 scaled rims (Disc, PlaceAt, three colour-wheel clearances, Bounds, the probe string), found {rim}");
+    return seen == total ? (true, "") : (false, $"{total} PopOut occurrences in the code, {seen} accounted for - a size on screen written with a bare PopOut?");
+}
+
 Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove NO wiring - the maximized SCREEN RUN is the wiring gate) ==");
 {
     var wheel = CodeOf("src", "Quill", "Controls", "ToolWheel.cs");
@@ -673,7 +796,24 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
         ("ToolWheel.Refresh re-places the dial when the size moves", PinIn(wheel, "public void Refresh()", "if (SyncScale()) Place();")),
         ("ToolWheel.Place takes the size first, so a window resize re-fits it", PinIn(wheel, "private void Place()", "SyncScale();", "PlaceAt(AnchorPoint(CurrentAnchor));", "AnnounceDisc();")),
         ("ToolWheel.Disc is still the painted rim at the LIVE scale (panes keep clear of what is drawn)",
-            PinIn(wheel, "public PanelPlacement.Disc? Disc =>", "new PanelPlacement.Disc(_centre.X, _centre.Y, PopOut * _scale)")),
+            PinIn(wheel, "public PanelPlacement.Disc? Disc =>", "new PanelPlacement.Disc(_centre.X, _centre.Y, DialReach.Rim(PopOut, _scale))")),
+        ("ToolWheel.PlaceAt lays the shield out at the rim (PopOut x scale) around the dial's centre",
+            PinIn(wheel, "private void PlaceAt(Point centre)", "double rim = DialReach.Rim(PopOut, _scale);", "_shield.Width = _shield.Height = rim * 2;",
+                  "_shield.Margin = new Thickness(cx - rim, cy - rim, 0, 0);")),
+        ("ToolWheel.Bounds is the rim around the centre (the panels and the colour wheel's hub chrome read it)",
+            PinIn(wheel, "public Rect Bounds", "double rim = DialReach.Rim(PopOut, _scale);", "return new Rect(_centre.X - rim, _centre.Y - rim, rim * 2, rim * 2);")),
+        ("ToolWheel.ShieldAt opens at the shield's centre at the LIVE scale, not at PopOut",
+            (PinIn(wheel, "private FlyoutShowOptions ShieldAt()", "var (x, y) = DialReach.ShieldCentre(PopOut, _scale);", "Position = new Point(x, y)").Ok
+             && AbsentIn(wheel, "private FlyoutShowOptions ShieldAt()", "new Point(PopOut", "Position = new Point(PopOut").Ok, "ShieldAt is not exactly the scaled centre")),
+        ("ToolWheel.ShowAssign opens on the pressed sector's mark at the LIVE scale (no raw Half - PopOut)",
+            (PinIn(wheel, "private void ShowAssign(int slot)", "var at = Pt(SlotMid(slot), MarkR);", "DialReach.ShieldPoint(PopOut, Half, _scale, at.X, at.Y);",
+                   "Position = new Point(ax, ay)").Ok
+             && AbsentIn(wheel, "private void ShowAssign(int slot)", "Half - PopOut", "new Point(at.X").Ok, "ShowAssign anchors with an unscaled offset")),
+        ("every ShowAt on the dial is a reviewed one: three open at ShieldAt() (Mouse mode, the extra-command flyouts, the colour-picker fallback), one at the sector's mark",
+            (Count(wheel, ".ShowAt(") == 4 && Count(wheel, ".ShowAt(_shield, ShieldAt())") == 3 && Count(wheel, "fly.ShowAt(_shield, new FlyoutShowOptions") == 1, "")),
+        ("MarkR is the expression the harness measures with", (Count(wheel, "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;") == 1, "")),
+        ("every PopOut in ToolWheel's code is a known use: the geometry constants, the pop, the initial shield, and ONLY the scaled DialReach calls for anything that is a size on screen",
+            PopOutAllowlist(wheel)),
         ("ToolWheel.AnchorPoint docks at the live half-footprint", PinIn(wheel, "private Point AnchorPoint(DialAnchor a)", "PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);")),
         ("ToolWheel.PlacePopover leans on the live scale", PinIn(wheel, "private void PlacePopover()", "_centre.X - DiscR * 0.8 * _scale - ValuePopover.W", ": _centre.X + DiscR * 0.8 * _scale;")),
         ("ToolWheel.OnPressed routes only FINGERS to the pinch, before it arms (a mouse or pen never pinches)",

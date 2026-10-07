@@ -987,7 +987,7 @@ public sealed class ToolWheel
     /// move, this never does.</para></summary>
     public PanelPlacement.Disc? Disc =>
         _on && _layer.Visibility == Visibility.Visible
-            ? new PanelPlacement.Disc(_centre.X, _centre.Y, PopOut * _scale)
+            ? new PanelPlacement.Disc(_centre.X, _centre.Y, DialReach.Rim(PopOut, _scale))
             : null;
 
     /// <summary>§59.2: raised when <see cref="Disc"/> changes - the dial came on
@@ -1210,7 +1210,7 @@ public sealed class ToolWheel
 
         // The shield has to be the size the wheel is actually PAINTED at, or the
         // outer band of every sector is drawn and cannot be pressed.
-        double rim = PopOut * _scale;
+        double rim = DialReach.Rim(PopOut, _scale);
         _shield.Width = _shield.Height = rim * 2;
         _shield.Margin = new Thickness(cx - rim, cy - rim, 0, 0);
         _preview.Margin = new Thickness(cx - PreviewBox / 2, cy - PreviewBox / 2, 0, 0);
@@ -3145,7 +3145,7 @@ public sealed class ToolWheel
             void ApplyToSelection(Color c) => subject.SetInk!(c);
             if (ColourPickerHook != null)
             {
-                ColourPickerHook(DotRootPoint(), from, ApplyToSelection, Refresh, PopOut * _scale);
+                ColourPickerHook(DotRootPoint(), from, ApplyToSelection, Refresh, DialReach.Rim(PopOut, _scale));
                 return;
             }
         }
@@ -3160,7 +3160,7 @@ public sealed class ToolWheel
             if (ColourPickerHook != null)
             {
                 ColourPickerHook(DotRootPoint(), _surface.TextColourNow, ApplyToText,
-                                 Refresh, PopOut * _scale);
+                                 Refresh, DialReach.Rim(PopOut, _scale));
                 return;
             }
         }
@@ -3182,7 +3182,7 @@ public sealed class ToolWheel
             // overhang is handled by the wheel shrinking and by the panels giving
             // way. The dot IS the dial's centre (1.4 row 2, x = 0), so the mount
             // point and the clearance come from the same place.
-            ColourPickerHook(DotRootPoint(), start, Apply, Refresh, PopOut * _scale);
+            ColourPickerHook(DotRootPoint(), start, Apply, Refresh, DialReach.Rim(PopOut, _scale));
             return;
         }
 
@@ -3213,7 +3213,7 @@ public sealed class ToolWheel
             // rather than as a fourth report from the user.
             if (GeometryProbe.On)
             {
-                GeometryProbe.Point("DIAL-DOT", p, $"centre={_centre.X:F2},{_centre.Y:F2} scale={_scale:F2} clearance={PopOut * _scale:F2}");
+                GeometryProbe.Point("DIAL-DOT", p, $"centre={_centre.X:F2},{_centre.Y:F2} scale={_scale:F2} clearance={DialReach.Rim(PopOut, _scale):F2}");
                 try
                 {
                     var dt = _dot.TransformToVisual((UIElement?)_host.XamlRoot?.Content ?? _host);
@@ -3231,12 +3231,26 @@ public sealed class ToolWheel
     /// <summary>The dial's bounds in host coordinates, for the shared panel
     /// overlap system - it asks rather than the dial hard-coding a dodge. The
     /// POPPED radius, since that is the furthest the ring ever reaches.</summary>
-    public Rect Bounds =>
-        _on ? new Rect(_centre.X - PopOut * _scale, _centre.Y - PopOut * _scale, PopOut * _scale * 2, PopOut * _scale * 2)
-            : new Rect(0, 0, 0, 0);
+    public Rect Bounds
+    {
+        get
+        {
+            if (!_on) return new Rect(0, 0, 0, 0);
+            double rim = DialReach.Rim(PopOut, _scale);
+            return new Rect(_centre.X - rim, _centre.Y - rim, rim * 2, rim * 2);
+        }
+    }
 
-    private static FlyoutShowOptions ShieldAt() =>
-        new() { Position = new Point(PopOut, PopOut), Placement = FlyoutPlacementMode.Bottom };
+    /// <summary>Where a flyout aimed at the dial's middle opens: the SHIELD's
+    /// centre, which is <c>PopOut x _scale</c> from its corner - not <c>PopOut</c>,
+    /// which is its centre only at 100% (DialReach). At 160% the unscaled anchor
+    /// was about 70 DIP up and to the left of the dial; at 70%, 35 DIP down and
+    /// to the right.</summary>
+    private FlyoutShowOptions ShieldAt()
+    {
+        var (x, y) = DialReach.ShieldCentre(PopOut, _scale);
+        return new() { Position = new Point(x, y), Placement = FlyoutPlacementMode.Bottom };
+    }
 
     private void ShowMouseModes()
     {
@@ -3324,10 +3338,14 @@ public sealed class ToolWheel
         foreach (var c in CmdIds()) Row(KindCmd + c, CmdArt(c, PageTheme.OnSurface, 20), CmdLabel(c));
         Row("", null, Loc.T("Wheel.Assign.Empty"));
 
+        // The sector's mark in the wheel's UNSCALED canvas, turned into the
+        // shield's coordinates at the live scale (DialReach.ShieldPoint): the
+        // flyout opens on the sector the user pressed at 70% and 160% alike.
         var at = Pt(SlotMid(slot), MarkR);
+        var (ax, ay) = DialReach.ShieldPoint(PopOut, Half, _scale, at.X, at.Y);
         fly.ShowAt(_shield, new FlyoutShowOptions
         {
-            Position = new Point(at.X - (Half - PopOut), at.Y - (Half - PopOut)),
+            Position = new Point(ax, ay),
             Placement = FlyoutPlacementMode.Bottom
         });
     }
