@@ -750,7 +750,7 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
         // §59.19 (round 2 review's green mutants B2 and B4)
         ("ToolWheel.Disc is the PAINTED dial (PopOut, not RingIn) whenever the dial is on and shown",
             PinIn(wheel, "public PanelPlacement.Disc? Disc =>",
-                  "_on && _layer.Visibility == Visibility.Visible ? new PanelPlacement.Disc(_centre.X, _centre.Y, PopOut * _scale)")),
+                  "_on && _layer.Visibility == Visibility.Visible ? new PanelPlacement.Disc(_centre.X, _centre.Y, DialReach.Rim(PopOut, _scale))")),
         ("ToolWheel.Disc names RingIn nowhere", AbsentIn(wheel, "public PanelPlacement.Disc? Disc =>", "RingIn")),
         ("ChromeBars.MakePane lays the content out at PaneContentWidth (less the plate's padding) and lets the pane shrink",
             PinIn(bars, "private CanvasPane MakePane(string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width)",
