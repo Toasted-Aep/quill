@@ -53,6 +53,16 @@ Color MarkOf(Color plate, Color ink)
 {
 #if NEGATIVE_INK
     return ink;                         // the full ink: a second glyph, not a corner cue
+#elif NEGATIVE_MIX20
+    {                                   // the first round's token: 20% on every plate
+        plate = PageTheme.WithAlpha(plate, 255);
+        double lp = L(plate), li = L(PageTheme.WithAlpha(ink, 255));
+        Color Cool(Color m) => Color.FromArgb(255, (byte)Math.Max(0, m.R - 1), m.G, (byte)Math.Min(255, m.B + 1));
+        var old = Cool(PageTheme.WithLightness(plate, lp + (li - lp) * 0.20));
+        for (double t = 0.21; t < 0.95 && Ratio(old, plate) < PageTheme.MenuMarkFloor; t += 0.01)
+            old = Cool(PageTheme.WithLightness(plate, lp + (li - lp) * t));
+        return old;
+    }
 #elif NEGATIVE_PLATE
     return plate;                       // the plate's own colour: invisible
 #else
@@ -64,6 +74,9 @@ bool QualifiesOf(double w, double h)
 {
 #if NEGATIVE_WIDE
     return Math.Min(w, h) >= MenuMarkModel.MinSide;      // no squareness rule: a wide button qualifies
+#elif NEGATIVE_SMALL
+    if (!(w > 0) || !(h > 0)) return false;               // the first round: a 24 DIP floor, no small tier
+    return Math.Min(w, h) >= 24 && Math.Max(w, h) / Math.Min(w, h) <= MenuMarkModel.MaxAspect;
 #else
     return MenuMarkModel.Qualifies(w, h);
 #endif
@@ -88,6 +101,10 @@ Console.WriteLine("***NEGATIVE CONTROL: one flyout-owning button loses its trian
 Console.WriteLine("***NEGATIVE CONTROL: the squareness rule is gone (a wide button qualifies)***");
 #elif NEGATIVE_GLYPH
 Console.WriteLine("***NEGATIVE CONTROL: the leg is half the button***");
+#elif NEGATIVE_MIX20
+Console.WriteLine("***NEGATIVE CONTROL: the first round's token, 20% on a dark plate too***");
+#elif NEGATIVE_SMALL
+Console.WriteLine("***NEGATIVE CONTROL: no small tier (a button under 24 DIP carries no triangle)***");
 #elif NEGATIVE_WRAP
 Console.WriteLine("***NEGATIVE CONTROL: MenuMark.cs with the reviewer's T7, T9 and T12 mutants applied***");
 #endif
@@ -108,10 +125,12 @@ int lightDelta = Math.Max(Math.Abs(lightMark.R - lightRef.R), Math.Max(Math.Abs(
 int darkDelta = Math.Max(Math.Abs(darkMark.R - darkRef.R), Math.Max(Math.Abs(darkMark.G - darkRef.G), Math.Abs(darkMark.B - darkRef.B)));
 Console.WriteLine($"  light: token {Hex(lightMark)}  reference {Hex(lightRef)}  worst channel off by {lightDelta}   (ratio on the plate {Ratio(lightMark, Color.FromArgb(255, 255, 255, 255)):F2}:1, the picture's {Ratio(lightRef, Color.FromArgb(255, 255, 255, 255)):F2}:1)");
 Console.WriteLine($"  dark : token {Hex(darkMark)}  reference {Hex(darkRef)}  worst channel off by {darkDelta}   (ratio on the plate {Ratio(darkMark, Color.FromArgb(255, 0, 0, 0)):F2}:1, the picture's {Ratio(darkRef, Color.FromArgb(255, 0, 0, 0)):F2}:1)");
-Console.WriteLine("  the L* walk the pictures imply is 20.5% on white and 16% on black; the token is 20% in L* (MenuMarkMix).");
-Check(lightDelta <= 6, "light: the token is within 6 levels of #CBCCCD", $"off by {lightDelta}");
-Check(darkDelta <= 12, "dark: the token is within 12 levels of #262829", $"off by {darkDelta}");
-Check(Math.Abs(PageTheme.MenuMarkMix - 0.20) < 1e-9, "the mix is the ruling's 'about 20%'");
+Console.WriteLine($"  the L* walk the pictures imply is 20.5% on white and 16% on black; the token walks {PageTheme.MenuMarkMixOf(Color.FromArgb(255, 255, 255, 255)) * 100:0}% on a light plate and {PageTheme.MenuMarkMixOf(Color.FromArgb(255, 0, 0, 0)) * 100:0}% on a dark one (MenuMarkMix / MenuMarkMixDark, orchestrator default 2).");
+Check(lightDelta <= 2, "light: the token is within 2 levels of #CBCCCD", $"off by {lightDelta}");
+Check(darkDelta <= 2, "dark: the token is within 2 levels of #262829 (the first round's single 20% was 9 levels paler)", $"off by {darkDelta}");
+Check(Math.Abs(PageTheme.MenuMarkMix - 0.20) < 1e-9 && Math.Abs(PageTheme.MenuMarkMixDark - 0.16) < 1e-9, "the walk is the ruling's 'about 20%' on a light plate and the black picture's own 16% on a dark one");
+Check(Math.Abs(PageTheme.MenuMarkDarkBelow - 50) < 1e-9 && PageTheme.MenuMarkMixOf(Color.FromArgb(255, 0x26, 0x28, 0x29)) == 0.16 && PageTheme.MenuMarkMixOf(Color.FromArgb(255, 0xF2, 0xF2, 0xF2)) == 0.20,
+      "a plate under L* 50 is dark: the walk is chosen by the plate, not by the app theme");
 Check(lightMark.B >= lightMark.R + 1, "slightly cool: blue is above red on a grey plate (#CBCCCD has B 2 above R)");
 Console.WriteLine();
 
@@ -119,7 +138,7 @@ Console.WriteLine();
 // 2. THE SHAPE: leg, inset, squareness, clearance of the glyph
 // =====================================================================
 Console.WriteLine("== 2. THE SHAPE: LEG, SQUARENESS, CLEARANCE OF THE GLYPH ==");
-Console.WriteLine($"leg = {MenuMarkModel.LegFraction} x the shorter side, held to {MenuMarkModel.MinLeg}..{MenuMarkModel.MaxLeg} DIP; the right angle {MenuMarkModel.Inset} DIP in from the button's edges;");
+Console.WriteLine($"leg = {MenuMarkModel.LegFraction} x the shorter side, held to {MenuMarkModel.MinLeg}..{MenuMarkModel.MaxLeg} DIP, the right angle {MenuMarkModel.Inset} DIP in from the button's edges; a SMALL button (shorter side under {MenuMarkModel.FullSide}) gets a {MenuMarkModel.SmallLeg} DIP leg {MenuMarkModel.SmallInset} DIP in;");
 Console.WriteLine($"a button qualifies when its shorter side is >= {MenuMarkModel.MinSide} DIP and it is at most {MenuMarkModel.MaxAspect}:1. The ink boxes are the glyphs' real extents (assumptions in the table).");
 Console.WriteLine();
 Console.WriteLine("| button | size (DIP) | square | leg | glyph ink corner | clearance (sum of offsets - leg) | plain distance from the long edge |");
@@ -137,7 +156,10 @@ var shapes = new (string Name, double W, double H, bool Square, double InkR, dou
     ("chrome bar plate (AI, Import): 34 plate, 16 DIP glyph", 34, 34, true, 25, 25),
     ("Settings page-size ellipsis: 38 x 32, 18 DIP mark", 38, 32, true, 19 + 9, 16 + 9),
     ("touch mode minimum 44 x 42, FontIcon 14", 44, 42, true, 22 + 7, 21 + 7),
-    ("notebook panel search / order: about 21 x 20", 21, 20, false, 0, 0),
+    ("notebook panel search / order: about 21 x 20 by arithmetic (11 DIP FontIcon, padding 4,2): SMALL tier", 21, 20, true, 10.5 + 5.5, 10 + 5.5),
+    ("notebook panel search / order, the least it can be: 19 x 19", 19, 19, true, 9.5 + 5.5, 9.5 + 5.5),
+    ("a 15 x 15 button: under MinSide, none", 15, 15, false, 0, 0),
+    ("notebook panel accent '+' (padding 10,4, 12 DIP icon): about 32 x 24 by arithmetic, 1.33:1 - wider than the 1.25 rule, none (PARKED)", 32, 24, false, 0, 0),
     ("Zoom drop-down: about 75 x 30 (also has its own chevron)", 75, 30, false, 0, 0),
     ("text button 'Save...': about 60 x 32", 60, 32, false, 0, 0),
     ("a button that is not laid out yet: 0 x 0", 0, 0, false, 0, 0),
@@ -149,7 +171,7 @@ foreach (var s in shapes)
     string clr = "-", dist = "-";
     if (s.Square)
     {
-        double clear = (s.W - MenuMarkModel.Inset - s.InkR) + (s.H - MenuMarkModel.Inset - s.InkB) - leg;
+        double clear = (s.W - MenuMarkModel.InsetOf(s.W, s.H) - s.InkR) + (s.H - MenuMarkModel.InsetOf(s.W, s.H) - s.InkB) - leg;
         clr = $"{clear:F1}"; dist = $"{clear / Math.Sqrt(2):F1} DIP";
         if (!(clear > 0)) Fail($"{s.Name}: the leg {leg} meets the glyph's ink corner (clearance {clear:F1})");
     }
@@ -168,6 +190,26 @@ var c8 = MenuMarkModel.Corners(8);
 Check(c8[0] == (8, 0) && c8[1] == (8, 8) && c8[2] == (0, 8), "the corners are top-right, bottom-right (the right angle), bottom-left");
 Check(MenuMarkModel.Leg(30, 30) == 7 && MenuMarkModel.Leg(34, 34) == 8 && MenuMarkModel.Leg(44, 42) == 10 && MenuMarkModel.Leg(24, 24) == 6,
       "the leg is 7 / 8 / 10 / 6 DIP at 30 / 34 / 44x42 / 24");
+Check(MenuMarkModel.Leg(21, 20) == 4 && MenuMarkModel.Leg(19, 19) == 4 && MenuMarkModel.Leg(23.9, 40) == 4 && MenuMarkModel.InsetOf(21, 20) == 1 && MenuMarkModel.InsetOf(30, 30) == 2,
+      "a small button (shorter side under 24) has a 4 DIP leg 1 DIP in; the others keep their leg and the 2 DIP inset (default 3: Search and Order carry a smaller triangle)");
+{
+    // every plausible Search / Order size (the glyph is an 11 DIP FontIcon, centred): the small triangle clears the ink box's corner
+    int n = 0, bad = 0;
+    for (double sw = 18; sw <= 24; sw += 0.5)
+        for (double sh = 18; sh <= 24; sh += 0.5)
+        {
+            if (Math.Max(sw, sh) / Math.Min(sw, sh) > MenuMarkModel.MaxAspect) continue;      // a wide one is not square: no triangle, by the squareness rule
+            if (!QualifiesOf(sw, sh)) { bad++; continue; }
+            double clear = (sw - MenuMarkModel.InsetOf(sw, sh) - (sw / 2 + 5.5)) + (sh - MenuMarkModel.InsetOf(sw, sh) - (sh / 2 + 5.5)) - LegOf(sw, sh);
+            n++;
+            if (!(clear > 0)) bad++;
+        }
+    Check(bad == 0 && n > 100, $"for all {n} square-ish sizes from 18 x 18 to 24 x 24 a notebook-panel button qualifies and its small triangle clears the 11 DIP glyph's ink box", $"{bad} sizes do not");
+    var xamlText = File.ReadAllText(FindUp(Path.Combine("src", "Quill", "MainWindow.xaml")) ?? throw new FileNotFoundException("MainWindow.xaml"));
+    foreach (var nm in new[] { "SearchBtn", "OrderBtn" })
+        Check(Regex.IsMatch(xamlText, "x:Name=\"" + nm + "\" Padding=\"4,2\" Background=\"Transparent\" BorderThickness=\"0\""),
+              $"{nm} is a transparent, borderless 4,2-padded button with an 11 DIP FontIcon: no plate edge for the 1 DIP inset to cross, and the least size is 19 wide");
+}
 Console.WriteLine();
 
 // =====================================================================
@@ -177,7 +219,7 @@ Console.WriteLine("== 3. ONE TOKEN, ON EVERY PAPER x BOTH APP THEMES x THEMESOUR
 Console.WriteLine("the ground classes: SHELL (PageTheme.Surface / OnSurface - the top bar, writing bar, notebook panel, gallery), PANEL (PageTheme.Panel /");
 Console.WriteLine("OnPanel - Settings' ellipsis), BARS (PagePlate.Of(ground, Full) / PagePlate.Ink(ground) - the two code-built chrome bars), ACCENT (the");
 Console.WriteLine("accent '+' in the notebook panel: PageTheme.Accent under white). Gated per (ground x paper x theme): the mark is 1.25:1..2.5:1 against the");
-Console.WriteLine("plate (a quiet cue, not lost and not a second glyph - the owner's two pictures are 1.59 and 1.42), its L* is 20% +- 4 of the way from the");
+Console.WriteLine("plate (a quiet cue, not lost and not a second glyph - the owner's two pictures are 1.59 and 1.42), its L* is 20% (16% on a plate under L* 50) +- 4 of the way from the");
 Console.WriteLine("plate's to the ink's - or, where 20% would be under the 1.25:1 floor (a mid-tone plate with a white ink), the least walk that reaches it -");
 Console.WriteLine("it is not more saturated than the plate (channel spread <= the plate's + 3), and it is not the plate.");
 Console.WriteLine();
@@ -212,22 +254,23 @@ foreach (var (cls, of) in grounds)
             var mark = MarkOf(plate, ink);
             double ratio = Ratio(mark, plate);
             double lp = L(plate), li = L(ink), lm = L(mark);
-            double walk = Math.Abs(li - lp) < 1 ? 0.2 : (lm - lp) / (li - lp);
+            double mixP = PageTheme.MenuMarkMixOf(plate);
+            double walk = Math.Abs(li - lp) < 1 ? mixP : (lm - lp) / (li - lp);
             int over = Spread(mark) - Spread(plate);
             cases++;
             if (ratio < rmin) { rmin = ratio; rminAt = $"{pname}, {tname}"; }
             if (ratio > rmax) { rmax = ratio; rmaxAt = $"{pname}, {tname}"; }
             wmin = Math.Min(wmin, walk); wmax = Math.Max(wmax, walk); smax = Math.Max(smax, over);
             string what = $"{cls} / {pname} / {tname}: plate {Hex(plate)} ink {Hex(ink)} mark {Hex(mark)}";
-            bool floorBound = walk > 0.24;                 // the 20% walk was under the floor, so it went further
+            bool floorBound = walk > mixP + 0.04;          // the plate's own walk was under the floor, so it went further
             if (floorBound) floored++;
             bool okRatio = ratio >= PageTheme.MenuMarkFloor - 0.005 && ratio <= 2.5;
             bool okWalk = floorBound ? (walk <= 0.70 && ratio <= PageTheme.MenuMarkFloor + 0.04)
-                                     : Math.Abs(lm - (lp + (li - lp) * 0.20)) <= 4.0;
+                                     : Math.Abs(lm - (lp + (li - lp) * mixP)) <= 4.0;
             bool okSat = over <= 3;
             bool okDistinct = mark != plate;
             if (!okRatio) { Fail($"{what}: ratio {ratio:F2}:1 is outside {PageTheme.MenuMarkFloor}..2.5"); bad++; }
-            if (!okWalk) { Fail($"{what}: L* {lm:F1} is not 20% of the way from {lp:F1} to {li:F1}"); bad++; }
+            if (!okWalk) { Fail($"{what}: L* {lm:F1} is not {mixP * 100:0}% of the way from {lp:F1} to {li:F1}"); bad++; }
             if (!okSat) { Fail($"{what}: the mark is {over} channel-levels MORE saturated than its plate"); bad++; }
             if (!okDistinct) { Fail($"{what}: the mark IS the plate"); bad++; }
         }
@@ -384,8 +427,12 @@ Console.WriteLine("    own flyouts; MainWindow x9: the notebook tree and canvas 
 Console.WriteLine("    marked) and Ctrl+F opening SearchBtn's flyout, GallerySaveBtn and CalcConstBtn (text buttons, excluded). ContextFlyouts (pens, the eraser chip,");
 Console.WriteLine("    cards, pages) open on right-click, not on click: no triangle.");
 Console.WriteLine();
-Console.WriteLine($"  THE LIST: {attached.Count + 3} buttons carry the triangle ({attached.Count} in MainWindow.xaml incl. GallerySearchBtn, 3 built in code: ChromeBars AI,");
+Console.WriteLine($"  THE LIST: {attached.Count + 3} buttons are WIRED to carry the triangle ({attached.Count} in MainWindow.xaml incl. GallerySearchBtn, 3 built in code: ChromeBars AI,");
 Console.WriteLine($"  ChromeBars Import, Settings' ellipsis); {excludedXaml.Count + excludedText.Count + 1} are excluded with a reason (ZoomBtn, GallerySaveBtn, CalcConstBtn, ChromeUi.IconMenuButton).");
+Console.WriteLine("  WIRED is not SHOWN: a wired button shows one only when its MEASURED size qualifies (MenuMarkModel.Qualifies). Thirteen are 30 DIP or larger (top bar, writing bar, gallery, the");
+Console.WriteLine("  two chrome bars, Settings' ellipsis). SearchBtn and OrderBtn (about 21 x 20 by arithmetic, never measured) take the SMALL triangle (orchestrator default 3). The accent '+'");
+Console.WriteLine("  (AddMenuBtn: padding 10,4 round a 12 DIP icon, about 32 x 24 by arithmetic = 1.33:1) is wider than the builders' 1.25:1 squareness rule and so shows NONE unless the screen");
+Console.WriteLine("  measures it squarer - PARKED for the owner (raise MenuMarkModel.MaxAspect to 1.4 and it carries one). The first round's 'sixteen carry a triangle' was wrong in normal mode.");
 Console.WriteLine();
 
 // =====================================================================
@@ -411,7 +458,7 @@ Console.WriteLine("  the run, a deletion or a rewording fails it. A pin proves n
                     "host.Children.Add(inner); b.Padding = new Thickness(0); host.Children.Add(tri); b.Content = host;" }),
         ("Wrap's Fit decides on the MEASURED size through MenuMarkModel.Qualifies, takes the leg from MenuMarkModel.Leg, and shows or collapses the triangle by it (T7)",
             "private static void Wrap(Button b, Mark mark)",
-            new[] { "double w = b.ActualWidth, h = b.ActualHeight; bool show = MenuMarkModel.Qualifies(w, h); if (show) { double leg = MenuMarkModel.Leg(w, h); if (tri.Width != leg) { Resize(tri, leg); } } tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;",
+            new[] { "double w = b.ActualWidth, h = b.ActualHeight; bool show = MenuMarkModel.Qualifies(w, h); if (show) { double leg = MenuMarkModel.Leg(w, h); double inset = MenuMarkModel.InsetOf(w, h); if (tri.Width != leg) { Resize(tri, leg); } tri.Margin = new Thickness(0, 0, inset, inset); } tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;",
                     "b.SizeChanged += (_, _) => Fit();" }),
         ("the triangle is drawn geometry that a click goes through (T9) and stands in the bottom-right corner, MenuMarkModel.Inset in",
             "private static Polygon Triangle(double leg)",

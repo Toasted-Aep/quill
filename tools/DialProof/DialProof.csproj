@@ -28,6 +28,14 @@
                              first finger's gesture and never pinched)
          -p:Negative=SETTINGS  Settings' slider track and thumb are the stock
                              WinUI ones (not ChromeUi.PaneSlider's)
+         -p:Negative=SEAT    the first round's seat: floored against the shadow only,
+                             1.5:1 off the ring on Blueprint, Brown Paper and
+                             Darkprint (orchestrator default 1)
+         -p:Negative=POP     the popped sector filled with the SHELL's ink, 1.09:1
+                             off a white ring under the default dark shell
+                             (orchestrator default 1)
+         -p:Negative=PLUS    the empty cell's + at its old 45% opacity, 2.34:1 on
+                             Blueprint (orchestrator default 8)
          -p:Negative=COMMIT  a lifted pinch is never remembered (the reviewer's P7:
                              "changed" is always false)
          -p:Negative=RESTING a pinch may start while the first finger scrubs or

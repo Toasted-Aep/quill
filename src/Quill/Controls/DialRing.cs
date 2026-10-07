@@ -266,7 +266,8 @@ public static class DialRing
     /// <see cref="ToolWheel"/> asks for this per repaint and the answer is cached
     /// by the colour's bytes.</summary>
     public readonly record struct Look(Color Fill, Color Hover, Color Separator, Color Edge,
-                                       Color LabelInk, int PeakAlpha);
+                                       Color LabelInk, int PeakAlpha,
+                                       Color Seat, Color PopFill, Color PopLabel, double PlusOpacity);
 
     private static readonly System.Collections.Generic.Dictionary<uint, Look> Cache = new();
 
@@ -277,11 +278,109 @@ public static class DialRing
         {
             if (Cache.TryGetValue(key, out var hit)) return hit;
             var look = new Look(Fill(ground), HoverFill(ground), Separator(ground), Edge(ground),
-                                LabelInk(ground), GrainPeakAlpha(ground));
+                                LabelInk(ground), GrainPeakAlpha(ground),
+                                Seat(ground), PopFill(ground), PopLabel(ground), PlusOpacity(ground));
             if (Cache.Count > 64) Cache.Clear();      // a colour picker drags through thousands
             Cache[key] = look;
             return look;
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Orchestrator defaults 1 and 8 (2026-10-07, owner may overrule): the tool
+    // seats, the popped sector and the empty cell's + stand on / against the RING,
+    // which is the page's colour, and are keyed to the PAGE like the rest of it.
+    // ---------------------------------------------------------------------
+
+    /// <summary>The seat's floor against the ring: the same 2:1 as §34's floor
+    /// against the shadow (<see cref="PagePlate.SeatFloor"/>), now measured on what
+    /// the seat really stands on, at BOTH ends of the grain.</summary>
+    public const double SeatFloor = PagePlate.SeatFloor;
+
+    /// <summary>The empty cell's + (non-text mark): WCAG's 3:1.</summary>
+    public const double PlusFloor = 3.0;
+
+    /// <summary>The + of an empty cell has always been the label ink at 45%
+    /// opacity; this is where the search starts and it stays at that wherever 45%
+    /// already clears <see cref="PlusFloor"/>.</summary>
+    public const double PlusOpacity0 = 0.45;
+
+    private static double SeatWorst(Color seat, Color ground)
+    {
+        var (flat, peak) = Pixels(ground);
+        return Math.Min(PagePlate.Contrast(seat, flat), PagePlate.Contrast(seat, peak));
+    }
+
+    /// <summary>DEFAULT 1, THE TOOL SEATS: <see cref="PagePlate.Seat(Color)"/> -
+    /// §34's seat, floored at 2:1 against the dial's SHADOW over the page, which
+    /// is what a seat stood on while the ring was transparent - moved along L*
+    /// (the way §29/§34 move it, hue and chroma kept) only as far as it takes to
+    /// stand <see cref="SeatFloor"/> off the RING, at the flat colour and at the
+    /// grain's strongest pixel. Where §34's seat already clears (the six white
+    /// stocks: about 3.05:1) it is returned UNTOUCHED, byte for byte; on Blueprint,
+    /// Brown Paper and Darkprint, where it stood 1.5:1 to 1.8:1 off the ring, it
+    /// moves.</summary>
+    public static Color Seat(Color ground)
+    {
+        var seat = PagePlate.Seat(ground);
+        if (SeatWorst(seat, ground) >= SeatFloor) return seat;
+        var (flat, _) = Pixels(ground);
+        double lg = PageTheme.Lightness(flat);
+        double gap = PageTheme.Lightness(seat) - lg;
+        double dir = gap > 0 ? 1 : gap < 0 ? -1 : (PagePlate.BaseIsDark(ground) ? 1 : -1);
+        return Lift(seat, ground, dir) ?? Lift(seat, ground, -dir) ?? seat;
+    }
+
+    /// <summary>The least move of <paramref name="seat"/> along L* in
+    /// <paramref name="dir"/> that clears the floor against both ring pixels; null
+    /// when the far end cannot (the caller tries the other side). Bisection on a
+    /// value that is only ever kept once MEASURED to clear.</summary>
+    private static Color? Lift(Color seat, Color ground, double dir)
+    {
+        double lo = PageTheme.Lightness(seat), hi = dir > 0 ? 100 : 0;
+        if (SeatWorst(PageTheme.WithLightness(seat, hi), ground) < SeatFloor) return null;
+        for (int i = 0; i < 32; i++)
+        {
+            double mid = (lo + hi) / 2;
+            if (SeatWorst(PageTheme.WithLightness(seat, mid), ground) >= SeatFloor) hi = mid; else lo = mid;
+        }
+        return PageTheme.WithLightness(seat, hi);
+    }
+
+    /// <summary>DEFAULT 1, THE POPPED SECTOR'S FILL: the PAGE's ink
+    /// (<see cref="PageInk"/>, i.e. <c>PageTheme.OnPage</c>), not the shell's
+    /// <c>OnSurface</c>. The two are the same colour wherever the page and the app
+    /// theme agree which side of the line they are on (so nothing changes there);
+    /// where they do not - the default dark shell over a white page - the shell's
+    /// near-white fill stood 1.09:1 off the white ring.</summary>
+    public static Color PopFill(Color ground) => PageInk(ground);
+
+    /// <summary>DEFAULT 1, THE POPPED SECTOR'S LABEL: the page's raised surface
+    /// (<c>PageTheme.PageSurface</c>'s own rule), moved along L* only as far as
+    /// <see cref="TextFloor"/> needs against the pop fill. Byte-identical to the
+    /// shell's <c>Surface</c> wherever the grounds agree and it already clears
+    /// (Plain White and every other light stock).</summary>
+    public static Color PopLabel(Color ground) =>
+        PageTheme.LegibleOn(PageTheme.RaisedOf(ground), TextFloor, PopFill(ground));
+
+    /// <summary>DEFAULT 8, THE EMPTY CELL'S +: the opacity of the + (the label ink),
+    /// <see cref="PlusOpacity0"/> wherever that already stands
+    /// <see cref="PlusFloor"/> off the ring at both ends of the grain, otherwise the
+    /// least opacity in 5% steps that does (never above 1). It was 2.34:1 on
+    /// Blueprint.</summary>
+    public static double PlusOpacity(Color ground)
+    {
+        var (flat, peak) = Pixels(ground);
+        var ink = LabelInk(ground);
+        for (int step = 0; step <= 11; step++)
+        {
+            double a = Math.Min(1.0, PlusOpacity0 + step * 0.05);
+            byte al = (byte)Math.Round(255 * a);
+            double worst = Math.Min(PagePlate.Contrast(PageTheme.Over(PageTheme.WithAlpha(ink, al), flat), flat),
+                                    PagePlate.Contrast(PageTheme.Over(PageTheme.WithAlpha(ink, al), peak), peak));
+            if (worst >= PlusFloor || a >= 1.0) return a;
+        }
+        return 1.0;
     }
 
     /// <summary>The ink a size label (or the muted + of an empty cell) is drawn

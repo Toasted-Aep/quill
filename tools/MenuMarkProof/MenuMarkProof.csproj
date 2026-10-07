@@ -19,6 +19,12 @@
                              per-site pin list is one short)
          -p:Negative=WIDE    the squareness rule is gone: a wide button qualifies
          -p:Negative=GLYPH   the leg is 0.5 of the button (it runs into a glyph)
+         -p:Negative=MIX20   the first round's token: 20% on a dark plate too, which
+                             lands 9 levels paler than the owner's black picture
+                             (orchestrator default 2: 16% on a dark plate)
+         -p:Negative=SMALL   no small tier: a button under 24 DIP carries no
+                             triangle (the first round; orchestrator default 3
+                             gives Search and Order a smaller one)
          -p:Negative=WRAP    MenuMark.cs with the reviewer's three surviving
                              mutants applied in memory: the size rule skipped
                              (T7), the button's padding left on (T12), the

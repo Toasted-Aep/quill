@@ -149,6 +149,32 @@ PinchTake DownOf(DialPinch p, uint id, uint? first, bool resting, double scale)
 #endif
 }
 
+Color SeatOf(Color pg)
+{
+#if NEGATIVE_SEAT
+    return PagePlate.Seat(pg);                                  // the first round: floored against the shadow only
+#else
+    return DialRing.Seat(pg);
+#endif
+}
+Color PopFillOf(Color pg, Color shell)
+{
+#if NEGATIVE_POP
+    PageTheme.SetGrounds(shell, pg);
+    return PageTheme.OnSurface;                                 // the first round: the SHELL's ink
+#else
+    return DialRing.PopFill(pg);
+#endif
+}
+double PlusOf(Color pg)
+{
+#if NEGATIVE_PLUS
+    return 0.45;                                                // the + at its old opacity
+#else
+    return DialRing.PlusOpacity(pg);
+#endif
+}
+
 // What a lifted pinch writes, and whether the first finger was still resting: the decisions ToolWheel.EndPinch / TryPinch take.
 (double Value, bool Changed) CommitOf(double stored, double scale)
 {
@@ -218,6 +244,12 @@ Console.WriteLine("***NEGATIVE CONTROL: a second finger re-arms the one-pointer 
 Console.WriteLine("***NEGATIVE CONTROL: Settings' slider uses the stock WinUI track***");
 #elif NEGATIVE_ANCHOR
 Console.WriteLine("***NEGATIVE CONTROL: the dial's flyouts are anchored with the unscaled numbers (right only at 100 %)***");
+#elif NEGATIVE_SEAT
+Console.WriteLine("***NEGATIVE CONTROL: the first round's seat (floored against the shadow only)***");
+#elif NEGATIVE_POP
+Console.WriteLine("***NEGATIVE CONTROL: the popped sector filled with the shell's ink***");
+#elif NEGATIVE_PLUS
+Console.WriteLine("***NEGATIVE CONTROL: the empty cell's + at its old 45 % opacity***");
 #elif NEGATIVE_COMMIT
 Console.WriteLine("***NEGATIVE CONTROL: a lifted pinch is never remembered (P7)***");
 #elif NEGATIVE_RESTING
@@ -304,9 +336,9 @@ Console.WriteLine();
 // =====================================================================
 Console.WriteLine("== 2. THE RING STILL READS AS TEN BUTTONS: hover, separators, outer hairline, labels ==");
 Console.WriteLine($"floors: hover step >= {DialRing.HoverFloor} L* (the old comments measured 4.75 to 5.28 on the light grounds); a separator {DialRing.SeparatorFloor} L*");
-Console.WriteLine($"and the outer hairline {DialRing.EdgeFloor} L* off the ring's WORST (strongest-grain) pixel; a size label >= {DialRing.TextFloor}:1 on both ends of the grain.");
+Console.WriteLine($"and the outer hairline {DialRing.EdgeFloor} L* off the ring's WORST (strongest-grain) pixel; a size label >= {DialRing.TextFloor}:1 and the empty cell's + >= {DialRing.PlusFloor}:1 on both ends of the grain.");
 Console.WriteLine();
-Console.WriteLine("| paper | app theme | hover wash | hover step | separator | sep dL* | edge | edge dL* | label ink | label worst | + at 45 % worst |");
+Console.WriteLine("| paper | app theme | hover wash | hover step | separator | sep dL* | edge | edge dL* | label ink | label worst | + worst (its opacity) |");
 Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|");
 double minHover = 99, minSep = 99, minEdge = 99, minLabel = 99, minPlus = 99;
 string minHoverAt = "", minSepAt = "", minEdgeAt = "", minLabelAt = "", minPlusAt = "";
@@ -326,11 +358,11 @@ foreach (var (name, pg) in papers)
         double sepStep = Math.Min(Math.Abs(L(Over(look.Separator, flat)) - L(flat)), Math.Abs(L(Over(look.Separator, peak)) - L(peak)));
         double edgeStep = Math.Min(Math.Abs(L(Over(look.Edge, flat)) - L(flat)), Math.Abs(L(Over(look.Edge, peak)) - L(peak)));
         double labelWorst = Math.Min(Ratio(look.LabelInk, flat), Ratio(look.LabelInk, peak));
-        // the + of an empty cell: the label ink at its 45 % opacity, over the ring (3:1 is the non-text floor)
-        var plusOn = (Color bg) => Ratio(Over(PageTheme.WithAlpha(look.LabelInk, (byte)Math.Round(255 * 0.45)), bg), bg);
+        // the + of an empty cell: the label ink at its opacity (DialRing.PlusOpacity, orchestrator default 8), over the ring; 3:1 is the non-text floor
+        var plusOn = (Color bg) => Ratio(Over(PageTheme.WithAlpha(look.LabelInk, (byte)Math.Round(255 * PlusOf(pg))), bg), bg);
         double plusWorst = Math.Min(plusOn(flat), plusOn(peak));
 
-        bool bad = step < DialRing.HoverFloor || sepStep < DialRing.SeparatorFloor - 0.05 || edgeStep < DialRing.EdgeFloor - 0.05 || labelWorst < DialRing.TextFloor;
+        bool bad = step < DialRing.HoverFloor || sepStep < DialRing.SeparatorFloor - 0.05 || edgeStep < DialRing.EdgeFloor - 0.05 || labelWorst < DialRing.TextFloor || plusWorst < DialRing.PlusFloor - 0.005;
         string at = $"{name}, {sname}";
         if (step < minHover) { minHover = step; minHoverAt = at; }
         if (sepStep < minSep) { minSep = sepStep; minSepAt = at; }
@@ -341,38 +373,85 @@ foreach (var (name, pg) in papers)
         if (sepStep < DialRing.SeparatorFloor - 0.05) Fail($"{at}: a separator stands only {sepStep:F2} L* off the ring");
         if (edgeStep < DialRing.EdgeFloor - 0.05) Fail($"{at}: the outer hairline stands only {edgeStep:F2} L* off the ring");
         if (labelWorst < DialRing.TextFloor) Fail($"{at}: a size label is {labelWorst:F2}:1 on the ring's worst pixel (floor {DialRing.TextFloor})");
+        if (plusWorst < DialRing.PlusFloor - 0.005) Fail($"{at}: the empty cell's + is {plusWorst:F2}:1 on the ring's worst pixel (floor {DialRing.PlusFloor})");
         // Everything above must be independent of the shell.
         var again = DialRing.For(pg);
         if (!again.Equals(look)) Fail($"{at}: the ring's look changed with the shell");
-        Console.WriteLine($"| {name} | {sname} | `{Hex(hover)}` | {step:F2} L* | `{Hex(Over(look.Separator, flat))}` a{look.Separator.A} | {sepStep:F1} | a{look.Edge.A} | {edgeStep:F1} | `{Hex(look.LabelInk)}` | {labelWorst:F2}:1 | {plusWorst:F2}:1 |{(bad ? "  <- FAILS" : "")}");
+        Console.WriteLine($"| {name} | {sname} | `{Hex(hover)}` | {step:F2} L* | `{Hex(Over(look.Separator, flat))}` a{look.Separator.A} | {sepStep:F1} | a{look.Edge.A} | {edgeStep:F1} | `{Hex(look.LabelInk)}` | {labelWorst:F2}:1 | {plusWorst:F2}:1 ({PlusOf(pg) * 100:0} %) |{(bad ? "  <- FAILS" : "")}");
     }
 }
 Console.WriteLine();
 Console.WriteLine($"  weakest hover step {minHover:F2} L* ({minHoverAt}); weakest separator {minSep:F2} L* ({minSepAt}); weakest outer hairline {minEdge:F2} L* ({minEdgeAt})");
-Console.WriteLine($"  weakest label {minLabel:F2}:1 ({minLabelAt}); the empty cell's + at 45 % opacity {minPlus:F2}:1 ({minPlusAt}) - reported, not gated (a placeholder)");
+Console.WriteLine($"  weakest label {minLabel:F2}:1 ({minLabelAt}); the empty cell's + {minPlus:F2}:1 ({minPlusAt}) - gated at {DialRing.PlusFloor}:1 since orchestrator default 8 (it was 2.34:1 on Blueprint at 45 %)");
 Console.WriteLine();
 
 // =====================================================================
-// 3. WHAT THE RULING LEAVES ALONE - reported, not gated
+// 3. SEATS, THE POPPED SECTOR AND THE EMPTY +: keyed to the PAGE
 // =====================================================================
-Console.WriteLine("== 3. SEATS AND THE POPPED SECTOR (unchanged by the ruling; what they now stand on, reported) ==");
-Console.WriteLine("The seat is PagePlate.Seat(page), floored at 2:1 against the SHADOW over the page (§34) because, with a transparent ring, that is what it stood on.");
-Console.WriteLine("It now stands on the ring: the page's colour. The popped sector is the SHELL's ink (§1.2), unchanged. Neither is changed here; the numbers are for the owner.");
+Console.WriteLine("== 3. SEATS, THE POPPED SECTOR AND THE EMPTY CELL'S + ON THE PAGE-COLOURED RING (orchestrator defaults 1 and 8, 2026-10-07; the owner may overrule) ==");
+Console.WriteLine("The first round left these as they were and reported them: against the new ring the seat stood 1.51 to 1.81:1 off it on Blueprint, Brown Paper and Darkprint (§34 floored it");
+Console.WriteLine("against the SHADOW, which the opaque ring now hides); the popped sector was the SHELL's ink, 1.09:1 off a white ring under the default dark shell; the + was 2.34:1 on Blueprint.");
+Console.WriteLine($"Now: the seat is PagePlate.Seat moved only as far as it takes to stand {DialRing.SeatFloor}:1 off the ring at both ends of the grain (byte-identical where it already does);");
+Console.WriteLine("the popped sector is the PAGE's ink (PageTheme.OnPage - the shell's OnSurface wherever page and app theme agree), its label the page's raised surface held to 4.5:1 on it;");
+Console.WriteLine($"the + keeps its 45 % opacity where that stands {DialRing.PlusFloor}:1 off the ring and is raised in 5 % steps where not.");
 Console.WriteLine();
-Console.WriteLine("| paper | seat | seat vs ring (flat) | vs ring (grain peak) | was: vs shadow | popped sector vs ring, dark shell | light shell | ThemeSource Page |");
-Console.WriteLine("|---|---|---|---|---|---|---|---|");
+Console.WriteLine("| paper | was (§34) | its worst vs the ring | seat now | vs flat | vs grain peak | moved | pop fill vs ring, worst of 3 themes | pop on the default dark shell WAS | pop label vs pop, worst | + opacity | + worst |");
+Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
+var movedPapers = new List<string>();
+int popIdentical = 0, popAgreeCases = 0, labelIdentical = 0, labelCases = 0;
 foreach (var (name, pg) in papers)
 {
     var (flat, peak) = DialRing.Pixels(pg);
-    var seat = PagePlate.Seat(pg);
-    string PopVs(Color? shellOpt)
+    var was = PagePlate.Seat(pg);
+    double wasWorst = Math.Min(Ratio(was, flat), Ratio(was, peak));
+    var seat = SeatOf(pg);
+    double sf = Ratio(seat, flat), sp = Ratio(seat, peak);
+    bool mv = !seat.Equals(was);
+    if (mv) movedPapers.Add(name);
+    if (Math.Min(sf, sp) < DialRing.SeatFloor - 1e-6) Fail($"{name}: the seat {Hex(seat)} stands {Math.Min(sf, sp):F2}:1 off the ring (floor {DialRing.SeatFloor})");
+    if (!mv && wasWorst < DialRing.SeatFloor) Fail($"{name}: unchanged seat is under the floor");
+    if (mv && wasWorst >= DialRing.SeatFloor) Fail($"{name}: the seat moved although §34's already stood {wasWorst:F2}:1 off the ring");
+
+    double popWorst = 99, labelWorst = 99;
+    string popWas = "";
+    foreach (var (sname, shellOpt) in themeSources)
     {
-        PageTheme.SetGrounds(shellOpt ?? pg, pg);
-        return $"{Ratio(PageTheme.OnSurface, flat):F2}:1";
+        var shell = shellOpt ?? pg;
+        var pop = PopFillOf(pg, shell);
+        PageTheme.SetGrounds(shell, pg);
+        double r = Math.Min(Ratio(pop, flat), Ratio(pop, peak));
+        popWorst = Math.Min(popWorst, r);
+        if (r < 3.0) Fail($"{name}, {sname}: the popped sector {Hex(pop)} stands only {r:F2}:1 off the ring (non-text floor 3:1)");
+        if (sname.StartsWith("dark")) popWas = $"{Math.Min(Ratio(PageTheme.OnSurface, flat), Ratio(PageTheme.OnSurface, peak)):F2}:1";
+        if (PageTheme.IsDark == PageTheme.PageIsDark)
+        {
+            popAgreeCases++;
+            if (pop.Equals(PageTheme.OnSurface)) popIdentical++;
+            else Fail($"{name}, {sname}: shell and page agree but the popped sector {Hex(pop)} is not the shell's own {Hex(PageTheme.OnSurface)}");
+        }
+        var lab = DialRing.PopLabel(pg);
+        double lr = Ratio(lab, pop);
+        labelWorst = Math.Min(labelWorst, lr);
+        if (lr < DialRing.TextFloor - 0.005) Fail($"{name}, {sname}: the popped sector's label {Hex(lab)} is {lr:F2}:1 on its fill (text floor {DialRing.TextFloor})");
+        if (sname.StartsWith("ThemeSource") && Ratio(PageTheme.Surface, pop) >= DialRing.TextFloor)
+        {
+            labelCases++;
+            if (lab.Equals(PageTheme.Surface)) labelIdentical++;
+            else Fail($"{name}: under ThemeSource Page the shell's own Surface {Hex(PageTheme.Surface)} already clears {DialRing.TextFloor}:1 but the label is {Hex(lab)}");
+        }
     }
-    string a = PopVs(themeSources[0].Shell), b = PopVs(themeSources[1].Shell), c = PopVs(null);
-    Console.WriteLine($"| {name} | `{Hex(seat)}` | {Ratio(seat, flat):F2}:1 | {Ratio(seat, peak):F2}:1 | {Ratio(seat, PagePlate.SeatBackdrop(pg)):F2}:1 | {a} | {b} | {c} |");
+    double po = PlusOf(pg);
+    var li = DialRing.LabelInk(pg);
+    double pw = Math.Min(Ratio(Over(PageTheme.WithAlpha(li, (byte)Math.Round(255 * po)), flat), flat), Ratio(Over(PageTheme.WithAlpha(li, (byte)Math.Round(255 * po)), peak), peak));
+    Console.WriteLine($"| {name} | `{Hex(was)}` | {wasWorst:F2}:1 | `{Hex(seat)}` | {sf:F2}:1 | {sp:F2}:1 | {(mv ? "YES" : "no")} | {popWorst:F2}:1 | {popWas} | {labelWorst:F2}:1 | {po * 100:0} % | {pw:F2}:1 |");
 }
+Console.WriteLine();
+Console.WriteLine($"  seats that moved: {string.Join(", ", movedPapers)} ({movedPapers.Count} of {papers.Length}); the others are byte-identical to §34's.");
+Console.WriteLine($"  popped sector byte-identical to the shell's OnSurface in {popIdentical} of the {popAgreeCases} (paper, app theme) cases where the page and the app theme agree; its label byte-identical to the shell's Surface in {labelIdentical} of {labelCases} ThemeSource Page cases where that already clears 4.5:1.");
+Check(popAgreeCases > 0 && popIdentical == popAgreeCases, "wherever the page and the app theme agree the popped sector is exactly what it was");
+Check(labelCases > 0 && labelIdentical == labelCases, "and so is its label where the shell's own surface already reads on it");
+Check(!movedPapers.Contains("PlainWhite") && !movedPapers.Contains("default page #FAF9F5"), "the white stocks' seats (about 3.05:1 off the ring) are untouched");
+Check(movedPapers.Count > 0, "and the seats that stood under the floor off the ring did move (Blueprint, Brown Paper, Darkprint)");
 Console.WriteLine();
 
 // =====================================================================
@@ -816,8 +895,14 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                   "var hoverFill = look.Hover;",
                   "_ringEdge.Stroke = new SolidColorBrush(look.Edge);",
                   "_sep[i].Stroke = new SolidColorBrush(look.Separator);",
-                  "_label[i].Foreground = new SolidColorBrush(act ? surface : look.LabelInk);",
+                  "_label[i].Foreground = new SolidColorBrush(act ? look.PopLabel : look.LabelInk);",
                   "SyncGrain(PageGround);")),
+        ("ToolWheel.Refresh keys the popped sector (its fill and its label), the empty + and the seats to the PAGE (orchestrator defaults 1 and 8)",
+            (PinIn(wheel, "public void Refresh()", "_pop.Fill = new SolidColorBrush(look.PopFill);").Ok
+             && PinIn(wheel, "public void Refresh()", "double a = live ? 1 : empty ? look.PlusOpacity : 0;").Ok
+             && PinIn(wheel, "private Color SeatFor()", "=> DialRing.For(PageGround).Seat;").Ok
+             && AbsentIn(wheel, "public void Refresh()", "_pop.Fill = new SolidColorBrush(onSurface)", "empty ? 0.45", "act ? surface").Ok
+             && Count(wheel, "PagePlate.Seat(") == 0, "the popped sector, the + or a seat is keyed to the shell or to §34's shadow again")),
         ("ToolWheel.Refresh no longer has the dark branch or the shell's ring grey",
             AbsentIn(wheel, "public void Refresh()", "PagePlate.RingFill", "Colors.Transparent : PagePlate", "PageTheme.WithAlpha(onSurface, 92)", "dark ?")),
         ("ToolWheel.Refresh paints a sector at full opacity (never transparent) and washes only a live one",

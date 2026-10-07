@@ -1558,9 +1558,9 @@ public sealed class ToolWheel
             // §60: a label stands on the ring (the page's colour), so it takes the
             // ring's own ink - pure white or black, >= 4.5:1 on every grain pixel
             // - and the popped sector's label keeps §1.2's (its fill is unchanged).
-            _label[i].Foreground = new SolidColorBrush(act ? surface : look.LabelInk);
+            _label[i].Foreground = new SolidColorBrush(act ? look.PopLabel : look.LabelInk);       // default 1: the pop's label is the PAGE's
 
-            double a = live ? 1 : empty ? 0.45 : 0;
+            double a = live ? 1 : empty ? look.PlusOpacity : 0;       // default 8: the + holds 3:1 off the ring on every paper
             _mark[i].Opacity = a;
             _label[i].Opacity = live ? 1 : 0;
 
@@ -1594,7 +1594,7 @@ public sealed class ToolWheel
         if (active >= 0)
         {
             _pop.Data = PopGeometry(active);
-            _pop.Fill = new SolidColorBrush(onSurface);
+            _pop.Fill = new SolidColorBrush(look.PopFill);       // default 1: the PAGE's ink, not the shell's
             _pop.Visibility = Visibility.Visible;
             // A SECOND geometry, not the same instance: WinUI's one-parent
             // rule covers Geometry too, and sharing it throws mid-Refresh.
@@ -3469,7 +3469,7 @@ public sealed class ToolWheel
     /// byte-identical, on their own measurements rather than on a gate. See
     /// <see cref="PagePlate.Seat(Color)"/> and
     /// <see cref="PagePlate.SeatBackdrop"/>.</para></summary>
-    private Color SeatFor() => PagePlate.Seat(PageGround);
+    private Color SeatFor() => DialRing.For(PageGround).Seat;
 
     /// <summary>The live page's ground - the paper the user is drawing on.
     ///

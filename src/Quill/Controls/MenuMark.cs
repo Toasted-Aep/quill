@@ -132,7 +132,9 @@ internal static class MenuMark
             if (show)
             {
                 double leg = MenuMarkModel.Leg(w, h);
+                double inset = MenuMarkModel.InsetOf(w, h);
                 if (tri.Width != leg) { Resize(tri, leg); }
+                tri.Margin = new Thickness(0, 0, inset, inset);
             }
             tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }

@@ -30,8 +30,14 @@ namespace Quill.Controls;
 ///
 /// <para><b>Which buttons.</b> "Square" is decided on the MEASURED size of the
 /// live button (<see cref="Qualifies"/>), not on a list of names: a button
-/// that opens a menu and is wide (the Zoom drop-down, a text button) or tiny
-/// gets no triangle, and touch mode's 44 x 42 minimum is still square. The list
+/// that opens a menu and is wide (the Zoom drop-down, a text button) gets no
+/// triangle, and touch mode's 44 x 42 minimum is still square. *The first round
+/// also withheld it from a button under 24 DIP (the notebook panel's Search and
+/// Order, about 21 x 20 by arithmetic): that floor was the builders' own. The
+/// orchestrator's default 3 (2026-10-07, owner may overrule) gives such a
+/// button a SMALLER triangle (<see cref="SmallLeg"/>, <see cref="SmallInset"/>)
+/// so every square menu button carries the cue; only a button under
+/// <see cref="MinSide"/> has none.* The list
 /// of buttons that CARRY the mark is <c>MainWindow.AttachMenuMarks</c> plus the
 /// two code-built bars; <c>tools/MenuMarkProof</c> section 3 enumerates every
 /// flyout-owning button in the source and fails on one that is neither marked
@@ -40,8 +46,23 @@ namespace Quill.Controls;
 public static class MenuMarkModel
 {
     /// <summary>A button whose shorter side is under this carries no triangle:
-    /// a leg of <see cref="MinLeg"/> plus the inset would meet the glyph.</summary>
-    public const double MinSide = 24;
+    /// even the small triangle plus its inset would meet the glyph.</summary>
+    public const double MinSide = 16;
+
+    /// <summary>A button whose shorter side is under this is "small": it gets
+    /// <see cref="SmallLeg"/> and <see cref="SmallInset"/> instead of the
+    /// proportional leg (<see cref="LegFraction"/>, at least
+    /// <see cref="MinLeg"/>). 24 is where a 6 DIP leg and a 2 DIP inset stop
+    /// meeting a 14 DIP glyph.</summary>
+    public const double FullSide = 24;
+
+    /// <summary>The small triangle: a 4 DIP leg, its right angle 1 DIP in. *The
+    /// builders' own numbers (default 3 asks only for "a smaller triangle"),
+    /// sized so that a 19 x 19 button with a centred 11 DIP glyph - the least
+    /// Search and Order can be - still clears the glyph's ink box by 2 DIP of
+    /// summed offset; the screen run measures the real button.*</summary>
+    public const double SmallLeg = 4;
+    public const double SmallInset = 1;
 
     /// <summary>"Square" is a button no more than this much longer than it is
     /// high (or the other way round). The app's own icon buttons run from 1.00
@@ -80,9 +101,16 @@ public static class MenuMarkModel
         return lo >= MinSide && hi / lo <= MaxAspect;
     }
 
-    /// <summary>The triangle's leg, in DIP, for a button of this measured size.</summary>
+    /// <summary>The triangle's leg, in DIP, for a button of this measured size:
+    /// <see cref="SmallLeg"/> on a small button, otherwise the proportional leg.</summary>
     public static double Leg(double w, double h) =>
-        Math.Clamp(Math.Round(Math.Min(w, h) * LegFraction, MidpointRounding.AwayFromZero), MinLeg, MaxLeg);
+        Math.Min(w, h) < FullSide
+            ? SmallLeg
+            : Math.Clamp(Math.Round(Math.Min(w, h) * LegFraction, MidpointRounding.AwayFromZero), MinLeg, MaxLeg);
+
+    /// <summary>How far in from the button's edges the right angle stands:
+    /// <see cref="SmallInset"/> on a small button, otherwise <see cref="Inset"/>.</summary>
+    public static double InsetOf(double w, double h) => Math.Min(w, h) < FullSide ? SmallInset : Inset;
 
     /// <summary>The three corners in the triangle's own leg x leg box, origin
     /// top-left: the right angle is at the BOTTOM-RIGHT (<c>leg, leg</c>), the
@@ -101,10 +129,10 @@ public static class MenuMarkModel
     /// square root of two for the plain distance from the long edge.</summary>
     public static double GlyphClearance(double w, double h, double inkRight, double inkBottom)
     {
-        double leg = Leg(w, h);
-        // the right angle sits at (w - Inset, h - Inset); a point (x, y) is inside
-        // the triangle when (w-Inset-x) + (h-Inset-y) <= leg, x and y both inside it
-        double sum = (w - Inset - inkRight) + (h - Inset - inkBottom);
+        double leg = Leg(w, h), inset = InsetOf(w, h);
+        // the right angle sits at (w - inset, h - inset); a point (x, y) is inside
+        // the triangle when (w-inset-x) + (h-inset-y) <= leg, x and y both inside it
+        double sum = (w - inset - inkRight) + (h - inset - inkBottom);
         return sum - leg;
     }
 
