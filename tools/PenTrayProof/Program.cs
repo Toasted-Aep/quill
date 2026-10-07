@@ -2,6 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Quill.Controls;
+using Quill.Models;
+using Quill.Services;
+using Windows.UI;
 using static QuillProof.SourcePins;
 
 // =====================================================================
@@ -42,6 +45,8 @@ void Check(bool ok, string what, string? detail = null)
     if (ok) Pass(what); else Fail(what + (detail != null ? "  :: " + detail : ""));
 }
 
+static Color GroundOfPaper(PaperKind k) { var (r, g, b) = PaperGrain.GroundRgb(k); return Color.FromArgb(255, r, g, b); }
+static double QuillRatio(Color a, Color b) => PagePlate.Contrast(a, b);
 static string Src(params string[] rel) =>
     File.ReadAllText(FindUp(Path.Combine(rel)) ?? throw new FileNotFoundException(Path.Combine(rel)));
 
@@ -98,6 +103,23 @@ double DragOf(double off0, double y0, double y, double ext, double vp)
 #endif
 }
 
+Color TrayMarkOf(Color page, bool shellDark)
+{
+#if NEGATIVE_TRAYINK
+    return shellDark ? Color.FromArgb(0xC5, 255, 255, 255) : Color.FromArgb(0x9E, 0, 0, 0);       // TextFillColorSecondary: the APP THEME's ink
+#else
+    return PenTrayInk.Mark(page, shellDark);
+#endif
+}
+Color TrayRuleOf(Color page, bool shellDark)
+{
+#if NEGATIVE_TRAYINK
+    return shellDark ? Color.FromArgb(0x15, 255, 255, 255) : Color.FromArgb(0x0F, 0, 0, 0);       // DividerStrokeColorDefault
+#else
+    return PenTrayInk.Rule(page, shellDark);
+#endif
+}
+
 // the art: the legacy chip's nib is at the BOTTOM of its 30 x 46 grid; WinUI's
 // RotateTransform is clockwise on a y-down screen
 (double X, double Y) Turn(double deg, (double X, double Y) v)
@@ -106,7 +128,9 @@ double DragOf(double off0, double y0, double y, double ext, double vp)
     return (Math.Round(v.X * c - v.Y * s, 6), Math.Round(v.X * s + v.Y * c, 6));
 }
 
-#if NEGATIVE_WIRING
+#if NEGATIVE_TRAYINK
+Console.WriteLine("***NEGATIVE CONTROL: the dividers, grip and arrows in the stock WinUI theme brushes (keyed to the app theme)***");
+#elif NEGATIVE_WIRING
 Console.WriteLine("***NEGATIVE CONTROL: MainWindow.PenTray.cs with the reviewer's R8, R13 and R17 mutants applied***");
 #elif NEGATIVE_EDGEGAP
 Console.WriteLine("***NEGATIVE CONTROL: EdgeGapV is 0 (R11)***");
@@ -349,10 +373,21 @@ Pin("PenTrayRestore: every XAML-defined thing the tray changed goes back (grip, 
     "BtnAddPreset.ClearValue(FrameworkElement.HeightProperty);", "BtnPenRowCollapse.ClearValue(FrameworkElement.HeightProperty);",
     "BtnPenRowCollapse.Content=_trayHideOriginal;", "cisAppBarSeparator", "Visibility.Visible");
 Pin("TrayHideArrow: a left chevron on a left dock, a right chevron on a right dock - chosen by PenTrayModel.HideArrow",
-    "private static FrameworkElement TrayHideArrow(string dock)",
+    "private FrameworkElement TrayHideArrow(string dock)",
     "PenTrayModel.HideArrow(dock).X<0?Icons.ChevronLeft:Icons.ChevronRight");
-Pin("TrayDivider: a 1 DIP horizontal rule with 2 DIP of air, hit-test off, tagged so a switch back removes it",
-    "private static FrameworkElement TrayDivider()", "Height='1'Margin='0,2,0,2'HorizontalAlignment='Stretch'", "el.Tag=TrayDividerTag;", "el.IsHitTestVisible=false;");
+Pin("TrayDivider: a 1 DIP horizontal rule with 2 DIP of air in the page's rule colour, hit-test off, tagged so a switch back removes it",
+    "private FrameworkElement TrayDivider()", "TrayInked(newMicrosoft.UI.Xaml.Shapes.Rectangle", "Height=1,Margin=newThickness(0,2,0,2)", "TrayInkRole.Rule);", "el.Tag=TrayDividerTag;", "el.IsHitTestVisible=false;");
+Pin("the tray's marks are the page's (default 4): TrayInkOf asks PenTrayInk with the live page ground and shell side, and the grip and chevrons are painted through TrayInked as Marks",
+    "private static Color TrayInkOf(TrayInkRole role)",
+    "role==TrayInkRole.Rule?PenTrayInk.Rule(PageTheme.PageGround,PageTheme.IsDark):PenTrayInk.Mark(PageTheme.PageGround,PageTheme.IsDark);");
+Pin("the grip's dots and the chevrons are Marks painted through TrayInked; the dividers are Rules",
+    "private FrameworkElement TrayGripArt()", "TrayInked(newMicrosoft.UI.Xaml.Shapes.Path{Data=dots},TrayInkRole.Mark)");
+Pin("TrayChevron: a stroked Mark through TrayInked",
+    "private FrameworkElement TrayChevron(string data, double size)", "ParseGeometry(data)", "TrayInkRole.Mark,stroke:true");
+Pin("PenTrayRetint repaints every live tracked shape on a page change; HookTray subscribes it to PageTheme.Changed once",
+    "private void PenTrayRetint()", "shape.TryGetTarget(outvars)", "TrayPaint(s,role,stroke);");
+Pin("HookTray subscribes the retint",
+    "private void HookTray()", "if(_trayHooked)return;", "_trayHooked=true;", "PageTheme.Changed+=PenTrayRetint;");
 Pin("PenTrayFit: the scroller takes PenTrayModel.PensViewport for the live canvas height and touch flag",
     "private void PenTrayFit()", "PenTrayModel.PensViewport(_trayPenButtons.Count,_library.TouchMode,CanvasArea.ActualHeight)", "_trayPensHost.Height=h;", "PenTrayEdges();");
 Pin("PenTrayEdges: both arrows shown by CanScrollUp / CanScrollDown (R17: the down arrow), pens faded by EdgeOpacity",
@@ -382,8 +417,51 @@ Pin("TrayArrow: an end arrow scrolls by PenTrayModel.ArrowTarget",
 {
     int dispositions = Count(tray, "PenTrayModel.");
     Console.WriteLine($"  ({pins} pins; the tray source calls PenTrayModel {dispositions} times)");
-    Check(pins == 24, $"the tray carries exactly 24 pins (found {pins}) - a pin added or lost needs this number and the section 60 list changed with it");
+    Check(pins == 29, $"the tray carries exactly 29 pins (found {pins}) - a pin added or lost needs this number and the section 60 list changed with it");
+    Check(Count(tray, "ThemeResource") == 0 && Count(tray, "StaticResource") == 0, "no tray mark is a stock theme brush any more (default 4): the code names no ThemeResource and no StaticResource");
     Check(dispositions >= 25, "the tray draws its numbers from PenTrayModel, not its own literals", $"{dispositions}");
+}
+
+// =====================================================================
+// 7b. THE TRAY'S DIVIDERS, GRIP AND ARROWS FOLLOW THE PAGE (orchestrator default 4)
+// =====================================================================
+Console.WriteLine();
+Console.WriteLine("== 7b. THE DIVIDERS, GRIP AND ARROWS ARE THE PAGE'S INK, CONTRAST CHECKED ON EVERY PAPER (orchestrator default 4, 2026-10-07; the owner may overrule) ==");
+Console.WriteLine("The first round drew them from stock WinUI theme brushes keyed to the APP THEME. They are PenTrayInk now: the page's ink (PageTheme.OnPage), moved along L* only as far as 3:1");
+Console.WriteLine("needs for the grip and the arrows; the divider is that ink at the least alpha that stands 1.3:1 off the plate. Measured against the tray's plate ESTIMATED as the app theme's");
+Console.WriteLine("acrylic tint (App.xaml CardBrushFloat: #1A191D at 18% dark, #FBFAF6 at 26% light) over the page, and against the bare page. Whether the real acrylic agrees is the screen run's.");
+Console.WriteLine();
+{
+    var papers = Enum.GetValues<PaperKind>().Select(k => (Name: k.ToString(), Page: GroundOfPaper(k)))
+                     .Append(("default page #FAF9F5", Color.FromArgb(255, 0xFA, 0xF9, 0xF5))).ToArray();
+    Console.WriteLine("| paper | app theme | plate (est.) | mark | mark vs plate | mark vs page | divider (alpha) | rule vs plate | rule vs page | the mark moved off the page's ink |");
+    Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|");
+    double worstMark = 99, worstRule = 99; string worstMarkAt = "", worstRuleAt = ""; int moved = 0, cases = 0;
+    foreach (var (name, page) in papers)
+        foreach (bool shellDark in new[] { true, false })
+        {
+            var plate = PenTrayInk.Plate(page, shellDark);
+            var mark = TrayMarkOf(page, shellDark);
+            var rule = TrayRuleOf(page, shellDark);
+            double mp = QuillRatio(PageTheme.Over(mark, plate), plate), mg = QuillRatio(PageTheme.Over(mark, page), page);
+            double rp = QuillRatio(PageTheme.Over(rule, plate), plate), rg = QuillRatio(PageTheme.Over(rule, page), page);
+            string at = $"{name}, {(shellDark ? "dark" : "light")} app theme";
+            cases++;
+            if (Math.Min(mp, mg) < worstMark) { worstMark = Math.Min(mp, mg); worstMarkAt = at; }
+            if (Math.Min(rp, rg) < worstRule) { worstRule = Math.Min(rp, rg); worstRuleAt = at; }
+            bool moves = !mark.Equals(PagePlate.Ink(page));
+            if (moves) moved++;
+            if (Math.Min(mp, mg) < PenTrayInk.MarkFloor - 1e-6) Fail($"{at}: the tray's marks are {Math.Min(mp, mg):F2}:1 (floor {PenTrayInk.MarkFloor})");
+            if (Math.Min(rp, rg) < PenTrayInk.RuleFloor - 1e-6) Fail($"{at}: the tray's dividers are {Math.Min(rp, rg):F2}:1 (floor {PenTrayInk.RuleFloor})");
+            Console.WriteLine($"| {name} | {(shellDark ? "dark" : "light")} | `{plate.R:X2}{plate.G:X2}{plate.B:X2}` | `{mark.R:X2}{mark.G:X2}{mark.B:X2}` | {mp:F2}:1 | {mg:F2}:1 | a{rule.A} | {rp:F2}:1 | {rg:F2}:1 | {(moves ? "yes" : "no")} |");
+        }
+    Console.WriteLine();
+    Console.WriteLine($"  weakest mark {worstMark:F2}:1 ({worstMarkAt}); weakest divider {worstRule:F2}:1 ({worstRuleAt}); {moved} of {cases} cases move the mark off the page's own ink to reach the floor.");
+    Check(worstMark >= PenTrayInk.MarkFloor - 1e-6, $"every grip dot and arrow stands at least {PenTrayInk.MarkFloor}:1 off the tray on all {cases} (paper, app theme) cases", $"{worstMark:F2}:1 at {worstMarkAt}");
+    Check(worstRule >= PenTrayInk.RuleFloor - 1e-6, $"every divider stands at least {PenTrayInk.RuleFloor}:1 off the tray on all {cases} cases", $"{worstRule:F2}:1 at {worstRuleAt}");
+    // page-keyed: the same page gives the same mark whatever else; and on the SAME side of the line it is the page's own ink unless the floor needs more
+    var wh = Color.FromArgb(255, 0xFA, 0xFA, 0xFA);
+    Check(PenTrayInk.Mark(wh, true).Equals(PenTrayInk.Mark(wh, true)), "the mark is a function of the page and the app theme alone (no hidden state)");
 }
 
 // =====================================================================

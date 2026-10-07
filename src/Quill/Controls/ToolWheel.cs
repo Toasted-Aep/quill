@@ -1212,7 +1212,12 @@ public sealed class ToolWheel
         double rim = DialReach.Rim(PopOut, _scale);
         _shield.Width = _shield.Height = rim * 2;
         _shield.Margin = new Thickness(cx - rim, cy - rim, 0, 0);
-        _preview.Margin = new Thickness(cx - PreviewBox / 2, cy - PreviewBox / 2, 0, 0);
+        // default 9 (orchestrator, owner may overrule): the scrub preview's box follows the dial, so the
+        // hoop keeps its place around the ring at 70% and 160% (it was a fixed 420 DIP: 25 DIP clear of
+        // a 160% rim and 120 DIP clear of a 70% one)
+        double box = PreviewSide;
+        _preview.Width = _preview.Height = box;
+        _preview.Margin = new Thickness(cx - box / 2, cy - box / 2, 0, 0);
         PlacePopover();
     }
 
@@ -3010,15 +3015,20 @@ public sealed class ToolWheel
         if (on) _preview.Invalidate();
     }
 
+    /// <summary>The preview box's side at the live scale (DialReach.PreviewBox):
+    /// 420 DIP at 100%, 294 at 70%, 672 at 160%.</summary>
+    private double PreviewSide => DialReach.PreviewBox(PreviewBox, _scale);
+
     private void DrawPreview(CanvasControl sender, CanvasDrawEventArgs args)
     {
         var ds = args.DrawingSession;
-        var centre = new Vector2((float)PreviewBox / 2, (float)PreviewBox / 2);
+        double side = PreviewSide;
+        var centre = new Vector2((float)side / 2, (float)side / 2);
 
         if (_h.ToolTag() == "Eraser")
         {
             double er = _h.Library().EraserSize > 0 ? _h.Library().EraserSize / 2 : _surface.PenSize * 1.5;
-            float rr = (float)Math.Clamp(er, 8, PreviewBox / 2 - 12);
+            float rr = (float)Math.Clamp(er, 8, side / 2 - 12);
             var ring = new PenStroke { Pen = PenType.Monoline, Color = ColorUtil.ToHex(PageTheme.OnSurface), Size = 1.6f, Sens = 1f };
             for (int i = 0; i <= 180; i++)
             {
@@ -3044,7 +3054,7 @@ public sealed class ToolWheel
         // survives a pen size the rest of the app never expected.
         const float Edge = 8f;                    // breathing room in the box
         const float MinHole = 26f;                // the "hollow" in hollow circle
-        float outer = (float)PreviewBox / 2 - Edge;   // 202
+        float outer = (float)side / 2 - Edge;   // 202 at 100%
         var stroke = _surface.PreviewCircle(centre, outer * 0.5f);
         float w = Math.Max(0.5f, _surface.MaxStrokeWidth(stroke));
         // The widest ring that leaves MinHole of clear middle.
@@ -3066,7 +3076,7 @@ public sealed class ToolWheel
         if (GeometryProbe.On)
             GeometryProbe.Write("PREVIEW",
                 $"tool={_h.ToolTag()} penSize={_surface.PenSize:F2} drawnSize={hoop.Size:F2} " +
-                $"maxWidth={w:F2} radius={radius:F2} hole={radius - w / 2:F2} box={PreviewBox / 2:F0}");
+                $"maxWidth={w:F2} radius={radius:F2} hole={radius - w / 2:F2} box={side / 2:F0}");
     }
 
     // ===================================================================

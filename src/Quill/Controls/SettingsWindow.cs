@@ -204,6 +204,11 @@ public sealed class SettingsWindow
     // which is the reason the shorthands exist.
     private static Color Ink => PageTheme.OnPanel;
     private static Color Muted => PageTheme.OnPanelMuted;
+    // Orchestrator default 7 (2026-10-07, owner may overrule): every CAPTION in Settings is words someone has
+    // to read, so it takes §59.3's caption colour (4.5:1 on the panel on every paper and app theme), not
+    // OnPanelMuted, which measures 3.03:1 on Blueprint under a dark app theme. Muted stays for what is not a
+    // caption: the field tags beside inputs and the off state of a chip or an icon.
+    private static Color CaptionInk => PageTheme.OnPanelCaption;
     private static Color Line => PageTheme.PanelOutline;
     private static Color Accent => PageTheme.Accent;
     private static Color PanelFill => PageTheme.Panel;
@@ -3251,7 +3256,7 @@ public sealed class SettingsWindow
                             || t.FontSize >= 15;
                 bool caption = !head && t.FontSize <= 12.5;
                 t.FontSize = T(head ? SubHeadSize : caption ? CaptionSize : BodySize);
-                t.Foreground = B(caption ? Muted : Ink);
+                t.Foreground = B(caption ? CaptionInk : Ink);
                 // The dialog dimmed its captions with Opacity; this panel colours
                 // them, and the two together would double the fade.
                 t.Opacity = 1;
@@ -3413,7 +3418,7 @@ public sealed class SettingsWindow
     {
         Text = t,
         FontSize = T(CaptionSize),
-        Foreground = B(Muted),
+        Foreground = B(CaptionInk),
         TextWrapping = TextWrapping.Wrap,
         LineHeight = T(CaptionSize) * 1.4,
         Margin = new Thickness(0, 6, 0, 16),

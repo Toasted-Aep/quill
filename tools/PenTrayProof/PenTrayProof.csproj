@@ -35,6 +35,9 @@
                              never shown (R17)
          -p:Negative=EDGEGAP the model's EdgeGapV is 0 (R11): not tied to the
                              side dock's 24 + 24 margin
+         -p:Negative=TRAYINK the first round's stock WinUI theme brushes for the
+                             dividers, grip and arrows (keyed to the app theme,
+                             not the page; orchestrator default 4)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PenTrayProof/PenTrayProof.csproj -c Release [-p:Negative=X]
@@ -58,6 +61,12 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\Quill\Controls\PenTrayModel.cs" Link="PenTrayModel.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PenTrayInk.cs" Link="PenTrayInk.cs" />
+    <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
   </ItemGroup>
 

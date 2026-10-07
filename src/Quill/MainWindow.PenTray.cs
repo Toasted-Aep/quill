@@ -54,6 +54,41 @@ public sealed partial class MainWindow
     private readonly List<Button> _trayPenButtons = new();
     private const string TrayDividerTag = "quill-tray-divider";
 
+    // ---- the tray's own marks, keyed to the PAGE (orchestrator default 4) ------
+    // The dividers, the grip's dots and the arrows are drawn from PenTrayInk (the
+    // page's ink, held to a floor against the tray's plate and the bare page) and
+    // re-tinted whenever the page changes; the shapes are tracked weakly so a
+    // rebuilt tray does not leak the old ones.
+    private enum TrayInkRole { Rule, Mark }
+    private readonly List<(WeakReference<Microsoft.UI.Xaml.Shapes.Shape> Shape, TrayInkRole Role, bool Stroke)> _trayInks = new();
+
+    private static Color TrayInkOf(TrayInkRole role) =>
+        role == TrayInkRole.Rule ? PenTrayInk.Rule(PageTheme.PageGround, PageTheme.IsDark)
+                                 : PenTrayInk.Mark(PageTheme.PageGround, PageTheme.IsDark);
+
+    private static void TrayPaint(Microsoft.UI.Xaml.Shapes.Shape s, TrayInkRole role, bool stroke)
+    {
+        var brush = new SolidColorBrush(TrayInkOf(role));
+        if (stroke) s.Stroke = brush; else s.Fill = brush;
+    }
+
+    private T TrayInked<T>(T s, TrayInkRole role, bool stroke = false) where T : Microsoft.UI.Xaml.Shapes.Shape
+    {
+        _trayInks.Add((new WeakReference<Microsoft.UI.Xaml.Shapes.Shape>(s), role, stroke));
+        TrayPaint(s, role, stroke);
+        return s;
+    }
+
+    private void PenTrayRetint()
+    {
+        for (int i = _trayInks.Count - 1; i >= 0; i--)
+        {
+            var (shape, role, stroke) = _trayInks[i];
+            if (shape.TryGetTarget(out var s)) TrayPaint(s, role, stroke);
+            else _trayInks.RemoveAt(i);
+        }
+    }
+
     // ---- the pen-drag state (one pen at a time) ---------------------------
     private bool _trayDragArmed, _trayDragging;
     private uint _trayDragId;
@@ -250,6 +285,7 @@ public sealed partial class MainWindow
     {
         if (_trayHooked) return;
         _trayHooked = true;
+        PageTheme.Changed += PenTrayRetint;
         CanvasArea.SizeChanged += (_, _) => PenTrayFit();
         PenRow.SizeChanged += (_, _) => PenTrayFit();
         // a wheel notch over any part of the panel (the pens' own scroller takes
@@ -403,20 +439,13 @@ public sealed partial class MainWindow
     private static string Inv(double d) => d.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>A horizontal divider: a 1 DIP line with 2 DIP of air above and
-    /// below, in the divider colour the AppBarSeparator itself uses.</summary>
-    private static FrameworkElement TrayDivider()
+    /// below, in the page's ink at the least alpha that shows (PenTrayInk.Rule).</summary>
+    private FrameworkElement TrayDivider()
     {
-        FrameworkElement el;
-        try
+        var el = TrayInked(new Microsoft.UI.Xaml.Shapes.Rectangle
         {
-            el = (FrameworkElement)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-                "<Rectangle xmlns='" + XamlNs + "' Height='1' Margin='0,2,0,2' HorizontalAlignment='Stretch' " +
-                "Fill='{ThemeResource DividerStrokeColorDefaultBrush}'/>");
-        }
-        catch
-        {
-            el = new Border { Height = 1, Margin = new Thickness(0, 2, 0, 2), Background = new SolidColorBrush(Color.FromArgb(60, 128, 128, 128)) };
-        }
+            Height = 1, Margin = new Thickness(0, 2, 0, 2), HorizontalAlignment = HorizontalAlignment.Stretch,
+        }, TrayInkRole.Rule);
         el.Tag = TrayDividerTag;
         el.IsHitTestVisible = false;
         return el;
@@ -425,37 +454,38 @@ public sealed partial class MainWindow
     /// <summary>The grip of a vertical panel: two rows of six dots, a handle laid
     /// ACROSS the panel (the legacy braille glyph is a column of dots, a handle
     /// for a row). 26 x 12 DIP.</summary>
-    private static FrameworkElement TrayGripArt()
+    private FrameworkElement TrayGripArt()
     {
-        var sb = new StringBuilder("<Canvas xmlns='" + XamlNs + "' Width='26' Height='12' IsHitTestVisible='False'>" +
-            "<Path Fill='{ThemeResource TextFillColorSecondaryBrush}' Opacity='0.8'><Path.Data><GeometryGroup>");
+        var dots = new GeometryGroup();
         for (int r = 0; r < 2; r++)
             for (int c = 0; c < 6; c++)
-                sb.Append("<EllipseGeometry Center='").Append(Inv(2.1 + c * 4.36)).Append(',').Append(Inv(3.5 + r * 5))
-                  .Append("' RadiusX='1.2' RadiusY='1.2'/>");
-        sb.Append("</GeometryGroup></Path.Data></Path></Canvas>");
-        try { return (FrameworkElement)Microsoft.UI.Xaml.Markup.XamlReader.Load(sb.ToString()); }
-        catch { return new Border { Width = 26, Height = 12 }; }
+                dots.Children.Add(new EllipseGeometry { Center = new Point(2.1 + c * 4.36, 3.5 + r * 5), RadiusX = 1.2, RadiusY = 1.2 });
+        var art = new Canvas { Width = 26, Height = 12, IsHitTestVisible = false };
+        art.Children.Add(TrayInked(new Microsoft.UI.Xaml.Shapes.Path { Data = dots }, TrayInkRole.Mark));
+        return art;
     }
 
     /// <summary>A chevron on Icons' 24 grid, stroked, drawn at <paramref name="size"/>.</summary>
-    private static FrameworkElement TrayChevron(string data, double size, string brushKey)
+    private FrameworkElement TrayChevron(string data, double size)
     {
+        var canvas = new Canvas { Width = 24, Height = 24 };
         try
         {
-            return (FrameworkElement)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-                "<Viewbox xmlns='" + XamlNs + "' Width='" + Inv(size) + "' Height='" + Inv(size) + "' IsHitTestVisible='False'>" +
-                "<Canvas Width='24' Height='24'><Path Data='" + data + "' Stroke='{ThemeResource " + brushKey + "}' " +
-                "StrokeThickness='2' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/></Canvas></Viewbox>");
+            canvas.Children.Add(TrayInked(new Microsoft.UI.Xaml.Shapes.Path
+            {
+                Data = ParseGeometry(data), StrokeThickness = 2,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+            }, TrayInkRole.Mark, stroke: true));
         }
-        catch { return new Border { Width = size, Height = size }; }
+        catch { }
+        return new Viewbox { Width = size, Height = size, IsHitTestVisible = false, Child = canvas };
     }
 
     /// <summary>The hide arrow: a chevron pointing at the edge the panel hides
     /// into (PenTrayModel.HideArrow) - left on a left dock, right on a right
     /// one.</summary>
-    private static FrameworkElement TrayHideArrow(string dock) =>
-        TrayChevron(PenTrayModel.HideArrow(dock).X < 0 ? Icons.ChevronLeft : Icons.ChevronRight, 14, "TextFillColorPrimaryBrush");
+    private FrameworkElement TrayHideArrow(string dock) =>
+        TrayChevron(PenTrayModel.HideArrow(dock).X < 0 ? Icons.ChevronLeft : Icons.ChevronRight, 14);
 
     /// <summary>An end arrow over the pens' scroller: shown only while there is
     /// more in that direction, and a click scrolls nearly a page.</summary>
@@ -467,7 +497,7 @@ public sealed partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Bottom,
             Background = new SolidColorBrush(Colors.Transparent),
-            Child = TrayChevron(top ? Icons.ChevronUp : Icons.ChevronDown, 12, "TextFillColorSecondaryBrush"),
+            Child = TrayChevron(top ? Icons.ChevronUp : Icons.ChevronDown, 12),
             Visibility = Visibility.Collapsed,
         };
         ToolTipService.SetToolTip(b, top ? "More pens above" : "More pens below");

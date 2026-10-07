@@ -87,6 +87,7 @@ double markBox = Num(wheelSrc, @"const double MarkBox = ([\d.]+);", "ToolWheel.M
 double markR = ringIn + arcStroke + 1.2 + markBox / 2;          // pinned in section 7: MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2
 double sector0 = Num(wheelSrc, @"const double Sector0 = ([\d.]+);", "ToolWheel.Sector0");
 int slotCount = (int)Num(wheelSrc, @"public const int Slots = ([\d]+);", "ToolWheel.Slots");
+double previewBox = Num(wheelSrc, @"const double PreviewBox = ([\d.]+);", "ToolWheel.PreviewBox");
 Console.WriteLine($"dial: R {R}  RingIn {ringIn:F1}  RingOut {ringOut:F1}  PopOut {popOut:F1}  Half {half:F1}  footprint {footprint:F1}  topInset {topInset:F1}  bottomReserve {bottomReserve:F1}  (read from source)");
 Console.WriteLine();
 
@@ -164,6 +165,22 @@ Color PopFillOf(Color pg, Color shell)
     return PageTheme.OnSurface;                                 // the first round: the SHELL's ink
 #else
     return DialRing.PopFill(pg);
+#endif
+}
+double PreviewSideOf(double scale)
+{
+#if NEGATIVE_PREVIEW
+    return previewBox;                                          // the first round: a fixed 420 DIP box
+#else
+    return DialReach.PreviewBox(previewBox, scale);
+#endif
+}
+Color CaptionInkOf()
+{
+#if NEGATIVE_CAPTION
+    return PageTheme.OnPanelMuted;                              // the first round's Caption() helper
+#else
+    return PageTheme.OnPanelCaption;
 #endif
 }
 double PlusOf(Color pg)
@@ -244,6 +261,10 @@ Console.WriteLine("***NEGATIVE CONTROL: a second finger re-arms the one-pointer 
 Console.WriteLine("***NEGATIVE CONTROL: Settings' slider uses the stock WinUI track***");
 #elif NEGATIVE_ANCHOR
 Console.WriteLine("***NEGATIVE CONTROL: the dial's flyouts are anchored with the unscaled numbers (right only at 100 %)***");
+#elif NEGATIVE_PREVIEW
+Console.WriteLine("***NEGATIVE CONTROL: the scrub preview's box is a fixed 420 DIP***");
+#elif NEGATIVE_CAPTION
+Console.WriteLine("***NEGATIVE CONTROL: Settings' captions are OnPanelMuted***");
 #elif NEGATIVE_SEAT
 Console.WriteLine("***NEGATIVE CONTROL: the first round's seat (floored against the shadow only)***");
 #elif NEGATIVE_POP
@@ -620,7 +641,7 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
 #endif
             double rr = Ratio(rail, plate), rf = Ratio(fill, plate);
             double ri = Ratio(Over(PageTheme.OnPanel, plate), plate);
-            double rc = Ratio(Over(PageTheme.OnPanelCaption, plate), plate);
+            double rc = Ratio(Over(CaptionInkOf(), plate), plate);
             string at = $"{name}, {sname}";
             if (rr < worstRail) { worstRail = rr; atRail = at; }
             if (rf < worstFill) { worstFill = rf; atFill = at; }
@@ -631,7 +652,7 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
     Check(worstRail >= PageTheme.TrackTarget - 1e-9, $"the empty track is at least {PageTheme.TrackTarget}:1 on the plate on every paper and app theme", $"{worstRail:F3}:1 at {atRail}");
     Check(worstFill >= PageTheme.TrackTarget - 1e-9, $"the filled track and thumb are at least {PageTheme.TrackTarget}:1 on the plate", $"{worstFill:F3}:1 at {atFill}");
     Check(worstInk >= PageTheme.TextFloor, $"the label (the percentage) and the section words are at least {PageTheme.TextFloor}:1", $"{worstInk:F3}:1 at {atInk}");
-    Check(worstCap >= PageTheme.TextFloor, $"the caption under the heading (PageTheme.OnPanelCaption, §59.3's rule) is at least {PageTheme.TextFloor}:1", $"{worstCap:F3}:1 at {atCap}");
+    Check(worstCap >= PageTheme.TextFloor, $"every caption in Settings (the Caption() helper and Adopt's caption role: PageTheme.OnPanelCaption, §59.3's rule; orchestrator default 7) is at least {PageTheme.TextFloor}:1 on the panel on every paper and app theme", $"{worstCap:F3}:1 at {atCap}");
     double mutedWorst = 99; string mutedAt = "";
     foreach (var (name, pg) in papers)
         foreach (var (sname, shellOpt) in themeSources)
@@ -642,7 +663,7 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
             if (r < mutedWorst) { mutedWorst = r; mutedAt = $"{name}, {sname}"; }
         }
     Console.WriteLine($"  weakest track {worstRail:F3}:1 ({atRail}); weakest filled part {worstFill:F3}:1 ({atFill}); Label ink {worstInk:F2}:1; this caption {worstCap:F2}:1 ({atCap})");
-    Console.WriteLine($"  reported, not gated and not this section's: Settings' own Caption() helper is OnPanelMuted, {mutedWorst:F2}:1 at worst ({mutedAt}), under 4.5:1 - every other caption in Settings");
+    Console.WriteLine($"  the helper every other caption in Settings uses WAS OnPanelMuted, {mutedWorst:F2}:1 at worst ({mutedAt}), under 4.5:1; it is OnPanelCaption now (orchestrator default 7, owner may overrule). Still OnPanelMuted, deliberately: a field tag beside an input and the off state of a chip or icon, which are not captions.");
 }
 Console.WriteLine();
 
@@ -712,6 +733,19 @@ Console.WriteLine();
         if (worstSlot > 1e-6) { Fail($"{name}: an assignment flyout opens {worstSlot:F2} DIP from its sector's mark"); bad++; }
     }
     Check(bad == 0, $"every dial flyout anchor lands on the dial at {scalesUnderTest.Count} sizes (70, 100, 160 %, touch mode, and what each maximized canvas draws), at 3 dial centres, for the middle and all {slotCount} sectors");
+    // default 9: the scrub preview's box follows the dial (the hoop drawn in it keeps its place around the ring)
+    Console.WriteLine();
+    Console.WriteLine($"  The scrub preview (a {previewBox:0} DIP box centred on the dial; the hoop is drawn 8 DIP inside its edge): how far the hoop's outer edge stands clear of the popped rim");
+    Console.WriteLine("  | scale | rim | box | hoop clear of the rim | was (fixed 420 DIP box) |");
+    Console.WriteLine("  |---|---|---|---|---|");
+    foreach (double s in new[] { 0.70, 0.77, 1.0, 1.1, 1.6, 1.76 })
+    {
+        double rim = DialReach.Rim(popOut, s), side = PreviewSideOf(s);
+        double hoopClear = side / 2 - 8 - rim, was = previewBox / 2 - 8 - rim;
+        Console.WriteLine($"  | {s * 100:0.#} % | {rim:F1} | {side:F0} | {hoopClear:F1} DIP | {was:F1} DIP |");
+        Check(Math.Abs(side / 2 / rim - previewBox / 2 / popOut) < 1e-9, $"at {s * 100:0.#} % the preview box keeps its proportion to the rim ({side:F0} DIP for a {rim:F1} DIP rim)");
+        Check(hoopClear >= 40, $"at {s * 100:0.#} % the hoop's outer edge stands at least 40 DIP clear of the popped rim", $"{hoopClear:F1} DIP");
+    }
     // the same single rule serves the shield, Bounds, Disc and the colour wheel's clearance
     foreach (double s in new[] { 0.70, 1.0, 1.1, 1.6, 1.76 })
         Check(Math.Abs(DialReach.Rim(popOut, s) - popOut * s) < 1e-12 && DialReach.ShieldCentre(popOut, s).X == DialReach.Rim(popOut, s),
@@ -941,6 +975,18 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && AbsentIn(wheel, "private void ShowAssign(int slot)", "Half - PopOut", "new Point(at.X").Ok, "ShowAssign anchors with an unscaled offset")),
         ("every ShowAt on the dial is a reviewed one: three open at ShieldAt() (Mouse mode, the extra-command flyouts, the colour-picker fallback), one at the sector's mark",
             (Count(wheel, ".ShowAt(") == 4 && Count(wheel, ".ShowAt(_shield, ShieldAt())") == 3 && Count(wheel, "fly.ShowAt(_shield, new FlyoutShowOptions") == 1, "")),
+        ("ToolWheel.PlaceAt sizes and centres the scrub preview's box from the live scale (default 9), and DrawPreview draws in that box",
+            (PinIn(wheel, "private void PlaceAt(Point centre)", "double box = PreviewSide; _preview.Width = _preview.Height = box; _preview.Margin = new Thickness(cx - box / 2, cy - box / 2, 0, 0);").Ok
+             && PinIn(wheel, "private double PreviewSide", "=> DialReach.PreviewBox(PreviewBox, _scale);").Ok
+             && PinIn(wheel, "private void DrawPreview(CanvasControl sender, CanvasDrawEventArgs args)", "double side = PreviewSide;", "var centre = new Vector2((float)side / 2, (float)side / 2);",
+                      "Math.Clamp(er, 8, side / 2 - 12)", "float outer = (float)side / 2 - Edge;").Ok
+             && Count(wheel, "PreviewBox") == 5, "the preview's box is the constant again somewhere (PreviewBox appears in the declaration, the construction (x2) and PreviewSide (x2) only)")),
+        ("every Settings caption is OnPanelCaption: the Caption() helper and Adopt's caption role; OnPanelMuted is left on exactly one text (a field tag)",
+            (PinIn(settings, "private static Color CaptionInk", "=> PageTheme.OnPanelCaption;").Ok
+             && PinIn(settings, "private TextBlock Caption(string t) => new()", "FontSize = T(CaptionSize), Foreground = B(CaptionInk),").Ok
+             && PinIn(settings, "private void Adopt(DependencyObject? node)", "t.Foreground = B(caption ? CaptionInk : Ink);").Ok
+             && Count(settings, "Foreground = B(Muted)") == 1 && PinIn(settings, "private TextBlock FieldTag(string t) => new()", "Foreground = B(Muted),").Ok,
+             "a caption is OnPanelMuted again, or a second text was left on it")),
         ("MarkR is the expression the harness measures with", (Count(wheel, "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;") == 1, "")),
         ("every PopOut in ToolWheel's code is a known use: the geometry constants, the pop, the initial shield, and ONLY the scaled DialReach calls for anything that is a size on screen",
             PopOutAllowlist(wheel)),

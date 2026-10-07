@@ -28,6 +28,11 @@
                              first finger's gesture and never pinched)
          -p:Negative=SETTINGS  Settings' slider track and thumb are the stock
                              WinUI ones (not ChromeUi.PaneSlider's)
+         -p:Negative=PREVIEW the scrub preview's box a fixed 420 DIP whatever the
+                             dial's size (orchestrator default 9)
+         -p:Negative=CAPTION Settings' captions in OnPanelMuted, 3.03:1 on
+                             Blueprint under a dark app theme (orchestrator
+                             default 7)
          -p:Negative=SEAT    the first round's seat: floored against the shadow only,
                              1.5:1 off the ring on Blueprint, Brown Paper and
                              Darkprint (orchestrator default 1)
