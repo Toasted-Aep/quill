@@ -55,6 +55,21 @@ public static class DialSize
     /// the file.</summary>
     public static double ForStore(double v) => Math.Round(Clamp(v), 2);
 
+    /// <summary>What a lifted pinch or a moved slider writes: the size as a whole
+    /// percent (<see cref="ForStore"/>) and whether it differs from what the
+    /// library already holds. <c>ToolWheel.EndPinch</c> and
+    /// <c>ToolWheel.SetUserScale</c> both ask this and write, save and announce
+    /// ONLY when <c>Changed</c>: a pinch that ends where it began writes
+    /// nothing, and one that moved is never forgotten (the reviewer's P7 mutant
+    /// - <c>bool changed = false;</c> - kept the size on screen and lost it on
+    /// the next launch). tools/DialProof runs this and pins both call
+    /// sites.</summary>
+    public static (double Value, bool Changed) Commit(double stored, double scale)
+    {
+        double v = ForStore(scale);
+        return (v, Math.Abs(stored - v) > 1e-9);
+    }
+
     public static int ToPercent(double scale) => (int)Math.Round(Clamp(scale) * 100);
     public static double FromPercent(double percent) => Clamp(percent / 100.0);
 

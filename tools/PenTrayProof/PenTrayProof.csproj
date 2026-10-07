@@ -28,6 +28,13 @@
                              marker (a hook that was not reviewed)
          -p:Negative=UNMARKED a hook line loses its marker (so it is part of
                              the legacy member's text)
+         -p:Negative=WIRING  MainWindow.PenTray.cs with the reviewer's three
+                             surviving mutants applied in memory: the wheel's
+                             handled-guard dropped (R8), the eraser chip
+                             replaced by a bare Button (R13), the down arrow
+                             never shown (R17)
+         -p:Negative=EDGEGAP the model's EdgeGapV is 0 (R11): not tied to the
+                             side dock's 24 + 24 margin
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PenTrayProof/PenTrayProof.csproj -c Release [-p:Negative=X]

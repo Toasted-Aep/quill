@@ -256,7 +256,7 @@ public sealed partial class MainWindow
         // the ones over the pens) moves the pens two seats
         PenRow.PointerWheelChanged += (_, e) =>
         {
-            if (_trayDock == null || e.Handled || _trayPens is not { } sv || sv.ScrollableHeight <= 0) return;
+            if (_trayPens is not { } sv || !PenTrayModel.TakesWheel(_trayDock != null, e.Handled, sv.ScrollableHeight)) return;
             int d = e.GetCurrentPoint(PenRow).Properties.MouseWheelDelta;
             double to = PenTrayModel.WheelTarget(sv.VerticalOffset, d, sv.ExtentHeight, sv.ViewportHeight, _library.TouchMode);
             sv.ChangeView(null, to, null, false);

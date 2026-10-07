@@ -1038,7 +1038,7 @@ public sealed class ToolWheel
     private bool TryPinch(PointerRoutedEventArgs e, Point at)
     {
         uint id = e.Pointer.PointerId;
-        bool resting = _firstTouch && !_dragMoved && !_scrubbing;
+        bool resting = DialPinch.FirstResting(_firstTouch, _dragMoved, _scrubbing);
         var take = _pinch.Down(id, at.X, at.Y, _pressed ? _pointer : null, resting,
                                DialSize.FromStored(_h.Library().DialScale));
         if (take == PinchTake.Ordinary) return false;
@@ -1088,9 +1088,8 @@ public sealed class ToolWheel
         }
 
         var lib = _h.Library();
-        double v = DialSize.ForStore(scale);
+        var (v, changed) = DialSize.Commit(lib.DialScale, scale);
         _pinchUser = null;
-        bool changed = Math.Abs(lib.DialScale - v) > 1e-9;
         if (changed)
         {
             lib.DialScale = v;
@@ -1115,9 +1114,9 @@ public sealed class ToolWheel
     /// Place() a pinch and a window resize get.</summary>
     public void SetUserScale(double scale)
     {
-        double v = DialSize.ForStore(scale);
         var lib = _h.Library();
-        if (Math.Abs(lib.DialScale - v) > 1e-9)
+        var (v, changed) = DialSize.Commit(lib.DialScale, scale);
+        if (changed)
         {
             lib.DialScale = v;
             try { _h.Save(); } catch { }

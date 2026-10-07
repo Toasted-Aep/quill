@@ -149,6 +149,24 @@ PinchTake DownOf(DialPinch p, uint id, uint? first, bool resting, double scale)
 #endif
 }
 
+// What a lifted pinch writes, and whether the first finger was still resting: the decisions ToolWheel.EndPinch / TryPinch take.
+(double Value, bool Changed) CommitOf(double stored, double scale)
+{
+#if NEGATIVE_COMMIT
+    return (DialSize.ForStore(scale), false);                   // the reviewer's P7: the size stays on screen and is never saved
+#else
+    return DialSize.Commit(stored, scale);
+#endif
+}
+bool RestingOf(bool firstIsFinger, bool dragMoved, bool scrubbing)
+{
+#if NEGATIVE_RESTING
+    return true;                                                // the reviewer's Q1: a pinch may start while the first finger scrubs or drags
+#else
+    return DialPinch.FirstResting(firstIsFinger, dragMoved, scrubbing);
+#endif
+}
+
 // Where a flyout aimed at the dial's middle, and one aimed at a sector's mark, open IN THE SHIELD'S OWN COORDINATES.
 (double X, double Y) ShieldAnchor(double scale)
 {
@@ -200,6 +218,10 @@ Console.WriteLine("***NEGATIVE CONTROL: a second finger re-arms the one-pointer 
 Console.WriteLine("***NEGATIVE CONTROL: Settings' slider uses the stock WinUI track***");
 #elif NEGATIVE_ANCHOR
 Console.WriteLine("***NEGATIVE CONTROL: the dial's flyouts are anchored with the unscaled numbers (right only at 100 %)***");
+#elif NEGATIVE_COMMIT
+Console.WriteLine("***NEGATIVE CONTROL: a lifted pinch is never remembered (P7)***");
+#elif NEGATIVE_RESTING
+Console.WriteLine("***NEGATIVE CONTROL: a pinch may start while the first finger scrubs or drags (Q1)***");
 #endif
 
 // =====================================================================
@@ -380,6 +402,18 @@ Check(DialSize.FromStored(1.0) == 1.0, "a stored 1.0 is 100 %");
 Check(DialSize.FromStored(0) == 1.0 && DialSize.FromStored(-2) == 1.0 && DialSize.FromStored(double.NaN) == 1.0 && DialSize.FromStored(double.PositiveInfinity) == 1.0,
       "a stored 0, a negative, NaN or infinity (a hand-edited file) is 100 %");
 Check(DialSize.FromStored(4) == 1.60 && DialSize.FromStored(0.2) == 0.70, "a stored 4.0 or 0.2 is clamped to 160 % / 70 %");
+{
+    // What a lifted pinch writes (ToolWheel.EndPinch) and what the slider writes (SetUserScale): a whole percent, once, only on a change.
+    var grow = CommitOf(1.0, 1.349);
+    Check(grow.Changed && grow.Value == 1.35, "a pinch that ends at 134.9 % from 100 % is remembered as 135 %", $"{grow}");
+    var shrink = CommitOf(1.35, 0.4);
+    Check(shrink.Changed && shrink.Value == 0.70, "a pinch parked at the bottom is remembered as 70 %", $"{shrink}");
+    var top = CommitOf(1.0, 9);
+    Check(top.Changed && top.Value == 1.60, "a pinch parked at the top is remembered as 160 %", $"{top}");
+    Check(!CommitOf(1.35, 1.3500000001).Changed && !CommitOf(1.0, 1.0).Changed && !CommitOf(1.6, 2.5).Changed,
+          "a pinch that ends where the library already is writes nothing (float noise, no move, a clamp that lands on the stored size)");
+    Check(CommitOf(1.0, 1.004).Changed == false && CommitOf(1.0, 1.006).Changed, "the stored size moves by whole percents: 100.4 % is still 100, 100.6 % is 101");
+}
 Check(DialSize.ForStore(1.2349999) == 1.23 && DialSize.ToPercent(1.234) == 123 && Math.Abs(DialSize.FromPercent(160) - 1.6) < 1e-12, "the slider's whole percents round-trip");
 
 // How touch mode's 1.1 combines: it MULTIPLIES, on a window that fits it.
@@ -446,6 +480,17 @@ Console.WriteLine("== 4b. THE PINCH (DialPinch, the decisions ToolWheel takes ab
     Check(m.Move(9, 0, 0) == null, "a finger that is not one of the pair does not move the size");
     Check(m.Down(3, 0, 0, 1, true, 1.0) == PinchTake.Swallowed && m.Active, "a third finger is swallowed and the pinch goes on");
 
+    // Which first fingers count as resting (ToolWheel.TryPinch asks DialPinch.FirstResting with its three flags).
+    foreach (bool finger in new[] { true, false })
+        foreach (bool dragMoved in new[] { true, false })
+            foreach (bool scrub in new[] { true, false })
+            {
+                bool want = finger && !dragMoved && !scrub;
+                var w = new DialPinch(); w.Register(1, 100, 100);
+                var t = w.Down(2, 200, 100, 1, RestingOf(finger, dragMoved, scrub), 1.0);
+                Check((t == PinchTake.Started) == want && (want || t == PinchTake.Swallowed),
+                      $"a second finger while the first {(finger ? "is a finger" : "is a pen or mouse")}{(dragMoved ? ", is dragging the dial" : "")}{(scrub ? ", is scrubbing a value" : "")}: {(want ? "starts a pinch" : "is swallowed, no pinch")}", t.ToString());
+            }
     var b = new DialPinch(); b.Register(1, 100, 100);
     var scrubbing = b.Down(2, 200, 100, 1, false, 1.0);
     Check(scrubbing == PinchTake.Swallowed && !b.Active, "a second finger while the first is scrubbing or dragging the dial is swallowed: no pinch, and it does not re-arm", scrubbing.ToString());
@@ -836,10 +881,17 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && PinIn(wheel, "private void OnLost(object sender, PointerRoutedEventArgs e)", "switch (_pinch.Up(e.Pointer.PointerId))", "case PinchLift.Ended: EndPinch(lostScale, null); return;").Ok, "")),
         ("ToolWheel.EndPinch remembers a whole percent once, then places, repaints (bakes the grain) and announces once",
             PinIn(wheel, "private void EndPinch(double scale, PointerRoutedEventArgs? e)",
-                  "double v = DialSize.ForStore(scale);", "lib.DialScale = v;", "_h.Save();", "SyncScale();", "Place();", "Refresh();", "ScaleChanged?.Invoke(v);")),
+                  // one contiguous run: nothing can be slipped between the decision and the write (the reviewer's P7 was a line in between)
+                  "var (v, changed) = DialSize.Commit(lib.DialScale, scale); _pinchUser = null; if (changed) { lib.DialScale = v; try { _h.Save(); } catch { } }",
+                  "SyncScale(); Place(); Refresh();", "if (changed) ScaleChanged?.Invoke(v);")),
         ("ToolWheel.Shut forgets every finger and drops an unsaved pinch", PinIn(wheel, "private void Shut()", "_pinch.Reset(); _pinchUser = null;")),
         ("ToolWheel.SetUserScale writes the library only on a change, then re-lays the dial out live",
-            PinIn(wheel, "public void SetUserScale(double scale)", "DialSize.ForStore(scale)", "lib.DialScale = v;", "_h.Save();", "Place(); Refresh();")),
+            PinIn(wheel, "public void SetUserScale(double scale)",
+                  "var (v, changed) = DialSize.Commit(lib.DialScale, scale); if (changed) { lib.DialScale = v; try { _h.Save(); } catch { } } if (_on) { Place(); Refresh(); }")),
+        ("ToolWheel.TryPinch asks DialPinch.FirstResting with the three flags, in one statement, before it asks DialPinch.Down",
+            PinIn(wheel, "private bool TryPinch(PointerRoutedEventArgs e, Point at)",
+                  "bool resting = DialPinch.FirstResting(_firstTouch, _dragMoved, _scrubbing);",
+                  "var take = _pinch.Down(id, at.X, at.Y, _pressed ? _pointer : null, resting,")),
         ("ToolWheel.Aim divides by the live scale", PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "double dx = (p.X - _centre.X) / _scale, dy = (p.Y - _centre.Y) / _scale;")),
     };
     foreach (var (what, (ok, why)) in pins)

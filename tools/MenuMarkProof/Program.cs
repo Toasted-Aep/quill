@@ -88,6 +88,8 @@ Console.WriteLine("***NEGATIVE CONTROL: one flyout-owning button loses its trian
 Console.WriteLine("***NEGATIVE CONTROL: the squareness rule is gone (a wide button qualifies)***");
 #elif NEGATIVE_GLYPH
 Console.WriteLine("***NEGATIVE CONTROL: the leg is half the button***");
+#elif NEGATIVE_WRAP
+Console.WriteLine("***NEGATIVE CONTROL: MenuMark.cs with the reviewer's T7, T9 and T12 mutants applied***");
 #endif
 
 // =====================================================================
@@ -384,6 +386,55 @@ Console.WriteLine("    cards, pages) open on right-click, not on click: no trian
 Console.WriteLine();
 Console.WriteLine($"  THE LIST: {attached.Count + 3} buttons carry the triangle ({attached.Count} in MainWindow.xaml incl. GallerySearchBtn, 3 built in code: ChromeBars AI,");
 Console.WriteLine($"  ChromeBars Import, Settings' ellipsis); {excludedXaml.Count + excludedText.Count + 1} are excluded with a reason (ZoomBtn, GallerySaveBtn, CalcConstBtn, ChromeUi.IconMenuButton).");
+Console.WriteLine();
+
+// =====================================================================
+// 5. THE WRAP: what MenuMark.cs does to a button, pinned as one contiguous run each
+// =====================================================================
+Console.WriteLine("== 5. THE WRAP (MenuMark.cs): the size rule, the zeroed padding, the corner, the click-through ==");
+Console.WriteLine("  The reviewer's first-round mutants T7 (the size rule skipped), T12 (the button's padding left on, so every wrapped button changes size) and T9");
+Console.WriteLine("  (the triangle hit-testable) edited MenuMark.cs and survived because nothing read it. Each is now one contiguous needle: a statement slipped into");
+Console.WriteLine("  the run, a deletion or a rewording fails it. A pin proves no wiring - whether the wrapped buttons keep their size is for the maximized screen run.");
+{
+    string wrapSrc = Src("src", "Quill", "Controls", "MenuMark.cs").Replace("\r\n", "\n");
+#if NEGATIVE_WRAP
+    wrapSrc = wrapSrc.Replace("bool show = MenuMarkModel.Qualifies(w, h);", "bool show = true;")
+                     .Replace("        b.Padding = new Thickness(0);\n", "")
+                     .Replace("new Polygon { IsHitTestVisible = false,", "new Polygon { IsHitTestVisible = true,");
+#endif
+    var wrap = Code(wrapSrc);
+    var wpins = new (string What, string Sig, string[] Needles)[]
+    {
+        ("Wrap moves the button's padding onto its content as a margin, centres it, then ZEROES the button's own padding before the triangle joins (T12)",
+            "private static void Wrap(Button b, Mark mark)",
+            new[] { "var pad = b.Padding;", "fe.Margin = new Thickness(fe.Margin.Left + pad.Left, fe.Margin.Top + pad.Top, fe.Margin.Right + pad.Right, fe.Margin.Bottom + pad.Bottom);",
+                    "host.Children.Add(inner); b.Padding = new Thickness(0); host.Children.Add(tri); b.Content = host;" }),
+        ("Wrap's Fit decides on the MEASURED size through MenuMarkModel.Qualifies, takes the leg from MenuMarkModel.Leg, and shows or collapses the triangle by it (T7)",
+            "private static void Wrap(Button b, Mark mark)",
+            new[] { "double w = b.ActualWidth, h = b.ActualHeight; bool show = MenuMarkModel.Qualifies(w, h); if (show) { double leg = MenuMarkModel.Leg(w, h); if (tri.Width != leg) { Resize(tri, leg); } } tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;",
+                    "b.SizeChanged += (_, _) => Fit();" }),
+        ("the triangle is drawn geometry that a click goes through (T9) and stands in the bottom-right corner, MenuMarkModel.Inset in",
+            "private static Polygon Triangle(double leg)",
+            new[] { "var tri = new Polygon { IsHitTestVisible = false, Width = leg, Height = leg };" }),
+        ("Attach puts it bottom-right with the model's inset, collapsed until the first Fit",
+            "public static bool Attach(Button b, Func<(Color Plate, Color Ink)> grounds)",
+            new[] { "tri.HorizontalAlignment = HorizontalAlignment.Right; tri.VerticalAlignment = VerticalAlignment.Bottom; tri.Margin = new Thickness(0, 0, MenuMarkModel.Inset, MenuMarkModel.Inset); tri.Visibility = Visibility.Collapsed;" }),
+        ("Attach waits for Loaded before it wraps (the styled padding is the one moved), and a second Attach only swaps the colour source",
+            "public static bool Attach(Button b, Func<(Color Plate, Color Ink)> grounds)",
+            new[] { "if (_marks.TryGetValue(b, out var again)) { again.Grounds = grounds; again.Tint(); return true; }", "if (b.IsLoaded) Wrap(b, mark);", "b.Loaded += once;" }),
+        ("the triangle is tinted by PageTheme.MenuMark over the plate and ink the button reports",
+            "public void Tint()",
+            new[] { "var (plate, ink) = Grounds(); Shape.Fill = new SolidColorBrush(PageTheme.MenuMark(plate, ink));" }),
+    };
+    foreach (var (what, sig, needles) in wpins)
+    {
+        // the Mark class's Tint is a member of a nested class; Member() finds it by signature all the same
+        var (ok, why) = PinIn(wrap, sig, needles);
+        Check(ok, what, why);
+    }
+    Check(Count(wrap, "IsHitTestVisible = true") == 0 && Count(wrap, "IsHitTestVisible = false") == 1,
+          "MenuMark.cs makes exactly one element and it is click-through (no IsHitTestVisible = true anywhere)");
+}
 Console.WriteLine();
 
 if (failed)

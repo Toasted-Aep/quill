@@ -17,9 +17,12 @@
          -p:Negative=PLATE   the triangle is the plate's own colour (invisible)
          -p:Negative=DROP    one flyout-owning button loses its triangle (the
                              per-site pin list is one short)
-         -p:Negative=ROUND   a round button is given a triangle (the squareness
-                             rule is gone)
+         -p:Negative=WIDE    the squareness rule is gone: a wide button qualifies
          -p:Negative=GLYPH   the leg is 0.5 of the button (it runs into a glyph)
+         -p:Negative=WRAP    MenuMark.cs with the reviewer's three surviving
+                             mutants applied in memory: the size rule skipped
+                             (T7), the button's padding left on (T12), the
+                             triangle hit-testable (T9)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/MenuMarkProof/MenuMarkProof.csproj -c Release [-p:Negative=X]

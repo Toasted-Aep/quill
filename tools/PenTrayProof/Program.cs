@@ -106,6 +106,11 @@ double DragOf(double off0, double y0, double y, double ext, double vp)
     return (Math.Round(v.X * c - v.Y * s, 6), Math.Round(v.X * s + v.Y * c, 6));
 }
 
+#if NEGATIVE_WIRING
+Console.WriteLine("***NEGATIVE CONTROL: MainWindow.PenTray.cs with the reviewer's R8, R13 and R17 mutants applied***");
+#elif NEGATIVE_EDGEGAP
+Console.WriteLine("***NEGATIVE CONTROL: EdgeGapV is 0 (R11)***");
+#endif
 Console.WriteLine("== 1. THE DOCKS ==");
 {
     Check(PenTrayModel.IsSide("Left") && PenTrayModel.IsSide("Right"), "Left and Right are the tray");
@@ -171,6 +176,8 @@ Console.WriteLine("== 3. THE BLOCK: the eraser chip and the seven tools, two wid
     Check(cells.Distinct().Count() == PenTrayModel.ToolCells, "no two cells share a place");
     Check(PenTrayModel.CellAt(0) == (0, 0), "the eraser chip (ToolOrder[0]) is the top-left cell");
     Check(PenTrayModel.CellAt(7) == (3, 1) && PenTrayModel.ToolRows == 4, "eight cells make four rows, the last cell bottom-right");
+    Check(PenTrayModel.CellAt(1) == (0, 1) && PenTrayModel.CellAt(2) == (1, 0) && PenTrayModel.CellAt(3) == (1, 1),
+          "the cells fill left to right, then downward: the first tool is beside the eraser chip, the second is under it (the reviewer's R26 filled column-major)");
     var tk = Regex.Match(Src("src", "Quill", "Controls", "ToolWheel.cs"), @"ToolKinds\s*=\s*\{([^}]*)\}");
     int kinds = tk.Success ? Regex.Matches(tk.Groups[1].Value, "\"").Count / 2 : -1;
     Check(kinds == PenTrayModel.ToolCells, $"ToolWheel.ToolKinds holds {kinds} tools = the eraser chip plus seven, the block's {PenTrayModel.ToolCells} cells");
@@ -245,6 +252,9 @@ Console.WriteLine("== 5. OVERFLOW: the fade, the arrows, the wheel, the pen drag
     Check(PenTrayModel.WheelTarget(100, -120, ext, vp, false) == 100 + 2 * PenTrayModel.PenPitch(false), "a wheel notch down moves the pens two seats down");
     Check(PenTrayModel.WheelTarget(100, 120, ext, vp, false) == 100 - 2 * PenTrayModel.PenPitch(false), "a wheel notch up moves them two seats up");
     Check(PenTrayModel.WheelTarget(0, 120, ext, vp, false) == 0 && PenTrayModel.WheelTarget(399, -120, ext, vp, false) == ext - vp, "the wheel stops at both ends");
+    // who takes the notch: the panel-wide handler, only when the tray is up, nothing under the pointer has taken it, and there is something to scroll
+    Check(PenTrayModel.TakesWheel(true, false, 400) && !PenTrayModel.TakesWheel(true, true, 400) && !PenTrayModel.TakesWheel(false, false, 400) && !PenTrayModel.TakesWheel(true, false, 0),
+          "the panel's wheel handler takes a notch only while the tray is up, only if the pens' own scroller has not (else it would scroll twice), only if there is something to scroll");
     // the pen drag
     Check(!PenTrayModel.DragStarts(100, 105.9) && PenTrayModel.DragStarts(100, 106) && PenTrayModel.DragStarts(100, 94), "a pen press is a tap until it has moved 6 DIP either way");
     Check(DragOf(100, 200, 170, ext, vp) == 130, "dragging the pen UP 30 DIP moves the pens up with it (the offset grows by 30)", $"{DragOf(100, 200, 170, ext, vp)}");
@@ -270,7 +280,13 @@ Check(PenTrayModel.CellWidth(true) == 44 && PenTrayModel.CellHeight(true) == 42 
 Console.WriteLine();
 Console.WriteLine("== 7. THE TRAY'S SOURCE: every call it makes, pinned, with a count ==");
 Console.WriteLine("  (a pin catches deletion and gross edits only; the screen run is the wiring gate)");
-var tray = CodeOf("src", "Quill", "MainWindow.PenTray.cs");
+string traySrc = Src("src", "Quill", "MainWindow.PenTray.cs");
+#if NEGATIVE_WIRING
+traySrc = traySrc.Replace("PenTrayModel.TakesWheel(_trayDock != null, e.Handled, sv.ScrollableHeight)", "PenTrayModel.TakesWheel(_trayDock != null, false, sv.ScrollableHeight)")                  // R8
+               .Replace("k == 0 ? _eraserChip : BuildToolCell(order[k]);", "k == 0 ? new Button() : BuildToolCell(order[k]);")                                                      // R13
+               .Replace("_trayDown.Visibility = down ? Visibility.Visible : Visibility.Collapsed;", "_trayDown.Visibility = Visibility.Collapsed;");                                 // R17
+#endif
+var tray = Code(traySrc);
 int pins = 0;
 void Pin(string what, string sig, params string[] needles)
 {
@@ -285,9 +301,10 @@ Pin("PenTrayApply: a top or bottom dock that was never the tray does nothing; le
 Pin("PenTrayBuild: a legacy dock returns false before building anything",
     "private bool PenTrayBuild()",
     "if(!PenTrayModel.IsSide(dock))", "returnfalse;");
-Pin("PenTrayBuild: the eraser chip is MOVED into the block, the tools come from ToolOrder, laid out by PenTrayModel.CellAt",
+Pin("PenTrayBuild: the eraser chip is MOVED into the block (cell 0 IS the chip, R13), the tools come from ToolOrder, laid out by PenTrayModel.CellAt",
     "private bool PenTrayBuild()",
-    "BuildEraserChip();", "PresetPanel.Children.Remove(_eraserChip);", "ToolWheel.ToolOrder", "BuildToolCell(order[k])",
+    "BuildEraserChip();", "PresetPanel.Children.Remove(_eraserChip);", "ToolWheel.ToolOrder",
+    "FrameworkElement? cell = k == 0 ? _eraserChip : BuildToolCell(order[k]);",
     "PenTrayModel.CellAt(k)", "block.Children.Add(cell);", "PresetPanel.Children.Add(block);", "PresetPanel.Children.Add(TrayDivider());");
 Pin("PenTrayBuild: the block has PenTrayModel.ToolColumns auto columns and ToolRows auto rows",
     "private bool PenTrayBuild()",
@@ -338,10 +355,14 @@ Pin("TrayDivider: a 1 DIP horizontal rule with 2 DIP of air, hit-test off, tagge
     "private static FrameworkElement TrayDivider()", "Height='1'Margin='0,2,0,2'HorizontalAlignment='Stretch'", "el.Tag=TrayDividerTag;", "el.IsHitTestVisible=false;");
 Pin("PenTrayFit: the scroller takes PenTrayModel.PensViewport for the live canvas height and touch flag",
     "private void PenTrayFit()", "PenTrayModel.PensViewport(_trayPenButtons.Count,_library.TouchMode,CanvasArea.ActualHeight)", "_trayPensHost.Height=h;", "PenTrayEdges();");
-Pin("PenTrayEdges: arrows from CanScrollUp / CanScrollDown, pens faded by EdgeOpacity",
-    "private void PenTrayEdges()", "PenTrayModel.CanScrollUp(off)", "PenTrayModel.CanScrollDown(off,ext,vp)", "_trayUp.Visibility=", "_trayDown.Visibility=", "b.Opacity=PenTrayModel.EdgeOpacity(top,b.ActualHeight,vp,up,down);");
-Pin("HookTray: the canvas, the panel's own size and the wheel re-fit or scroll the pens",
-    "private void HookTray()", "CanvasArea.SizeChanged+=(_,_)=>PenTrayFit();", "PenRow.SizeChanged+=(_,_)=>PenTrayFit();", "PenRow.PointerWheelChanged+=", "PenTrayModel.WheelTarget(", "e.Handled=true;");
+Pin("PenTrayEdges: both arrows shown by CanScrollUp / CanScrollDown (R17: the down arrow), pens faded by EdgeOpacity",
+    "private void PenTrayEdges()",
+    "bool up = PenTrayModel.CanScrollUp(off), down = PenTrayModel.CanScrollDown(off, ext, vp);",
+    "_trayUp.Visibility = up ? Visibility.Visible : Visibility.Collapsed; _trayDown.Visibility = down ? Visibility.Visible : Visibility.Collapsed;",
+    "b.Opacity = PenTrayModel.EdgeOpacity(top, b.ActualHeight, vp, up, down);");
+Pin("HookTray: the canvas, the panel's own size and the wheel re-fit or scroll the pens; the wheel handler asks PenTrayModel.TakesWheel with e.Handled (R8)",
+    "private void HookTray()", "CanvasArea.SizeChanged+=(_,_)=>PenTrayFit();", "PenRow.SizeChanged+=(_,_)=>PenTrayFit();", "PenRow.PointerWheelChanged+=",
+    "if (_trayPens is not { } sv || !PenTrayModel.TakesWheel(_trayDock != null, e.Handled, sv.ScrollableHeight)) return;", "PenTrayModel.WheelTarget(", "e.Handled=true;");
 Pin("TrayPenPressed: only a PEN arms the drag",
     "private void TrayPenPressed(object sender, PointerRoutedEventArgs e)", "PointerDeviceType!=Microsoft.UI.Input.PointerDeviceType.Pen", "_trayDragArmed=true;");
 Pin("TrayPenMoved: past the threshold the scroller takes the pointer, and the offset is PenTrayModel.DragOffset",
@@ -426,6 +447,28 @@ foreach (var (prefix, want) in legacy)
     Check(got == want, $"{name}: unmarked text = what it was at f843f32 ({want})", $"hash is {got}");
 }
 Check(legacy.Length == 13, "thirteen legacy members are pinned");
+{
+    // R11: the model's EdgeGapV and ChromeV are tied to the numbers the XAML and ApplyPenDock really use, so a one-sided edit to either goes red.
+    double edgeGap =
+#if NEGATIVE_EDGEGAP
+        0;                                                  // the reviewer's R11
+#else
+        PenTrayModel.EdgeGapV;
+#endif
+    var margins = Regex.Matches(mw, @"PenRow\.Margin = new Thickness\((\d+), (\d+), (\d+), (\d+)\);")
+        .Select(m => m.Groups.Cast<System.Text.RegularExpressions.Group>().Skip(1).Select(g => double.Parse(g.Value)).ToArray())
+        .Where(t => t[1] > 0 && t[3] > 0 && (t[0] > 0 ^ t[2] > 0)).ToList();       // the two side docks: a margin at the top AND the bottom, and on one side only
+    Check(margins.Count == 2, "ApplyPenDock sets the side docks' margins in exactly two places (Left and Right)", $"{margins.Count}");
+    foreach (var t in margins)
+        Check(t[1] + t[3] == edgeGap, $"the side dock keeps {t[1]:0} above and {t[3]:0} below, so the model's EdgeGapV ({edgeGap:0}) is the canvas height the panel may not use", $"margins {t[1] + t[3]:0} vs EdgeGapV {edgeGap:0}");
+    var xaml = Src("src", "Quill", "MainWindow.xaml");
+    var row = Regex.Match(xaml, "<Border x:Name=\"PenRow\"[^>]*>", RegexOptions.Singleline).Value;
+    double border = double.Parse(Regex.Match(row, "BorderThickness=\"([\\d.]+)\"").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+    var pad = Regex.Match(row, "Padding=\"(\\d+),(\\d+)\"");
+    double padH = double.Parse(pad.Groups[1].Value), padV = double.Parse(pad.Groups[2].Value);
+    Check(PenTrayModel.ChromeV == 2 * border + 2 * padV && PenTrayModel.ChromeH == 2 * border + 2 * padH,
+          $"the model's border-and-padding allowance ({PenTrayModel.ChromeV:0} x {PenTrayModel.ChromeH:0}) is PenRow's own: border {border} and padding {padH:0},{padV:0}", $"{2 * border + 2 * padV} x {2 * border + 2 * padH}");
+}
 {
     var hookLines = mw.Split('\n').Select((l, i) => (l, n: i + 1)).Where(t => t.l.Contains(Marker, StringComparison.Ordinal)).ToList();
     Check(hookLines.Count == 4, $"the marker appears on exactly four lines of MainWindow.xaml.cs (found {hookLines.Count})", string.Join(" | ", hookLines.Select(h => h.n + ": " + h.l.Trim())));

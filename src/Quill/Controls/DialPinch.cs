@@ -56,6 +56,15 @@ public sealed class DialPinch
     /// <summary>The size the fingers ask for right now (meaningful while <see cref="Active"/>).</summary>
     public double Scale { get; private set; }
 
+    /// <summary>Is the first finger still just resting on the dial? It is a finger
+    /// (not a pen or a mouse), has not moved past the slop into a drag of the dial
+    /// and is not scrubbing a value. Only then may a second finger start a pinch
+    /// (the reviewer's Q1 mutant - <c>resting = true</c> - let a pinch start while
+    /// the first finger was scrubbing or carrying the dial). tools/DialProof runs
+    /// the whole table and pins the call.</summary>
+    public static bool FirstResting(bool firstIsFinger, bool dragMoved, bool scrubbing) =>
+        firstIsFinger && !dragMoved && !scrubbing;
+
     /// <summary>A finger the dial has armed its one-pointer machine on: tracked so
     /// that a second finger has a first to pinch against.</summary>
     public void Register(uint id, double x, double y) => _down[id] = (x, y);

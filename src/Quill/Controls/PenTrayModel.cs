@@ -243,6 +243,14 @@ public static class PenTrayModel
     public static double ArrowTarget(double offset, int dir, double extent, double viewport, bool touch) =>
         Math.Clamp(offset + dir * Math.Max(PenPitch(touch), viewport - PenPitch(touch)), 0, Math.Max(0, extent - viewport));
 
+    /// <summary>Does the panel-wide wheel handler take this notch? Only while the
+    /// tray is up, only when nothing under the pointer has handled it already (the
+    /// pens' own scroller takes the notches over the pens: without this guard a
+    /// notch scrolled TWICE, the reviewer's R8) and only when there is something
+    /// to scroll.</summary>
+    public static bool TakesWheel(bool trayUp, bool alreadyHandled, double scrollableHeight) =>
+        trayUp && !alreadyHandled && scrollableHeight > 0;
+
     /// <summary>A wheel notch (120 units) over any part of the panel moves the
     /// pens two seats.</summary>
     public static double WheelTarget(double offset, int wheelDelta, double extent, double viewport, bool touch) =>
