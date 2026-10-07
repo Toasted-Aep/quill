@@ -87,6 +87,8 @@ double markBox = Num(wheelSrc, @"const double MarkBox = ([\d.]+);", "ToolWheel.M
 double markR = ringIn + arcStroke + 1.2 + markBox / 2;          // pinned in section 7: MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2
 double sector0 = Num(wheelSrc, @"const double Sector0 = ([\d.]+);", "ToolWheel.Sector0");
 int slotCount = (int)Num(wheelSrc, @"public const int Slots = ([\d]+);", "ToolWheel.Slots");
+// the gates are LITERALS: a mutant that lowers DialRing's constant must not lower the gate with it
+const double SeatGate = 2.0, PlusGate = 3.0;
 double previewBox = Num(wheelSrc, @"const double PreviewBox = ([\d.]+);", "ToolWheel.PreviewBox");
 Console.WriteLine($"dial: R {R}  RingIn {ringIn:F1}  RingOut {ringOut:F1}  PopOut {popOut:F1}  Half {half:F1}  footprint {footprint:F1}  topInset {topInset:F1}  bottomReserve {bottomReserve:F1}  (read from source)");
 Console.WriteLine();
@@ -383,7 +385,7 @@ foreach (var (name, pg) in papers)
         var plusOn = (Color bg) => Ratio(Over(PageTheme.WithAlpha(look.LabelInk, (byte)Math.Round(255 * PlusOf(pg))), bg), bg);
         double plusWorst = Math.Min(plusOn(flat), plusOn(peak));
 
-        bool bad = step < DialRing.HoverFloor || sepStep < DialRing.SeparatorFloor - 0.05 || edgeStep < DialRing.EdgeFloor - 0.05 || labelWorst < DialRing.TextFloor || plusWorst < DialRing.PlusFloor - 0.005;
+        bool bad = step < DialRing.HoverFloor || sepStep < DialRing.SeparatorFloor - 0.05 || edgeStep < DialRing.EdgeFloor - 0.05 || labelWorst < DialRing.TextFloor || plusWorst < PlusGate - 0.005;
         string at = $"{name}, {sname}";
         if (step < minHover) { minHover = step; minHoverAt = at; }
         if (sepStep < minSep) { minSep = sepStep; minSepAt = at; }
@@ -394,7 +396,7 @@ foreach (var (name, pg) in papers)
         if (sepStep < DialRing.SeparatorFloor - 0.05) Fail($"{at}: a separator stands only {sepStep:F2} L* off the ring");
         if (edgeStep < DialRing.EdgeFloor - 0.05) Fail($"{at}: the outer hairline stands only {edgeStep:F2} L* off the ring");
         if (labelWorst < DialRing.TextFloor) Fail($"{at}: a size label is {labelWorst:F2}:1 on the ring's worst pixel (floor {DialRing.TextFloor})");
-        if (plusWorst < DialRing.PlusFloor - 0.005) Fail($"{at}: the empty cell's + is {plusWorst:F2}:1 on the ring's worst pixel (floor {DialRing.PlusFloor})");
+        if (plusWorst < PlusGate - 0.005) Fail($"{at}: the empty cell's + is {plusWorst:F2}:1 on the ring's worst pixel (floor {PlusGate})");
         // Everything above must be independent of the shell.
         var again = DialRing.For(pg);
         if (!again.Equals(look)) Fail($"{at}: the ring's look changed with the shell");
@@ -409,6 +411,7 @@ Console.WriteLine();
 // =====================================================================
 // 3. SEATS, THE POPPED SECTOR AND THE EMPTY +: keyed to the PAGE
 // =====================================================================
+Check(DialRing.SeatFloor == SeatGate && DialRing.PlusFloor == PlusGate && DialRing.PlusOpacity0 == 0.45, "DialRing's seat floor is 2:1, the + floor 3:1 and the + starts at 45 % opacity");
 Console.WriteLine("== 3. SEATS, THE POPPED SECTOR AND THE EMPTY CELL'S + ON THE PAGE-COLOURED RING (orchestrator defaults 1 and 8, 2026-10-07; the owner may overrule) ==");
 Console.WriteLine("The first round left these as they were and reported them: against the new ring the seat stood 1.51 to 1.81:1 off it on Blueprint, Brown Paper and Darkprint (§34 floored it");
 Console.WriteLine("against the SHADOW, which the opaque ring now hides); the popped sector was the SHELL's ink, 1.09:1 off a white ring under the default dark shell; the + was 2.34:1 on Blueprint.");
@@ -416,8 +419,8 @@ Console.WriteLine($"Now: the seat is PagePlate.Seat moved only as far as it take
 Console.WriteLine("the popped sector is the PAGE's ink (PageTheme.OnPage - the shell's OnSurface wherever page and app theme agree), its label the page's raised surface held to 4.5:1 on it;");
 Console.WriteLine($"the + keeps its 45 % opacity where that stands {DialRing.PlusFloor}:1 off the ring and is raised in 5 % steps where not.");
 Console.WriteLine();
-Console.WriteLine("| paper | was (§34) | its worst vs the ring | seat now | vs flat | vs grain peak | moved | pop fill vs ring, worst of 3 themes | pop on the default dark shell WAS | pop label vs pop, worst | + opacity | + worst |");
-Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
+Console.WriteLine("| paper | was (§34) | its worst vs the ring | seat now | vs flat | vs grain peak | moved | pop fill (page ink) | vs ring, worst of 3 themes | pop on the default dark shell WAS | pop label | label vs pop, worst | + opacity | + worst |");
+Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
 var movedPapers = new List<string>();
 int popIdentical = 0, popAgreeCases = 0, labelIdentical = 0, labelCases = 0;
 foreach (var (name, pg) in papers)
@@ -429,9 +432,9 @@ foreach (var (name, pg) in papers)
     double sf = Ratio(seat, flat), sp = Ratio(seat, peak);
     bool mv = !seat.Equals(was);
     if (mv) movedPapers.Add(name);
-    if (Math.Min(sf, sp) < DialRing.SeatFloor - 1e-6) Fail($"{name}: the seat {Hex(seat)} stands {Math.Min(sf, sp):F2}:1 off the ring (floor {DialRing.SeatFloor})");
-    if (!mv && wasWorst < DialRing.SeatFloor) Fail($"{name}: unchanged seat is under the floor");
-    if (mv && wasWorst >= DialRing.SeatFloor) Fail($"{name}: the seat moved although §34's already stood {wasWorst:F2}:1 off the ring");
+    if (Math.Min(sf, sp) < SeatGate - 1e-6) Fail($"{name}: the seat {Hex(seat)} stands {Math.Min(sf, sp):F2}:1 off the ring (floor {SeatGate})");
+    if (!mv && wasWorst < SeatGate) Fail($"{name}: unchanged seat is under the floor");
+    if (mv && wasWorst >= SeatGate) Fail($"{name}: the seat moved although §34's already stood {wasWorst:F2}:1 off the ring");
 
     double popWorst = 99, labelWorst = 99;
     string popWas = "";
@@ -464,7 +467,7 @@ foreach (var (name, pg) in papers)
     double po = PlusOf(pg);
     var li = DialRing.LabelInk(pg);
     double pw = Math.Min(Ratio(Over(PageTheme.WithAlpha(li, (byte)Math.Round(255 * po)), flat), flat), Ratio(Over(PageTheme.WithAlpha(li, (byte)Math.Round(255 * po)), peak), peak));
-    Console.WriteLine($"| {name} | `{Hex(was)}` | {wasWorst:F2}:1 | `{Hex(seat)}` | {sf:F2}:1 | {sp:F2}:1 | {(mv ? "YES" : "no")} | {popWorst:F2}:1 | {popWas} | {labelWorst:F2}:1 | {po * 100:0} % | {pw:F2}:1 |");
+    Console.WriteLine($"| {name} | `{Hex(was)}` | {wasWorst:F2}:1 | `{Hex(seat)}` | {sf:F2}:1 | {sp:F2}:1 | {(mv ? "YES" : "no")} | `{Hex(DialRing.PopFill(pg))}` | {popWorst:F2}:1 | {popWas} | `{Hex(DialRing.PopLabel(pg))}` | {labelWorst:F2}:1 | {po * 100:0} % | {pw:F2}:1 |");
 }
 Console.WriteLine();
 Console.WriteLine($"  seats that moved: {string.Join(", ", movedPapers)} ({movedPapers.Count} of {papers.Length}); the others are byte-identical to §34's.");

@@ -451,14 +451,16 @@ Console.WriteLine();
             if (Math.Min(rp, rg) < worstRule) { worstRule = Math.Min(rp, rg); worstRuleAt = at; }
             bool moves = !mark.Equals(PagePlate.Ink(page));
             if (moves) moved++;
-            if (Math.Min(mp, mg) < PenTrayInk.MarkFloor - 1e-6) Fail($"{at}: the tray's marks are {Math.Min(mp, mg):F2}:1 (floor {PenTrayInk.MarkFloor})");
-            if (Math.Min(rp, rg) < PenTrayInk.RuleFloor - 1e-6) Fail($"{at}: the tray's dividers are {Math.Min(rp, rg):F2}:1 (floor {PenTrayInk.RuleFloor})");
+            if (Math.Min(mp, mg) < 3.0 - 1e-6) Fail($"{at}: the tray's marks are {Math.Min(mp, mg):F2}:1 (floor 3.0)");
+            if (Math.Min(rp, rg) < 1.3 - 1e-6) Fail($"{at}: the tray's dividers are {Math.Min(rp, rg):F2}:1 (floor 1.3)");
             Console.WriteLine($"| {name} | {(shellDark ? "dark" : "light")} | `{plate.R:X2}{plate.G:X2}{plate.B:X2}` | `{mark.R:X2}{mark.G:X2}{mark.B:X2}` | {mp:F2}:1 | {mg:F2}:1 | a{rule.A} | {rp:F2}:1 | {rg:F2}:1 | {(moves ? "yes" : "no")} |");
         }
     Console.WriteLine();
     Console.WriteLine($"  weakest mark {worstMark:F2}:1 ({worstMarkAt}); weakest divider {worstRule:F2}:1 ({worstRuleAt}); {moved} of {cases} cases move the mark off the page's own ink to reach the floor.");
-    Check(worstMark >= PenTrayInk.MarkFloor - 1e-6, $"every grip dot and arrow stands at least {PenTrayInk.MarkFloor}:1 off the tray on all {cases} (paper, app theme) cases", $"{worstMark:F2}:1 at {worstMarkAt}");
-    Check(worstRule >= PenTrayInk.RuleFloor - 1e-6, $"every divider stands at least {PenTrayInk.RuleFloor}:1 off the tray on all {cases} cases", $"{worstRule:F2}:1 at {worstRuleAt}");
+    // the floors are LITERALS here, not PenTrayInk's constants: the reviewer-style mutant that lowers the constant must not lower the gate with it
+    Check(worstMark >= 3.0 - 1e-6, $"every grip dot and arrow stands at least 3.0:1 off the tray on all {cases} (paper, app theme) cases", $"{worstMark:F2}:1 at {worstMarkAt}");
+    Check(worstRule >= 1.3 - 1e-6, $"every divider stands at least 1.3:1 off the tray on all {cases} cases", $"{worstRule:F2}:1 at {worstRuleAt}");
+    Check(PenTrayInk.MarkFloor == 3.0 && PenTrayInk.RuleFloor == 1.3 && PenTrayInk.RuleAlpha0 == 36, "PenTrayInk's floors are 3.0 and 1.3 and the divider's search starts at PageOutline's alpha 36");
     // page-keyed: the same page gives the same mark whatever else; and on the SAME side of the line it is the page's own ink unless the floor needs more
     var wh = Color.FromArgb(255, 0xFA, 0xFA, 0xFA);
     Check(PenTrayInk.Mark(wh, true).Equals(PenTrayInk.Mark(wh, true)), "the mark is a function of the page and the app theme alone (no hidden state)");

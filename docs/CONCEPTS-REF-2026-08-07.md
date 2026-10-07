@@ -16916,6 +16916,8 @@ text. **A source pin catches the deletion or a gross edit of a call; it does NOT
 prove the call is wired or does anything. The maximized screen run is the wiring
 gate** - screen run 27 failed two fixes that had passed every pin.
 
+*Fix round, 2026-10-07 (branch `dial-menus-tray`, from `1a8c5f1`). The first round's reviewer found one MAJOR defect (the dial's own flyouts were anchored with numbers written for scale 1.0) and eleven real mutation survivors. The owner said "go ahead" without answering the open look-and-feel choices one by one, so each is settled by the ORCHESTRATOR'S DEFAULT (scratchpad `DIAL-DEFAULTS-FOR-OWNER.md`) and recorded below as "orchestrator default, owner may overrule" - never as the owner's ruling. Everything that changed is in 60.13 and 60.14; the places in 60.1 to 60.11 that it corrects are marked in italics where they stand, and 60.12's screen plan is rewritten whole. Wording rule for this section: pins and counts catch deletion, gross edits and some added calls; they do not prove wiring. The maximized screen run is the wiring gate.*
+
 ### 60.1 The ring (A1)
 
 **The ruling, as given.** "The ring's tool sectors are never transparent: filled
@@ -17022,13 +17024,15 @@ was `live ? 1 : 0`, so an unavailable cell (16.3) vanished. It is 1 now: the
 cell keeps its solid ring and still paints no seat and no mark. A hover wash
 shows only on a live sector. The empty + cell keeps 11.2 item 11's muted + (the
 label ink at 45 % opacity; 2.34:1 on Blueprint, 3.17 to 3.91 elsewhere -
-reported, not gated, it is a placeholder).
+reported, not gated, it is a placeholder). *Corrected 2026-10-07 (orchestrator default 8, owner may overrule): the + keeps 45 % where that stands 3:1 off the ring at both ends of the grain and is raised in 5 % steps where not - 60 % on Blueprint and Brown Paper (3.10 and 3.13:1), 45 % elsewhere (3.17 to 3.91:1); now gated at 3:1 (60.13).*
 
 **Unchanged by the ruling:** the inner disc (§24), the seats and the marks on
 them (§17.19, §24, §29, §34), the colour bars, the popped sector and its label
-(§1.2), the drop shadow. See 60.2 for what two of those now stand against.
+(§1.2), the drop shadow. See 60.2 for what two of those now stand against. *Corrected 2026-10-07 (orchestrator default 1): the seats and the popped sector with its label are now keyed to the PAGE, and are no longer "unchanged" - 60.13.*
 
 ### 60.2 What the ruling leaves with open numbers - PARKED FOR THE OWNER, not guessed
+
+*SETTLED 2026-10-07 by the orchestrator's defaults 1, 7 and 8 (not the owner's words; overrulable) - 60.13. The text below is the first round's record of the open numbers and stays as history.*
 
 The ruling says the seats and the popped sector are unchanged, so they are. But
 both were chosen against a ring that is no longer there, and the harness prints
@@ -17088,7 +17092,7 @@ by `_scale`), the colour wheel's clearance (`PopOut * _scale`) and `Bounds`.
 The undo and redo glyphs and the three readouts live in the scaled canvas.
 (There are no satellites any more: 10.2 item 5 put undo and redo inside the
 disc.) The stroke preview (`PreviewBox`, 420 DIP) is a separate canvas and is
-not scaled.
+not scaled. *Corrected 2026-10-07 (orchestrator default 9): the preview's box is 420 DIP x the live scale (60.13). Also corrected: "everything that uses the dial's radius already read it" was not true of the dial's OWN FLYOUTS, which were anchored at scale 1.0 (the reviewer's MAJOR finding) - fixed in 60.13.*
 
 **How touch mode's 1.1 combines with the user's size: it multiplies.** The size
 the user chose is the size in normal use, and touch mode adds its tenth on top:
@@ -17148,7 +17152,7 @@ follow the rules in place: the heading and percentage are Settings' own (OnPanel
 7.12:1 at worst); the caption is `PageTheme.OnPanelCaption` (§59.3, 4.50:1 at
 worst - NOT `Caption()`'s `OnPanelMuted`, see 60.2); the track and thumb are
 `ChromeUi.PaneSlider`'s (§59.44), 3.073:1 (empty) and 3.050:1 (filled) at worst
-on the panel plate over every paper and app theme.
+on the panel plate over every paper and app theme. *2026-10-07: `Caption()` itself is `OnPanelCaption` now (orchestrator default 7), so every Settings caption is 4.50:1 at worst; the "NOT `Caption()`" above describes the first round.*
 
 ### 60.5 Superseded rules, recorded where they stand
 
@@ -17173,7 +17177,7 @@ transparent dark ring), §17.4 (its premise), §19.1's note, §24.12's first bul
 
 `tools/DialProof` (run from fresh output). Sections: 1 the ring on the baked
 bitmap; 2 the cues on every paper x three theme sources; 3 the seats and the
-popped sector (reported); 4 the size, the clamp, the pinch, touch mode, 4b the pinch
+popped sector (*reported in the first round, GATED since 2026-10-07: 60.13*); 4 the size, the clamp, the pinch, touch mode, 4b the pinch
 state machine, 4c Settings' contrast; 5 placement; 6 persistence; 7 source pins.
 
 **Negative controls, each of which builds and then exits 1:** `RING` (the
@@ -17230,6 +17234,7 @@ screen. For every pixel measurement, zoom into the physical pixels (the ring is
    and marks are as before (EXPECT no visible change). RECORD (not a fail) the
    pop's visibility under the default dark shell on Plain White (60.2 predicts
    1.09:1) and the seats on Blueprint and Brown Paper (60.2: 1.52:1, 1.51:1).
+   *Superseded 2026-10-07: the pop and the seats are page-keyed now; 60.12 A3 has the expectations.*
 4. **The size slider.** Settings > Tool Setup (Wheel chosen): the Dial size
    heading, caption, "100%", slider and Reset. Drag the slider from 100 to 160 and
    to 70: the dial follows live; at each of 70, 100 and 160 % at every dock (use the
@@ -17286,7 +17291,7 @@ show. For the two pictures the token gives `#CCCDCE` on white (1 level off,
 1.59:1) and **`#2F3031` on black (9 levels off, 1.59:1 against the picture's
 1.42:1)**: a little paler than the dark picture, because the ruling's number is
 20 % and the picture's walk on black is 16 %. Reported, not tuned (open
-question, TODO 10.22).
+question, TODO 10.22). *Corrected 2026-10-07 (orchestrator default 2, owner may overrule): the walk is 16 % on a plate under L* 50 (`MenuMarkMixDark`, `MenuMarkDarkBelow`) and 20 % above, so the token is `#CCCDCE` on white (1 level off #CBCCCD, 1.59:1) and `#272829` on black (1 level off #262829, 1.42:1 - the picture's own ratio). Re-measured, the table below (30 cases per ground): shell 1.26 (Brown Paper, ThemeSource Page) to 1.59:1, walk 16 % to 31 %, 2 floor-bound; panel 1.48 (Darkprint, dark) to 1.58:1; bars 1.34 (Brown Paper, dark) to 1.64:1; accent 1.29:1. The 1.25:1 floor is the builders' own choice, overrulable (60.14).*
 
 On every paper x dark and light app theme x ThemeSource Page (30 cases per
 ground) and the four grounds a menu button stands on, the mark is 1.25 to 2.5:1
@@ -17309,7 +17314,7 @@ It is drawn as a three-point `Polygon` with `IsHitTestVisible = false` and no
 automation name, so a press on it is a press on the button under it. A button
 qualifies when its **measured** shorter side is at least 24 DIP and its aspect
 at most 1.25:1, on every layout: touch mode growing a button to 44 x 42 keeps
-it; a wide button (Zoom, the text buttons) never has it. For the glyphs'
+it; a wide button (Zoom, the text buttons) never has it. *Corrected 2026-10-07 (orchestrator default 3): a button whose shorter side is 16 to 24 DIP is "small" and takes a 4 DIP leg 1 DIP in (`MenuMarkModel.SmallLeg`, `SmallInset`) instead of none; only a button under 16 DIP, or wider than 1.25:1, has no triangle. The 24 DIP floor and the 1.25:1 aspect were the builders' own numbers (60.14).* For the glyphs'
 real ink extents the clearance between the legs and the glyph is 3.0 to 15.0 DIP
 (table in `MenuMarkProof` section 2). `MenuMark.Attach` wraps the button's
 content in a one-cell Grid with the button's own padding as margin and sets the
@@ -17361,7 +17366,7 @@ marked in the source, but at their expected size (about 21 x 20 DIP: padding
 carry NO visible triangle (a 6 DIP leg would be 29 % of the button and meet the
 glyph) and touch mode's 44 x 42 gives them one. The expected size is arithmetic;
 the screen run records the measured one. Whether those two should get a smaller
-mark is an open question (TODO 10.21).
+mark is an open question (TODO 10.21). *SUPERSEDED 2026-10-07 by orchestrator default 3 (above): they take the small triangle. And "sixteen buttons carry a triangle" was a wiring count, wrong as a description of what is SHOWN: sixteen are WIRED; whether each shows one is decided by its measured size at run time. Thirteen are 30 DIP or larger; Search and Order (about 21 x 20 by arithmetic, never measured) take the small one; the accent "+" (`AddMenuBtn`, padding 10,4 round a 12 DIP icon: about 32 x 24 by arithmetic = 1.33:1) is wider than the 1.25:1 rule and so shows NONE unless the screen measures it squarer. That one is PARKED for the owner (raising `MenuMarkModel.MaxAspect` to 1.4 would give it one).*
 
 ### 60.9 The pen tray (B2): the legacy pen row docked LEFT or RIGHT
 
@@ -17413,7 +17418,7 @@ mode, so the horizontal dock's numbers (a 1280 x 96 scroller; margins (24, 12, 2
   `BuildToolCell(order[k])` for `ToolWheel.ToolOrder[1..7]`, laid out left to
   right then downward by `PenTrayModel.CellAt`.
 - **Real horizontal dividers:** a 1 DIP rule with 2 DIP of air above and below,
-  hit-test off, in `DividerStrokeColorDefaultBrush`: under the block, above the
+  hit-test off, in `DividerStrokeColorDefaultBrush` (*corrected 2026-10-07, orchestrator default 4: the page's ink at the least alpha that stands 1.3:1 off the tray - `PenTrayInk.Rule`; the grip's dots and the arrows are the page's ink held to 3:1 - `PenTrayInk.Mark`*): under the block, above the
   colour dot and above the hide arrow (three). The stack's own vertical
   `AppBarSeparator` is collapsed (and shown again on a switch back).
 - **The hide arrow** is a stroked chevron from `Icons` (`ChevronLeft` on a left
@@ -17497,7 +17502,7 @@ the slide along the pen's own axis and never into a neighbour, inside the column
 the arrow at its edge, per dock and per mode; 3 the block (2 wide, four rows, one
 cell per tool of `ToolOrder`); 4 the heights at 8, 12 and 20 pens, the fit at the
 maximized canvas and smaller ones; 5 the overflow cues; 6 the width; 7 the tray's
-source, **24 pins with a count** and every call it makes into the model; 8 the
+source, **24 pins with a count** (*29 since 2026-10-07, and the pins on the wheel handler, the eraser chip and the arrows are exact statements*) and every call it makes into the model; 8 the
 byte pin on top and bottom (above). **Negative controls (each builds, then exits
 1):** `LIFT` (the live pen lifts 8 DIP up, the legacy cue, on a side dock: 8 FAIL
 lines), `ANGLE` (the nib toward the dock's edge: 4), `ARROW` (the hide arrow away
@@ -17529,7 +17534,7 @@ seats a notch and not twice (the pens' own `ScrollViewer` and the panel's
 handler); that the end arrows, the fade and the block lay out as drawn; the
 ThemeResource colours of the tray's own marks (divider, grip, arrows) on every
 paper (they are the shell's, as the legacy row's controls are, not `PageTheme`
-tokens - open question, TODO 10.34).
+tokens - open question, TODO 10.34). *Corrected 2026-10-07 (orchestrator default 4): they are `PageTheme`/`PagePlate`-keyed now (`PenTrayInk`) and measured on every paper; the screen run checks the plate estimate.*
 
 ### 60.12 The screen plan, parts A and B (maximized, 2880 x 1800 at 200 %, about 1440 x 865 DIP)
 

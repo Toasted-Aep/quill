@@ -215,6 +215,8 @@ Console.WriteLine();
 // =====================================================================
 // 3. THE COLOUR ON EVERY GROUND
 // =====================================================================
+const double FloorGate = 1.25;          // a LITERAL: a mutant that lowers PageTheme.MenuMarkFloor must not lower the gate with it
+Check(PageTheme.MenuMarkFloor == FloorGate, "PageTheme.MenuMarkFloor is 1.25:1");
 Console.WriteLine("== 3. ONE TOKEN, ON EVERY PAPER x BOTH APP THEMES x THEMESOURCE PAGE, ON FOUR GROUNDS ==");
 Console.WriteLine("the ground classes: SHELL (PageTheme.Surface / OnSurface - the top bar, writing bar, notebook panel, gallery), PANEL (PageTheme.Panel /");
 Console.WriteLine("OnPanel - Settings' ellipsis), BARS (PagePlate.Of(ground, Full) / PagePlate.Ink(ground) - the two code-built chrome bars), ACCENT (the");
@@ -264,12 +266,12 @@ foreach (var (cls, of) in grounds)
             string what = $"{cls} / {pname} / {tname}: plate {Hex(plate)} ink {Hex(ink)} mark {Hex(mark)}";
             bool floorBound = walk > mixP + 0.04;          // the plate's own walk was under the floor, so it went further
             if (floorBound) floored++;
-            bool okRatio = ratio >= PageTheme.MenuMarkFloor - 0.005 && ratio <= 2.5;
-            bool okWalk = floorBound ? (walk <= 0.70 && ratio <= PageTheme.MenuMarkFloor + 0.04)
+            bool okRatio = ratio >= FloorGate - 0.005 && ratio <= 2.5;
+            bool okWalk = floorBound ? (walk <= 0.70 && ratio <= FloorGate + 0.04)
                                      : Math.Abs(lm - (lp + (li - lp) * mixP)) <= 4.0;
             bool okSat = over <= 3;
             bool okDistinct = mark != plate;
-            if (!okRatio) { Fail($"{what}: ratio {ratio:F2}:1 is outside {PageTheme.MenuMarkFloor}..2.5"); bad++; }
+            if (!okRatio) { Fail($"{what}: ratio {ratio:F2}:1 is outside {FloorGate}..2.5"); bad++; }
             if (!okWalk) { Fail($"{what}: L* {lm:F1} is not {mixP * 100:0}% of the way from {lp:F1} to {li:F1}"); bad++; }
             if (!okSat) { Fail($"{what}: the mark is {over} channel-levels MORE saturated than its plate"); bad++; }
             if (!okDistinct) { Fail($"{what}: the mark IS the plate"); bad++; }
