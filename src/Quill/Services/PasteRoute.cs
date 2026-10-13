@@ -44,6 +44,19 @@ public enum PasteAction
     /// <see cref="PasteRoute.ForAccelerator"/> answers it; the menu's own
     /// <see cref="NotMine"/> keeps its status as before.</summary>
     NothingToPaste,
+    /// <summary>ROUND 8 (CONCEPTS-REF 59.58, screen run 30 step 6 b and c): the
+    /// clipboard could not be READ - another program holds it (clipboard
+    /// history opens it right after a change) - so the shape that every answer
+    /// above rests on is unknown. NOT "Nothing to paste.": the whole read (the
+    /// shape here, then the mark in <c>MainWindow.PasteImageAsync</c>) is tried
+    /// again with the bounded backoff (<see cref="CanvasCopyMark.RetryDelayMs"/>,
+    /// <see cref="ClipboardFlow.ReadWithRetryAsync"/>), and only a clipboard
+    /// that is still unreadable after the last try says "Another program is
+    /// holding the clipboard - try again.". Answered only by
+    /// <see cref="PasteRoute.ForAccelerator"/>, and only when no box and no other
+    /// text control owns the paste (they do their own). The canvas menu's Paste
+    /// reads with the same retry BEFORE it routes, so it never meets this.</summary>
+    RetryRead,
     /// <summary>This key press has already pasted (<see cref="PasteOnce"/>):
     /// <c>Handled = true</c> and nothing else, so neither this handler nor the
     /// box's own default paste inserts a second time.</summary>
@@ -156,7 +169,13 @@ public static class PasteRoute
     /// into itself. NOTHING is pasted onto the canvas then, by any route:
     /// not an image, not Quill's own ink, not a new box, not a pending
     /// caret.</param>
-    public static PasteAction ForAccelerator(bool boxFocused, bool pendingCaret, ClipboardShape clip, bool otherInputFocused)
+    /// <param name="readFailed">ROUND 8 (59.58): the clipboard could not be read
+    /// (<see cref="ClipboardFlow.ReadFailed"/>), so <paramref name="clip"/> says
+    /// nothing. Asked after the two guards below - a box or another control that
+    /// owns the paste never needed the clipboard shape - and before every route
+    /// that rests on the shape.</param>
+    public static PasteAction ForAccelerator(bool boxFocused, bool pendingCaret, ClipboardShape clip, bool otherInputFocused,
+                                             bool readFailed = false)
     {
         // The box gets the key too, and its own Paste event is the only place
         // that can stop the box's own paste. So it owns the whole decision.
@@ -165,6 +184,9 @@ public static class PasteRoute
         // control does its own paste and no route (including one added later)
         // can also paste onto the page. Not a status: the control pastes.
         if (otherInputFocused) return PasteAction.NotMine;
+        // ROUND 8 (59.58): every route below rests on the clipboard's shape; a
+        // shape that could not be read is read again, never taken for "empty".
+        if (readFailed) return PasteAction.RetryRead;
         // A blinking caret is not a focused box, so no box pastes on its own:
         // the caret is materialised and the text goes in once (#5). §59.19:
         // before the bitmap, the same as a focused box - an Excel range at a
@@ -275,6 +297,36 @@ public static class PasteRoute
     /// story on the engine, and pins that <c>InkSurface.RemovePastedBoxIfUndone</c>
     /// asks exactly this.</summary>
     public static bool StoryIsEmpty(string? plain) => string.IsNullOrWhiteSpace(plain);
+
+    /// <summary>ROUND 8 (59.61, screen run 30 step 1 h2): WHICH EMPTY BOXES A
+    /// RELEASE DISCARDS. A box's own <c>LostFocus</c> discards any box that is
+    /// empty when it is left (<see cref="StoryIsEmpty"/>) except a table cell. A
+    /// RELEASE - the window closing, a page switch - never raises that
+    /// <c>LostFocus</c>, so a Text-tool box emptied by one Ctrl+Z (the engine
+    /// joins the tool's first character and the typing after it into one undo
+    /// group) and closed while it still had the focus was saved as an empty text
+    /// element, invisible on the page and counted in it, and came back on every
+    /// reopen. The release now discards the same boxes <c>LostFocus</c> would,
+    /// with ONE more condition: the box was ALSO empty when the user first
+    /// reached it (<paramref name="reachedPlain"/>, the text of the baseline
+    /// <c>InkSurface</c> records at the box's first focus).
+    ///
+    /// <para><b>The rule, and why.</b> A box that came into this build empty and
+    /// is empty now holds nothing the user ever had in it that they can see: what
+    /// was in it, they typed and took back themselves. A box that came in WITH
+    /// words (a pre-existing note) and was emptied by hand is not discarded by a
+    /// release: that is the user emptying something that was there, a close is
+    /// not the moment to decide the box should vanish, and the save keeps writing
+    /// what the box shows (59.49). Unknown on either side (a box that was never
+    /// reached, a baseline that could not be read) is NOT empty. A table cell
+    /// is never discarded - its element is the cell.</para></summary>
+    /// <param name="tableCell">The box is a table cell's.</param>
+    /// <param name="livePlain">The box's text now (<c>GetText(None)</c>), or null if unreadable.</param>
+    /// <param name="reached">The box has been focused since it was built, so a baseline exists.</param>
+    /// <param name="reachedPlain">The text of that baseline, or null if it could not be read.</param>
+    public static bool DiscardEmptyOnRelease(bool tableCell, string? livePlain, bool reached, string? reachedPlain)
+        => !tableCell && reached && livePlain != null && reachedPlain != null
+           && StoryIsEmpty(livePlain) && StoryIsEmpty(reachedPlain);
 
     /// <summary>The canvas right-click menu's Paste.</summary>
     /// <param name="boxFocused">§59.19 (older bug): a box was focused when the
@@ -513,4 +565,172 @@ public static class CanvasCopyMark
         string u8 = System.Text.Encoding.UTF8.GetString(bytes).TrimEnd('\0');
         return u16 + "\n" + u8;
     }
+}
+
+/// <summary>How a canvas copy's write to the system clipboard ended (round 8,
+/// 59.58). <see cref="Landed"/> is the ONLY outcome that says this copy is on the
+/// clipboard; a cut deletes only on it.</summary>
+public enum PushOutcome
+{
+    /// <summary>This copy's own <c>SetContent</c> returned without throwing, and its
+    /// token was still the current one.</summary>
+    Landed,
+    /// <summary>Every try threw (another program held the clipboard for the whole
+    /// bounded retry), or there was nothing to put on it.</summary>
+    Failed,
+    /// <summary>A NEWER copy took over before this one landed: its push owns the
+    /// clipboard and its status is the one to show. This copy is neither written
+    /// nor failed - and it is NOT "landed": round 6 returned true here, and a cut
+    /// then deleted the ink while the newer push was still failing (screen run
+    /// 30 step 6 e).</summary>
+    Superseded,
+}
+
+/// <summary>What a cut did (round 8, 59.58).</summary>
+public enum CutResult
+{
+    /// <summary>The copy landed, then the selection was deleted.</summary>
+    Cut,
+    /// <summary>The copy did not land: NOTHING was deleted.</summary>
+    NotCut,
+    /// <summary>A newer copy superseded this one: nothing was deleted, nothing
+    /// is said (the newer copy's own status is the one that shows).</summary>
+    Superseded,
+}
+
+/// <summary>Whose copy the clipboard holds, after the bounded reads of its mark
+/// (round 8, 59.58).</summary>
+public enum OwnCopy
+{
+    /// <summary>The mark was read and carries the current token: paste the canvas clipboard.</summary>
+    Ours,
+    /// <summary>The mark was read and is not ours (or there is none and nothing says
+    /// there should be): another app's picture, an older copy. Final.</summary>
+    NotOurs,
+    /// <summary>Every try failed, or kept contradicting the shape read at the same key
+    /// press: the clipboard is held. NOT "not ours" - round 6 to 7 answered the
+    /// picture here, and run 30 saw "Nothing to paste." where the shape read had
+    /// failed first.</summary>
+    Busy,
+}
+
+/// <summary>A read that was tried again until it was readable or the bounded
+/// schedule ran out.</summary>
+public readonly record struct RetriedRead<T>(T Value, bool Failed, int Tries, int WaitedMs);
+
+/// <summary>
+/// ROUND 8 (CONCEPTS-REF 59.58 to 59.60, screen run 30 step 6): THE CLIPBOARD'S
+/// ORDERING RULES, as pure code the harness runs with a scripted clipboard.
+///
+/// <para><b>A cut deletes only after its copy has landed.</b> Run 30 e: Ctrl+X
+/// with another program holding the clipboard for 2 s showed "Cut." at +142 ms,
+/// removed the stroke, and then "Not cut: another program is holding the
+/// clipboard - try again." at +699 ms. The copy had not landed and the stroke was
+/// gone. Two pushes were in flight (the accelerator's handler was an
+/// <c>async void</c> that set <c>Handled</c> only AFTER its first await, so the
+/// key press was processed twice); the older one found a newer token and stood
+/// down - returning TRUE, which the cut read as "the copy landed". The stand-down
+/// is now its own outcome (<see cref="PushOutcome.Superseded"/>), the cut deletes
+/// on <see cref="PushOutcome.Landed"/> only, and the handlers set <c>Handled</c>
+/// before their first await.</para>
+///
+/// <para><b>A busy clipboard retries the whole read.</b> Run 30 b and c: Ctrl+V of
+/// Quill's own fresh copy while another program held the clipboard said "Nothing
+/// to paste." at +70 to 181 ms. The shape read (<c>ReadClipboardShape</c>, which
+/// the mark's retry never covered) failed, was swallowed as "empty", and
+/// <see cref="PasteRoute.ForAccelerator"/> answered
+/// <see cref="PasteAction.NothingToPaste"/> before any retry. The shape read is
+/// now told apart as failed (<see cref="ReadFailed"/>), read again by
+/// <see cref="ReadWithRetryAsync"/>, and the mark read ends in
+/// <see cref="OwnCopy.Busy"/>, not a picture, when it stays held.</para>
+/// </summary>
+public static class ClipboardFlow
+{
+    /// <summary>The write loop of a canvas copy, with the clipboard and the clock
+    /// passed in so a harness can script a clipboard that fails. At the start of
+    /// every try the token is compared (<paramref name="currentToken"/>): a newer
+    /// copy ends this push as <see cref="PushOutcome.Superseded"/>. A try is
+    /// <paramref name="trySet"/>; it returns false when the clipboard threw.
+    /// <c>trySet</c> is synchronous and so is the check before it, so a token that
+    /// was current at the check is current when <c>trySet</c> returns true.</summary>
+    public static async System.Threading.Tasks.Task<PushOutcome> PushAsync(
+        string? token, Func<string?> currentToken, Func<int, bool> trySet, Func<int, System.Threading.Tasks.Task> delay)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            if (token != currentToken()) return PushOutcome.Superseded;
+            if (trySet(attempt)) return PushOutcome.Landed;
+            int wait = CanvasCopyMark.RetryDelayMs(attempt);
+            if (wait < 0) return PushOutcome.Failed;
+            await delay(wait);
+        }
+    }
+
+    /// <summary>A cut: the copy first, the deletion only if it LANDED. The
+    /// deletion is not even asked for when the push failed or was superseded -
+    /// and a landed copy that a newer copy has since replaced
+    /// (<paramref name="tokenStillCurrent"/> false: the clipboard now holds a mark
+    /// that is no longer the current token) is not a cut either.</summary>
+    public static async System.Threading.Tasks.Task<CutResult> CutAsync(
+        Func<System.Threading.Tasks.Task<PushOutcome>> push, Func<bool> tokenStillCurrent, Action delete)
+    {
+        var outcome = await push();
+        if (outcome == PushOutcome.Failed) return CutResult.NotCut;
+        if (outcome != PushOutcome.Landed) return CutResult.Superseded;
+        if (!tokenStillCurrent()) return CutResult.Superseded;
+        delete();
+        return CutResult.Cut;
+    }
+
+    /// <summary>The loop over single reads of Quill's mark: one fresh read per try
+    /// (<paramref name="readOnce"/>), the schedule of <see cref="CanvasCopyMark.RetryDelayMs"/>,
+    /// the decision of <see cref="CanvasCopyMark.ShouldRetry"/>. Ours and a final
+    /// not-ours end it at once; a read that is still busy (or that still contradicts
+    /// the shape) after the last try is <see cref="OwnCopy.Busy"/>.</summary>
+    public static async System.Threading.Tasks.Task<OwnCopy> ReadOwnAsync(
+        bool shapeSawMark, Func<System.Threading.Tasks.Task<CanvasCopyMark.MarkRead>> readOnce, Func<int, System.Threading.Tasks.Task> delay)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            var read = await readOnce();
+            if (!CanvasCopyMark.ShouldRetry(read, shapeSawMark))
+                return read == CanvasCopyMark.MarkRead.Ours ? OwnCopy.Ours : OwnCopy.NotOurs;
+            int wait = CanvasCopyMark.RetryDelayMs(attempt);
+            if (wait < 0) return OwnCopy.Busy;
+            await delay(wait);
+        }
+    }
+
+    /// <summary>Reads until the read is not a failure, on the same schedule. The
+    /// first try runs before anything is awaited, so a clipboard that reads fine
+    /// costs no wait and no thread hop. The last read's value comes back with
+    /// <c>Failed</c> true when every try failed.</summary>
+    public static async System.Threading.Tasks.Task<RetriedRead<T>> ReadWithRetryAsync<T>(
+        Func<(T Value, bool Failed)> read, Func<int, System.Threading.Tasks.Task> delay)
+    {
+        int waited = 0;
+        for (int attempt = 0; ; attempt++)
+        {
+            var (value, failed) = read();
+            if (!failed) return new RetriedRead<T>(value, false, attempt + 1, waited);
+            int wait = CanvasCopyMark.RetryDelayMs(attempt);
+            if (wait < 0) return new RetriedRead<T>(value, true, attempt + 1, waited);
+            await delay(wait);
+            waited += wait;
+        }
+    }
+
+    /// <summary>Whether a read of the clipboard's SHAPE failed, as opposed to
+    /// finding nothing there. It failed when anything threw
+    /// (<paramref name="threw"/>), or when the system says the clipboard holds
+    /// formats (<paramref name="systemFormats"/>, <c>CountClipboardFormats</c>,
+    /// which needs no open clipboard) while the WinRT view lists none
+    /// (<paramref name="viewFormats"/>) and the shape found nothing it knows
+    /// (<paramref name="recognised"/> false) - a view that could not open the
+    /// clipboard looks exactly like that. A clipboard with files only lists its
+    /// formats in the view, and a clipboard that really is empty lists none in
+    /// the system either: neither is a failure, and both stay "Nothing to
+    /// paste.".</summary>
+    public static bool ReadFailed(bool threw, bool recognised, int systemFormats, int viewFormats)
+        => threw || (!recognised && systemFormats > 0 && viewFormats == 0);
 }

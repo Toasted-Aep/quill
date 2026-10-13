@@ -10424,6 +10424,67 @@ public sealed class InkSurface : UserControl
         }
     }
 
+    /// <summary>The discard of an empty text box, as a box's own <c>LostFocus</c>
+    /// has always done it (moved here unchanged in round 8, 59.61, so a release
+    /// discards a box EXACTLY the way leaving it does): the element leaves the
+    /// page, its creation is retired from the undo history if it is still the
+    /// latest action (the discarded box leaves no dead undo step), the active
+    /// and last box are forgotten, and only this box's UI is torn down - a full
+    /// <see cref="RebuildTextLayer"/> here would steal the focus from the box the
+    /// user just tapped into (A2).</summary>
+    private void DiscardEmptyTextBox(TextElement t, RichEditBox box, UIElement container, bool raiseChanged)
+    {
+        if (_page == null) return;
+        _page.Texts.Remove(t);
+        // If creating this box is still the latest action, retire it so
+        // the discarded empty box leaves no dead undo step.
+        UndoManager.TryDiscardTop(a => a is AddTextAction ata && ReferenceEquals(ata.Text, t));
+        if (ActiveTextBox == box)
+        {
+            ActiveTextBox = null;
+            ActiveTextChanged?.Invoke(null);
+        }
+        if (ReferenceEquals(LastTextBox, box)) LastTextBox = null;
+        // targeted teardown (A2): a full RebuildTextLayer here steals
+        // focus from the box the user just tapped into
+        _textLayer.Children.Remove(container);
+        _textUi.Remove(t.Id);
+        _textReached.Remove(t.Id);   // §50: the box is gone with its baseline
+        _textTouched.Remove(t.Id);
+        _trimRefused.Remove(t.Id);
+        _textStoredBeforeEdit.Remove(t.Id);   // 59.41
+        if (raiseChanged) ContentChanged?.Invoke();
+    }
+
+    /// <summary>ROUND 8 (59.61, screen run 30 step 1 h2): called by a RELEASE - the
+    /// window closing, a page switch (<c>MainWindow.SaveNow(releasing: true)</c>),
+    /// before the releasing flush - to discard the empty boxes a box's
+    /// <c>LostFocus</c> would have discarded, which a release never raises it for.
+    /// A Text-tool box emptied by one Ctrl+Z and closed while focused used to be
+    /// saved as an empty text element, invisible and counted (Texts 2 -> 3), and
+    /// restored on every reopen. WHICH boxes is <see cref="PasteRoute.DiscardEmptyOnRelease"/>:
+    /// empty now AND empty when the user first reached it this build; a pre-existing
+    /// box the user emptied is kept, and so is a box never reached. Returns how
+    /// many were discarded.</summary>
+    public int DiscardEmptyBoxesOnRelease()
+    {
+        if (_page == null) return 0;
+        int discarded = 0;
+        foreach (var (id, ui) in _textUi.ToList())
+        {
+            var t = _page.Texts.FirstOrDefault(x => x.Id == id);
+            if (t == null) continue;
+            string? live = null, reachedPlain = null;
+            try { ui.Box.Document.GetText(TextGetOptions.None, out string plain); live = plain; } catch { }
+            bool reached = _textReached.TryGetValue(id, out string? baseline);
+            if (baseline != null) { try { reachedPlain = RtfPlainText.Extract(baseline); } catch { } }
+            if (!PasteRoute.DiscardEmptyOnRelease(t.TableId != null, live, reached, reachedPlain)) continue;
+            DiscardEmptyTextBox(t, ui.Box, ui.Container, raiseChanged: false);
+            discarded++;
+        }
+        return discarded;
+    }
+
     public void RebuildTextLayer() => RebuildTextLayer(notifyFlushOutcome: true, forceTeardown: false);
 
     private void RebuildTextLayer(bool notifyFlushOutcome, bool forceTeardown)
@@ -10935,27 +10996,7 @@ public sealed class InkSurface : UserControl
             if (t.TableId != null) return;
             box.Document.GetText(TextGetOptions.None, out string plain);
             if (string.IsNullOrWhiteSpace(plain))
-            {
-                _page.Texts.Remove(t);
-                // If creating this box is still the latest action, retire it so
-                // the discarded empty box leaves no dead undo step.
-                UndoManager.TryDiscardTop(a => a is AddTextAction ata && ReferenceEquals(ata.Text, t));
-                if (ActiveTextBox == box)
-                {
-                    ActiveTextBox = null;
-                    ActiveTextChanged?.Invoke(null);
-                }
-                if (ReferenceEquals(LastTextBox, box)) LastTextBox = null;
-                // targeted teardown (A2): a full RebuildTextLayer here steals
-                // focus from the box the user just tapped into
-                _textLayer.Children.Remove(container);
-                _textUi.Remove(t.Id);
-                _textReached.Remove(t.Id);   // §50: the box is gone with its baseline
-                _textTouched.Remove(t.Id);
-                _trimRefused.Remove(t.Id);
-                _textStoredBeforeEdit.Remove(t.Id);   // 59.41
-                ContentChanged?.Invoke();
-            }
+                DiscardEmptyTextBox(t, box, container, raiseChanged: true);   // round 8: the one discard, shared with a release
         };
 
         var rGrip = new Border
