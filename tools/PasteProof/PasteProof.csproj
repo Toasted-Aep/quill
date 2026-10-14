@@ -55,6 +55,27 @@
                                tab stop, no IsTabStop flip - the pin on the
                                flip is run against that member (59.42, round 7)
 
+         -p:Negative=CUTFIRST  rounds 0 to 5: Ctrl+X deletes the selection and
+                               then pushes the copy (round 8, 59.58; part E)
+         -p:Negative=CUTSUPERSEDED  rounds 6 and 7: a push a newer copy
+                               superseded counts as landed, so the older of two
+                               pushes deletes the ink while the newer one is
+                               still failing (screen run 30 step 6 e; part E)
+         -p:Negative=SHAPEEMPTY  round 7: a shape read that failed because
+                               another program holds the clipboard is swallowed
+                               as an EMPTY clipboard, and Ctrl+V says "Nothing
+                               to paste." (screen run 30 step 6 b and c; part E)
+         -p:Negative=NORETRYSHAPE  a shape read that failed answers "busy" at
+                               once, with no second try (part E)
+         -p:Negative=BUSYPICTURE  round 7: a mark that stays unreadable is "not
+                               ours" and Quill's own copy pastes as a picture
+                               (part E)
+         -p:Negative=CUTPINFIRST  the pin on Ctrl+X, run against a member that
+                               deletes the selection and then pushes (part D)
+         -p:Negative=SAVENOWUNWIRED  the pin on SaveNow, run against a member
+                               without the release's discard of an empty box
+                               (round 8, 59.61; part D)
+
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.
 
