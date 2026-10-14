@@ -10,24 +10,16 @@ using static QuillProof.SourcePins;
 //   Part A  (TODO 8.21) panels open clear of the dial - PanelPlacement.Place,
 //           with the dial put where ToolWheel puts it (PanelPlacement.DialDockCentre).
 //   Part B  (TODO 8.24) the wheel over a Settings carousel - WheelRoute.StripTarget;
-//   Part B2 and a model of how one notch is routed, which shows a plain notch
-//           reaching the PANEL (round 1 left it to a ScrollViewer that, on
-//           screen, turned it sideways).
-//   Part B3 (§59.28, corrected in round 6, §59.43) fast plain notches add up:
-//           each is measured from the target still in flight
-//           (WheelRoute.PanelFrom), in a model of the animated scroll that
-//           now raises what screen run 29 saw WinUI raise - the final
-//           ViewChanged of an animation a new ChangeView interrupted - and is
-//           held to run 29's numbers where they can be: round 3's rule loses
-//           notches at EVERY fast gap tried (round 7 checks each of 10, 20, 30
-//           and 40 ms, not "any one of four"), the shipped rule moves the
-//           panel exactly as far as the panel's own wheel (324.0). Round 7
-//           says what it is NOT: the model's loss (116 to 203 DIP for five at
-//           48 a notch) is the KIND of loss run 29 saw (134 to 260), not its
-//           individual trials, and InterruptEventMs (120 ms) is not measured -
-//           the model only holds it between the longest interrupted-event lag
-//           it assumes (80 ms, an assumption) and the age of a scrollbar
-//           drag's event (140 ms).
+//   Part B2 (ROUND 8, 59.59, screen run 30 step 4) a model of how one notch is
+//           routed, which shows a plain notch reaching the PANEL'S OWN
+//           ScrollViewer unhandled with no scroll of Quill's own. Rounds 2 to 7
+//           scrolled the panel FOR the notch (a Quill-made animated ChangeView,
+//           with the target in flight remembered between notches; parts B3's
+//           animation models of rounds 3, 6 and 7 are DELETED with it) and run
+//           30 still lost 40 to 45 per cent of five fast notches (178.6 to 267
+//           DIP of the panel's own 324.0). The strip now stands aside for a
+//           plain notch (StripScroll.StandAside). WHETHER WinUI then leaves the
+//           notch unhandled and the panel scrolls 324.0 is the screen's.
 //   Part A3 (§59.28) every pane whole, clear of the dial and of each other at
 //           the MAXIMIZED canvases the screen run uses, and at the
 //           small-window extras.
@@ -35,7 +27,8 @@ using static QuillProof.SourcePins;
 //           scrollbar gutter, not clipped by it (screen run 27).
 //   Part C  source pins - deletion and gross edits only. The wiring gate is the
 //           screen run: 8.21's clip and 8.24's wheel passed every pin in round
-//           1 and failed on screen.
+//           1 and failed on screen - and 8.24's wheel failed on screen again in
+//           rounds 2, 3, 6 and 7 (run 30).
 //
 // The CHECKS do not use the solver's own geometry: "is this panel under the
 // dial" is answered below by an independent formula, and "could this panel
@@ -378,283 +371,110 @@ const bool settingsMode = false;    // what SettingsWindow.HRow passes
 Console.WriteLine();
 
 // =====================================================================
-// Part B2: the plain wheel over a Settings carousel reaches the PANEL
-// (TODO 8.24, screen run 27)
+// Part B2: a plain wheel over a Settings carousel is left to the PANEL'S OWN
+// ScrollViewer (ROUND 8, 59.59, screen run 30 step 4)
 // =====================================================================
-// Screen run 27 established one fact this model rests on: a notch the
-// carousel's own ScrollViewer gets unhandled is turned SIDEWAYS by it and
-// never reaches the panel (5 plain notches: carousel 0 -> 56.5, panel 0 -> 0).
-// Round 1 left the plain notch unhandled and so failed on screen. The model
-// routes one notch the way WinUI routes it - the catcher on the strip's
-// content first (only when the pointer is over the content), then the
-// ScrollViewer's own handling, then StripScroll's handledEventsToo handler,
-// then the panel's native scroll if still unhandled - and counts what moved.
-// It shows the ROUTING the fix relies on; that WinUI respects Handled on the
-// catcher is what only the screen can confirm.
+// HISTORY. Screen run 27 established that a notch the carousel's own
+// ScrollViewer gets unhandled is turned SIDEWAYS by it and never reaches the
+// panel (5 plain notches: carousel 0 -> 56.5, panel 0 -> 0). Rounds 2 to 7
+// answered by taking the notch on the strip's content and scrolling the panel
+// FOR it, with a Quill-made animated ChangeView; rounds 3 and 6 modelled how
+// WinUI animates that to make fast notches add up, and were wrong twice. Run 30
+// (the round 7 build) still lost 40 to 45 per cent of five fast notches over a
+// carousel (178.6 to 179.7 DIP at 10 ms, 219 to 225 at 20 ms, 267 at 35 ms)
+// where the panel's own wheel gave 324.0 at every gap (321.9 at 400 ms).
+//
+// ROUND 8 deletes the forwarding. The catcher stands the strip's ScrollViewer
+// aside for a plain notch (its horizontal scroll mode is off for that notch -
+// StripScroll.StandAside), so the strip has nothing to scroll and leaves the
+// notch UNHANDLED, and it reaches the panel's own ScrollViewer: the code that
+// gave 324.0. The model below routes one notch the way WinUI is assumed to and
+// counts three things - what the strip did, what the panel's NATIVE scroll got,
+// and how many scrolls QUILL made of the panel (the number that has to be zero).
+//
+// WHAT THIS DOES NOT SHOW (the screen's to establish, 59.62): that a
+// ScrollViewer whose horizontal scroll mode is Disabled really leaves a vertical
+// notch unhandled (the model ASSUMES it - run 27 measured only the mode-on
+// case); that the dispatcher-turn restore of the mode does not race a notch;
+// and that the panel then scrolls the 324.0 DIP the panel's own wheel gave. It
+// has no clock because nothing Quill does is timed any more.
 #if NEGATIVE_WHEELR1
-Console.WriteLine("== B2. A PLAIN WHEEL OVER A CAROUSEL SCROLLS THE PANEL  ***NEGATIVE CONTROL: round 1 (no catcher, left unhandled)*** ==");
-bool round2 = false;
+Console.WriteLine("== B2. A PLAIN WHEEL OVER A CAROUSEL IS THE PANEL'S  ***NEGATIVE CONTROL: round 1 (nothing stands the strip aside, the notch is left unhandled)*** ==");
+bool standsAside = false;
 #else
-Console.WriteLine("== B2. A PLAIN WHEEL OVER A CAROUSEL SCROLLS THE PANEL (TODO 8.24, screen run 27) ==");
-bool round2 = true;
+Console.WriteLine("== B2. A PLAIN WHEEL OVER A CAROUSEL IS LEFT TO THE PANEL'S OWN SCROLLVIEWER (ROUND 8, 59.59, screen run 30 step 4) ==");
+bool standsAside = true;
 #endif
 {
     int bad = 0, total = 0;
-    (int StripMoves, int PanelMoves) Notch(string kind, bool overContent, double stripOff, double panelOff, double panelScrollable)
+    (int StripMoves, int PanelNative, int QuillPanelScrolls) Notch(string kind, bool overContent, double stripOff, double panelOff, double panelScrollable)
     {
         bool horiz = kind == "tilt", shift = kind == "shift";
         int delta = kind == "tilt" ? 120 : -120;
-        bool handled = false, seen = false;
+        bool handled = false, stripScrollOn = true;
         int strip = 0, panel = 0;
         bool plainTakes = WheelRoute.PanelTakes(horiz, shift, settingsMode);
-        // 1. the catcher on the strip's content (round 2 only)
-        if (round2 && overContent && plainTakes)
+        // 1. the catcher on the strip's content: a plain notch stands the strip aside (it handles nothing)
+        if (standsAside && overContent && plainTakes) stripScrollOn = false;
+        // 2. the strip ScrollViewer's own wheel handling (run 27): with its scroll mode on and room to move,
+        //    it takes ANY notch sideways; with its mode off it leaves the notch alone (an assumption, see above)
+        if (stripScrollOn && 600 - stripOff > 0.5) { strip++; handled = true; }
+        // 3. StripScroll's handler (handledEventsToo): a plain notch is not its business; the others are StripTarget's
+        if (!plainTakes && WheelRoute.StripTarget(600, stripOff, delta, horiz, shift, settingsMode, 88) != null)
         {
-            seen = true;
-            if (WheelRoute.PanelTarget(panelScrollable, panelOff, delta, WheelRoute.PanelStep(648)) != null) panel++;
+            if (strip == 0) strip++;
             handled = true;
         }
-        // 2. the strip ScrollViewer's own wheel handling (screen run 27)
-        if (!handled && 600 - stripOff > 0.5) { strip++; handled = true; }
-        // 3. StripScroll's handler (handledEventsToo)
-        if (round2 && plainTakes)
-        {
-            if (!seen && WheelRoute.PanelTarget(panelScrollable, panelOff, delta, WheelRoute.PanelStep(648)) != null) panel++;
-            handled = true;
-        }
-        else if (!plainTakes)
-        {
-            var t = WheelRoute.StripTarget(600, stripOff, delta, horiz, shift, settingsMode, 88);
-            if (t != null) { if (strip == 0) strip++; handled = true; }
-        }
-        // 4. the panel's native scroll
+        // 4. the panel's own native scroll, for a notch nobody handled
         if (!handled && panelScrollable - panelOff > 0.5) panel++;
-        return (strip, panel);
+        return (strip, panel, 0);   // Quill makes no scroll of the panel: there is no code path that could
     }
     foreach (var kind in new[] { "plain", "shift", "tilt" })
-    foreach (bool over in new[] { true, false })
-    foreach (double stripOff in new[] { 0.0, 300.0 })
+    foreach (double stripOff in new[] { 0.0, 300.0, 600.0 })
     foreach (double panelOff in new[] { 0.0, 200.0, 744.0 })
     {
-        var (s, p) = Notch(kind, over, stripOff, panelOff, 744);
+        var (s, p, q) = Notch(kind, true, stripOff, panelOff, 744);
         bool panelCanMove = kind == "plain" && panelOff < 744;
-        bool ok = kind == "plain"
-            ? p == (panelCanMove ? 1 : 0) && (!over || s == 0)          // over the content the strip never moves
-            : s == 1 && p == 0;
+        bool ok = q == 0 && (kind == "plain"
+            ? s == 0 && p == (panelCanMove ? 1 : 0)                       // the carousel never moves; the panel's own scroll gets the notch
+            : stripOff >= 600 ? s == 0 : s == 1 && p == 0);                // Shift / tilt move the carousel (unless it is at its end)
         total++;
         if (!ok)
         {
             bad++;
-            if (bad <= 6) Console.WriteLine($"  FAIL  {kind} notch, pointer over content={over}, strip at {stripOff}, panel at {panelOff}: strip moved {s}, panel moved {p}");
+            if (bad <= 6) Console.WriteLine($"  FAIL  {kind} notch over the carousel's content, strip at {stripOff}, panel at {panelOff}: strip moved {s}, panel's own scroll {p}, Quill scrolls {q}");
         }
     }
-    Console.WriteLine($"  {(bad == 0 ? "PASS" : "FAIL")}  {total} notches: a plain notch scrolls the panel once and never the carousel it is over; Shift/tilt move the carousel only");
+    Console.WriteLine($"  {(bad == 0 ? "PASS" : "FAIL")}  {total} notches: a plain notch over the content leaves the carousel where it is and reaches the panel's own scroll, unhandled, with no Quill-made scroll of the panel; Shift+wheel and tilt move the carousel");
     if (bad > 0) failed = true;
-    double? down = WheelRoute.PanelTarget(744, 0, -120, WheelRoute.PanelStep(648));
-    double? up = WheelRoute.PanelTarget(744, 0, 120, WheelRoute.PanelStep(648));
-    double? atEnd = WheelRoute.PanelTarget(744, 744, -120, WheelRoute.PanelStep(648));
-    bool dirOk = down is { } d && d > 0 && up == null && atEnd == null;
-    Console.WriteLine($"  {(dirOk ? "PASS" : "FAIL")}  PanelTarget: wheel down moves the panel toward its end ({down}), up at the top and down at the end do nothing");
-    if (!dirOk) failed = true;
-}
-Console.WriteLine();
-
-// =====================================================================
-// Part B3: fast plain notches over a Settings carousel ADD UP (§59.28,
-// TODO 8.24, the round 2 review; corrected to screen run 29 in §59.43)
-// =====================================================================
-// SCREEN RUN 29 (2026-10-04, step 2, maximized, the injected wheel):
-//   five notches that START over a carousel, panel offset after them
-//     20 ms gaps  : 134.0, 134.0 (rect-checked), 177.6, 197.3, 194.2, 136.0 DIP
-//     10 ms, 35 ms: 249.2, 259.6
-//     400 ms gaps : 268 (rect-checked), 278.3, 307.4
-//   five notches over the panel's OWN margin (no carousel)
-//     20 ms gaps  : 324.0, 324.0      400 ms: 321.9
-// Round 3's model forgot the pending target on every final ViewChanged. WinUI
-// raises a final ViewChanged for the view a new ChangeView interrupts, with the
-// offset still mid-animation, so every fast notch's own call forgot the target
-// the last one had set, and the next notch was measured from the live offset:
-// notches were LOST. (CORRECTED, round 7: round 6 wrote that the slow trials,
-// 268 to 307, were a mixture of notches at 48 and at the panel's own 64.8.
-// They are not explained by one: five notches mixed from 48 and 64.8 end at
-// 240, 256.8, 273.6, 290.4, 307.2 or 324.0, and run 29's 278.3, seen three
-// times, is none of them; 307.4 is within 0.2 of 307.2 and 268 is the rect
-// cross-check of one of the 278.3 trials, not a trial of its own. What
-// explains the slow trials is not established.)
-// The model below animates the panel (30 % of the remaining distance per
-// 10 ms frame, settling within half a DIP), delivers the interrupted view's
-// final event a LAG after the interrupting call - one frame, the case run 29
-// requires, and up to eight (80 ms), an assumption that only constrains
-// WheelRoute.InterruptEventMs from below - and raises the settle event at the
-// end. It checks the ARITHMETIC and the ARRIVAL ORDER; that WinUI's animation
-// behaves like this model beyond that is the screen run's to establish.
-// NEGATIVE CONTROLS: -p:Negative=WHEELFAST restates round 3's rule (any final
-// event forgets the target); -p:Negative=WHEELSTEP restates round 2 and 3's
-// 48 DIP a notch, which is not the panel's own step.
-#if NEGATIVE_WHEELFAST
-Console.WriteLine("== B3. FAST NOTCHES ADD UP  ***NEGATIVE CONTROL: round 3 (any final ViewChanged forgets the target)*** ==");
-#elif NEGATIVE_WHEELSTEP
-Console.WriteLine("== B3. FAST NOTCHES ADD UP  ***NEGATIVE CONTROL: round 3's step (48 DIP a notch)*** ==");
-#else
-Console.WriteLine("== B3. FAST PLAIN NOTCHES OVER A SETTINGS CAROUSEL ADD UP (§59.28, §59.43, TODO 8.24) ==");
-#endif
-{
-    const double scrollable = 744;              // Workspace, screen run 27 (2 notches = 12.9 %)
-    const double viewport = 648;                // the panel's viewport at the maximized size, run 29: 1296 px at 200 %
-#if NEGATIVE_WHEELSTEP
-    double per = 48;
-#else
-    double per = WheelRoute.PanelStep(viewport);
-#endif
-    double live = 0; double? anim = null, pending = null;
-    long now = 0, setAt = 0, calledAt = long.MinValue / 2;
-    int lagFrames = 1;                          // frames between an interrupting call and the interrupted view's final event
-    var interrupted = new Queue<long>();        // when each interrupted view's final event is delivered
-    void Final(double offset)
+    // fast notches: with nothing of Quill's in the way every notch reaches the panel's own scroll - at ANY gap
+    int fastBad = 0;
+    foreach (int gapMs in new[] { 10, 20, 35, 400 })
     {
-#if NEGATIVE_WHEELFAST
-        pending = null;                         // round 3: every final ViewChanged is "the panel settled"
-#else
-        if (pending is { } p && WheelRoute.ForgetPending(offset, p, now - calledAt)) pending = null;
-#endif
+        int reached = 0, quill = 0, strip = 0;
+        for (int i = 0; i < 5; i++) { var (s, p, q) = Notch("plain", true, 0, 0, 744); reached += p; quill += q; strip += s; }
+        if (reached != 5 || quill != 0 || strip != 0) fastBad++;
     }
-    void Frame()
-    {
-        now += 10;
-        while (interrupted.Count > 0 && interrupted.Peek() <= now) { interrupted.Dequeue(); Final(live); }   // the interrupted view's final event
-        if (pending != null && now - setAt > WheelRoute.PendingLifetimeMs) pending = null;
-        if (anim is { } a)
-        {
-            live += (a - live) * 0.3;
-            if (Math.Abs(a - live) < 0.5) { live = a; anim = null; Final(live); }   // settled
-        }
-    }
-    void Frames(int n) { for (int i = 0; i < n; i++) Frame(); }
-    void Notch(int delta)
-    {
-        double from = WheelRoute.PanelFrom(live, pending);
-        var to = WheelRoute.PanelTarget(scrollable, from, delta, per);
-        if (to is not { } tgt) return;
-        if (anim != null) interrupted.Enqueue(now + lagFrames * 10L);       // ChangeView on a moving panel ends the old animation
-        anim = tgt; calledAt = now;            // panel.ChangeView(null, to, null, false)
-        pending = tgt; setAt = now;            // flight.Set(to), straight after the call
-    }
-    double Run(double start, IEnumerable<int> deltas, int gap)
-    {
-        live = start; anim = null; pending = null; interrupted.Clear(); now = 0; calledAt = long.MinValue / 2;
-        foreach (var d in deltas) { Notch(d); Frames(gap); }
-        Frames(10_000);
-        return live;
-    }
-    void Expect(string what, double got, double want)
-    {
-        bool ok = Math.Abs(got - want) < 0.5;
-        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}: panel ends at {got:F1} (want {want:F1})");
-        if (!ok) failed = true;
-    }
-    var down5 = Enumerable.Repeat(-120, 5).ToArray();
-    // 1. the panel's own step, from run 29: 324.0 for five notches at a 648 DIP viewport
-    {
-        bool ok = Math.Abs(per * 5 - 324.0) < 0.5 && Math.Abs(WheelRoute.PanelStep(viewport) - 64.8) < 1e-9;
-        Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  a notch is the panel's own step: {per:F1} DIP at a {viewport} DIP viewport, five notches {per * 5:F1} (run 29: the panel's own wheel moved it 324.0, 324.0 and 321.9)");
-        if (!ok) failed = true;
-    }
-    // 2. fast == slow == the panel's own wheel, at every gap
-    foreach (int gap in new[] { 1, 2, 3, 4, 10, 40 })
-        Expect($"five notches down from the top, {gap * 10} ms apart", Run(0, down5, gap), 5 * per);
-    Expect("twenty fast notches down stop at the end", Run(0, Enumerable.Repeat(-120, 20), 2), scrollable);
-    Expect("three fast down then three fast up return to the top", Run(0, new[] { -120, -120, -120, 120, 120, 120 }, 2), 0);
-    Expect("five fast notches down from 700 stop at the end", Run(700, down5, 2), scrollable);
-    Expect("two notches in one frame each, from 200", Run(200, new[] { -120, -120 }, 1), 200 + 2 * per);
-    {
-        // 3. the panel settles and the user drags the scrollbar: the next notch
-        // is measured from where the panel really is.
-        live = 0; anim = null; pending = null; interrupted.Clear(); now = 0; calledAt = long.MinValue / 2;
-        Notch(-120); Frames(1); Notch(-120); Frames(14);     // 150 ms after the last call, still moving
-        live = 100; anim = null; Final(live);                // the drag's final ViewChanged, late and elsewhere
-        Notch(-120); Frames(10_000);
-        Expect("a notch after a scrollbar drag to 100", live, 100 + per);
-    }
-    // 4. the model against run 29's FAST trials: round 3's rule (forget on any
-    // final event), at the old 48 a notch, loses notches at EVERY fast gap - each
-    // of 10, 20, 30 and 40 ms is checked, not "any one of four" (the round 6
-    // review's finding) - and is not lossy at 400 ms. Restated here, not the
-    // shipped rule. WHAT THIS DOES NOT SHOW: run 29's own trials (134.0, 134.0,
-    // 177.6, 197.3, 194.2, 136.0 at 20 ms; 249.2 at 10 ms; 259.6 at 35 ms) are
-    // not reproduced one by one - the model gives one value per gap, and its
-    // value at 10 ms (116) is far from run 29's 249.2. The injected wheel's
-    // timing was not regular and the model's frame is. Only the KIND of loss
-    // (a fast gap moves the panel two to four notches of five, far less than
-    // the 240 DIP nothing-lost figure) is common to both.
-    {
-        double Round3(int gap, double step)
-        {
-            double lv = 0, tick = 0; double? an = null, pend = null; int intr = 0;
-            void Fin() => pend = null;
-            void Fr()
-            {
-                tick += 10;
-                for (; intr > 0; intr--) Fin();
-                if (an is { } a) { lv += (a - lv) * 0.3; if (Math.Abs(a - lv) < 0.5) { lv = a; an = null; Fin(); } }
-            }
-            for (int i = 0; i < 5; i++)
-            {
-                double from = pend ?? lv;
-                var to = Math.Clamp(from + step, 0, scrollable);
-                if (an != null) intr++;
-                an = to; pend = to;
-                for (int g = 0; g < gap; g++) Fr();
-            }
-            for (int g = 0; g < 10_000; g++) Fr();
-            return lv;
-        }
-        var gaps = new[] { 1, 2, 3, 4 };
-        var fastBand = gaps.Select(g => Round3(g, 48)).ToArray();
-        double slowRound3 = Round3(40, 48);
-        // each gap: more than one notch moved (48), at least 20 DIP short of the 240 nothing-lost figure
-        var eachLossy = gaps.Select((g, i) => fastBand[i] > 48 && fastBand[i] <= 5 * 48 - 20).ToArray();
-        bool lossy = eachLossy.All(x => x);
-        bool slowOk = Math.Abs(slowRound3 - 240) < 0.5;
-        Console.WriteLine($"  {(lossy && slowOk ? "PASS" : "FAIL")}  round 3's rule loses notches at EACH fast gap: five notches at 48, gaps 10/20/30/40 ms, end at {string.Join(", ", fastBand.Select(v => v.ToString("F0")))} DIP (every one more than 48 and at most 220 where 240 is nothing lost), slow 400 ms ends at {slowRound3:F0}; run 29's trials ranged 134 to 260 and are NOT reproduced one by one (the model's 10 ms value is far from run 29's 249.2)");
-        if (!(lossy && slowOk)) failed = true;
-    }
-    // 4b. THE INTERRUPTED EVENT'S LAG AND InterruptEventMs. The shipped rule keeps the
-    // target when the interrupted view's final event arrives within InterruptEventMs of
-    // Quill's own call. The model's lag is ONE frame (what run 29 requires) and is swept
-    // up to eight (80 ms) here as an ASSUMPTION - nothing measured says how late WinUI
-    // delivers it. So InterruptEventMs (120) is NOT measured; the model constrains it from
-    // below by the lag it assumes (a value of 20, round 6's review mutant M13a, loses
-    // notches at a 40 ms lag and is red here) and from above by the age of a scrollbar
-    // drag's final event in part 3 (140 ms). Anything between is untested.
-    {
-        int old = lagFrames;
-        bool all = true; string firstBad = "";
-        foreach (int lag in new[] { 1, 2, 3, 4, 6, 8 })
-        foreach (int gap in new[] { 1, 2, 4 })
-        {
-            lagFrames = lag;
-            double got = Run(0, down5, gap);
-            if (Math.Abs(got - 5 * per) >= 0.5 && all) { all = false; firstBad = $"lag {lag * 10} ms, gap {gap * 10} ms: {got:F1}"; }
-        }
-        lagFrames = old;
-        Console.WriteLine($"  {(all ? "PASS" : "FAIL")}  the interrupted view's final event may arrive up to 80 ms after the interrupting call (an assumption, not a measurement) and five notches still end at the panel's own {5 * per:F1}{(all ? "" : "  -- " + firstBad)}");
-        if (!all) failed = true;
-        bool window = WheelRoute.InterruptEventMs >= 80 && WheelRoute.InterruptEventMs < 140;
-        Console.WriteLine($"  {(window ? "PASS" : "FAIL")}  InterruptEventMs = {WheelRoute.InterruptEventMs} ms is NOT measured: the model holds it only in [80, 140) - above the longest lag it assumes, below the age of a scrollbar drag's final event - and nothing here says where in that window WinUI's own delay lies (the screen run records the events' timing)");
-        if (!window) failed = true;
-    }
-    // 5. the helpers
-    double? fromNone = WheelRoute.PanelFrom(123, null), fromPending = WheelRoute.PanelFrom(123, 456);
-    long life = WheelRoute.PendingLifetimeMs;
-    bool fromOk = fromNone == 123 && fromPending == 456 && life > 0 && life <= 2000;
-    Console.WriteLine($"  {(fromOk ? "PASS" : "FAIL")}  PanelFrom: the live offset with nothing in flight, the pending target otherwise; a pending target is trusted {WheelRoute.PendingLifetimeMs} ms at most");
-    if (!fromOk) failed = true;
-    bool forget = WheelRoute.ForgetPending(300, 300.2, 10)                 // settled at the target: forget
-               && !WheelRoute.ForgetPending(150, 300, 10)                  // the interrupted animation's own end, mid-way, right after our call: keep
-               && !WheelRoute.ForgetPending(150, 300, WheelRoute.InterruptEventMs)
-               && WheelRoute.ForgetPending(150, 300, WheelRoute.InterruptEventMs + 1);   // a later final event elsewhere: someone else moved the panel
-    Console.WriteLine($"  {(forget ? "PASS" : "FAIL")}  ForgetPending: forgets when the panel is at the target or when a final event arrives more than {WheelRoute.InterruptEventMs} ms after Quill's own call with the panel elsewhere; keeps it for the interrupted view's own final event");
-    if (!forget) failed = true;
+    Console.WriteLine($"  {(fastBad == 0 ? "PASS" : "FAIL")}  five plain notches over a carousel, at 10, 20, 35 and 400 ms: all five reach the panel's own scroll and Quill scrolls nothing of its own, so there is nothing of Quill's to lose a notch (MODEL: that the panel then moves the 324.0 DIP of run 30's control is the screen's)");
+    if (fastBad > 0) failed = true;
+    // PanelTakes, as a table
+    bool table = true;
+    foreach (bool horiz in new[] { false, true })
+    foreach (bool shift in new[] { false, true })
+    foreach (bool strips in new[] { false, true })
+        table &= WheelRoute.PanelTakes(horiz, shift, strips) == (!strips && !horiz && !shift);
+    Console.WriteLine($"  {(table ? "PASS" : "FAIL")}  PanelTakes is true for a plain vertical notch over a strip that does not take it, and for nothing else (Shift, tilt, a strip that takes the wheel)");
+    if (!table) failed = true;
+    // the removed forwarding stays removed
+    var wheelCode = CodeOf("src", "Quill", "Controls", "WheelRoute.cs");
+    var stripCode0 = CodeOf("src", "Quill", "Controls", "StripScroll.cs");
+    int leftovers = 0;
+    foreach (var name in new[] { "PanelStep", "PanelTarget", "PanelFrom", "ForgetPending", "PendingLifetimeMs", "InterruptEventMs", "PanelNotchFraction" })
+        leftovers += Count(wheelCode, name) + Count(stripCode0, name);
+    foreach (var name in new[] { "ScrollPanel", "InFlight", "PanelFlight", "PlainWheelSeen" })
+        leftovers += Count(stripCode0, name);
+    Console.WriteLine($"  {(leftovers == 0 ? "PASS" : "FAIL")}  the Quill-made panel scroll is gone from the source: no PanelStep, PanelTarget, PanelFrom, ForgetPending, PendingLifetimeMs, InterruptEventMs, PanelNotchFraction, ScrollPanel, InFlight, PanelFlight or PlainWheelSeen in WheelRoute.cs or StripScroll.cs ({leftovers} left)");
+    if (leftovers > 0) failed = true;
 }
 Console.WriteLine();
 
@@ -734,6 +554,26 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
     var wheel = CodeOf("src", "Quill", "Controls", "ToolWheel.cs");
     var bars = CodeOf("src", "Quill", "Controls", "ChromeBars.cs");
     double gutter = Num(barsSrc, @"const double PaneScrollGutter = ([\d.]+);", "ChromeBars.PaneScrollGutter");
+    // Round 8 controls: the pins on OnPlainWheel and StandAside are run against the member a
+    // regression would leave behind.
+#if NEGATIVE_WHEELFWD || NEGATIVE_NOSTANDASIDE || NEGATIVE_WRONGAXIS
+    const string standAsideOk = "private static void StandAside(ScrollViewer strip) { strip.HorizontalScrollMode = ScrollMode.Disabled; strip.DispatcherQueue.TryEnqueue(() => strip.HorizontalScrollMode = ScrollMode.Auto); } ";
+    const string plainHead = "private static void OnPlainWheel(ScrollViewer strip, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e) { try { var p = e.GetCurrentPoint(strip).Properties; bool shift = (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Shift) != 0; "
+        + "if (!WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip: false)) return; ";
+#endif
+#if NEGATIVE_WHEELFWD
+    Console.WriteLine("  NEGATIVE CONTROL WHEELFWD: rounds 2 to 7 - OnPlainWheel scrolls the panel itself and marks the notch handled");
+    var stripPinCode = Code(plainHead + "ScrollPanel(strip, p.MouseWheelDelta); e.Handled = true; } catch { } } " + standAsideOk);
+#elif NEGATIVE_NOSTANDASIDE
+    Console.WriteLine("  NEGATIVE CONTROL NOSTANDASIDE: OnPlainWheel recognises the notch and leaves it unhandled without standing the strip aside (round 1)");
+    var stripPinCode = Code(plainHead + "} catch { } } " + standAsideOk);
+#elif NEGATIVE_WRONGAXIS
+    Console.WriteLine("  NEGATIVE CONTROL WRONGAXIS: StandAside switches the VERTICAL mode off (it is already off - the strip would still turn the notch sideways)");
+    var stripPinCode = Code(plainHead + "StandAside(strip); } catch { } } private static void StandAside(ScrollViewer strip) { strip.VerticalScrollMode = ScrollMode.Disabled; strip.DispatcherQueue.TryEnqueue(() => strip.VerticalScrollMode = ScrollMode.Auto); } ");
+#else
+    var stripPinCode = strip;
+#endif
+    int CountIn(string code, string member, string needle) => Member(code, member) is { } body ? Count(body, needle) : -1;
     var pins = new (string What, (bool Ok, string Why) R)[]
     {
         ("PanelLayout.ReflowCore reads the dial disc and places through PanelPlacement.Place",
@@ -767,39 +607,34 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
             PinIn(strip, "public static ScrollViewer Horizontal(UIElement content, bool verticalWheelMovesStrip = true)",
                   "if (!verticalWheelMovesStrip) {", "catcher = new Border", "Child = content,", "inner = catcher;",
                   "Content = inner,",
-                  "Attach(sv, verticalWheelMovesStrip, seen);",   // §59.19: round 2 review's B8b
-                  "catcher?.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnPlainWheel(sv, e, seen)), handledEventsToo: true);")),
-        ("StripScroll.OnPlainWheel scrolls the panel and marks the notch handled",
-            PinIn(strip, "private static void OnPlainWheel(ScrollViewer strip, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, PlainWheelSeen seen)",
+                  "Attach(sv, verticalWheelMovesStrip);",
+                  "catcher?.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => OnPlainWheel(sv, e)), handledEventsToo: true);")),
+        ("(round 8, 59.59) StripScroll.OnPlainWheel stands the strip aside for a plain notch",
+            PinIn(stripPinCode, "private static void OnPlainWheel(ScrollViewer strip, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)",
                   "if (!WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip: false)) return;",
-                  "seen.Stamp = pt.Timestamp;", "ScrollPanel(strip, p.MouseWheelDelta);", "e.Handled = true;")),
-        ("StripScroll.ScrollPanel moves the nearest vertical ScrollViewer by PanelTarget, from the target in flight (§59.28)",
-            PinIn(strip, "private static void ScrollPanel(ScrollViewer strip, int wheelDelta)",
-                  "var flight = InFlight(panel);",
-                  "double from = WheelRoute.PanelFrom(panel.VerticalOffset, flight.Live());",
-                  "WheelRoute.PanelTarget(panel.ScrollableHeight, from, wheelDelta, WheelRoute.PanelStep(panel.ViewportHeight));",
-                  "if (y is { } to && panel.ChangeView(null, to, null, false)) flight.Set(to);")),
-        ("StripScroll.ScrollPanel no longer measures a notch from the live offset alone",
-            AbsentIn(strip, "private static void ScrollPanel(ScrollViewer strip, int wheelDelta)",
-                     "WheelRoute.PanelTarget(panel.ScrollableHeight, panel.VerticalOffset,")),
-        ("StripScroll.InFlight forgets the target only when the panel settles AT it or someone else moved it (§59.43), not on every final ViewChanged",
-            PinIn(strip, "private static PanelFlight InFlight(ScrollViewer panel)",
-                  "panel.ViewChanged += (_, e) => {",
-                  "if (e.IsIntermediate || f.Target is not { } target) return;",
-                  "if (WheelRoute.ForgetPending(panel.VerticalOffset, target, f.AgeMs)) f.Clear();")),
-        ("StripScroll.InFlight no longer clears the target on every final ViewChanged (round 3's rule, the one that lost notches on screen)",
-            AbsentIn(strip, "private static PanelFlight InFlight(ScrollViewer panel)",
-                     "{ if (!e.IsIntermediate) f.Clear(); }")),
+                  "StandAside(strip);")),
+        ("(round 8, 59.59) StripScroll.OnPlainWheel does nothing else: no panel scroll of Quill's, no Handled (the notch must reach the panel's own ScrollViewer)",
+            AbsentIn(stripPinCode, "private static void OnPlainWheel(ScrollViewer strip, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)",
+                     "e.Handled", "ChangeView", "ScrollPanel", "VerticalOffset", "ScrollableHeight")),
+        ("(round 8, 59.59) StripScroll.StandAside switches the strip's HORIZONTAL scroll mode off for the notch and restores it on the next dispatcher turn",
+            PinIn(stripPinCode, "private static void StandAside(ScrollViewer strip)",
+                  "strip.HorizontalScrollMode = ScrollMode.Disabled;",
+                  "strip.DispatcherQueue.TryEnqueue(() => strip.HorizontalScrollMode = ScrollMode.Auto);")),
+        ("(round 8, 59.59) StripScroll.StandAside touches no other axis and handles nothing",
+            AbsentIn(stripPinCode, "private static void StandAside(ScrollViewer strip)", "VerticalScrollMode", "Handled", "ChangeView")),
+        ("(round 8, 59.59) the only ChangeView in StripScroll is the strip's own move for Shift+wheel and tilt, in OnWheel",
+            (Count(strip, ".ChangeView(") == 1 && CountIn(strip, "private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool verticalWheelMovesStrip)", "sv.ChangeView(x, null, null, false);") == 1,
+             $"{Count(strip, ".ChangeView(")} ChangeView calls")),
         ("CanvasPane pads its plate by the constants PlacementProof reads",
             PinIn(CodeOf("src", "Quill", "Controls", "CanvasPane.cs"),
                   "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",
                   "Width = width,",
                   "Padding = new Thickness(PlatePadLeft, PlatePadTop, PlatePadRight, PlatePadBottom),")),
-        ("StripScroll.OnWheel: a plain notch the catcher missed still scrolls the panel; others go through StripTarget",
-            PinIn(strip, "private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool verticalWheelMovesStrip, PlainWheelSeen seen)",
-                  "if (WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip)) {",
-                  "if (pt.Timestamp != seen.Stamp) ScrollPanel(sv, p.MouseWheelDelta);",
-                  "WheelRoute.StripTarget(")),
+        ("(round 8, 59.59) StripScroll.OnWheel leaves a plain notch over a Settings strip alone (the panel's); the others go through StripTarget",
+            PinIn(strip, "private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool verticalWheelMovesStrip)",
+                  "if (WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip)) return;",
+                  "WheelRoute.StripTarget(",
+                  "sv.ChangeView(x, null, null, false);")),
         ("SettingsWindow.HRow's carousels leave the plain wheel to the panel",
             PinIn(settings, "private FrameworkElement HRow(UIElement content, string? key = null)",
                   "var sv = StripScroll.Horizontal(content, verticalWheelMovesStrip: false);")),
