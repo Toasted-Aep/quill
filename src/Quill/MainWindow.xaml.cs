@@ -2446,7 +2446,7 @@ public sealed partial class MainWindow : Window
         if (!_libraryReady) return;
         // round 8 (59.61): a release never raises a box's LostFocus, so an empty box that
         // was empty when first reached is discarded here, as LostFocus would have done it
-        if (releasing) Surface.DiscardEmptyBoxesOnRelease();
+        if (releasing) { try { Surface.DiscardEmptyBoxesOnRelease(); } catch { } }   // never lets the save fail
         // Audit 20.10: if a text flush throws (e.g. disposed COM RichEdit pointer),
         // log it once to crash.log but STILL save the library so an exit or close
         // never discards the user's unsaved notes. If one box throws, the rest of the
@@ -13323,11 +13323,6 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
-    /// <summary>Every route's image answer (<see cref="PasteAction.CanvasImage"/>)
-    /// lands here. §59.19 (older bug): when the clipboard holds Quill's own
-    /// current canvas copy, the canvas clipboard - editable ink and shapes -
-    /// is pasted where the image would have gone (<see cref="PasteRoute.ForImage"/>);
-    /// any other picture is a picture.</summary>
     /// <summary>The command palette's "paste image": no key press routed it, so the shape is read
     /// here. A shape that could not be read is treated as having seen the mark (the mark is then
     /// read with the retries, and a clipboard that stays held says so).</summary>
@@ -13337,16 +13332,22 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         _ = PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);
     }
 
+    /// <summary>Every route's image answer (<see cref="PasteAction.CanvasImage"/>)
+    /// lands here. §59.19 (older bug): when the clipboard holds Quill's own
+    /// current canvas copy, the canvas clipboard - editable ink and shapes -
+    /// is pasted where the image would have gone (<see cref="PasteRoute.ForImage"/>);
+    /// any other picture is a picture. Round 8 (59.58): the answer is
+    /// <see cref="ClipboardFlow.ImageAnswerAsync"/>, which reads the mark with the
+    /// bounded retries and says BUSY, not "a picture", when it stays unreadable.</summary>
     private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft, bool shapeSawMark)
     {
         try
         {
             // §59.45: <paramref name="shapeSawMark"/> is whether the routing key press's own shape
-            // read saw the mark (the same moment). Round 8 (59.58): the read is ClipboardFlow.ReadOwnAsync
-            // over single reads; a mark that stayed unreadable is a busy clipboard, never "not ours".
-            var own = await ClipboardFlow.ReadOwnAsync(shapeSawMark, ReadMarkOnceAsync, Task.Delay);
-            if (own == OwnCopy.Busy) { ShowStatus(ClipboardBusyPaste); return; }
-            if (PasteRoute.ForImage(own == OwnCopy.Ours, InkSurface.HasCanvasClipboard) == PasteAction.CanvasClipboard)
+            // read saw the mark (the same moment).
+            var answer = await ClipboardFlow.ImageAnswerAsync(shapeSawMark, InkSurface.HasCanvasClipboard, ReadMarkOnceAsync, Task.Delay);
+            if (answer == ClipboardFlow.ImageAnswer.Busy) { ShowStatus(ClipboardBusyPaste); return; }
+            if (answer == ClipboardFlow.ImageAnswer.CanvasInk)
             {
                 bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();
                 if (pasted) ShowStatus("Pasted.");

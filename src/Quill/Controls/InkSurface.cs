@@ -886,6 +886,7 @@ public sealed class InkSurface : UserControl
         CancelPendingText();
         _lastFailedFlushBoxId = null;
         _page = page;
+        _textMadeThisVisit.Clear();   // round 8 (59.61): every box of the page just loaded is pre-existing
         // Evict decoded image bitmaps the new page doesn't reference — the cache
         // previously only ever grew, keeping every pasted image of the whole
         // session resident in GPU memory (#perf-roadmap).
@@ -1070,6 +1071,14 @@ public sealed class InkSurface : UserControl
     /// text the box no longer shows and never an empty or older text over words
     /// it does. Cleared with the reach latches, by every path that clears them.</summary>
     private readonly Dictionary<Guid, string> _textStoredBeforeEdit = new();
+
+    /// <summary>ROUND 8 (59.61): the boxes the Text tool or a paste MADE since the
+    /// current page was loaded (<c>SpawnTextBox</c> adds, <c>LoadPage</c> and the
+    /// box's discard forget). A release discards an empty box only if it is one of
+    /// these (<see cref="PasteRoute.DiscardEmptyOnRelease"/>): a box that was already
+    /// on the page when it was loaded is the user's, and a release does not
+    /// decide it should vanish.</summary>
+    private readonly HashSet<Guid> _textMadeThisVisit = new();
 
     /// <summary>§50: the box has been reached, so record what its document looked
     /// like at that moment. Once per build — a second focus must not move the
@@ -8959,6 +8968,7 @@ public sealed class InkSurface : UserControl
             LayerKey = ActiveLayerKey,   // 18.9 seam 5
         };
         PushAction(new AddTextAction(t), _page);
+        _textMadeThisVisit.Add(t.Id);   // round 8 (59.61): a release may discard it if it ends empty
         BuildTextUi(t); // add ONLY the new box so existing boxes keep their formatting
         if (_textUi.TryGetValue(t.Id, out var ui))
         {
@@ -10453,6 +10463,7 @@ public sealed class InkSurface : UserControl
         _textTouched.Remove(t.Id);
         _trimRefused.Remove(t.Id);
         _textStoredBeforeEdit.Remove(t.Id);   // 59.41
+        _textMadeThisVisit.Remove(t.Id);      // round 8 (59.61)
         if (raiseChanged) ContentChanged?.Invoke();
     }
 
@@ -10460,11 +10471,13 @@ public sealed class InkSurface : UserControl
     /// window closing, a page switch (<c>MainWindow.SaveNow(releasing: true)</c>),
     /// before the releasing flush - to discard the empty boxes a box's
     /// <c>LostFocus</c> would have discarded, which a release never raises it for.
-    /// A Text-tool box emptied by one Ctrl+Z and closed while focused used to be
+    /// A Text-tool box emptied by one Ctrl+Z (the engine grouped the first
+    /// character with the typing after it) and closed while focused used to be
     /// saved as an empty text element, invisible and counted (Texts 2 -> 3), and
     /// restored on every reopen. WHICH boxes is <see cref="PasteRoute.DiscardEmptyOnRelease"/>:
-    /// empty now AND empty when the user first reached it this build; a pre-existing
-    /// box the user emptied is kept, and so is a box never reached. Returns how
+    /// empty now AND made by this page visit's Text tool or paste; a pre-existing
+    /// box the user emptied is kept. A box that cannot be read or torn down is left
+    /// as it was (saved as before) - a release must never fail to save. Returns how
     /// many were discarded.</summary>
     public int DiscardEmptyBoxesOnRelease()
     {
@@ -10472,15 +10485,17 @@ public sealed class InkSurface : UserControl
         int discarded = 0;
         foreach (var (id, ui) in _textUi.ToList())
         {
-            var t = _page.Texts.FirstOrDefault(x => x.Id == id);
-            if (t == null) continue;
-            string? live = null, reachedPlain = null;
-            try { ui.Box.Document.GetText(TextGetOptions.None, out string plain); live = plain; } catch { }
-            bool reached = _textReached.TryGetValue(id, out string? baseline);
-            if (baseline != null) { try { reachedPlain = RtfPlainText.Extract(baseline); } catch { } }
-            if (!PasteRoute.DiscardEmptyOnRelease(t.TableId != null, live, reached, reachedPlain)) continue;
-            DiscardEmptyTextBox(t, ui.Box, ui.Container, raiseChanged: false);
-            discarded++;
+            try
+            {
+                var t = _page.Texts.FirstOrDefault(x => x.Id == id);
+                if (t == null) continue;
+                string? live = null;
+                try { ui.Box.Document.GetText(TextGetOptions.None, out string plain); live = plain; } catch { }
+                if (!PasteRoute.DiscardEmptyOnRelease(t.TableId != null, _textMadeThisVisit.Contains(id), live)) continue;
+                DiscardEmptyTextBox(t, ui.Box, ui.Container, raiseChanged: false);
+                discarded++;
+            }
+            catch { }
         }
         return discarded;
     }

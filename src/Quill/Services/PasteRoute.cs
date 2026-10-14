@@ -306,27 +306,34 @@ public static class PasteRoute
     /// joins the tool's first character and the typing after it into one undo
     /// group) and closed while it still had the focus was saved as an empty text
     /// element, invisible on the page and counted in it, and came back on every
-    /// reopen. The release now discards the same boxes <c>LostFocus</c> would,
-    /// with ONE more condition: the box was ALSO empty when the user first
-    /// reached it (<paramref name="reachedPlain"/>, the text of the baseline
-    /// <c>InkSurface</c> records at the box's first focus).
+    /// reopen. The release now discards the boxes <c>LostFocus</c> would, with
+    /// ONE exception.
     ///
-    /// <para><b>The rule, and why.</b> A box that came into this build empty and
-    /// is empty now holds nothing the user ever had in it that they can see: what
-    /// was in it, they typed and took back themselves. A box that came in WITH
-    /// words (a pre-existing note) and was emptied by hand is not discarded by a
+    /// <para><b>The rule the code follows, and why.</b> A release discards a
+    /// box that is EMPTY NOW and that was MADE BY THIS PAGE VISIT'S Text tool or
+    /// paste (<paramref name="madeThisVisit"/>: <c>InkSurface</c> records the id
+    /// where <c>SpawnTextBox</c> makes the box and forgets it when a page is
+    /// loaded). Whatever such a box once held, the user typed or pasted in this
+    /// visit and took back themselves, and an empty box is nothing they can
+    /// see - it is what <c>LostFocus</c> would have discarded the moment they
+    /// clicked away. A box that was ALREADY ON THE PAGE when the page was loaded
+    /// (a pre-existing note) and that the user emptied by hand is KEPT by a
     /// release: that is the user emptying something that was there, a close is
-    /// not the moment to decide the box should vanish, and the save keeps writing
-    /// what the box shows (59.49). Unknown on either side (a box that was never
-    /// reached, a baseline that could not be read) is NOT empty. A table cell
-    /// is never discarded - its element is the cell.</para></summary>
+    /// not the moment to decide the box should vanish (it is what <c>LostFocus</c>
+    /// does when they click away, and that is theirs to do), and the save keeps
+    /// writing what the box shows (59.49). The rule is NOT "empty when first
+    /// reached": a Text-tool box is reached AFTER its first character is typed
+    /// (<c>SpawnTextBox</c> focuses and types in one pass, so GotFocus lands with
+    /// the character already in - tools/PasteEngineProof part J), so its reach
+    /// baseline is never empty and would keep the very box this exists for.
+    /// Unknown (the box's text could not be read) is NOT empty. A table cell is
+    /// never discarded - its element is the cell.</para></summary>
     /// <param name="tableCell">The box is a table cell's.</param>
+    /// <param name="madeThisVisit">The box was made by the Text tool or a paste since this
+    /// page was loaded, not read from the saved page.</param>
     /// <param name="livePlain">The box's text now (<c>GetText(None)</c>), or null if unreadable.</param>
-    /// <param name="reached">The box has been focused since it was built, so a baseline exists.</param>
-    /// <param name="reachedPlain">The text of that baseline, or null if it could not be read.</param>
-    public static bool DiscardEmptyOnRelease(bool tableCell, string? livePlain, bool reached, string? reachedPlain)
-        => !tableCell && reached && livePlain != null && reachedPlain != null
-           && StoryIsEmpty(livePlain) && StoryIsEmpty(reachedPlain);
+    public static bool DiscardEmptyOnRelease(bool tableCell, bool madeThisVisit, string? livePlain)
+        => !tableCell && madeThisVisit && livePlain != null && StoryIsEmpty(livePlain);
 
     /// <summary>The canvas right-click menu's Paste.</summary>
     /// <param name="boxFocused">§59.19 (older bug): a box was focused when the
@@ -699,6 +706,32 @@ public static class ClipboardFlow
             if (wait < 0) return OwnCopy.Busy;
             await delay(wait);
         }
+    }
+
+    /// <summary>What an image answer (<see cref="PasteAction.CanvasImage"/>) pastes,
+    /// after the mark has been read with the retries (round 8, 59.58).</summary>
+    public enum ImageAnswer
+    {
+        /// <summary>Quill's own current canvas copy: paste the canvas clipboard (editable ink).</summary>
+        CanvasInk,
+        /// <summary>Another app's picture, or an older copy: paste it as a picture.</summary>
+        Picture,
+        /// <summary>The mark stayed unreadable: the clipboard is held. Neither ink nor a
+        /// picture - "Another program is holding the clipboard - try again."</summary>
+        Busy,
+    }
+
+    /// <summary>The whole image answer: <see cref="ReadOwnAsync"/>, then
+    /// <see cref="PasteRoute.ForImage"/>. A busy clipboard is never a picture of
+    /// Quill's own copy (run 30 step 6 b and c).</summary>
+    public static async System.Threading.Tasks.Task<ImageAnswer> ImageAnswerAsync(
+        bool shapeSawMark, bool canvasClipboardInMemory,
+        Func<System.Threading.Tasks.Task<CanvasCopyMark.MarkRead>> readOnce, Func<int, System.Threading.Tasks.Task> delay)
+    {
+        var own = await ReadOwnAsync(shapeSawMark, readOnce, delay);
+        if (own == OwnCopy.Busy) return ImageAnswer.Busy;
+        return PasteRoute.ForImage(own == OwnCopy.Ours, canvasClipboardInMemory) == PasteAction.CanvasClipboard
+            ? ImageAnswer.CanvasInk : ImageAnswer.Picture;
     }
 
     /// <summary>Reads until the read is not a failure, on the same schedule. The
