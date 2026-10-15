@@ -13062,19 +13062,33 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // formatting instead of being converted from its plain form.
     private static ClipboardShape ReadClipboardShape() => ReadClipboardShapeChecked().Shape;
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern int CountClipboardFormats();
+    // round 9 (59.64): whether the clipboard can be opened tells a clipboard another program holds
+    // from one that is empty. Opened and closed at once; the owner is the current task.
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
 
-    /// <summary>ROUND 8 (59.58): the same read, told apart from "nothing there". A read
-    /// that THREW, or that found nothing it knows while the system lists formats the view
-    /// does not (<see cref="ClipboardFlow.ReadFailed"/>), is a clipboard that could not be
-    /// read - another program holds it - and comes back <c>Failed</c>. It used to come
-    /// back as an empty shape, and Ctrl+V answered "Nothing to paste." at once, before
-    /// any retry (screen run 30 step 6 b and c).</summary>
-    private static (ClipboardShape Shape, bool Failed) ReadClipboardShapeChecked()
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CloseClipboard();
+
+    /// <summary>ROUND 9 (59.64): true when the clipboard opens (nobody holds it). A probe that
+    /// cannot run says "opens": it must not turn every empty clipboard into a busy one.</summary>
+    private static bool ClipboardOpens()
+    {
+        try
+        {
+            if (!OpenClipboard(IntPtr.Zero)) return false;
+            CloseClipboard();
+            return true;
+        }
+        catch { return true; }
+    }
+
+    /// <summary>One look through the WinRT clipboard view: what it holds, and whether reading it threw.</summary>
+    private static ClipboardLook LookAtClipboard()
     {
         bool hasBitmap = false, hasText = false, hasRtf = false, hasHtml = false, hasMark = false, threw = false;
-        int viewFormats = 0;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
@@ -13084,15 +13098,21 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             hasHtml = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Html);
             // §59.35: Quill's own canvas-copy mark is on the clipboard (presence only)
             hasMark = content.Contains(CanvasCopyMark.Format);
-            viewFormats = content.AvailableFormats.Count;
         }
         catch { threw = true; }
-        int systemFormats = 0;
-        try { systemFormats = CountClipboardFormats(); } catch { }
-        bool recognised = hasBitmap || hasText || hasRtf || hasHtml || hasMark;
-        return (new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark),
-                ClipboardFlow.ReadFailed(threw, recognised, systemFormats, viewFormats));
+        return new ClipboardLook(
+            new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark), threw);
     }
+
+    /// <summary>ROUND 8 (59.58), told apart differently in ROUND 9 (59.64): the same read, told
+    /// apart from "nothing there" by what actually failed. A look that THREW, or a clipboard that
+    /// holds nothing Quill can use and WILL NOT OPEN, is a clipboard another program holds and
+    /// comes back <c>Failed</c> (<see cref="ClipboardFlow.ReadChecked"/>); one that opens and holds
+    /// nothing usable is empty. It used to come back as an empty shape, and Ctrl+V answered
+    /// "Nothing to paste." at once, before any retry (screen run 30 step 6 b and c); round 8's
+    /// count of formats then called an emptied-by-Clear() clipboard held (run 31 step 2 e).</summary>
+    private static (ClipboardShape Shape, bool Failed) ReadClipboardShapeChecked()
+        => ClipboardFlow.ReadChecked(LookAtClipboard, ClipboardOpens);
 
     /// <summary>§59.4 (TODO 8.20): ONE CTRL+V, ONE PASTE. The decision is
     /// <see cref="PasteRoute.ForAccelerator"/>. With a text box focused this

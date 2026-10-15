@@ -968,13 +968,15 @@ Check("C14 null and empty", RtfPlainText.Extract(null) == "" && RtfPlainText.One
 //      clipboard, never a picture of Quill's own copy (run 30 b and c).
 //
 // What runs here is the SHIPPED code (PasteRoute.cs: ClipboardFlow.PushAsync,
-// CutAsync, ReadWithRetryAsync, ReadOwnAsync, ImageAnswerAsync, ReadFailed and
+// CutAsync, ReadWithRetryAsync, ReadOwnAsync, ImageAnswerAsync, ReadChecked and
 // PasteRoute.ForAccelerator) with the clipboard, the clock and the page passed
 // in. The clipboard script is virtual time: a read or write FAILS while the
 // clock is before the hold's end. What is NOT here: that WinUI's
 // Clipboard.GetContent / Contains throw or read empty while another program
-// holds the clipboard (that a held clipboard is seen as FAILED by
-// MainWindow.ReadClipboardShapeChecked is the screen's - cliphold.ps1), and the
+// holds the clipboard, and what a real emptied-by-Clear() clipboard shows the
+// view - that MainWindow.LookAtClipboard throws or reads nothing while the
+// clipboard is held, that ClipboardOpens fails while it is held and succeeds on
+// the Clear() leftovers, are the screen's - cliphold.ps1, clipempty.ps1), and the
 // glue in MainWindow (pinned in part D).
 // ---------------------------------------------------------------------
 Console.WriteLine("Part E: a cut deletes only after its copy landed; a busy clipboard is read again (round 8, 59.58 to 59.60)");
@@ -1025,37 +1027,162 @@ static Task<CutResult> CutX(Func<Task<PushOutcome>> push, Func<bool> tokenStillC
     => ClipboardFlow.CutAsync(push, tokenStillCurrent, delete);
 #endif
 
-// ---- E1: a failed read is told apart from an empty clipboard -----------------
+// ---- E1: the checked read tells a held clipboard from an empty one by what FAILED (round 9, 59.64) ----
+// Screen run 31 step 2 (e): a .NET app's Clipboard.Clear() leaves only "DataObject" and "Ole Private Data"
+// (CountClipboardFormats 2, the WinRT view lists nothing). Round 8 read that as HELD from the counts and
+// Ctrl+V waited ~770 ms to say "Another program is holding the clipboard". The shipped rule
+// (ClipboardFlow.ReadChecked) asks what actually failed: a look that THREW, or a clipboard with nothing
+// usable that will NOT OPEN, is held; one that opened and holds nothing usable is empty.
+//
+// The clipboard here is SCRIPTED. A "call" is a look through the view or an attempt to open, numbered in
+// the order they are made (look 1, open, look 2); Held(call) says whether another program holds the
+// clipboard at that call. A held look throws (ThrowWhenHeld) or shows nothing; a held open fails.
+// SystemFormats / ViewFormats are what round 8 counted; the shipped rule does not look at them.
+#if NEGATIVE_CLEARHELD
+Console.WriteLine("  NEGATIVE CONTROL CLEARHELD: round 8 - the COUNTS decide: nothing usable while the system lists formats the view does not is HELD");
+(ClipboardShape Shape, bool Failed) CheckedRead(Func<ClipboardLook> look, Func<bool> opens, int sys, int view)
 {
-    // (threw, recognised, systemFormats, viewFormats) -> failed
-    var named = new (string What, bool Threw, bool Recognised, int Sys, int View, bool Want)[]
+    var l = look();
+    return (l.Shape, l.Threw || (!l.Recognised && sys > 0 && view == 0));
+}
+#elif NEGATIVE_NOOPENPROBE
+Console.WriteLine("  NEGATIVE CONTROL NOOPENPROBE: round 7 - a look that found nothing and did not throw is an EMPTY clipboard (the clipboard is never asked to open)");
+(ClipboardShape Shape, bool Failed) CheckedRead(Func<ClipboardLook> look, Func<bool> opens, int sys, int view)
+{
+    var l = look();
+    return (l.Shape, l.Threw);
+}
+#elif NEGATIVE_NORELOOK
+Console.WriteLine("  NEGATIVE CONTROL NORELOOK: the open is asked, but when it succeeds the FIRST look's nothing is the answer (no second look)");
+(ClipboardShape Shape, bool Failed) CheckedRead(Func<ClipboardLook> look, Func<bool> opens, int sys, int view)
+{
+    var l = look();
+    if (l.Threw) return (l.Shape, true);
+    if (l.Recognised) return (l.Shape, false);
+    return (l.Shape, !opens());
+}
+#else
+(ClipboardShape Shape, bool Failed) CheckedRead(Func<ClipboardLook> look, Func<bool> opens, int sys, int view)
+    => ClipboardFlow.ReadChecked(look, opens);
+#endif
+(Func<ClipboardLook> Look, Func<bool> Opens, Func<int> Calls) ScriptClip(ClipboardShape content, bool throwWhenHeld, Func<int, bool> held)
+{
+    int calls = 0;
+    return (() => { calls++; return held(calls) ? new ClipboardLook(default, throwWhenHeld) : new ClipboardLook(content, false); },
+            () => { calls++; return !held(calls); },
+            () => calls);
+}
+{
+    var cText = new ClipboardShape(false, true, false);
+    var cOwn = new ClipboardShape(true, false, true, false, false, true);
+    var cPic = new ClipboardShape(true, false, true);
+    var cNone = new ClipboardShape(false, false, false);
+    var e1contents = new (string Name, ClipboardShape Shape, int Sys, int View)[]
     {
-        ("the WinRT read threw (another program holds the clipboard)", true, false, 0, 0, true),
-        ("it threw even though the system lists formats", true, true, 3, 3, true),
-        ("nothing it knows, the system lists formats, the view lists none (the view could not open the clipboard)", false, false, 3, 0, true),
-        ("a clipboard that really is empty (the system lists none)", false, false, 0, 0, false),
-        ("files only (nothing Quill knows, formats listed in both)", false, false, 2, 2, false),
-        ("text read normally", false, true, 2, 2, false),
-        ("a shape that found something is not failed even if the view's list is short", false, true, 1, 0, false),
+        ("text", cText, 3, 3),
+        ("Quill's own copy (picture + mark)", cOwn, 4, 4),
+        ("another program's picture", cPic, 2, 2),
+        ("nothing at all (EmptyClipboard)", cNone, 0, 0),
+        ("only DataObject and Ole Private Data, as after .NET's Clipboard.Clear() (run 31 step 2 e)", cNone, 2, 0),
+        ("only files", cNone, 2, 2),
     };
-    int bad = 0; string first = "";
-    foreach (var (what, threw, rec, sys, view, want) in named)
-        if (ClipboardFlow.ReadFailed(threw, rec, sys, view) != want && bad++ == 0) first = what;
-    Check("E1 ReadFailed: a read that threw, or that found nothing it knows while the system lists formats the view does not, is a FAILED read; an empty clipboard and a files-only clipboard are not",
-          bad == 0, $"{bad} wrong; first {first}");
-    int sweepBad = 0;
-    foreach (bool threw in new[] { false, true })
-    foreach (bool rec in new[] { false, true })
-    foreach (int sys in new[] { 0, 1, 7 })
-    foreach (int view in new[] { 0, 1, 7 })
+    bool Usable(ClipboardShape s) => s.HasBitmap || s.HasText || s.HasRtf || s.HasHtml || s.HasCanvasMark;
+
+    // E1: a clipboard nobody holds, every content: read whole, never failed, and a usable one costs one look and no open
     {
-        bool got = ClipboardFlow.ReadFailed(threw, rec, sys, view);
-        if (threw && !got) sweepBad++;                       // a throw is always a failure
-        if (!threw && rec && got) sweepBad++;                // a read that found a format is never one
-        if (!threw && sys == 0 && got) sweepBad++;           // a clipboard the system lists as empty is empty
-        if (!threw && view > 0 && got) sweepBad++;           // formats the view lists: it could read
+        int bad = 0; string first = "";
+        foreach (var (name, shape, sys, view) in e1contents)
+        {
+            var c = ScriptClip(shape, true, _ => false);
+            var r = CheckedRead(c.Look, c.Opens, sys, view);
+            int wantCalls = Usable(shape) ? 1 : 3;
+            if ((r.Failed || !r.Shape.Equals(shape) || c.Calls() != wantCalls) && bad++ == 0)
+                first = $"{name}: failed {r.Failed}, {c.Calls()} calls (want {wantCalls})";
+        }
+        Check("E1 a clipboard nobody holds is never FAILED, whatever it holds or however its formats are counted: a usable one is read by one look and no open; one with nothing usable (nothing at all, only the leftovers of .NET's Clipboard.Clear(), only files) is opened, looked at again and is EMPTY",
+              bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
     }
-    Check("E1b ReadFailed over every combination: a throw is always failed; a read that found a format, a system-empty clipboard and a view that lists formats never are", sweepBad == 0, $"{sweepBad} wrong");
+    // E1b: every contiguous hold over the three calls (and no hold), a held look throwing or showing nothing
+    {
+        int n = 0, bad = 0; string first = "";
+        var windows = new List<(int A, int B)> { (0, 0) };
+        for (int a = 1; a <= 3; a++) for (int b = a; b <= 3; b++) windows.Add((a, b));
+        foreach (var (name, shape, sys, view) in e1contents)
+        foreach (bool throws in new[] { false, true })
+        foreach (var (wa, wb) in windows)
+        {
+            var c = ScriptClip(shape, throws, call => wa > 0 && call >= wa && call <= wb);
+            var r = CheckedRead(c.Look, c.Opens, sys, view);
+            n++;
+            bool usable = Usable(shape), none = wa == 0;
+            bool covers(int k) => wa > 0 && k >= wa && k <= wb;
+            string why = "";
+            if (none && r.Failed) why = "failed with nobody holding the clipboard";
+            else if (!r.Failed && usable && !Usable(r.Shape)) why = "a held clipboard with something on it was taken for an EMPTY one";
+            else if (!r.Failed && Usable(r.Shape) && !r.Shape.Equals(shape)) why = "read something the clipboard does not hold";
+            else if (wa == 1 && wb == 3 && !r.Failed) why = "held for the whole read and not failed";
+            else if (covers(2) && (!usable || covers(1)) && !(throws && covers(1)) && !r.Failed) why = "an open that was refused did not make the read failed";
+            if (why.Length > 0 && bad++ == 0)
+                first = $"{name}, {(none ? "no hold" : $"held over calls {wa}-{wb}, a held look {(throws ? "throws" : "shows nothing")}")}: {why} (failed {r.Failed}, usable {Usable(r.Shape)})";
+        }
+        Check($"E1b every content x a hold over any run of the read's three calls ({n} runs): a clipboard something is on is never taken for an empty one while it is held, a refused open is a held clipboard, a hold over the whole read is failed, nobody holding is never failed",
+              bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+    }
+    // E1c / E1d: Ctrl+V end to end in virtual time - the shipped read, the shipped retry, the shipped router
+    async Task<(string Answer, int Reads)> CtrlVChecked(ClipboardShape content, int sys, int view, bool throws, long hold)
+    {
+        int reads = 0;
+        (ClipboardShape Shape, bool Failed) Read()
+        {
+            reads++;
+            var c = ScriptClip(content, throws, _ => vnow < hold);
+            return CheckedRead(c.Look, c.Opens, sys, view);
+        }
+        var r0 = Read();
+        var route = PasteRoute.ForAccelerator(false, false, r0.Shape, false, r0.Failed);
+        var shape = r0.Shape;
+        if (route == PasteAction.RetryRead)
+        {
+            var r = await ClipboardFlow.ReadWithRetryAsync(Read, VDelay);
+            if (r.Failed) return ("busy", reads);
+            shape = r.Value;
+            route = PasteRoute.ForAccelerator(false, false, shape, false, false);
+        }
+        return (route.ToString(), reads);
+    }
+    {
+        // the step 2 (e) control, as the run measured it: the Clear() leftovers, nobody holding
+        VReset();
+        var t = CtrlVChecked(cNone, 2, 0, true, 0);
+        VRun();
+        var (ans, reads) = t.GetAwaiter().GetResult();
+        Check("E1c Ctrl+V on a clipboard a .NET app emptied with Clipboard.Clear() (only DataObject and Ole Private Data: the system lists 2 formats, the view none), nobody holding it, answers 'Nothing to paste.' AT ONCE: no retry, no wait, never the busy words (run 31 waited ~770 ms)",
+              ans == PasteAction.NothingToPaste.ToString() && vnow == 0 && reads == 1, $"answer {ans}, {vnow} ms, {reads} reads");
+    }
+    {
+        int n = 0, bad = 0, nothingWhileHeld = 0; string first = "";
+        foreach (var (name, shape, sys, view) in e1contents)
+        foreach (bool throws in new[] { false, true })
+        for (long hold = 0; hold <= 2500; hold += 10)
+        {
+            VReset();
+            var t = CtrlVChecked(shape, sys, view, throws, hold);
+            VRun();
+            var (ans, reads) = t.GetAwaiter().GetResult();
+            long at = -1;
+            foreach (long a in new long[] { 0, 40, 120, 280, 600 }) if (a >= hold) { at = a; break; }
+            string want = at < 0 ? "busy"
+                        : (Usable(shape) ? PasteRoute.ForAccelerator(false, false, shape, false, false) : PasteAction.NothingToPaste).ToString();
+            long wantEnd = at < 0 ? 600 : at;
+            n++;
+            string why = ans != want ? $"said {ans}, want {want}"
+                       : vnow != wantEnd ? $"ended at {vnow} ms, want {wantEnd}" : "";
+            if (ans == PasteAction.NothingToPaste.ToString() && vnow < hold) { nothingWhileHeld++; why = why.Length > 0 ? why : "said Nothing to paste. while the clipboard was still held"; }
+            if (why.Length > 0 && bad++ == 0) first = $"{name}, held {hold} ms, a held look {(throws ? "throws" : "shows nothing")}: {why}";
+        }
+        Check($"E1d Ctrl+V on every content, held for 0 to 2500 ms with a look that throws or shows nothing ({n} runs): a clipboard that is held is read again on 40, 80, 160, 320 ms and answers at the first try at or after the hold's end ('Nothing to paste.' only for a clipboard that opened and holds nothing usable), else the busy words at 600 ms - never 'Nothing to paste.' while it is held, never the busy words for one that is free",
+              bad == 0 && nothingWhileHeld == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+    }
 }
 
 // ---- E2: a failed shape read is never "empty" to Ctrl+V -------------------
@@ -1527,19 +1654,27 @@ Pin("the plain chord is read from the PastePlain binding, with Ctrl, Shift and A
     "if (Down(VKey.Menu)) mods |= VMod.Menu;",
     "foreach (var b in EffectiveBinds(KeyPresetId(_library.KeyPreset)))",
     "if (b.Id == \"PastePlain\" && PasteRoute.ChordHeld(Down(b.Key), (int)b.Mods, (int)mods)) return true;");
-Pin("the clipboard shape reads a bitmap, text, RTF and HTML, and carries them all - and (round 8, 59.58) tells a read that THREW, or that found nothing while the system lists formats, from an empty clipboard",
-    mw, "private static (ClipboardShape Shape, bool Failed) ReadClipboardShapeChecked()",
+Pin("the clipboard shape reads a bitmap, text, RTF and HTML and Quill's mark, and carries them all; (round 9, 59.64) a look that THREW comes back as such",
+    mw, "private static ClipboardLook LookAtClipboard()",
     "hasBitmap = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap);",
     "hasText = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text);",
     "hasRtf = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf);",
     "hasHtml = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Html);",
     "hasMark = content.Contains(CanvasCopyMark.Format);",
-    "viewFormats = content.AvailableFormats.Count;",
     "catch { threw = true; }",
-    "systemFormats = CountClipboardFormats();",
-    "bool recognised = hasBitmap || hasText || hasRtf || hasHtml || hasMark;",
-    "return (new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark),",
-    "ClipboardFlow.ReadFailed(threw, recognised, systemFormats, viewFormats));");
+    "return new ClipboardLook(new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark), threw);");
+Pin("(round 9, 59.64) whether the clipboard OPENS is asked of the system: OpenClipboard(NULL), closed again at once; a probe that cannot run says 'opens' (it must not make every empty clipboard busy)",
+    mw, "private static bool ClipboardOpens()",
+    "if (!OpenClipboard(IntPtr.Zero)) return false;",
+    "CloseClipboard();",
+    "return true;",
+    "catch { return true; }");
+Pin("(round 9, 59.64) the checked read is ClipboardFlow.ReadChecked over the look and the open probe - held is what FAILED (a look that threw, a clipboard with nothing usable that will not open), not a count of formats",
+    mw, "private static (ClipboardShape Shape, bool Failed) ReadClipboardShapeChecked()",
+    "=> ClipboardFlow.ReadChecked(LookAtClipboard, ClipboardOpens);");
+Check("D (round 9, 59.64) no count of the system's formats decides held against empty any more: CountClipboardFormats and AvailableFormats are gone, OpenClipboard is called in one place",
+      Count(mw, "CountClipboardFormats") == 0 && Count(mw, "AvailableFormats") == 0 && Count(mw, "OpenClipboard(IntPtr.Zero)") == 1 && CountIn(mw, "private static bool ClipboardOpens()", "CloseClipboard()") == 1,
+      $"{Count(mw, "CountClipboardFormats")} CountClipboardFormats, {Count(mw, "AvailableFormats")} AvailableFormats, {Count(mw, "OpenClipboard(IntPtr.Zero)")} OpenClipboard calls");
 Pin("(round 8) the box's, the plain accelerator's and the plain menu's reads keep the old single read (ReadClipboardShape is the checked read's shape)",
     mw, "private static ClipboardShape ReadClipboardShape()", "=> ReadClipboardShapeChecked().Shape;");
 Pin("the one inserter (59.19): the text and the RTF read, then ForText and ONE BoxPaste.Insert",
@@ -1817,6 +1952,22 @@ Check("D (round 8, 59.58) the canvas menu's Cut names the deletion once, only as
       CountIn(mw, cutMenuSig, "Surface.DeleteSelection") == 1 && CountIn(mw, cutMenuSig, "DeleteSelection(") == 0 && CountIn(mw, cutMenuSig, "await") == 1);
 Check("D (round 8, 59.58) every deletion of a selection in the window, counted: the selection chrome's Delete, the Delete key, handwriting-to-text, the canvas menu's Delete item, Ctrl+X and the menu's Cut - a new CUT route that deletes by itself adds a seventh and is red",
       Count(mw, "Surface.DeleteSelection") == 6, $"{Count(mw, "Surface.DeleteSelection")} mentions");
+// Round 9 (59.65): the review's mutant R6 added `if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);` to
+// Ctrl+X, a compiling edit that deleted the stroke when its copy did NOT land and passed every check: the
+// count of Surface.DeleteSelection above sees only direct mentions. A member's CALLS are counted by name
+// here, and so is every mention of `cut`, so an added call to another handler, or an added branch on the
+// result, is red. NOT caught: an edit that adds no call and no mention of `cut` or `cutToken` in these two
+// members (a changed operator or a callee that deletes on its own), and nothing runs the code - the screen
+// run's cut with a held clipboard (59.66 step 1) is the gate.
+Fingerprint("Ctrl+X's accelerator", mw, cutAccelSig,
+    "CommitActiveSelection CopySelection CutAsync ShowStatus ShowStatus elseif if if if privateasyncvoidCutAccel_Invoked",
+    ("cut", 5), ("cutToken", 2), ("CutResult", 2), ("ClipboardBusyCut", 1), ("args", 4));
+Fingerprint("the canvas menu's Cut", mw, cutMenuSig,
+    "CommitActiveSelection CopySelection Cut CutAsync HasTextSelection ShowStatus ShowStatus elseif if if if privateasyncvoidContextCut",
+    ("cut", 5), ("cutToken", 2), ("CutResult", 2), ("ClipboardBusyCut", 1));
+Check("D (round 9, 59.65) neither cut route mentions anything that deletes besides the one Surface.DeleteSelection handed to CutAsync (no call of the Delete key's handler, no second deletion)",
+      CountIn(mw, cutAccelSig, "Delete") == 1 && CountIn(mw, cutMenuSig, "Delete") == 1,
+      $"{CountIn(mw, cutAccelSig, "Delete")} / {CountIn(mw, cutMenuSig, "Delete")} mentions of 'Delete' in Ctrl+X / the menu's Cut");
 Check("D (round 8, 59.58) the words: a refused cut says 'Not cut: another program is holding the clipboard - try again.'",
       Count(mw, "private const string ClipboardBusyCut = \"Not cut: another program is holding the clipboard - try again.\";") == 1);
 Pin("(round 8, 59.58) Ctrl+C claims the key press before its first await; only the copy that is the current one says anything (a stood-down push is silent)",
@@ -1825,6 +1976,19 @@ Pin("(round 8, 59.58) Ctrl+C claims the key press before its first await; only t
     "var pushed = await PushSelectionToClipboardAsync();",
     "if (pushed == PushOutcome.Landed) ShowStatus(\"Copied.\");",
     "else if (pushed == PushOutcome.Failed) ShowStatus(ClipboardBusyCopy);");
+// Round 9 (59.65): the command palette's "paste image" is routed by no key press, so it reads the shape
+// itself; a shape that could not be read counts as having seen the mark (the review's mutant R5 dropped
+// `read.Failed ||` and passed every check: the mark is then not retried and a held clipboard can paste
+// Quill's own copy as a picture). A pin on the member, and its calls.
+Pin("(round 9, 59.65) the command palette's paste image reads the shape checked, and treats a shape that could not be read as having seen Quill's mark",
+    mw, "private void PasteImageFromCommand()",
+    "var read = ReadClipboardShapeChecked();",
+    "_ = PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);");
+Check("D (round 9, 59.65) the palette's PasteImage is bound to PasteImageFromCommand and to nothing that reads the shape unchecked",
+      Count(mw, "PasteImage = PasteImageFromCommand,") == 1 && Count(mw, "PasteImage = ") == 1);
+Fingerprint("the command palette's paste image", mw, "private void PasteImageFromCommand()",
+    "PasteImageAsync ReadClipboardShapeChecked privatevoidPasteImageFromCommand",
+    ("read", 3), ("Failed", 1));
 // Round 8 (59.58): the image answer is a LOOP over single reads, and only a read that
 // succeeded and found another token is final. The control restates the old one-read
 // member and the pin is run against it.

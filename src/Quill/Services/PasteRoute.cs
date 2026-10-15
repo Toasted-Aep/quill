@@ -99,6 +99,15 @@ public readonly record struct ClipboardShape(bool HasBitmap, bool HasText, bool 
     public bool HasRich => HasRtf || HasHtml;
 }
 
+/// <summary>ROUND 9 (59.64): one look through the clipboard view. <paramref name="Threw"/>
+/// is true when reading it threw (another program holds the clipboard); the shape is then
+/// whatever was read before the throw. <see cref="Recognised"/> is a format Quill can use
+/// (a bitmap, text, RTF, HTML or its own mark) - the in-memory canvas clipboard does not count.</summary>
+public readonly record struct ClipboardLook(ClipboardShape Shape, bool Threw)
+{
+    public bool Recognised => Shape.HasBitmap || Shape.HasText || Shape.HasRtf || Shape.HasHtml || Shape.HasCanvasMark;
+}
+
 /// <summary>
 /// §59.4 / §59.10 (TODO 8.20): ONE KEY PRESS, ONE PASTE.
 ///
@@ -170,7 +179,7 @@ public static class PasteRoute
     /// not an image, not Quill's own ink, not a new box, not a pending
     /// caret.</param>
     /// <param name="readFailed">ROUND 8 (59.58): the clipboard could not be read
-    /// (<see cref="ClipboardFlow.ReadFailed"/>), so <paramref name="clip"/> says
+    /// (<see cref="ClipboardFlow.ReadChecked"/>), so <paramref name="clip"/> says
     /// nothing. Asked after the two guards below - a box or another control that
     /// owns the paste never needed the clipboard shape - and before every route
     /// that rests on the shape.</param>
@@ -647,7 +656,7 @@ public readonly record struct RetriedRead<T>(T Value, bool Failed, int Tries, in
 /// the mark's retry never covered) failed, was swallowed as "empty", and
 /// <see cref="PasteRoute.ForAccelerator"/> answered
 /// <see cref="PasteAction.NothingToPaste"/> before any retry. The shape read is
-/// now told apart as failed (<see cref="ReadFailed"/>), read again by
+/// now told apart as failed (<see cref="ReadChecked"/>), read again by
 /// <see cref="ReadWithRetryAsync"/>, and the mark read ends in
 /// <see cref="OwnCopy.Busy"/>, not a picture, when it stays held.</para>
 /// </summary>
@@ -753,17 +762,37 @@ public static class ClipboardFlow
         }
     }
 
-    /// <summary>Whether a read of the clipboard's SHAPE failed, as opposed to
-    /// finding nothing there. It failed when anything threw
-    /// (<paramref name="threw"/>), or when the system says the clipboard holds
-    /// formats (<paramref name="systemFormats"/>, <c>CountClipboardFormats</c>,
-    /// which needs no open clipboard) while the WinRT view lists none
-    /// (<paramref name="viewFormats"/>) and the shape found nothing it knows
-    /// (<paramref name="recognised"/> false) - a view that could not open the
-    /// clipboard looks exactly like that. A clipboard with files only lists its
-    /// formats in the view, and a clipboard that really is empty lists none in
-    /// the system either: neither is a failure, and both stay "Nothing to
-    /// paste.".</summary>
-    public static bool ReadFailed(bool threw, bool recognised, int systemFormats, int viewFormats)
-        => threw || (!recognised && systemFormats > 0 && viewFormats == 0);
+    /// <summary>ROUND 9 (59.64): the clipboard's SHAPE read, with what ACTUALLY FAILED
+    /// telling a clipboard another program holds from one that is empty.
+    /// <list type="number">
+    /// <item>Look through the view (<paramref name="look"/>). A look that THREW is a
+    /// read that failed: held. A look that found a format Quill can use is the read.</item>
+    /// <item>Nothing usable: ask the clipboard to open (<paramref name="opens"/>, an
+    /// <c>OpenClipboard</c> that is closed again at once). It will not open while
+    /// another program holds it: that is held. Opening is what a holder prevents; a
+    /// count of formats is not.</item>
+    /// <item>It opened, so it is free now: look once more (a first look that raced a
+    /// holder must not be taken for an empty clipboard). That look threw: held.
+    /// Otherwise it is the read, and a clipboard that OPENED and holds no format Quill
+    /// can use is EMPTY - "Nothing to paste.", at once, with no wait.</item>
+    /// </list>
+    /// Round 8 decided from counts instead (the system lists formats the view does not)
+    /// and could not tell a held clipboard from one a .NET app emptied with
+    /// <c>Clipboard.Clear()</c>, which leaves only "DataObject" and "Ole Private Data"
+    /// (<c>CountClipboardFormats</c> 2, the view's list empty): screen run 31 step 2 (e)
+    /// said "Another program is holding the clipboard" at +755 and +783 ms. A clipboard
+    /// with only files, only private formats, or nothing at all opens, and is empty to
+    /// Quill. NOT covered: a holder that takes the clipboard and lets it go again between
+    /// the open and the second look, with that look reading nothing without throwing - a
+    /// hold of microseconds that begins after the open; the key press then says "Nothing
+    /// to paste." once and the next press reads the clipboard whole.</summary>
+    public static (ClipboardShape Shape, bool Failed) ReadChecked(Func<ClipboardLook> look, Func<bool> opens)
+    {
+        var first = look();
+        if (first.Threw) return (first.Shape, true);
+        if (first.Recognised) return (first.Shape, false);
+        if (!opens()) return (first.Shape, true);
+        var second = look();
+        return (second.Shape, second.Threw);
+    }
 }
