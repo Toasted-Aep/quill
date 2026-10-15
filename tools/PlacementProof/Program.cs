@@ -552,6 +552,23 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
     var layout = CodeOf("src", "Quill", "Controls", "PanelLayout.cs");
     var main = CodeOf("src", "Quill", "MainWindow.xaml.cs");
     var strip = CodeOf("src", "Quill", "Controls", "StripScroll.cs");
+#if NEGATIVE_CATCHERBG
+    {
+        // the round 8 review's mutant R7: the catcher loses its Transparent background, so the empty parts of a
+        // carousel are not hit-testable and a notch over them never stands the strip aside. ONE anchor, exactly
+        // once in the file's first match (the Bare button's own Transparent background comes later).
+        Console.WriteLine("  NEGATIVE CONTROL CATCHERBG: the catcher has no Transparent background (the review's mutant R7)");
+        string bg = Squash("Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),");
+        string anchor = Squash("catcher = new Border {") ;
+        int at = strip.IndexOf(anchor, StringComparison.Ordinal);
+        if (at < 0 || strip.IndexOf(anchor, at + 1, StringComparison.Ordinal) >= 0 || !strip.Substring(at + anchor.Length).StartsWith(bg, StringComparison.Ordinal))
+        {
+            Console.WriteLine("  CONTROL ANCHOR NOT UNIQUE - this is NOT a check result");
+            Environment.Exit(2);
+        }
+        strip = strip.Remove(at + anchor.Length, bg.Length);
+    }
+#endif
     var settings = CodeOf("src", "Quill", "Controls", "SettingsWindow.cs");
     var wheel = CodeOf("src", "Quill", "Controls", "ToolWheel.cs");
     var bars = CodeOf("src", "Quill", "Controls", "ChromeBars.cs");

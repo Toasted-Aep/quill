@@ -1542,6 +1542,37 @@ Console.WriteLine("Part D: source pins (deletion and gross edits only)");
 var mw = CodeOf("src", "Quill", "MainWindow.xaml.cs");
 var ink = CodeOf("src", "Quill", "Controls", "InkSurface.cs");
 var thumbs = CodeOf("src", "Quill", "Services", "ThumbnailCache.cs");
+// Round 9 (59.65): the controls of the new pins edit the shipped CODE, squashed, by ONE anchor that must occur
+// exactly once. An anchor that does not is a control that proves nothing: exit 2, never 1.
+string Mut(string code, string old, string repl)
+{
+    string o = Squash(old);
+    int at = code.IndexOf(o, StringComparison.Ordinal);
+    if (at < 0 || code.IndexOf(o, at + 1, StringComparison.Ordinal) >= 0)
+    {
+        Console.WriteLine("  CONTROL ANCHOR NOT UNIQUE - this is NOT a check result: " + old);
+        Environment.Exit(2);
+    }
+    return code.Substring(0, at) + Squash(repl) + code.Substring(at + o.Length);
+}
+#if NEGATIVE_CUTPINADD
+Console.WriteLine("  NEGATIVE CONTROL CUTPINADD: Ctrl+X also calls the Delete key's handler when the copy did NOT land (the round 8 review's mutant R6, which passed every check)");
+mw = Mut(mw, "if (cut == CutResult.Cut) ShowStatus(\"Cut.\");\n            else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n        }\n        else args.Handled = false;",
+            "if (cut == CutResult.Cut) ShowStatus(\"Cut.\");\n            else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n            if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);\n        }\n        else args.Handled = false;");
+#elif NEGATIVE_MENUCUTADD
+Console.WriteLine("  NEGATIVE CONTROL MENUCUTADD: the canvas menu's Cut also calls the Delete key's handler when the copy did NOT land");
+mw = Mut(mw, "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n            }\n        }\n    }",
+            "else if (cut == CutResult.NotCut) { ShowStatus(ClipboardBusyCut); DeleteAccel_Invoked(null, null); }\n            }\n        }\n    }");
+#elif NEGATIVE_PALETTEFAILED
+Console.WriteLine("  NEGATIVE CONTROL PALETTEFAILED: the command palette's paste image forgets that the shape read failed (the round 8 review's mutant R5)");
+mw = Mut(mw, "_ = PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);", "_ = PasteImageAsync(null, read.Shape.HasCanvasMark);");
+#elif NEGATIVE_PROBEIGNORED
+Console.WriteLine("  NEGATIVE CONTROL PROBEIGNORED: ClipboardOpens never fails (the open's result is not read), so a held clipboard is an empty one in the shipped glue");
+mw = Mut(mw, "if (!OpenClipboard(IntPtr.Zero)) return false;", "OpenClipboard(IntPtr.Zero);");
+#elif NEGATIVE_PROBENOCLOSE
+Console.WriteLine("  NEGATIVE CONTROL PROBENOCLOSE: ClipboardOpens opens the clipboard and never closes it (Quill would hold the clipboard for every other program)");
+mw = Mut(mw, "CloseClipboard();\n            return true;", "return true;");
+#endif
 void Pin(string label, string code, string member, params string[] inOrder)
 {
     var (ok, why) = PinIn(code, member, inOrder);

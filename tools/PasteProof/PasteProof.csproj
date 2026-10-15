@@ -75,6 +75,24 @@
          -p:Negative=SAVENOWUNWIRED  the pin on SaveNow, run against a member
                                without the release's discard of an empty box
                                (round 8, 59.61; part D)
+         -p:Negative=CLEARHELD  round 8: the COUNTS decide held against empty
+                               (nothing usable while the system lists formats
+                               and the view none is held), so a clipboard a
+                               .NET app emptied with Clipboard.Clear() is
+                               "held" (screen run 31 step 2 e; part E, E1)
+         -p:Negative=NOOPENPROBE  round 7: a look that found nothing and did
+                               not throw is an empty clipboard, whatever holds
+                               it (the clipboard is never asked to open; E1)
+         -p:Negative=NORELOOK  the open is asked, but when it succeeds the first
+                               look's nothing is the answer (E1)
+         -p:Negative=CUTPINADD  Ctrl+X's member with an added call of the Delete
+                               key's handler when the copy did not land - the
+                               round 8 review's mutant R6 (round 9, 59.65; D)
+         -p:Negative=MENUCUTADD  the same for the canvas menu's Cut (D)
+         -p:Negative=PALETTEFAILED  the command palette's paste image without
+                               `read.Failed ||` - the review's mutant R5 (D)
+         -p:Negative=PROBEIGNORED  ClipboardOpens that never fails (D)
+         -p:Negative=PROBENOCLOSE  ClipboardOpens that never closes (D)
 
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.

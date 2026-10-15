@@ -31,6 +31,10 @@
                             turns it sideways
          -p:Negative=WRONGAXIS  StandAside switches the VERTICAL scroll mode
                             off (it is already off), not the horizontal one
+         -p:Negative=CATCHERBG  the catcher without its Transparent background
+                            (the round 8 review's mutant R7, which passed every
+                            check; round 9, 59.65): the pin on
+                            StripScroll.Horizontal is run against it
          (WHEELFAST and WHEELSTEP, round 3's and round 2's models of the
          forwarding's animation, are gone with the forwarding.)
 
