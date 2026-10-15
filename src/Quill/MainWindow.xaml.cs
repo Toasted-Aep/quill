@@ -2444,8 +2444,11 @@ public sealed partial class MainWindow : Window
     private void SaveNow(bool releasing = false, bool allowNotice = true)
     {
         if (!_libraryReady) return;
-        // round 8 (59.61): a release never raises a box's LostFocus, so an empty box that
-        // was empty when first reached is discarded here, as LostFocus would have done it
+        // round 8 (59.61): a release never raises a box's LostFocus, so a box THIS PAGE VISIT made
+        // (the Text tool's, or a paste's) that is empty NOW is discarded here, as LostFocus would
+        // have done it. NOT "empty when first reached": a Text-tool box is reached after its first
+        // key, so that baseline is never empty (the first round 8 attempt's rule, 59.61). A box that
+        // was on the page when it was loaded is kept, emptied by hand or not (open question 59.67).
         if (releasing) { try { Surface.DiscardEmptyBoxesOnRelease(); } catch { } }   // never lets the save fail
         // Audit 20.10: if a text flush throws (e.g. disposed COM RichEdit pointer),
         // log it once to crash.log but STILL save the library so an exit or close

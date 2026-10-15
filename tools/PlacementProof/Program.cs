@@ -447,15 +447,17 @@ bool standsAside = true;
     }
     Console.WriteLine($"  {(bad == 0 ? "PASS" : "FAIL")}  {total} notches: a plain notch over the content leaves the carousel where it is and reaches the panel's own scroll, unhandled, with no Quill-made scroll of the panel; Shift+wheel and tilt move the carousel");
     if (bad > 0) failed = true;
-    // fast notches: with nothing of Quill's in the way every notch reaches the panel's own scroll - at ANY gap
+    // repeated notches: the model has NO CLOCK (Notch() takes no time and keeps no state between notches), so this
+    // repeats one notch 1 to 5 times - it does not and cannot test fast notches. Run 30's 10/20/35/400 ms gaps and
+    // the 324.0 DIP of the panel's own wheel were measured by the SCREEN (run 31 step 3: 324.0 / 321.9 at every gap), nothing here.
     int fastBad = 0;
-    foreach (int gapMs in new[] { 10, 20, 35, 400 })
+    for (int count = 1; count <= 5; count++)
     {
         int reached = 0, quill = 0, strip = 0;
-        for (int i = 0; i < 5; i++) { var (s, p, q) = Notch("plain", true, 0, 0, 744); reached += p; quill += q; strip += s; }
-        if (reached != 5 || quill != 0 || strip != 0) fastBad++;
+        for (int i = 0; i < count; i++) { var (s, p, q) = Notch("plain", true, 0, 0, 744); reached += p; quill += q; strip += s; }
+        if (reached != count || quill != 0 || strip != 0) fastBad++;
     }
-    Console.WriteLine($"  {(fastBad == 0 ? "PASS" : "FAIL")}  five plain notches over a carousel, at 10, 20, 35 and 400 ms: all five reach the panel's own scroll and Quill scrolls nothing of its own, so there is nothing of Quill's to lose a notch (MODEL: that the panel then moves the 324.0 DIP of run 30's control is the screen's)");
+    Console.WriteLine($"  {(fastBad == 0 ? "PASS" : "FAIL")}  one to five plain notches over a carousel, in the model (no clock: the gap between notches does not enter it): each reaches the panel's own scroll and Quill scrolls nothing of its own, so there is nothing of Quill's to lose a notch (MODEL: how fast notches add up, and that the panel then moves the 324.0 DIP of run 30's control, is the screen's)");
     if (fastBad > 0) failed = true;
     // PanelTakes, as a table
     bool table = true;

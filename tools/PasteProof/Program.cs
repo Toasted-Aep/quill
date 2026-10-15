@@ -635,11 +635,14 @@ Check("A21 InsertedAsLiteral: the box holding the raw payload is literal, a pars
           && CanvasCopyMark.ShouldPush(true, false) && !CanvasCopyMark.ShouldPush(false, false));
 }
 // Round 6 (59.45, screen run 29 step 16): Quill's own FRESH copy pasted as a
-// picture - a read of the mark that FAILED was taken for "not ours". The loop in
-// MainWindow.ClipboardIsOwnCanvasCopyAsync is modelled here with the SHIPPED
-// decisions (CanvasCopyMark.ShouldRetry and RetryDelayMs); the loop itself is
-// pinned in part D, which runs nothing. A script is what each successive read
-// of the clipboard returns.
+// picture - a read of the mark that FAILED was taken for "not ours". The loop was
+// MainWindow.ClipboardIsOwnCanvasCopyAsync, DELETED in round 8; the shipped loop is
+// ClipboardFlow.ReadOwnAsync (part E, E7), run there on the shipped code. ReadModel
+// below is the round 6 model of it, kept for the checks of the SHIPPED decisions
+// (CanvasCopyMark.ShouldRetry and RetryDelayMs): its "Ours false" after the last try
+// is "no ink", which is what the shipped Busy answer also pastes - the difference
+// (Busy is not a picture) is E7's. A script is what each successive read of the
+// clipboard returns.
 #if NEGATIVE_MARKBUSY
 Console.WriteLine("  NEGATIVE CONTROL MARKBUSY: one read of the mark; a read that failed is 'not ours'");
 #endif

@@ -485,8 +485,11 @@ public sealed class PasteOnce
 /// The clipboard holds Quill's own CURRENT copy only when the mark reads back
 /// with the token of the canvas clipboard held in memory now: a copy placed
 /// by another process (another Quill has other tokens), an older copy of this
-/// one, or anything else is not ours, and its picture is pasted as a picture.
-/// Pure, so tools/PasteProof can play every case; the clipboard itself is the
+/// one, or anything else is not ours WHEN IT IS READ, and its picture is pasted
+/// as a picture. A mark that cannot be read at all (another program holds the
+/// clipboard) is neither ours nor not ours: it is read again, and if it stays
+/// held the paste says so and pastes nothing (round 8, 59.58; screen runs 29 and
+/// 30). Pure, so tools/PasteProof can play every case; the clipboard itself is the
 /// screen run's.
 /// </summary>
 public static class CanvasCopyMark

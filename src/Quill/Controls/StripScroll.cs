@@ -20,12 +20,16 @@ namespace Quill.Controls;
 /// bite only when the strip is nested inside the floating window's own vertical
 /// scroller, which is exactly where all four of these live:</para>
 /// <list type="number">
-/// <item><b>The wheel does nothing.</b> WinUI maps a plain wheel to the VERTICAL
-/// axis. On a scroller whose vertical axis is disabled the event is simply
-/// passed to the parent, so the page scrolls away underneath a strip the user
-/// was trying to move. The handler below re-aims it — and only claims the event
-/// while the strip actually has somewhere to go, so a strip that fits keeps
-/// scrolling the panel behind it.</item>
+/// <item><b>The wheel is not reliably the strip's.</b> WinUI maps a plain wheel to
+/// the VERTICAL axis. Round 1 assumed that a scroller whose vertical axis is
+/// disabled passes such a notch to its parent; screen run 27 showed it does NOT -
+/// it turns the notch sideways itself and the parent never sees it (so a notch
+/// meant for the panel moved the strip instead, which is why a plain notch over a
+/// Settings carousel is stood aside for, <see cref="StandAside"/>). The handler
+/// below re-aims the notches that ARE the strip's (Shift+wheel, a tilt wheel, a
+/// strip that takes the plain wheel) with <c>ChangeView</c>, and only claims the
+/// event while the strip actually has somewhere to go, so a strip that fits keeps
+/// scrolling the panel behind it. WheelRoute decides who owns a notch.</item>
 /// <item><b>Scroll chaining.</b> With chaining left on, a horizontal fling that
 /// reaches the end of the strip is handed to the ancestor scroller, which lurches
 /// the whole panel sideways-then-vertically. Horizontal chaining is turned off;
