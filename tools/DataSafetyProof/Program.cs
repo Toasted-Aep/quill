@@ -114,6 +114,7 @@ void ResetStore(string? anchor, string? env = null)
     SetField("_writeError", null);
     SetField("_serializeError", null);
     SetField("_writesInFlight", 0);
+    SetField("_pendingJson", null);
     SetField("_lastOwnWriteUtc", DateTime.MinValue);
     string a = AnchorNow();
     if (!a.StartsWith(scratch, StringComparison.OrdinalIgnoreCase))
@@ -329,6 +330,62 @@ Run("f10 block state", () =>
         t3.Start(); t3.Join();
         Check("f10 block: the real hook refuses a call from another thread", other == false && !hook.Blocked);
     }
+});
+
+Run("f10 write queue", () =>
+{
+    // ROUND 2, item 7 (orchestrator default, the owner may overrule): ONE write in flight plus the LATEST
+    // snapshot waiting. The old chain kept every queued snapshot, each a whole-library string.
+    var (root, anchor, data) = Case("f10-queue");
+    Directory.CreateDirectory(data);
+    WriteSettings(anchor, data);
+    string libPath = Path.Combine(data, "library.json"), pend = Path.Combine(data, "library.pending.json");
+    WriteLib(libPath, Lib("BEFORE"));
+    ResetStore(anchor);
+    var lib = LibraryStore.Load();
+    LibraryStore.EnableSaving();
+    var events = new List<bool>();
+    void Handler(bool on) { lock (events) events.Add(on); }
+    LibraryStore.WriteInFlightChanged += Handler;
+
+    // healthy disk: a burst of saves ends with the LAST one on disk, never an older one
+    for (int i = 0; i < 6; i++) LibraryStore.Save(Lib("BURST-" + i));
+    LibraryStore.Flush();
+    Check("f10 queue: after a burst of six saves library.json holds the LAST one",
+          Marker(JsonSerializer.Deserialize<Library>(File.ReadAllText(libPath))!) == "BURST-5");
+    Check("f10 queue: ...nothing is in flight and the signal came in matched pairs ending false",
+          !LibraryStore.WriteInFlight && events.Count >= 2 && events.Count % 2 == 0 && events.Last() == false &&
+          events.Count(x => x) == events.Count(x => !x), string.Join(",", events));
+
+    // the case that piles up: library.json held open, so every write spends ~1.3 s in its retries, while saves keep coming
+    lock (events) events.Clear();
+    int sup1 = LibraryStore.SupersededWrites;
+    string held = Sha(libPath);
+    using (var hold = Hold(libPath))
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        // eight saves: a write against the held file spends ~1.3 s in its retries, so a chain of eight is ~11 s
+        // (inside Flush's 15 s), which keeps the 'chain' negative control a clean red instead of a race
+        for (int i = 0; i < 8; i++) LibraryStore.Save(Lib("STATE-" + i));
+        long calls = sw.ElapsedMilliseconds;
+        int depth = (int)Field("_writesInFlight").GetValue(null)!;
+        Check("f10 queue: 8 saves against a held library.json return at once (the caller is never made to wait for the retries)", calls < 2500, calls + " ms");
+        Check("f10 queue: ...and there is ONE writer, not 8 queued writes", depth == 1 && LibraryStore.WriteInFlight, "depth " + depth);
+        Check("f10 queue: ...the snapshots between were superseded in memory instead of piling up (>= 5 of 7 possible)",
+              LibraryStore.SupersededWrites - sup1 >= 5, (LibraryStore.SupersededWrites - sup1) + " superseded");
+        LibraryStore.Flush();
+        Check("f10 queue: Flush waits for the writer AND the snapshot waiting behind it (nothing in flight afterwards)", !LibraryStore.WriteInFlight);
+        Check("f10 queue: ...the parked copy holds the LATEST state (STATE-7), not an earlier one",
+              File.Exists(pend) && Marker(JsonSerializer.Deserialize<Library>(File.ReadAllText(pend))!) == "STATE-7");
+    }
+    Check("f10 queue: ...and the held library.json is byte-for-byte what it was (read after the hold is released)", Sha(libPath) == held);
+    lock (events) Check("f10 queue: the in-flight signal went true once and false once for the whole held burst", events.SequenceEqual(new[] { true, false }), string.Join(",", events));
+    // the writer is not stuck: a save after the hold is released lands, and removes the copy this session parked
+    LibraryStore.Save(Lib("STATE-FINAL")); LibraryStore.Flush();
+    Check("f10 queue: after the hold is released the next save lands in library.json (a new writer starts)",
+          Marker(JsonSerializer.Deserialize<Library>(File.ReadAllText(libPath))!) == "STATE-FINAL");
+    Check("f10 queue: ...and the copy this session parked is gone", !File.Exists(pend));
+    LibraryStore.WriteInFlightChanged -= Handler;
 });
 
 // ---------------------------------------------------------------------------
@@ -1284,8 +1341,13 @@ Run("pins", () =>
     Check("pin f10: ShutdownBlockReason is created in exactly one place, and only for LibraryStore.WriteInFlight",
           hook.Split("ShutdownBlockReasonCreate(").Length == 3 /* declaration + one call */ && !main.Contains("ShutdownBlockReasonCreate(") &&
           main.Contains("_sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight)"));
-    Check("pin f10: LibraryStore raises the in-flight signal from Save and drops it in a finally",
-          store.Contains("Interlocked.Increment(ref _writesInFlight) == 1") && store.Contains("finally { if (Interlocked.Decrement(ref _writesInFlight) == 0)"));
+    Check("pin f10: Save hands its snapshot to EnqueueWrite; the in-flight signal is raised before the writer starts and dropped in the writer's finally",
+          store.Contains("        EnqueueWrite(json);\n    }") && store.Contains("_writesInFlight = 1;") &&
+          store.Contains("        RaiseWriteInFlight(true);\n        var tcs = done;\n        Task.Run(() => WriterLoop(tcs));") &&
+          store.Contains("done.TrySetResult();\n            RaiseWriteInFlight(false);"));
+    Check("pin f10 (round 2): the write queue is one writer plus the latest snapshot - the ContinueWith chain is gone and Flush waits on the writer's task",
+          store.Contains("_pendingJson = json;") && !store.Contains("_lastWrite.ContinueWith") && store.Contains("_lastWrite = done.Task;") &&
+          store.Contains("try { _lastWrite.Wait(15000); } catch { }"));
     Check("pin f10: the paint store is not touched by the session-end path (library save only)",
           !hook.Contains("FlushPaint") && !(main.Substring(main.IndexOf("private void OnSessionEndMessage"), 1400)).Contains("FlushPaint"));
 

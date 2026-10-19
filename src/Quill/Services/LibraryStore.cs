@@ -1393,24 +1393,90 @@ public static class LibraryStore
         {
             LogProblemOnce("SyncLog.OnSaved", $"op log (SyncLog.OnSaved) failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}");
         }
-        // Chain, don't race: independent Task.Run writes serialise on _writeLock
-        // but acquire it in arbitrary order, so an OLDER json could land after a
-        // newer one and silently revert it. Chaining also makes Flush's single
-        // wait cover every queued write instead of only the last one queued.
-        //
-        // The in-flight count (finding 10) is raised BEFORE the write is queued and
-        // dropped in a finally, so "a write is in flight" is true for the whole of
-        // the time library.json can still be behind the model.
-        if (Interlocked.Increment(ref _writesInFlight) == 1) RaiseWriteInFlight(true);
-        _lastWrite = _lastWrite.ContinueWith(_ =>
-            {
-                try { WriteAll(json); }
-                finally { if (Interlocked.Decrement(ref _writesInFlight) == 0) RaiseWriteInFlight(false); }
-            },
-            CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        EnqueueWrite(json);
     }
 
-    private static int _writesInFlight;
+    // ---- the write queue (round 2, item 7) -----------------------------------------
+    // ORCHESTRATOR DEFAULT (the owner may overrule): ONE write in flight plus the
+    // LATEST snapshot waiting, never a growing chain.
+    //
+    // The 10 s autosave cap (finding 10) means continuous work now queues a full
+    // library write every ~10 s, and the old queue (a ContinueWith chain) kept every
+    // one of them: a 58 MB library is a 116 MB string per queued write. Measured
+    // headless (docs/CONCEPTS-REF 62.12): on a healthy local disk a write lands in
+    // 0.1-0.6 s and the queue stays at 1-3, but the depth is bounded by nothing, and
+    // it grows without limit whenever a write is slower than the saves that arrive -
+    // library.json held open by a scanner or sync client (a failed write spends about
+    // 1.3 s in its retries before it parks), a slow or networked drive.
+    //
+    // A snapshot that has not started writing is superseded by a newer one: the file
+    // only ever needs to end up holding the LATEST state, and each snapshot is the
+    // whole library, so skipping an intermediate loses nothing the latest does not
+    // contain. Order is preserved (one writer, snapshots handed over latest-wins), so
+    // an older snapshot can still never land after a newer one. Flush waits for the
+    // writer to drain, pending snapshot included.
+    private static readonly object _queueLock = new();
+    private static string? _pendingJson;
+    private static int _writesInFlight;       // 1 while the writer is running (or about to), else 0
+
+    /// <summary>How many snapshots were dropped because a newer one replaced them
+    /// before they started writing (diagnostic; the harness reads it).</summary>
+    public static int SupersededWrites { get; private set; }
+
+    private static void EnqueueWrite(string json)
+    {
+        TaskCompletionSource? done = null;
+        lock (_queueLock)
+        {
+            if (_pendingJson != null) SupersededWrites++;
+            _pendingJson = json;
+            if (_writesInFlight == 0)
+            {
+                // The in-flight signal (finding 10) is raised BEFORE the write is queued
+                // and dropped when the writer has drained, so "a write is in flight" is
+                // true for the whole of the time library.json can still be behind the model.
+                _writesInFlight = 1;
+                done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _lastWrite = done.Task;
+            }
+        }
+        if (done == null) return;            // the running writer will pick the new snapshot up
+        RaiseWriteInFlight(true);
+        var tcs = done;
+        Task.Run(() => WriterLoop(tcs));
+    }
+
+    private static void WriterLoop(TaskCompletionSource done)
+    {
+        bool released = false;
+        try
+        {
+            while (true)
+            {
+                string? json;
+                lock (_queueLock)
+                {
+                    json = _pendingJson;
+                    _pendingJson = null;
+                    if (json == null) { _writesInFlight = 0; released = true; break; }
+                }
+                try { WriteAll(json); }
+                catch (Exception ex)
+                {
+                    LogProblemOnce("library write", $"a library write threw out of the write path: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            // This writer owns the flag until it releases it above. If something outside the
+            // loop threw, release it here, or no later save would ever start a writer. (Never
+            // after the normal release: a NEW writer may already own the flag by then.)
+            if (!released) lock (_queueLock) { _writesInFlight = 0; }
+            done.TrySetResult();
+            RaiseWriteInFlight(false);
+        }
+    }
 
     /// <summary>True from the moment a library save is queued until it has landed
     /// (or failed). Finding 10, orchestrator default 1: the window asks Windows to

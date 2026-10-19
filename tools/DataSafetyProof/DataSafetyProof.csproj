@@ -33,6 +33,8 @@
            snapstop      - round 2 (K6): the "no library in it" stop does not mention the saved copies in backups
            readerrtext   - round 2 (K7): the read-error text says "did not parse" although library.json is missing
            settingsmissing - round 2 (K8): the settings notice says "could not be read as settings" although settings.json is missing
+           chain         - round 2 (item 7): every queued snapshot is written, as the old ContinueWith chain did
+           oldestwins    - round 2 (item 7): a waiting snapshot is NOT replaced by a newer one (the file ends up stale)
          DataSafety.cs
            nocap         - finding 10: no maximum delay on the autosave debounce
            sessionend    - finding 10: a CANCELLED session end is acted on
@@ -63,7 +65,7 @@
     <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
-    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing'">true</StoreMutated>
+    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins'">true</StoreMutated>
     <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread'">true</SafetyMutated>
   </PropertyGroup>
 
@@ -145,6 +147,12 @@
     <MutateFile Condition="'$(Control)' == 'settingsmissing'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="notices.Add((SettingsPrimaryMissing"
                 Replace="notices.Add((false" />
+    <MutateFile Condition="'$(Control)' == 'chain'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (_pendingJson != null) SupersededWrites++;"
+                Replace="if (json.Length >= 0) { var chained = json; _lastWrite = _lastWrite.ContinueWith(_ => WriteAll(chained), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default); return; }" />
+    <MutateFile Condition="'$(Control)' == 'oldestwins'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="_pendingJson = json;"
+                Replace="_pendingJson ??= json;" />
     <!-- DataSafety.cs -->
     <MutateFile Condition="'$(Control)' == 'nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="var d = debounce &lt; untilCap ? debounce : untilCap;"
