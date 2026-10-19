@@ -91,8 +91,37 @@
          -p:Negative=MENUCUTADD  the same for the canvas menu's Cut (D)
          -p:Negative=PALETTEFAILED  the command palette's paste image without
                                `read.Failed ||` - the review's mutant R5 (D)
-         -p:Negative=PROBEIGNORED  ClipboardOpens that never fails (D)
-         -p:Negative=PROBENOCLOSE  ClipboardOpens that never closes (D)
+         -p:Negative=PROBEIGNORED  ClipboardOpens that never fails (D; round 10: the
+                               probe's answer is not returned)
+         -p:Negative=PROBENOCLOSE  ClipboardOpens that never closes (D; round 10: the
+                               close handed to ProbeOpens does nothing)
+
+         ROUND 10 (59.68 to 59.70)
+         -p:Negative=PROBENULL  round 9's probe: OpenClipboard(NULL) whoever holds
+                               the clipboard, which a NULL holder cannot refuse
+                               and whose close ends the holder's session (E8)
+         -p:Negative=PROBECLOSEALL  the probe closes even when its open was refused (E8)
+         -p:Negative=PROBEOWNCLOSE  the probe does not ask whether the clipboard is
+                               already open by Quill's own window and closes a
+                               session it did not open (E8)
+         -p:Negative=PROBEOWNERNULL  ClipboardOpens hands ProbeOpens a zero window (D)
+         -p:Negative=OWNERUNSET  the constructor never reads the window handle (D)
+         -p:Negative=NOWAIT    a paste reads the clipboard at once, whatever copy
+                               is being written (E9)
+         -p:Negative=WAITALWAYS  the paste waits even when a focused box or another
+                               text control owns it (E9)
+         -p:Negative=PASTENOWAIT  Ctrl+V's accelerator without its wait (D)
+         -p:Negative=MENUNOWAIT  the canvas menu's Paste without its wait (D)
+         -p:Negative=NOTRACK   a copy's push is not remembered as the copy in
+                               flight (D)
+         -p:Negative=CUTROUTEKEY  the Ctrl+X key-table entry runs the Delete key's
+                               handler - the round 9 review's mutant S3 (D)
+         -p:Negative=CUTROUTEMENU  the canvas menu's Cut item runs the Delete key's
+                               handler - the round 9 review's mutant S4 (D)
+         -p:Negative=CUTCURRENT  Ctrl+X hands CutAsync the Delete key's method again:
+                               it deletes the selection at landing (D)
+         -p:Negative=CUTMENUCURRENT  the same for the canvas menu's Cut (D)
+         -p:Negative=SEEDUNWIRED  SeedPens seeds nothing (D)
 
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.

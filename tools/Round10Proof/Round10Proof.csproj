@@ -1,0 +1,72 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CONCEPTS-REF 59.68 to 59.70 (screen defects round 10): THE DECISIONS THE MODELS MAKE, run on the
+       REAL models and the REAL undo actions. Nothing here is a copy: every source file below is
+       <Compile Include>d straight out of src/Quill.
+
+         Part A  a cut deletes EXACTLY WHAT IT COPIED (Models/CutTarget.cs): the elements are captured by
+                 identity at the key press; a selection that changes while the copy is landing, an element
+                 deleted by hand meanwhile, a twin that looks alike, a padlock - on a real NotePage with
+                 the real RemoveMixedAction / RemoveShapesAction and the real UndoRedoManager, and through
+                 the shipped ClipboardFlow.CutAsync.
+         Part B  the COMPLETELY EMPTY free text boxes the old bug left in saved libraries are what a page
+                 load removes, and nothing else (Models/LeftoverBoxes.cs, RtfPlainText.HoldsNothing).
+         Part C  a brand-new library starts with the INK pen (Models/PenSeeding.cs); an existing library
+                 keeps its pens.
+
+       What this does NOT run: InkSurface (Win2D), MainWindow (WinUI) and the wiring between them and
+       these functions - those are pinned in tools/PasteProof part D, and the screen run is the wiring gate.
+
+       Negative controls (each must build and then exit non-zero), each restating ONE wrong decision in
+       place of the shipped one:
+         -p:Negative=CUTCURRENT     the cut deletes the selection AT LANDING (the old DeleteSelection)
+         -p:Negative=CUTNOPAGE      the deletion does not ask whether an element is still on the page
+         -p:Negative=CUTIGNORELOCK  a padlocked element is deleted
+         -p:Negative=CUTBYVALUE     elements that look alike (same pen, colour and points) are deleted together
+         -p:Negative=CUTALIAS       the capture keeps the live selection lists instead of copying them
+         -p:Negative=LEFTOVERWS     a box holding only blanks counts as empty
+         -p:Negative=LEFTOVERTABLE  a table cell counts as a leftover
+         -p:Negative=LEFTOVERFILL   a box with a fill or a border of its own counts as a leftover
+         -p:Negative=LEFTOVERLOCK   a padlocked box counts as a leftover
+         -p:Negative=LEFTOVERNEVER  nothing is ever removed
+         -p:Negative=SEEDOILFIRST   round 9's order: the Oil seed runs before the first-run pens
+         -p:Negative=SEEDRESET      the seed replaces an existing library's pens
+
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/Round10Proof/Round10Proof.csproj -c Release [-p:Negative=X]
+       and run bin/Release/.../Round10Proof.exe. A build failure exits non-zero exactly like a failing check,
+       so read the build's own result first: a control that does not compile is not a control. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>Round10Proof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\CutTarget.cs" Link="CutTarget.cs" />
+    <Compile Include="..\..\src\Quill\Models\LeftoverBoxes.cs" Link="LeftoverBoxes.cs" />
+    <Compile Include="..\..\src\Quill\Models\PenSeeding.cs" Link="PenSeeding.cs" />
+    <Compile Include="..\..\src\Quill\Services\UndoRedo.cs" Link="UndoRedo.cs" />
+    <Compile Include="..\..\src\Quill\Services\PasteRoute.cs" Link="PasteRoute.cs" />
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
+    <Compile Include="..\..\src\Quill\Services\MarkdownRtf.cs" Link="MarkdownRtf.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+  </ItemGroup>
+
+</Project>

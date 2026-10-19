@@ -59,6 +59,10 @@
 //         writes between the reach and the return, paste then type then two
 //         Undos, two typed characters deleted - and when the remembered text is
 //         not what the box shows the box's own serialisation is written.
+// Part M  (round 10, 59.68) which SAVED boxes a page load removes: RtfPlainText.HoldsNothing
+//         asked of the RTF the shipped flush stores for the states the real engine leaves a
+//         box in - the old bug's emptied box, a box of one space, a tab or a blank line, a box
+//         with words
 // Part L  (round 8, 59.61, screen run 30 step 1 h2) the empty box a release would save
 //         as an invisible element: which boxes a release discards
 // Part K  (round 6, the owner's ruling of 2026-10-05, screen run 29 step 16)
@@ -1423,6 +1427,60 @@ static class Proof
             }
             Check($"L5 DiscardEmptyOnRelease as a function ({rows} rows): a table cell is never discarded; a box not made this visit is never discarded; a box whose text could not be read is never discarded; an empty or whitespace-only story is, as LostFocus reads it; any word keeps it",
                   table);
+        }
+
+        // ---- Part M: round 10 (59.68), the owner's ruling of 2026-10-19 ------------------------
+        // ON PAGE LOAD the completely empty free text boxes the old bug left in saved libraries are
+        // removed (Models/LeftoverBoxes.cs; tools/Round10Proof runs the whole decision on the models).
+        // What only the ENGINE can say is what a box that was emptied (or never filled) is SAVED as,
+        // and that the saved RTF of a box holding anything - a space, a tab, a blank line, one word -
+        // is told from it. RtfPlainText.HoldsNothing is the shipped test; the RTF is whatever the
+        // shipped flush (TextTrim.FlushBox, as part J/L run it) leaves in the model.
+        // THE TRUTH it is held to: the engine's story is empty or the one final paragraph mark.
+        Console.WriteLine("Part M: which saved boxes a page load removes, on the engine's own RTF (round 10, 59.68)");
+        {
+#if NEGATIVE_HOLDSWS
+            bool Holds(string rtf) => RtfPlainText.Extract(rtf).Length == 0;    // blanks and blank lines count as empty
+#else
+            bool Holds(string rtf) => RtfPlainText.HoldsNothing(rtf);
+#endif
+            var scenarios = new (string Name, Func<Sim> Make, Action<Sim> Edit)[]
+            {
+                ("a new box nothing was typed in", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { }),
+                ("the Text tool's 'k' taken back by one Undo", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; },
+                    b => { b.D.Selection.TypeText("k"); Reach(b); Flush(b, false); b.D.Undo(); }),
+                ("'k' typed and deleted with select all", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; },
+                    b => { b.D.Selection.TypeText("k"); Reach(b); Flush(b, false); b.D.Selection.SetRange(0, Story(b.D).Length); b.D.Selection.SetText(TextSetOptions.None, ""); }),
+                ("one space typed", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { b.D.Selection.TypeText(" "); }),
+                ("one tab typed", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { b.D.Selection.SetText(TextSetOptions.None, "\t"); }),
+                ("Enter pressed in an empty box (a blank line)", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { b.D.Selection.SetText(TextSetOptions.None, "\r"); }),
+                ("one letter typed", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { b.D.Selection.TypeText("x"); }),
+                ("a note 'alpha notes', select all + Delete (a pre-existing box emptied by hand)", () => new Sim(Box("alpha notes"), 0),
+                    b => { Reach(b); b.D.Selection.SetRange(0, Story(b.D).Length); b.D.Selection.SetText(TextSetOptions.None, ""); }),
+                ("a note 'alpha notes' left as it is", () => new Sim(Box("alpha notes"), 0), b => { Reach(b); }),
+                ("seed box A (48 empty lines after 'alpha notes'), select all + Delete",
+                    () => new Sim(Lines(false, new[] { ("alpha notes", false) }.Concat(Enumerable.Repeat(("", false), 48)).ToArray()), 0),
+                    b => { Reach(b); b.D.Selection.SetRange(0, Story(b.D).Length); b.D.Selection.SetText(TextSetOptions.None, ""); }),
+                ("seed box A with its words deleted but its 48 lines left",
+                    () => new Sim(Lines(false, new[] { ("alpha notes", false) }.Concat(Enumerable.Repeat(("", false), 48)).ToArray()), 0),
+                    b => { Reach(b); b.D.Selection.SetRange(0, 11); b.D.Selection.SetText(TextSetOptions.None, ""); }),
+            };
+            int n = 0, bad = 0, removed = 0, kept = 0; string first = "";
+            foreach (var (name, make, edit) in scenarios)
+            {
+                var b = make();
+                edit(b);
+                Flush(b, false);
+                Flush(b, true);                                         // the close with the box still focused
+                string story = Story(b.D);
+                bool truth = story.Length == 0 || story == "\r";
+                bool got = Holds(b.Model);
+                n++; if (got) removed++; else kept++;
+                if (got != truth && bad++ == 0)
+                    first = $"{name}: the story is {Esc(story.Length > 40 ? story[..40] : story)}, the saved RTF {(got ? "holds nothing" : "holds something")}, the engine says {(truth ? "nothing" : "something")}";
+            }
+            Check($"M1 the RTF the shipped flush stores for {n} states the engine leaves a box in: it is told to hold NOTHING exactly when the engine's story is empty or the one final paragraph mark ({removed} such, {kept} not) - a space, a tab, a blank line, one letter and a note with words are NOT leftovers",
+                  bad == 0 && removed >= 4 && kept >= 5, bad == 0 ? "" : $"{bad} wrong; first {first}");
         }
 
         Console.WriteLine();

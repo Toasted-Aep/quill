@@ -29,6 +29,10 @@ using static QuillProof.SourcePins;
 //           shipped ClipboardFlow against a scripted clipboard with a virtual
 //           clock: a cut deletes only after its copy landed, a busy clipboard
 //           is read again whole and never says "Nothing to paste.".
+//   Part E  (round 10, 59.68) adds E1e (every pattern of holds over the read's three
+//           calls), E8 (the open probe uses Quill's own window and closes only what it
+//           opened, against BOTH holder kinds of the round 9 recheck) and E9 (a paste
+//           pressed while a copy is still being written waits for it, bounded).
 //   Part D  source pins (tools/Shared/SourcePins.cs): they catch the deletion
 //           of a wired call and gross edits to it, nothing more. The wiring
 //           gate is the screen run.
@@ -1071,7 +1075,10 @@ Console.WriteLine("  NEGATIVE CONTROL NORELOOK: the open is asked, but when it s
 (Func<ClipboardLook> Look, Func<bool> Opens, Func<int> Calls) ScriptClip(ClipboardShape content, bool throwWhenHeld, Func<int, bool> held)
 {
     int calls = 0;
-    return (() => { calls++; return held(calls) ? new ClipboardLook(default, throwWhenHeld) : new ClipboardLook(content, false); },
+    // round 10: a held look carries InkSurface.HasCanvasClipboard exactly as the shipped LookAtClipboard does (the in-memory
+    // canvas clipboard is true when Quill's own fresh copy is what is being pasted) - it was default(ClipboardShape), which hid
+    // the round 9 review's mutant S2 (Recognised counting that flag)
+    return (() => { calls++; return held(calls) ? new ClipboardLook(new ClipboardShape(false, false, true), throwWhenHeld) : new ClipboardLook(content, false); },
             () => { calls++; return !held(calls); },
             () => calls);
 }
@@ -1185,6 +1192,37 @@ Console.WriteLine("  NEGATIVE CONTROL NORELOOK: the open is asked, but when it s
         }
         Check($"E1d Ctrl+V on every content, held for 0 to 2500 ms with a look that throws or shows nothing ({n} runs): a clipboard that is held is read again on 40, 80, 160, 320 ms and answers at the first try at or after the hold's end ('Nothing to paste.' only for a clipboard that opened and holds nothing usable), else the busy words at 600 ms - never 'Nothing to paste.' while it is held, never the busy words for one that is free",
               bad == 0 && nothingWhileHeld == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+    }
+    // ---- E1e: EVERY pattern of holds over the read's three calls (round 10, 59.68) -------------------
+    // The round 9 review's mutant S1 (`return (second.Shape, false)`) compiled and passed because E1b's holds are
+    // CONTIGUOUS runs of the calls, so the second look could only be held after a held open. Here every subset of
+    // {look 1, open, look 2} is held, against an oracle written from the rule alone: a first look that threw is
+    // held; a first look that found something usable is the read; otherwise a refused open is held, and a second
+    // look that threw is held. NOT covered, and stated in ReadChecked's own doc: the clipboard is held at the first
+    // look WITHOUT throwing (the view shows nothing), free at the open, and held again at the second look without
+    // throwing - the answer is then an empty clipboard although the clipboard is busy (the runs counted below).
+    {
+        int n = 0, bad = 0, gap = 0; string first = "";
+        foreach (var (name, shape, sys, view) in e1contents)
+        foreach (bool throws in new[] { false, true })
+        for (int mask = 0; mask < 8; mask++)
+        {
+            bool H(int k) => ((mask >> (k - 1)) & 1) != 0;
+            var c = ScriptClip(shape, throws, call => H(call));
+            var r = CheckedRead(c.Look, c.Opens, sys, view);
+            bool wantFailed =
+                H(1) && throws ? true
+                : !H(1) && Usable(shape) ? false
+                : H(2) ? true
+                : H(3) && throws;
+            bool isGap = H(1) && !throws && !H(2) && H(3) && Usable(shape);
+            if (isGap) gap++;
+            n++;
+            if (r.Failed != wantFailed && bad++ == 0)
+                first = $"{name}, holds {Convert.ToString(mask, 2).PadLeft(3, '0')} (look 1, open, look 2 = low bit first), a held look {(throws ? "throws" : "shows nothing")}: failed {r.Failed}, want {wantFailed}";
+        }
+        Check($"E1e every content x every subset of the three calls held, a held look throwing or showing nothing ({n} runs; {gap} are the stated gap): Failed exactly as the rule says - a first look that threw, a refused open, or a second look that threw is held; nothing else is",
+              bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
     }
 }
 
@@ -1531,6 +1569,169 @@ Console.WriteLine("  NEGATIVE CONTROL BUSYPICTURE: round 7 - a mark that stays u
           && rf.Failed && rf.Tries == 5 && rf.WaitedMs == 600);
 }
 
+// ---- E8: the open probe uses QUILL'S OWN WINDOW and closes only a clipboard it opened (round 10, 59.68) ----
+// The round 9 recheck (run 32, measured without Quill) found that on Windows 10.0.26300 an OpenClipboard(NULL)
+// is GRANTED while another process holds the clipboard with OpenClipboard(NULL), and the first holder loses it;
+// every pairing with a window handle is refused (ERROR_ACCESS_DENIED). Round 9's probe was OpenClipboard(NULL) +
+// CloseClipboard, so against a NULL holder (cliphold.ps1, and any program that holds it that way) it read FREE
+// and its close ended the other program's session. The OS below is that measurement, as a model; the probe is
+// the SHIPPED ClipboardFlow.ProbeOpens. The two holder kinds are the recheck's: "null" = cliphold.ps1,
+// "window" = cliphwnd.ps1. What this cannot show is the OS itself - that is the screen's, with both holders.
+var ownWin = (IntPtr)0x1234;
+(Func<IntPtr> OpenWindow, Func<IntPtr, bool> Open, Func<bool> Close, Func<bool> HolderAlive, Func<int> Opens, Func<int> Closes, Func<int> OpensWith, Func<bool> OwnAlive)
+    MakeOs(string holder, bool ownOpen)
+{
+    bool holderAlive = holder != "none", ownAlive = ownOpen, weOpened = false;
+    int opens = 0, closes = 0;
+    IntPtr openedWith = (IntPtr)(-1);
+    IntPtr OpenWin() => ownOpen && ownAlive ? ownWin : IntPtr.Zero;
+    bool Open(IntPtr w)
+    {
+        opens++;
+        openedWith = w;
+        if (holder == "none") { weOpened = true; return true; }             // nobody else has it (the same window may open again)
+        if (holder == "null" && w == IntPtr.Zero) { holderAlive = false; weOpened = true; return true; }   // MEASURED: granted, and the holder loses it
+        return false;                                                        // MEASURED: refused when a window handle is involved
+    }
+    bool Close()
+    {
+        closes++;
+        if (weOpened) { weOpened = false; ownAlive = false; return true; }  // ends the session this caller opened
+        holderAlive = false;                                                  // worst case: a close that was not this caller's ends whichever session is open
+        ownAlive = false;
+        return false;
+    }
+    return (OpenWin, Open, Close, () => holderAlive, () => opens, () => closes, () => (int)openedWith, () => ownAlive);
+}
+#if NEGATIVE_PROBENULL
+Console.WriteLine("  NEGATIVE CONTROL PROBENULL: round 9 - the probe opens with NULL whoever holds the clipboard");
+bool Probe(IntPtr w, Func<IntPtr> openWindow, Func<IntPtr, bool> open, Func<bool> close) { if (!open(IntPtr.Zero)) return false; close(); return true; }
+#elif NEGATIVE_PROBECLOSEALL
+Console.WriteLine("  NEGATIVE CONTROL PROBECLOSEALL: the probe closes the clipboard even when its open was refused");
+bool Probe(IntPtr w, Func<IntPtr> openWindow, Func<IntPtr, bool> open, Func<bool> close) { bool ok = open(w); close(); return ok; }
+#elif NEGATIVE_PROBEOWNCLOSE
+Console.WriteLine("  NEGATIVE CONTROL PROBEOWNCLOSE: the probe does not ask whether the clipboard is already open by this window, so it opens again and closes a session it did not open");
+bool Probe(IntPtr w, Func<IntPtr> openWindow, Func<IntPtr, bool> open, Func<bool> close) { if (!open(w)) return false; close(); return true; }
+#else
+bool Probe(IntPtr w, Func<IntPtr> openWindow, Func<IntPtr, bool> open, Func<bool> close) => ClipboardFlow.ProbeOpens(w, openWindow, open, close);
+#endif
+{
+    int bad = 0; string first = "";
+    foreach (var holder in new[] { "null", "window" })
+    {
+        var os = MakeOs(holder, false);
+        bool opens = Probe(ownWin, os.OpenWindow, os.Open, os.Close);
+        string why = opens ? "a held clipboard read as free"
+                   : !os.HolderAlive() ? "the holder lost its clipboard"
+                   : os.Closes() != 0 ? "closed a clipboard it did not open"
+                   : os.OpensWith() == 0 ? "opened with NULL" : "";
+        if (why.Length > 0 && bad++ == 0) first = $"a {holder} holder: {why}";
+    }
+    Check("E8a the probe against BOTH holder kinds (OpenClipboard(NULL) and OpenClipboard(window), the recheck's cliphold.ps1 and cliphwnd.ps1): the clipboard is reported HELD, the holder keeps its clipboard, the probe closes nothing, and it never opens with NULL",
+          bad == 0, bad == 0 ? "" : first);
+    var free = MakeOs("none", false);
+    bool freeOpens = Probe(ownWin, free.OpenWindow, free.Open, free.Close);
+    Check("E8b a clipboard nobody holds opens once, with Quill's window, and is closed once - nothing is left open",
+          freeOpens && free.Opens() == 1 && free.OpensWith() == (int)ownWin && free.Closes() == 1 && !free.OwnAlive());
+    var mine = MakeOs("none", true);
+    bool mineOpens = Probe(ownWin, mine.OpenWindow, mine.Open, mine.Close);
+    Check("E8c a clipboard already open by Quill's own window is not Quill's probe to close: reported open, not opened again, not closed, the session still alive",
+          mineOpens && mine.Opens() == 0 && mine.Closes() == 0 && mine.OwnAlive());
+    var nowin = MakeOs("none", false);
+    bool nowinOpens = Probe(IntPtr.Zero, nowin.OpenWindow, nowin.Open, nowin.Close);
+    Check("E8d a probe with no window to open with says 'opens' (it must not make every empty clipboard busy) and never opens with NULL: nothing opened, nothing closed",
+          nowinOpens && nowin.Opens() == 0 && nowin.Closes() == 0);
+    // end to end: the checked read over the SHIPPED ReadChecked with this probe, a clipboard that shows nothing
+    // (the Clear() leftovers, or a clipboard held with a view that reads empty) - run 32's step 2 (e) and (e5)
+    int bad2 = 0; string first2 = "";
+    foreach (var holder in new[] { "none", "null", "window" })
+    {
+        var os = MakeOs(holder, false);
+        var look = new Func<ClipboardLook>(() => new ClipboardLook(new ClipboardShape(false, false, true), false));
+        var r = ClipboardFlow.ReadChecked(look, () => Probe(ownWin, os.OpenWindow, os.Open, os.Close));
+        bool wantHeld = holder != "none";
+        string why = r.Failed != wantHeld ? (wantHeld ? "a held and empty clipboard was called EMPTY ('Nothing to paste.' while held)" : "a free, empty clipboard was called held")
+                   : wantHeld && !os.HolderAlive() ? "the probe took the holder's clipboard away" : "";
+        if (why.Length > 0 && bad2++ == 0) first2 = $"{holder}: {why}";
+    }
+    Check("E8e Ctrl+V's checked read (ReadChecked with the probe) on a clipboard that shows nothing: with a NULL holder or a window holder it is HELD (the busy words, never 'Nothing to paste.') and the holder keeps its clipboard; with nobody holding it is empty ('Nothing to paste.' at once) - run 32 step 2 (e5)",
+          bad2 == 0, bad2 == 0 ? "" : first2);
+}
+
+// ---- E9: a paste pressed while a copy is still being written waits for it (round 10, 59.68) ------
+// The owner's ruling of 2026-10-19: a Ctrl+V pressed while a copy is still being written waits for that copy
+// (bounded, about 500 ms) instead of reading the clipboard the copy is about to replace. The pieces are the
+// SHIPPED PasteRoute.WaitsForCopy and ClipboardFlow.WaitForCopyAsync, composed the way MainWindow's
+// PasteAccel_Invoked composes them; the copy's push is a task that lands at a virtual time and then makes the
+// clipboard "new". What is NOT here: the glue (pinned in part D) and that a real push takes that long (the screen).
+#if NEGATIVE_NOWAIT
+Console.WriteLine("  NEGATIVE CONTROL NOWAIT: before round 10 - the paste reads the clipboard at once, whatever copy is being written");
+#endif
+#if NEGATIVE_WAITALWAYS
+Console.WriteLine("  NEGATIVE CONTROL WAITALWAYS: the paste waits for a copy in flight even when a focused box or another text control owns it");
+static bool Waits(bool inFlight, bool box, bool other) => inFlight;
+#else
+static bool Waits(bool inFlight, bool box, bool other) => PasteRoute.WaitsForCopy(inFlight, box, other);
+#endif
+{
+    int bad = 0;
+    foreach (bool inFlight in new[] { false, true })
+    foreach (bool box in new[] { false, true })
+    foreach (bool other in new[] { false, true })
+        if (Waits(inFlight, box, other) != (inFlight && !box && !other)) bad++;
+    Check("E9a a paste waits for a copy in flight ONLY when the window owns the paste: a focused canvas box and another text control (Settings, the calculator, the chat) keep their own paste, which the window must not claim to wait",
+          bad == 0 && ClipboardFlow.CopyWaitMs == 500, $"{bad} wrong; bound {ClipboardFlow.CopyWaitMs} ms");
+
+    // the flow: a copy started at 0 lands at `landsAt` (null: never); Ctrl+V is pressed at `pressedAt`
+    (string Read, long ReadAt) PasteDuringCopy(long? landsAt, long pressedAt)
+    {
+        VReset();
+        string clipboard = "old";
+        async Task Land(long at) { await VDelay((int)at); clipboard = "new"; }
+        Task copy = landsAt is { } lx ? Land(lx) : new TaskCompletionSource().Task;
+        string read = "";
+        long readAt = -1;
+        async Task Press()
+        {
+            if (pressedAt > 0) await VDelay((int)pressedAt);
+#if !NEGATIVE_NOWAIT
+            if (PasteRoute.WaitsForCopy(!copy.IsCompleted, false, false))
+                await ClipboardFlow.WaitForCopyAsync(copy, ClipboardFlow.CopyWaitMs, VDelay);
+#endif
+            read = clipboard; readAt = vnow;
+        }
+        var t = Press();
+        VRun();
+        t.GetAwaiter().GetResult();
+        return (read, readAt);
+    }
+    int n = 0; bad = 0; string first = "";
+    foreach (long pressed in new long[] { 0, 100, 300 })
+    for (long lands = 0; lands <= 1500; lands += 25)
+    {
+        var (read, at) = PasteDuringCopy(lands, pressed);
+        // the copy has landed by the press: read at once, new. Otherwise it is waited for, at most 500 ms.
+        bool landedByPress = lands <= pressed;
+        bool inTime = lands <= pressed + 500;
+        string wantRead = landedByPress || inTime ? "new" : "old";
+        long wantAt = landedByPress ? pressed : inTime ? lands : pressed + 500;
+        n++;
+        if ((read != wantRead || at != wantAt) && bad++ == 0)
+            first = $"copy lands at {lands} ms, Ctrl+V at {pressed} ms: read '{read}' at {at} ms, want '{wantRead}' at {wantAt} ms";
+    }
+    var (neverRead, neverAt) = PasteDuringCopy(null, 50);
+    Check($"E9b a copy that lands at 0 to 1500 ms (25 ms steps), Ctrl+V pressed at 0, 100 or 300 ms ({n} runs): the paste reads the NEW clipboard when the copy has landed by the press or lands within 500 ms of it (read the moment the copy lands), and goes ahead at press + 500 ms with whatever the clipboard holds when it does not; a copy that never lands is waited for 500 ms and no longer ('{neverRead}' at {neverAt} ms)",
+          bad == 0 && neverRead == "old" && neverAt == 550, bad == 0 ? $"never-landing copy: read {neverRead} at {neverAt} ms" : $"{bad} wrong; first {first}");
+
+    // nothing in flight: no timer at all (a plain paste costs no wait and no thread hop)
+    VReset();
+    bool nothing = ClipboardFlow.WaitForCopyAsync(null, 500, VDelay).GetAwaiter().GetResult();
+    bool doneAlready = ClipboardFlow.WaitForCopyAsync(Task.CompletedTask, 500, VDelay).GetAwaiter().GetResult();
+    bool faulted = ClipboardFlow.WaitForCopyAsync(Task.FromException(new InvalidOperationException("the push died")), 500, VDelay).GetAwaiter().GetResult();
+    Check("E9c no copy in flight, a copy that has finished, or one that faulted: the paste does not wait (true at once, no timer started)",
+          nothing && doneAlready && faulted && vtimers.Count == 0);
+}
+
 // ---------------------------------------------------------------------
 // Part D - source pins. They catch the DELETION of a wired call and GROSS
 // edits to it (removed, commented out, under #if false, moved to another
@@ -1565,13 +1766,43 @@ mw = Mut(mw, "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n 
             "else if (cut == CutResult.NotCut) { ShowStatus(ClipboardBusyCut); DeleteAccel_Invoked(null, null); }\n            }\n        }\n    }");
 #elif NEGATIVE_PALETTEFAILED
 Console.WriteLine("  NEGATIVE CONTROL PALETTEFAILED: the command palette's paste image forgets that the shape read failed (the round 8 review's mutant R5)");
-mw = Mut(mw, "_ = PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);", "_ = PasteImageAsync(null, read.Shape.HasCanvasMark);");
+mw = Mut(mw, "await PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);", "await PasteImageAsync(null, read.Shape.HasCanvasMark);");
 #elif NEGATIVE_PROBEIGNORED
-Console.WriteLine("  NEGATIVE CONTROL PROBEIGNORED: ClipboardOpens never fails (the open's result is not read), so a held clipboard is an empty one in the shipped glue");
-mw = Mut(mw, "if (!OpenClipboard(IntPtr.Zero)) return false;", "OpenClipboard(IntPtr.Zero);");
+Console.WriteLine("  NEGATIVE CONTROL PROBEIGNORED: ClipboardOpens never fails (the probe's answer is not returned), so a held clipboard is an empty one in the shipped glue");
+mw = Mut(mw, "try { return ClipboardFlow.ProbeOpens(_clipboardOwner, GetOpenClipboardWindow, OpenClipboard, CloseClipboard); }", "try { ClipboardFlow.ProbeOpens(_clipboardOwner, GetOpenClipboardWindow, OpenClipboard, CloseClipboard); return true; }");
 #elif NEGATIVE_PROBENOCLOSE
 Console.WriteLine("  NEGATIVE CONTROL PROBENOCLOSE: ClipboardOpens opens the clipboard and never closes it (Quill would hold the clipboard for every other program)");
-mw = Mut(mw, "CloseClipboard();\n            return true;", "return true;");
+mw = Mut(mw, "OpenClipboard, CloseClipboard); }", "OpenClipboard, () => true); }");
+#elif NEGATIVE_PROBEOWNERNULL
+Console.WriteLine("  NEGATIVE CONTROL PROBEOWNERNULL (round 10): ClipboardOpens opens with NULL again - round 9's probe, which a NULL holder cannot refuse");
+mw = Mut(mw, "ClipboardFlow.ProbeOpens(_clipboardOwner, GetOpenClipboardWindow, OpenClipboard, CloseClipboard); }\n        catch { return true; }", "ClipboardFlow.ProbeOpens(IntPtr.Zero, GetOpenClipboardWindow, OpenClipboard, CloseClipboard); }\n        catch { return true; }");
+#elif NEGATIVE_OWNERUNSET
+Console.WriteLine("  NEGATIVE CONTROL OWNERUNSET (round 10): the constructor never reads the window handle, so the probe has no window and says 'opens' for every clipboard");
+mw = Mut(mw, "try { _clipboardOwner = WinRT.Interop.WindowNative.GetWindowHandle(this); } catch { }", "");
+#elif NEGATIVE_CUTROUTEKEY
+Console.WriteLine("  NEGATIVE CONTROL CUTROUTEKEY (round 10): the Ctrl+X command entry runs the Delete key's handler - the round 9 review's mutant S3, which compiled and passed every check");
+mw = Mut(mw, "(\"Cut\", \"Cut\", CutAccel_Invoked),", "(\"Cut\", \"Cut\", DeleteAccel_Invoked),");
+#elif NEGATIVE_CUTROUTEMENU
+Console.WriteLine("  NEGATIVE CONTROL CUTROUTEMENU (round 10): the canvas menu's Cut item runs the Delete key's handler - the round 9 review's mutant S4");
+mw = Mut(mw, "cut.Click += (_, _) => ContextCut();", "cut.Click += (_, _) => DeleteAccel_Invoked(null!, null!);");
+#elif NEGATIVE_CUTCURRENT
+Console.WriteLine("  NEGATIVE CONTROL CUTCURRENT (round 10): Ctrl+X hands CutAsync the Delete key's method again - it deletes whatever is selected when the copy lands (up to ~600 ms later), not what it copied");
+mw = Mut(mw, "() => Surface.DeleteCutTarget(cutTarget));\n            if (cut == CutResult.Cut) ShowStatus(\"Cut.\");", "Surface.DeleteSelection);\n            if (cut == CutResult.Cut) ShowStatus(\"Cut.\");");
+#elif NEGATIVE_CUTMENUCURRENT
+Console.WriteLine("  NEGATIVE CONTROL CUTMENUCURRENT (round 10): the canvas menu's Cut deletes the CURRENT selection when its copy lands");
+mw = Mut(mw, "() => Surface.DeleteCutTarget(cutTarget));\n                if (cut == CutResult.Cut) ShowStatus(\"Cut —", "Surface.DeleteSelection);\n                if (cut == CutResult.Cut) ShowStatus(\"Cut —");
+#elif NEGATIVE_PASTENOWAIT
+Console.WriteLine("  NEGATIVE CONTROL PASTENOWAIT (round 10): Ctrl+V's accelerator does not wait for a copy still being written");
+mw = Mut(mw, "if (PasteRoute.WaitsForCopy(CopyIsLanding, TextBoxFocused, OtherTextInputFocused)) { args.Handled = true; _ = PasteAfterCopyAsync(); return; }", "");
+#elif NEGATIVE_MENUNOWAIT
+Console.WriteLine("  NEGATIVE CONTROL MENUNOWAIT (round 10): the canvas menu's Paste does not wait for a copy still being written");
+mw = Mut(mw, "if (CopyIsLanding) await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);\n        var box = ReclaimMenuBox(opened);", "var box = ReclaimMenuBox(opened);");
+#elif NEGATIVE_NOTRACK
+Console.WriteLine("  NEGATIVE CONTROL NOTRACK (round 10): a copy's push is not remembered as the copy in flight, so no paste ever has anything to wait for");
+mw = Mut(mw, "_copyInFlight = push;", "");
+#elif NEGATIVE_SEEDUNWIRED
+Console.WriteLine("  NEGATIVE CONTROL SEEDUNWIRED (round 10): SeedPens seeds nothing itself - the pin on the seeding call");
+mw = Mut(mw, "PenSeeding.Seed(_library);", "");
 #endif
 void Pin(string label, string code, string member, params string[] inOrder)
 {
@@ -1588,6 +1819,26 @@ Pin("(round 8) Ctrl+V's accelerator reads the shape ONCE, told apart from an emp
     mw, "private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
     "var read = ReadClipboardShapeChecked();",
     "args.Handled = RunAcceleratorPaste(read.Shape, read.Failed);");
+Pin("(round 10, 59.68) a Ctrl+V the window owns, pressed while a copy is still being written, claims the key press and waits for the copy (PasteAfterCopyAsync) BEFORE the clipboard is read; a box or another text control keeps its own paste (WaitsForCopy says no)",
+    mw, "private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
+    "if (PasteRoute.WaitsForCopy(CopyIsLanding, TextBoxFocused, OtherTextInputFocused))",
+    "args.Handled = true;", "_ = PasteAfterCopyAsync();", "return;",
+    "var read = ReadClipboardShapeChecked();",
+    "args.Handled = RunAcceleratorPaste(read.Shape, read.Failed);");
+Pin("(round 10, 59.68) the wait for a copy: one waiter at a time (a second Ctrl+V meanwhile is swallowed), the copy awaited for at most CopyWaitMs, the clipboard read AFTER it, the guard released before the routing (which sets its own if it must retry), then the same routes as Ctrl+V",
+    mw, "private async Task PasteAfterCopyAsync()",
+    "if (_pasteRetrying) return;", "_pasteRetrying = true;",
+    "await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);",
+    "read = ReadClipboardShapeChecked();",
+    "finally { _pasteRetrying = false; }",
+    "RunAcceleratorPaste(read.Shape, read.Failed);");
+Pin("(round 10, 59.68) every canvas copy and cut writes through ONE wrapper that remembers its push as the copy in flight; the push itself is WriteSelectionToClipboardAsync",
+    mw, "private Task<PushOutcome> PushSelectionToClipboardAsync()",
+    "var push = WriteSelectionToClipboardAsync();", "_copyInFlight = push;", "return push;");
+Check("D (round 10, 59.68) the copy in flight is assigned in one place, read by 'CopyIsLanding' alone, and WriteSelectionToClipboardAsync is called by the wrapper alone; Ctrl+C, Ctrl+X and the menu's Copy and Cut push through the wrapper (4 calls and its signature)",
+      Count(mw, "_copyInFlight=") == 1 && Count(mw, "WriteSelectionToClipboardAsync(") == 2 && Count(mw, "PushSelectionToClipboardAsync") == 5
+      && Count(mw, "private bool CopyIsLanding=>_copyInFlight is{IsCompleted:false};") == 1,
+      $"in-flight assignments {Count(mw, "_copyInFlight=")}, Write calls {Count(mw, "WriteSelectionToClipboardAsync(")}, wrapper mentions {Count(mw, "PushSelectionToClipboardAsync")}");
 Pin("(round 8, 59.58) the window's Ctrl+V decides with ForAccelerator (told whether the read FAILED): RetryRead reads again and owns the key press, the routes paste, 'Nothing to paste.' only for a clipboard that was read, LeaveToBox and NotMine are not handled",
     mw, "private bool RunAcceleratorPaste(ClipboardShape clip, bool readFailed)",
     "switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip, OtherTextInputFocused, readFailed))",
@@ -1697,18 +1948,24 @@ Pin("the clipboard shape reads a bitmap, text, RTF and HTML and Quill's mark, an
     "hasMark = content.Contains(CanvasCopyMark.Format);",
     "catch { threw = true; }",
     "return new ClipboardLook(new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark), threw);");
-Pin("(round 9, 59.64) whether the clipboard OPENS is asked of the system: OpenClipboard(NULL), closed again at once; a probe that cannot run says 'opens' (it must not make every empty clipboard busy)",
+Pin("(round 10, 59.68; round 9, 59.64) whether the clipboard OPENS is asked of the system through ClipboardFlow.ProbeOpens with QUILL'S OWN WINDOW (never NULL: an OpenClipboard(NULL) is granted against a NULL holder and its close ends the holder's session), GetOpenClipboardWindow, OpenClipboard and CloseClipboard; a probe that cannot run says 'opens' (it must not make every empty clipboard busy)",
     mw, "private static bool ClipboardOpens()",
-    "if (!OpenClipboard(IntPtr.Zero)) return false;",
-    "CloseClipboard();",
-    "return true;",
+    "try { return ClipboardFlow.ProbeOpens(_clipboardOwner, GetOpenClipboardWindow, OpenClipboard, CloseClipboard); }",
     "catch { return true; }");
+Pin("(round 10, 59.68) the constructor reads Quill's window handle for the probe, once, before anything else is built",
+    mw, "public MainWindow()",
+    "InitializeComponent();", "Title = \"Quill\";",
+    "try { _clipboardOwner = WinRT.Interop.WindowNative.GetWindowHandle(this); } catch { }");
+Check("D (round 10, 59.68) the window handle is assigned in one place (the constructor), the probe never opens with NULL, OpenClipboard and CloseClipboard are declared once and never called by name in Quill's glue (only handed to ProbeOpens), and ClipboardOpens names no zero handle",
+      Count(mw, "_clipboardOwner=") == 1 && Count(mw, "OpenClipboard(IntPtr.Zero)") == 0 && CountIn(mw, "private static bool ClipboardOpens()", "IntPtr.Zero") == 0
+      && Count(mw, "ProbeOpens(") == 1 && Count(mw, "OpenClipboard(") == 1 && Count(mw, "CloseClipboard(") == 1 && Count(mw, "GetOpenClipboardWindow") == 2,
+      $"owner assigned {Count(mw, "_clipboardOwner=")}, NULL opens {Count(mw, "OpenClipboard(IntPtr.Zero)")}, ProbeOpens calls {Count(mw, "ProbeOpens(")}, OpenClipboard( {Count(mw, "OpenClipboard(")}, CloseClipboard( {Count(mw, "CloseClipboard(")}");
 Pin("(round 9, 59.64) the checked read is ClipboardFlow.ReadChecked over the look and the open probe - held is what FAILED (a look that threw, a clipboard with nothing usable that will not open), not a count of formats",
     mw, "private static (ClipboardShape Shape, bool Failed) ReadClipboardShapeChecked()",
     "=> ClipboardFlow.ReadChecked(LookAtClipboard, ClipboardOpens);");
-Check("D (round 9, 59.64) no count of the system's formats decides held against empty any more: CountClipboardFormats and AvailableFormats are gone, OpenClipboard is called in one place",
-      Count(mw, "CountClipboardFormats") == 0 && Count(mw, "AvailableFormats") == 0 && Count(mw, "OpenClipboard(IntPtr.Zero)") == 1 && CountIn(mw, "private static bool ClipboardOpens()", "CloseClipboard()") == 1,
-      $"{Count(mw, "CountClipboardFormats")} CountClipboardFormats, {Count(mw, "AvailableFormats")} AvailableFormats, {Count(mw, "OpenClipboard(IntPtr.Zero)")} OpenClipboard calls");
+Check("D (round 9, 59.64) no count of the system's formats decides held against empty any more: CountClipboardFormats and AvailableFormats are gone",
+      Count(mw, "CountClipboardFormats") == 0 && Count(mw, "AvailableFormats") == 0,
+      $"{Count(mw, "CountClipboardFormats")} CountClipboardFormats, {Count(mw, "AvailableFormats")} AvailableFormats");
 Pin("(round 8) the box's, the plain accelerator's and the plain menu's reads keep the old single read (ReadClipboardShape is the checked read's shape)",
     mw, "private static ClipboardShape ReadClipboardShape()", "=> ReadClipboardShapeChecked().Shape;");
 Pin("the one inserter (59.19): the text and the RTF read, then ForText and ONE BoxPaste.Insert",
@@ -1847,13 +2104,13 @@ void Fingerprint(string label, string code, string member, string calls, params 
 }
 const string ctxSig = "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)";
 const string imgSig = "private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft, bool shapeSawMark)";
-const string pushSig = "private async Task<PushOutcome> PushSelectionToClipboardAsync()";
+const string pushSig = "private async Task<PushOutcome> WriteSelectionToClipboardAsync()";
 
 // (The member text includes its signature, so a signature's name and
 // parameters are in the lists and the counts.)
 Fingerprint("Ctrl+V's accelerator", mw, accelSig,
-    "ReadClipboardShapeChecked RunAcceleratorPaste privatevoidPasteAccel_Invoked",
-    ("read", 3), ("RunAcceleratorPaste", 1));
+    "PasteAfterCopyAsync ReadClipboardShapeChecked RunAcceleratorPaste WaitsForCopy if privatevoidPasteAccel_Invoked",
+    ("read", 3), ("RunAcceleratorPaste", 1), ("PasteAfterCopyAsync", 1));
 Fingerprint("the window's Ctrl+V decision", mw, runSig,
     "ForAccelerator NewBoxAt PasteAfterBusyClipboardAsync PasteImageAsync PasteTextIntoBoxAsync PasteTextIntoBoxAsync ShowStatus privateboolRunAcceleratorPaste switch",
     ("clip", 5), ("OtherTextInputFocused", 1), ("readFailed", 2));
@@ -1867,8 +2124,8 @@ Fingerprint("the canvas menu's Paste as plain text", mw, menuPlainSig,
     "ForContextMenuPlain PasteTextIntoBoxAsync ReadClipboardShape ReclaimMenuBox if privatevoidPastePlainText",
     ("box", 3));
 Fingerprint("the canvas menu's Paste", mw, ctxSig,
-    "ForContextMenu NewBoxAt ReadWithRetryAsync ReclaimMenuBox ShowStatus ShowStatus awaitPasteImageAsync awaitPasteTextIntoBoxAsync awaitPasteTextIntoBoxAsync if privateasyncvoidContextPaste switch",
-    ("box", 5), ("world", 3), ("clip", 5), ("read", 3));
+    "ForContextMenu NewBoxAt ReadWithRetryAsync ReclaimMenuBox ShowStatus ShowStatus WaitForCopyAsync awaitPasteImageAsync awaitPasteTextIntoBoxAsync awaitPasteTextIntoBoxAsync if if privateasyncvoidContextPaste switch",
+    ("box", 5), ("world", 3), ("clip", 5), ("read", 3), ("CopyIsLanding", 1));
 Fingerprint("the one inserter", mw, insSig,
     "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert IsLiveTextBox MaterializePendingText NotePastedNewBox ShowStatus ShowStatus ShowStatus SpawnTextBoxAt WhenBoxLoadedAsync elseif if if if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
     ("target", 8), ("done", 4), ("newBoxAt", 3), ("madeHere", 3));
@@ -1878,7 +2135,7 @@ Fingerprint("every image answer", mw, imgSig,
     + "ShowStatus ShowStatus ShowStatus ShowStatus ShowStatus if if if if if if if if if newFileStream privateasyncTaskPasteImageAsync using",
     ("answer", 3), ("worldTopLeft", 3), ("shapeSawMark", 2));
 Fingerprint("the canvas copy's clipboard push", mw, pushSig,
-    "CaptureSelectionAsync CreateAsync CreateFromStream DataPackage DataPackagePackage FlushAsync InMemoryRandomAccessStream Package Package Payload PushAsync PushSelectionToClipboardAsync SetBitmap SetContent SetData SetPixelData ShouldPush if if if if",
+    "CaptureSelectionAsync CreateAsync CreateFromStream DataPackage DataPackagePackage FlushAsync InMemoryRandomAccessStream Package Package Payload PushAsync SetBitmap SetContent SetData SetPixelData ShouldPush WriteSelectionToClipboardAsync if if if if",
     ("marked", 5), ("token", 4), ("attempt", 2));
 
 Check("D (59.19) Quill calls Selection.Paste nowhere, and round 2's _selfPaste is gone",
@@ -1897,8 +2154,9 @@ Pin("(round 5, 59.38) the RTF insert asks IsRtf first, reads back what the engin
     "if (sel.StartPosition == sel.EndPosition) return false;",
     "sel.GetText(TextGetOptions.None, out string put);",
     "if (PasteRoute.InsertedAsLiteral(put, rtf)) { sel.SetText(TextSetOptions.None, \"\"); return false; }");
-Pin("the canvas menu's Paste uses ForContextMenu, with the box focused when the menu OPENED (59.19)",
+Pin("the canvas menu's Paste uses ForContextMenu, with the box focused when the menu OPENED (59.19); (round 10, 59.68) a copy still being written is waited for first",
     mw, "private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)",
+    "if (CopyIsLanding) await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);",
     "var box = ReclaimMenuBox(opened);",
     "bool boxFocused = box != null;",
     "var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);",
@@ -1942,7 +2200,7 @@ Check("D (A8) the constructor's subscription is compiled: exactly one, under no 
 
 // §59.19 (A4): Quill's own canvas copy.
 Pin("a canvas copy puts the mark with its token beside the PNG; (round 8, 59.58) nothing to put is Failed, each try is one SetContent that says whether it threw, the loop is ClipboardFlow.PushAsync and the answer is a PushOutcome",
-    mw, "private async Task<PushOutcome> PushSelectionToClipboardAsync()",
+    mw, "private async Task<PushOutcome> WriteSelectionToClipboardAsync()",
     "string? token = InkSurface.CanvasClipboardToken;",
     "dp.SetData(CanvasCopyMark.Format, CanvasCopyMark.Payload(token));",
     "dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));",
@@ -1967,25 +2225,52 @@ Pin("(round 8, 59.58) Ctrl+X claims the key press before its first await, takes 
     cutAccelCode, cutAccelSig,
     "args.Handled = true;",
     "Surface.CopySelection();",
+    "var cutTarget = Surface.CaptureCutTarget();",
     "string? cutToken = InkSurface.CanvasClipboardToken;",
-    "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, Surface.DeleteSelection);",
+    "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));",
     "if (cut == CutResult.Cut) ShowStatus(\"Cut.\");",
     "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);");
-Check("D (round 8, 59.58) Ctrl+X's member names the deletion once, only as the method handed to CutAsync (never called by itself), and awaits once",
-      CountIn(cutAccelCode, cutAccelSig, "Surface.DeleteSelection") == 1 && CountIn(cutAccelCode, cutAccelSig, "DeleteSelection(") == 0
+Check("D (round 10, 59.68; round 8, 59.58) Ctrl+X's member captures WHAT it copied (CaptureCutTarget, once, right after the copy and before the push), names the deletion once, only as DeleteCutTarget(cutTarget) handed to CutAsync inside a lambda (never called by itself, and never the Delete key's DeleteSelection), and awaits once",
+      CountIn(cutAccelCode, cutAccelSig, "Surface.DeleteCutTarget(cutTarget)") == 1 && CountIn(cutAccelCode, cutAccelSig, "DeleteCutTarget") == 1
+      && CountIn(cutAccelCode, cutAccelSig, "DeleteSelection") == 0 && CountIn(cutAccelCode, cutAccelSig, "CaptureCutTarget(") == 1
       && CountIn(cutAccelCode, cutAccelSig, "await") == 1 && CountIn(cutAccelCode, cutAccelSig, "args.Handled=true;") == 1,
-      $"DeleteSelection {CountIn(cutAccelCode, cutAccelSig, "Surface.DeleteSelection")}, called {CountIn(cutAccelCode, cutAccelSig, "DeleteSelection(")}, awaits {CountIn(cutAccelCode, cutAccelSig, "await")}");
+      $"DeleteCutTarget {CountIn(cutAccelCode, cutAccelSig, "DeleteCutTarget")}, DeleteSelection {CountIn(cutAccelCode, cutAccelSig, "DeleteSelection")}, captures {CountIn(cutAccelCode, cutAccelSig, "CaptureCutTarget(")}, awaits {CountIn(cutAccelCode, cutAccelSig, "await")}");
 Pin("(round 8, 59.58) the canvas menu's Cut takes the copy and deletes the selection ONLY through ClipboardFlow.CutAsync - after its own push LANDED",
     mw, cutMenuSig,
     "Surface.CopySelection();",
+    "var cutTarget = Surface.CaptureCutTarget();",
     "string? cutToken = InkSurface.CanvasClipboardToken;",
-    "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, Surface.DeleteSelection);",
+    "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));",
     "if (cut == CutResult.Cut) ShowStatus(",
     "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);");
-Check("D (round 8, 59.58) the canvas menu's Cut names the deletion once, only as the method handed to CutAsync, and awaits once",
-      CountIn(mw, cutMenuSig, "Surface.DeleteSelection") == 1 && CountIn(mw, cutMenuSig, "DeleteSelection(") == 0 && CountIn(mw, cutMenuSig, "await") == 1);
-Check("D (round 8, 59.58) every deletion of a selection in the window, counted: the selection chrome's Delete, the Delete key, handwriting-to-text, the canvas menu's Delete item, Ctrl+X and the menu's Cut - a new CUT route that deletes by itself adds a seventh and is red",
-      Count(mw, "Surface.DeleteSelection") == 6, $"{Count(mw, "Surface.DeleteSelection")} mentions");
+Check("D (round 10, 59.68; round 8, 59.58) the canvas menu's Cut captures what it copied once, names the deletion once, only as DeleteCutTarget(cutTarget) handed to CutAsync inside a lambda, and awaits once",
+      CountIn(mw, cutMenuSig, "Surface.DeleteCutTarget(cutTarget)") == 1 && CountIn(mw, cutMenuSig, "DeleteCutTarget") == 1
+      && CountIn(mw, cutMenuSig, "DeleteSelection") == 0 && CountIn(mw, cutMenuSig, "CaptureCutTarget(") == 1 && CountIn(mw, cutMenuSig, "await") == 1);
+Check("D (round 10, 59.68; round 8, 59.58) every deletion of a selection in the window, counted: the selection chrome's Delete, the Delete key, handwriting-to-text and the canvas menu's Delete item (4 Surface.DeleteSelection); the two cuts delete only through Surface.DeleteCutTarget (2) - a new CUT route that deletes by itself adds a mention and is red",
+      Count(mw, "Surface.DeleteSelection") == 4 && Count(mw, "Surface.DeleteCutTarget(") == 2, $"{Count(mw, "Surface.DeleteSelection")} DeleteSelection mentions, {Count(mw, "Surface.DeleteCutTarget(")} DeleteCutTarget");
+// Round 10 (59.69): THE ROUTES. The round 9 review's mutants S3 and S4 rewired a cut route to the Delete key's handler
+// with one token and passed every check, because every pin above looks INSIDE CutAccel_Invoked and ContextCut and the
+// wiring that reaches them was unpinned. The key table and the menu items are pinned here, and the Delete key's handler
+// is named in exactly two places (its own signature and its key-table entry), so no route can call it.
+Pin("(round 10, 59.69) the key commands bind Copy, Cut, Paste, Paste as plain text, Duplicate and Delete each to its OWN handler, in this order - rewiring Ctrl+X to another handler is red",
+    mw, "private (string Id, string Label, TypedEventHandler<KeyboardAccelerator, KeyboardAcceleratorInvokedEventArgs> Run)[] KeyCommands",
+    "(\"Copy\", \"Copy (ink, images and text)\", CopyAccel_Invoked),",
+    "(\"Cut\", \"Cut\", CutAccel_Invoked),",
+    "(\"Paste\", \"Paste\", PasteAccel_Invoked),",
+    "(\"PastePlain\", \"Paste as plain text\", PastePlainTextAccel_Invoked),",
+    "(\"Duplicate\", \"Duplicate the selection\", DuplicateAccel_Invoked),",
+    "(\"Delete\", \"Remove the selection\", DeleteAccel_Invoked),");
+Check("D (round 10, 59.69) the Delete key's handler is named exactly twice in the window (its signature and its key-table entry) and the cut and copy handlers likewise: no route calls DeleteAccel_Invoked, and no second entry binds one",
+      Count(mw, "DeleteAccel_Invoked") == 2 && Count(mw, "CutAccel_Invoked") == 2 && Count(mw, "CopyAccel_Invoked") == 2 && Count(mw, "PasteAccel_Invoked") == 2,
+      $"Delete {Count(mw, "DeleteAccel_Invoked")}, Cut {Count(mw, "CutAccel_Invoked")}, Copy {Count(mw, "CopyAccel_Invoked")}, Paste {Count(mw, "PasteAccel_Invoked")}");
+Pin("(round 10, 59.69) the canvas menu binds Copy, Cut and Paste each to its OWN handler, and its Delete item to the Delete the selection chrome makes - rewiring the Cut item to another handler is red",
+    mw, "private void ShowCanvasContextMenu(Point pos)",
+    "copy.Click += (_, _) => ContextCopy();",
+    "cut.Click += (_, _) => ContextCut();",
+    "paste.Click += (_, _) => ContextPaste(world, opened);",
+    "del.Click += (_, _) => Surface.DeleteSelection();");
+Check("D (round 10, 59.69) ContextCut and ContextCopy are named exactly twice each (signature and menu item)",
+      Count(mw, "ContextCut(") == 2 && Count(mw, "ContextCopy(") == 2, $"ContextCut {Count(mw, "ContextCut(")}, ContextCopy {Count(mw, "ContextCopy(")}");
 // Round 9 (59.65): the review's mutant R6 added `if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);` to
 // Ctrl+X, a compiling edit that deleted the stroke when its copy did NOT land and passed every check: the
 // count of Surface.DeleteSelection above sees only direct mentions. A member's CALLS are counted by name
@@ -1994,12 +2279,12 @@ Check("D (round 8, 59.58) every deletion of a selection in the window, counted: 
 // members (a changed operator or a callee that deletes on its own), and nothing runs the code - the screen
 // run's cut with a held clipboard (59.66 step 1) is the gate.
 Fingerprint("Ctrl+X's accelerator", mw, cutAccelSig,
-    "CommitActiveSelection CopySelection CutAsync ShowStatus ShowStatus elseif if if if privateasyncvoidCutAccel_Invoked",
-    ("cut", 5), ("cutToken", 2), ("CutResult", 2), ("ClipboardBusyCut", 1), ("args", 4));
+    "CaptureCutTarget CommitActiveSelection CopySelection CutAsync DeleteCutTarget ShowStatus ShowStatus elseif if if if privateasyncvoidCutAccel_Invoked",
+    ("cut", 7), ("cutToken", 2), ("cutTarget", 2), ("CutResult", 2), ("ClipboardBusyCut", 1), ("args", 4));
 Fingerprint("the canvas menu's Cut", mw, cutMenuSig,
-    "CommitActiveSelection CopySelection Cut CutAsync HasTextSelection ShowStatus ShowStatus elseif if if if privateasyncvoidContextCut",
-    ("cut", 5), ("cutToken", 2), ("CutResult", 2), ("ClipboardBusyCut", 1));
-Check("D (round 9, 59.65) neither cut route mentions anything that deletes besides the one Surface.DeleteSelection handed to CutAsync (no call of the Delete key's handler, no second deletion)",
+    "CaptureCutTarget CommitActiveSelection CopySelection Cut CutAsync DeleteCutTarget HasTextSelection ShowStatus ShowStatus elseif if if if privateasyncvoidContextCut",
+    ("cut", 7), ("cutToken", 2), ("cutTarget", 2), ("CutResult", 2), ("ClipboardBusyCut", 1));
+Check("D (round 9, 59.65) neither cut route mentions anything that deletes besides the one Surface.DeleteCutTarget handed to CutAsync (round 10; no call of the Delete key's handler, no second deletion)",
       CountIn(mw, cutAccelSig, "Delete") == 1 && CountIn(mw, cutMenuSig, "Delete") == 1,
       $"{CountIn(mw, cutAccelSig, "Delete")} / {CountIn(mw, cutMenuSig, "Delete")} mentions of 'Delete' in Ctrl+X / the menu's Cut");
 Check("D (round 8, 59.58) the words: a refused cut says 'Not cut: another program is holding the clipboard - try again.'",
@@ -2014,14 +2299,17 @@ Pin("(round 8, 59.58) Ctrl+C claims the key press before its first await; only t
 // itself; a shape that could not be read counts as having seen the mark (the review's mutant R5 dropped
 // `read.Failed ||` and passed every check: the mark is then not retried and a held clipboard can paste
 // Quill's own copy as a picture). A pin on the member, and its calls.
-Pin("(round 9, 59.65) the command palette's paste image reads the shape checked, and treats a shape that could not be read as having seen Quill's mark",
-    mw, "private void PasteImageFromCommand()",
+Pin("(round 10, 59.68) the command palette's paste image is the async member below",
+    mw, "private void PasteImageFromCommand()", "=> _ = PasteImageFromCommandAsync();");
+Pin("(round 9, 59.65; round 10, 59.68) the command palette's paste image waits for a copy still being written, then reads the shape checked, and treats a shape that could not be read as having seen Quill's mark",
+    mw, "private async Task PasteImageFromCommandAsync()",
+    "if (CopyIsLanding) await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);",
     "var read = ReadClipboardShapeChecked();",
-    "_ = PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);");
+    "await PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);");
 Check("D (round 9, 59.65) the palette's PasteImage is bound to PasteImageFromCommand and to nothing that reads the shape unchecked",
       Count(mw, "PasteImage = PasteImageFromCommand,") == 1 && Count(mw, "PasteImage = ") == 1);
-Fingerprint("the command palette's paste image", mw, "private void PasteImageFromCommand()",
-    "PasteImageAsync ReadClipboardShapeChecked privatevoidPasteImageFromCommand",
+Fingerprint("the command palette's paste image", mw, "private async Task PasteImageFromCommandAsync()",
+    "ReadClipboardShapeChecked WaitForCopyAsync awaitPasteImageAsync if privateasyncTaskPasteImageFromCommandAsync",
     ("read", 3), ("Failed", 1));
 // Round 8 (59.58): the image answer is a LOOP over single reads, and only a read that
 // succeeded and found another token is final. The control restates the old one-read
@@ -2132,6 +2420,39 @@ Check("D (round 8, 59.61) the made-this-visit latch is added to in exactly one p
       Count(ink, "_textMadeThisVisit.Add(") == 1 && CountIn(ink, "public void LoadPage(NotePage page)", "_textMadeThisVisit.Clear();") == 1
       && Count(ink, "_textMadeThisVisit.Clear(") == 1 && CountIn(ink, "public void RebuildTextLayer()", "_textMadeThisVisit") == 0,
       $"adds {Count(ink, "_textMadeThisVisit.Add(")}, clears {Count(ink, "_textMadeThisVisit.Clear(")}");
+
+// ROUND 10 (59.68): the cut deletes what it copied; leftover empty boxes go on load; a fresh library starts on Ink.
+// The DECISIONS run in tools/Round10Proof; these are the wiring, which only the screen run proves.
+Pin("(round 10, 59.68) the surface captures a cut's elements by identity from the live selection, and deletes ONLY the captured ones that are still on the page: the plan (CutTarget.Plan) is pushed as the one undoable action, the live selection lets go of exactly those, and any other selection is left alone",
+    ink, "public void DeleteCutTarget(CutTarget target)",
+    "if (_page == null) return;", "FlushTexts();", "var plan = target.Plan(_page);", "if (plan == null) return;",
+    "PushAction(plan.Action, _page);", "_selected.RemoveAll(goneStrokes.Contains);", "_selShapes.RemoveAll(goneShapes.Contains);",
+    "_selTexts.RemoveAll(goneTexts.Contains);", "RecomputeSelectionBounds();", "ContentChanged?.Invoke();");
+Absent("(round 10, 59.68) DeleteCutTarget never clears the whole selection and never deletes by the current selection",
+    ink, "public void DeleteCutTarget(CutTarget target)", "ClearSelection(", "DeleteSelection(", "_selected.Clear(", "SelectionParts(");
+Pin("(round 10, 59.68) the capture is the live selection and the active shape, by identity",
+    ink, "public CutTarget CaptureCutTarget()", "=> CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape);");
+Pin("(round 10, 59.68) a page load takes the leftover empty boxes off the page BEFORE its text layer is built: after the history and the selection are cleared, ahead of the view and the table heal",
+    ink, "public void LoadPage(NotePage page)",
+    "UndoManager.Clear();", "ClearSelection();", "_activeShape = null;", "RemoveLeftoverEmptyBoxes(page);",
+    "ViewOffset = new Vector2((float)page.ViewX, (float)page.ViewY);", "RebuildTextLayer();");
+Pin("(round 10, 59.68) the removal asks LeftoverBoxes which boxes are leftovers, takes exactly those off the page, logs each to removed-empty-boxes.log (never crash.log), and a failure of either never stops a page from opening",
+    ink, "private void RemoveLeftoverEmptyBoxes(NotePage page)",
+    "var leftovers = LeftoverBoxes.Find(page.Texts);", "if (leftovers.Count == 0) return;",
+    "page.Texts.RemoveAll(set.Contains);",
+    "System.IO.Path.Combine(LibraryStore.Dir, \"removed-empty-boxes.log\")",
+    "leftovers.Select(b => LeftoverBoxes.LogLine(now, page.Id, b))",
+    "catch { }", "catch { }");
+Check("D (round 10, 59.68) the leftover removal is called from one place (LoadPage), is the only code that removes a text element by LeftoverBoxes, and the log never goes into crash.log",
+      Count(ink, "RemoveLeftoverEmptyBoxes(") == 2 && Count(ink, "LeftoverBoxes.Find(") == 1 && CountIn(ink, "private void RemoveLeftoverEmptyBoxes(NotePage page)", "crash.log") == 0,
+      $"{Count(ink, "RemoveLeftoverEmptyBoxes(")} mentions");
+Pin("(round 10, 59.68) the first launch of a library: the pens are SEEDED (PenSeeding.Seed: the first-run pens, Ink first, THEN the one-time Oil seed) in FinishStartup, and the pen the launch selects is Pens[0]",
+    mw, "private void FinishStartup()", "SeedPens();", "ApplyPreset(_library.Pens[0]);");
+Pin("(round 10, 59.68) SeedPens is PenSeeding.Seed over the library - nothing seeds Oil ahead of the first-run pens any more",
+    mw, "private void SeedPens()", "PenSeeding.Seed(_library);");
+Check("D (round 10, 59.68) the Oil seed lives in PenSeeding only: OilBrush.SeedOilPreset is gone and nothing in the window seeds a pen by itself",
+      Count(mw, "SeedOilPreset") == 0 && Count(mw, "_library.Pens.AddRange(") == 0 && Count(mw, "SeedPens()") == 2,
+      $"SeedOilPreset {Count(mw, "SeedOilPreset")}, AddRange {Count(mw, "_library.Pens.AddRange(")}, SeedPens() {Count(mw, "SeedPens()")}");
 
 // The pin helper itself: it must not be fooled by a comment or #if false.
 {
