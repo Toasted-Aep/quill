@@ -2365,9 +2365,21 @@ public sealed partial class MainWindow : Window
 
     /// <summary>ShutdownBlockReason, registered only while a library write is in
     /// flight. Re-reads the state each call, so racing notifications cannot leave
-    /// the reason up after the last write has landed.</summary>
-    private void OnLibraryWriteInFlight(bool _) =>
-        _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight);
+    /// the reason up after the last write has landed.
+    ///
+    /// <para>Round 2: the "write over" notification arrives on LibraryStore's writer
+    /// thread, and ShutdownBlockReasonCreate/Destroy are documented to work only on
+    /// the thread that created the window, so off the UI thread the call is posted to
+    /// the window's dispatcher instead of being made here. The last reading wins:
+    /// each posted call asks LibraryStore.WriteInFlight again when it runs.</para></summary>
+    private void OnLibraryWriteInFlight(bool _)
+    {
+        if (_sessionEnd == null) return;
+        if (DispatcherQueue.HasThreadAccess)
+            _sessionEnd.SetBlocked(() => LibraryStore.WriteInFlight);
+        else
+            DispatcherQueue.TryEnqueue(() => _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight));
+    }
 
     /// <summary>§56: <paramref name="releasing"/> is true only where every live
     /// text box is about to be torn down (a page switch, the window closing), so

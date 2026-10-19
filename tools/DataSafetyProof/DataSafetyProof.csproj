@@ -36,6 +36,8 @@
            zerotick      - finding 11 round 2: a re-pointed page loses its AudioStartTicks (the reviewer's K1/K3)
            switchdangling- finding 11 round 2: a page naming a take that is not here is switched to another take (K2/K5)
            statusrecovered - finding 11 round 2 (e): a re-pointed page is announced as "Recovered"
+           blockstate    - finding 10 round 2: the block-reason state is recorded even when the Win32 call failed
+           blockthread   - finding 10 round 2: the block-reason call is made from any thread
            adoptempty    - finding 11: a zero-length placeholder is adopted
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
@@ -57,7 +59,7 @@
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -67,6 +69,7 @@
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <Compile Include="..\..\src\Quill\Helpers\SessionEndHook.cs" Link="SessionEndHook.cs" />
     <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
     <Compile Include="$(SafetySrc)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' != 'true'" />
     <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
@@ -141,6 +144,12 @@
     <MutateFile Condition="'$(Control)' == 'switchdangling'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (sameName == null)"
                 Replace="if (sameName == null &amp;&amp; best.ContainsKey(page.Id)) { page.AudioFile = best[page.Id].Path; page.AudioStartTicks = 0; result.Adopted.Add(new AdoptedTake(page.Id, page.Name, page.AudioFile)); continue; } if (sameName == null)" />
+    <MutateFile Condition="'$(Control)' == 'blockstate'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (ok) _blocked = want;"
+                Replace="_blocked = want;" />
+    <MutateFile Condition="'$(Control)' == 'blockthread'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!onThread) return false;"
+                Replace="if (false &amp;&amp; !onThread) return false;" />
     <MutateFile Condition="'$(Control)' == 'statusrecovered'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="Re-linked the recording for"
                 Replace="Recovered a recording for" />

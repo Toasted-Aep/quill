@@ -80,6 +80,62 @@ public static class SessionEnd
     };
 }
 
+/// <summary>The bookkeeping behind the ShutdownBlockReason (finding 10, round 2).
+///
+/// <para><b>Two faults in round 1.</b> (1) <c>ShutdownBlockReasonDestroy</c> was
+/// called from LibraryStore's writer thread when the last write landed. The Win32
+/// documentation says both calls work only on the thread that created the window
+/// (otherwise ERROR_ACCESS_DENIED); on build 26300 the call happened to succeed from
+/// another thread, so the fault was latent, not absent. (2) The new state was
+/// recorded whether or not the call succeeded, so a refused Destroy left the reason
+/// registered while the hook believed it was cleared - Windows would then wait for
+/// Quill at every shutdown, with no write in flight.</para>
+///
+/// <para><b>Now.</b> The state changes ONLY when the call reports success, a failed
+/// call is retried by the next reconcile, and a call made off the window's own
+/// thread is refused (the window marshals the notification to its UI thread, so
+/// this is the seatbelt, not the route). The Win32 calls are passed in as
+/// delegates, so tools/DataSafetyProof runs this exact class against fakes that
+/// fail, and against the real API with a window handle that does not exist.</para></summary>
+public sealed class ShutdownBlockState
+{
+    private readonly Func<bool> _create, _destroy, _onOwnThread;
+    private readonly object _lock = new();
+    private bool _blocked;
+
+    /// <param name="create">Registers the block reason; true on success.</param>
+    /// <param name="destroy">Removes it; true on success.</param>
+    /// <param name="onOwnThread">True on the thread that owns the window.</param>
+    public ShutdownBlockState(Func<bool> create, Func<bool> destroy, Func<bool> onOwnThread)
+    {
+        _create = create; _destroy = destroy; _onOwnThread = onOwnThread;
+    }
+
+    /// <summary>What the state says is registered right now (only ever changed by a call that succeeded).</summary>
+    public bool Blocked { get { lock (_lock) return _blocked; } }
+
+    /// <summary>Brings the registered reason in line with a FRESH reading of
+    /// <paramref name="wanted"/>. Returns true when it now matches; false when the
+    /// call failed or was refused (the state is then unchanged and the next call
+    /// tries again).</summary>
+    public bool Reconcile(Func<bool> wanted)
+    {
+        lock (_lock)
+        {
+            bool onThread;
+            try { onThread = _onOwnThread(); } catch { onThread = false; }
+            if (!onThread) return false;
+            bool want = wanted();
+            if (want == _blocked) return true;
+            bool ok;
+            try { ok = want ? _create() : _destroy(); }
+            catch { ok = false; }
+            if (ok) _blocked = want;
+            return ok;
+        }
+    }
+}
+
 /// <summary>Finding 8: a save that <c>File.Replace</c> could not land is PARKED
 /// as <c>library.pending.json</c> (a flushed, complete copy). Nothing used to
 /// read it back, and the next good save deleted it.

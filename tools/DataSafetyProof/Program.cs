@@ -267,6 +267,70 @@ Run("f10 in flight", () =>
     LibraryStore.WriteInFlightChanged -= Handler;
 });
 
+Run("f10 block state", () =>
+{
+    // The state behind the ShutdownBlockReason (round 2, reviewer minor 3): it changes only when the Win32
+    // call SUCCEEDED, a failed call is retried, and a call from the wrong thread is refused.
+    int creates = 0, destroys = 0; bool createOk = true, destroyOk = true, own = true;
+    var st = new ShutdownBlockState(() => { creates++; return createOk; }, () => { destroys++; return destroyOk; }, () => own);
+    Check("f10 block: nothing is registered at the start", !st.Blocked);
+    Check("f10 block: a write in flight registers the reason", st.Reconcile(() => true) && st.Blocked && creates == 1);
+    Check("f10 block: asking again while it is registered makes no second call", st.Reconcile(() => true) && creates == 1);
+    destroyOk = false;                                  // Windows refuses the Destroy (ERROR_ACCESS_DENIED)
+    bool r1 = st.Reconcile(() => false);
+    Check("f10 block: a REFUSED Destroy is reported as failed", !r1 && destroys == 1);
+    Check("f10 block: ...and the state still says the reason IS registered (round 1 recorded 'cleared' here)", st.Blocked);
+    destroyOk = true;
+    Check("f10 block: ...the next reconcile retries the Destroy and it lands", st.Reconcile(() => false) && destroys == 2 && !st.Blocked);
+    createOk = false;                                   // Windows refuses the Create
+    Check("f10 block: a REFUSED Create is reported as failed and nothing is recorded as registered",
+          !st.Reconcile(() => true) && !st.Blocked && creates == 2);
+    createOk = true;
+    Check("f10 block: ...and it is retried by the next reconcile", st.Reconcile(() => true) && st.Blocked && creates == 3);
+    own = false;                                        // the writer thread
+    int dBefore = destroys;
+    Check("f10 block: from the wrong thread NOTHING is called and the state is untouched",
+          !st.Reconcile(() => false) && destroys == dBefore && st.Blocked);
+    own = true;
+    Check("f10 block: back on the window's thread the Destroy goes through", st.Reconcile(() => false) && !st.Blocked);
+
+    var thrower = new ShutdownBlockState(() => throw new InvalidOperationException("boom"), () => true, () => true);
+    Check("f10 block: a call that throws counts as failed, never as registered", !thrower.Reconcile(() => true) && !thrower.Blocked);
+
+    // the real thing: two threads, one of which owns the 'window'
+    int owner = Environment.CurrentManagedThreadId; int c2 = 0, d2 = 0;
+    var st2 = new ShutdownBlockState(() => { c2++; return true; }, () => { d2++; return true; }, () => Environment.CurrentManagedThreadId == owner);
+    bool? workerResult = null;
+    var t = new Thread(() => { workerResult = st2.Reconcile(() => true); });
+    t.Start(); t.Join();
+    Check("f10 block: the writer thread's Create is refused (no call made, nothing registered)", workerResult == false && c2 == 0 && !st2.Blocked);
+    Check("f10 block: the owning thread's Create goes through", st2.Reconcile(() => true) && c2 == 1 && st2.Blocked);
+    var t2 = new Thread(() => { workerResult = st2.Reconcile(() => false); });
+    t2.Start(); t2.Join();
+    Check("f10 block: the writer thread's Destroy is refused too (this is the round-1 call)", workerResult == false && d2 == 0 && st2.Blocked);
+
+    // the last reading wins: the wanted value is read when the call runs, not when it was posted
+    bool inFlight = true;
+    var st3 = new ShutdownBlockState(() => true, () => true, () => true);
+    st3.Reconcile(() => inFlight);                      // posted while a write was in flight
+    inFlight = false;
+    st3.Reconcile(() => inFlight);                      // the second post, after it landed
+    Check("f10 block: two posted notifications leave the reason cleared when the last write is over", !st3.Blocked);
+
+    // the real Win32 API through the real hook, with a window handle that does not exist: Create FAILS, and
+    // the hook must not say it registered anything
+    using (var hook = new Quill.Helpers.SessionEndHook(IntPtr.Zero, (m, w) => { }))
+    {
+        bool ok = hook.SetBlocked(() => true);
+        Check("f10 block: the REAL ShutdownBlockReasonCreate refuses a window that does not exist, and the hook records nothing",
+              !ok && !hook.Blocked, "ok=" + ok + " blocked=" + hook.Blocked);
+        bool? other = null;
+        var t3 = new Thread(() => { other = hook.SetBlocked(() => true); });
+        t3.Start(); t3.Join();
+        Check("f10 block: the real hook refuses a call from another thread", other == false && !hook.Blocked);
+    }
+});
+
 // ---------------------------------------------------------------------------
 // 2. FINDING 12 - a set storage folder that is missing / empty.
 // ---------------------------------------------------------------------------
@@ -1045,6 +1109,38 @@ Run("pins", () =>
           store.Contains("Interlocked.Increment(ref _writesInFlight) == 1") && store.Contains("finally { if (Interlocked.Decrement(ref _writesInFlight) == 0)"));
     Check("pin f10: the paint store is not touched by the session-end path (library save only)",
           !hook.Contains("FlushPaint") && !(main.Substring(main.IndexOf("private void OnSessionEndMessage"), 1400)).Contains("FlushPaint"));
+
+    // finding 10, round 2: the session-end wiring (the reviewer's mutant W1 deleted the commit and stayed green)
+    int sc0 = main.IndexOf("case SessionEndAction.SaveLibrary:", StringComparison.Ordinal);
+    int sc1 = sc0 < 0 ? -1 : main.IndexOf("break;", sc0, StringComparison.Ordinal);
+    string saveCase = sc0 < 0 || sc1 < 0 ? "" : main.Substring(sc0, sc1 - sc0);
+    Check("pin f10: WM_QUERYENDSESSION saves and flushes, and does NOT stop a recording (the session may still be cancelled)",
+          saveCase.Contains("SaveNow();") && saveCase.Contains("LibraryStore.Flush();") && !saveCase.Contains("CommitRecordingForShutdown"), saveCase.Length + " chars");
+    int ec0 = main.IndexOf("case SessionEndAction.EndSession:", StringComparison.Ordinal);
+    int ec1 = ec0 < 0 ? -1 : main.IndexOf("break;", ec0, StringComparison.Ordinal);
+    string endCase = ec0 < 0 || ec1 < 0 ? "" : main.Substring(ec0, ec1 - ec0);
+    int ecCommit = endCase.IndexOf("CommitRecordingForShutdown(2000);", StringComparison.Ordinal);
+    int ecSave = endCase.IndexOf("SaveNow();", StringComparison.Ordinal);
+    int ecFlush = endCase.IndexOf("LibraryStore.Flush();", StringComparison.Ordinal);
+    Check("pin f10 (W1): WM_ENDSESSION (session ending) finishes a running recording FIRST, then saves what is unsaved, then flushes",
+          ecCommit >= 0 && ecSave > ecCommit && ecFlush > ecSave && endCase.Contains("if (_pendingSinceTs != null) SaveNow();"),
+          $"commit {ecCommit}, save {ecSave}, flush {ecFlush}");
+    Check("pin f10 (W1): ...the recording commit is bounded (2000 ms) and can never throw out of the message handler",
+          main.Contains("private void CommitRecordingForShutdown(int timeoutMs)") && main.Contains("if (!stop.Wait(timeoutMs))") &&
+          main.Contains("session end ({message:X}): the save failed"));
+
+    // finding 10, round 2: ShutdownBlockReason only on the window's own thread, state only on success
+    int ob0 = main.IndexOf("private void OnLibraryWriteInFlight(bool _)", StringComparison.Ordinal);
+    string onFlight = ob0 < 0 ? "" : main.Substring(ob0, Math.Min(700, main.Length - ob0));
+    Check("pin f10 (round 2): the writer thread's 'write over' notification is posted to the window's dispatcher, not acted on there",
+          onFlight.Contains("DispatcherQueue.HasThreadAccess") && onFlight.Contains("DispatcherQueue.TryEnqueue(() => _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight));"),
+          onFlight.Length + " chars");
+    Check("pin f10 (round 2): the hook's Create and Destroy live only inside ShutdownBlockState delegates built on the window's thread; no state is set outside it",
+          hook.Contains("new Quill.Services.ShutdownBlockState(") && hook.Contains("_uiThread = Environment.CurrentManagedThreadId;") &&
+          hook.Contains("destroy: () => ShutdownBlockReasonDestroy(_hwnd)") && hook.Contains("public bool SetBlocked(Func<bool> wanted) => _state.Reconcile(wanted);") &&
+          !hook.Contains("_blocked") && hook.Split("ShutdownBlockReasonDestroy(").Length == 3 /* declaration + the one delegate */);
+    Check("pin f10 (round 2): the state records a change only on success, and refuses the wrong thread",
+          safety.Contains("if (ok) _blocked = want;") && safety.Contains("if (!onThread) return false;"));
 
     // finding 11
     int c = main.IndexOf("CommitRecordingForShutdown(4000);", StringComparison.Ordinal);
