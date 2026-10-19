@@ -1156,16 +1156,24 @@
 
             <StackPanel x:Name="LoadingError" Visibility="Collapsed" MaxWidth="540" Spacing="12"
                         HorizontalAlignment="Center" VerticalAlignment="Center">
-                <TextBlock Text="Quill could not open your library" FontSize="20" FontWeight="SemiBold"
+                <TextBlock x:Name="LoadingErrorTitle" Text="Quill could not open your library" FontSize="20" FontWeight="SemiBold"
                            FontFamily="{StaticResource HeadingFont}" TextWrapping="Wrap"
                            Foreground="{ThemeResource InkBrush}"/>
                 <TextBlock x:Name="LoadingErrorText" FontSize="13" TextWrapping="Wrap" Opacity="0.75"
                            Foreground="{ThemeResource InkBrush}"/>
-                <TextBlock FontSize="12" TextWrapping="Wrap" Opacity="0.6" Foreground="{ThemeResource InkBrush}"
+                <TextBlock x:Name="LoadingErrorHint" FontSize="12" TextWrapping="Wrap" Opacity="0.6" Foreground="{ThemeResource InkBrush}"
                            Text="Nothing has been changed on disk. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again."/>
+                <!-- Which of these show depends on why the load stopped (data-safety
+                     wave A: findings 8, 12, 17); ShowLibraryError sets them. -->
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button x:Name="LoadRetryBtn" Content="Try again" Click="LoadRetry_Click"
                             Style="{StaticResource AccentButtonStyle}"/>
+                    <Button x:Name="LoadAdoptBtn" Content="Use the newer copy" Click="LoadAdopt_Click"
+                            Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed"/>
+                    <Button x:Name="LoadKeepBtn" Content="Keep library.json" Click="LoadKeep_Click" Visibility="Collapsed"/>
+                    <Button x:Name="LoadChooseBtn" Content="Choose folder…" Click="LoadChoose_Click" Visibility="Collapsed"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button x:Name="LoadFolderBtn" Content="Open the folder" Click="LoadOpenFolder_Click"/>
                     <Button x:Name="LoadQuitBtn" Content="Close Quill" Click="LoadQuit_Click"/>
                 </StackPanel>

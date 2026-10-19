@@ -48,6 +48,7 @@
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\LibraryStore.cs" Link="LibraryStore.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="..\..\src\Quill\Services\DataSafety.cs" Link="DataSafety.cs" />
     <!-- The rotation under test. Proved through the REAL UndoRedoManager rather
          than by calling the action's own Do/Undo, so the stack's behaviour on
          undo-then-redo is measured too. -->

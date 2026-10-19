@@ -104,6 +104,11 @@ public sealed partial class MainWindow : Window
     private readonly HashSet<Guid> _unlockedNotebooks = new();
 
     private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
+    // Finding 10 (orchestrator default 1): when the OLDEST unsaved change was made
+    // (a Stopwatch timestamp, immune to clock changes), or null when nothing is
+    // waiting. ScheduleSave caps the debounce against it; SaveNow clears it.
+    private long? _pendingSinceTs;
+    private SessionEndHook? _sessionEnd;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromSeconds(1.2) };
     private Button? _eraserChip;
@@ -344,7 +349,34 @@ public sealed partial class MainWindow : Window
         _zoomTimer.Tick += (_, _) => { _zoomTimer.Stop(); FadeOut(ZoomBorder, 180); };
         // §56: closing releases every live text box, so the last SaveNow's flush
         // is a releasing one (trim on next edit only).
-        Closed += (_, _) => { CaptureWindowPlacement(); SaveNow(releasing: true); Surface.FlushPaint(); LibraryStore.Flush(); };
+        //
+        // Finding 11 (orchestrator default 2): a recording that is still running is
+        // stopped and committed to its page BEFORE the save, so the take is in what
+        // the save writes. Bounded, and wrapped: it can delay the close by a few
+        // seconds but can never stop the save that follows it.
+        Closed += (_, _) =>
+        {
+            CaptureWindowPlacement();
+            CommitRecordingForShutdown(4000);
+            SaveNow(releasing: true);
+            Surface.FlushPaint();
+            LibraryStore.Flush();
+            try { LibraryStore.WriteInFlightChanged -= OnLibraryWriteInFlight; _sessionEnd?.Dispose(); } catch { }
+        };
+        // Finding 10 (orchestrator default 1): Windows logoff / shutdown sends
+        // WM_QUERYENDSESSION and WM_ENDSESSION and no WM_CLOSE, so Closed above
+        // never ran there. The HWND exists once the root has loaded.
+        RootGrid.Loaded += (_, _) =>
+        {
+            if (_sessionEnd != null) return;
+            try
+            {
+                _sessionEnd = new SessionEndHook(WinRT.Interop.WindowNative.GetWindowHandle(this), OnSessionEndMessage);
+                LibraryStore.WriteInFlightChanged += OnLibraryWriteInFlight;
+                OnLibraryWriteInFlight(LibraryStore.WriteInFlight);
+            }
+            catch { }
+        };
 
         // pen panel dragging -> dock to an edge
         PenGrip.ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY;
@@ -474,10 +506,11 @@ public sealed partial class MainWindow : Window
         // stay reachable from the keyboard.
         RootGrid.GettingFocus += (_, e) =>
         {
-            if (_libraryReady || e.NewFocusedElement == null) return;
+            if (_libraryReady || _loadDialogOpen || e.NewFocusedElement == null) return;
             var f = e.NewFocusedElement;
             if (ReferenceEquals(f, LoadRetryBtn) || ReferenceEquals(f, LoadFolderBtn) ||
-                ReferenceEquals(f, LoadQuitBtn)) return;
+                ReferenceEquals(f, LoadQuitBtn) || ReferenceEquals(f, LoadChooseBtn) ||
+                ReferenceEquals(f, LoadAdoptBtn) || ReferenceEquals(f, LoadKeepBtn)) return;
             e.TryCancel();
         };
 
@@ -563,14 +596,14 @@ public sealed partial class MainWindow : Window
     {
         Library loaded;
         try { loaded = await LibraryStore.LoadAsync(); }
-        catch (Exception ex) { ShowLibraryError(ex.Message); return; }
+        catch (Exception ex) { ShowLibraryError(ex.Message, LibraryStore.LoadIssueKind.Other); return; }
 
         // A library that exists but will not parse must NOT become an empty one:
         // the save gate stays shut and the veil turns into an error state, so no
         // autosave, page switch or close handler can write over the real file.
         if (LibraryStore.LoadFailed)
         {
-            ShowLibraryError(LibraryStore.LoadError ?? "The library file could not be read.");
+            ShowLibraryError(LibraryStore.LoadError ?? "The library file could not be read.", LibraryStore.LoadIssue);
             return;
         }
 
@@ -583,6 +616,50 @@ public sealed partial class MainWindow : Window
         SyncLog.Initialize(_library);   // op-log shadow: only post-launch edits log (#collab)
         LibraryStore.EnableSaving();    // the single point where writing becomes legal
         FinishStartup();
+
+        // Data-safety wave A: say so when a recording was re-attached (finding 11)
+        // or a backup was opened (finding 17). The status line is the quick word;
+        // the dialog is the one that cannot be missed.
+        try
+        {
+            var rec = LibraryStore.RecoveredTakes;
+            if (rec != null)
+            {
+                foreach (var u in rec.Unattached)
+                    LibraryStore.LogNote($"audio: {System.IO.Path.GetFileName(u.FilePath)} is newer than the recording page \"{u.PageName}\" already has; left unattached, not deleted");
+                if (rec.Adopted.Count > 0)
+                    ShowStatus(rec.Adopted.Count == 1
+                        ? $"Recovered a recording for \"{rec.Adopted[0].PageName}\" that was not saved when Quill last stopped."
+                        : $"Recovered {rec.Adopted.Count} recordings that were not saved when Quill last stopped.");
+            }
+            if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
+        }
+        catch { }
+    }
+
+    /// <summary>Finding 17: the user is told, in words, whenever a backup was
+    /// opened instead of the file they expected. A dialog rather than the status
+    /// line, which fades after three seconds.</summary>
+    private async Task ShowLoadNoticeAsync(string notice)
+    {
+        try
+        {
+            await Task.Delay(900);   // let the startup veil finish fading
+            var dlg = new ContentDialog
+            {
+                Title = "Quill opened a backup copy",
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 360,
+                    Content = new TextBlock { Text = notice, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 },
+                },
+                CloseButtonText = "OK",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot,
+            };
+            await dlg.ShowAsync();
+        }
+        catch { try { ShowStatus(notice.Split('\n')[0]); } catch { } }
     }
 
     // The half of the constructor that needs a real library.
@@ -1148,21 +1225,104 @@ public sealed partial class MainWindow : Window
     // The veil becomes the error state rather than dismissing: _libraryReady
     // stays false and LibraryStore.EnableSaving is never called, so nothing in
     // the app can overwrite a library we merely failed to read.
-    private void ShowLibraryError(string message)
+    private void ShowLibraryError(string message, LibraryStore.LoadIssueKind kind = LibraryStore.LoadIssueKind.Other)
     {
+        _loadErrorBase = message;
         LoadingBusy.Visibility = Visibility.Collapsed;
         LoadingErrorText.Text = message;
+        // What the choices are depends on why the load stopped. Whatever is shown,
+        // Quill writes nothing to the library until the user picks one.
+        bool folder = kind == LibraryStore.LoadIssueKind.FolderNotFound;
+        bool parked = kind == LibraryStore.LoadIssueKind.ParkedCopyNewer;
+        LoadingErrorTitle.Text = folder ? "Quill could not find your notebooks folder"
+            : parked ? "A newer saved copy was found"
+            : kind == LibraryStore.LoadIssueKind.ReadError || kind == LibraryStore.LoadIssueKind.SettingsReadError
+                ? "Quill could not read your library right now"
+            : "Quill could not open your library";
+        LoadingErrorHint.Text = folder
+            ? "Nothing has been created or changed. Quill will not start a new library in that folder while this message is showing. Choosing a folder tells Quill where to look from now on."
+            : parked
+                ? "Nothing has been changed on disk yet. Quill will not write to your library until you choose."
+                : "Nothing has been changed on disk. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again.";
+        LoadRetryBtn.Visibility = parked ? Visibility.Collapsed : Visibility.Visible;
+        LoadChooseBtn.Visibility = folder ? Visibility.Visible : Visibility.Collapsed;
+        LoadAdoptBtn.Visibility = parked ? Visibility.Visible : Visibility.Collapsed;
+        LoadKeepBtn.Visibility = parked && LibraryStore.ParkedCopyHasLibrary ? Visibility.Visible : Visibility.Collapsed;
+        LoadFolderBtn.Visibility = folder ? Visibility.Collapsed : Visibility.Visible;   // there is no folder to open
         LoadingError.Visibility = Visibility.Visible;
         LoadingVeil.Visibility = Visibility.Visible;
         LoadingVeil.Opacity = 1;
     }
 
-    private async void LoadRetry_Click(object sender, RoutedEventArgs e)
+    private bool _loadDialogOpen;
+    private string _loadErrorBase = "";
+
+    private async Task RetryLoadAsync()
     {
         LoadingError.Visibility = Visibility.Collapsed;
         LoadingBusy.Visibility = Visibility.Visible;
         LibraryStore.ResetPendingLoad();   // really re-read the disk
         await BeginLibraryLoadAsync();
+    }
+
+    private async void LoadRetry_Click(object sender, RoutedEventArgs e) => await RetryLoadAsync();
+
+    /// <summary>Finding 12: the user picks the folder to use instead. A folder with
+    /// no library in it is only used after they confirm that a new, empty library
+    /// will be created there.</summary>
+    private async void LoadChoose_Click(object sender, RoutedEventArgs e)
+    {
+        string? folder;
+        try { folder = await PickFolderAsync(); } catch { return; }
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        if (!LibraryStore.HasLibraryIn(folder))
+        {
+            _loadDialogOpen = true;
+            try
+            {
+                var dlg = new ContentDialog
+                {
+                    Title = "No library in that folder",
+                    Content = new TextBlock
+                    {
+                        Text = folder + "\n\nQuill will create a new, empty library here and use this folder from now on. " +
+                               "Your existing notebooks are not touched: they stay wherever they are now.",
+                        TextWrapping = TextWrapping.Wrap, MaxWidth = 440,
+                    },
+                    PrimaryButtonText = "Create a new library here",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = RootGrid.XamlRoot,
+                };
+                if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            catch { return; }
+            finally { _loadDialogOpen = false; }
+        }
+        if (!LibraryStore.UseDataFolderAfterFailure(folder, out var why))
+        {
+            LoadingErrorText.Text = _loadErrorBase + "\n\n" + (why ?? "That folder could not be used.");
+            return;
+        }
+        await RetryLoadAsync();
+    }
+
+    /// <summary>Finding 8: the user chose the newer, parked copy.</summary>
+    private async void LoadAdopt_Click(object sender, RoutedEventArgs e)
+    {
+        if (!LibraryStore.AdoptParkedCopy(out var why))
+        {
+            LoadingErrorText.Text = _loadErrorBase + "\n\n" + why;
+            return;
+        }
+        await RetryLoadAsync();
+    }
+
+    /// <summary>Finding 8: the user chose library.json. The parked copy stays.</summary>
+    private async void LoadKeep_Click(object sender, RoutedEventArgs e)
+    {
+        LibraryStore.KeepLibraryOverParkedCopy();
+        await RetryLoadAsync();
     }
 
     private void LoadOpenFolder_Click(object sender, RoutedEventArgs e)
@@ -2154,9 +2314,56 @@ public sealed partial class MainWindow : Window
         // write landing: mirror them now, so closing, crashing or another instance
         // clobbering library.json cannot lose them. No-ops unless one changed.
         LibraryStore.PersistSettings(_library);
+        // Finding 10 (orchestrator default 1): the debounce restarts on every change,
+        // so steady handwriting with no pause as long as the debounce never saved.
+        // The wait is now the debounce OR what is left of a 10 s cap measured from
+        // the first unsaved change, whichever is shorter.
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        _pendingSinceTs ??= now;
         _saveTimer.Stop();
+        _saveTimer.Interval = AutosavePolicy.NextDelay(
+            TimeSpan.FromSeconds(Math.Clamp(_library.AutosaveSeconds, 0.5, 10)),
+            System.Diagnostics.Stopwatch.GetElapsedTime(_pendingSinceTs.Value, now));
         _saveTimer.Start();
     }
+
+    // ---- Windows logoff / shutdown (finding 10, orchestrator default 1) -------
+
+    /// <summary>Runs on the UI thread, from the subclass procedure. The decision is
+    /// <see cref="SessionEnd.Decide"/>; this is the wiring.</summary>
+    private void OnSessionEndMessage(uint message, long wParam)
+    {
+        try
+        {
+            switch (SessionEnd.Decide(message, wParam))
+            {
+                case SessionEndAction.SaveLibrary:
+                    // WM_QUERYENDSESSION: the session may still be cancelled, so the
+                    // recording is left running; the notes are written now.
+                    SaveNow();
+                    LibraryStore.Flush();
+                    break;
+                case SessionEndAction.EndSession:
+                    // WM_ENDSESSION, wParam set: the process can be killed as soon as
+                    // this returns. Finish a running recording, then save what is
+                    // still unsaved (the commit itself is one such change).
+                    CommitRecordingForShutdown(2000);
+                    if (_pendingSinceTs != null) SaveNow();
+                    LibraryStore.Flush();
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            LibraryStore.LogNote($"session end ({message:X}): the save failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>ShutdownBlockReason, registered only while a library write is in
+    /// flight. Re-reads the state each call, so racing notifications cannot leave
+    /// the reason up after the last write has landed.</summary>
+    private void OnLibraryWriteInFlight(bool _) =>
+        _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight);
 
     /// <summary>§56: <paramref name="releasing"/> is true only where every live
     /// text box is about to be torn down (a page switch, the window closing), so
@@ -2167,6 +2374,7 @@ public sealed partial class MainWindow : Window
         if (!_libraryReady) return;
         Surface.FlushTexts(releasing);
         LibraryStore.Save(_library);
+        _pendingSinceTs = null;   // everything up to here is in the write that was just queued
         // A save that had to repair the model, or could not serialise it, says so
         // here, on the UI thread, in the same breath - not up to 20 s later when
         // the sync timer polls, which a close would never reach. SaveNow also runs
@@ -12444,7 +12652,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 AudioSpeedBtn.IsEnabled = true;
                 AudioSaveBtn.IsEnabled = true;
                 AudioTimeText.Text = "0:00";
-                Surface.RecordingStartTicks = _curPage.AudioStartTicks;
+                // 0 = the start tick is unknown (a take re-attached at load, finding
+                // 11): no ink sync, which is NOT the same as ink synced to tick zero
+                // (every stroke would read as "in the future" and be hidden on playback).
+                Surface.RecordingStartTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;
             }
             catch
             {
@@ -12570,6 +12781,44 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private static bool HasAudioContent(string path) =>
         Quill.Services.AudioRecorder.HasAudioContent(path);
+
+    /// <summary>Finding 11 (orchestrator default 2): closing the window while a
+    /// recording was running lost it, because the page was linked to its take only
+    /// on Stop or on a page switch and nothing ever stopped the recorder at close.
+    /// Stops the recorder and commits the take to its page; the caller saves
+    /// AFTER this, so the link is in the file that is written.
+    ///
+    /// <para>The stop runs on a worker with a bounded wait, because this is called
+    /// from a closing window and from a Windows shutdown, where waiting for ever
+    /// is the one thing that must not happen. If it does not finish in time the take
+    /// is left exactly as it is on disk and NOT committed: the load re-attaches it
+    /// by file name next time (<see cref="AudioTakeAdoption"/>), and no file is
+    /// deleted either way. Can never throw.</para></summary>
+    private void CommitRecordingForShutdown(int timeoutMs)
+    {
+        try
+        {
+            if (!_audioRecorder.IsRecording)
+            {
+                // a take that was started but whose recorder has already stopped
+                // (e.g. an error) is committed or discarded exactly as Stop would
+                if (_recordingPath != null) CommitRecordedTake(TimeSpan.Zero);
+                return;
+            }
+            var stop = Task.Run(() => _audioRecorder.StopRecordingAsync());
+            if (!stop.Wait(timeoutMs))
+            {
+                LibraryStore.LogNote($"audio: the recording did not stop within {timeoutMs} ms at shutdown; " +
+                                     $"{System.IO.Path.GetFileName(_recordingPath)} is left on disk and is re-attached at the next launch");
+                return;
+            }
+            CommitRecordedTake(stop.Result);
+        }
+        catch (Exception ex)
+        {
+            try { LibraryStore.LogNote($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+        }
+    }
 
     /// <summary>Points the page at a take only once it is on disk with content in
     /// it. A take that captured nothing is discarded and the page keeps whatever
