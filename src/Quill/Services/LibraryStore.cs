@@ -684,7 +684,7 @@ public static class LibraryStore
             if (!seeded)
             {
                 RecoveredTakes = AudioTakeAdoption.Adopt(lib, Path.Combine(Dir, "audio"));
-                if (RecoveredTakes.Adopted.Count > 0) PendingImportSave = true;
+                if (RecoveredTakes.ChangedModel) PendingImportSave = true;
             }
 
             LoadNotice = notices.Count == 0 ? null : string.Join("\n\n", notices);

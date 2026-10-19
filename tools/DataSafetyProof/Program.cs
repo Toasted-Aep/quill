@@ -21,9 +21,12 @@
 //                   the same two rules for settings.json, and "Try again" really
 //                   re-reads it.
 //   5.  FINDING 11  an audio take no page points at is re-attached to its page by
-//                   file name, only where it replaces nothing, and no file is ever
-//                   deleted. (The recorder stop at close needs a microphone and a
-//                   window: NOT reachable from a console, see the pins.)
+//                   file name, ONLY to a page that names no recording at all; a page whose
+//                   absolute path is gone (a moved data folder) is re-pointed at the same
+//                   file name in this audio folder with its start tick kept; anything else
+//                   is left untouched and logged; no file is ever deleted. (The recorder
+//                   stop at close needs a microphone and a window: NOT reachable from a
+//                   console, see the pins.)
 //   6.  KNOWN-1     read-only: the second trigger on THIS branch.
 //   7.  SOURCE PINS they catch deletion, gross edits and some added calls; they do
 //                   not prove the wiring. The SCREEN RUN is the wiring gate.
@@ -729,7 +732,7 @@ Run("f11 adoption", () =>
     Take($"{p3.Id}.m4a"); Take($"{p3.Id}-take2.m4a");
     p3.AudioFile = Path.Combine(audio, $"{p3.Id}.m4a"); p3.AudioStartTicks = 12345;
     Take($"{p4.Id}.m4a", "");
-    p5.AudioFile = Path.Combine(root, "elsewhere", "gone.m4a"); Take($"{p5.Id}.m4a");
+    p5.AudioFile = Path.Combine(root, "elsewhere", "gone.m4a"); p5.AudioStartTicks = 4242; Take($"{p5.Id}.m4a");
     Take($"{p6.Id}-take{stamp}.m4a"); p6.AudioStartTicks = 777;
     Take($"{Guid.NewGuid()}.m4a");                       // a page nobody has
     Take("notes.m4a"); Take($"{p1.Id}.mp3");              // not takes
@@ -744,9 +747,10 @@ Run("f11 adoption", () =>
     Check("f11: ...the newer unattached take is REPORTED, not attached",
           r.Unattached.Count == 1 && Path.GetFileName(r.Unattached[0].FilePath) == $"{p3.Id}-take2.m4a", r.Unattached.Count + " reported");
     Check("f11: a zero-length placeholder is not adopted", p4.AudioFile == null);
-    Check("f11: a dangling pointer is replaced by the take that exists", p5.AudioFile == Path.Combine(audio, $"{p5.Id}.m4a"));
+    Check("f11: a page naming a recording that is not in the audio folder (gone.m4a) is left UNTOUCHED - not switched to the take that exists, ticks kept (round 2)",
+          p5.AudioFile == Path.Combine(root, "elsewhere", "gone.m4a") && p5.AudioStartTicks == 4242 && r.LeftAlone.Any(l => l.PageId == p5.Id));
     Check("f11: the timestamped fallback name is a take too", p6.AudioFile == Path.Combine(audio, $"{p6.Id}-take{stamp}.m4a") && p6.AudioStartTicks == 0);
-    Check("f11: exactly the four pages that needed it were adopted (P1, P2, P5, P6)", r.Adopted.Count == 4, r.Adopted.Count.ToString());
+    Check("f11: exactly the three pages that named NO recording were adopted (P1, P2, P6)", r.Adopted.Count == 3, r.Adopted.Count.ToString());
     var filesAfter = Directory.GetFiles(audio).Select(f => (Path.GetFileName(f), Sha(f))).OrderBy(x => x.Item1).ToList();
     Check("f11: NO audio file was deleted, renamed or changed (names and bytes identical)", filesBefore.SequenceEqual(filesAfter), filesBefore.Count + " files");
     var r2 = AudioTakeAdoption.Adopt(lib, audio);
@@ -783,6 +787,200 @@ Run("f11 load", () =>
     Check("f11: ...and once saved the link survives a restart without adopting again",
           again.Notebooks[0].Sections[0].Pages[0].AudioFile == take && LibraryStore.RecoveredTakes?.Adopted.Count == 0 && !LibraryStore.PendingImportSave);
     Check("f11: the audio file is untouched", File.Exists(take) && Sha(take) == takeHash);
+});
+
+// ROUND 2 (review K1-K3): page.AudioFile is an ABSOLUTE path and playback opens exactly that path, so
+// "the file the page names is not on disk" is what a MOVED data folder looks like, not "no recording".
+Run("f11 round 2 rules", () =>
+{
+    var (root, anchor, data) = Case("f11-r2");
+    string audio = Path.Combine(data, "audio");
+    Directory.CreateDirectory(audio);
+    string oldAudio = Path.Combine(root, "old-pc-user", "Documents", "Quill", "audio");   // never exists here
+    Directory.CreateDirectory(Path.Combine(root, "elsewhere"));
+    const long Ticks = 639264420000000000L;             // a real ink-sync tick (DateTime.UtcNow.Ticks of a recording)
+    void Take(string name, string content = "audio") => File.WriteAllText(Path.Combine(audio, name), content);
+
+    var k1 = new NotePage { Name = "K1 moved, plain name", AudioStartTicks = Ticks };
+    var k2 = new NotePage { Name = "K2 committed take2, uncommitted take3", AudioStartTicks = Ticks + 1 };
+    var k5 = new NotePage { Name = "K5 names take2, only plain and take3 here", AudioStartTicks = Ticks + 2 };
+    var k6 = new NotePage { Name = "K6 same name here but empty", AudioStartTicks = Ticks + 3 };
+    var k7 = new NotePage { Name = "K7 blank name", AudioFile = "   ", AudioStartTicks = 99 };
+    var k8 = new NotePage { Name = "K8 exists elsewhere", AudioStartTicks = Ticks + 4 };
+    var k9 = new NotePage { Name = "K9 names a recording, the audio folder is missing entirely", AudioStartTicks = Ticks + 5 };
+    k1.AudioFile = Path.Combine(oldAudio, $"{k1.Id}.m4a");
+    k2.AudioFile = Path.Combine(oldAudio, $"{k2.Id}-take2.m4a");
+    k5.AudioFile = Path.Combine(oldAudio, $"{k5.Id}-take2.m4a");
+    k6.AudioFile = Path.Combine(oldAudio, $"{k6.Id}.m4a");
+    string keep = Path.Combine(root, "elsewhere", "keep.m4a"); File.WriteAllText(keep, "audio");
+    k8.AudioFile = keep;
+    k9.AudioFile = Path.Combine(oldAudio, $"{k9.Id}.m4a");
+
+    Take($"{k1.Id}.m4a");
+    Take($"{k2.Id}.m4a"); Take($"{k2.Id}-take2.m4a"); Take($"{k2.Id}-take3.m4a");   // take3: interrupted, never committed
+    Take($"{k5.Id}.m4a"); Take($"{k5.Id}-take3.m4a");
+    Take($"{k6.Id}.m4a", ""); Take($"{k6.Id}-take2.m4a");
+    Take($"{k7.Id}.m4a");
+    Take($"{k8.Id}.m4a"); Take($"{k8.Id}-take2.m4a");
+    var lib = Lib("R2", k1, k2, k5, k6, k7, k8);
+    var before = Directory.GetFiles(audio).Select(f => (Path.GetFileName(f), Sha(f))).OrderBy(x => x.Item1).ToList();
+
+    var r = AudioTakeAdoption.Adopt(lib, audio);
+
+    // K1: the page names the plain take at a path that no longer exists; the same file name is here
+    Check("f11 K1: a page whose absolute path is gone is re-pointed at the SAME file name in this audio folder",
+          k1.AudioFile == Path.Combine(audio, $"{k1.Id}.m4a"), k1.AudioFile ?? "null");
+    Check("f11 K1: ...and its ink-sync start tick is KEPT, not zeroed", k1.AudioStartTicks == Ticks, k1.AudioStartTicks.ToString());
+    Check("f11 K1: ...it is reported as re-pointed, not as recovered",
+          r.Repointed.Any(x => x.PageId == k1.Id) && !r.Adopted.Any(x => x.PageId == k1.Id));
+
+    // K2: the page committed take2; an interrupted take3 sits beside it
+    Check("f11 K2: the page keeps the take it NAMED (take2), re-pointed to this folder",
+          k2.AudioFile == Path.Combine(audio, $"{k2.Id}-take2.m4a"), k2.AudioFile ?? "null");
+    Check("f11 K2: ...it is NOT switched to the uncommitted newer take3", !(k2.AudioFile ?? "").EndsWith("-take3.m4a", StringComparison.OrdinalIgnoreCase));
+    Check("f11 K2: ...its tick is kept", k2.AudioStartTicks == Ticks + 1);
+    Check("f11 K2: ...take3 is only reported (unattached), still on disk",
+          r.Unattached.Any(x => x.PageId == k2.Id && Path.GetFileName(x.FilePath) == $"{k2.Id}-take3.m4a") &&
+          File.Exists(Path.Combine(audio, $"{k2.Id}-take3.m4a")));
+
+    // K5: the page names take2, which is not here; other takes of the page are. Nothing is switched, nothing zeroed.
+    Check("f11 K5: a page naming a take that is NOT in this folder is left exactly as it is (no switch to another take)",
+          k5.AudioFile == Path.Combine(oldAudio, $"{k5.Id}-take2.m4a") && k5.AudioStartTicks == Ticks + 2,
+          (k5.AudioFile ?? "null") + " / " + k5.AudioStartTicks);
+    Check("f11 K5: ...and it is logged as left alone, with a reason",
+          r.LeftAlone.Any(x => x.PageId == k5.Id && x.Reason.Length > 0 && x.AudioFile == Path.Combine(oldAudio, $"{k5.Id}-take2.m4a")));
+
+    // K6: a zero-length placeholder of that name is not a recording
+    Check("f11 K6: a same-named file that is EMPTY is not used: the page is left untouched",
+          k6.AudioFile == Path.Combine(oldAudio, $"{k6.Id}.m4a") && k6.AudioStartTicks == Ticks + 3);
+    Check("f11 K6: ...logged as left alone, and the reason says it is empty",
+          r.LeftAlone.Any(x => x.PageId == k6.Id && x.Reason.Contains("empty")));
+
+    // K7: a blank name is no recording at all: the only case a take is attached
+    Check("f11 K7: a page whose AudioFile is blank (names no recording) gets its take, with tick 0 (there was none)",
+          k7.AudioFile == Path.Combine(audio, $"{k7.Id}.m4a") && k7.AudioStartTicks == 0, k7.AudioFile ?? "null");
+    Check("f11 K7: ...and is reported as recovered", r.Adopted.Any(x => x.PageId == k7.Id));
+
+    // K8: the named file exists (somewhere else): working recording, nothing to do
+    Check("f11 K8: a page whose named file EXISTS (outside the audio folder) is untouched, tick included",
+          k8.AudioFile == keep && k8.AudioStartTicks == Ticks + 4);
+
+    Check("f11 round 2: exactly one page was recovered (K7), two re-pointed (K1, K2), two left alone (K5, K6)",
+          r.Adopted.Count == 1 && r.Repointed.Count == 2 && r.LeftAlone.Count == 2,
+          $"adopted {r.Adopted.Count}, repointed {r.Repointed.Count}, left alone {r.LeftAlone.Count}");
+    Check("f11 round 2: the model changed, so the window must save", r.ChangedModel);
+    var after = Directory.GetFiles(audio).Select(f => (Path.GetFileName(f), Sha(f))).OrderBy(x => x.Item1).ToList();
+    Check("f11 round 2: NO audio file was deleted, renamed or changed", before.SequenceEqual(after), before.Count + " files");
+
+    // idempotent: the second pass finds every named path present or still not here
+    var r2 = AudioTakeAdoption.Adopt(lib, audio);
+    Check("f11 round 2: a second pass changes nothing (nothing adopted or re-pointed)", !r2.ChangedModel && k1.AudioStartTicks == Ticks);
+
+    // the audio folder itself missing
+    var lone = Lib("R2b", k9);
+    var r3 = AudioTakeAdoption.Adopt(lone, Path.Combine(root, "no-such-audio"));
+    Check("f11 K9: no audio folder at all: a page naming a recording is left untouched and logged",
+          k9.AudioFile == Path.Combine(oldAudio, $"{k9.Id}.m4a") && k9.AudioStartTicks == Ticks + 5 && r3.LeftAlone.Count == 1 && !r3.ChangedModel);
+
+    // (e) the status line says what really happened
+    var onlyRe = new AudioTakeAdoption.Result(); onlyRe.Repointed.Add(new AudioTakeAdoption.AdoptedTake(k1.Id, "Lecture 3", "x"));
+    var onlyAd = new AudioTakeAdoption.Result(); onlyAd.Adopted.Add(new AudioTakeAdoption.AdoptedTake(k1.Id, "Lecture 3", "x"));
+    var both = new AudioTakeAdoption.Result(); both.Adopted.Add(new AudioTakeAdoption.AdoptedTake(k1.Id, "A", "x")); both.Repointed.Add(new AudioTakeAdoption.AdoptedTake(k2.Id, "B", "y"));
+    var many = new AudioTakeAdoption.Result();
+    for (int i = 0; i < 3; i++) many.Repointed.Add(new AudioTakeAdoption.AdoptedTake(Guid.NewGuid(), "p" + i, "x"));
+    string sRe = AudioTakeAdoption.StatusLine(onlyRe) ?? "", sAd = AudioTakeAdoption.StatusLine(onlyAd) ?? "", sBoth = AudioTakeAdoption.StatusLine(both) ?? "";
+    Check("f11 (e): a re-pointed page says 're-linked' and never 'recovered' (nothing was lost there)",
+          sRe.Contains("Re-linked") && sRe.Contains("Lecture 3") && !sRe.Contains("Recovered"), sRe);
+    Check("f11 (e): an adopted take says 'recovered' and never 're-linked'",
+          sAd.Contains("Recovered") && sAd.Contains("Lecture 3") && !sAd.Contains("Re-linked"), sAd);
+    Check("f11 (e): both at once say both", sBoth.Contains("Recovered") && sBoth.Contains("Re-linked"), sBoth);
+    Check("f11 (e): several re-pointed pages are counted", (AudioTakeAdoption.StatusLine(many) ?? "").Contains("3 recordings"));
+    Check("f11 (e): nothing to say, no status line",
+          AudioTakeAdoption.StatusLine(new AudioTakeAdoption.Result()) == null && AudioTakeAdoption.StatusLine(r2) == null);
+});
+
+Run("f11 round 2: Load, the saved file, and a moved folder", () =>
+{
+    // K3: through the real Load and Save. The reviewer measured library.json on disk holding 0 afterwards.
+    var (root, anchor, data) = Case("f11-r2-load");
+    string oldData = Path.Combine(root, "old-pc-user", "Documents", "Quill");           // where the library USED to live
+    string oldAudio = Path.Combine(oldData, "audio");
+    string audio = Path.Combine(data, "audio");
+    Directory.CreateDirectory(audio);
+    WriteSettings(anchor, data);
+    const long Ticks = 639264420000000000L;
+    var a = new NotePage { Name = "Lecture A", AudioStartTicks = Ticks };
+    var b = new NotePage { Name = "Lecture B", AudioStartTicks = Ticks + 7 };
+    var c = new NotePage { Name = "Lecture C (no recording)" };
+    a.AudioFile = Path.Combine(oldAudio, $"{a.Id}.m4a");
+    b.AudioFile = Path.Combine(oldAudio, $"{b.Id}-take2.m4a");
+    File.WriteAllText(Path.Combine(audio, $"{a.Id}.m4a"), "audio A");
+    File.WriteAllText(Path.Combine(audio, $"{b.Id}.m4a"), "older audio B");
+    File.WriteAllText(Path.Combine(audio, $"{b.Id}-take2.m4a"), "audio B");
+    File.WriteAllText(Path.Combine(audio, $"{b.Id}-take3.m4a"), "an interrupted take");
+    string libPath = Path.Combine(data, "library.json");
+    WriteLib(libPath, Lib("MOVED", a, b, c));
+    var audioBefore = Directory.GetFiles(audio).Select(f => (Path.GetFileName(f), Sha(f))).OrderBy(x => x.Item1).ToList();
+
+    ResetStore(anchor);
+    var loaded = LibraryStore.Load();
+    var pages = loaded.Notebooks[0].Sections[0].Pages;
+    Check("f11 K3: the library loads", !LibraryStore.LoadFailed && pages.Count == 3, LibraryStore.LoadError ?? "ok");
+    Check("f11 K3: after Load the ticks are intact", pages[0].AudioStartTicks == Ticks && pages[1].AudioStartTicks == Ticks + 7,
+          pages[0].AudioStartTicks + " / " + pages[1].AudioStartTicks);
+    Check("f11 K3: ...both pages name the files in THIS library's audio folder",
+          pages[0].AudioFile == Path.Combine(audio, $"{a.Id}.m4a") && pages[1].AudioFile == Path.Combine(audio, $"{b.Id}-take2.m4a"),
+          pages[0].AudioFile + " | " + pages[1].AudioFile);
+    Check("f11 K3: ...the window is told to save (the load changed the model)", LibraryStore.PendingImportSave);
+    var rec = LibraryStore.RecoveredTakes!;
+    Check("f11 K3: ...the load reports re-linked, not recovered", rec.Repointed.Count == 2 && rec.Adopted.Count == 0 &&
+          (AudioTakeAdoption.StatusLine(rec) ?? "").Contains("Re-linked 2 recordings") && !(AudioTakeAdoption.StatusLine(rec) ?? "").Contains("Recovered"),
+          AudioTakeAdoption.StatusLine(rec) ?? "(none)");
+    Check("f11 K3: ...and the interrupted take3 beside B's committed take2 is reported, not attached",
+          rec.Unattached.Count == 1 && Path.GetFileName(rec.Unattached[0].FilePath) == $"{b.Id}-take3.m4a");
+    LibraryStore.EnableSaving();
+    LibraryStore.Save(loaded); LibraryStore.Flush();
+    var onDisk = JsonSerializer.Deserialize<Library>(File.ReadAllText(libPath))!.Notebooks[0].Sections[0].Pages;
+    Check("f11 K3: library.json ON DISK keeps both ticks after the save the window schedules",
+          onDisk[0].AudioStartTicks == Ticks && onDisk[1].AudioStartTicks == Ticks + 7, onDisk[0].AudioStartTicks + " / " + onDisk[1].AudioStartTicks);
+    Check("f11 K3: ...and names this folder's files", onDisk[0].AudioFile == Path.Combine(audio, $"{a.Id}.m4a") && onDisk[1].AudioFile == Path.Combine(audio, $"{b.Id}-take2.m4a"));
+    Check("f11 K3: no audio file was deleted, renamed or changed",
+          Directory.GetFiles(audio).Select(f => (Path.GetFileName(f), Sha(f))).OrderBy(x => x.Item1).SequenceEqual(audioBefore));
+
+    // the moved-folder case end to end: a library saved at A (absolute paths into A\audio), the folder
+    // MOVED to B (OneDrive Known Folder Move, a copied folder on another PC), then opened at B
+    var (root2, anchor2, _) = Case("f11-r2-moved");
+    string A = Path.Combine(root2, "A"), B = Path.Combine(root2, "B");
+    Directory.CreateDirectory(Path.Combine(A, "audio"));
+    var p1 = new NotePage { Name = "P1", AudioStartTicks = Ticks + 11 };
+    var p2 = new NotePage { Name = "P2", AudioStartTicks = Ticks + 12 };
+    var p3 = new NotePage { Name = "P3 (still no recording)" };
+    p1.AudioFile = Path.Combine(A, "audio", $"{p1.Id}.m4a");
+    p2.AudioFile = Path.Combine(A, "audio", $"{p2.Id}-take2.m4a");
+    File.WriteAllText(p1.AudioFile, "audio 1"); File.WriteAllText(p2.AudioFile, "audio 2");
+    WriteLib(Path.Combine(A, "library.json"), Lib("MOVED-FOLDER", p1, p2, p3));
+    Directory.Move(A, B);                                   // the folder moved; the pages still say A\audio\...
+    WriteSettings(anchor2, B);
+    ResetStore(anchor2);
+    var moved = LibraryStore.Load();
+    var mp = moved.Notebooks[0].Sections[0].Pages;
+    Check("f11 moved folder: opens", !LibraryStore.LoadFailed && Marker(moved) == "MOVED-FOLDER", LibraryStore.LoadError ?? "ok");
+    Check("f11 moved folder: both recordings now name B\\audio, and their ticks are the saved ones",
+          mp[0].AudioFile == Path.Combine(B, "audio", $"{p1.Id}.m4a") && mp[1].AudioFile == Path.Combine(B, "audio", $"{p2.Id}-take2.m4a") &&
+          mp[0].AudioStartTicks == Ticks + 11 && mp[1].AudioStartTicks == Ticks + 12);
+    Check("f11 moved folder: the files really are there to play", File.Exists(mp[0].AudioFile) && File.Exists(mp[1].AudioFile));
+    Check("f11 moved folder: the page with no recording stays without one", mp[2].AudioFile == null && mp[2].AudioStartTicks == 0);
+    Check("f11 moved folder: the status line says re-linked", (AudioTakeAdoption.StatusLine(LibraryStore.RecoveredTakes!) ?? "").Contains("Re-linked 2 recordings"));
+    // the second PC: the same library.json opened under yet another path flips the paths again, ticks still kept
+    LibraryStore.EnableSaving(); LibraryStore.Save(moved); LibraryStore.Flush();
+    string C = Path.Combine(root2, "C");
+    Directory.Move(B, C);
+    WriteSettings(anchor2, C);
+    ResetStore(anchor2);
+    var again = LibraryStore.Load();
+    var ap = again.Notebooks[0].Sections[0].Pages;
+    Check("f11 moved folder: moved AGAIN (a second PC): re-linked again, ticks still the saved ones",
+          ap[0].AudioFile == Path.Combine(C, "audio", $"{p1.Id}.m4a") && ap[0].AudioStartTicks == Ticks + 11 && ap[1].AudioStartTicks == Ticks + 12);
 });
 
 // ---------------------------------------------------------------------------
@@ -863,6 +1061,9 @@ Run("pins", () =>
           !adoptCode.Contains(".Delete(") && !adoptCode.Contains("File.Move") && !adoptCode.Contains("File.Copy") &&
           !adoptCode.Contains("File.Replace") && !adoptCode.Contains("WriteAll") && !adoptCode.Contains("FileMode.Create") &&
           !adoptCode.Contains("FileStream"));
+    Check("pin f11 (e): the window says what the load really did (StatusLine) and logs re-pointed and left-alone pages",
+          main.Contains("AudioTakeAdoption.StatusLine(rec)") && main.Contains("foreach (var r in rec.Repointed)") && main.Contains("foreach (var l in rec.LeftAlone)") &&
+          store.Contains("if (RecoveredTakes.ChangedModel) PendingImportSave = true;"));
     Check("pin f11: an adopted take is not given a made-up ink-sync tick",
           main.Contains("Surface.RecordingStartTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;"));
 

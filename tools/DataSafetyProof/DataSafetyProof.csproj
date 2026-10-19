@@ -32,7 +32,10 @@
            nocap         - finding 10: no maximum delay on the autosave debounce
            sessionend    - finding 10: a CANCELLED session end is acted on
            parkedorder   - finding 8: "newer" compares the wrong way round
-           adoptany      - finding 11: a take replaces a recording the page already has
+           adoptany      - finding 11: a take replaces a recording the page already has (round 2: rule 1 applied to every page)
+           zerotick      - finding 11 round 2: a re-pointed page loses its AudioStartTicks (the reviewer's K1/K3)
+           switchdangling- finding 11 round 2: a page naming a take that is not here is switched to another take (K2/K5)
+           statusrecovered - finding 11 round 2 (e): a re-pointed page is announced as "Recovered"
            adoptempty    - finding 11: a zero-length placeholder is adopted
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
@@ -54,7 +57,7 @@
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -130,8 +133,17 @@
                 Find="pending &gt; lib ? ParkedCopyKind.Newer : ParkedCopyKind.Older"
                 Replace="pending &lt; lib ? ParkedCopyKind.Newer : ParkedCopyKind.Older" />
     <MutateFile Condition="'$(Control)' == 'adoptany'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="if (Exists(current))"
-                Replace="if (Exists(current) &amp;&amp; current == null)" />
+                Find="if (string.IsNullOrWhiteSpace(named))"
+                Replace="if (string.IsNullOrWhiteSpace(named) || true)" />
+    <MutateFile Condition="'$(Control)' == 'zerotick'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="page.AudioFile = sameName;     // AudioStartTicks is deliberately NOT touched"
+                Replace="page.AudioFile = sameName; page.AudioStartTicks = 0;" />
+    <MutateFile Condition="'$(Control)' == 'switchdangling'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (sameName == null)"
+                Replace="if (sameName == null &amp;&amp; best.ContainsKey(page.Id)) { page.AudioFile = best[page.Id].Path; page.AudioStartTicks = 0; result.Adopted.Add(new AdoptedTake(page.Id, page.Name, page.AudioFile)); continue; } if (sameName == null)" />
+    <MutateFile Condition="'$(Control)' == 'statusrecovered'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Re-linked the recording for"
+                Replace="Recovered a recording for" />
     <MutateFile Condition="'$(Control)' == 'adoptempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (!HasContent(f)) continue;"
                 Replace="if (!HasContent(f) &amp;&amp; false) continue;" />

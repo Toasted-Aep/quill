@@ -627,10 +627,14 @@ public sealed partial class MainWindow : Window
             {
                 foreach (var u in rec.Unattached)
                     LibraryStore.LogNote($"audio: {System.IO.Path.GetFileName(u.FilePath)} is newer than the recording page \"{u.PageName}\" already has; left unattached, not deleted");
-                if (rec.Adopted.Count > 0)
-                    ShowStatus(rec.Adopted.Count == 1
-                        ? $"Recovered a recording for \"{rec.Adopted[0].PageName}\" that was not saved when Quill last stopped."
-                        : $"Recovered {rec.Adopted.Count} recordings that were not saved when Quill last stopped.");
+                foreach (var r in rec.Repointed)
+                    LibraryStore.LogNote($"audio: page \"{r.PageName}\" named a recording whose path no longer exists; re-pointed at the same file name in this library's audio folder ({r.FilePath}), start tick kept");
+                foreach (var l in rec.LeftAlone)
+                    LibraryStore.LogNote($"audio: page \"{l.PageName}\" names {l.AudioFile}, which is not on disk ({l.Reason}); left exactly as it is");
+                // what REALLY happened: "Recovered" for a take attached to a page that
+                // had none, "Re-linked" for a path that moved with the folder
+                var said = AudioTakeAdoption.StatusLine(rec);
+                if (said != null) ShowStatus(said);
             }
             if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
         }

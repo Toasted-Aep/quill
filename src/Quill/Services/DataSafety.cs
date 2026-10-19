@@ -132,26 +132,40 @@ public static class ParkedCopy
 /// killed, or the session ended) sat in audio\ with nothing pointing at it, and
 /// <c>AudioRecorder.NextTakePath</c> then skipped it for ever.
 ///
-/// <para><i>Orchestrator default 2.</i> The close stops the recording and commits
-/// the take BEFORE the close save (that is wired in MainWindow). This is the
-/// other half: at load, an audio take on disk that no page points at is
-/// re-attached to its page by its FILE NAME (a take's name starts with the page's
-/// id). No audio file is ever deleted or renamed.</para>
+/// <para><i>Orchestrator default 2 (accepted by the owner, 2026-10-19).</i> The
+/// close stops the recording and commits the take BEFORE the close save (that is
+/// wired in MainWindow). This is the other half: at load, an audio take on disk
+/// that NO PAGE POINTS AT is re-attached to its page by its FILE NAME (a take's name
+/// starts with the page's id). No audio file is ever deleted or renamed.</para>
 ///
-/// <para><b>What is re-attached, and what is only reported.</b> A take is adopted
-/// only where it replaces NOTHING: the page has no recording, or the recording it
-/// names is not on disk. A page that already has a working recording is never
-/// switched to another file, because an older take that was replaced and an
-/// interrupted newer one look the same on disk and which of them the user wants
-/// is not something to guess; a NEWER unattached take is reported (the caller
-/// logs it) and left exactly where it is. A zero-length file is the placeholder a
-/// recording creates before the microphone opens; it is skipped, not adopted and
-/// not deleted. Among several takes for one page the highest-numbered wins.</para>
-///
-/// <para>The start tick that syncs ink to audio is not stored anywhere but the
-/// page, so an adopted take comes back with <c>AudioStartTicks = 0</c> (no ink
-/// sync; the audio plays). Deriving it from the file's creation time was
-/// considered and parked as a question for the owner.</para></summary>
+/// <para><b>Round-2 rules (the first version of this class got them wrong).</b>
+/// <c>page.AudioFile</c> is an ABSOLUTE path, and playback opens exactly that path
+/// (<c>File.Exists(_curPage.AudioFile)</c>, on this branch and on main): a
+/// dangling path does not play, and nothing looks the file up by name. So
+/// "the file the page names is not on disk" does NOT mean "the page has no
+/// recording"; it is what a moved data folder (OneDrive folder move, a second PC
+/// with another user name, a copied folder) looks like. The rules are:</para>
+/// <list type="number">
+/// <item>A page that names NO recording at all (null, empty or blank) and has an
+/// unattached take with content gets the highest-numbered one, and its start tick
+/// is 0 (there was none). This is the only way a take is ever attached.</item>
+/// <item>A page that names a recording that exists is left alone. A NEWER
+/// unattached take beside it is reported (<see cref="Result.Unattached"/>), never
+/// attached: an older take that was replaced and an interrupted newer one look the
+/// same on disk.</item>
+/// <item>A page that names a recording whose path is gone, where THE SAME FILE NAME
+/// is in this library's audio folder with content, is re-pointed at that file
+/// (<see cref="Result.Repointed"/>) and its <c>AudioStartTicks</c> is KEPT, so the
+/// ink still follows the audio. <i>Orchestrator default (round 2), the owner may
+/// overrule.</i> It never picks another take.</item>
+/// <item>Anything else - a name that is not in the audio folder, a zero-length
+/// file of that name - is LEFT UNTOUCHED and reported
+/// (<see cref="Result.LeftAlone"/>); the page keeps its path and its ticks.
+/// <c>AudioStartTicks</c> of a page that names a recording is never changed
+/// except by rule 3, which keeps it.</item>
+/// </list>
+/// <para>A zero-length file is the placeholder a recording creates before the
+/// microphone opens; it is never adopted and never deleted.</para></summary>
 public static class AudioTakeAdoption
 {
     // {pageId}.m4a | {pageId}-take{n}.m4a | {pageId}-take{yyyyMMdd-HHmmss-fff}.m4a
@@ -170,12 +184,24 @@ public static class AudioTakeAdoption
 
     public sealed record AdoptedTake(Guid PageId, string PageName, string FilePath);
 
+    /// <summary>A page whose recording could not be found and was left exactly as it was.</summary>
+    public sealed record LeftAlone(Guid PageId, string PageName, string AudioFile, string Reason);
+
     public sealed class Result
     {
+        /// <summary>Takes nothing pointed at, attached to a page that named no recording.</summary>
         public List<AdoptedTake> Adopted { get; } = new();
+        /// <summary>Pages whose absolute path was gone and which now name the SAME file
+        /// in this library's audio folder; their start ticks were kept.</summary>
+        public List<AdoptedTake> Repointed { get; } = new();
         /// <summary>Takes NEWER than the recording their page already has: kept
         /// on disk, not attached, reported so the owner can decide.</summary>
         public List<AdoptedTake> Unattached { get; } = new();
+        /// <summary>Pages naming a recording that is not on disk and not in this
+        /// library's audio folder either: untouched.</summary>
+        public List<LeftAlone> LeftAlone { get; } = new();
+        /// <summary>True when the load changed the model (the window must save).</summary>
+        public bool ChangedModel => Adopted.Count > 0 || Repointed.Count > 0;
     }
 
     public static bool TryParseTake(string fileName, out Guid pageId, out TakeOrder order)
@@ -204,46 +230,97 @@ public static class AudioTakeAdoption
     public static Result Adopt(Library lib, string audioDir)
     {
         var result = new Result();
-        string[] files;
-        try
-        {
-            if (!Directory.Exists(audioDir)) return result;
-            files = Directory.GetFiles(audioDir, "*.m4a");
-        }
-        catch { return result; }
+        bool haveDir;
+        try { haveDir = Directory.Exists(audioDir); } catch { haveDir = false; }
 
         // the best (highest-numbered) take with content, per page id
         var best = new Dictionary<Guid, (TakeOrder Order, string Path)>();
-        foreach (var f in files)
+        if (haveDir)
         {
-            if (!TryParseTake(System.IO.Path.GetFileName(f), out var id, out var order)) continue;
-            if (!HasContent(f)) continue;
-            if (!best.TryGetValue(id, out var cur) || order.CompareTo(cur.Order) > 0) best[id] = (order, f);
+            string[] files;
+            try { files = Directory.GetFiles(audioDir, "*.m4a"); }
+            catch { files = Array.Empty<string>(); }
+            foreach (var f in files)
+            {
+                if (!TryParseTake(System.IO.Path.GetFileName(f), out var id, out var order)) continue;
+                if (!HasContent(f)) continue;
+                if (!best.TryGetValue(id, out var cur) || order.CompareTo(cur.Order) > 0) best[id] = (order, f);
+            }
         }
-        if (best.Count == 0) return result;
 
-        var pages = new Dictionary<Guid, NotePage>();
+        var attachedIds = new HashSet<Guid>();   // an id shared by two pages is attached to the first only
         foreach (var nb in lib.Notebooks)
             foreach (var sec in nb?.Sections ?? new List<Section>())
-                foreach (var pg in sec?.Pages ?? new List<NotePage>())
-                    if (pg != null) pages.TryAdd(pg.Id, pg);
+                foreach (var page in sec?.Pages ?? new List<NotePage>())
+                {
+                    if (page == null) continue;
+                    var named = page.AudioFile;
+                    if (string.IsNullOrWhiteSpace(named))
+                    {
+                        // rule 1: names no recording at all
+                        if (haveDir && best.TryGetValue(page.Id, out var take) && attachedIds.Add(page.Id))
+                        {
+                            page.AudioFile = take.Path;
+                            page.AudioStartTicks = 0;
+                            result.Adopted.Add(new AdoptedTake(page.Id, page.Name, take.Path));
+                        }
+                        continue;
+                    }
 
-        foreach (var (id, take) in best.OrderBy(kv => kv.Value.Path, StringComparer.OrdinalIgnoreCase)
-                     .Select(kv => (kv.Key, kv.Value)))
-        {
-            if (!pages.TryGetValue(id, out var page)) continue;   // not in the library (trashed, another device)
-            var current = page.AudioFile;
-            if (Exists(current))
-            {
-                if (TryParseTake(System.IO.Path.GetFileName(current!), out var curId, out var curOrder) &&
-                    curId == id && take.Order.CompareTo(curOrder) > 0)
-                    result.Unattached.Add(new AdoptedTake(id, page.Name, take.Path));
-                continue;
-            }
-            page.AudioFile = take.Path;
-            page.AudioStartTicks = 0;
-            result.Adopted.Add(new AdoptedTake(id, page.Name, take.Path));
-        }
+                    if (!Exists(named))
+                    {
+                        // rule 3 or 4: the absolute path is gone
+                        string? sameName = null;
+                        string why = "the file is not in this library's audio folder";
+                        try
+                        {
+                            var fileName = System.IO.Path.GetFileName(named);
+                            if (haveDir && !string.IsNullOrEmpty(fileName))
+                            {
+                                var candidate = System.IO.Path.Combine(audioDir, fileName);
+                                if (File.Exists(candidate))
+                                {
+                                    if (HasContent(candidate)) sameName = candidate;
+                                    else why = "a file of that name is in this library's audio folder but it is empty";
+                                }
+                            }
+                            else if (!haveDir) why = "this library has no audio folder";
+                        }
+                        catch { }
+                        if (sameName == null)
+                        {
+                            result.LeftAlone.Add(new LeftAlone(page.Id, page.Name, named, why));
+                            continue;
+                        }
+                        page.AudioFile = sameName;     // AudioStartTicks is deliberately NOT touched
+                        result.Repointed.Add(new AdoptedTake(page.Id, page.Name, sameName));
+                        named = sameName;
+                    }
+
+                    // rule 2 (and after rule 3): report a NEWER unattached take, never attach it
+                    if (best.TryGetValue(page.Id, out var newer) &&
+                        TryParseTake(System.IO.Path.GetFileName(named), out var curId, out var curOrder) &&
+                        curId == page.Id && newer.Order.CompareTo(curOrder) > 0)
+                        result.Unattached.Add(new AdoptedTake(page.Id, page.Name, newer.Path));
+                }
         return result;
+    }
+
+    /// <summary>What the status line says about what the load really did, or null
+    /// when it did nothing the user needs told. "Recovered" is only ever said of a
+    /// take that was attached to a page that had none; a page whose path merely
+    /// moved with the folder is "re-linked", because nothing was lost there.</summary>
+    public static string? StatusLine(Result r)
+    {
+        var parts = new List<string>();
+        if (r.Adopted.Count == 1)
+            parts.Add($"Recovered a recording for \"{r.Adopted[0].PageName}\" that was not saved when Quill last stopped.");
+        else if (r.Adopted.Count > 1)
+            parts.Add($"Recovered {r.Adopted.Count} recordings that were not saved when Quill last stopped.");
+        if (r.Repointed.Count == 1)
+            parts.Add($"Re-linked the recording for \"{r.Repointed[0].PageName}\" to this notebooks folder (its saved location no longer existed).");
+        else if (r.Repointed.Count > 1)
+            parts.Add($"Re-linked {r.Repointed.Count} recordings to this notebooks folder (their saved locations no longer existed).");
+        return parts.Count == 0 ? null : string.Join(" ", parts);
     }
 }
