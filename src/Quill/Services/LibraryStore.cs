@@ -1407,7 +1407,8 @@ public static class LibraryStore
     // 0.1-0.6 s and the queue stays at 1-3, but the depth is bounded by nothing, and
     // it grows without limit whenever a write is slower than the saves that arrive -
     // library.json held open by a scanner or sync client (a failed write spends about
-    // 1.3 s in its retries before it parks), a slow or networked drive.
+    // 1 s in its retries before it parks: 0.9 s of sleeps, measured 1.05-1.1 s for a
+    // 58 MB library), a slow or networked drive.
     //
     // A snapshot that has not started writing is superseded by a newer one: the file
     // only ever needs to end up holding the LATEST state, and each snapshot is the

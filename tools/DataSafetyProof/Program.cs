@@ -362,15 +362,16 @@ Run("f10 write queue", () =>
           !LibraryStore.WriteInFlight && events.Count >= 2 && events.Count % 2 == 0 && events.Last() == false &&
           events.Count(x => x) == events.Count(x => !x), string.Join(",", events));
 
-    // the case that piles up: library.json held open, so every write spends ~1.3 s in its retries, while saves keep coming
+    // the case that piles up: library.json held open, so every write spends about 1 s in its retries, while saves keep coming
     lock (events) events.Clear();
     int sup1 = LibraryStore.SupersededWrites;
     string held = Sha(libPath);
     using (var hold = Hold(libPath))
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        // eight saves: a write against the held file spends ~1.3 s in its retries, so a chain of eight is ~11 s
-        // (inside Flush's 15 s), which keeps the 'chain' negative control a clean red instead of a race
+        // eight saves: a write against the held file spends about 1 s in its retries (0.9 s of sleeps), so a
+        // chain of eight is ~9 s (inside Flush's 15 s), which keeps the 'chain' negative control a clean red
+        // instead of a race
         for (int i = 0; i < 8; i++) LibraryStore.Save(Lib("STATE-" + i));
         long calls = sw.ElapsedMilliseconds;
         int depth = (int)Field("_writesInFlight").GetValue(null)!;
