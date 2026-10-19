@@ -62,6 +62,34 @@ public static class RtfPlainText
         return string.Join("\n", lines);
     }
 
+    /// <summary>ROUND 10 (59.68): whether a saved box holds NOTHING AT ALL - the test the load-time
+    /// removal of leftover empty boxes rests on (<c>LeftoverBoxes</c>). Stricter than "no words":
+    /// <see cref="Extract"/> drops blanks and empty paragraphs, so it calls a box holding only a
+    /// space or three blank lines empty too, and those are something the user typed. Here the
+    /// walked text may be nothing but the story's one final paragraph mark (or empty), and the
+    /// RTF must carry no picture, object, shape, field, bookmark or note - whose content the walk
+    /// skips as "not text".</summary>
+    public static bool HoldsNothing(string? rtf)
+    {
+        if (string.IsNullOrEmpty(rtf)) return true;
+        foreach (var marker in NotTextContent)
+            if (rtf.Contains(marker, StringComparison.Ordinal)) return false;
+        int breaks = 0;
+        foreach (char c in Walk(rtf))
+        {
+            if (c != '\n') return false;
+            breaks++;
+        }
+        return breaks <= 1;
+    }
+
+    // Content the walk skips as "not text" that is nevertheless something in the box.
+    private static readonly string[] NotTextContent =
+    {
+        "\\pict", "\\object", "\\shp", "\\nonshppict", "\\field", "\\fldinst",
+        "\\bkmkstart", "\\footnote", "\\annotation",
+    };
+
     /// <summary>The box's words on one line, paragraphs joined by a space and
     /// runs of blanks squashed. What the table fit, the cell merge and the
     /// bounds test measure (the old <c>StripRtf</c>'s contract, minus the

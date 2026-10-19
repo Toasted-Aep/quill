@@ -216,6 +216,13 @@ public static class PasteRoute
         return PasteAction.NothingToPaste;
     }
 
+    /// <summary>ROUND 10 (59.68): whether a canvas paste waits for a copy still being written.
+    /// Only a paste this window owns: a focused canvas box or another text control (Settings, the
+    /// calculator, the chat) pastes into itself, and the window's Ctrl+V must leave that key press
+    /// alone - claiming it to wait would eat the control's own paste.</summary>
+    public static bool WaitsForCopy(bool copyInFlight, bool boxFocused, bool otherInputFocused)
+        => copyInFlight && !boxFocused && !otherInputFocused;
+
     /// <summary>§59.35: where a text pasted with no box lands. The canvas
     /// menu's Paste: the click point. Ctrl+V: the pointer's place on the page,
     /// or the view's centre when the pointer is off the page. Pure, so
@@ -770,9 +777,9 @@ public static class ClipboardFlow
     /// <list type="number">
     /// <item>Look through the view (<paramref name="look"/>). A look that THREW is a
     /// read that failed: held. A look that found a format Quill can use is the read.</item>
-    /// <item>Nothing usable: ask the clipboard to open (<paramref name="opens"/>, an
-    /// <c>OpenClipboard</c> that is closed again at once). It will not open while
-    /// another program holds it: that is held. Opening is what a holder prevents; a
+    /// <item>Nothing usable: ask the clipboard to open (<paramref name="opens"/>, which is
+    /// <see cref="ProbeOpens"/> with QUILL'S OWN WINDOW since round 10). It will not open
+    /// while another program holds it: that is held. Opening is what a holder prevents; a
     /// count of formats is not.</item>
     /// <item>It opened, so it is free now: look once more (a first look that raced a
     /// holder must not be taken for an empty clipboard). That look threw: held.
@@ -785,10 +792,12 @@ public static class ClipboardFlow
     /// (<c>CountClipboardFormats</c> 2, the view's list empty): screen run 31 step 2 (e)
     /// said "Another program is holding the clipboard" at +755 and +783 ms. A clipboard
     /// with only files, only private formats, or nothing at all opens, and is empty to
-    /// Quill. NOT covered: a holder that takes the clipboard and lets it go again between
-    /// the open and the second look, with that look reading nothing without throwing - a
-    /// hold of microseconds that begins after the open; the key press then says "Nothing
-    /// to paste." once and the next press reads the clipboard whole.</summary>
+    /// Quill. NOT covered (corrected in round 10 - round 9's wording described a hold that
+    /// cannot produce the wrong answer): the clipboard is held at the FIRST look (an empty
+    /// view, no throw), free at the open probe, and held AGAIN at the second look while it
+    /// holds something usable - one holder letting go and taking it again, or two holders in
+    /// turn. The key press then says "Nothing to paste." while the clipboard is busy; the
+    /// next press reads it whole. Low odds, and nothing is lost.</summary>
     public static (ClipboardShape Shape, bool Failed) ReadChecked(Func<ClipboardLook> look, Func<bool> opens)
     {
         var first = look();
@@ -797,5 +806,54 @@ public static class ClipboardFlow
         if (!opens()) return (first.Shape, true);
         var second = look();
         return (second.Shape, second.Threw);
+    }
+
+    /// <summary>ROUND 10 (59.68, the round 9 recheck's finding, measured without Quill): THE
+    /// OPEN PROBE USES QUILL'S OWN WINDOW, NEVER NULL. On Windows 10.0.26300 an
+    /// <c>OpenClipboard(NULL)</c> is GRANTED while another process holds the clipboard with
+    /// <c>OpenClipboard(NULL)</c>, and the first holder loses it (its enumeration fails with
+    /// ERROR_CLIPBOARD_NOT_OPEN and its <c>CloseClipboard</c> returns false). Round 9's probe was
+    /// exactly that call plus <c>CloseClipboard</c>: against a NULL holder it read FREE, and its
+    /// close ended the other program's clipboard session. Every pairing that involves a window
+    /// handle is exclusive (NULL holder with a window opener: ERROR_ACCESS_DENIED; window holder
+    /// with a NULL or window opener: ERROR_ACCESS_DENIED), so a probe that opens with a window
+    /// is refused by BOTH kinds of holder.
+    ///
+    /// <para>The rules, in order: no window to open with answers "opens" (a probe that cannot
+    /// run must not make every empty clipboard busy, and it must NEVER fall back to NULL); a
+    /// clipboard already open by this very window is not Quill's to close, so it is neither
+    /// opened again nor closed; a clipboard that will not open is held; and only a session this
+    /// probe opened is closed.</para></summary>
+    /// <param name="ownerWindow">Quill's main window handle; zero when there is none.</param>
+    /// <param name="openWindow"><c>GetOpenClipboardWindow</c>: the window that has the clipboard open.</param>
+    /// <param name="open"><c>OpenClipboard(window)</c>.</param>
+    /// <param name="close"><c>CloseClipboard()</c>, called only after this probe's own successful open.</param>
+    public static bool ProbeOpens(IntPtr ownerWindow, Func<IntPtr> openWindow, Func<IntPtr, bool> open, Func<bool> close)
+    {
+        if (ownerWindow == IntPtr.Zero) return true;
+        if (openWindow() == ownerWindow) return true;
+        if (!open(ownerWindow)) return false;
+        close();
+        return true;
+    }
+
+    /// <summary>ROUND 10 (59.68, the owner's ruling of 2026-10-19): HOW LONG A PASTE WAITS FOR A
+    /// COPY STILL BEING WRITTEN. A copy is written to the system clipboard by a push that can
+    /// take up to about 600 ms when another program holds the clipboard
+    /// (<see cref="CanvasCopyMark.RetryDelayMs"/>); a Ctrl+V pressed meanwhile read the PREVIOUS
+    /// clipboard. The paste now waits for the copy, no longer than this.</summary>
+    public const int CopyWaitMs = 500;
+
+    /// <summary>Waits for <paramref name="copy"/> (the push still in flight, or null) for at most
+    /// <paramref name="boundMs"/>. True when there is nothing to wait for or the copy finished in
+    /// time; false when the bound ran out first (the paste then goes ahead and reads what the
+    /// clipboard holds). A faulted or cancelled push counts as finished: it is not coming. With
+    /// no copy in flight nothing is awaited at all, so a plain paste costs no wait and no hop.</summary>
+    public static async System.Threading.Tasks.Task<bool> WaitForCopyAsync(
+        System.Threading.Tasks.Task? copy, int boundMs, Func<int, System.Threading.Tasks.Task> delay)
+    {
+        if (copy == null || copy.IsCompleted) return true;
+        var first = await System.Threading.Tasks.Task.WhenAny(copy, delay(boundMs));
+        return ReferenceEquals(first, copy);
     }
 }

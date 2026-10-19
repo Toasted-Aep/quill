@@ -906,6 +906,7 @@ public sealed class InkSurface : UserControl
         UndoManager.Clear();
         ClearSelection();
         _activeShape = null;
+        RemoveLeftoverEmptyBoxes(page);   // round 10 (59.68)
         ViewOffset = new Vector2((float)page.ViewX, (float)page.ViewY);
         // MERGE (oilpaint): HEAD's clamp, oilpaint's two lines. oilpaint
         // branched before the zoom range was consolidated and still carried
@@ -963,6 +964,33 @@ public sealed class InkSurface : UserControl
                 vis.Intersect(cb);
                 if (vis.IsEmpty || vis.Width < 1) FitToContent(48);
             }
+        }
+        catch { }
+    }
+
+    /// <summary>ROUND 10 (59.68, the owner's ruling of 2026-10-19): on page load, the COMPLETELY
+    /// EMPTY free text boxes the old bug left in saved libraries are taken off the page
+    /// (<see cref="LeftoverBoxes"/> says which: nothing in them, not a table cell, no fill, no
+    /// border, no padlock). Each removal is logged to <c>removed-empty-boxes.log</c> beside the
+    /// library (not crash.log: it is not a fault). The page was just handed in, so there is no
+    /// history, selection or UI for these boxes yet; the library is saved on its next save as
+    /// usual. A failure here must never stop a page from opening.</summary>
+    private void RemoveLeftoverEmptyBoxes(NotePage page)
+    {
+        try
+        {
+            var leftovers = LeftoverBoxes.Find(page.Texts);
+            if (leftovers.Count == 0) return;
+            var set = new HashSet<TextElement>(leftovers);
+            page.Texts.RemoveAll(set.Contains);
+            try
+            {
+                var now = DateTime.Now;
+                System.IO.File.AppendAllLines(
+                    System.IO.Path.Combine(LibraryStore.Dir, "removed-empty-boxes.log"),
+                    leftovers.Select(b => LeftoverBoxes.LogLine(now, page.Id, b)));
+            }
+            catch { }
         }
         catch { }
     }
@@ -1456,6 +1484,44 @@ public sealed class InkSurface : UserControl
         PushAction(new RemoveMixedAction(strokes, shapes, texts), _page);
         ClearSelection();
         RebuildTextLayer();
+        ContentChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>ROUND 10 (59.68, the owner's ruling of 2026-10-19): THE ELEMENTS A CUT COPIED, by
+    /// identity, taken at the key press right after <see cref="CopySelection"/> made its clones. The
+    /// cut deletes these - not whatever is selected when the copy lands up to about 600 ms later.
+    /// Empty when nothing is selected.</summary>
+    public CutTarget CaptureCutTarget() => CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape);
+
+    /// <summary>ROUND 10 (59.68): the deletion of a cut, once its copy has landed. Deletes exactly
+    /// <paramref name="target"/>'s elements that are still on the page (as the one undoable action
+    /// the Delete key makes), lets the live selection go of exactly those, and leaves any other
+    /// selection the user has made meanwhile alone. Nothing happens when none is left on the page or
+    /// one of them is padlocked (the Delete key's own rule).</summary>
+    public bool DeleteCutTarget(CutTarget target)
+    {
+        if (_page == null) return false;
+        // save-flush: a cut that cannot flush its live text boxes deletes nothing (a broken box's stale
+        // stored text would be deleted with the box); the flush says so itself
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
+        var plan = target.Plan(_page);
+        if (plan == null) return false;
+        PushAction(plan.Action, _page);
+        var goneStrokes = new HashSet<PenStroke>(plan.Strokes);
+        var goneShapes = new HashSet<ShapeElement>(plan.Shapes);
+        var goneTexts = new HashSet<TextElement>(plan.Texts);
+        _selected.RemoveAll(goneStrokes.Contains);
+        foreach (var s in plan.Strokes) _selectedSet.Remove(s);
+        _selShapes.RemoveAll(goneShapes.Contains);
+        foreach (var sh in plan.Shapes) _selShapeSet.Remove(sh);
+        _selTexts.RemoveAll(goneTexts.Contains);
+        foreach (var tx in plan.Texts) _textMoveOrig.Remove(tx);
+        if (plan.Active != null && ReferenceEquals(_activeShape, plan.Active)) _activeShape = null;
+        if (!HasMultiSelection) { _movingSel = false; _moveDx = _moveDy = 0; }
+        RecomputeSelectionBounds();   // publishes what is still selected (nothing, when the selection was the cut)
+        if (plan.Action.TouchesText) RebuildTextLayer();
+        _canvas.Invalidate();
         ContentChanged?.Invoke();
         return true;
     }
