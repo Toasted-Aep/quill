@@ -13,9 +13,13 @@ namespace Quill.Services;
 // window message, the veil's buttons) is in MainWindow and is NOT reachable from
 // a console: the screen run is the gate for it.
 //
-// Every default below is an ORCHESTRATOR DEFAULT (DATA-SAFETY-DEFAULTS-FOR-OWNER,
-// 2026-10-14), not the owner's words, and is labelled so where it is applied.
-// The owner may overrule any of them.
+// Defaults 1-5 below are the orchestrator's (DATA-SAFETY-DEFAULTS-FOR-OWNER,
+// 2026-10-14), labelled so where they are applied; THE OWNER ACCEPTED ALL FIVE ON
+// 2026-10-19. Two defaults were added in the fix round and are orchestrator defaults
+// the owner has not seen yet, which he may overrule: a page whose audio path moved
+// with the data folder is re-pointed at the same file name in this library's audio
+// folder with its start tick kept (AudioTakeAdoption), and library writes coalesce
+// to one in flight plus the latest snapshot (LibraryStore.EnqueueWrite).
 // =============================================================================
 
 /// <summary>Finding 10: a MAXIMUM DELAY on top of the autosave debounce.

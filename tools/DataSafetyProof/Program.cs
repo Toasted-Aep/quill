@@ -28,6 +28,11 @@
 //                   stop at close needs a microphone and a window: NOT reachable from a
 //                   console, see the pins.)
 //   6.  KNOWN-1     read-only: the second trigger on THIS branch.
+//   ROUND 2 (the review of round 1): K1-K3 and a moved data folder (real ticks), K4 an
+//                   unreadable parked copy beside no library.json, K6 a folder that holds
+//                   only snapshots, K7/K8 two wrong-failure messages, the ShutdownBlockReason
+//                   state (fakes that fail, two threads, the real API), the session-end
+//                   pins, and the write queue (one in flight + the latest snapshot).
 //   7.  SOURCE PINS they catch deletion, gross edits and some added calls; they do
 //                   not prove the wiring. The SCREEN RUN is the wiring gate.
 //
