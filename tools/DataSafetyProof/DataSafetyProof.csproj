@@ -27,6 +27,7 @@
            settingsio    - finding 17: a settings.json READ error falls to settings.json.bak again
            noreset       - "Try again" no longer forgets the cached settings
            noadopt       - finding 11: Load no longer re-attaches orphaned takes
+           aside         - finding 8: a new park overwrites a declined parked copy from an earlier session
          DataSafety.cs
            nocap         - finding 10: no maximum delay on the autosave debounce
            sessionend    - finding 10: a CANCELLED session end is acted on
@@ -52,7 +53,7 @@
     <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
-    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt'">true</StoreMutated>
+    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside'">true</StoreMutated>
     <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty'">true</SafetyMutated>
   </PropertyGroup>
 
@@ -115,6 +116,9 @@
                 Find="_settings = null;" Replace=";" />
     <MutateFile Condition="'$(Control)' == 'noadopt'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="if (!seeded)" Replace="if (false &amp;&amp; !seeded)" />
+    <MutateFile Condition="'$(Control)' == 'aside'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (!_parkedThisSession) SetAsideEarlierParkedCopy();"
+                Replace="if (false &amp;&amp; !_parkedThisSession) SetAsideEarlierParkedCopy();" />
     <!-- DataSafety.cs -->
     <MutateFile Condition="'$(Control)' == 'nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="var d = debounce &lt; untilCap ? debounce : untilCap;"

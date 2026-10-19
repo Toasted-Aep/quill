@@ -95,7 +95,14 @@ void ResetStore(string? anchor, string? env = null)
 {
     Environment.SetEnvironmentVariable("QUILL_DATA_FOLDER", env);
     SetField("_anchorOverride", anchor);
-    LibraryStore.ResetPendingLoad();
+    // The harness clears the settings cache and flags ITSELF: whether the shipping
+    // ResetPendingLoad ("Try again") does it is checked by its own scenario (f17), and
+    // must not turn every other scenario red when it is switched off.
+    SetField("_pending", null);
+    SetField("_settings", null);
+    SetField("_settingsReadError", null);
+    foreach (var flag in new[] { "SettingsUnreadable", "SettingsReadError", "SettingsFromBackup" })
+        typeof(LibraryStore).GetProperty(flag)!.GetSetMethod(true)!.Invoke(null, new object[] { false });
     SetField("_savingEnabled", false);
     SetField("_seedAllowedFolder", null);
     SetField("_declinedParked", null);
@@ -462,6 +469,18 @@ Run("f8 load", () =>
     var relaunch = LibraryStore.Load();
     Check("f8: ...and the next launch opens cleanly (library.json is newer now), no question asked",
           !LibraryStore.LoadFailed && Marker(relaunch) == "EDITED-AGAIN", LibraryStore.LoadError ?? Marker(relaunch));
+    // a LATER park must not overwrite the declined copy either
+    LibraryStore.EnableSaving();
+    using (var hold2 = Hold(lib2))
+    {
+        LibraryStore.Save(Lib("EDIT-WHILE-LOCKED-AGAIN"));
+        LibraryStore.Flush();
+    }
+    var aside = Directory.GetFiles(data2, "library.pending-*.json");
+    Check("f8: a new park does not overwrite a declined parked copy from an earlier session: that copy is set aside, byte for byte",
+          aside.Length == 1 && Sha(aside[0]) == hp2, aside.Length + " set aside");
+    Check("f8: ...and the new parked copy is the one in library.pending.json",
+          File.Exists(pend2) && Marker(JsonSerializer.Deserialize<Library>(File.ReadAllText(pend2))!) == "EDIT-WHILE-LOCKED-AGAIN");
 
     // an older parked copy is left alone and does not stop anything
     var (root3, anchor3, data3) = Case("f8-older");
@@ -501,6 +520,33 @@ Run("f8 load", () =>
     Check("f8: a parked copy beside NO library.json stops the load, and 'keep' is not offered",
           LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ParkedCopyNewer && !LibraryStore.ParkedCopyHasLibrary);
     Check("f8: ...adopting it makes it library.json", LibraryStore.AdoptParkedCopy(out var m5) && Sha(Path.Combine(data5, "library.json")) == h5, m5);
+});
+
+Run("f8 share-read hold", () =>
+{
+    // The audit's own recipe: hold library.json open with FileShare.Read (what a virus scanner or a
+    // sync client typically does: readers allowed, no replace), edit, close.
+    var (root, anchor, data) = Case("f8-shareread");
+    Directory.CreateDirectory(data);
+    WriteSettings(anchor, data);
+    string libPath = Path.Combine(data, "library.json"), pend = Path.Combine(data, "library.pending.json");
+    WriteLib(libPath, Lib("BEFORE-THE-SCAN"));
+    ResetStore(anchor);
+    using (var hold = new FileStream(libPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        var lib = LibraryStore.Load();
+        Check("f8: a FileShare.Read hold does NOT stop a load (readers are allowed)", !LibraryStore.LoadFailed && Marker(lib) == "BEFORE-THE-SCAN", LibraryStore.LoadError ?? "ok");
+        LibraryStore.EnableSaving();
+        LibraryStore.Save(Lib("EDIT-UNDER-A-READ-HOLD"));
+        LibraryStore.Flush();
+    }
+    Check("f8: ...but the save under it is PARKED (the replace is refused)", File.Exists(pend) && LibraryStore.WriteError != null);
+    ResetStore(anchor);
+    LibraryStore.Load();
+    Check("f8: ...and the next launch is stopped on it, as in the audit's trigger", LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ParkedCopyNewer);
+    LibraryStore.AdoptParkedCopy(out _);
+    LibraryStore.ResetPendingLoad();
+    Check("f8: ...and the edit comes back", Marker(LibraryStore.Load()) == "EDIT-UNDER-A-READ-HOLD");
 });
 
 Run("f8 real park", () =>

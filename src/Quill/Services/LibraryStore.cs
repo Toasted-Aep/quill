@@ -1547,6 +1547,23 @@ public static class LibraryStore
     // Set only when THIS session parked a save as library.pending.json (finding 8).
     private static bool _parkedThisSession;
 
+    /// <summary>Renames a library.pending.json this session did not park to
+    /// library.pending-{stamp}.json (never over anything). Best effort: if it cannot
+    /// be moved the new park goes ahead, because refusing to park would lose the
+    /// save in hand.</summary>
+    private static void SetAsideEarlierParkedCopy()
+    {
+        try
+        {
+            if (!File.Exists(PendingPath)) return;
+            var aside = Path.Combine(Dir, $"library.pending-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+            for (int i = 2; File.Exists(aside) && i < 100; i++)
+                aside = Path.Combine(Dir, $"library.pending-{DateTime.Now:yyyyMMdd-HHmmss}-{i}.json");
+            File.Move(PendingPath, aside);
+        }
+        catch { }
+    }
+
     private static void WriteCore(string json)
     {
         Exception? last = null;
@@ -1596,6 +1613,10 @@ public static class LibraryStore
         // failure part-way through that write destroys the notes. Never do that:
         // park the save under a distinct name and report the failure instead.
         // library.json keeps its last good content either way.
+        // A parked copy from an EARLIER session that the user chose not to adopt
+        // (finding 8) is not this session's to overwrite: Move(.., true) below and
+        // File.Replace in WriteAtomic both would. Set it aside under its own name first.
+        if (!_parkedThisSession) SetAsideEarlierParkedCopy();
         bool parked = false;
         try
         {
