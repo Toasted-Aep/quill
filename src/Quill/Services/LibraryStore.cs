@@ -105,11 +105,17 @@ public static class LibraryStore
     /// so the backup is in use. The user is told (<see cref="LoadNotice"/>).</summary>
     public static bool SettingsFromBackup { get; private set; }
 
+    /// <summary>Round 2 (reviewer K8): settings.json was NOT THERE at all (as opposed to
+    /// there and unparsable). Only meaningful together with <see cref="SettingsFromBackup"/>:
+    /// the notice must say which of the two happened.</summary>
+    public static bool SettingsPrimaryMissing { get; private set; }
+
     public static AppSettings Settings
     {
         get
         {
             if (_settings != null) return _settings;
+            SettingsPrimaryMissing = false;
             // Same-lineage first: settings.json, then the ".bak" SaveSettings
             // rotates beside it.
             bool sawFile = false;
@@ -125,7 +131,7 @@ public static class LibraryStore
                 string text;
                 try
                 {
-                    if (!File.Exists(p)) continue;
+                    if (!File.Exists(p)) { if (p == SettingsPath) SettingsPrimaryMissing = true; continue; }
                     sawFile = true;
                     text = File.ReadAllText(p);
                 }
@@ -290,6 +296,7 @@ public static class LibraryStore
         SettingsUnreadable = false;
         SettingsReadError = false;
         SettingsFromBackup = false;
+        SettingsPrimaryMissing = false;
         _settingsReadError = null;
     }
 
@@ -373,7 +380,10 @@ public static class LibraryStore
     }
 
     /// <summary>True when <paramref name="folder"/> holds a library, a library
-    /// backup or a parked save - anything Quill would open rather than replace.</summary>
+    /// backup or a parked save - anything Quill would open rather than replace.
+    /// The rolling snapshots in backups are deliberately NOT counted: Quill never
+    /// opens one by itself, so a folder that holds only those still gets no library
+    /// opened from it. They are reported separately (<see cref="SnapshotsIn"/>).</summary>
     public static bool HasLibraryIn(string folder)
     {
         try
@@ -384,6 +394,57 @@ public static class LibraryStore
         }
         catch { return false; }
     }
+
+    /// <summary>How many rolling snapshots (backups, library-*.json, with content)
+    /// <paramref name="folder"/> holds, and the newest one's time. Round 2 (reviewer K6):
+    /// a folder holding only these used to be reported as "no library in it", and the
+    /// dialog that offers a new library there said the existing notebooks "are not
+    /// touched" - not quite true, because the snapshot rotation (TrySnapshot) keeps only
+    /// the 12 newest, so the new library's own snapshots eventually remove the old ones.
+    /// Reading only; never creates anything.</summary>
+    public static int SnapshotsIn(string folder, out DateTime newestLocal)
+    {
+        newestLocal = DateTime.MinValue;
+        try
+        {
+            var d = new DirectoryInfo(Path.Combine(folder, "backups"));
+            if (!d.Exists) return 0;
+            int n = 0;
+            foreach (var f in d.GetFiles("library-*.json"))
+            {
+                if (f.Length <= 0) continue;
+                n++;
+                if (f.LastWriteTime > newestLocal) newestLocal = f.LastWriteTime;
+            }
+            return n;
+        }
+        catch { return 0; }
+    }
+
+    /// <summary>The words of the confirmation that comes before a NEW library is
+    /// created in a folder that holds none. True for both kinds of folder: an empty
+    /// one (nothing else there), and one with saved snapshots in its backups folder
+    /// (which are not deleted by this step, but are rotated away as the new library
+    /// saves, 12 being kept).</summary>
+    public static string NewLibraryHereText(string folder)
+    {
+        int n = SnapshotsIn(folder, out var newest);
+        if (n == 0)
+            return folder + "\n\nQuill will create a new, empty library here and use this folder from now on. " +
+                   "Your existing notebooks are not touched: they stay wherever they are now.";
+        return folder + "\n\nThis folder has no library.json, but its backups folder holds " +
+               $"{n} saved cop{(n == 1 ? "y" : "ies")} of a library (the newest from {newest:yyyy-MM-dd HH:mm}). " +
+               "Quill does not open those by itself: it would create a new, empty library here and use this folder from now on. " +
+               "Those saved copies are not deleted by that step, but Quill keeps only the 12 newest copies in the backups folder, " +
+               "so as the new library saves, older copies - these included - are removed.\n\n" +
+               "To get your notebooks back instead, press Cancel, copy the newest saved copy from the backups folder " +
+               "into the folder as library.json, and choose the folder again.";
+    }
+
+    /// <summary>The folder the last <see cref="CheckConfiguredFolder"/> stopped on, and whether it
+    /// exists (the veil can then open it so the user can look).</summary>
+    public static string? FolderStopPath { get; private set; }
+    public static bool FolderStopExists { get; private set; }
 
     /// <summary>Finding 12 (orchestrator default 3). A storage folder that settings
     /// say is the library's home but which is missing - or exists and holds no
@@ -404,21 +465,30 @@ public static class LibraryStore
     /// touching the user's own settings.</para></summary>
     private static string? CheckConfiguredFolder()
     {
+        FolderStopPath = null; FolderStopExists = false;
         var f = Settings.DataFolder;
         if (string.IsNullOrWhiteSpace(f)) return null;
         bool exists;
         try { exists = Directory.Exists(f); } catch { exists = false; }
         if (!exists)
+        {
+            FolderStopPath = f;
             return $"Quill could not find the folder where your notebooks are stored:\n{f}\n\n" +
                    "It may be on a drive or network share that is not connected, or on a volume that is " +
                    "locked. Quill has stopped rather than start a new, empty library there: if that folder " +
                    "comes back later, a new library could take the place of your real one.\n\n" +
                    "Reconnect it and press Try again, or choose a different folder.";
+        }
         if (EnvFolder != null) return null;
         bool chosen = _seedAllowedFolder != null &&
                       string.Equals(NormalizeFolder(_seedAllowedFolder), NormalizeFolder(f), StringComparison.OrdinalIgnoreCase);
         if (chosen || HasLibraryIn(f)) return null;
+        FolderStopPath = f; FolderStopExists = true;
+        int snaps = SnapshotsIn(f, out var newestSnap);
         return $"The folder where your notebooks are stored exists, but there is no library in it:\n{f}\n\n" +
+               (snaps == 0 ? "" :
+                $"Its backups folder does hold {snaps} saved cop{(snaps == 1 ? "y" : "ies")} of a library (the newest from {newestSnap:yyyy-MM-dd HH:mm}). " +
+                "Quill does not open those by itself. To use one, press Open the folder, copy it into the folder as library.json, then press Try again.\n\n") +
                "Quill has stopped rather than start a new, empty library there: your notebooks may be on a " +
                "drive that has not finished connecting, or in a folder that was emptied. " +
                "Reconnect it and press Try again, or choose a different folder.";
@@ -428,6 +498,14 @@ public static class LibraryStore
     // pins the decision to this exact copy, so a newer park asks again.
     private static (string Path, DateTime Stamp)? _declinedParked;
     private static ParkedCopyState _parkedState;
+    private static bool _parkedUnreadable;
+
+    /// <summary>Round 2 (reviewer K4): the parked copy that stopped the load is not a
+    /// readable library AND there is no library.json beside it. "Use the newer copy"
+    /// would be refused and "Keep library.json" has nothing to keep, so the veil offers
+    /// neither: it says what to do by hand (Open the folder, Try again). Quill writes
+    /// nothing until the user has put a library.json there.</summary>
+    public static bool ParkedCopyUnreadable => _parkedUnreadable;
 
     /// <summary>True while a parked-copy stop is showing AND a library.json exists
     /// to keep. With no library.json "keep" would mean "start a new library", which
@@ -441,10 +519,23 @@ public static class LibraryStore
     {
         var state = ParkedCopy.Inspect(FilePath, PendingPath);
         _parkedState = state;
+        _parkedUnreadable = false;
         if (state.Kind != ParkedCopyKind.Newer) return null;
         if (_declinedParked is { } d &&
             string.Equals(d.Path, PendingPath, StringComparison.OrdinalIgnoreCase) && d.Stamp == state.PendingWrittenUtc)
             return null;
+        // With no library.json beside it the parked copy is the ONLY candidate, so if it
+        // is not a library the user would have no way in (round 2, K4). Reading it here
+        // writes nothing (preserveCorrupt: false) and costs a parse only in this rare stop.
+        if (state.LibraryWrittenUtc == null)
+        {
+            var pr = Read(PendingPath, preserveCorrupt: false);
+            if (pr.Kind == ReadKind.Unparsable)
+            {
+                _parkedUnreadable = true;
+                return UnreadableParkedCopyText(pr.Error);
+            }
+        }
         string Stamp(DateTime? u) => u == null || u.Value == DateTime.MinValue ? "unknown time" : u.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
         return "The last time Quill saved, another program had your library open, so it could not update\n" +
                $"{FilePath}\nand saved your work as\n{PendingPath}\ninstead.\n\n" +
@@ -454,6 +545,26 @@ public static class LibraryStore
                "Use the newer copy: it becomes library.json, and the file it replaces is kept beside it.\n" +
                (state.LibraryWrittenUtc == null ? "" :
                 "Keep library.json: Quill opens library.json as it is. The newer copy is left where it is, and is not deleted.");
+    }
+
+    private static string UnreadableParkedCopyText(string? why)
+    {
+        bool bak = false;
+        try { bak = File.Exists(FilePath + ".bak"); } catch { }
+        int snaps = SnapshotsIn(Dir, out var newest);
+        return "Quill found a saved copy of your library that it cannot read, and there is no library.json beside it:\n" +
+               PendingPath + (string.IsNullOrWhiteSpace(why) ? "" : "\n(" + why + ")") + "\n\n" +
+               "That file is what Quill saves when another program has library.json open. This one is not a readable " +
+               "library (it may have been cut short), so Quill cannot use it. Quill has not changed anything.\n\n" +
+               (bak ? "library.json.bak, the copy Quill kept before the last save, is in the same folder. " : "") +
+               (snaps > 0 ? $"The backups folder holds {snaps} saved cop{(snaps == 1 ? "y" : "ies")} of a library (the newest from {newest:yyyy-MM-dd HH:mm}). " : "") +
+               (!bak && snaps == 0 ? "Quill found no backup copy next to it. " : "") +
+               "\n\nWhat to do: press Open the folder, " +
+               (bak ? "copy library.json.bak to library.json"
+                    : snaps > 0 ? "copy the newest file from the backups folder to library.json"
+                    : "put a copy of your library there as library.json") +
+               ", then press Try again. If Quill then asks about library.pending.json, choose Keep library.json. " +
+               "Quill does not delete or rename these files itself.";
     }
 
     /// <summary>The user chose "use the newer copy". Verifies it reads as a
@@ -524,12 +635,14 @@ public static class LibraryStore
         return true;
     }
 
-    private static string ReadErrorText(string path, string? why, bool afterPrimaryFailed) =>
+    private static string ReadErrorText(string path, string? why, bool afterPrimaryFailed, bool primaryExists = true) =>
         $"Quill could not read your library file\n{path}\n{why}\n\n" +
         "The file is there, but Windows would not let Quill read it: another program may be holding " +
         "it open, or a sync client may not have finished with it. " +
         (afterPrimaryFailed
-            ? "(library.json itself did not parse, and its backup could not be read either.) "
+            ? (primaryExists
+                ? "(library.json itself did not parse, and its backup could not be read either.) "
+                : "(library.json is missing, and its backup could not be read.) ")
             : "Quill did NOT open the older backup (library.json.bak) instead: that would show older notes, " +
               "and the next save would replace the newer file with them. ") +
         "Close whatever is using it, or wait for the sync to finish, then press Try again.";
@@ -593,7 +706,9 @@ public static class LibraryStore
 
             var notices = new List<string>();
             if (SettingsFromBackup)
-                notices.Add("Quill's settings file (settings.json) could not be read as settings, so Quill used " +
+                notices.Add((SettingsPrimaryMissing
+                                ? "Quill's settings file (settings.json) was not found, so Quill used "
+                                : "Quill's settings file (settings.json) could not be read as settings, so Quill used ") +
                             "its backup, settings.json.bak - the previous version. Settings changed since then, " +
                             "and the storage folder if it was changed, may have gone back to what they were.");
 
@@ -611,7 +726,7 @@ public static class LibraryStore
             {
                 var bak = Read(FilePath + ".bak", preserveCorrupt: false);
                 if (bak.Kind == ReadKind.IoError)
-                    return FailLoad(LoadIssueKind.ReadError, ReadErrorText(FilePath + ".bak", bak.Error, afterPrimaryFailed: true));
+                    return FailLoad(LoadIssueKind.ReadError, ReadErrorText(FilePath + ".bak", bak.Error, afterPrimaryFailed: true, primaryExists: primaryExists));
                 if (bak.Library != null)
                 {
                     lib = bak.Library;

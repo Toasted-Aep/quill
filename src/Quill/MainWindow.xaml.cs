@@ -1243,16 +1243,24 @@ public sealed partial class MainWindow : Window
             : kind == LibraryStore.LoadIssueKind.ReadError || kind == LibraryStore.LoadIssueKind.SettingsReadError
                 ? "Quill could not read your library right now"
             : "Quill could not open your library";
+        bool parkedUnreadable = parked && LibraryStore.ParkedCopyUnreadable;
         LoadingErrorHint.Text = folder
             ? "Nothing has been created or changed. Quill will not start a new library in that folder while this message is showing. Choosing a folder tells Quill where to look from now on."
+            : parkedUnreadable
+                ? "Nothing has been changed on disk. Quill will not write to your library until a library.json is in that folder and you press Try again."
             : parked
                 ? "Nothing has been changed on disk yet. Quill will not write to your library until you choose."
                 : "Nothing has been changed on disk. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again.";
-        LoadRetryBtn.Visibility = parked ? Visibility.Collapsed : Visibility.Visible;
+        // a parked copy WITH a library.json to keep is a choice between two files, and Try again
+        // would only ask again; with no library.json (or an unreadable copy) Try again is the way
+        // back in after the user has put a library.json there by hand
+        LoadRetryBtn.Visibility = parked && LibraryStore.ParkedCopyHasLibrary ? Visibility.Collapsed : Visibility.Visible;
         LoadChooseBtn.Visibility = folder ? Visibility.Visible : Visibility.Collapsed;
-        LoadAdoptBtn.Visibility = parked ? Visibility.Visible : Visibility.Collapsed;
+        LoadAdoptBtn.Visibility = parked && !parkedUnreadable ? Visibility.Visible : Visibility.Collapsed;
         LoadKeepBtn.Visibility = parked && LibraryStore.ParkedCopyHasLibrary ? Visibility.Visible : Visibility.Collapsed;
-        LoadFolderBtn.Visibility = folder ? Visibility.Collapsed : Visibility.Visible;   // there is no folder to open
+        // there is no folder to open when it is missing; when it exists but holds no library the
+        // user needs to look inside it (snapshots in backups)
+        LoadFolderBtn.Visibility = folder && !LibraryStore.FolderStopExists ? Visibility.Collapsed : Visibility.Visible;
         LoadingError.Visibility = Visibility.Visible;
         LoadingVeil.Visibility = Visibility.Visible;
         LoadingVeil.Opacity = 1;
@@ -1289,8 +1297,7 @@ public sealed partial class MainWindow : Window
                     Title = "No library in that folder",
                     Content = new TextBlock
                     {
-                        Text = folder + "\n\nQuill will create a new, empty library here and use this folder from now on. " +
-                               "Your existing notebooks are not touched: they stay wherever they are now.",
+                        Text = LibraryStore.NewLibraryHereText(folder),
                         TextWrapping = TextWrapping.Wrap, MaxWidth = 440,
                     },
                     PrimaryButtonText = "Create a new library here",
@@ -1333,8 +1340,12 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            // the folder the "no library in it" stop named (Settings.DataFolder, which QUILL_DATA_FOLDER
+            // does not move), otherwise the library's own folder
+            var open = LibraryStore.FolderStopExists && !string.IsNullOrWhiteSpace(LibraryStore.FolderStopPath)
+                ? LibraryStore.FolderStopPath! : LibraryStore.Dir;
             System.Diagnostics.Process.Start(
-                new System.Diagnostics.ProcessStartInfo(LibraryStore.Dir) { UseShellExecute = true });
+                new System.Diagnostics.ProcessStartInfo(open) { UseShellExecute = true });
         }
         catch { }
     }

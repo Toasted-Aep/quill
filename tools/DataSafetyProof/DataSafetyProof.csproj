@@ -28,6 +28,11 @@
            noreset       - "Try again" no longer forgets the cached settings
            noadopt       - finding 11: Load no longer re-attaches orphaned takes
            aside         - finding 8: a new park overwrites a declined parked copy from an earlier session
+           k4stop        - round 2 (K4): an unreadable parked copy beside no library.json is not recognised (the dead end)
+           snapwording   - round 2 (K6): the new-library dialog keeps its "existing notebooks are not touched" promise for a folder with snapshots
+           snapstop      - round 2 (K6): the "no library in it" stop does not mention the saved copies in backups
+           readerrtext   - round 2 (K7): the read-error text says "did not parse" although library.json is missing
+           settingsmissing - round 2 (K8): the settings notice says "could not be read as settings" although settings.json is missing
          DataSafety.cs
            nocap         - finding 10: no maximum delay on the autosave debounce
            sessionend    - finding 10: a CANCELLED session end is acted on
@@ -58,7 +63,7 @@
     <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
-    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside'">true</StoreMutated>
+    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing'">true</StoreMutated>
     <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread'">true</SafetyMutated>
   </PropertyGroup>
 
@@ -125,6 +130,21 @@
     <MutateFile Condition="'$(Control)' == 'aside'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="if (!_parkedThisSession) SetAsideEarlierParkedCopy();"
                 Replace="if (false &amp;&amp; !_parkedThisSession) SetAsideEarlierParkedCopy();" />
+    <MutateFile Condition="'$(Control)' == 'k4stop'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (pr.Kind == ReadKind.Unparsable)"
+                Replace="if (false &amp;&amp; pr.Kind == ReadKind.Unparsable)" />
+    <MutateFile Condition="'$(Control)' == 'snapwording'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (n == 0)"
+                Replace="if (n == 0 || true)" />
+    <MutateFile Condition="'$(Control)' == 'snapstop'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="(snaps == 0 ? &quot;&quot; :"
+                Replace="(snaps == 0 || true ? &quot;&quot; :" />
+    <MutateFile Condition="'$(Control)' == 'readerrtext'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="? (primaryExists"
+                Replace="? (true" />
+    <MutateFile Condition="'$(Control)' == 'settingsmissing'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="notices.Add((SettingsPrimaryMissing"
+                Replace="notices.Add((false" />
     <!-- DataSafety.cs -->
     <MutateFile Condition="'$(Control)' == 'nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="var d = debounce &lt; untilCap ? debounce : untilCap;"

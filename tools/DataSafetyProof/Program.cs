@@ -776,6 +776,185 @@ Run("f17 settings", () =>
 });
 
 // ---------------------------------------------------------------------------
+// ROUND 2, items 4-6: the veil's dead end (K4), a folder that holds only snapshots (K6), and two
+// messages that named the wrong failure when the primary file is missing (K7, K8).
+// ---------------------------------------------------------------------------
+Run("k4 unreadable parked copy and no library.json", () =>
+{
+    var (root, anchor, data) = Case("k4");
+    Directory.CreateDirectory(data);
+    WriteSettings(anchor, data);
+    string libPath = Path.Combine(data, "library.json"), pend = Path.Combine(data, "library.pending.json"), bak = libPath + ".bak";
+    File.WriteAllText(pend, "this is not json {{{ cut short");
+    WriteLib(bak, Lib("THE-BAK"));
+    Directory.CreateDirectory(Path.Combine(data, "backups"));
+    string snap = Path.Combine(data, "backups", "library-20261001-100000.json"); WriteLib(snap, Lib("A-SNAPSHOT"));
+    var t0 = DateTime.UtcNow.AddHours(-2);
+    File.SetLastWriteTimeUtc(bak, t0); File.SetLastWriteTimeUtc(pend, t0.AddMinutes(10));
+    string hP = Sha(pend), hB = Sha(bak), hS = Sha(snap);
+    var before = Snapshot(root);
+
+    ResetStore(anchor);
+    var lib = LibraryStore.Load();
+    Check("k4: an unreadable newer parked copy with NO library.json stops the load as a parked-copy stop",
+          LibraryStore.LoadFailed && LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ParkedCopyNewer, LibraryStore.LoadIssue.ToString());
+    Check("k4: ...and says it is the unreadable kind: no 'Use the newer copy', no 'Keep library.json' (nothing to keep)",
+          LibraryStore.ParkedCopyUnreadable && !LibraryStore.ParkedCopyHasLibrary);
+    string err = LibraryStore.LoadError ?? "";
+    Check("k4: ...the text names the parked file and says plainly that Quill cannot use it",
+          err.Contains("library.pending.json") && err.Contains("cannot read"), err.Split('\n')[0]);
+    Check("k4: ...it points at library.json.bak and at the backups folder, with the way forward (Open the folder, Try again)",
+          err.Contains("library.json.bak") && err.Contains("backups folder") && err.Contains("Open the folder") && err.Contains("Try again") &&
+          err.Contains("Keep library.json"));
+    Check("k4: ...and it promises Quill deletes and renames nothing", err.Contains("does not delete or rename"));
+    Check("k4: ...the load WROTE NOTHING: same file set, all three files byte-identical, gate shut",
+          Snapshot(root).SequenceEqual(before) && Sha(pend) == hP && Sha(bak) == hB && Sha(snap) == hS && !LibraryStore.SavingEnabled && lib.Notebooks.Count == 0);
+
+    // the way forward, done by hand as the text says: copy library.json.bak to library.json, Try again
+    File.Copy(bak, libPath);
+    LibraryStore.ResetPendingLoad();
+    var l2 = LibraryStore.Load();
+    if (LibraryStore.LoadFailed && LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ParkedCopyNewer)
+    {
+        Check("k4: after the copy Quill asks about the parked file as the text predicted, and 'Keep library.json' is now offered",
+              LibraryStore.ParkedCopyHasLibrary && !LibraryStore.ParkedCopyUnreadable);
+        LibraryStore.KeepLibraryOverParkedCopy();
+        LibraryStore.ResetPendingLoad();
+        l2 = LibraryStore.Load();
+    }
+    Check("k4: ...Try again then opens the copied library", !LibraryStore.LoadFailed && Marker(l2) == "THE-BAK", LibraryStore.LoadError ?? Marker(l2));
+    Check("k4: ...and the parked file was never touched", Sha(pend) == hP && Sha(snap) == hS);
+
+    // the other hand-made way out: move the parked file aside; the backup then opens with its notice
+    var (root2, anchor2, data2) = Case("k4-move");
+    Directory.CreateDirectory(data2);
+    WriteSettings(anchor2, data2);
+    string pend2 = Path.Combine(data2, "library.pending.json");
+    File.WriteAllText(pend2, "garbage"); WriteLib(Path.Combine(data2, "library.json.bak"), Lib("THE-BAK-2"));
+    ResetStore(anchor2);
+    LibraryStore.Load();
+    Check("k4: (setup) the same stop", LibraryStore.ParkedCopyUnreadable);
+    File.Move(pend2, pend2 + ".mine");
+    LibraryStore.ResetPendingLoad();
+    var l3 = LibraryStore.Load();
+    Check("k4: moving the parked file aside, then Try again, opens the backup and says so",
+          !LibraryStore.LoadFailed && Marker(l3) == "THE-BAK-2" && (LibraryStore.LoadNotice ?? "").Contains("did not find"), LibraryStore.LoadError ?? Marker(l3));
+
+    // nothing at all next to it: the text says so instead of naming a backup that is not there
+    var (root3, anchor3, data3) = Case("k4-none");
+    Directory.CreateDirectory(data3);
+    WriteSettings(anchor3, data3);
+    File.WriteAllText(Path.Combine(data3, "library.pending.json"), "garbage");
+    ResetStore(anchor3);
+    LibraryStore.Load();
+    Check("k4: with no .bak and no snapshots the text says no backup copy was found",
+          LibraryStore.ParkedCopyUnreadable && (LibraryStore.LoadError ?? "").Contains("no backup copy") && !(LibraryStore.LoadError ?? "").Contains("copy library.json.bak"));
+});
+
+Run("k6 a folder that holds only snapshots", () =>
+{
+    var (root, anchor, data) = Case("k6");
+    string bdir = Path.Combine(data, "backups");
+    Directory.CreateDirectory(bdir);
+    WriteSettings(anchor, data);
+    var t0 = DateTime.UtcNow.AddDays(-10);
+    for (int i = 0; i < 12; i++)
+    {
+        string f = Path.Combine(bdir, $"library-20260101-{i:D2}0000.json");
+        WriteLib(f, Lib("SNAP" + i));
+        File.SetLastWriteTimeUtc(f, t0.AddHours(i));
+    }
+    Check("k6: HasLibraryIn still says no (a snapshot is never opened by itself, so it must not skip the confirmation)", !LibraryStore.HasLibraryIn(data));
+    int n = LibraryStore.SnapshotsIn(data, out var newest);
+    Check("k6: SnapshotsIn counts the 12 and finds the newest", n == 12 && Math.Abs((newest.ToUniversalTime() - t0.AddHours(11)).TotalSeconds) < 5, n + " / " + newest);
+    Directory.CreateDirectory(Path.Combine(root, "z", "backups"));
+    File.WriteAllText(Path.Combine(root, "z", "backups", "library-20260101-000000.json"), "");
+    Check("k6: an empty file in backups is not counted as a saved copy", LibraryStore.SnapshotsIn(Path.Combine(root, "z"), out _) == 0);
+    var before = Snapshot(root);
+    ResetStore(anchor);
+    LibraryStore.Load();
+    string err = LibraryStore.LoadError ?? "";
+    Check("k6: the stop still happens (no library opened from a snapshot by itself)", LibraryStore.LoadFailed && LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.FolderNotFound);
+    Check("k6: ...but it no longer pretends the folder is bare: it says the backups folder holds 12 saved copies and how to use one",
+          err.Contains("no library in it") && err.Contains("12 saved copies") && err.Contains("Open the folder") && err.Contains("library.json"), err.Split('\n')[0]);
+    Check("k6: ...the veil can open it (the folder exists)", LibraryStore.FolderStopExists && string.Equals(LibraryStore.FolderStopPath, data, StringComparison.OrdinalIgnoreCase));
+    Check("k6: ...and the stop wrote nothing", Snapshot(root).SequenceEqual(before));
+
+    string text = LibraryStore.NewLibraryHereText(data);
+    Check("k6: the dialog before a new library is created names the saved copies", text.Contains("12 saved copies") && text.Contains("backups folder"), text.Replace("\n", " "));
+    Check("k6: ...and no longer promises the existing notebooks are untouched (it says older copies are removed as the new library saves)",
+          !text.Contains("are not touched") && text.Contains("12 newest") && text.Contains("removed"));
+    Check("k6: ...and tells the user how to get the notebooks back instead (Cancel, copy the newest, choose again)",
+          text.Contains("press Cancel") && text.Contains("library.json"));
+    string empty = Path.Combine(root, "plain-empty"); Directory.CreateDirectory(empty);
+    string plain = LibraryStore.NewLibraryHereText(empty);
+    Check("k6: an ordinary empty folder keeps the plain wording (nothing there to lose)", plain.Contains("are not touched") && !plain.Contains("backups"));
+    // a folder that is MISSING is a different stop: no snapshot sentence, and nothing to open
+    var (root4, anchor4, data4) = Case("k6-missing");
+    WriteSettings(anchor4, data4);
+    ResetStore(anchor4);
+    LibraryStore.Load();
+    Check("k6: a MISSING folder's stop does not mention saved copies, and the veil has nothing to open",
+          LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.FolderNotFound && !(LibraryStore.LoadError ?? "").Contains("saved cop") &&
+          !LibraryStore.FolderStopExists && string.Equals(LibraryStore.FolderStopPath, data4, StringComparison.OrdinalIgnoreCase));
+    ResetStore(anchor);
+
+    // the claim in that dialog, measured: choose the folder anyway, save, and see what rotates away
+    Check("k6: (setup) the user chooses the folder and confirms", LibraryStore.UseDataFolderAfterFailure(data, out var why), why ?? "ok");
+    LibraryStore.ResetPendingLoad();
+    var fresh = LibraryStore.Load();
+    Check("k6: ...a new empty library opens there", !LibraryStore.LoadFailed && Marker(fresh) == "My Notebook");
+    LibraryStore.EnableSaving();
+    LibraryStore.Save(fresh); LibraryStore.Flush();
+    var after = Directory.GetFiles(bdir, "library-*.json").Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToList();
+    Check("k6: after the new library's first save the OLDEST old snapshot is gone and 12 are kept - exactly what the dialog says",
+          after.Count == 12 && !after.Contains("library-20260101-000000.json") && after.Contains("library-20260101-110000.json"),
+          after.Count + " files, first " + after.FirstOrDefault());
+});
+
+Run("k7 k8 wording when the primary file is missing", () =>
+{
+    // K7: library.json missing, its backup cannot be read
+    var (root, anchor, data) = Case("k7");
+    Directory.CreateDirectory(data);
+    WriteSettings(anchor, data);
+    string libPath = Path.Combine(data, "library.json"), bak = libPath + ".bak";
+    WriteLib(bak, Lib("OLDER-BAK"));
+    ResetStore(anchor);
+    using (var hold = Hold(bak)) LibraryStore.Load();
+    string e1 = LibraryStore.LoadError ?? "";
+    Check("k7: library.json MISSING and its backup held: a read error", LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ReadError);
+    Check("k7: ...the text says library.json is missing, not that it 'did not parse'",
+          e1.Contains("library.json is missing") && !e1.Contains("did not parse"), e1.Replace("\n", " "));
+    File.WriteAllText(libPath, "not json at all");
+    ResetStore(anchor);
+    using (var hold = Hold(bak)) LibraryStore.Load();
+    string e2 = LibraryStore.LoadError ?? "";
+    Check("k7: ...and when library.json IS there but does not parse, the text still says that, and not 'missing'",
+          e2.Contains("did not parse") && !e2.Contains("is missing"));
+
+    // K8: settings.json missing, settings.json.bak in use
+    var (root2, anchor2, data2) = Case("k8");
+    Directory.CreateDirectory(data2);
+    WriteLib(Path.Combine(data2, "library.json"), Lib("K8-LIBRARY"));
+    string sPath = Path.Combine(anchor2, "settings.json"), sBak = sPath + ".bak";
+    File.WriteAllText(sBak, JsonSerializer.Serialize(new Dictionary<string, object?> { ["DataFolder"] = data2, ["ImportedLegacy"] = true }));
+    ResetStore(anchor2);
+    var l = LibraryStore.Load();
+    Check("k8: settings.json MISSING with a good settings.json.bak: the backup is used and the load succeeds",
+          !LibraryStore.LoadFailed && LibraryStore.SettingsFromBackup && LibraryStore.SettingsPrimaryMissing && Marker(l) == "K8-LIBRARY", LibraryStore.LoadError ?? "ok");
+    string n1 = LibraryStore.LoadNotice ?? "";
+    Check("k8: ...the notice says the settings file was NOT FOUND, and does not claim it could not be read as settings",
+          n1.Contains("was not found") && n1.Contains("settings.json.bak") && !n1.Contains("could not be read as settings"), n1.Split('\n')[0]);
+    File.WriteAllText(sPath, "{{ not json");
+    ResetStore(anchor2);
+    LibraryStore.Load();
+    string n2 = LibraryStore.LoadNotice ?? "";
+    Check("k8: settings.json there but unparsable: the notice keeps its own wording, and 'missing' is false",
+          LibraryStore.SettingsFromBackup && !LibraryStore.SettingsPrimaryMissing && n2.Contains("could not be read as settings") && !n2.Contains("was not found"), n2.Split('\n')[0]);
+});
+
+// ---------------------------------------------------------------------------
 // 5. FINDING 11 - orphaned audio takes.
 // ---------------------------------------------------------------------------
 Run("f11 adoption", () =>
@@ -1179,6 +1358,16 @@ Run("pins", () =>
     Check("pin f8: the veil offers both choices and each calls the store",
           xaml.Contains("x:Name=\"LoadAdoptBtn\"") && xaml.Contains("x:Name=\"LoadKeepBtn\"") &&
           main.Contains("LibraryStore.AdoptParkedCopy(out var why)") && main.Contains("LibraryStore.KeepLibraryOverParkedCopy();"));
+
+    // round 2, items 4-6: what the veil offers, and the words
+    Check("pin k4: Try again is hidden only when a parked copy has a library.json to keep; 'Use the newer copy' is hidden when the copy is unreadable",
+          main.Contains("LoadRetryBtn.Visibility = parked && LibraryStore.ParkedCopyHasLibrary ? Visibility.Collapsed : Visibility.Visible;") &&
+          main.Contains("LoadAdoptBtn.Visibility = parked && !parkedUnreadable ? Visibility.Visible : Visibility.Collapsed;"));
+    Check("pin k6: the new-library confirmation takes its words from the store, and Open the folder opens the folder the stop named",
+          main.Contains("Text = LibraryStore.NewLibraryHereText(folder),") && main.Contains("LibraryStore.FolderStopExists && !string.IsNullOrWhiteSpace(LibraryStore.FolderStopPath)") &&
+          main.Contains("LoadFolderBtn.Visibility = folder && !LibraryStore.FolderStopExists ? Visibility.Collapsed : Visibility.Visible;"));
+    Check("pin k7: the read-error text is told whether library.json existed",
+          store.Contains("afterPrimaryFailed: true, primaryExists: primaryExists)"));
 
     // finding 17
     Check("pin f17: Try again forgets the cached settings (ResetPendingLoad) before reloading",
