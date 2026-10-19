@@ -13821,7 +13821,7 @@ compiled, 0 warnings 0 errors, and turned the named checks red):
 The hotfix harness's own eight controls were re-run on this branch (its `LibraryStore.cs` changed): `silent` 14, `surface` 2, `structs` 10, `ownwrite` 2, `parse` 22, `apply` 7, `repair` 12, `finite` 7 failing checks, every one compiled and red. *Re-run in round 2: the same counts.*
 
 Wiring controls (a disposable copy of `src/Quill` + the harness under `%TEMP%`, deleted afterwards; each
-mutant built the APP with 0 errors (0 warnings except where noted; round 1 on commit c96c361, *round 2 on `99513cf`, the source of the final gate*) and turned the named PIN red - the pins, not the behaviour,
+mutant built the APP with 0 errors (0 warnings except where noted; round 1 on commit c96c361, *round 2 on `89f2c75`, the source of the final gate*) and turned the named PIN red - the pins, not the behaviour,
 because the wiring cannot be run from a console):
 
 | mutant | the wiring switched off | pin that went red (and only it) |
@@ -13860,7 +13860,7 @@ because the wiring cannot be run from a console):
 
 (The "FAIL" counts of a harness that prints its own reproduced defects inside PASS lines are described in 58.12.7.)
 
-*Round 2: the same gate again, from fresh output, on `99513cf` (nothing was edited after it except documents): the app
+*Round 2: the same gate again, from fresh output, on `89f2c75` (the final commit changes documents only): the app
 0 warnings 0 errors; the 25 DataSafetyProof controls above (each compiled 0/0 and went red); the 11 wiring controls (each
 built the app, 0 errors, and turned only its named pin(s) red; `nohook` builds with its 4 CS0162 warnings, as in round 1); the
 8 SaveRepairProof controls; then the 13 harnesses built fresh with `--no-incremental` and run from that output,
@@ -13940,7 +13940,7 @@ These are NEW design choices the wave needed and did not make. Each has a safe i
 
 ### 62.10 Round 2: the review's findings and what was done
 
-The review of round 1 (Opus, verdict *holds-with-caveats*, 2026-10-19) reproduced the round-1 evidence exactly and found one major and six minors. Every one was re-checked before it was touched. Branch `data-safety` had no fix-round commits when this round started (nothing was kept from an earlier attempt). Commits: `8f6c232` (item 1), `9790de3` (2, 3), `bb79c2e` (4, 5, 6), `5cc7074` (7), `99513cf` (labels); the gate below ran on `99513cf`.
+The review of round 1 (Opus, verdict *holds-with-caveats*, 2026-10-19) reproduced the round-1 evidence exactly and found one major and six minors. Every one was re-checked before it was touched. Branch `data-safety` had no fix-round commits when this round started (nothing was kept from an earlier attempt). Commits: `8f6c232` (item 1), `9790de3` (2, 3), `bb79c2e` (4, 5, 6), `5cc7074` (7), `99513cf` (labels), `89f2c75` (documents and two comments corrected to the measured retry time); the gate in 62.6 ran on `89f2c75`, and the final commit (subject "Data-safety wave A, fix round ...") changes documents only. The gate was also run once on `99513cf` with the same numbers.
 
 | # | Finding (severity) | Re-verified | Fix | Proof |
 |---|---|---|---|---|
