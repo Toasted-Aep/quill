@@ -146,14 +146,20 @@ public static class RtfRunParser
                     case "u":
                         if (int.TryParse(num, out int uc))
                         {
-                            sb.Append((char)Math.Abs(uc));
-                            if (i + 1 < rtf.Length) i++;   // skip the '?' substitute
+                            sb.Append(uc < 0 ? (char)(uc + 65536) : (char)uc);
+                            if (i + 1 < rtf.Length)
+                            {
+                                if (i + 4 < rtf.Length && rtf[i + 1] == '\\' && rtf[i + 2] == '\'')
+                                    i += 4;
+                                else
+                                    i++;   // skip the '?' substitute
+                            }
                         }
                         break;
                 }
                 continue;
             }
-            if (c is '\r' or '\n') continue;
+            if (c is '\r' or '\n' or '\0') continue;
             sb.Append(c);
         }
         Flush();

@@ -1124,6 +1124,19 @@ public sealed class InkSurface : UserControl
         }
     }
 
+    /// <summary>Flushes live text boxes prior to an operation that mutates
+    /// <see cref="TextElement.Rtf"/> in the model and then rebuilds the text
+    /// layer, clearing the reach/touch latches so <see cref="RebuildTextLayer"/>'s
+    /// own flush does not overwrite the newly mutated model RTF with the stale
+    /// pre-operation <c>RichEditBox</c> document.</summary>
+    private void FlushAndDisarmTexts()
+    {
+        FlushTexts(releasing: true);
+        _textReached.Clear();
+        _textTouched.Clear();
+        _trimRefused.Clear();
+    }
+
     // =======================================================================
     // Undo / redo
     // =======================================================================
@@ -1143,7 +1156,8 @@ public sealed class InkSurface : UserControl
         }
         var act = UndoManager.PeekUndo;
         bool touchesText = act?.TouchesText ?? true;
-        FlushTexts();
+        if (touchesText) FlushAndDisarmTexts();
+        else FlushTexts();
         UndoManager.Undo(_page);
         _gridDirty = true;
         ClearSelection();
@@ -1176,7 +1190,8 @@ public sealed class InkSurface : UserControl
         }
         var act = UndoManager.PeekRedo;
         bool touchesText = act?.TouchesText ?? true;
-        FlushTexts();
+        if (touchesText) FlushAndDisarmTexts();
+        else FlushTexts();
         UndoManager.Redo(_page);
         _gridDirty = true;
         ClearSelection();
@@ -4504,6 +4519,20 @@ public sealed class InkSurface : UserControl
         try { box.Foreground = new SolidColorBrush(ink); } catch { }
     }
 
+    private static void StampHeaderBold(RichEditBox box)
+    {
+        try
+        {
+            var dcf = box.Document.GetDefaultCharacterFormat();
+            dcf.Bold = FormatEffect.On;
+            box.Document.SetDefaultCharacterFormat(dcf);
+        }
+        catch { }
+        try { box.Document.GetRange(0, int.MaxValue).CharacterFormat.Bold = FormatEffect.On; }
+        catch { }
+        try { box.FontWeight = Microsoft.UI.Text.FontWeights.Bold; } catch { }
+    }
+
     /// <summary>25.1: ONE colour onto everything in the selection that can take
     /// one - strokes and text boxes together, as a single undo step.
     ///
@@ -5659,6 +5688,9 @@ public sealed class InkSurface : UserControl
         {
             FontFamily = font,
             FontSize = size,
+            FontWeight = TableOps.IsHeaderCell(_page, t)
+                ? Microsoft.UI.Text.FontWeights.Bold
+                : Microsoft.UI.Text.FontWeights.Normal,
             WordWrapping = CanvasWordWrapping.Wrap
         };
         using var layout = new CanvasTextLayout(ds, plain, format, (float)Math.Max(60, t.Width), 0f);
@@ -5694,8 +5726,7 @@ public sealed class InkSurface : UserControl
         // standing out of a faded one.
         try
         {
-            var runLines = RtfRunParser.Parse(t.Rtf, size, font);
-            RtfRunParser.ResolveChosenColours(runLines, t.TextColor is { Length: > 0 });
+            var runLines = TableOps.ParseCellRuns(_page, t, size, font);
             var spans = RtfRunParser.MapColourSpans(plain, runLines);
             if (spans != null)
                 foreach (var (start, len, hex) in spans)
@@ -9037,41 +9068,9 @@ public sealed class InkSurface : UserControl
     public ShapeElement? ActiveShape => _activeShape;
 
     // ---- Word-like table geometry (#49): per-column widths / per-row heights ----
-    private static double[] TableColWidths(ShapeElement t)
-    {
-        int cols = Math.Max(1, t.TCols);
-        var w = new double[cols];
-        double sum = 0;
-        for (int i = 0; i < cols; i++)
-        {
-            w[i] = t.TColW != null && i < t.TColW.Count && t.TColW[i] > 4 ? t.TColW[i] : t.W / cols;
-            sum += w[i];
-        }
-        if (sum > 1 && Math.Abs(sum - t.W) > 0.5)
-        {
-            double f = t.W / sum;                    // whole-table resize scales columns
-            for (int i = 0; i < cols; i++) w[i] *= f;
-        }
-        return w;
-    }
+    private static double[] TableColWidths(ShapeElement t) => TableOps.TableColWidths(t);
 
-    private static double[] TableRowHeights(ShapeElement t)
-    {
-        int rows = Math.Max(1, t.TRows);
-        var h = new double[rows];
-        double sum = 0;
-        for (int i = 0; i < rows; i++)
-        {
-            h[i] = t.TRowH != null && i < t.TRowH.Count && t.TRowH[i] > 4 ? t.TRowH[i] : t.H / rows;
-            sum += h[i];
-        }
-        if (sum > 1 && Math.Abs(sum - t.H) > 0.5)
-        {
-            double f = t.H / sum;
-            for (int i = 0; i < rows; i++) h[i] *= f;
-        }
-        return h;
-    }
+    private static double[] TableRowHeights(ShapeElement t) => TableOps.TableRowHeights(t);
 
     /// <summary>Which cell of the table the world point is in, if any.</summary>
     public (int Row, int Col)? TableCellAt(ShapeElement table, Vector2 world)
@@ -9235,35 +9234,9 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return;
         var selected = GetSelectedTableCells(table);
-        if (selected.Count <= 1) return;
-
-        int minRow = selected.Min(x => x.TableRow);
-        int maxRow = selected.Max(x => x.TableRow);
-        int minCol = selected.Min(x => x.TableCol);
-        int maxCol = selected.Max(x => x.TableCol);
-
-        var topLeft = selected.FirstOrDefault(x => x.TableRow == minRow && x.TableCol == minCol);
-        if (topLeft == null) return;
-
-        var hidden = selected.Where(x => x != topLeft).ToList();
-
-        var sb = new System.Text.StringBuilder(StripRtf(topLeft.Rtf));
-        foreach (var h in hidden)
-        {
-            var text = StripRtf(h.Rtf);
-            if (!string.IsNullOrEmpty(text))
-            {
-                if (sb.Length > 0) sb.Append(" ");
-                sb.Append(text);
-            }
-        }
-
-        topLeft.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pars " + sb.ToString() + "}";
-
-        int toColSpan = maxCol - minCol + 1;
-        int toRowSpan = maxRow - minRow + 1;
-
-        PushAction(new CellMergeAction(topLeft, topLeft.CellColSpan, topLeft.CellRowSpan, toColSpan, toRowSpan, hidden), _page);
+        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))
+            return;
+        _gridDirty = true;
         ReflowTableCells(table);
         ClearSelection();
         _canvas.Invalidate();
@@ -9274,31 +9247,9 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return;
         var selected = GetSelectedTableCells(table);
-        if (selected.Count != 1) return;
-
-        var cell = selected[0];
-        if (cell.CellColSpan <= 1 && cell.CellRowSpan <= 1) return;
-
-        var restored = new List<TextElement>();
-        for (int r = 0; r < cell.CellRowSpan; r++)
-        {
-            for (int c = 0; c < cell.CellColSpan; c++)
-            {
-                if (r == 0 && c == 0) continue;
-                restored.Add(new TextElement
-                {
-                    TableId = table.Id,
-                    TableRow = cell.TableRow + r,
-                    TableCol = cell.TableCol + c,
-                    LayerKey = table.LayerKey,   // 18.10: cells share the table's layer
-                    Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pars }"
-                });
-            }
-        }
-
-        PushAction(new CellMergeAction(cell, cell.CellColSpan, cell.CellRowSpan, 1, 1, restored), _page);
-        foreach (var r in restored) _page.Texts.Add(r);
-
+        if (!TableOps.SplitCell(_page, table, selected, UndoManager, FlushAndDisarmTexts))
+            return;
+        _gridDirty = true;
         ReflowTableCells(table);
         ClearSelection();
         _canvas.Invalidate();
@@ -9308,6 +9259,7 @@ public sealed class InkSurface : UserControl
     public void TableSetSelectedCellsFill(ShapeElement table, string? fillHex)
     {
         if (_page == null) return;
+        FlushTexts();
         var selected = GetSelectedTableCells(table);
         if (selected.Count == 0) return;
 
@@ -9324,6 +9276,7 @@ public sealed class InkSurface : UserControl
     public void TableSetSelectedCellsBorder(ShapeElement table, string? borderHex, float? borderWidth)
     {
         if (_page == null) return;
+        FlushTexts();
         var selected = GetSelectedTableCells(table);
         if (selected.Count == 0) return;
 
@@ -9340,31 +9293,9 @@ public sealed class InkSurface : UserControl
     public void TableToggleHeaderRow(ShapeElement table)
     {
         if (_page == null) return;
-        PushAction(new HeaderRowAction(table, table.HeaderRow, !table.HeaderRow), _page);
-
-        // Bold/unbold text of the header row cells
-        foreach (var t in _page.Texts)
-        {
-            if (t.TableId == table.Id && t.TableRow == 0)
-            {
-                // Simple best effort to bold header cells:
-                // If it is bold (contains \b ), unbold it. Or visa-versa.
-                if (!table.HeaderRow)
-                {
-                    // Enabling header row (which is !table.HeaderRow before the undo action commits) -> make it bold!
-                    if (!t.Rtf.Contains(@"\b "))
-                    {
-                        t.Rtf = t.Rtf.Replace(@"\pars ", @"\pars \b ").Replace(@"}", @"\b0}");
-                    }
-                }
-                else
-                {
-                    // Disabling
-                    t.Rtf = t.Rtf.Replace(@"\b ", "").Replace(@"\b0", "");
-                }
-            }
-        }
-
+        if (!TableOps.ToggleHeaderRow(_page, table, UndoManager, FlushAndDisarmTexts))
+            return;
+        _gridDirty = true;
         _canvas.Invalidate();
         RebuildTextLayer();
         ContentChanged?.Invoke();
@@ -9628,13 +9559,7 @@ public sealed class InkSurface : UserControl
             // and the Win2D raster also ask, so the file cannot disagree with the
             // canvas without the canvas being wrong too.
             string boxHex = ColorUtil.ToHex(TextInkFor(t));
-            var logical = RtfRunParser.Parse(t.Rtf, 16f, "Lora");
-            // 43.2: ONE place decides what an emitter is allowed to look at.
-            // A run wearing an ink the machinery wrote is folded back to null
-            // here, and so is every run of a box that carries a whole-box colour
-            // - 25.2's field-wins-over-the-RTF rule, reaching the exporters. Do
-            // this once, at the boundary, and the emitters stay dumb.
-            RtfRunParser.ResolveChosenColours(logical, t.TextColor is { Length: > 0 });
+            var logical = TableOps.ParseCellRuns(_page, t, 16f, "Lora");
             // wrap at the box width less the 4px inset DrawTextElement lays out with
             var visual = WrapRunLines(logical, Math.Max(60, t.Width) - 8);
             float prevSize = 16f;
@@ -9806,98 +9731,10 @@ public sealed class InkSurface : UserControl
         return new Rect(x, y, Math.Max(a.Right, b.Right) - x, Math.Max(a.Bottom, b.Bottom) - y);
     }
 
-    // Best-effort RTF → plain text with \par as newlines; also pulls the first
+    // Best-effort RTF -> plain text with \par as newlines; also pulls the first
     // \fsN font size. Skips the fonttbl/colortbl header groups.
     private static string RtfToPlainText(string rtf, out float fontSize, out string fontFamily)
-    {
-        fontSize = 16f;
-        fontFamily = "Lora";
-        if (string.IsNullOrEmpty(rtf)) return "";
-
-        int tblIdx = rtf.IndexOf("{\\fonttbl");
-        if (tblIdx >= 0)
-        {
-            int endTbl = rtf.IndexOf('}', tblIdx);
-            if (endTbl > tblIdx)
-            {
-                string tbl = rtf[tblIdx..endTbl];
-                int sem = tbl.IndexOf(';');
-                if (sem > 0)
-                {
-                    int start = sem;
-                    while (start > 0 && tbl[start - 1] != ' ' && tbl[start - 1] != '}') start--;
-                    var foundFont = tbl[start..sem].Trim();
-                    if (!string.IsNullOrEmpty(foundFont)) fontFamily = foundFont;
-                }
-            }
-        }
-        var sb = new System.Text.StringBuilder();
-        bool sizeFound = false;
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{')
-            {
-                // skip header groups entirely: {\fonttbl...} {\colortbl...} {\*\...}
-                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
-                {
-                    if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
-                    {
-                        int depth = 0;
-                        for (; i < rtf.Length; i++)
-                        {
-                            if (rtf[i] == '{') depth++;
-                            else if (rtf[i] == '}' && --depth == 0) break;
-                        }
-                        break;
-                    }
-                }
-                continue;
-            }
-            if (c == '}') continue;
-            if (c == '\\')
-            {
-                if (i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
-                {
-                    sb.Append(rtf[i + 1]);
-                    i++;
-                    continue;
-                }
-                if (i + 3 < rtf.Length && rtf[i + 1] == '\'' &&
-                    byte.TryParse(rtf.AsSpan(i + 2, 2), System.Globalization.NumberStyles.HexNumber, null, out byte bv))
-                {
-                    sb.Append((char)bv);
-                    i += 3;
-                    continue;
-                }
-                i++;
-                int ws = i;
-                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
-                string word = rtf[ws..i];
-                int ns = i;
-                while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                string num = rtf[ns..i];
-                if (i >= rtf.Length || rtf[i] != ' ') i--;
-                if (word is "par" or "line") sb.Append('\n');
-                else if (word == "fs" && !sizeFound && int.TryParse(num, out int hp) && hp > 4)
-                {
-                    fontSize = hp / 2f;
-                    sizeFound = true;
-                }
-                else if (word == "u" && int.TryParse(num, out int uc))
-                {
-                    sb.Append((char)Math.Abs(uc));
-                    if (i + 1 < rtf.Length) i++;   // skip the '?' substitute
-                }
-                continue;
-            }
-            if (c is '\r' or '\n') continue;
-            sb.Append(c);
-        }
-        var cleaned = string.Join('\n',
-            sb.ToString().Split('\n').Select(l => System.Text.RegularExpressions.Regex.Replace(l, " {2,}", " ").Trim()));
-        return cleaned.Trim('\n');
-    }
+        => TableOps.RtfToPlainText(rtf, out fontSize, out fontFamily);
 
     private static PdfVectorPath LinePath(double x0, double y0, double x1, double y1, string color, float width)
         => new(new List<(float X, float Y)> { ((float)x0, (float)y0), ((float)x1, (float)y1) }, color, width, false, 1f);
@@ -10248,7 +10085,9 @@ public sealed class InkSurface : UserControl
         // Only when the box HAS a colour. A box that has never been given one is
         // left exactly as it was, so the per-run colours the format bar's own
         // picker can set still show, and no existing note changes.
+        bool isHeaderCell = TableOps.IsHeaderCell(_page, t);
         if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+        if (isHeaderCell) StampHeaderBold(box);
 
         // 43.1: AND PUT THE RUN COLOURS BACK ONCE THE TEMPLATE HAS APPLIED.
         //
@@ -10310,6 +10149,7 @@ public sealed class InkSurface : UserControl
                 // a box that has a whole-box colour is re-stamped after the
                 // words go back in exactly as it was on the way through above.
                 if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+                if (isHeaderCell) StampHeaderBold(box);
                 if (GeometryProbe.On)
                     GeometryProbe.Write("[3.3]", $"id={t.Id} RESTORED");
             }
@@ -10738,28 +10578,7 @@ public sealed class InkSurface : UserControl
         }
     }
 
-    private static string StripRtf(string rtf)
-    {
-        if (string.IsNullOrEmpty(rtf)) return "";
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{' || c == '}') continue;
-            if (c == '\\')
-            {
-                i++;
-                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
-                if (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i])))
-                    while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                if (i < rtf.Length && rtf[i] != ' ') i--;
-                continue;
-            }
-            if (c is '\r' or '\n') { sb.Append(' '); continue; }
-            sb.Append(c);
-        }
-        return sb.ToString().Trim();
-    }
+    private static string StripRtf(string rtf) => TableOps.RtfToPlainText(rtf);
 
     private void OnCanvasDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -10775,6 +10594,7 @@ public sealed class InkSurface : UserControl
             if (shape.Kind == ShapeKind.Table && tapPlan.IsDrawn(shape.LayerKey) &&
                 HitTableDivider(shape, pos, Math.Max(12f, 8f / ViewZoom), out int col, out int row))
             {
+                FlushTexts();
                 if (col > 0)
                 {
                     int targetCol = col - 1; // Double tap divider col -> resizes column col-1
@@ -10952,7 +10772,13 @@ public sealed class InkSurface : UserControl
                             string txt = StripRtf(t.Rtf);
                             if (string.IsNullOrEmpty(txt)) continue;
                             using var layout = new CanvasTextLayout(device, txt,
-                                new CanvasTextFormat { FontSize = 16f },
+                                new CanvasTextFormat
+                                {
+                                    FontSize = 16f,
+                                    FontWeight = TableOps.IsHeaderCell(page, t)
+                                        ? Microsoft.UI.Text.FontWeights.Bold
+                                        : Microsoft.UI.Text.FontWeights.Normal
+                                },
                                 (float)Math.Max(24, t.Width), 4000);
                             ds.DrawTextLayout(layout, (float)t.X, (float)t.Y, ThumbFade(textCol, lm));
                             break;

@@ -1416,37 +1416,109 @@ public class CellStyleAction : IPageAction
     public void Undo(NotePage page) { _cell.FillColor = _fromFill; _cell.BorderColor = _fromBorder; _cell.BorderWidth = _fromBorderW; }
 }
 
-// Merges or splits table cells by adjusting span properties.
+// Merges table cells by adjusting span properties, snapshotting/restoring the
+// top-left cell's RTF and width, and removing/restoring the covered cells.
 public class CellMergeAction : IPageAction
 {
     private readonly TextElement _cell;
     private readonly int _fromColSpan, _toColSpan, _fromRowSpan, _toRowSpan;
-    private readonly List<TextElement> _hiddenTexts;    // texts removed on merge, restored on split
-    public CellMergeAction(TextElement cell, int fromColSpan, int fromRowSpan,
-        int toColSpan, int toRowSpan, List<TextElement> hiddenTexts)
+    private readonly string _fromRtf, _toRtf;
+    private readonly double _fromWidth, _toWidth;
+    private readonly List<TextElement> _hiddenTexts;
+    public CellMergeAction(
+        TextElement cell,
+        int fromColSpan,
+        int fromRowSpan,
+        int toColSpan,
+        int toRowSpan,
+        List<TextElement> hiddenTexts,
+        string? fromRtf = null,
+        string? toRtf = null,
+        double? fromWidth = null,
+        double? toWidth = null)
     {
         _cell = cell;
         _fromColSpan = fromColSpan; _toColSpan = toColSpan;
         _fromRowSpan = fromRowSpan; _toRowSpan = toRowSpan;
         _hiddenTexts = hiddenTexts;
+        _fromRtf = fromRtf ?? cell.Rtf ?? "";
+        _toRtf = toRtf ?? cell.Rtf ?? "";
+        _fromWidth = fromWidth ?? cell.Width;
+        _toWidth = toWidth ?? cell.Width;
     }
-    public string Description => _toColSpan > 1 || _toRowSpan > 1 ? "Merge cells" : "Split cell";
+    public string Description => "Merge cells";
     public void Do(NotePage page)
     {
-        _cell.CellColSpan = _toColSpan; _cell.CellRowSpan = _toRowSpan;
+        _cell.CellColSpan = _toColSpan;
+        _cell.CellRowSpan = _toRowSpan;
+        _cell.Rtf = _toRtf;
+        _cell.Width = _toWidth;
         foreach (var t in _hiddenTexts) page.Texts.Remove(t);
     }
     public void Undo(NotePage page)
     {
-        _cell.CellColSpan = _fromColSpan; _cell.CellRowSpan = _fromRowSpan;
-        page.Texts.AddRange(_hiddenTexts);
+        _cell.CellColSpan = _fromColSpan;
+        _cell.CellRowSpan = _fromRowSpan;
+        _cell.Rtf = _fromRtf;
+        _cell.Width = _fromWidth;
+        foreach (var t in _hiddenTexts)
+        {
+            if (!page.Texts.Contains(t))
+                page.Texts.Add(t);
+        }
     }
 }
 
-// Toggles bold header row on a table.
+// Splits a merged table cell back into 1x1 cells; Do adds the newly created
+// cells and Undo removes those exact cells while restoring the original span.
+public class CellSplitAction : IPageAction
+{
+    private readonly TextElement _cell;
+    private readonly int _fromColSpan, _fromRowSpan;
+    private readonly double _fromWidth, _toWidth;
+    private readonly List<TextElement> _createdCells;
+    public CellSplitAction(
+        TextElement cell,
+        int fromColSpan,
+        int fromRowSpan,
+        List<TextElement> createdCells,
+        double? fromWidth = null,
+        double? toWidth = null)
+    {
+        _cell = cell;
+        _fromColSpan = fromColSpan;
+        _fromRowSpan = fromRowSpan;
+        _createdCells = createdCells;
+        _fromWidth = fromWidth ?? cell.Width;
+        _toWidth = toWidth ?? cell.Width;
+    }
+    public string Description => "Split cell";
+    public void Do(NotePage page)
+    {
+        _cell.CellColSpan = 1;
+        _cell.CellRowSpan = 1;
+        _cell.Width = _toWidth;
+        foreach (var t in _createdCells)
+        {
+            if (!page.Texts.Contains(t))
+                page.Texts.Add(t);
+        }
+    }
+    public void Undo(NotePage page)
+    {
+        _cell.CellColSpan = _fromColSpan;
+        _cell.CellRowSpan = _fromRowSpan;
+        _cell.Width = _fromWidth;
+        foreach (var t in _createdCells)
+            page.Texts.Remove(t);
+    }
+}
+
+// Toggles bold header row on a table; TouchesText is true so Undo/Redo
+// rebuilds the XAML text layer to reflect the updated header-row bold state.
 public class HeaderRowAction : IPageAction
 {
-    public bool TouchesText => false;
+    public bool TouchesText => true;
 
     private readonly ShapeElement _table;
     private readonly bool _from, _to;
