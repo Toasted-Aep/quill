@@ -1,0 +1,136 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- DATA-SAFETY WAVE A, PROVED (cloud data-safety audit findings 8, 10, 11, 12,
+       17; docs/CONCEPTS-REF-2026-08-07.md section 62).
+
+       A HEADLESS harness over the REAL sources, <Compile Include>d straight out of
+       src/Quill (NoteModels, LayerModels, LibraryStore, SyncLog, DataSafety,
+       TextFlushPolicy): nothing here is a copy of the logic under test. Every file
+       it creates lives under %TEMP% in a folder it makes and removes; it redirects
+       LibraryStore's ANCHOR into that folder through the store's private test seam
+       (reached by reflection, as tools/LayerRoundTrip does for QUILL_DATA_FOLDER).
+
+       NOT InvariantGlobalization, on purpose: the shipped app runs on ICU.
+
+       NEGATIVE CONTROLS. Build with -p:Control=<name> and the project compiles a
+       MUTATED COPY of the shipping file (written to obj/, the shipping file is never
+       touched) with exactly one fix switched back off. Each mutant must COMPILE and
+       then turn the matching checks red; a mutant that does not compile proves
+       nothing, so the target fails the build if its text was not found exactly once.
+       The match is done on text with the line endings normalised.
+
+         LibraryStore.cs
+           folder        - finding 12: CheckConfiguredFolder never stops a load
+           parked        - finding 8: CheckParkedCopy never stops a load
+           pendingdelete - finding 8: a good save deletes a parked copy it did not park
+           iofallback    - finding 17: a READ error is treated as a parse error again
+           settingsio    - finding 17: a settings.json READ error falls to settings.json.bak again
+           noreset       - "Try again" no longer forgets the cached settings
+           noadopt       - finding 11: Load no longer re-attaches orphaned takes
+         DataSafety.cs
+           nocap         - finding 10: no maximum delay on the autosave debounce
+           sessionend    - finding 10: a CANCELLED session end is acted on
+           parkedorder   - finding 8: "newer" compares the wrong way round
+           adoptany      - finding 11: a take replaces a recording the page already has
+           adoptempty    - finding 11: a zero-length placeholder is adopted
+
+       Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>DataSafetyProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <StoreSrc>..\..\src\Quill\Services\LibraryStore.cs</StoreSrc>
+    <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
+    <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
+    <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
+    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt'">true</StoreMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty'">true</SafetyMutated>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
+    <Compile Include="$(SafetySrc)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' != 'true'" />
+    <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
+    <Compile Include="$(SafetyMut)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' == 'true'" />
+  </ItemGroup>
+
+  <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Dest ParameterType="System.String" Required="true" />
+      <Find ParameterType="System.String" Required="true" />
+      <Replace ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text = System.IO.File.ReadAllText(Source).Replace("\r\n", "\n");
+        var find = Find.Replace("\r\n", "\n");
+        var replace = Replace.Replace("\r\n", "\n");
+        int at = text.IndexOf(find, System.StringComparison.Ordinal);
+        if (at < 0 || text.IndexOf(find, at + 1, System.StringComparison.Ordinal) >= 0)
+        {
+            Log.LogError("negative control: the text to mutate was not found exactly once in " + Source + ": " + Find);
+            return false;
+        }
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Dest));
+        System.IO.File.WriteAllText(Dest, text.Replace(find, replace), new System.Text.UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="MutateSources" BeforeTargets="CoreCompile" Condition="'$(Control)' != ''">
+    <!-- LibraryStore.cs -->
+    <MutateFile Condition="'$(Control)' == 'folder'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (string.IsNullOrWhiteSpace(f)) return null;"
+                Replace="if (string.IsNullOrWhiteSpace(f) || true) return null;" />
+    <MutateFile Condition="'$(Control)' == 'parked'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (state.Kind != ParkedCopyKind.Newer) return null;"
+                Replace="if (state.Kind != ParkedCopyKind.Newer || true) return null;" />
+    <MutateFile Condition="'$(Control)' == 'pendingdelete'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (_parkedThisSession)"
+                Replace="if (_parkedThisSession || true)" />
+    <MutateFile Condition="'$(Control)' == 'iofallback'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="return new ReadOutcome(ReadKind.IoError, null,"
+                Replace="return new ReadOutcome(ReadKind.Unparsable, null," />
+    <MutateFile Condition="'$(Control)' == 'settingsio'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="SettingsReadError = true;"
+                Replace="SettingsReadError = false; if (p == SettingsPath &amp;&amp; File.Exists(SettingsPath + &quot;.bak&quot;)) continue;" />
+    <MutateFile Condition="'$(Control)' == 'noreset'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="_settings = null;" Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'noadopt'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (!seeded)" Replace="if (false &amp;&amp; !seeded)" />
+    <!-- DataSafety.cs -->
+    <MutateFile Condition="'$(Control)' == 'nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="var d = debounce &lt; untilCap ? debounce : untilCap;"
+                Replace="var d = debounce;" />
+    <MutateFile Condition="'$(Control)' == 'sessionend'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="WM_ENDSESSION =&gt; wParam != 0 ? SessionEndAction.EndSession : SessionEndAction.Ignore,"
+                Replace="WM_ENDSESSION =&gt; SessionEndAction.EndSession," />
+    <MutateFile Condition="'$(Control)' == 'parkedorder'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="pending &gt; lib ? ParkedCopyKind.Newer : ParkedCopyKind.Older"
+                Replace="pending &lt; lib ? ParkedCopyKind.Newer : ParkedCopyKind.Older" />
+    <MutateFile Condition="'$(Control)' == 'adoptany'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (Exists(current))"
+                Replace="if (Exists(current) &amp;&amp; current == null)" />
+    <MutateFile Condition="'$(Control)' == 'adoptempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!HasContent(f)) continue;"
+                Replace="if (!HasContent(f) &amp;&amp; false) continue;" />
+  </Target>
+
+</Project>
