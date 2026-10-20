@@ -15,11 +15,11 @@ namespace Quill.Services;
 //
 // Defaults 1-5 below are the orchestrator's (DATA-SAFETY-DEFAULTS-FOR-OWNER,
 // 2026-10-14), labelled so where they are applied; THE OWNER ACCEPTED ALL FIVE ON
-// 2026-10-19. Two defaults were added in the fix round and are orchestrator defaults
-// the owner has not seen yet, which he may overrule: a page whose audio path moved
-// with the data folder is re-pointed at the same file name in this library's audio
-// folder with its start tick kept (AudioTakeAdoption), and library writes coalesce
-// to one in flight plus the latest snapshot (LibraryStore.EnqueueWrite).
+// 2026-10-19. Two defaults were added in the fix round and THE OWNER ACCEPTED BOTH
+// ON 2026-10-19 TOO: a page whose audio path moved with the data folder is
+// re-pointed at the same file name in this library's audio folder with its start
+// tick kept (AudioTakeAdoption), and library writes coalesce to one in flight plus
+// the latest snapshot (LibraryStore.EnqueueWrite).
 // =============================================================================
 
 /// <summary>Finding 10: a MAXIMUM DELAY on top of the autosave debounce.
@@ -288,8 +288,8 @@ public static class ParkedCopy
 /// <item>A page that names a recording whose path is gone, where THE SAME FILE NAME
 /// is in this library's audio folder with content, is re-pointed at that file
 /// (<see cref="Result.Repointed"/>) and its <c>AudioStartTicks</c> is KEPT, so the
-/// ink still follows the audio. <i>Orchestrator default (round 2), the owner may
-/// overrule.</i> It never picks another take.</item>
+/// ink still follows the audio. <i>Orchestrator default (round 2), accepted by the
+/// owner on 2026-10-19.</i> It never picks another take.</item>
 /// <item>Anything else - a name that is not in the audio folder, a zero-length
 /// file of that name - is LEFT UNTOUCHED and reported
 /// (<see cref="Result.LeftAlone"/>); the page keeps its path and its ticks.

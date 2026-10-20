@@ -33,6 +33,14 @@
 //                   only snapshots, K7/K8 two wrong-failure messages, the ShutdownBlockReason
 //                   state (fakes that fail, two threads, the real API), the session-end
 //                   pins, and the write queue (one in flight + the latest snapshot).
+//   ROUND 3 (the fix-round review's minors): K28 (a readable parked copy beside no
+//                   library.json writes nothing at the stop, byte-compared; the repair is noted
+//                   when the chosen copy is really loaded), the block-reason marshalling
+//                   (UiThreadCall.Dispatch with a fake dispatcher, then the whole chain on a real
+//                   window read back with ShutdownBlockReasonQuery), the real SessionEndHook's
+//                   thread guard on a window the harness owns, and the veil's title / hint /
+//                   buttons (LibraryStore.VeilFor) and the Re-linked / Recovered status
+//                   (AudioTakeAdoption.Announce) driven over every load-stop state.
 //   7.  SOURCE PINS they catch deletion, gross edits and some added calls; they do
 //                   not prove the wiring. The SCREEN RUN is the wiring gate.
 //
@@ -461,7 +469,7 @@ Run("f10 block-reason marshalling", () =>
 
 Run("f10 write queue", () =>
 {
-    // ROUND 2, item 7 (orchestrator default, the owner may overrule): ONE write in flight plus the LATEST
+    // ROUND 2, item 7 (orchestrator default, accepted by the owner on 2026-10-19): ONE write in flight plus the LATEST
     // snapshot waiting. The old chain kept every queued snapshot, each a whole-library string.
     var (root, anchor, data) = Case("f10-queue");
     Directory.CreateDirectory(data);
@@ -499,7 +507,8 @@ Run("f10 write queue", () =>
         int depth = (int)Field("_writesInFlight").GetValue(null)!;
         Check("f10 queue: 8 saves against a held library.json return at once (the caller is never made to wait for the retries)", calls < 2500, calls + " ms");
         Check("f10 queue: ...and there is ONE writer, not 8 queued writes", depth == 1 && LibraryStore.WriteInFlight, "depth " + depth);
-        Check("f10 queue: ...the snapshots between were superseded in memory instead of piling up (>= 5 of 7 possible)",
+        // 8 saves: the first snapshot is written and the last is written afterwards, so at most 6 can be superseded (6 in every run measured)
+        Check("f10 queue: ...the snapshots between were superseded in memory instead of piling up (>= 5 of the 6 possible)",
               LibraryStore.SupersededWrites - sup1 >= 5, (LibraryStore.SupersededWrites - sup1) + " superseded");
         LibraryStore.Flush();
         Check("f10 queue: Flush waits for the writer AND the snapshot waiting behind it (nothing in flight afterwards)", !LibraryStore.WriteInFlight);

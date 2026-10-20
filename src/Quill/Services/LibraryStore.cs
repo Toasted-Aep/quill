@@ -1412,8 +1412,8 @@ public static class LibraryStore
     }
 
     // ---- the write queue (round 2, item 7) -----------------------------------------
-    // ORCHESTRATOR DEFAULT (the owner may overrule): ONE write in flight plus the
-    // LATEST snapshot waiting, never a growing chain.
+    // ORCHESTRATOR DEFAULT (accepted by the owner on 2026-10-19): ONE write in flight
+    // plus the LATEST snapshot waiting, never a growing chain.
     //
     // The 10 s autosave cap (finding 10) means continuous work now queues a full
     // library write every ~10 s, and the old queue (a ContinueWith chain) kept every
