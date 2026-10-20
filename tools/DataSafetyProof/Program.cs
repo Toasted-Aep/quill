@@ -365,6 +365,100 @@ Run("f10 block state", () =>
     finally { Quill.Tools.TestWindow.Destroy(win); }
 });
 
+// ROUND 3, item 2: WHERE the block-reason call runs. A fake dispatcher (this, the main thread, is the "UI"
+// thread; a queue stands in for DispatcherQueue.TryEnqueue and is pumped by hand), then the whole chain on a
+// real window with Windows asked what it holds.
+Run("f10 block-reason marshalling", () =>
+{
+    int uiId = Environment.CurrentManagedThreadId;
+    var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+    bool accept = true;
+    Func<Action, bool> post = a => { if (!accept) return false; posted.Enqueue(a); return true; };
+    bool Pump(Func<bool> done, int ms)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!done() && sw.ElapsedMilliseconds < ms)
+        {
+            while (posted.TryDequeue(out var a)) a();
+            Thread.Sleep(5);
+        }
+        return done();
+    }
+
+    // on the owner thread the call runs here and now, and nothing is posted
+    int ran = 0; int ranOn = -1;
+    Action work = () => { ran++; ranOn = Environment.CurrentManagedThreadId; };
+    var r1 = UiThreadCall.Dispatch(Environment.CurrentManagedThreadId == uiId, work, post);
+    Check("f10 marshal: on the owner thread the call runs inline, on that thread, and nothing is posted",
+          r1 == UiRoute.RanHere && ran == 1 && ranOn == uiId && posted.IsEmpty, r1 + " ran=" + ran);
+
+    // from another thread it is posted, NOT run there, and runs on the owner thread when the dispatcher pumps
+    ran = 0; ranOn = -1; int workerId = -1; UiRoute r2 = UiRoute.RanHere; int ranOnWorkerReturn = -1;
+    var tw = new Thread(() =>
+    {
+        workerId = Environment.CurrentManagedThreadId;
+        r2 = UiThreadCall.Dispatch(Environment.CurrentManagedThreadId == uiId, work, post);
+        ranOnWorkerReturn = ran;
+    });
+    tw.Start(); tw.Join();
+    Check("f10 marshal: from the writer thread the call is POSTED and has not run when Dispatch returns",
+          r2 == UiRoute.Posted && ranOnWorkerReturn == 0 && posted.Count == 1, r2 + " ran=" + ranOnWorkerReturn + " queued=" + posted.Count);
+    Pump(() => posted.IsEmpty, 2000);
+    Check("f10 marshal: ...and when the dispatcher pumps it runs once, on the owner thread, never on the writer thread",
+          ran == 1 && ranOn == uiId && ranOn != workerId, "ran=" + ran + " on=" + ranOn + " writer=" + workerId);
+
+    // a dispatcher that refuses the post (it is shutting down): reported, and the call is not run on this thread
+    accept = false; ran = 0; UiRoute r3 = UiRoute.RanHere;
+    var t3 = new Thread(() => { r3 = UiThreadCall.Dispatch(false, work, post); });
+    t3.Start(); t3.Join();
+    Check("f10 marshal: a refused post is reported as refused and the call is not run on the calling thread", r3 == UiRoute.PostRefused && ran == 0, r3 + " ran=" + ran);
+    accept = true;
+
+    // the whole chain, as the window wires it: the UI thread (this one) owns a REAL window and the real hook; the
+    // real LibraryStore raises the in-flight signal from the UI thread (Save) and from its writer thread (the end of
+    // the write); the handler is MainWindow.OnLibraryWriteInFlight's body. Windows is asked what it holds.
+    var (root, anchor, data) = Case("f10-marshal");
+    Directory.CreateDirectory(data);
+    WriteSettings(anchor, data);
+    string libPath = Path.Combine(data, "library.json");
+    WriteLib(libPath, Lib("A"));
+    ResetStore(anchor);
+    var lib = LibraryStore.Load();
+    LibraryStore.EnableSaving();
+    var win = Quill.Tools.TestWindow.Create();
+    Quill.Helpers.SessionEndHook? hk = null;
+    Action<bool>? handler = null;
+    try
+    {
+        hk = new Quill.Helpers.SessionEndHook(win, (m, w) => { });
+        handler = _ => UiThreadCall.Dispatch(Environment.CurrentManagedThreadId == uiId,
+                                             () => hk.SetBlocked(() => LibraryStore.WriteInFlight), post);
+        LibraryStore.WriteInFlightChanged += handler;
+        const string Reason = "Quill is saving your notes.";
+        Check("f10 marshal (real window): idle, Windows holds no reason", Quill.Tools.TestWindow.Reason(win) == null);
+        using (var hold = Hold(libPath))
+        {
+            LibraryStore.Save(lib);              // UI thread: the 'write started' signal runs inline
+            Check("f10 marshal (real window): while a write is in flight Windows reports the reason registered",
+                  Quill.Tools.TestWindow.Reason(win) == Reason, Quill.Tools.TestWindow.Reason(win) ?? "(none)");
+            Thread.Sleep(350);
+            Pump(() => false, 50);
+            Check("f10 marshal (real window): ...and still while the retries run", LibraryStore.WriteInFlight && Quill.Tools.TestWindow.Reason(win) == Reason);
+        }                                         // the hold is released while the writer is still retrying: the write lands
+        bool gone = Pump(() => Quill.Tools.TestWindow.Reason(win) == null, 15000);
+        Check("f10 marshal (real window): after the write lands (the writer thread's signal, posted, run by the owner) Windows holds nothing",
+              gone && !LibraryStore.WriteInFlight && !hk.Blocked, "reason=" + (Quill.Tools.TestWindow.Reason(win) ?? "(none)") + " inflight=" + LibraryStore.WriteInFlight);
+        LibraryStore.Flush();
+        Check("f10 marshal (real window): ...and after Flush too", Quill.Tools.TestWindow.Reason(win) == null && !hk.Blocked);
+    }
+    finally
+    {
+        if (handler != null) LibraryStore.WriteInFlightChanged -= handler;
+        hk?.Dispose();
+        Quill.Tools.TestWindow.Destroy(win);
+    }
+});
+
 Run("f10 write queue", () =>
 {
     // ROUND 2, item 7 (orchestrator default, the owner may overrule): ONE write in flight plus the LATEST
@@ -1456,10 +1550,14 @@ Run("pins", () =>
 
     // finding 10, round 2: ShutdownBlockReason only on the window's own thread, state only on success
     int ob0 = main.IndexOf("private void OnLibraryWriteInFlight(bool _)", StringComparison.Ordinal);
-    string onFlight = ob0 < 0 ? "" : main.Substring(ob0, Math.Min(700, main.Length - ob0));
-    Check("pin f10 (round 2): the writer thread's 'write over' notification is posted to the window's dispatcher, not acted on there",
-          onFlight.Contains("DispatcherQueue.HasThreadAccess") && onFlight.Contains("DispatcherQueue.TryEnqueue(() => _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight));"),
+    string onFlight = ob0 < 0 ? "" : main.Substring(ob0, Math.Min(1000, main.Length - ob0));
+    Check("pin f10 (round 2, round 3): the writer thread's 'write over' notification goes through UiThreadCall.Dispatch with the window's own HasThreadAccess and a post to its dispatcher",
+          onFlight.Contains("UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess,\n") &&
+          onFlight.Contains("() => _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight),\n") &&
+          onFlight.Contains("work => DispatcherQueue.TryEnqueue(() => work()));") && !onFlight.Contains("||"),
           onFlight.Length + " chars");
+    Check("pin f10 (round 3): the helper runs inline only on the owner thread and posts everywhere else",
+          safety.Contains("if (onOwnerThread) { call(); return UiRoute.RanHere; }") && safety.Contains("return post(call) ? UiRoute.Posted : UiRoute.PostRefused;"));
     Check("pin f10 (round 2): the hook's Create and Destroy live only inside ShutdownBlockState delegates built on the window's thread; no state is set outside it",
           hook.Contains("new Quill.Services.ShutdownBlockState(") && hook.Contains("_uiThread = Environment.CurrentManagedThreadId;") &&
           hook.Contains("destroy: () => ShutdownBlockReasonDestroy(_hwnd)") && hook.Contains("public bool SetBlocked(Func<bool> wanted) => _state.Reconcile(wanted);") &&

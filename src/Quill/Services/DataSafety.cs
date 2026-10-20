@@ -140,6 +140,30 @@ public sealed class ShutdownBlockState
     }
 }
 
+/// <summary>Round 3 (fix-round reviewer, minor 2): WHERE a call that must run on the window's thread
+/// runs. The block-reason notification arrives on LibraryStore's writer thread (the "write over"
+/// signal) or on the UI thread (the "write started" signal), and both Win32 calls may be made only
+/// on the window's thread, so: on the owning thread the call runs inline, anywhere else it is
+/// POSTED to the owner's dispatcher and never run here. The decision used to be an
+/// <c>if (DispatcherQueue.HasThreadAccess)</c> inside MainWindow, which nothing could drive: with
+/// <c>|| true</c> the writer thread's "write over" call ran on the writer thread, was refused by
+/// <see cref="ShutdownBlockState"/>, and left the reason registered for good. It is a function of
+/// three things now, so tools/DataSafetyProof drives it with a fake dispatcher; MainWindow's one
+/// call to it is pinned, and the screen run observes the real reason (ShutdownBlockReasonQuery).</summary>
+public enum UiRoute { RanHere, Posted, PostRefused }
+
+public static class UiThreadCall
+{
+    /// <param name="onOwnerThread">True on the thread that owns the window (DispatcherQueue.HasThreadAccess).</param>
+    /// <param name="call">What must run on the owner thread.</param>
+    /// <param name="post">Queues the call on the owner's dispatcher; false when the dispatcher refused it.</param>
+    public static UiRoute Dispatch(bool onOwnerThread, Action call, Func<Action, bool> post)
+    {
+        if (onOwnerThread) { call(); return UiRoute.RanHere; }
+        return post(call) ? UiRoute.Posted : UiRoute.PostRefused;
+    }
+}
+
 /// <summary>Finding 8: a save that <c>File.Replace</c> could not land is PARKED
 /// as <c>library.pending.json</c> (a flushed, complete copy). Nothing used to
 /// read it back, and the next good save deleted it.

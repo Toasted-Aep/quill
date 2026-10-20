@@ -2386,10 +2386,10 @@ public sealed partial class MainWindow : Window
     private void OnLibraryWriteInFlight(bool _)
     {
         if (_sessionEnd == null) return;
-        if (DispatcherQueue.HasThreadAccess)
-            _sessionEnd.SetBlocked(() => LibraryStore.WriteInFlight);
-        else
-            DispatcherQueue.TryEnqueue(() => _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight));
+        // Round 3: the inline-or-post decision is UiThreadCall.Dispatch (driven by the harness with a fake dispatcher)
+        UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess,
+            () => _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight),
+            work => DispatcherQueue.TryEnqueue(() => work()));
     }
 
     /// <summary>§56: <paramref name="releasing"/> is true only where every live

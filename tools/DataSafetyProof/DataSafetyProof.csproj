@@ -49,6 +49,8 @@
            statusrecovered - finding 11 round 2 (e): a re-pointed page is announced as "Recovered"
            blockstate    - finding 10 round 2: the block-reason state is recorded even when the Win32 call failed
            blockthread   - finding 10 round 2: the block-reason call is made from any thread
+           dispatchinline- round 3 (reviewer minor 2): the block-reason call runs inline on every thread (never posted)
+           dispatchnever - round 3 (reviewer minor 2): the block-reason call is always posted, even on the owner thread
            adoptempty    - finding 11: a zero-length placeholder is adopted
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
@@ -73,7 +75,7 @@
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -196,6 +198,12 @@
     <MutateFile Condition="'$(Control)' == 'blockthread'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (!onThread) return false;"
                 Replace="if (false &amp;&amp; !onThread) return false;" />
+    <MutateFile Condition="'$(Control)' == 'dispatchinline'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (onOwnerThread) { call(); return UiRoute.RanHere; }"
+                Replace="if (onOwnerThread || true) { call(); return UiRoute.RanHere; }" />
+    <MutateFile Condition="'$(Control)' == 'dispatchnever'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (onOwnerThread) { call(); return UiRoute.RanHere; }"
+                Replace="if (onOwnerThread &amp;&amp; false) { call(); return UiRoute.RanHere; }" />
     <MutateFile Condition="'$(Control)' == 'statusrecovered'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="Re-linked the recording for"
                 Replace="Recovered a recording for" />
