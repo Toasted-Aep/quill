@@ -1,10 +1,11 @@
-// CONCEPTS-REF 59.68 to 59.70 - SCREEN DEFECTS ROUND 10, the decisions the models make, on the REAL models.
+// CONCEPTS-REF 59.68 to 59.72 - SCREEN DEFECTS ROUNDS 10 AND 11, the decisions the models make, on the REAL models.
 // See Round10Proof.csproj for what runs, what does not, and the list of negative controls.
 
 using System.Globalization;
 using System.Text.Json;
 using Quill.Models;
 using Quill.Services;
+using QuillProof;
 
 int fails = 0, checks = 0;
 void Check(string name, bool ok, string detail = "")
@@ -26,8 +27,14 @@ void Check(string name, bool ok, string detail = "")
 // the deletion are the SHIPPED CutTarget, the real RemoveMixedAction / RemoveShapesAction and the real
 // UndoRedoManager, on a real NotePage. The surface's own live-selection bookkeeping is the one thing
 // not run (InkSurface is Win2D): it is pinned in tools/PasteProof part D.
+//
+// ROUND 11 (59.72): the round 10 review found that "exactly what it copied" was false with an active shape AND a
+// multi-selection both set (a table clicked, then "Select this row"): the copy cloned the row's cells, the cut
+// captured the table. WHAT a copy holds is now ONE decision (CanvasSubject.Of) that the copy clones from
+// (CanvasSubject.Copy) and the cut captures (CutTarget.Capture(subject)); A10b is corrected and A12 to A14 run the
+// copy and the cut side by side over every selection state.
 // =====================================================================================================
-Console.WriteLine("Part A: a cut deletes exactly what it copied (round 10, 59.68)");
+Console.WriteLine("Part A: a cut deletes exactly what it copied (round 10, 59.68; round 11, 59.72)");
 
 PenStroke St(float x, bool locked = false)
 {
@@ -92,6 +99,30 @@ CutTarget.CutPlan? PlanFor(CutTarget t, NotePage page)
 #endif
 }
 
+// ROUND 11 (59.72): the two sides of one cut, each from the ONE subject the surface's CopySelection made.
+CanvasSubject SubjectOf(Sel s) => CanvasSubject.Of(s.S, s.H, s.T, s.Active);
+// the copy side: what the canvas clipboard is filled with (CanvasSubject.Copy)
+CanvasSubject.Held? CopySideOf(CanvasSubject subject)
+{
+    var held = subject.Copy();
+#if NEGATIVE_COPYDROPS
+    // the review's mutant X9: the copy leaves its first stroke out (the cut still deletes it)
+    if (held?.Strokes is { Count: > 0 }) held = held with { Strokes = held.Strokes.Skip(1).ToList() };
+#endif
+    return held;
+}
+// the cut side: what the cut captures at the key press
+CutTarget CutSideOf(Sel s, CanvasSubject subject)
+{
+#if NEGATIVE_COPYACTIVEFIRST
+    // round 10's capture: the Delete key's order - an active shape beats a multi-selection - while the copy above
+    // took the multi-selection first
+    if (s.Active != null)
+        return CutTarget.Capture(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), s.Active));
+#endif
+    return CutTarget.Capture(subject);
+}
+
 // the sequence of a cut: the key press (capture), the push, the window in which the user may change things,
 // the push landing, the deletion. `window` changes the live selection and the page.
 (CutResult Result, NotePage Page, UndoRedoManager Undo, CutTarget.CutPlan? Plan, Sel Live) RunCut(
@@ -99,10 +130,10 @@ CutTarget.CutPlan? PlanFor(CutTarget t, NotePage page)
 {
     var undo = new UndoRedoManager();
     var live = selectedAtPress.Copy();
-    var captured = CutTarget.Capture(live.S, live.H, live.T, live.Active);    // the key press
+    var captured = CutSideOf(live, SubjectOf(live));    // the key press
     CutTarget.CutPlan? plan = null;
     var landing = new TaskCompletionSource<PushOutcome>();
-    void Delete()
+    bool Delete()
     {
 #if NEGATIVE_CUTCURRENT
         var target = CutTarget.Capture(live.S, live.H, live.T, live.Active);  // the old DeleteSelection: whatever is selected NOW
@@ -111,6 +142,7 @@ CutTarget.CutPlan? PlanFor(CutTarget t, NotePage page)
 #endif
         plan = PlanFor(target, page);
         if (plan != null) undo.Push(plan.Action, page);
+        return plan != null;
     }
     var cut = ClipboardFlow.CutAsync(() => landing.Task, () => true, Delete);
     window(live, page);                                                         // the copy is still being written
@@ -148,15 +180,15 @@ bool Same<T>(IEnumerable<T> a, params T[] b) => a.SequenceEqual(b);
 {
     var (page, s, h, t) = World();
     var r = RunCut(page, new Sel(new[] { s[1] }, Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), null), (_, p) => p.Strokes.Remove(s[1]));
-    Check("A4 every captured element is gone by the time the copy lands: nothing is deleted, no history entry is made, the cut still reports Cut (the copy did land)",
-          r.Result == CutResult.Cut && r.Plan == null && !r.Undo.CanUndo && Same(page.Strokes, s[0], s[2], s[3], s[4]));
+    Check("A4 every captured element is gone by the time the copy lands: nothing is deleted, no history entry is made, and the cut says it removed NOTHING (NothingRemoved: the copy did land, so it is not NotCut, and it must not say 'Cut.' - round 11, 59.72)",
+          r.Result == CutResult.NothingRemoved && r.Plan == null && !r.Undo.CanUndo && Same(page.Strokes, s[0], s[2], s[3], s[4]));
 }
 {
     var (page, s, h, t) = World();
     s[2].Locked = true;
     var r = RunCut(page, new Sel(new[] { s[1], s[2] }, Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), null), (_, _) => { });
-    Check("A5 a padlocked element in the cut: NOTHING is deleted and no history entry is made (the Delete key's rule: a lock that stops a drag but not a delete is not a lock)",
-          r.Plan == null && !r.Undo.CanUndo && page.Strokes.Count == 5);
+    Check("A5 a padlocked element in the cut: NOTHING is deleted and no history entry is made (the Delete key's rule: a lock that stops a drag but not a delete is not a lock), and the cut says it removed nothing instead of 'Cut.'",
+          r.Plan == null && !r.Undo.CanUndo && page.Strokes.Count == 5 && r.Result == CutResult.NothingRemoved);
     var (page2, s2, h2, t2) = World();
     t2[1].Locked = true; h2[2].Locked = true;
     var r2 = RunCut(page2, new Sel(Array.Empty<PenStroke>(), new[] { h2[2] }, new[] { t2[0] }, null), (_, _) => { });
@@ -211,10 +243,13 @@ bool Same<T>(IEnumerable<T> a, params T[] b) => a.SequenceEqual(b);
     live.S.Clear(); live.H.Clear(); live.T.Clear();      // the surface clears its selection lists when the user clicks elsewhere
     Check("A10 the capture is a SNAPSHOT: clearing or changing the live selection afterwards leaves the captured elements as they were (2 strokes, 1 shape, 1 text box)",
           target.Strokes.Count == 2 && target.Shapes.Count == 1 && target.Texts.Count == 1 && !target.IsEmpty && target.Plan(page) != null);
-    var none = CutTarget.Capture(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), null);
-    var active = CutTarget.Capture(new[] { s[0] }, new[] { h[0] }, new[] { t[0] }, h[1]);
-    Check("A10b nothing selected is an empty target with no plan; an active shape is the subject whatever else is in the lists (the Delete key's own order)",
-          none.IsEmpty && none.Plan(page) == null && active.Active == h[1] && active.Strokes.Count == 0 && active.Shapes.Count == 0 && active.Texts.Count == 0);
+    var none = CutTarget.Capture(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), null));
+    var both = CutTarget.Capture(CanvasSubject.Of(new[] { s[0] }, new[] { h[0] }, new[] { t[0] }, h[1]));
+    var alone = CutTarget.Capture(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), h[1]));
+    Check("A10b (corrected in round 11, 59.72 - round 10 asserted the opposite) nothing selected is an empty target with no plan; a multi-selection is the subject whatever the active shape is, exactly as the COPY holds it (1 stroke, 1 shape, 1 text box, no active shape); an active shape is the subject only when nothing is multi-selected",
+          none.IsEmpty && none.Plan(page) == null
+          && both.Active == null && both.Strokes.Count == 1 && both.Shapes.Count == 1 && both.Texts.Count == 1 && Same(both.Shapes, h[0])
+          && alone.Active == h[1] && alone.Strokes.Count == 0 && alone.Shapes.Count == 0 && alone.Texts.Count == 0);
 }
 {
     // the whole matrix: which of 5 strokes are captured x what happens to the page meanwhile x who is selected at landing
@@ -240,10 +275,145 @@ bool Same<T>(IEnumerable<T> a, params T[] b) => a.SequenceEqual(b);
           bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
 }
 
+// ---- ROUND 11 (59.72): the copy and the cut hold the SAME elements, in every selection state ----
+string Fp(object e) => e switch
+{
+    PenStroke s => $"S|{s.Color}|{s.Points[0].X}|{s.Points[0].Y}",
+    ShapeElement h => $"H|{h.Kind}|{h.X}|{h.Y}|{h.W}|{h.H}",
+    TextElement x => $"T|{x.X}|{x.Y}|{x.Rtf}",
+    _ => "?",
+};
+List<string> HeldFps(CanvasSubject.Held? h) => h == null ? new()
+    : (h.Strokes ?? new()).Select(Fp).Concat((h.Shapes ?? new()).Select(Fp)).Concat((h.Texts ?? new()).Select(Fp)).ToList();
+List<string> PlanFps(CutTarget.CutPlan p)
+{
+    var l = p.Strokes.Select(Fp).Concat(p.Shapes.Select(Fp)).Concat(p.Texts.Select(Fp)).ToList();
+    if (p.Active != null) l.Add(Fp(p.Active));
+    return l;
+}
+// a page with 3 strokes, 2 loose shapes, a 2 x 2 table (the shape and its four cell boxes) and 2 loose text boxes;
+// every element differs from every other in its position, so a fingerprint names exactly one of them
+(NotePage Page, PenStroke[] S, ShapeElement[] H, ShapeElement Table, TextElement[] T, TextElement[] Cells) World2()
+{
+    var page = new NotePage();
+    var s = Enumerable.Range(0, 3).Select(i => St(i * 100)).ToArray();
+    var h = new[]
+    {
+        new ShapeElement { Kind = ShapeKind.Rect, X = 0, Y = 200, W = 50, H = 50 },
+        new ShapeElement { Kind = ShapeKind.Ellipse, X = 100, Y = 200, W = 50, H = 50 },
+    };
+    var table = new ShapeElement { Kind = ShapeKind.Table, X = 300, Y = 200, W = 200, H = 100, TRows = 2, TCols = 2 };
+    var t = new[]
+    {
+        new TextElement { Rtf = Words("one"), X = 0, Y = 400 },
+        new TextElement { Rtf = Words("two"), X = 100, Y = 400 },
+    };
+    var cells = new[]
+    {
+        new TextElement { Rtf = Words("a"), X = 304, Y = 202, TableId = table.Id, TableRow = 0, TableCol = 0 },
+        new TextElement { Rtf = Words("b"), X = 404, Y = 202, TableId = table.Id, TableRow = 0, TableCol = 1 },
+        new TextElement { Rtf = Words("c"), X = 304, Y = 252, TableId = table.Id, TableRow = 1, TableCol = 0 },
+        new TextElement { Rtf = Words("d"), X = 404, Y = 252, TableId = table.Id, TableRow = 1, TableCol = 1 },
+    };
+    page.Strokes.AddRange(s); page.Shapes.AddRange(h); page.Shapes.Add(table); page.Texts.AddRange(t); page.Texts.AddRange(cells);
+    return (page, s, h, table, t, cells);
+}
+{
+    // the review's reachable state, run for real: click a table (it is the active shape), canvas menu "Select this row"
+    // (the table stays active, the row's two cell boxes are the multi-selection), Ctrl+X
+    var (page, s, h, table, t, cells) = World2();
+    var live = new Sel(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), new[] { cells[0], cells[1] }, table);
+    var subject = SubjectOf(live);
+    var held = CopySideOf(subject);
+    var r = RunCut(page, live, (_, _) => { });
+    bool cutOk = r.Result == CutResult.Cut && page.Shapes.Contains(table) && !page.Texts.Contains(cells[0]) && !page.Texts.Contains(cells[1])
+        && page.Texts.Contains(cells[2]) && page.Texts.Contains(cells[3]) && page.Texts.Count == 4 && page.Shapes.Count == 3;
+    r.Undo.Undo(page);
+    bool undoOk = page.Texts.Count == 6 && page.Texts.Contains(cells[0]) && page.Texts.Contains(cells[1]) && page.Shapes.Contains(table);
+    Check("A12 THE REVIEW'S CASE: a table is the active shape and 'Select this row' made its two cells the multi-selection - the copy holds the TWO CELLS (no table), and Ctrl+X removes those two cells and leaves the table and the other two cells on the page; one Ctrl+Z puts the cells back",
+          held != null && held.Texts is { Count: 2 } && held.Shapes is { Count: 0 } && held.Strokes is { Count: 0 }
+          && r.Plan != null && r.Plan.Active == null && r.Plan.Texts.Count == 2 && cutOk && undoOk,
+          $"{r.Result}: held texts {held?.Texts?.Count}, shapes {held?.Shapes?.Count}; page shapes {page.Shapes.Count}, texts {page.Texts.Count}");
+}
+{
+    // the matrix: every combination of what is multi-selected x which shape is active x which element is padlocked,
+    // 3 x 2 x 5 x 3 x 5 = 450 states, each run through the copy side and the cut side side by side
+    int n = 0, bad = 0; string first = "";
+    var strokeSets = new int[][] { new int[0], new[] { 0 }, new[] { 0, 1 } };
+    var shapeSets = new int[][] { new int[0], new[] { 0 } };
+    // text sets: none, one loose box, two loose boxes, a table's row 0 ("Select this row"), a table's column 0
+    var textSets = new (string Name, int[] Loose, int[] Cells)[]
+    {
+        ("none", new int[0], new int[0]), ("one box", new[] { 0 }, new int[0]), ("two boxes", new[] { 0, 1 }, new int[0]),
+        ("the table's row", new int[0], new[] { 0, 1 }), ("the table's column", new int[0], new[] { 0, 2 }),
+    };
+    var actives = new[] { "none", "a loose shape", "the table" };
+    var locks = new[] { "none", "a stroke", "a shape", "a text box", "the active shape" };
+    foreach (var sk in strokeSets) foreach (var hs in shapeSets) foreach (var ts in textSets) foreach (var act in actives) foreach (var lk in locks)
+    {
+        var (page, s, h, table, t, cells) = World2();
+        var sel = new Sel(sk.Select(i => s[i]), hs.Select(i => h[i]), ts.Loose.Select(i => t[i]).Concat(ts.Cells.Select(i => cells[i])),
+                          act == "a loose shape" ? h[1] : act == "the table" ? table : null);
+        if (lk == "a stroke" && sel.S.Count > 0) sel.S[0].Locked = true;
+        if (lk == "a shape" && sel.H.Count > 0) sel.H[0].Locked = true;
+        if (lk == "a text box" && sel.T.Count > 0) sel.T[0].Locked = true;
+        if (lk == "the active shape" && sel.Active != null) sel.Active.Locked = true;
+
+        // the independent expectation: a multi-selection is the subject; else the active shape; else nothing
+        var expected = sel.S.Select(Fp).Concat(sel.H.Select(Fp)).Concat(sel.T.Select(Fp)).ToList();
+        bool multi = expected.Count > 0;
+        if (!multi && sel.Active != null) expected.Add(Fp(sel.Active));
+        bool anyLocked = sel.S.Any(x => x.Locked) || sel.H.Any(x => x.Locked) || sel.T.Any(x => x.Locked) || (!multi && sel.Active is { Locked: true });
+
+        var subject = SubjectOf(sel);
+        var held = CopySideOf(subject);
+        var target = CutSideOf(sel, subject);
+        var plan = PlanFor(target, page);
+        var heldFps = HeldFps(held);
+
+        string why = "";
+        if (!heldFps.SequenceEqual(expected)) why = $"the copy holds [{string.Join(", ", heldFps)}], expected [{string.Join(", ", expected)}]";
+        else if (expected.Count == 0) { if (plan != null || held != null) why = "nothing selected but something is copied or cut"; }
+        else if (anyLocked) { if (plan != null) why = "a padlocked element was cut"; }
+        else if (plan == null) why = "nothing is cut although the copy holds elements";
+        else if (!PlanFps(plan).SequenceEqual(heldFps)) why = $"the cut deletes [{string.Join(", ", PlanFps(plan))}] but the copy holds [{string.Join(", ", heldFps)}]";
+        else
+        {
+            // and on the page: exactly the copied elements are gone, nothing else
+            var undo = new UndoRedoManager();
+            undo.Push(plan.Action, page);
+            var left = page.Strokes.Select(Fp).Concat(page.Shapes.Select(Fp)).Concat(page.Texts.Select(Fp)).ToHashSet();
+            var all = World2();
+            var before = all.Page.Strokes.Select(Fp).Concat(all.Page.Shapes.Select(Fp)).Concat(all.Page.Texts.Select(Fp)).ToList();
+            var gone = before.Where(f => !left.Contains(f)).ToList();
+            if (!gone.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(heldFps.OrderBy(x => x, StringComparer.Ordinal)))
+                why = $"the page lost [{string.Join(", ", gone)}] but the copy holds [{string.Join(", ", heldFps)}]";
+        }
+        n++;
+        if (why.Length > 0 && bad++ == 0)
+            first = $"strokes {sk.Length}, shapes {hs.Length}, texts '{ts.Name}', active '{act}', padlock '{lk}': {why}";
+    }
+    Check($"A13 ({n} selection states) THE COPY AND THE CUT HOLD THE SAME ELEMENTS: for every mix of strokes, shapes, text boxes and a table's row or column, with and without an active shape, with and without a padlock (and the empty selection): the canvas copy holds exactly the multi-selection (else the single active shape, else nothing); the cut deletes exactly the copy's elements, as the copy holds them, and nothing else on the page; a padlock or an empty selection cuts nothing",
+          bad == 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+}
+{
+    // the copy's own shape: a multi-selection fills all three lists (an empty one stays an empty list), a single active
+    // shape fills the shape list alone - what the canvas clipboard and the paste have always been given
+    var (page, s, h, table, t, cells) = World2();
+    var multi = CopySideOf(CanvasSubject.Of(new[] { s[0] }, Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table));
+    var alone = CopySideOf(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table));
+    var nothing = CopySideOf(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), null));
+    Check("A14 the copy holds clones, not the originals: a multi-selection fills all three lists (a stroke here, an empty shape list and an empty text list - the active table is NOT in it); a single active shape fills the shape list alone (a clone of the table, the other two null); nothing selected copies nothing (null, so the canvas clipboard and its token are left alone)",
+          multi != null && multi.Strokes is { Count: 1 } && multi.Shapes is { Count: 0 } && multi.Texts is { Count: 0 } && !ReferenceEquals(multi.Strokes[0], s[0])
+          && alone != null && alone.Strokes == null && alone.Texts == null && alone.Shapes is { Count: 1 } && !ReferenceEquals(alone.Shapes[0], table) && alone.Shapes[0].Kind == ShapeKind.Table && alone.Shapes[0].TRows == 2
+          && nothing == null);
+}
+
 // =====================================================================================================
-// Part B - ON PAGE LOAD the COMPLETELY EMPTY free text boxes the old bug left behind are removed
+// Part B - WHICH empty boxes are leftovers: the COMPLETELY EMPTY free text boxes the old bug left behind (round 10: removed on
+// page load; round 11: swept ONCE per library, see Part D)
 // =====================================================================================================
-Console.WriteLine("Part B: leftover empty text boxes are removed on load, and nothing else (round 10, 59.68)");
+Console.WriteLine("Part B: which empty text boxes are leftovers, and nothing else (round 10, 59.68; swept once since round 11)");
 
 const string NL = "\r\n";
 string Head = @"{\rtf1\fbidis\ansi\ansicpg1252\deff0\nouicompat\deflang2057{\fonttbl{\f0\fnil Segoe UI;}}" + NL +
@@ -349,7 +519,7 @@ List<TextElement> FindLeftovers(IEnumerable<TextElement> texts) => texts.Where(L
     try { CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR"); line = LeftoverBoxes.LogLine(new DateTime(2026, 10, 19, 14, 5, 9), pageId, box); }
     finally { CultureInfo.CurrentCulture = before; }
     Check("B4 the removal's log line names the page and the box, where it was (x 12.5, y -7, width 280, layer 3) and when it was made - one line, the decimal point whatever the culture, no RTF in it",
-          line.StartsWith("[2026-10-19 14:05:09] removed an empty text box on load: ") && line.Contains(pageId.ToString("N")) && line.Contains(box.Id.ToString("N"))
+          line.StartsWith("[2026-10-19 14:05:09] removed an empty text box in the one-time sweep: ") && line.Contains(pageId.ToString("N")) && line.Contains(box.Id.ToString("N"))
           && line.Contains("x 12.5, y -7, width 280, layer 3") && line.Contains("created 638000000000000000") && !line.Contains('\n') && !line.Contains("rtf") && !line.Contains("fonttbl"),
           line);
 }
@@ -369,7 +539,7 @@ List<TextElement> FindLeftovers(IEnumerable<TextElement> texts) => texts.Where(L
     bool keptOnRelease = !PasteRoute.DiscardEmptyOnRelease(tableCell: false, madeThisVisit: false, livePlain: "");
     bool discardedWhenMade = PasteRoute.DiscardEmptyOnRelease(tableCell: false, madeThisVisit: true, livePlain: "");
     var savedEmpty = new TextElement { Rtf = emptiedRich };     // what the kept box is saved as
-    Check("B6 the owner's ruling of 2026-10-19: a box that was already on the page and that the user empties by hand, closed while focused, is KEPT by the release (saved empty); a box made this visit and empty is discarded as before. And the two rulings together: that kept, saved-empty box is by this rule a leftover on the NEXT load (it cannot be told from one)",
+    Check("B6 the owner's ruling of 2026-10-19: a box that was already on the page and that the user empties by hand, closed while focused, is KEPT by the release (saved empty); a box made this visit and empty is discarded as before. And why the removal is ONE sweep (round 11): that kept, saved-empty box cannot be told from a leftover by its content (the rule alone would take it), so only a record that the sweep is done keeps it (D2)",
           keptOnRelease && discardedWhenMade && LeftoverBoxes.IsLeftover(savedEmpty));
 }
 
@@ -436,9 +606,193 @@ void Seed(Library lib)
           back.Pens.Count == 5 && back.Pens[0].Name == "Ink" && back.OilPenSeeded);
 }
 
+// =====================================================================================================
+// Part D - ROUND 11 (59.72), the owner's ruling of 2026-10-20: the leftover boxes are swept ONCE per library, never on a load
+//
+// The first time a build with the sweep opens a library (no record) it removes the old completely empty, non-table
+// free boxes across EVERY page, logs each removal, records in the library that it is done, and the window saves.
+// After that an empty box is never removed: one emptied by hand stays. The sweep is LeftoverBoxes.SweepOnce, run here
+// on real Library / Notebook / Section / NotePage objects and through the library's serialiser. That nothing ELSE removes
+// a box (no load, no sync merge, no export) is pinned in tools/PasteProof part D, and the screen run is the wiring gate.
+// =====================================================================================================
+Console.WriteLine("Part D: the empty-box sweep runs once per library, and nothing else removes an empty box (round 11, 59.72)");
+
+LeftoverBoxes.SweepResult Sweep(Library lib, Action<IReadOnlyList<string>> log)
+{
+    var now = new DateTime(2026, 10, 21, 9, 0, 0);
+#if NEGATIVE_SWEEPEVERY
+    lib.EmptyBoxSweepDone = false;       // round 10's every-load removal: the record is not asked
+    return LeftoverBoxes.SweepOnce(lib, now, log);
+#elif NEGATIVE_SWEEPNORECORD
+    var r = LeftoverBoxes.SweepOnce(lib, now, log);
+    lib.EmptyBoxSweepDone = false;       // swept, but never recorded
+    return r;
+#elif NEGATIVE_SWEEPFIRSTPAGE
+    // sweeps only the first page of the first section of the first notebook (the page that happens to be open)
+    var lines = new List<string>();
+    var pg = lib.Notebooks.FirstOrDefault()?.Sections.FirstOrDefault()?.Pages.FirstOrDefault();
+    if (pg != null)
+    {
+        var found = LeftoverBoxes.Find(pg.Texts);
+        lines.AddRange(found.Select(b => LeftoverBoxes.LogLine(now, pg.Id, b)));
+        if (lines.Count > 0) log(lines);
+        pg.Texts.RemoveAll(new HashSet<TextElement>(found).Contains);
+    }
+    if (lib.EmptyBoxSweepDone) return new LeftoverBoxes.SweepResult(false, 0, Array.Empty<string>());
+    lib.EmptyBoxSweepDone = true;
+    return new LeftoverBoxes.SweepResult(true, lines.Count, lines);
+#elif NEGATIVE_SWEEPLOGLAST
+    // removes first and logs afterwards: a log that fails leaves boxes gone and unlogged
+    if (lib.EmptyBoxSweepDone) return new LeftoverBoxes.SweepResult(false, 0, Array.Empty<string>());
+    var lines = new List<string>();
+    foreach (var nb in lib.Notebooks) foreach (var sec in nb.Sections) foreach (var pg in sec.Pages)
+    {
+        var found = LeftoverBoxes.Find(pg.Texts);
+        pg.Texts.RemoveAll(new HashSet<TextElement>(found).Contains);
+        lines.AddRange(found.Select(b => LeftoverBoxes.LogLine(now, pg.Id, b)));
+    }
+    if (lines.Count > 0) log(lines);
+    lib.EmptyBoxSweepDone = true;
+    return new LeftoverBoxes.SweepResult(true, lines.Count, lines);
+#else
+    return LeftoverBoxes.SweepOnce(lib, now, log);
+#endif
+}
+
+// an old library: 2 notebooks, 3 sections, 3 pages; 4 leftovers (one on each of two pages, two on the third) and 5 boxes the sweep must keep
+(Library Lib, NotePage[] Pages, TextElement[] Leftovers, TextElement[] Keep) OldLibrary()
+{
+    var lib = new Library();
+    var nb1 = new Notebook(); var nb2 = new Notebook();
+    var sec1 = new Section(); var sec2 = new Section(); var sec3 = new Section();
+    var p1 = new NotePage(); var p2 = new NotePage(); var p3 = new NotePage();
+    nb1.Sections.Add(sec1); nb1.Sections.Add(sec2); nb2.Sections.Add(sec3);
+    sec1.Pages.Add(p1); sec2.Pages.Add(p2); sec3.Pages.Add(p3);
+    lib.Notebooks.Add(nb1); lib.Notebooks.Add(nb2);
+    var l1 = new TextElement { Rtf = emptiedRich, X = 1 };
+    var l2 = new TextElement { Rtf = emptiedRich2, X = 2 };
+    var l3 = new TextElement { Rtf = plainToRtfEmpty, X = 3 };
+    var l4 = new TextElement { Rtf = "", X = 4 };
+    var words = new TextElement { Rtf = withWords, X = 5 };
+    var cellBox = new TextElement { Rtf = emptiedRich, X = 6, TableId = Guid.NewGuid(), TableRow = 0, TableCol = 0 };
+    var locked = new TextElement { Rtf = emptiedRich, X = 7, Locked = true };
+    var space = new TextElement { Rtf = oneSpace, X = 8 };
+    var filled = new TextElement { Rtf = emptiedRich, X = 9, FillColor = "#FFF8E1" };
+    p1.Texts.AddRange(new[] { words, l1 });
+    p2.Texts.AddRange(new[] { cellBox, l2, locked });
+    p3.Texts.AddRange(new[] { l3, space, l4, filled });
+    return (lib, new[] { p1, p2, p3 }, new[] { l1, l2, l3, l4 }, new[] { words, cellBox, locked, space, filled });
+}
+int Boxes(NotePage[] pages) => pages.Sum(p => p.Texts.Count);
+
+{
+    var (lib, pages, leftovers, keep) = OldLibrary();
+    var logged = new List<string>(); int calls = 0;
+    var r = Sweep(lib, l => { calls++; logged.AddRange(l); });
+    bool orderKept = Same(pages[0].Texts, keep[0]) && Same(pages[1].Texts, keep[1], keep[2]) && Same(pages[2].Texts, keep[3], keep[4]);
+    Check("D1 a library with no record (an old build's) is swept once, across EVERY page of every section of every notebook: the four leftovers go (one, one and two on three pages), the five other boxes stay in their order (words, a table cell, a padlocked empty box, a box of one space, a filled empty box), the record is set, and each removal is logged (4 lines in one call, naming the page and the box, no RTF)",
+          r.Ran && r.Removed == 4 && Boxes(pages) == 5 && orderKept && lib.EmptyBoxSweepDone && calls == 1 && logged.Count == 4
+          && logged.All(x => x.Contains("one-time sweep") && !x.Contains("rtf") && !x.Contains('\n'))
+          && leftovers.All(l => logged.Any(x => x.Contains(l.Id.ToString("N")))) && pages.All(p => logged.Any(x => x.Contains(p.Id.ToString("N")))),
+          $"{r.Removed} removed, {Boxes(pages)} left, record {lib.EmptyBoxSweepDone}, {logged.Count} log lines");
+}
+{
+    var (lib, pages, leftovers, keep) = OldLibrary();
+    Sweep(lib, _ => { });
+    // after the sweep: a box the user empties by hand, an old-style leftover a sync brings back, and a page that is simply opened again
+    var byHand = new TextElement { Rtf = emptiedRich, X = 100 };
+    var syncedBack = new TextElement { Rtf = emptiedRich2, X = 101 };
+    pages[0].Texts.Add(byHand); pages[2].Texts.Add(syncedBack);
+    int before = Boxes(pages); int calls = 0;
+    var again = Sweep(lib, _ => calls++);
+    var third = Sweep(lib, _ => calls++);
+    Check("D2 THE SWEEP RUNS ONCE AND ONLY ONCE: a second and a third call remove nothing, log nothing and change nothing - a box emptied by hand after the sweep, and an empty box a sync merge brought back, both stay (and a page being loaded again is not a call of it at all: PasteProof part D)",
+          !again.Ran && !third.Ran && again.Removed == 0 && calls == 0 && Boxes(pages) == before && pages[0].Texts.Contains(byHand) && pages[2].Texts.Contains(syncedBack),
+          $"ran {again.Ran}/{third.Ran}, {calls} log calls, {Boxes(pages)} boxes (was {before})");
+}
+{
+    // the record in the library file: through the SAME serialiser the library uses (LibraryStore: default options, not indented)
+    var (lib, pages, leftovers, keep) = OldLibrary();
+    var before = new Library();
+    string fresh = JsonSerializer.Serialize(before);
+    Sweep(lib, _ => { });
+    string json = JsonSerializer.Serialize(lib);
+    var back = JsonSerializer.Deserialize<Library>(json)!;
+    var byHand = new TextElement { Rtf = emptiedRich, X = 200 };
+    back.Notebooks[0].Sections[0].Pages[0].Texts.Add(byHand);       // emptied by hand, in the reloaded library
+    var again = Sweep(back, _ => { });
+    Check("D3 THE RECORD SURVIVES A SAVE AND RELOAD (System.Text.Json, the library's serialiser): the swept library writes \"EmptyBoxSweepDone\":true, the reloaded one has it, a second sweep of it does nothing, and a box emptied by hand in it stays; a library that never had the record writes no such key (its file is byte-for-byte what an older build writes)",
+          !fresh.Contains("EmptyBoxSweepDone") && json.Contains("\"EmptyBoxSweepDone\":true") && back.EmptyBoxSweepDone && !again.Ran
+          && back.Notebooks[0].Sections[0].Pages[0].Texts.Contains(byHand) && back.Notebooks[0].Sections[0].Pages[0].Texts.Count == 2);
+    // a file an older build wrote has no such key: loaded, it is swept once; and that sweep is then recorded
+    var (old, oldPages, _, _) = OldLibrary();
+    string oldJson = JsonSerializer.Serialize(old);
+    var loaded = JsonSerializer.Deserialize<Library>(oldJson)!;
+    var first = Sweep(loaded, _ => { });
+    var second = Sweep(JsonSerializer.Deserialize<Library>(JsonSerializer.Serialize(loaded))!, _ => { });
+    Check("D3b a library file without the record (what every older build wrote) is swept once on its first open by this build (4 leftovers removed from the 9 boxes it holds) and never again",
+          !oldJson.Contains("EmptyBoxSweepDone") && !JsonSerializer.Deserialize<Library>(oldJson)!.EmptyBoxSweepDone
+          && first.Ran && first.Removed == 4 && loaded.Notebooks.SelectMany(n => n.Sections).SelectMany(s => s.Pages).Sum(p => p.Texts.Count) == 5 && !second.Ran);
+}
+{
+    // a log that cannot be written stops the sweep before it touches the library; the next open tries again
+    var (lib, pages, leftovers, keep) = OldLibrary();
+    bool threw = false;
+    try { Sweep(lib, _ => throw new IOException("the log folder is read-only")); } catch (IOException) { threw = true; }
+    bool untouched = Boxes(pages) == 9 && !lib.EmptyBoxSweepDone;
+    var retry = Sweep(lib, _ => { });
+    Check("D4 a log that cannot be written stops the sweep with the library untouched (9 boxes, no record) - nothing is removed unlogged - and the next open sweeps it normally (4 removed, 5 left, record set)",
+          threw && untouched && retry.Ran && retry.Removed == 4 && Boxes(pages) == 5 && lib.EmptyBoxSweepDone);
+}
+{
+    // nothing to sweep: the record is still set (so a box emptied by hand later is never taken), and no log is written
+    var lib = new Library();
+    var nb = new Notebook(); var sec = new Section(); var pg = new NotePage();
+    pg.Texts.Add(new TextElement { Rtf = withWords });
+    sec.Pages.Add(pg); nb.Sections.Add(sec); lib.Notebooks.Add(nb);
+    int calls = 0;
+    var r = Sweep(lib, _ => calls++);
+    var fresh = new Library();
+    var r2 = Sweep(fresh, _ => calls++);
+    Check("D5 a library with no leftovers, and a brand-new empty one, are 'swept' too: the record is set on the first open (Ran, 0 removed), no log is written, the box with words stays - so from the first open on, an empty box is never taken",
+          r.Ran && r.Removed == 0 && lib.EmptyBoxSweepDone && calls == 0 && pg.Texts.Count == 1 && r2.Ran && fresh.EmptyBoxSweepDone);
+}
+{
+    // WHAT AN OLDER BUILD DOES TO THE RECORD (the owner asked): it does not know the field. System.Text.Json's default
+    // reads an unknown member and drops it, and the library has no [JsonExtensionData], so the older build's save
+    // writes the library WITHOUT the record. The next open by a build with the sweep then sweeps once more.
+    // The stand-in below is a type that lacks the member, serialised with the library's own options.
+    var (lib, pages, leftovers, keep) = OldLibrary();
+    Sweep(lib, _ => { });
+    string swept = JsonSerializer.Serialize(lib);
+    var standIn = JsonSerializer.Deserialize<OlderBuildLibrary>(swept)!;            // an older build opening the swept file
+    string resaved = JsonSerializer.Serialize(standIn);                             // ... and saving it
+    var reopened = JsonSerializer.Deserialize<Library>(resaved)!;                   // the new build opens it again
+    var byHand = new TextElement { Rtf = emptiedRich, X = 300 };
+    var handPage = reopened.Notebooks[0].Sections[0].Pages[0];
+    handPage.Texts.Add(byHand);                                                      // a box emptied by hand while the older build was in use
+    bool recordAfterOlderBuild = reopened.EmptyBoxSweepDone;
+    var resweep = Sweep(reopened, _ => { });
+    string root = SourcePins.FindUp(Path.Combine("src", "Quill", "Models", "NoteModels.cs")) ?? "";
+    string srcDir = root.Length > 0 ? Path.GetDirectoryName(Path.GetDirectoryName(root))! : "";
+    int extensionData = srcDir.Length == 0 ? -1 : Directory.EnumerateFiles(srcDir, "*.cs", SearchOption.AllDirectories)
+        .Count(f => { var x = File.ReadAllText(f); return x.Contains("JsonExtensionData") || x.Contains("UnmappedMemberHandling"); });
+    Check("D6 WHAT AN OLDER BUILD DOES TO THE RECORD: it ignores the unknown member on load and does not write it back on save (a stand-in type without the member, the library's serialiser: the re-saved file has no EmptyBoxSweepDone, and no source file keeps unknown members: 0 uses of JsonExtensionData / UnmappedMemberHandling in src/Quill). The next open by this build then sweeps ONCE more - and takes an empty box emptied by hand in between (the cost, and it is invisible)",
+          swept.Contains("\"EmptyBoxSweepDone\":true") && !resaved.Contains("EmptyBoxSweepDone") && !recordAfterOlderBuild && resweep.Ran && !handPage.Texts.Contains(byHand) && extensionData == 0,
+          $"extension-data uses {extensionData}; resweep ran {resweep.Ran}");
+}
+
 Console.WriteLine();
 Console.WriteLine($"{checks} checks, {fails} failed");
 return fails == 0 ? 0 : 1;
+
+// the stand-in for a build that does not know the record: the library's members as an older build had them (here only
+// the two that matter), serialised with the default options every build uses
+sealed class OlderBuildLibrary
+{
+    public List<Notebook> Notebooks { get; set; } = new();
+    public bool OilPenSeeded { get; set; }
+}
 
 // ---- the model of the surface's live selection (one list per kind, and the active shape) ----
 sealed class Sel

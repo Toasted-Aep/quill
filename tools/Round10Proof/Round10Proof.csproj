@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- CONCEPTS-REF 59.68 to 59.70 (screen defects round 10): THE DECISIONS THE MODELS MAKE, run on the
+  <!-- CONCEPTS-REF 59.68 to 59.72 (screen defects rounds 10 and 11): THE DECISIONS THE MODELS MAKE, run on the
        REAL models and the REAL undo actions. Nothing here is a copy: every source file below is
        <Compile Include>d straight out of src/Quill.
 
@@ -8,11 +8,20 @@
                  identity at the key press; a selection that changes while the copy is landing, an element
                  deleted by hand meanwhile, a twin that looks alike, a padlock - on a real NotePage with
                  the real RemoveMixedAction / RemoveShapesAction and the real UndoRedoManager, and through
-                 the shipped ClipboardFlow.CutAsync.
-         Part B  the COMPLETELY EMPTY free text boxes the old bug left in saved libraries are what a page
-                 load removes, and nothing else (Models/LeftoverBoxes.cs, RtfPlainText.HoldsNothing).
+                 the shipped ClipboardFlow.CutAsync. ROUND 11: WHAT a copy holds is ONE decision
+                 (Models/CanvasSubject.cs) that the copy clones from and the cut captures; A12 to A14 run
+                 the copy side and the cut side together over every selection state (an active shape and a
+                 multi-selection both set, a table's row or column, padlocks, nothing selected).
+         Part B  WHICH empty boxes are leftovers: the COMPLETELY EMPTY free text boxes the old bug left in
+                 saved libraries (Models/LeftoverBoxes.cs, RtfPlainText.HoldsNothing). Round 10 removed them
+                 on every page load; since round 11 they are swept ONCE (Part D).
          Part C  a brand-new library starts with the INK pen (Models/PenSeeding.cs); an existing library
-                 keeps its pens.
+                 keeps its pens. A fresh library keeps the FIVE first-run pens (Ink, Sky note, Red fountain,
+                 Marker, Oil) - the owner's ruling of 2026-10-20.
+         Part D  ROUND 11: the leftover boxes are swept ONCE per library (LeftoverBoxes.SweepOnce) - across
+                 every page, logged first, recorded in the library (Library.EmptyBoxSweepDone), surviving a
+                 save and reload, run again for a library with no record, never a second time - and what an
+                 older build does to the record.
 
        What this does NOT run: InkSurface (Win2D), MainWindow (WinUI) and the wiring between them and
        these functions - those are pinned in tools/PasteProof part D, and the screen run is the wiring gate.
@@ -23,7 +32,9 @@
          -p:Negative=CUTNOPAGE      the deletion does not ask whether an element is still on the page
          -p:Negative=CUTIGNORELOCK  a padlocked element is deleted
          -p:Negative=CUTBYVALUE     elements that look alike (same pen, colour and points) are deleted together
-         -p:Negative=CUTALIAS       the capture keeps the live selection lists instead of copying them
+         -p:Negative=COPYACTIVEFIRST the cut captures the Delete key's way (an active shape beats a multi-selection)
+                                    while the copy holds the multi-selection - round 10's disagreement
+         -p:Negative=COPYDROPS      the copy leaves its first stroke out (the review's mutant X9) while the cut deletes it
          -p:Negative=LEFTOVERWS     a box holding only blanks counts as empty
          -p:Negative=LEFTOVERTABLE  a table cell counts as a leftover
          -p:Negative=LEFTOVERFILL   a box with a fill or a border of its own counts as a leftover
@@ -31,6 +42,11 @@
          -p:Negative=LEFTOVERNEVER  nothing is ever removed
          -p:Negative=SEEDOILFIRST   round 9's order: the Oil seed runs before the first-run pens
          -p:Negative=SEEDRESET      the seed replaces an existing library's pens
+         -p:Negative=SWEEPEVERY     the sweep ignores its record and removes on every call (round 10's every-load removal)
+         -p:Negative=SWEEPNORECORD  the sweep is done but never recorded
+         -p:Negative=SWEEPFIRSTPAGE the sweep reaches only the first page
+         -p:Negative=SWEEPLOGLAST   the sweep removes first and logs afterwards
+         (round 10's header listed -p:Negative=CUTALIAS, a control that never existed; the line is gone)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/Round10Proof/Round10Proof.csproj -c Release [-p:Negative=X]
@@ -60,6 +76,7 @@
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Models\CutTarget.cs" Link="CutTarget.cs" />
+    <Compile Include="..\..\src\Quill\Models\CanvasSubject.cs" Link="CanvasSubject.cs" />
     <Compile Include="..\..\src\Quill\Models\LeftoverBoxes.cs" Link="LeftoverBoxes.cs" />
     <Compile Include="..\..\src\Quill\Models\PenSeeding.cs" Link="PenSeeding.cs" />
     <Compile Include="..\..\src\Quill\Services\UndoRedo.cs" Link="UndoRedo.cs" />
