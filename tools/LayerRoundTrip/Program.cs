@@ -1928,6 +1928,9 @@ static string StripLayerArrays(string json)
 
 static void RestoreOrRemove(string path, byte[]? original)
 {
+    // Already as found: write nothing. These are the owner's real SyncLog state files, and a
+    // rewrite killed half-way would truncate deviceid.txt (a full replay). Owner ruling 2026-10-19.
+    if (SameBytes(path, original)) return;
     try
     {
         if (original == null) { if (File.Exists(path)) File.Delete(path); }
