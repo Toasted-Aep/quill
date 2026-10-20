@@ -641,8 +641,14 @@ public sealed partial class MainWindow : Window
         // elsewhere. settings.json is rewritten the moment a setting changes, so
         // it is the fresher of the two and wins for settings (#settings-persistence).
         LibraryStore.ApplySettings(_library);
+        // round 11 (59.72, the owner's ruling of 2026-10-20): the ONE-TIME sweep of the empty text boxes the old
+        // bug left behind runs here, once per library, BEFORE the op-log shadow is primed: the removals are this
+        // PC's own housekeeping (each PC sweeps its copy when it first opens it), not edits announced to the
+        // owner's other PCs as deletes. Nothing else ever removes an empty box.
+        bool swept = RunEmptyBoxSweep();
         SyncLog.Initialize(_library);   // op-log shadow: only post-launch edits log (#collab)
         LibraryStore.EnableSaving();    // the single point where writing becomes legal
+        if (swept) LibraryStore.Save(_library);   // the record that the sweep is done must reach the disk
         FinishStartup();
 
         // Data-safety wave A: say so when a recording was re-attached (finding 11)
@@ -692,6 +698,21 @@ public sealed partial class MainWindow : Window
             await dlg.ShowAsync();
         }
         catch { try { ShowProblem(notice.Split('\n')[0]); } catch { } }
+    }
+
+    /// <summary>ROUND 11 (59.72): runs <see cref="LeftoverBoxes.SweepOnce"/> over the library just loaded,
+    /// logging each removal to <c>removed-empty-boxes.log</c> beside the library (not crash.log: it is not a
+    /// fault). True when the sweep ran and the library changed (it must be saved). A failure never stops the
+    /// library from opening: the record stays unset and the next open tries again.</summary>
+    private bool RunEmptyBoxSweep()
+    {
+        try
+        {
+            var r = LeftoverBoxes.SweepOnce(_library, DateTime.Now,
+                lines => System.IO.File.AppendAllLines(System.IO.Path.Combine(LibraryStore.Dir, "removed-empty-boxes.log"), lines));
+            return r.Ran;
+        }
+        catch { return false; }
     }
 
     // The half of the constructor that needs a real library.
@@ -12055,13 +12076,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 var cutTarget = Surface.CaptureCutTarget();   // round 10 (59.68): WHAT was copied, by identity, now
                 string? cutToken = InkSurface.CanvasClipboardToken;
                 // round 8 (59.58): the selection is deleted ONLY after this cut's own copy landed.
-                // save-flush: DeleteSelection says whether it deleted (a failed guarded flush or a
-                // padlock stops it); then nothing was cut and nothing says "Cut."
-                // round 10 (59.68): and exactly what it copied
-                bool deleted = true;
-                var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => { deleted = Surface.DeleteCutTarget(cutTarget); });
-                if (cut == CutResult.Cut && deleted) ShowStatus("Cut — right-click where you want to paste.");
+                // round 10 (59.68): and exactly what it copied. save-flush: DeleteCutTarget stops (false, and
+                // the flush's own notice) when a text box cannot be flushed - then nothing was cut
+                var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));
+                if (cut == CutResult.Cut) ShowStatus("Cut — right-click where you want to paste.");
                 else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);
+                else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowStatus(CutNothingRemoved);
             }
         }
     }
@@ -12099,6 +12119,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// bring the ink back.</summary>
     private const string ClipboardBusyCopy = "Copied, but another program is holding the clipboard - press Ctrl+C again.";
     private const string ClipboardBusyCut = "Not cut: another program is holding the clipboard - try again.";
+    /// <summary>ROUND 11 (59.72; an orchestrator default, not the owner's words): a cut whose copy landed but
+    /// that had nothing left to remove (every copied element had left the page meanwhile, or one is padlocked).</summary>
+    private const string CutNothingRemoved = "Copied, but nothing was removed: what was cut is padlocked or no longer on the page.";
     /// <summary>Round 8 (59.58): what a paste says when the clipboard could not be read
     /// after the bounded retries (<see cref="ClipboardFlow.ReadWithRetryAsync"/>) or its
     /// mark stayed unreadable (<see cref="OwnCopy.Busy"/>). Never "Nothing to paste." and
@@ -13070,10 +13093,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             // paste the ink back, so deleting it would lose it. ClipboardFlow.CutAsync deletes only
             // after PushOutcome.Landed: not on a failed push, and not on a push a newer copy superseded.
             // Round 10 (59.68): and it deletes exactly cutTarget, not whatever is selected by then.
-            bool deleted = true;   // save-flush: DeleteSelection says whether it deleted (a failed guarded flush or a padlock stops it)
-            var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => { deleted = Surface.DeleteCutTarget(cutTarget); });
-            if (cut == CutResult.Cut && deleted) ShowStatus("Cut.");
+            // save-flush: DeleteCutTarget stops (false, and the flush's own notice) when a text box cannot be flushed
+            var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));
+            if (cut == CutResult.Cut) ShowStatus("Cut.");
             else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);
+            else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowStatus(CutNothingRemoved);
         }
         else args.Handled = false;
     }

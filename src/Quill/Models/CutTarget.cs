@@ -19,6 +19,10 @@ namespace Quill.Models;
 /// hand, or the page was switched) is simply not there to delete; a padlocked one is not deleted
 /// (the Delete key's own rule); anything selected since is not touched.</para>
 ///
+/// <para>ROUND 11 (59.72): WHAT was copied is decided in one place, <see cref="CanvasSubject"/>, and
+/// this captures that subject - the copy and the cut cannot disagree (round 10 had them in opposite
+/// orders for an active shape plus a multi-selection).</para>
+///
 /// <para>Pure on purpose: it works on the page's lists and the undo actions, with no WinUI, so
 /// tools/Round10Proof runs it on a real <see cref="NotePage"/>.</para></summary>
 public sealed class CutTarget
@@ -36,13 +40,23 @@ public sealed class CutTarget
     /// <summary>Nothing was selected.</summary>
     public bool IsEmpty => Active == null && Strokes.Count == 0 && Shapes.Count == 0 && Texts.Count == 0;
 
-    /// <summary>The selection as it is NOW, by identity. As <c>DeleteSelection</c> reads it: the
-    /// active shape when there is one, the multi-selection otherwise.</summary>
+    /// <summary>ROUND 11 (59.72): the cut's target IS the subject of the copy it belongs to
+    /// (<see cref="CanvasSubject"/>, the one decision of what a canvas copy holds), by identity: the
+    /// multi-selection when anything was multi-selected, the single active shape otherwise. Round 10
+    /// read the live selection here in the Delete key's order (active shape first) while the copy read
+    /// it the other way round, so a cut with a table active and its row selected deleted the table it
+    /// had not copied.</summary>
+    public static CutTarget Capture(CanvasSubject subject)
+        => subject.Active != null
+            ? new CutTarget(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), subject.Active)
+            : new CutTarget(subject.Strokes.ToList(), subject.Shapes.ToList(), subject.Texts.ToList(), null);
+
+    /// <summary>The same, from the live selection lists (the surface itself goes through the subject its
+    /// copy kept; this is for a caller that holds only the lists). It asks <see cref="CanvasSubject.Of"/>,
+    /// the one decision.</summary>
     public static CutTarget Capture(IEnumerable<PenStroke> selectedStrokes, IEnumerable<ShapeElement> selectedShapes,
                                     IEnumerable<TextElement> selectedTexts, ShapeElement? activeShape)
-        => activeShape != null
-            ? new CutTarget(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), activeShape)
-            : new CutTarget(selectedStrokes.ToList(), selectedShapes.ToList(), selectedTexts.ToList(), null);
+        => Capture(CanvasSubject.Of(selectedStrokes, selectedShapes, selectedTexts, activeShape));
 
     /// <summary>What a cut deletes from <paramref name="page"/>: the action to push, and the elements
     /// it removes (so the live selection can let go of exactly those).</summary>

@@ -617,6 +617,10 @@ public enum CutResult
 {
     /// <summary>The copy landed, then the selection was deleted.</summary>
     Cut,
+    /// <summary>ROUND 11 (59.72): the copy landed but there was nothing left to delete - every captured
+    /// element had left the page by then, or a padlock refused. It is a copy, not a cut: the status says
+    /// so plainly instead of "Cut.".</summary>
+    NothingRemoved,
     /// <summary>The copy did not land: NOTHING was deleted.</summary>
     NotCut,
     /// <summary>A newer copy superseded this one: nothing was deleted, nothing
@@ -696,16 +700,17 @@ public static class ClipboardFlow
     /// deletion is not even asked for when the push failed or was superseded -
     /// and a landed copy that a newer copy has since replaced
     /// (<paramref name="tokenStillCurrent"/> false: the clipboard now holds a mark
-    /// that is no longer the current token) is not a cut either.</summary>
+    /// that is no longer the current token) is not a cut either. ROUND 11 (59.72): <paramref name="delete"/>
+    /// says whether it removed anything; when it did not (<see cref="CutResult.NothingRemoved"/>) the
+    /// copy is on the clipboard and nothing was cut.</summary>
     public static async System.Threading.Tasks.Task<CutResult> CutAsync(
-        Func<System.Threading.Tasks.Task<PushOutcome>> push, Func<bool> tokenStillCurrent, Action delete)
+        Func<System.Threading.Tasks.Task<PushOutcome>> push, Func<bool> tokenStillCurrent, Func<bool> delete)
     {
         var outcome = await push();
         if (outcome == PushOutcome.Failed) return CutResult.NotCut;
         if (outcome != PushOutcome.Landed) return CutResult.Superseded;
         if (!tokenStillCurrent()) return CutResult.Superseded;
-        delete();
-        return CutResult.Cut;
+        return delete() ? CutResult.Cut : CutResult.NothingRemoved;
     }
 
     /// <summary>The loop over single reads of Quill's mark: one fresh read per try
