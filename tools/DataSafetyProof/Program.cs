@@ -330,11 +330,39 @@ Run("f10 block state", () =>
         bool ok = hook.SetBlocked(() => true);
         Check("f10 block: the REAL ShutdownBlockReasonCreate refuses a window that does not exist, and the hook records nothing",
               !ok && !hook.Blocked, "ok=" + ok + " blocked=" + hook.Blocked);
-        bool? other = null;
-        var t3 = new Thread(() => { other = hook.SetBlocked(() => true); });
-        t3.Start(); t3.Join();
-        Check("f10 block: the real hook refuses a call from another thread", other == false && !hook.Blocked);
     }
+
+    // Round 3 (reviewer minor 3): the same real hook on a REAL window this thread owns. The round-2 check used the
+    // handle above, which Windows refuses from every thread, so it passed with the hook's thread guard removed.
+    // Here a call on the right thread SUCCEEDS (Windows is asked, not the hook), so what an off-thread call
+    // changes - or does not - is the hook's own refusal.
+    var win = Quill.Tools.TestWindow.Create();
+    try
+    {
+        Check("f10 block (real window): the harness owns a window to register the reason on", win != IntPtr.Zero);
+        using var rhook = new Quill.Helpers.SessionEndHook(win, (m, w) => { });
+        Check("f10 block (real window): Windows has no reason registered for it at the start", Quill.Tools.TestWindow.Reason(win) == null);
+        bool made = rhook.SetBlocked(() => true);
+        Check("f10 block (real window): on the owning thread the real Create succeeds, the hook records it, and Windows itself reports the reason",
+              made && rhook.Blocked && Quill.Tools.TestWindow.Reason(win) == "Quill is saving your notes.",
+              "made=" + made + " blocked=" + rhook.Blocked + " reason=" + (Quill.Tools.TestWindow.Reason(win) ?? "(none)"));
+        bool? offDestroy = null;
+        var t4 = new Thread(() => { offDestroy = rhook.SetBlocked(() => false); });
+        t4.Start(); t4.Join();
+        Check("f10 block (real window): a Destroy from ANOTHER thread is refused - the hook says so, still records the reason, and Windows still holds it",
+              offDestroy == false && rhook.Blocked && Quill.Tools.TestWindow.Reason(win) == "Quill is saving your notes.",
+              "result=" + offDestroy + " blocked=" + rhook.Blocked + " reason=" + (Quill.Tools.TestWindow.Reason(win) ?? "(none)"));
+        bool cleared = rhook.SetBlocked(() => false);
+        Check("f10 block (real window): back on the owning thread the Destroy lands and Windows holds nothing",
+              cleared && !rhook.Blocked && Quill.Tools.TestWindow.Reason(win) == null);
+        bool? offCreate = null;
+        var t5 = new Thread(() => { offCreate = rhook.SetBlocked(() => true); });
+        t5.Start(); t5.Join();
+        Check("f10 block (real window): a Create from ANOTHER thread is refused too - nothing is recorded and Windows holds nothing",
+              offCreate == false && !rhook.Blocked && Quill.Tools.TestWindow.Reason(win) == null,
+              "result=" + offCreate + " blocked=" + rhook.Blocked + " reason=" + (Quill.Tools.TestWindow.Reason(win) ?? "(none)"));
+    }
+    finally { Quill.Tools.TestWindow.Destroy(win); }
 });
 
 Run("f10 write queue", () =>

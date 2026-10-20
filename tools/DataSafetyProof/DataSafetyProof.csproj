@@ -37,6 +37,8 @@
            oldestwins    - round 2 (item 7): a waiting snapshot is NOT replaced by a newer one (the file ends up stale)
            k28call       - round 3 (K28): the parked-copy stop notes the load-time repair (crash.log) before the user has chosen
            k28read       - round 3 (K28): Read ignores its noteRepairs switch
+         SessionEndHook.cs
+           hookthread    - round 3 (reviewer minor 3): the real hook no longer refuses a call from another thread
          DataSafety.cs
            nocap         - finding 10: no maximum delay on the autosave debounce
            sessionend    - finding 10: a CANCELLED session end is acted on
@@ -67,6 +69,9 @@
     <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
+    <HookSrc>..\..\src\Quill\Helpers\SessionEndHook.cs</HookSrc>
+    <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
+    <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read'">true</StoreMutated>
     <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread'">true</SafetyMutated>
   </PropertyGroup>
@@ -78,7 +83,8 @@
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
-    <Compile Include="..\..\src\Quill\Helpers\SessionEndHook.cs" Link="SessionEndHook.cs" />
+    <Compile Include="$(HookSrc)" Link="SessionEndHook.cs" Condition="'$(HookMutated)' != 'true'" />
+    <Compile Include="$(HookMut)" Link="SessionEndHook.cs" Condition="'$(HookMutated)' == 'true'" />
     <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
     <Compile Include="$(SafetySrc)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' != 'true'" />
     <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
@@ -161,6 +167,10 @@
     <MutateFile Condition="'$(Control)' == 'k28read'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="if (noteRepairs) NoteRepairs(repairs, &quot;on load&quot;);"
                 Replace="NoteRepairs(repairs, &quot;on load&quot;);" />
+    <!-- SessionEndHook.cs -->
+    <MutateFile Condition="'$(Control)' == 'hookthread'" Source="$(HookSrc)" Dest="$(HookMut)"
+                Find="onOwnThread: () =&gt; Environment.CurrentManagedThreadId == _uiThread);"
+                Replace="onOwnThread: () =&gt; true);" />
     <!-- DataSafety.cs -->
     <MutateFile Condition="'$(Control)' == 'nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="var d = debounce &lt; untilCap ? debounce : untilCap;"
