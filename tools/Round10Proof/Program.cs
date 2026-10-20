@@ -257,6 +257,9 @@ string cellLike = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pa
 string withWords = Head + @"\pard\sl300\slmult1\cf1\f0\fs24 alpha notes\par" + NL + Tail;
 string oneSpace = Head + @"\pard\sl300\slmult1\cf1\f0\fs24  \par" + NL + Tail;
 string oneTab = Head + @"\pard\sl300\slmult1\cf1\f0\fs24\tab\par" + NL + Tail;
+// a lone space or tab with NO paragraph mark (the shape Quill's own PlainToRtf writes): the walk gives " " and nothing else
+string plainSpace = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}{\colortbl ;\red20\green20\blue19;}\f0\cf1\fs32  }";
+string plainTab = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}{\colortbl ;\red20\green20\blue19;}\f0\cf1\fs32\tab}";
 string twoParagraphs = Head + @"\pard\sl300\slmult1\cf1\f0\fs24\par" + NL + @"\par" + NL + Tail;
 string nbsp = Head + @"\pard\sl300\slmult1\cf1\f0\fs24\~\par" + NL + Tail;
 string zeroWidth = Head + @"\pard\sl300\slmult1\cf1\f0\fs24舃?\par" + NL + Tail;
@@ -293,7 +296,7 @@ List<TextElement> FindLeftovers(IEnumerable<TextElement> texts) => texts.Where(L
     };
     var kept = new (string Name, string Rtf)[]
     {
-        ("words", withWords), ("one space", oneSpace), ("one tab", oneTab), ("two paragraphs (a blank line)", twoParagraphs),
+        ("words", withWords), ("one space", oneSpace), ("one tab", oneTab), ("one space and no paragraph mark", plainSpace), ("one tab and no paragraph mark", plainTab), ("two paragraphs (a blank line)", twoParagraphs),
         ("a no-break space", nbsp), ("a zero-width space", zeroWidth), ("a bullet with no words", bulletOnly),
         ("a picture", withPicture), ("a field", withField),
     };
@@ -302,7 +305,7 @@ List<TextElement> FindLeftovers(IEnumerable<TextElement> texts) => texts.Where(L
         if (!Leftover(new TextElement { Rtf = rtf! }) && bad++ == 0) first = $"NOT removed: {name}";
     foreach (var (name, rtf) in kept)
         if (Leftover(new TextElement { Rtf = rtf }) && bad++ == 0) first = $"REMOVED: {name}";
-    Check($"B1 a free box is a leftover only when it holds NOTHING AT ALL: nothing, an emptied RichEdit story (one final paragraph mark) and Quill's own empty shapes go ({removed.Length}); words, a space, a tab, a blank line, a no-break or zero-width space, a bare bullet, a picture and a field stay ({kept.Length})",
+    Check($"B1 a free box is a leftover only when it holds NOTHING AT ALL: nothing, an emptied RichEdit story (one final paragraph mark) and Quill's own empty shapes go ({removed.Length}); words, a space or a tab (with or without a paragraph mark), a blank line, a no-break or zero-width space, a bare bullet, a picture and a field stay ({kept.Length})",
           bad == 0, bad == 0 ? "" : first);
     var e = emptiedRich;
     var cases = new (string Name, TextElement Box, bool Removed)[]
