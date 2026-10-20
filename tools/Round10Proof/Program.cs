@@ -176,6 +176,13 @@ bool Same<T>(IEnumerable<T> a, params T[] b) => a.SequenceEqual(b);
 }
 {
     var (page, s, h, t) = World();
+    h[1].Locked = true;
+    var r = RunCut(page, new Sel(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), h[1]), (_, _) => { });
+    Check("A5c a padlocked single active shape is not cut either: nothing is deleted and no history entry is made",
+          r.Plan == null && !r.Undo.CanUndo && page.Shapes.Count == 3);
+}
+{
+    var (page, s, h, t) = World();
     var twin = St(0); page.Strokes.Add(twin);       // looks exactly like s[0]
     var r = RunCut(page, new Sel(new[] { s[0] }, Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), null), (_, _) => { });
     Check("A7 two strokes that look exactly alike are two elements: the copied one is deleted, its twin stays (identity, not likeness)",

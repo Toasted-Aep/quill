@@ -1683,7 +1683,7 @@ static bool Waits(bool inFlight, bool box, bool other) => PasteRoute.WaitsForCop
           bad == 0 && ClipboardFlow.CopyWaitMs == 500, $"{bad} wrong; bound {ClipboardFlow.CopyWaitMs} ms");
 
     // the flow: a copy started at 0 lands at `landsAt` (null: never); Ctrl+V is pressed at `pressedAt`
-    (string Read, long ReadAt) PasteDuringCopy(long? landsAt, long pressedAt)
+    (string Read, long ReadAt, bool InTime) PasteDuringCopy(long? landsAt, long pressedAt)
     {
         VReset();
         string clipboard = "old";
@@ -1691,37 +1691,38 @@ static bool Waits(bool inFlight, bool box, bool other) => PasteRoute.WaitsForCop
         Task copy = landsAt is { } lx ? Land(lx) : new TaskCompletionSource().Task;
         string read = "";
         long readAt = -1;
+        bool inTime = true;
         async Task Press()
         {
             if (pressedAt > 0) await VDelay((int)pressedAt);
 #if !NEGATIVE_NOWAIT
             if (PasteRoute.WaitsForCopy(!copy.IsCompleted, false, false))
-                await ClipboardFlow.WaitForCopyAsync(copy, ClipboardFlow.CopyWaitMs, VDelay);
+                inTime = await ClipboardFlow.WaitForCopyAsync(copy, ClipboardFlow.CopyWaitMs, VDelay);
 #endif
             read = clipboard; readAt = vnow;
         }
         var t = Press();
         VRun();
         t.GetAwaiter().GetResult();
-        return (read, readAt);
+        return (read, readAt, inTime);
     }
     int n = 0; bad = 0; string first = "";
     foreach (long pressed in new long[] { 0, 100, 300 })
     for (long lands = 0; lands <= 1500; lands += 25)
     {
-        var (read, at) = PasteDuringCopy(lands, pressed);
+        var (read, at, ok) = PasteDuringCopy(lands, pressed);
         // the copy has landed by the press: read at once, new. Otherwise it is waited for, at most 500 ms.
         bool landedByPress = lands <= pressed;
         bool inTime = lands <= pressed + 500;
         string wantRead = landedByPress || inTime ? "new" : "old";
         long wantAt = landedByPress ? pressed : inTime ? lands : pressed + 500;
         n++;
-        if ((read != wantRead || at != wantAt) && bad++ == 0)
-            first = $"copy lands at {lands} ms, Ctrl+V at {pressed} ms: read '{read}' at {at} ms, want '{wantRead}' at {wantAt} ms";
+        if ((read != wantRead || at != wantAt || ok != (landedByPress || inTime)) && bad++ == 0)
+            first = $"copy lands at {lands} ms, Ctrl+V at {pressed} ms: read '{read}' at {at} ms (in time {ok}), want '{wantRead}' at {wantAt} ms (in time {landedByPress || inTime})";
     }
-    var (neverRead, neverAt) = PasteDuringCopy(null, 50);
+    var (neverRead, neverAt, neverOk) = PasteDuringCopy(null, 50);
     Check($"E9b a copy that lands at 0 to 1500 ms (25 ms steps), Ctrl+V pressed at 0, 100 or 300 ms ({n} runs): the paste reads the NEW clipboard when the copy has landed by the press or lands within 500 ms of it (read the moment the copy lands), and goes ahead at press + 500 ms with whatever the clipboard holds when it does not; a copy that never lands is waited for 500 ms and no longer ('{neverRead}' at {neverAt} ms)",
-          bad == 0 && neverRead == "old" && neverAt == 550, bad == 0 ? $"never-landing copy: read {neverRead} at {neverAt} ms" : $"{bad} wrong; first {first}");
+          bad == 0 && neverRead == "old" && neverAt == 550 && !neverOk, bad == 0 ? $"never-landing copy: read {neverRead} at {neverAt} ms, in time {neverOk}" : $"{bad} wrong; first {first}");
 
     // nothing in flight: no timer at all (a plain paste costs no wait and no thread hop)
     VReset();
