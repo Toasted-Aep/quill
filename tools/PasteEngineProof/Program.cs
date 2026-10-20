@@ -1430,14 +1430,15 @@ static class Proof
         }
 
         // ---- Part M: round 10 (59.68), the owner's ruling of 2026-10-19 ------------------------
-        // ON PAGE LOAD the completely empty free text boxes the old bug left in saved libraries are
-        // removed (Models/LeftoverBoxes.cs; tools/Round10Proof runs the whole decision on the models).
+        // the completely empty free text boxes the old bug left in saved libraries are what the
+        // one-time SWEEP removes (round 11, 59.72: once per library, never on a page load;
+        // Models/LeftoverBoxes.cs; tools/Round10Proof runs the whole decision on the models).
         // What only the ENGINE can say is what a box that was emptied (or never filled) is SAVED as,
         // and that the saved RTF of a box holding anything - a space, a tab, a blank line, one word -
         // is told from it. RtfPlainText.HoldsNothing is the shipped test; the RTF is whatever the
         // shipped flush (TextTrim.FlushBox, as part J/L run it) leaves in the model.
         // THE TRUTH it is held to: the engine's story is empty or the one final paragraph mark.
-        Console.WriteLine("Part M: which saved boxes a page load removes, on the engine's own RTF (round 10, 59.68)");
+        Console.WriteLine("Part M: which saved boxes the one-time sweep removes, on the engine's own RTF (round 10, 59.68; round 11, 59.72)");
         {
 #if NEGATIVE_HOLDSWS
             bool Holds(string rtf) => RtfPlainText.Extract(rtf).Length == 0;    // blanks and blank lines count as empty

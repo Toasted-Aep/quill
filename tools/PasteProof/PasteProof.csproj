@@ -123,6 +123,25 @@
          -p:Negative=CUTMENUCURRENT  the same for the canvas menu's Cut (D)
          -p:Negative=SEEDUNWIRED  SeedPens seeds nothing (D)
 
+         ROUND 11 (59.72)
+         -p:Negative=CUTLANDRECAPTURE  the round 10 review's mutant X1: one added line in
+                               DeleteCutTarget re-captures the live selection at landing
+                               (D; the member's EXACT pin)
+         -p:Negative=COPYSKIP  the review's mutant X9: CopySelection leaves the first
+                               stroke out of the canvas copy (D; the member's EXACT pin)
+         -p:Negative=CAPTURELIVE  the cut's capture reads the live selection again
+                               instead of the subject the copy cloned (D)
+         -p:Negative=COPYLIVE  CopySelection decides a second time from the live selection (D)
+         -p:Negative=PICTUREACTIVE  the picture of the copy draws the active shape first
+                               again (D)
+         -p:Negative=LOADSWEEP  a page load removes the leftover boxes again, as one
+                               statement in LoadPage (D)
+         -p:Negative=SWEEPAFTERINIT  the sweep runs after the op-log shadow is primed (D)
+         -p:Negative=SWEEPNOSAVE  the library is not saved at once after the sweep (D)
+         -p:Negative=SWEEPONMERGE  the sync merge runs the sweep again (D)
+         -p:Negative=SWEEPCRASHLOG  the removals are logged into crash.log (D)
+         -p:Negative=CUTSAYSCUT  a cut that removed nothing still says "Cut." (D)
+
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.
 

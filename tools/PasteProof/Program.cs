@@ -1031,7 +1031,7 @@ static async Task<CutResult> CutX(Func<Task<PushOutcome>> push, Func<bool> token
 }
 #else
 static Task<CutResult> CutX(Func<Task<PushOutcome>> push, Func<bool> tokenStillCurrent, Action delete)
-    => ClipboardFlow.CutAsync(push, tokenStillCurrent, delete);
+    => ClipboardFlow.CutAsync(push, tokenStillCurrent, () => { delete(); return true; });   // (round 11: what a deletion that removes nothing says is tools/Round10Proof A4/A5)
 #endif
 
 // ---- E1: the checked read tells a held clipboard from an empty one by what FAILED (round 9, 59.64) ----
@@ -1759,12 +1759,12 @@ string Mut(string code, string old, string repl)
 }
 #if NEGATIVE_CUTPINADD
 Console.WriteLine("  NEGATIVE CONTROL CUTPINADD: Ctrl+X also calls the Delete key's handler when the copy did NOT land (the round 8 review's mutant R6, which passed every check)");
-mw = Mut(mw, "if (cut == CutResult.Cut) ShowStatus(\"Cut.\");\n            else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n        }\n        else args.Handled = false;",
-            "if (cut == CutResult.Cut) ShowStatus(\"Cut.\");\n            else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n            if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);\n        }\n        else args.Handled = false;");
+mw = Mut(mw, "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n        }\n        else args.Handled = false;",
+            "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n            if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);\n        }\n        else args.Handled = false;");
 #elif NEGATIVE_MENUCUTADD
 Console.WriteLine("  NEGATIVE CONTROL MENUCUTADD: the canvas menu's Cut also calls the Delete key's handler when the copy did NOT land");
-mw = Mut(mw, "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n            }\n        }\n    }",
-            "else if (cut == CutResult.NotCut) { ShowStatus(ClipboardBusyCut); DeleteAccel_Invoked(null, null); }\n            }\n        }\n    }");
+mw = Mut(mw, "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n                else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n            }\n        }\n    }",
+            "else if (cut == CutResult.NotCut) { ShowStatus(ClipboardBusyCut); DeleteAccel_Invoked(null, null); }\n                else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n            }\n        }\n    }");
 #elif NEGATIVE_PALETTEFAILED
 Console.WriteLine("  NEGATIVE CONTROL PALETTEFAILED: the command palette's paste image forgets that the shape read failed (the round 8 review's mutant R5)");
 mw = Mut(mw, "await PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);", "await PasteImageAsync(null, read.Shape.HasCanvasMark);");
@@ -1804,6 +1804,39 @@ mw = Mut(mw, "_copyInFlight = push;", "");
 #elif NEGATIVE_SEEDUNWIRED
 Console.WriteLine("  NEGATIVE CONTROL SEEDUNWIRED (round 10): SeedPens seeds nothing itself - the pin on the seeding call");
 mw = Mut(mw, "PenSeeding.Seed(_library);", "");
+#elif NEGATIVE_CUTLANDRECAPTURE
+Console.WriteLine("  NEGATIVE CONTROL CUTLANDRECAPTURE (round 11): the review's mutant X1 - one added line in DeleteCutTarget re-captures the live selection at landing");
+ink = Mut(ink, "if (plan == null) return false;\n        PushAction(plan.Action, _page);", "if (plan == null) return false;\n        plan = CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape).Plan(_page) ?? plan;\n        PushAction(plan.Action, _page);");
+#elif NEGATIVE_COPYSKIP
+Console.WriteLine("  NEGATIVE CONTROL COPYSKIP (round 11): the review's mutant X9 - CopySelection leaves the first stroke out of the canvas copy");
+ink = Mut(ink, "_clipStrokes = held.Strokes;", "_clipStrokes = held.Strokes?.Skip(1).ToList();");
+#elif NEGATIVE_CAPTURELIVE
+Console.WriteLine("  NEGATIVE CONTROL CAPTURELIVE (round 11): the cut's capture reads the live selection again (round 10's) instead of the subject the copy cloned");
+ink = Mut(ink, "public CutTarget CaptureCutTarget() => CutTarget.Capture(_lastCopied);", "public CutTarget CaptureCutTarget() => CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape);");
+#elif NEGATIVE_COPYLIVE
+Console.WriteLine("  NEGATIVE CONTROL COPYLIVE (round 11): CopySelection decides by itself, a second time, from the live selection, so the copy and the cut can take different subjects");
+ink = Mut(ink, "_lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);\n        var held = _lastCopied.Copy();", "_lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);\n        var held = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape).Copy();");
+#elif NEGATIVE_PICTUREACTIVE
+Console.WriteLine("  NEGATIVE CONTROL PICTUREACTIVE (round 11): the picture of the copy draws the active shape first again (round 10), so a table active with its row selected pastes as the whole table");
+ink = Mut(ink, "if (subject.Active != null)\n            {\n                DrawShape(ds, subject.Active);", "if (_activeShape != null)\n            {\n                DrawShape(ds, _activeShape);");
+#elif NEGATIVE_LOADSWEEP
+Console.WriteLine("  NEGATIVE CONTROL LOADSWEEP (round 11): a page load removes the leftover boxes again (round 10's removal, written as one statement in LoadPage)");
+ink = Mut(ink, "UndoManager.Clear();\n        ClearSelection();\n        _activeShape = null;", "UndoManager.Clear();\n        ClearSelection();\n        _activeShape = null;\n        page.Texts.RemoveAll(new HashSet<TextElement>(LeftoverBoxes.Find(page.Texts)).Contains);");
+#elif NEGATIVE_SWEEPAFTERINIT
+Console.WriteLine("  NEGATIVE CONTROL SWEEPAFTERINIT (round 11): the sweep runs after the op-log shadow is primed, so every removal is announced to the other PCs as a delete");
+mw = Mut(mw, "bool swept = RunEmptyBoxSweep();\n        SyncLog.Initialize(_library);", "SyncLog.Initialize(_library);\n        bool swept = RunEmptyBoxSweep();");
+#elif NEGATIVE_SWEEPNOSAVE
+Console.WriteLine("  NEGATIVE CONTROL SWEEPNOSAVE (round 11): the record is set in memory but the library is not saved at once");
+mw = Mut(mw, "if (swept) LibraryStore.Save(_library);", "");
+#elif NEGATIVE_SWEEPONMERGE
+Console.WriteLine("  NEGATIVE CONTROL SWEEPONMERGE (round 11): the window runs the sweep again whenever a sync merge reloads the current page");
+mw = Mut(mw, "Surface.FlushTexts();\n        Surface.LoadPage(_curPage);", "Surface.FlushTexts();\n        Surface.LoadPage(_curPage);\n        RunEmptyBoxSweep();");
+#elif NEGATIVE_SWEEPCRASHLOG
+Console.WriteLine("  NEGATIVE CONTROL SWEEPCRASHLOG (round 11): the sweep's removals are logged into crash.log (they are not a fault)");
+mw = Mut(mw, "System.IO.Path.Combine(LibraryStore.Dir, \"removed-empty-boxes.log\")", "System.IO.Path.Combine(LibraryStore.Dir, \"crash.log\")");
+#elif NEGATIVE_CUTSAYSCUT
+Console.WriteLine("  NEGATIVE CONTROL CUTSAYSCUT (round 11): a cut that removed nothing still says 'Cut.' (round 10's status)");
+mw = Mut(mw, "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n        }\n        else args.Handled = false;", "else if (cut == CutResult.NothingRemoved) ShowStatus(\"Cut.\");\n        }\n        else args.Handled = false;");
 #endif
 void Pin(string label, string code, string member, params string[] inOrder)
 {
@@ -2230,7 +2263,8 @@ Pin("(round 8, 59.58) Ctrl+X claims the key press before its first await, takes 
     "string? cutToken = InkSurface.CanvasClipboardToken;",
     "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));",
     "if (cut == CutResult.Cut) ShowStatus(\"Cut.\");",
-    "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);");
+    "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);",
+    "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);");
 Check("D (round 10, 59.68; round 8, 59.58) Ctrl+X's member captures WHAT it copied (CaptureCutTarget, once, right after the copy and before the push), names the deletion once, only as DeleteCutTarget(cutTarget) handed to CutAsync inside a lambda (never called by itself, and never the Delete key's DeleteSelection), and awaits once",
       CountIn(cutAccelCode, cutAccelSig, "Surface.DeleteCutTarget(cutTarget)") == 1 && CountIn(cutAccelCode, cutAccelSig, "DeleteCutTarget") == 1
       && CountIn(cutAccelCode, cutAccelSig, "DeleteSelection") == 0 && CountIn(cutAccelCode, cutAccelSig, "CaptureCutTarget(") == 1
@@ -2243,7 +2277,8 @@ Pin("(round 8, 59.58) the canvas menu's Cut takes the copy and deletes the selec
     "string? cutToken = InkSurface.CanvasClipboardToken;",
     "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));",
     "if (cut == CutResult.Cut) ShowStatus(",
-    "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);");
+    "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);",
+    "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);");
 Check("D (round 10, 59.68; round 8, 59.58) the canvas menu's Cut captures what it copied once, names the deletion once, only as DeleteCutTarget(cutTarget) handed to CutAsync inside a lambda, and awaits once",
       CountIn(mw, cutMenuSig, "Surface.DeleteCutTarget(cutTarget)") == 1 && CountIn(mw, cutMenuSig, "DeleteCutTarget") == 1
       && CountIn(mw, cutMenuSig, "DeleteSelection") == 0 && CountIn(mw, cutMenuSig, "CaptureCutTarget(") == 1 && CountIn(mw, cutMenuSig, "await") == 1);
@@ -2280,16 +2315,19 @@ Check("D (round 10, 59.69) ContextCut and ContextCopy are named exactly twice ea
 // members (a changed operator or a callee that deletes on its own), and nothing runs the code - the screen
 // run's cut with a held clipboard (59.66 step 1) is the gate.
 Fingerprint("Ctrl+X's accelerator", mw, cutAccelSig,
-    "CaptureCutTarget CommitActiveSelection CopySelection CutAsync DeleteCutTarget ShowStatus ShowStatus elseif if if if privateasyncvoidCutAccel_Invoked",
-    ("cut", 7), ("cutToken", 2), ("cutTarget", 2), ("CutResult", 2), ("ClipboardBusyCut", 1), ("args", 4));
+    "CaptureCutTarget CommitActiveSelection CopySelection CutAsync DeleteCutTarget ShowStatus ShowStatus ShowStatus elseif elseif if if if privateasyncvoidCutAccel_Invoked",
+    ("cut", 8), ("cutToken", 2), ("cutTarget", 2), ("CutResult", 3), ("ClipboardBusyCut", 1), ("CutNothingRemoved", 1), ("args", 4));
 Fingerprint("the canvas menu's Cut", mw, cutMenuSig,
-    "CaptureCutTarget CommitActiveSelection CopySelection Cut CutAsync DeleteCutTarget HasTextSelection ShowStatus ShowStatus elseif if if if privateasyncvoidContextCut",
-    ("cut", 7), ("cutToken", 2), ("cutTarget", 2), ("CutResult", 2), ("ClipboardBusyCut", 1));
+    "CaptureCutTarget CommitActiveSelection CopySelection Cut CutAsync DeleteCutTarget HasTextSelection ShowStatus ShowStatus ShowStatus elseif elseif if if if privateasyncvoidContextCut",
+    ("cut", 8), ("cutToken", 2), ("cutTarget", 2), ("CutResult", 3), ("ClipboardBusyCut", 1), ("CutNothingRemoved", 1));
 Check("D (round 9, 59.65) neither cut route mentions anything that deletes besides the one Surface.DeleteCutTarget handed to CutAsync (round 10; no call of the Delete key's handler, no second deletion)",
       CountIn(mw, cutAccelSig, "Delete") == 1 && CountIn(mw, cutMenuSig, "Delete") == 1,
       $"{CountIn(mw, cutAccelSig, "Delete")} / {CountIn(mw, cutMenuSig, "Delete")} mentions of 'Delete' in Ctrl+X / the menu's Cut");
 Check("D (round 8, 59.58) the words: a refused cut says 'Not cut: another program is holding the clipboard - try again.'",
       Count(mw, "private const string ClipboardBusyCut = \"Not cut: another program is holding the clipboard - try again.\";") == 1);
+Check("D (round 11, 59.72) the words of a cut that removed nothing (orchestrator default, not the owner's): 'Copied, but nothing was removed: what was cut is padlocked or no longer on the page.' - it never says 'Cut.', and the string is used by the two cut routes only",
+      Count(mw, "private const string CutNothingRemoved = \"Copied, but nothing was removed: what was cut is padlocked or no longer on the page.\";") == 1
+      && Count(mw, "CutNothingRemoved") == 3, $"{Count(mw, "CutNothingRemoved")} mentions");
 Pin("(round 8, 59.58) Ctrl+C claims the key press before its first await; only the copy that is the current one says anything (a stood-down push is silent)",
     mw, "private async void CopyAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
     "args.Handled = true;", "Surface.CopySelection();",
@@ -2344,10 +2382,10 @@ Pin("(round 6, 59.45) one read of the mark: no mark, the token judged by CanvasC
     "object data = await content.GetDataAsync(CanvasCopyMark.Format);",
     "return CanvasCopyMark.Judge(true, mark, token);",
     "catch { return CanvasCopyMark.MarkRead.Busy; }");
-Check("D (A4) CopySelection makes a fresh token each time it fills the canvas clipboard (both branches)",
-      CountIn(ink, "public bool CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();") == 2,
+Check("D (A4; round 11, 59.72) CopySelection makes a fresh token each time it fills the canvas clipboard (the one fill, from the one subject; round 10 had one per branch)",
+      CountIn(ink, "public bool CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();") == 1,
       CountIn(ink, "public bool CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();").ToString());
-Check("D (A4) nothing else sets the token", Count(ink, "CanvasClipboardToken=") == 2 && Count(mw, "CanvasClipboardToken=") == 0);
+Check("D (A4) nothing else sets the token", Count(ink, "CanvasClipboardToken=") == 1 && Count(mw, "CanvasClipboardToken=") == 0);
 Pin("the constructor subscribes the box's Paste event", mw, "public MainWindow()", "Surface.TextBoxPasting += OnTextBoxPaste;");
 Pin("the Ctrl+Shift+V command runs PastePlainTextAccel_Invoked", mw,
     "private (string Id, string Label, TypedEventHandler<KeyboardAccelerator, KeyboardAcceleratorInvokedEventArgs> Run)[] KeyCommands",
@@ -2424,29 +2462,123 @@ Check("D (round 8, 59.61) the made-this-visit latch is added to in exactly one p
 
 // ROUND 10 (59.68): the cut deletes what it copied; leftover empty boxes go on load; a fresh library starts on Ink.
 // The DECISIONS run in tools/Round10Proof; these are the wiring, which only the screen run proves.
-Pin("(round 10, 59.68) the surface captures a cut's elements by identity from the live selection, and deletes ONLY the captured ones that are still on the page: the plan (CutTarget.Plan) is pushed as the one undoable action, the live selection lets go of exactly those, and any other selection is left alone",
-    ink, "public void DeleteCutTarget(CutTarget target)",
-    "if (_page == null) return;", "FlushTexts();", "var plan = target.Plan(_page);", "if (plan == null) return;",
-    "PushAction(plan.Action, _page);", "_selected.RemoveAll(goneStrokes.Contains);", "_selShapes.RemoveAll(goneShapes.Contains);",
-    "_selTexts.RemoveAll(goneTexts.Contains);", "RecomputeSelectionBounds();", "ContentChanged?.Invoke();");
-Absent("(round 10, 59.68) DeleteCutTarget never clears the whole selection and never deletes by the current selection",
-    ink, "public void DeleteCutTarget(CutTarget target)", "ClearSelection(", "DeleteSelection(", "_selected.Clear(", "SelectionParts(");
-Pin("(round 10, 59.68) the capture is the live selection and the active shape, by identity",
-    ink, "public CutTarget CaptureCutTarget()", "=> CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape);");
-Pin("(round 10, 59.68) a page load takes the leftover empty boxes off the page BEFORE its text layer is built: after the history and the selection are cleared, ahead of the view and the table heal",
+// ROUND 11 (59.72): WHAT a copy holds is ONE decision, CanvasSubject.Of (tools/Round10Proof A12 to A14 run it). These pins are
+// the wiring: the copy clones from it, the cut captures what THAT copy cloned, and the member that deletes is exactly what it
+// was. EXACT pins (the member's whole text) catch ANY edit of those members - the round 10 review's mutant X1 (one added line in
+// DeleteCutTarget that re-captured the live selection) and X9 (CopySelection dropping an element) each changed one of them and
+// passed every harness, because the pins only looked for the needles. They do not run the members (InkSurface is Win2D) and do not
+// see an edit to a field or a callee: the screen run (59.72's step 1) is the wiring gate.
+void Exact(string label, string code, string signature, string expected)
+{
+    string? body = Member(code, signature);
+    Check("D " + label, body != null && body == Squash(expected), body == null ? "member missing or not unique" : "the member's text is not the expected one");
+}
+Exact("(round 11, 59.72) CopySelection is EXACTLY this: commit and flush, ONE subject (CanvasSubject.Of over the multi-selection and the active shape), kept as the last copy's subject, cloned by the subject's own Copy, the canvas clipboard filled from those clones with a fresh token - nothing else, no second reading of the selection (the review's mutant X9 is red)",
+    ink, "public void CopySelection()",
+    @"public void CopySelection()
+    {
+        CommitActiveSelection();
+        FlushTexts();
+        _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
+        var held = _lastCopied.Copy();
+        if (held == null) return;
+        _clipStrokes = held.Strokes;
+        _clipShapes = held.Shapes;
+        _clipTexts = held.Texts;
+        CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
+    }");
+Exact("(round 11, 59.72) the cut's capture is the subject the last copy cloned from, by identity - not a second reading of the live selection in another order (round 10's mutant, red)",
+    ink, "public CutTarget CaptureCutTarget()",
+    "public CutTarget CaptureCutTarget() => CutTarget.Capture(_lastCopied);");
+Exact("(round 11, 59.72; round 10, 59.68) the deletion of a cut is EXACTLY this: the plan (CutTarget.Plan) of the captured target, pushed as the one undoable action, the live selection letting go of exactly those elements, any other selection left alone, and whether anything was removed returned - no other line (the review's mutant X1, which re-captured the live selection at landing, is red)",
+    ink, "public bool DeleteCutTarget(CutTarget target)",
+    @"public bool DeleteCutTarget(CutTarget target)
+    {
+        if (_page == null) return false;
+        FlushTexts();
+        var plan = target.Plan(_page);
+        if (plan == null) return false;
+        PushAction(plan.Action, _page);
+        var goneStrokes = new HashSet<PenStroke>(plan.Strokes);
+        var goneShapes = new HashSet<ShapeElement>(plan.Shapes);
+        var goneTexts = new HashSet<TextElement>(plan.Texts);
+        _selected.RemoveAll(goneStrokes.Contains);
+        foreach (var s in plan.Strokes) _selectedSet.Remove(s);
+        _selShapes.RemoveAll(goneShapes.Contains);
+        foreach (var sh in plan.Shapes) _selShapeSet.Remove(sh);
+        _selTexts.RemoveAll(goneTexts.Contains);
+        foreach (var tx in plan.Texts) _textMoveOrig.Remove(tx);
+        if (plan.Active != null && ReferenceEquals(_activeShape, plan.Active)) _activeShape = null;
+        if (!HasMultiSelection) { _movingSel = false; _moveDx = _moveDy = 0; }
+        RecomputeSelectionBounds();
+        if (plan.Action.TouchesText) RebuildTextLayer();
+        _canvas.Invalidate();
+        ContentChanged?.Invoke();
+        return true;
+    }");
+Check("D (round 11, 59.72) the subject is decided in InkSurface in exactly two places - the copy and the picture of the copy - and the cut target is made from it in exactly one (CaptureCutTarget); the last copy's subject is mentioned exactly four times (its field, its assignment, its clone, its capture)",
+      Count(ink, "CanvasSubject.Of(") == 2 && Count(ink, "CutTarget.Capture(") == 1 && Count(ink, "_lastCopied") == 4,
+      $"Of {Count(ink, "CanvasSubject.Of(")}, Capture {Count(ink, "CutTarget.Capture(")}, _lastCopied {Count(ink, "_lastCopied")}");
+Pin("(round 11, 59.72) the picture of the copy (the PNG on the system clipboard) is made of the SAME subject: with a table active and its row selected it is the row, as the copy is",
+    ink, "public async Task<(byte[] Pixels, int Width, int Height)?> CaptureSelectionAsync()",
+    "var subject = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);", "if (subject.IsEmpty) return null;",
+    "if (subject.Active != null)", "bounds = ShapeBounds(subject.Active);",
+    "if (subject.Active != null)", "DrawShape(ds, subject.Active);");
+Absent("(round 11, 59.72) the picture of the copy does not read the active shape on its own any more",
+    ink, "public async Task<(byte[] Pixels, int Width, int Height)?> CaptureSelectionAsync()", "_activeShape.", "_activeShape !=", "_activeShape ==");
+
+// ROUND 11 (59.72), the owner's ruling of 2026-10-20: the empty boxes are swept ONCE per library. NOTHING in a page load removes
+// anything; the one caller of the sweep is the window, when a library is first opened by this build, BEFORE the op-log shadow is
+// primed (the removals are this PC's own housekeeping, not deletes announced to the other PCs) and saved at once.
+Pin("(round 11, 59.72) a page load removes nothing: it clears the history and the selection, resets the view and heals the table cells, as before round 10 - and names no leftover box",
     ink, "public void LoadPage(NotePage page)",
-    "UndoManager.Clear();", "ClearSelection();", "_activeShape = null;", "RemoveLeftoverEmptyBoxes(page);",
+    "UndoManager.Clear();", "ClearSelection();", "_activeShape = null;",
     "ViewOffset = new Vector2((float)page.ViewX, (float)page.ViewY);", "RebuildTextLayer();");
-Pin("(round 10, 59.68) the removal asks LeftoverBoxes which boxes are leftovers, takes exactly those off the page, logs each to removed-empty-boxes.log (never crash.log), and a failure of either never stops a page from opening",
-    ink, "private void RemoveLeftoverEmptyBoxes(NotePage page)",
-    "var leftovers = LeftoverBoxes.Find(page.Texts);", "if (leftovers.Count == 0) return;",
-    "page.Texts.RemoveAll(set.Contains);",
-    "System.IO.Path.Combine(LibraryStore.Dir, \"removed-empty-boxes.log\")",
-    "leftovers.Select(b => LeftoverBoxes.LogLine(now, page.Id, b))",
-    "catch { }", "catch { }");
-Check("D (round 10, 59.68) the leftover removal is called from one place (LoadPage), is the only code that removes a text element by LeftoverBoxes, and the log never goes into crash.log",
-      Count(ink, "RemoveLeftoverEmptyBoxes(") == 2 && Count(ink, "LeftoverBoxes.Find(") == 1 && CountIn(ink, "private void RemoveLeftoverEmptyBoxes(NotePage page)", "crash.log") == 0,
-      $"{Count(ink, "RemoveLeftoverEmptyBoxes(")} mentions");
+Absent("(round 11, 59.72) LoadPage does not mention the leftover boxes, the sweep, or any removal of a text element (round 10 removed them here, and LoadPage runs on a sync tick, in the export loops and on a tree click)",
+    ink, "public void LoadPage(NotePage page)", "Leftover", "SweepOnce", "RemoveLeftover", "Texts.Remove", "removed-empty-boxes", "HoldsNothing");
+Check("D (round 11, 59.72) InkSurface does not know the leftover boxes at all, and its page load has no private removal method either (round 10's RemoveLeftoverEmptyBoxes and its log write are gone)",
+      Count(ink, "LeftoverBoxes") == 0 && Count(ink, "RemoveLeftoverEmptyBoxes") == 0 && Count(ink, "removed-empty-boxes") == 0 && Count(ink, "HoldsNothing") == 0,
+      $"LeftoverBoxes {Count(ink, "LeftoverBoxes")}, RemoveLeftoverEmptyBoxes {Count(ink, "RemoveLeftoverEmptyBoxes")}");
+// every source file of the app, as code: the sweep and the leftover test are reached from ONE place
+{
+    string appDir = System.IO.Path.GetDirectoryName(FindUp(System.IO.Path.Combine("src", "Quill", "MainWindow.xaml.cs")) ?? "") ?? "";
+    var files = appDir.Length == 0 ? new List<(string Name, string Code)>()
+        : System.IO.Directory.EnumerateFiles(appDir, "*.cs", System.IO.SearchOption.AllDirectories)
+            .Where(f => !f.Contains(System.IO.Path.DirectorySeparatorChar + "obj" + System.IO.Path.DirectorySeparatorChar) && !f.Contains(System.IO.Path.DirectorySeparatorChar + "bin" + System.IO.Path.DirectorySeparatorChar))
+            .Select(f => (Name: System.IO.Path.GetFileName(f), Code: System.IO.Path.GetFileName(f) == "MainWindow.xaml.cs" ? mw : System.IO.Path.GetFileName(f) == "InkSurface.cs" ? ink : Code(System.IO.File.ReadAllText(f))))
+            .ToList();
+    var knowsLeftover = files.Where(f => f.Code.Contains("LeftoverBoxes", StringComparison.Ordinal)).Select(f => f.Name).OrderBy(x => x, StringComparer.Ordinal).ToList();
+    int sweepCalls = files.Sum(f => Count(f.Code, "SweepOnce("));
+    int findCalls = files.Sum(f => Count(f.Code, "LeftoverBoxes.Find(") + Count(f.Code, ".IsLeftover(") + Count(f.Code, "HoldsNothing("));
+    Check("D (round 11, 59.72) of all " + files.Count + " source files, exactly MainWindow.xaml.cs and LeftoverBoxes.cs name the leftover boxes; SweepOnce( occurs twice (its definition and the window's one call); the leftover test (Find, IsLeftover, HoldsNothing) is called only inside LeftoverBoxes.cs and defined in RtfPlainText.cs - so no page load, sync merge, export loop or tree click can remove an empty box",
+          files.Count > 50 && knowsLeftover.SequenceEqual(new[] { "LeftoverBoxes.cs", "MainWindow.xaml.cs" }) && sweepCalls == 2 && findCalls == 2,
+          $"files {files.Count}: [{string.Join(", ", knowsLeftover)}], SweepOnce( {sweepCalls}, test mentions {findCalls}");
+}
+Pin("(round 11, 59.72) the window sweeps a library the first time it opens it, BEFORE the op-log shadow is primed, and saves at once when it did: after the failed-load gate and the settings, before SyncLog.Initialize, before saving is enabled, the save right after - then the rest of startup",
+    mw, "private async Task BeginLibraryLoadAsync()",
+    "if (LibraryStore.LoadFailed)", "LibraryStore.AdoptInPlace(_library, loaded);", "LibraryStore.ApplySettings(_library);",
+    "bool swept = RunEmptyBoxSweep();", "SyncLog.Initialize(_library);", "LibraryStore.EnableSaving();",
+    "if (swept) LibraryStore.Save(_library);", "FinishStartup();");
+Exact("(round 11, 59.72) the window's sweep is EXACTLY this: LeftoverBoxes.SweepOnce over the library with the log written beside it (removed-empty-boxes.log, never crash.log), whether it ran returned, and a failure never stops the library from opening",
+    mw, "private bool RunEmptyBoxSweep()",
+    @"private bool RunEmptyBoxSweep()
+    {
+        try
+        {
+            var r = LeftoverBoxes.SweepOnce(_library, DateTime.Now,
+                lines => System.IO.File.AppendAllLines(System.IO.Path.Combine(LibraryStore.Dir, ""removed-empty-boxes.log""), lines));
+            return r.Ran;
+        }
+        catch { return false; }
+    }");
+Check("D (round 11, 59.72) the window's sweep is called from one place (the library load) and nowhere else - not the sync merge, not a page switch, not an export",
+      Count(mw, "RunEmptyBoxSweep(") == 2 && Count(mw, "LeftoverBoxes.") == 1, $"RunEmptyBoxSweep {Count(mw, "RunEmptyBoxSweep(")}, LeftoverBoxes. {Count(mw, "LeftoverBoxes.")}");
+{
+    var libStore = CodeOf("src", "Quill", "Services", "LibraryStore.cs");
+    Check("D (round 11, 59.72) the record is part of the library file and not a setting: LibraryStore mirrors no 'EmptyBoxSweepDone' to settings.json (a stale settings file must not unset it), and Library carries it as a plain property that is written only when true",
+          Count(libStore, "EmptyBoxSweepDone") == 0
+          && Count(CodeOf("src", "Quill", "Models", "NoteModels.cs"), "[JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]publicboolEmptyBoxSweepDone{get;set;}") == 1);
+}
 Pin("(round 10, 59.68) the first launch of a library: the pens are SEEDED (PenSeeding.Seed: the first-run pens, Ink first, THEN the one-time Oil seed) in FinishStartup, and the pen the launch selects is Pens[0]",
     mw, "private void FinishStartup()", "SeedPens();", "ApplyPreset(_library.Pens[0]);");
 Pin("(round 10, 59.68) SeedPens is PenSeeding.Seed over the library - nothing seeds Oil ahead of the first-run pens any more",
