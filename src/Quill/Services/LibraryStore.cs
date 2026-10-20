@@ -974,8 +974,8 @@ public static class LibraryStore
             // A page size carried over from an earlier session (an extreme value, an
             // overflow once converted to world units) is repaired in memory, loudly,
             // so it can neither draw wrongly nor stop the first save.
-            var repairs = RepairCheap(lib);
-            if (noteRepairs) NoteRepairs(repairs, "on load");
+            var loadRepairs = RepairCheap(lib);   // (a different name from Save's local on purpose: SaveRepairProof's `silent` control matches Save's line by its text)
+            if (noteRepairs) NoteRepairs(loadRepairs, "on load");
             if (lib.Notebooks.Count > 0) return new ReadOutcome(ReadKind.Ok, lib, null);
             // Zero notebooks is AMBIGUOUS: either the user really deleted the
             // last one, or the file is a stub ("{}", "null", a truncated write)
