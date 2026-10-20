@@ -1,5 +1,3 @@
-using Quill.Services;
-
 namespace Quill.Models;
 
 /// <summary>ROUND 11 (CONCEPTS-REF 59.72, the review of round 10): ONE DECISION OF WHAT THE CANVAS COPY
