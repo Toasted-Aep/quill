@@ -527,9 +527,12 @@ public static class LibraryStore
         // With no library.json beside it the parked copy is the ONLY candidate, so if it
         // is not a library the user would have no way in (round 2, K4). Reading it here
         // writes nothing (preserveCorrupt: false) and costs a parse only in this rare stop.
+        // Round 3 (K28): noteRepairs: false as well. The load-time repair of a page size would
+        // append to crash.log in the user's folder BEFORE the user has chosen (LoadFailed is
+        // still false at this point); the repair is noted when the chosen copy is really loaded.
         if (state.LibraryWrittenUtc == null)
         {
-            var pr = Read(PendingPath, preserveCorrupt: false);
+            var pr = Read(PendingPath, preserveCorrupt: false, noteRepairs: false);
             if (pr.Kind == ReadKind.Unparsable)
             {
                 _parkedUnreadable = true;
@@ -941,7 +944,7 @@ public static class LibraryStore
     /// JSON, or a stub such as "{}") or <see cref="ReadKind.IoError"/> (the bytes
     /// could not be read at all). The old TryRead returned null for all three and
     /// the caller answered every null with the older backup.</summary>
-    private static ReadOutcome Read(string path, bool preserveCorrupt)
+    private static ReadOutcome Read(string path, bool preserveCorrupt, bool noteRepairs = true)
     {
         string text;
         try
@@ -960,7 +963,8 @@ public static class LibraryStore
             // A page size carried over from an earlier session (an extreme value, an
             // overflow once converted to world units) is repaired in memory, loudly,
             // so it can neither draw wrongly nor stop the first save.
-            NoteRepairs(RepairCheap(lib), "on load");
+            var repairs = RepairCheap(lib);
+            if (noteRepairs) NoteRepairs(repairs, "on load");
             if (lib.Notebooks.Count > 0) return new ReadOutcome(ReadKind.Ok, lib, null);
             // Zero notebooks is AMBIGUOUS: either the user really deleted the
             // last one, or the file is a stub ("{}", "null", a truncated write)

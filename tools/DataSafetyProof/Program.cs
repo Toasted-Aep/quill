@@ -914,6 +914,56 @@ Run("k4 unreadable parked copy and no library.json", () =>
           LibraryStore.ParkedCopyUnreadable && (LibraryStore.LoadError ?? "").Contains("no backup copy") && !(LibraryStore.LoadError ?? "").Contains("copy library.json.bak"));
 });
 
+// ROUND 3, item 1 (the fix-round reviewer's K28): the K4 probe READS the parked copy; reading runs the
+// load-time page-size repair, whose log line used to be appended to crash.log in the user's folder before the
+// user had chosen anything (LoadFailed is still false at that moment). Nothing may be written at the stop.
+Run("k28 a readable parked copy that needs the load-time repair stops the load without writing", () =>
+{
+    // listing, size, last-write time and SHA-256 of every file and the last-write time of every folder
+    string Tree(string root) => string.Join("\n",
+        Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories)
+            .Select(f => (rel: Path.GetRelativePath(root, f), f))
+            .OrderBy(x => x.rel, StringComparer.Ordinal)
+            .Select(x => Directory.Exists(x.f)
+                ? "D " + x.rel + " " + Directory.GetLastWriteTimeUtc(x.f).Ticks
+                : "F " + x.rel + " " + new FileInfo(x.f).Length + " " + File.GetLastWriteTimeUtc(x.f).Ticks + " " + Sha(x.f)));
+    NotePage Wide() => new NotePage { Name = "Wide", PageSize = PageSizePreset.Custom, PageWidth = 1e308, PageHeight = 100, PageUnit = PageSizeUnit.Inches };
+    foreach (var older in new[] { false, true })
+    {
+        string tag = older ? "k28 (beside an OLDER library.json)" : "k28 (no library.json)";
+        var (root, anchor, data) = Case(older ? "k28b" : "k28");
+        Directory.CreateDirectory(data);
+        WriteSettings(anchor, data);
+        string libPath = Path.Combine(data, "library.json"), pend = Path.Combine(data, "library.pending.json"), crash = Path.Combine(data, "crash.log");
+        WriteLib(pend, Lib("PARKED-WIDE-PAGE", Wide()));
+        var t0 = DateTime.UtcNow.AddHours(-3);
+        if (older) { WriteLib(libPath, Lib("OLDER")); File.SetLastWriteTimeUtc(libPath, t0); }
+        File.SetLastWriteTimeUtc(pend, t0.AddMinutes(30));
+        var before = Tree(root);
+
+        ResetStore(anchor);
+        typeof(LibraryStore).GetProperty("RepairNotice")!.GetSetMethod(true)!.Invoke(null, new object?[] { null });
+        LibraryStore.Load();
+        Check($"{tag}: the readable newer parked copy stops the load as the ordinary parked-copy stop",
+              LibraryStore.LoadFailed && LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ParkedCopyNewer && !LibraryStore.ParkedCopyUnreadable,
+              LibraryStore.LoadIssue + " unreadable=" + LibraryStore.ParkedCopyUnreadable);
+        Check($"{tag}: ...the stop wrote NOTHING: no crash.log, and the folder listing, every file's bytes and every last-write time are unchanged",
+              !File.Exists(crash) && Tree(root) == before, File.Exists(crash) ? File.ReadAllText(crash).Trim() : "");
+        Check($"{tag}: ...and the repair is not announced before the user has chosen", LibraryStore.RepairNotice == null, LibraryStore.RepairNotice ?? "");
+
+        // the choice: use the newer copy. The repair is then noted when that copy is REALLY loaded.
+        bool adopted = LibraryStore.AdoptParkedCopy(out var why);
+        Check($"{tag}: the user chooses the newer copy and it is adopted", adopted, why);
+        Check($"{tag}: ...choosing wrote no crash.log either (the repair belongs to the load)", !File.Exists(crash));
+        LibraryStore.ResetPendingLoad();
+        var l2 = LibraryStore.Load();
+        Check($"{tag}: ...Try again loads the adopted copy", !LibraryStore.LoadFailed && Marker(l2) == "PARKED-WIDE-PAGE", LibraryStore.LoadError ?? Marker(l2));
+        string log = File.Exists(crash) ? File.ReadAllText(crash) : "";
+        int lines = log.Split('\n').Count(x => x.Contains("library repair (on load)") && x.Contains("Wide"));
+        Check($"{tag}: ...and only now is the repair logged, once, and announced", lines == 1 && LibraryStore.RepairNotice != null, "log lines=" + lines);
+    }
+});
+
 Run("k6 a folder that holds only snapshots", () =>
 {
     var (root, anchor, data) = Case("k6");
