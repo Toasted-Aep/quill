@@ -633,8 +633,8 @@ public sealed partial class MainWindow : Window
                     LibraryStore.LogNote($"audio: page \"{l.PageName}\" names {l.AudioFile}, which is not on disk ({l.Reason}); left exactly as it is");
                 // what REALLY happened: "Recovered" for a take attached to a page that
                 // had none, "Re-linked" for a path that moved with the folder
-                var said = AudioTakeAdoption.StatusLine(rec);
-                if (said != null) ShowStatus(said);
+                // round 3: whether to show it is AudioTakeAdoption.Announce (driven by the harness), not an inline test
+                AudioTakeAdoption.Announce(rec, said => ShowStatus(said));
             }
             if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
         }
@@ -1236,31 +1236,28 @@ public sealed partial class MainWindow : Window
         LoadingErrorText.Text = message;
         // What the choices are depends on why the load stopped. Whatever is shown,
         // Quill writes nothing to the library until the user picks one.
-        bool folder = kind == LibraryStore.LoadIssueKind.FolderNotFound;
-        bool parked = kind == LibraryStore.LoadIssueKind.ParkedCopyNewer;
-        LoadingErrorTitle.Text = folder ? "Quill could not find your notebooks folder"
-            : parked ? "A newer saved copy was found"
-            : kind == LibraryStore.LoadIssueKind.ReadError || kind == LibraryStore.LoadIssueKind.SettingsReadError
-                ? "Quill could not read your library right now"
-            : "Quill could not open your library";
-        bool parkedUnreadable = parked && LibraryStore.ParkedCopyUnreadable;
-        LoadingErrorHint.Text = folder
-            ? "Nothing has been created or changed. Quill will not start a new library in that folder while this message is showing. Choosing a folder tells Quill where to look from now on."
-            : parkedUnreadable
-                ? "Nothing has been changed on disk. Quill will not write to your library until a library.json is in that folder and you press Try again."
-            : parked
-                ? "Nothing has been changed on disk yet. Quill will not write to your library until you choose."
-                : "Nothing has been changed on disk. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again.";
-        // a parked copy WITH a library.json to keep is a choice between two files, and Try again
-        // would only ask again; with no library.json (or an unreadable copy) Try again is the way
-        // back in after the user has put a library.json there by hand
-        LoadRetryBtn.Visibility = parked && LibraryStore.ParkedCopyHasLibrary ? Visibility.Collapsed : Visibility.Visible;
-        LoadChooseBtn.Visibility = folder ? Visibility.Visible : Visibility.Collapsed;
-        LoadAdoptBtn.Visibility = parked && !parkedUnreadable ? Visibility.Visible : Visibility.Collapsed;
-        LoadKeepBtn.Visibility = parked && LibraryStore.ParkedCopyHasLibrary ? Visibility.Visible : Visibility.Collapsed;
-        // there is no folder to open when it is missing; when it exists but holds no library the
-        // user needs to look inside it (snapshots in backups)
-        LoadFolderBtn.Visibility = folder && !LibraryStore.FolderStopExists ? Visibility.Collapsed : Visibility.Visible;
+        // Round 3: WHICH title, hint and buttons is LibraryStore.VeilFor (LoadStopVeil.Decide), driven by the harness over
+        // every load-stop state; this only maps the answer onto the controls and the words
+        var veil = LibraryStore.VeilFor(kind);
+        LoadingErrorTitle.Text = veil.Title switch
+        {
+            VeilTitle.FolderNotFound => "Quill could not find your notebooks folder",
+            VeilTitle.NewerCopy => "A newer saved copy was found",
+            VeilTitle.CouldNotReadNow => "Quill could not read your library right now",
+            _ => "Quill could not open your library",
+        };
+        LoadingErrorHint.Text = veil.Hint switch
+        {
+            VeilHint.Folder => "Nothing has been created or changed. Quill will not start a new library in that folder while this message is showing. Choosing a folder tells Quill where to look from now on.",
+            VeilHint.ParkedUnreadable => "Nothing has been changed on disk. Quill will not write to your library until a library.json is in that folder and you press Try again.",
+            VeilHint.Parked => "Nothing has been changed on disk yet. Quill will not write to your library until you choose.",
+            _ => "Nothing has been changed on disk. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again.",
+        };
+        LoadRetryBtn.Visibility = veil.Retry ? Visibility.Visible : Visibility.Collapsed;
+        LoadChooseBtn.Visibility = veil.Choose ? Visibility.Visible : Visibility.Collapsed;
+        LoadAdoptBtn.Visibility = veil.Adopt ? Visibility.Visible : Visibility.Collapsed;
+        LoadKeepBtn.Visibility = veil.Keep ? Visibility.Visible : Visibility.Collapsed;
+        LoadFolderBtn.Visibility = veil.Folder ? Visibility.Visible : Visibility.Collapsed;
         LoadingError.Visibility = Visibility.Visible;
         LoadingVeil.Visibility = Visibility.Visible;
         LoadingVeil.Opacity = 1;

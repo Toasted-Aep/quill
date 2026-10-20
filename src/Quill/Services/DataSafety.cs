@@ -140,6 +140,54 @@ public sealed class ShutdownBlockState
     }
 }
 
+/// <summary>Round 3 (fix-round reviewer, minor 4): what the load-stop veil shows, as a function of WHY the load
+/// stopped and of three facts about the stop. The decision used to be a run of one-line assignments inside
+/// MainWindow.ShowLibraryError that only text pins could see, so inverting the unreadable-copy test
+/// (<c>parked &amp;&amp; !ParkedCopyUnreadable</c>) stayed green. The window now asks
+/// <see cref="LibraryStore.VeilFor"/> (which reads the store's own facts and calls <see cref="LoadStopVeil.Decide"/>)
+/// and only maps the answer onto controls and words; tools/DataSafetyProof drives it over every real load-stop
+/// state. No decision here writes anything: whatever is offered, Quill changes nothing on disk until the user picks.</summary>
+public enum VeilTitle { CouldNotOpen, FolderNotFound, NewerCopy, CouldNotReadNow }
+
+public enum VeilHint { Generic, Folder, ParkedUnreadable, Parked }
+
+public readonly record struct VeilChoices(
+    VeilTitle Title, VeilHint Hint, bool Retry, bool Choose, bool Adopt, bool Keep, bool Folder);
+
+public static class LoadStopVeil
+{
+    /// <param name="folder">The stop is "the storage folder is missing or holds no library" (finding 12).</param>
+    /// <param name="parked">The stop is "a newer parked copy was found" (finding 8).</param>
+    /// <param name="readError">The stop is "the library or settings file exists but could not be READ" (finding 17).</param>
+    /// <param name="parkedHasLibrary">A library.json sits beside the parked copy, so "keep library.json" means something.</param>
+    /// <param name="parkedUnreadable">The parked copy is not a readable library (round 2, K4): adopting it would be refused.</param>
+    /// <param name="folderStopExists">The folder the folder stop is about exists (so it can be opened).</param>
+    public static VeilChoices Decide(bool folder, bool parked, bool readError,
+                                     bool parkedHasLibrary, bool parkedUnreadable, bool folderStopExists)
+    {
+        bool unreadableCopy = parked && parkedUnreadable;
+        return new VeilChoices(
+            Title: folder ? VeilTitle.FolderNotFound
+                 : parked ? VeilTitle.NewerCopy
+                 : readError ? VeilTitle.CouldNotReadNow
+                 : VeilTitle.CouldNotOpen,
+            Hint: folder ? VeilHint.Folder
+                : unreadableCopy ? VeilHint.ParkedUnreadable
+                : parked ? VeilHint.Parked
+                : VeilHint.Generic,
+            // a parked copy WITH a library.json to keep is a choice between two files, and Try again would only ask
+            // again; with no library.json (or an unreadable copy) Try again is the way back in after the user has put
+            // a library.json there by hand
+            Retry: !(parked && parkedHasLibrary),
+            Choose: folder,
+            Adopt: parked && !unreadableCopy,
+            Keep: parked && parkedHasLibrary,
+            // there is no folder to open when it is missing; when it exists but holds no library the user needs to look
+            // inside it (snapshots in backups)
+            Folder: !(folder && !folderStopExists));
+    }
+}
+
 /// <summary>Round 3 (fix-round reviewer, minor 2): WHERE a call that must run on the window's thread
 /// runs. The block-reason notification arrives on LibraryStore's writer thread (the "write over"
 /// signal) or on the UI thread (the "write started" signal), and both Win32 calls may be made only
@@ -406,5 +454,17 @@ public static class AudioTakeAdoption
         else if (r.Repointed.Count > 1)
             parts.Add($"Re-linked {r.Repointed.Count} recordings to this notebooks folder (their saved locations no longer existed).");
         return parts.Count == 0 ? null : string.Join(" ", parts);
+    }
+
+    /// <summary>Round 3 (fix-round reviewer, minor 4): the decision to SHOW the status line, apart from its words.
+    /// Calls <paramref name="show"/> exactly once with <see cref="StatusLine"/> when there is something to say, and
+    /// never otherwise. Returns whether it did. (Muting the line with <c>said.Length &lt; 0</c> inside MainWindow stayed
+    /// green because only the words were ever checked.)</summary>
+    public static bool Announce(Result? r, Action<string> show)
+    {
+        if (r == null) return false;
+        var said = StatusLine(r);
+        if (said != null) { show(said); return true; }
+        return false;
     }
 }

@@ -512,6 +512,17 @@ public static class LibraryStore
     /// is not an offer worth making.</summary>
     public static bool ParkedCopyHasLibrary => _parkedState.LibraryWrittenUtc != null;
 
+    /// <summary>Round 3 (reviewer minor 4): what the veil shows for the stop the last <see cref="Load"/> ended in.
+    /// The facts are this class's own; the decision is <see cref="LoadStopVeil.Decide"/>. The window calls this and
+    /// nothing else to choose its title, hint and buttons.</summary>
+    public static VeilChoices VeilFor(LoadIssueKind kind) => LoadStopVeil.Decide(
+        folder: kind == LoadIssueKind.FolderNotFound,
+        parked: kind == LoadIssueKind.ParkedCopyNewer,
+        readError: kind == LoadIssueKind.ReadError || kind == LoadIssueKind.SettingsReadError,
+        parkedHasLibrary: ParkedCopyHasLibrary,
+        parkedUnreadable: ParkedCopyUnreadable,
+        folderStopExists: FolderStopExists);
+
     /// <summary>Finding 8 (orchestrator default 4). A parked save newer than
     /// library.json is the user's latest work and was never loaded; the next good
     /// save used to delete it. Now the load stops and asks.</summary>

@@ -37,6 +37,9 @@
            oldestwins    - round 2 (item 7): a waiting snapshot is NOT replaced by a newer one (the file ends up stale)
            k28call       - round 3 (K28): the parked-copy stop notes the load-time repair (crash.log) before the user has chosen
            k28read       - round 3 (K28): Read ignores its noteRepairs switch
+           veilunreadable- round 3 (minor 4): the veil is told the OPPOSITE of "the parked copy is unreadable" (the reviewer's mutant)
+           veilhaslib    - round 3 (minor 4): the veil is told the opposite of "a library.json sits beside the parked copy"
+           veilkind      - round 3 (minor 4): the veil takes a parked-copy stop for anything but a parked-copy stop
          SessionEndHook.cs
            hookthread    - round 3 (reviewer minor 3): the real hook no longer refuses a call from another thread
          DataSafety.cs
@@ -51,6 +54,12 @@
            blockthread   - finding 10 round 2: the block-reason call is made from any thread
            dispatchinline- round 3 (reviewer minor 2): the block-reason call runs inline on every thread (never posted)
            dispatchnever - round 3 (reviewer minor 2): the block-reason call is always posted, even on the owner thread
+           veiladopt     - round 3 (minor 4): "Use the newer copy" is offered for an unreadable copy
+           veilretry     - round 3 (minor 4): Try again is hidden when there is NO library.json to keep (and shown when there is)
+           veilkeep      - round 3 (minor 4): "Keep library.json" is offered with no library.json to keep
+           veilfolder    - round 3 (minor 4): Open the folder is hidden for an existing folder and shown for a missing one
+           veilhint      - round 3 (minor 4): the unreadable-copy hint is shown for a readable copy
+           announcemute  - round 3 (minor 4): the Re-linked / Recovered status is never shown (the reviewer's mutant)
            adoptempty    - finding 11: a zero-length placeholder is adopted
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
@@ -74,8 +83,8 @@
     <HookSrc>..\..\src\Quill\Helpers\SessionEndHook.cs</HookSrc>
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
-    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever'">true</SafetyMutated>
+    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -169,6 +178,15 @@
     <MutateFile Condition="'$(Control)' == 'k28read'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="if (noteRepairs) NoteRepairs(repairs, &quot;on load&quot;);"
                 Replace="NoteRepairs(repairs, &quot;on load&quot;);" />
+    <MutateFile Condition="'$(Control)' == 'veilunreadable'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="parkedUnreadable: ParkedCopyUnreadable,"
+                Replace="parkedUnreadable: !ParkedCopyUnreadable," />
+    <MutateFile Condition="'$(Control)' == 'veilhaslib'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="parkedHasLibrary: ParkedCopyHasLibrary,"
+                Replace="parkedHasLibrary: !ParkedCopyHasLibrary," />
+    <MutateFile Condition="'$(Control)' == 'veilkind'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="parked: kind == LoadIssueKind.ParkedCopyNewer,"
+                Replace="parked: kind != LoadIssueKind.ParkedCopyNewer," />
     <!-- SessionEndHook.cs -->
     <MutateFile Condition="'$(Control)' == 'hookthread'" Source="$(HookSrc)" Dest="$(HookMut)"
                 Find="onOwnThread: () =&gt; Environment.CurrentManagedThreadId == _uiThread);"
@@ -204,6 +222,24 @@
     <MutateFile Condition="'$(Control)' == 'dispatchnever'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (onOwnerThread) { call(); return UiRoute.RanHere; }"
                 Replace="if (onOwnerThread &amp;&amp; false) { call(); return UiRoute.RanHere; }" />
+    <MutateFile Condition="'$(Control)' == 'veiladopt'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Adopt: parked &amp;&amp; !unreadableCopy,"
+                Replace="Adopt: parked," />
+    <MutateFile Condition="'$(Control)' == 'veilretry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Retry: !(parked &amp;&amp; parkedHasLibrary),"
+                Replace="Retry: !(parked &amp;&amp; !parkedHasLibrary)," />
+    <MutateFile Condition="'$(Control)' == 'veilkeep'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Keep: parked &amp;&amp; parkedHasLibrary,"
+                Replace="Keep: parked," />
+    <MutateFile Condition="'$(Control)' == 'veilfolder'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Folder: !(folder &amp;&amp; !folderStopExists));"
+                Replace="Folder: !(folder &amp;&amp; folderStopExists));" />
+    <MutateFile Condition="'$(Control)' == 'veilhint'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find=": unreadableCopy ? VeilHint.ParkedUnreadable"
+                Replace=": !unreadableCopy ? VeilHint.ParkedUnreadable" />
+    <MutateFile Condition="'$(Control)' == 'announcemute'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (said != null) { show(said); return true; }"
+                Replace="if (said != null &amp;&amp; said.Length &lt; 0) { show(said); return true; }" />
     <MutateFile Condition="'$(Control)' == 'statusrecovered'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="Re-linked the recording for"
                 Replace="Recovered a recording for" />

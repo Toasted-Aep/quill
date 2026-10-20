@@ -1086,6 +1086,134 @@ Run("k28 a readable parked copy that needs the load-time repair stops the load w
     }
 });
 
+// ROUND 3, item 4: the veil's title, hint and buttons (LibraryStore.VeilFor, which MainWindow.ShowLibraryError maps
+// onto its controls) driven over EVERY real load-stop state the store can end in, produced by the real Load. The
+// reviewer's two regressions (`parked && !ParkedCopyUnreadable`, a muted Re-linked line) stayed green because only the
+// text of MainWindow was pinned.
+Run("round 3 veil: title, hint and buttons for every load-stop state", () =>
+{
+    var seen = new List<(string what, VeilChoices v)>();
+    void Expect(string what, LibraryStore.LoadIssueKind kind, VeilTitle t, VeilHint h, bool retry, bool choose, bool adopt, bool keep, bool folder)
+    {
+        bool stopped = LibraryStore.LoadFailed && LibraryStore.LoadIssue == kind;
+        var v = LibraryStore.VeilFor(LibraryStore.LoadIssue);
+        seen.Add((what, v));
+        Check($"veil: {what}: the real Load stops as {kind}", stopped, LibraryStore.LoadIssue.ToString());
+        Check($"veil: {what}: title {t}, hint {h}; Try again {(retry ? "shown" : "hidden")}, Choose folder {(choose ? "shown" : "hidden")}, " +
+              $"Use the newer copy {(adopt ? "shown" : "hidden")}, Keep library.json {(keep ? "shown" : "hidden")}, Open the folder {(folder ? "shown" : "hidden")}",
+              v.Title == t && v.Hint == h && v.Retry == retry && v.Choose == choose && v.Adopt == adopt && v.Keep == keep && v.Folder == folder, v.ToString());
+    }
+    var t0 = DateTime.UtcNow.AddHours(-4);
+    (string root, string anchor, string data) Fresh(string name, bool makeData = true)
+    {
+        var c = Case(name);
+        if (makeData) Directory.CreateDirectory(c.data);
+        WriteSettings(c.anchor, c.data);
+        return c;
+    }
+
+    // folder stops (finding 12)
+    var (r1, a1, d1) = Fresh("veil-folder-missing", makeData: false);
+    ResetStore(a1); LibraryStore.Load();
+    Expect("storage folder missing", LibraryStore.LoadIssueKind.FolderNotFound, VeilTitle.FolderNotFound, VeilHint.Folder, true, true, false, false, false);
+    var (r2, a2, d2) = Fresh("veil-folder-empty");
+    ResetStore(a2); LibraryStore.Load();
+    Expect("storage folder exists but holds no library", LibraryStore.LoadIssueKind.FolderNotFound, VeilTitle.FolderNotFound, VeilHint.Folder, true, true, false, false, true);
+
+    // parked-copy stops (finding 8, K4)
+    var (r3, a3, d3) = Fresh("veil-parked-with-library");
+    WriteLib(Path.Combine(d3, "library.json"), Lib("OLDER")); WriteLib(Path.Combine(d3, "library.pending.json"), Lib("NEWER"));
+    File.SetLastWriteTimeUtc(Path.Combine(d3, "library.json"), t0); File.SetLastWriteTimeUtc(Path.Combine(d3, "library.pending.json"), t0.AddMinutes(20));
+    ResetStore(a3); LibraryStore.Load();
+    Expect("readable newer parked copy beside an older library.json", LibraryStore.LoadIssueKind.ParkedCopyNewer, VeilTitle.NewerCopy, VeilHint.Parked, false, false, true, true, true);
+    var (r3b, a3b, d3b) = Fresh("veil-parked-garbage-with-library");
+    WriteLib(Path.Combine(d3b, "library.json"), Lib("OLDER")); File.WriteAllText(Path.Combine(d3b, "library.pending.json"), "cut short {{");
+    File.SetLastWriteTimeUtc(Path.Combine(d3b, "library.json"), t0); File.SetLastWriteTimeUtc(Path.Combine(d3b, "library.pending.json"), t0.AddMinutes(20));
+    ResetStore(a3b); LibraryStore.Load();
+    Expect("unreadable newer parked copy beside an older library.json (both choices still offered; the adopt is refused with words)", LibraryStore.LoadIssueKind.ParkedCopyNewer,
+           VeilTitle.NewerCopy, VeilHint.Parked, false, false, true, true, true);
+    var (r4, a4, d4) = Fresh("veil-parked-no-library");
+    WriteLib(Path.Combine(d4, "library.pending.json"), Lib("NEWER"));
+    ResetStore(a4); LibraryStore.Load();
+    Expect("readable parked copy and NO library.json", LibraryStore.LoadIssueKind.ParkedCopyNewer, VeilTitle.NewerCopy, VeilHint.Parked, true, false, true, false, true);
+    var (r5, a5, d5) = Fresh("veil-parked-unreadable");
+    File.WriteAllText(Path.Combine(d5, "library.pending.json"), "this is not json {{{");
+    ResetStore(a5); LibraryStore.Load();
+    Expect("unreadable parked copy and NO library.json (the K4 dead end)", LibraryStore.LoadIssueKind.ParkedCopyNewer, VeilTitle.NewerCopy, VeilHint.ParkedUnreadable, true, false, false, false, true);
+
+    // the other stops; the parked facts above are still the store's last (stale) ones, and must not leak into these
+    var (r6, a6, d6) = Fresh("veil-unreadable");
+    File.WriteAllText(Path.Combine(d6, "library.json"), "garbage {{{");
+    ResetStore(a6); LibraryStore.Load();
+    Expect("library.json that does not parse, no backup", LibraryStore.LoadIssueKind.Unreadable, VeilTitle.CouldNotOpen, VeilHint.Generic, true, false, false, false, true);
+    var (r7, a7, d7) = Fresh("veil-readerror");
+    WriteLib(Path.Combine(d7, "library.json"), Lib("HELD"));
+    ResetStore(a7);
+    using (Hold(Path.Combine(d7, "library.json"))) LibraryStore.Load();
+    Expect("library.json held by another program", LibraryStore.LoadIssueKind.ReadError, VeilTitle.CouldNotReadNow, VeilHint.Generic, true, false, false, false, true);
+    var (r8, a8, d8) = Fresh("veil-settings-readerror");
+    WriteLib(Path.Combine(d8, "library.json"), Lib("X"));
+    ResetStore(a8);
+    using (Hold(Path.Combine(a8, "settings.json"))) LibraryStore.Load();
+    Expect("settings.json held by another program", LibraryStore.LoadIssueKind.SettingsReadError, VeilTitle.CouldNotReadNow, VeilHint.Generic, true, false, false, false, true);
+    var (r9, a9, d9) = Fresh("veil-settings-unreadable");
+    File.WriteAllText(Path.Combine(a9, "settings.json"), "{{ not json");
+    ResetStore(a9); LibraryStore.Load();
+    Expect("settings.json that does not parse, no backup", LibraryStore.LoadIssueKind.SettingsUnreadable, VeilTitle.CouldNotOpen, VeilHint.Generic, true, false, false, false, true);
+    var other = LibraryStore.VeilFor(LibraryStore.LoadIssueKind.Other);
+    Check("veil: any other failure (Other): the plain title and hint, Try again", other.Title == VeilTitle.CouldNotOpen && other.Hint == VeilHint.Generic && other.Retry && !other.Choose && !other.Adopt && !other.Keep && other.Folder, other.ToString());
+
+    // properties over every combination of the facts: a veil never leaves the user without a way forward, and never
+    // offers a choice that would be refused
+    bool allWays = true, adoptOk = true, keepOk = true, chooseOk = true; int combos = 0;
+    foreach (var folder in new[] { false, true })
+    foreach (var parked in new[] { false, true })
+    foreach (var readErr in new[] { false, true })
+    foreach (var hasLib in new[] { false, true })
+    foreach (var unreadable in new[] { false, true })
+    foreach (var exists in new[] { false, true })
+    {
+        if (folder && parked) continue;             // two stops at once cannot happen
+        combos++;
+        var v = LoadStopVeil.Decide(folder, parked, readErr, hasLib, unreadable, exists);
+        if (!(v.Retry || v.Choose || v.Adopt || v.Keep)) allWays = false;
+        if (v.Adopt && (!parked || (unreadable))) adoptOk = false;
+        if (v.Keep && (!parked || !hasLib)) keepOk = false;
+        if (v.Choose != folder) chooseOk = false;
+    }
+    Check("veil: over all " + combos + " combinations the user always has a way forward (Try again, Choose, Use the newer copy or Keep)", allWays);
+    Check("veil: ...'Use the newer copy' is never offered for an unreadable copy or outside a parked-copy stop", adoptOk);
+    Check("veil: ...'Keep library.json' is never offered without a library.json to keep", keepOk);
+    Check("veil: ...'Choose folder' is offered for the folder stop and only there", chooseOk);
+});
+
+// ROUND 3, item 4: whether the Re-linked / Recovered status line is SHOWN, apart from its words.
+Run("round 3 status: the line is shown once, only when there is something to say", () =>
+{
+    var shown = new List<string>();
+    var onlyRe = new AudioTakeAdoption.Result(); onlyRe.Repointed.Add(new AudioTakeAdoption.AdoptedTake(Guid.NewGuid(), "Lecture 3", "x"));
+    var onlyAd = new AudioTakeAdoption.Result(); onlyAd.Adopted.Add(new AudioTakeAdoption.AdoptedTake(Guid.NewGuid(), "Lecture 4", "x"));
+    var both = new AudioTakeAdoption.Result(); both.Adopted.Add(new AudioTakeAdoption.AdoptedTake(Guid.NewGuid(), "A", "x")); both.Repointed.Add(new AudioTakeAdoption.AdoptedTake(Guid.NewGuid(), "B", "y"));
+    var quiet = new AudioTakeAdoption.Result();
+    quiet.Unattached.Add(new AudioTakeAdoption.AdoptedTake(Guid.NewGuid(), "C", "z"));
+    quiet.LeftAlone.Add(new AudioTakeAdoption.LeftAlone(Guid.NewGuid(), "D", "gone.m4a", "not on disk"));
+
+    bool a = AudioTakeAdoption.Announce(onlyRe, shown.Add);
+    Check("status: a re-pointed page is announced, once, as Re-linked", a && shown.Count == 1 && shown[0].Contains("Re-linked") && shown[0].Contains("Lecture 3") && !shown[0].Contains("Recovered"), string.Join(" | ", shown));
+    shown.Clear();
+    bool b = AudioTakeAdoption.Announce(onlyAd, shown.Add);
+    Check("status: an adopted take is announced, once, as Recovered", b && shown.Count == 1 && shown[0].Contains("Recovered") && shown[0].Contains("Lecture 4") && !shown[0].Contains("Re-linked"), string.Join(" | ", shown));
+    shown.Clear();
+    bool c = AudioTakeAdoption.Announce(both, shown.Add);
+    Check("status: both at once are announced in ONE line saying both", c && shown.Count == 1 && shown[0].Contains("Recovered") && shown[0].Contains("Re-linked"), string.Join(" | ", shown));
+    shown.Clear();
+    bool d = AudioTakeAdoption.Announce(quiet, shown.Add);
+    bool e = AudioTakeAdoption.Announce(new AudioTakeAdoption.Result(), shown.Add);
+    bool f = AudioTakeAdoption.Announce(null, shown.Add);
+    Check("status: unattached and left-alone pages only (logged, nothing the user must be told), an empty result and no result say nothing",
+          !d && !e && !f && shown.Count == 0, string.Join(" | ", shown));
+});
+
 Run("k6 a folder that holds only snapshots", () =>
 {
     var (root, anchor, data) = Case("k6");
@@ -1449,6 +1577,9 @@ Run("f11 round 2: Load, the saved file, and a moved folder", () =>
     Check("f11 moved folder: the files really are there to play", File.Exists(mp[0].AudioFile) && File.Exists(mp[1].AudioFile));
     Check("f11 moved folder: the page with no recording stays without one", mp[2].AudioFile == null && mp[2].AudioStartTicks == 0);
     Check("f11 moved folder: the status line says re-linked", (AudioTakeAdoption.StatusLine(LibraryStore.RecoveredTakes!) ?? "").Contains("Re-linked 2 recordings"));
+    var shownReal = new List<string>();
+    Check("f11 moved folder (round 3): ...and the window's announce shows it, once, for the result the real Load produced",
+          AudioTakeAdoption.Announce(LibraryStore.RecoveredTakes, shownReal.Add) && shownReal.Count == 1 && shownReal[0].Contains("Re-linked 2 recordings"), string.Join(" | ", shownReal));
     // the second PC: the same library.json opened under yet another path flips the paths again, ticks still kept
     LibraryStore.EnableSaving(); LibraryStore.Save(moved); LibraryStore.Flush();
     string C = Path.Combine(root2, "C");
@@ -1581,7 +1712,7 @@ Run("pins", () =>
           !adoptCode.Contains("File.Replace") && !adoptCode.Contains("WriteAll") && !adoptCode.Contains("FileMode.Create") &&
           !adoptCode.Contains("FileStream"));
     Check("pin f11 (e): the window says what the load really did (StatusLine) and logs re-pointed and left-alone pages",
-          main.Contains("AudioTakeAdoption.StatusLine(rec)") && main.Contains("foreach (var r in rec.Repointed)") && main.Contains("foreach (var l in rec.LeftAlone)") &&
+          main.Contains("AudioTakeAdoption.Announce(rec, said => ShowStatus(said));") && main.Contains("foreach (var r in rec.Repointed)") && main.Contains("foreach (var l in rec.LeftAlone)") &&
           store.Contains("if (RecoveredTakes.ChangedModel) PendingImportSave = true;"));
     Check("pin f11: an adopted take is not given a made-up ink-sync tick",
           main.Contains("Surface.RecordingStartTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;"));
@@ -1604,12 +1735,23 @@ Run("pins", () =>
           main.Contains("LibraryStore.AdoptParkedCopy(out var why)") && main.Contains("LibraryStore.KeepLibraryOverParkedCopy();"));
 
     // round 2, items 4-6: what the veil offers, and the words
-    Check("pin k4: Try again is hidden only when a parked copy has a library.json to keep; 'Use the newer copy' is hidden when the copy is unreadable",
-          main.Contains("LoadRetryBtn.Visibility = parked && LibraryStore.ParkedCopyHasLibrary ? Visibility.Collapsed : Visibility.Visible;") &&
-          main.Contains("LoadAdoptBtn.Visibility = parked && !parkedUnreadable ? Visibility.Visible : Visibility.Collapsed;"));
+    Check("pin k4 (round 3): the veil takes its title, hint and every button from LibraryStore.VeilFor(kind), and ShowLibraryError is handed the load's own issue",
+          main.Contains("var veil = LibraryStore.VeilFor(kind);") &&
+          main.Contains("LoadRetryBtn.Visibility = veil.Retry ? Visibility.Visible : Visibility.Collapsed;") &&
+          main.Contains("LoadChooseBtn.Visibility = veil.Choose ? Visibility.Visible : Visibility.Collapsed;") &&
+          main.Contains("LoadAdoptBtn.Visibility = veil.Adopt ? Visibility.Visible : Visibility.Collapsed;") &&
+          main.Contains("LoadKeepBtn.Visibility = veil.Keep ? Visibility.Visible : Visibility.Collapsed;") &&
+          main.Contains("LoadFolderBtn.Visibility = veil.Folder ? Visibility.Visible : Visibility.Collapsed;") &&
+          main.Contains("LoadingErrorTitle.Text = veil.Title switch") && main.Contains("LoadingErrorHint.Text = veil.Hint switch") &&
+          main.Contains("ShowLibraryError(LibraryStore.LoadError ?? \"The library file could not be read.\", LibraryStore.LoadIssue);"));
+    Check("pin k4 (round 3): the store's adapter hands the decision its own facts, un-negated",
+          store.Contains("folder: kind == LoadIssueKind.FolderNotFound,") && store.Contains("parked: kind == LoadIssueKind.ParkedCopyNewer,") &&
+          store.Contains("readError: kind == LoadIssueKind.ReadError || kind == LoadIssueKind.SettingsReadError,") &&
+          store.Contains("parkedHasLibrary: ParkedCopyHasLibrary,") && store.Contains("parkedUnreadable: ParkedCopyUnreadable,") &&
+          store.Contains("folderStopExists: FolderStopExists);"));
     Check("pin k6: the new-library confirmation takes its words from the store, and Open the folder opens the folder the stop named",
           main.Contains("Text = LibraryStore.NewLibraryHereText(folder),") && main.Contains("LibraryStore.FolderStopExists && !string.IsNullOrWhiteSpace(LibraryStore.FolderStopPath)") &&
-          main.Contains("LoadFolderBtn.Visibility = folder && !LibraryStore.FolderStopExists ? Visibility.Collapsed : Visibility.Visible;"));
+          main.Contains("LoadFolderBtn.Visibility = veil.Folder ? Visibility.Visible : Visibility.Collapsed;"));
     Check("pin k7: the read-error text is told whether library.json existed",
           store.Contains("afterPrimaryFailed: true, primaryExists: primaryExists)"));
 
