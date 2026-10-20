@@ -176,8 +176,8 @@
                 Find="Read(PendingPath, preserveCorrupt: false, noteRepairs: false)"
                 Replace="Read(PendingPath, preserveCorrupt: false, noteRepairs: true)" />
     <MutateFile Condition="'$(Control)' == 'k28read'" Source="$(StoreSrc)" Dest="$(StoreMut)"
-                Find="if (noteRepairs) NoteRepairs(repairs, &quot;on load&quot;);"
-                Replace="NoteRepairs(repairs, &quot;on load&quot;);" />
+                Find="if (noteRepairs) NoteRepairs(loadRepairs, &quot;on load&quot;);"
+                Replace="NoteRepairs(loadRepairs, &quot;on load&quot;);" />
     <MutateFile Condition="'$(Control)' == 'veilunreadable'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="parkedUnreadable: ParkedCopyUnreadable,"
                 Replace="parkedUnreadable: !ParkedCopyUnreadable," />
