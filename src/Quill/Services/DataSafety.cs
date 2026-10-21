@@ -266,16 +266,21 @@ public static class UiThreadCall
 /// by reading (the stop runs inside a cross-process SendMessage); the fix does not depend on it.</para>
 ///
 /// <para><b>Now.</b> The stop and the finish are one guarded step whose success is <see cref="RecorderStopReport.Finalised"/>
-/// (the file is complete); the release always runs after it; and nothing thrown by any step leaves this method. What went
-/// wrong is returned as text so the window can log which step it was.</para></summary>
+/// (the file is complete); the release always runs after it; and nothing thrown by any step leaves this method, so
+/// <c>AudioRecorder.StopRecordingAsync</c> NEVER throws (a failure is only in <c>TakeFinalised</c> / <c>LastStopProblem</c>).
+/// What went wrong is returned as text so the window can log which step it was. <i>Follow-up fix round:</i> the outcome of
+/// the stop-and-finish step is handed to <c>finished</c> BEFORE the release starts, so a release that throws or never
+/// returns cannot hide that the file was finished.</para></summary>
 public readonly record struct RecorderStopReport(bool Finalised, string? Problem);
 
 public static class RecorderStop
 {
     /// <param name="stopAsync">Stops the capture (null when there is no recording object).</param>
     /// <param name="finishAsync">Finalises the file (null when there is no recording object).</param>
-    /// <param name="release">Releases the timer and the MediaCapture; may throw.</param>
-    public static async Task<RecorderStopReport> Run(Func<Task>? stopAsync, Func<Task>? finishAsync, Action release)
+    /// <param name="release">Releases the timer and the MediaCapture; may throw or never return.</param>
+    /// <param name="finished">Told the outcome of stop-and-finish before <paramref name="release"/> starts (it must not throw; if it does, nothing changes).</param>
+    public static async Task<RecorderStopReport> Run(Func<Task>? stopAsync, Func<Task>? finishAsync, Action release,
+                                                     Action<RecorderStopReport>? finished = null)
     {
         bool finalised = false;
         var problems = new List<string>();
@@ -284,76 +289,94 @@ public static class RecorderStop
             try { await stopAsync(); await finishAsync(); finalised = true; }
             catch (Exception ex) { problems.Add($"finishing the file: {ex.GetType().Name}: {ex.Message}"); }
         }
+        // the outcome of stop-and-finish is known NOW; it is reported before the release, which is the step that may hang
+        try { finished?.Invoke(new RecorderStopReport(finalised, problems.Count == 0 ? null : string.Join("; ", problems))); } catch { }
         try { release(); }
         catch (Exception ex) { problems.Add($"releasing the capture: {ex.GetType().Name}: {ex.Message}"); }
         return new RecorderStopReport(finalised, problems.Count == 0 ? null : string.Join("; ", problems));
     }
 }
 
-/// <summary>What the window does with a recording that is still running when the session or the window ends.</summary>
+/// <summary>What the window does with a recording that is still running (or still pending) when the session or the window ends.</summary>
 public enum ShutdownTakeAction { None, Commit, Leave }
 
-/// <param name="Action">None: nothing was recording. Commit: commit the take to its page now. Leave: do not commit.</param>
+/// <param name="Action">None: nothing was recording. Commit: commit the take to its page now. Leave: do not commit (and delete nothing).</param>
 /// <param name="Duration">The length to report for a committed take.</param>
 /// <param name="ResetRecorderUi">The recorder is no longer running, so the Record toggle, the dot and the timer must say so.</param>
 public readonly record struct ShutdownTakeVerdict(ShutdownTakeAction Action, TimeSpan Duration, bool ResetRecorderUi);
 
-/// <summary>Follow-up (screen step 9, owner ruling 2026-10-21): the decision <c>MainWindow.CommitRecordingForShutdown</c>
-/// used to make with a single catch. Whenever the take file is FINALISED the take is committed to its page (with the
-/// start tick it was recorded with), even if part of the stop threw; a stop that threw BEFORE the file was finalised, or
-/// did not finish in time, commits nothing and deletes nothing (the next launch re-attaches the file by name, tick 0).
-/// Never throws. The stop itself runs on a worker with a bounded wait, because this is called from a closing window and
-/// from a Windows shutdown, where waiting for ever is the one thing that must not happen.</summary>
+/// <summary>Follow-up fix round (screen step 9). <b>ORCHESTRATOR DEFAULT</b> - it came from the follow-up brief, not from the
+/// owner, whose only ruling on this was "merge now, fix after"; the owner may overrule it.
+///
+/// <para><b>The rule.</b> At a session end (WM_ENDSESSION) or when the window closes, a take whose file EXISTS WITH AUDIO CONTENT
+/// is committed to its page with the start tick it was recorded with, whether or not finishing the file threw, releasing
+/// the capture threw, or the stop did not return within the bound. A take whose file holds no audio is never committed, and
+/// its file is never deleted at a session end. Leaving a take for the next launch to adopt always loses its tick (an adopted
+/// take gets tick 0), and the file is kept either way, so committing is never worse than leaving.</para>
+///
+/// <para>The decision rests on the file (<c>takeHasContent</c> is <c>AudioRecorder.HasAudioContent</c>), not on the stop's own
+/// report: <c>TakeFinalised</c> and the stop's problem text only word the crash.log line. Never throws. The stop itself runs
+/// on a worker with a bounded wait, because this is called from a closing window and from a Windows shutdown, where waiting
+/// for ever is the one thing that must not happen.</para>
+///
+/// <para>crash.log: a clean stop writes nothing. Otherwise one line, <c>audio: {what happened}; {take} holds audio, so the take is
+/// committed to its page</c> (or <c>holds no audio, so nothing is committed and the file is kept</c>), where what happened is
+/// <c>the recording stopped at shutdown, but finishing the file: ...</c>, <c>... but releasing the capture: ...</c>, or
+/// <c>the recording did not stop within N ms at shutdown (finishing the file was done, but releasing the capture did not
+/// return)</c> / <c>(finishing the file was not done)</c>.</para></summary>
 public static class RecordingShutdown
 {
     public static ShutdownTakeVerdict Run(
         bool recorderRunning, bool takePending, string? takeName, TimeSpan elapsedBeforeStop,
-        Func<Task<TimeSpan>> startStop, Func<bool> takeFinalised, Func<bool> stillRecording,
+        Func<Task<TimeSpan>> startStop, Func<bool> takeFinalised, Func<bool> takeHasContent, Func<bool> stillRecording,
         Func<string?> stopProblem, int timeoutMs, Action<string> note)
     {
         if (!recorderRunning)
         {
-            // a take that was started but whose recorder has already stopped (an error, or an earlier shutdown stop that
-            // failed after the file was finalised) is committed or discarded exactly as Stop would
+            // a take that was started but whose recorder has already stopped (an error, or an earlier shutdown stop) is decided
+            // by its file, exactly as for a stop that has just ended
             return takePending
-                ? new ShutdownTakeVerdict(ShutdownTakeAction.Commit, TimeSpan.Zero, true)
+                ? Decide(null, TimeSpan.Zero, true, takeName, takeHasContent, note)
                 : new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, false);
         }
 
-        TimeSpan duration = TimeSpan.Zero;
+        TimeSpan duration = elapsedBeforeStop;
+        bool timedOut = false;
         Exception? failure = null;
         try
         {
             var stop = startStop();
-            if (!stop.Wait(timeoutMs))
-            {
-                Safe(note, $"audio: the recording did not stop within {timeoutMs} ms at shutdown; " +
-                           $"{takeName} is left on disk and is re-attached at the next launch");
-                return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, !Still(stillRecording));
-            }
-            duration = stop.Result;
+            if (stop.Wait(timeoutMs)) duration = stop.Result;
+            else timedOut = true;
         }
         catch (Exception ex) { failure = ex.GetBaseException(); }   // Wait / Result wrap the worker's exception
 
         string? problem = null;
         try { problem = stopProblem(); } catch { }
-        if (failure == null)
-        {
-            if (problem != null) Safe(note, $"audio: the recording stopped at shutdown, but {problem}");
-            return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, !Still(stillRecording));
-        }
-
         bool finalised;
         try { finalised = takeFinalised(); } catch { finalised = false; }
-        if (finalised)
+        string? cause =
+            failure != null ? $"stopping the recording at shutdown threw ({failure.GetType().Name}: {failure.Message}{(problem == null ? "" : "; " + problem)})"
+            : timedOut ? $"the recording did not stop within {timeoutMs} ms at shutdown " +
+                         (finalised ? "(finishing the file was done, but releasing the capture did not return)"
+                                    : $"(finishing the file was not done{(problem == null ? "" : "; " + problem)})")
+            : problem != null ? $"the recording stopped at shutdown, but {problem}"
+            : null;
+        return Decide(cause, duration, !Still(stillRecording), takeName, takeHasContent, note);
+    }
+
+    private static ShutdownTakeVerdict Decide(string? cause, TimeSpan duration, bool resetUi, string? takeName,
+                                              Func<bool> takeHasContent, Action<string> note)
+    {
+        bool content;
+        try { content = takeHasContent(); } catch { content = false; }
+        if (content)
         {
-            Safe(note, $"audio: stopping the recording at shutdown threw after {takeName} was finalised " +
-                       $"({failure.GetType().Name}: {failure.Message}{(problem == null ? "" : "; " + problem)}); the take is committed to its page");
-            return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, elapsedBeforeStop, !Still(stillRecording));
+            if (cause != null) Safe(note, $"audio: {cause}; {takeName} holds audio, so the take is committed to its page");
+            return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, resetUi);
         }
-        Safe(note, $"audio: stopping the recording at shutdown failed before {takeName} was finalised " +
-                   $"({failure.GetType().Name}: {failure.Message}{(problem == null ? "" : "; " + problem)}); nothing is committed, the file is kept");
-        return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, !Still(stillRecording));
+        Safe(note, $"audio: {cause ?? "the recording stopped at shutdown"}; {takeName} holds no audio, so nothing is committed and the file is kept");
+        return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, resetUi);
     }
 
     private static bool Still(Func<bool> stillRecording) { try { return stillRecording(); } catch { return true; } }
@@ -369,18 +392,19 @@ public readonly record struct TakeCommitResult(TakeCommitKind Kind, bool Replace
 /// <summary>Points a page at a take only once it is on disk with content in it (moved here from
 /// <c>MainWindow.CommitRecordedTake</c> so the shutdown path can be driven by the harness). A take that captured nothing is
 /// discarded and the page keeps whatever recording it already had: the previous file is never deleted. A take that is
-/// committed keeps the start tick it was recorded with, because the ink follows the audio by it.</summary>
+/// committed keeps the start tick it was recorded with, because the ink follows the audio by it. <b>At a session end
+/// (<c>atSessionEnd</c>) nothing is deleted at all</b>: a take with no content is neither committed nor removed.</summary>
 public static class TakeCommit
 {
     public static TakeCommitResult Apply(NotePage? page, string? path, long startTicks,
-                                         Func<string, bool> hasContent, Action<string> discardEmpty)
+                                         Func<string, bool> hasContent, Action<string> discardEmpty, bool atSessionEnd)
     {
         if (page == null || path == null) return new TakeCommitResult(TakeCommitKind.NoTake, false, null, false);
         bool had = page.AudioFile != null;
         if (!hasContent(path))
         {
-            // nothing captured: drop only the empty placeholder the recording created
-            try { discardEmpty(path); } catch { }
+            // nothing captured: drop only the empty placeholder the recording created, and never at a session end
+            if (!atSessionEnd) { try { discardEmpty(path); } catch { } }
             return new TakeCommitResult(TakeCommitKind.Discarded, false, page.AudioFile, had);
         }
         var previous = page.AudioFile;

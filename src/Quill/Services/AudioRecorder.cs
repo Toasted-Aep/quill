@@ -15,15 +15,24 @@ public class AudioRecorder : IDisposable
     private System.Threading.Timer? _timer;
     private DateTime _startTime;
 
+    // The three platform calls of a stop (LowLagMediaRecording.StopAsync, .FinishAsync, MediaCapture.Dispose). StopRecordingAsync
+    // and Cleanup run EXACTLY the same code whatever they are bound to: StartRecordingAsync binds the real ones, and
+    // tools/DataSafetyProof binds fakes through AttachStepsForTest so the harness drives this class's real stop.
+    private Func<Task>? _stopStep;
+    private Func<Task>? _finishStep;
+    private Action? _releaseCapture;
+
     public bool IsRecording => _isRecording;
     public long RecordingStartTicks { get; private set; }
 
     /// <summary>True once the last stop finished the take's file (StopAsync and FinishAsync both completed), even if
-    /// releasing the capture afterwards threw. The window commits a take whose stop threw only when this is true.</summary>
+    /// releasing the capture afterwards threw or never returned: it is set BEFORE the release starts. It words the crash.log
+    /// line; it does not decide whether a take is committed (that is whether the file holds audio, RecordingShutdown).</summary>
     public bool TakeFinalised { get; private set; }
 
-    /// <summary>What went wrong in the last stop, as text, or null. Logged by the window so the next screen run shows
-    /// which step threw.</summary>
+    /// <summary>What went wrong in the last stop, as text, or null (set before the release starts, and again when the stop
+    /// has ended). StopRecordingAsync never throws, so this is the only place a failure shows. Logged by the window so the
+    /// next screen run shows which step threw.</summary>
     public string? LastStopProblem { get; private set; }
     public TimeSpan ElapsedTime => _isRecording ? DateTime.UtcNow - _startTime : TimeSpan.Zero;
 
@@ -31,7 +40,8 @@ public class AudioRecorder : IDisposable
 
     /// <summary>True when <paramref name="path"/> already holds a recording that
     /// must not be written over. Errs towards "occupied": if the file cannot be
-    /// inspected we refuse to touch it rather than risk destroying a take.</summary>
+    /// inspected we refuse to touch it rather than risk destroying a take. This is also the ONLY test between a finished
+    /// take and the deletion of its placeholder (TakeCommit), so it is pinned exactly and driven at every commit path.</summary>
     public static bool HasAudioContent(string path)
     {
         try { return File.Exists(path) && new FileInfo(path).Length > 0; }
@@ -104,6 +114,8 @@ public class AudioRecorder : IDisposable
             _mediaCapture = null;
             throw new InvalidOperationException("Failed to initialize audio capture device. Ensure microphone access is enabled.", ex);
         }
+        var capture = _mediaCapture;
+        _releaseCapture = capture.Dispose;
 
         // Windows has no MP3 *encoder* for MediaCapture — recording to MP3
         // throws at runtime on most machines. AAC in an .m4a container is the
@@ -113,8 +125,11 @@ public class AudioRecorder : IDisposable
 
         try
         {
-            _mediaRecording = await _mediaCapture.PrepareLowLagRecordToStorageFileAsync(profile, file);
-            await _mediaRecording.StartAsync();
+            var recording = await _mediaCapture.PrepareLowLagRecordToStorageFileAsync(profile, file);
+            _mediaRecording = recording;
+            _stopStep = async () => await recording.StopAsync();
+            _finishStep = async () => await recording.FinishAsync();
+            await recording.StartAsync();
             
             _isRecording = true;
             _startTime = DateTime.UtcNow;
@@ -139,17 +154,31 @@ public class AudioRecorder : IDisposable
         if (!_isRecording) return TimeSpan.Zero;
 
         var duration = ElapsedTime;
-        var recording = _mediaRecording;
 
         // Follow-up (screen step 9): every step is guarded on its own and nothing thrown by the release can leave this
-        // method, so the caller always gets its duration back and a finalised take is always committed (RecorderStop).
-        var report = await RecorderStop.Run(
-            recording == null ? null : async () => await recording.StopAsync(),
-            recording == null ? null : async () => await recording.FinishAsync(),
-            Cleanup);
+        // method, so the caller always gets its duration back (it NEVER throws; a failure is only in TakeFinalised /
+        // LastStopProblem). Follow-up fix round: the outcome of stop-and-finish is published BEFORE the release starts, so a
+        // release that hangs cannot hide that the file was finished.
+        var report = await RecorderStop.Run(_stopStep, _finishStep, Cleanup,
+            done => { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; });
         TakeFinalised = report.Finalised;
         LastStopProblem = report.Problem;
         return duration;
+    }
+
+    /// <summary>Test seam for tools/DataSafetyProof: puts a recorder in the "recording" state with the three platform calls of
+    /// a stop replaced by <paramref name="stop"/>, <paramref name="finish"/> and <paramref name="releaseCapture"/>, so the
+    /// harness runs the real <see cref="StopRecordingAsync"/> and <see cref="Cleanup"/>. Nothing in the app calls it.</summary>
+    internal void AttachStepsForTest(Func<Task>? stop, Func<Task>? finish, Action? releaseCapture, TimeSpan runningFor)
+    {
+        TakeFinalised = false;
+        LastStopProblem = null;
+        _stopStep = stop;
+        _finishStep = finish;
+        _releaseCapture = releaseCapture;
+        _startTime = DateTime.UtcNow - runningFor;
+        RecordingStartTicks = _startTime.Ticks;
+        _isRecording = true;
     }
 
     /// <summary>Releases the timer and the capture. The fields are cleared FIRST, so even if a dispose throws the recorder
@@ -159,12 +188,15 @@ public class AudioRecorder : IDisposable
     {
         _isRecording = false;
         var timer = _timer;
-        var capture = _mediaCapture;
+        var release = _releaseCapture;
         _timer = null;
         _mediaRecording = null;
         _mediaCapture = null;
+        _stopStep = null;
+        _finishStep = null;
+        _releaseCapture = null;
         try { timer?.Dispose(); }
-        finally { capture?.Dispose(); }
+        finally { release?.Invoke(); }
     }
 
     public void Dispose()

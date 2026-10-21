@@ -12649,7 +12649,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             var switchDuration = await _audioRecorder.StopRecordingAsync();
             // commit against the page the take was RECORDED on: this runs after
             // SwitchToPage has already moved _curPage to the new page
-            CommitRecordedTake(switchDuration);
+            CommitRecordedTake(switchDuration, atSessionEnd: false);
             AudioRecordBtn.IsChecked = false;
             RecordDot.Fill = new SolidColorBrush(Colors.Red);
         }
@@ -12779,7 +12779,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             {
                 var duration = await _audioRecorder.StopRecordingAsync();
                 RecordDot.Fill = new SolidColorBrush(Colors.Red);
-                CommitRecordedTake(duration);
+                CommitRecordedTake(duration, atSessionEnd: false);
                 SyncAudioPlaybackStateForCurrentPage();
             }
             catch (Exception ex)
@@ -12807,18 +12807,17 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     ///
     /// <para>The stop runs on a worker with a bounded wait, because this is called
     /// from a closing window and from a Windows shutdown, where waiting for ever
-    /// is the one thing that must not happen. If it does not finish in time the take
-    /// is left exactly as it is on disk and NOT committed: the load re-attaches it
-    /// by file name next time (<see cref="AudioTakeAdoption"/>), and no file is
-    /// deleted either way.</para>
+    /// is the one thing that must not happen.</para>
     ///
-    /// <para>Follow-up (screen step 9): the decision is <see cref="RecordingShutdown.Run"/>
-    /// (driven by the harness with recorder fakes). A take whose file was FINALISED is
-    /// committed to its page with its real start tick even if part of the stop threw
-    /// (on screen the release of the capture threw inside the cross-process SendMessage
-    /// of WM_ENDSESSION and nothing was committed or saved); one that threw before the
-    /// file was finalised commits nothing and keeps the file. Either way the recorder UI
-    /// is reset once the recorder has stopped. Can never throw.</para></summary>
+    /// <para>Follow-up (screen step 9), <b>ORCHESTRATOR DEFAULT</b> (from the follow-up brief; the
+    /// owner may overrule it): the decision is <see cref="RecordingShutdown.Run"/> (driven by the
+    /// harness through AudioRecorder's real stop). A take whose file EXISTS WITH AUDIO CONTENT is
+    /// committed to its page with its real start tick, whether or not finishing the file threw,
+    /// releasing the capture threw, or the stop did not return in time (on screen the release of the
+    /// capture threw inside the cross-process SendMessage of WM_ENDSESSION and nothing was committed
+    /// or saved); leaving it for the next launch would lose the tick. A take whose file holds no
+    /// audio is never committed, and nothing is deleted here (the file is kept). Either way the
+    /// recorder UI is reset once the recorder has stopped. Can never throw.</para></summary>
     private void CommitRecordingForShutdown(int timeoutMs)
     {
         bool resetUi = false;
@@ -12831,12 +12830,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 elapsedBeforeStop: _audioRecorder.ElapsedTime,
                 startStop: () => Task.Run(() => _audioRecorder.StopRecordingAsync()),
                 takeFinalised: () => _audioRecorder.TakeFinalised,
+                takeHasContent: () => _recordingPath != null && HasAudioContent(_recordingPath),
                 stillRecording: () => _audioRecorder.IsRecording,
                 stopProblem: () => _audioRecorder.LastStopProblem,
                 timeoutMs: timeoutMs,
                 note: LibraryStore.LogNote);
             resetUi = verdict.ResetRecorderUi;
-            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration);
+            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration, atSessionEnd: true);
         }
         catch (Exception ex)
         {
@@ -12861,8 +12861,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// <summary>Points the page at a take only once it is on disk with content in
     /// it. A take that captured nothing is discarded and the page keeps whatever
     /// recording it already had — the previous file is never deleted. The decision is
-    /// <see cref="TakeCommit.Apply"/>; this saves and says so.</summary>
-    private void CommitRecordedTake(TimeSpan duration)
+    /// <see cref="TakeCommit.Apply"/>; this saves and says so. <paramref name="atSessionEnd"/> is true only from the
+    /// shutdown path, where an empty placeholder is not deleted either.</summary>
+    private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd)
     {
         var page = _recordingPage;
         var path = _recordingPath;
@@ -12870,7 +12871,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         _recordingPage = null;
         _recordingPath = null;
         var done = TakeCommit.Apply(page, path, ticks, HasAudioContent,
-            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); });
+            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); }, atSessionEnd);
         if (done.Kind == TakeCommitKind.Discarded)
         {
             ShowStatus(done.HadRecording
