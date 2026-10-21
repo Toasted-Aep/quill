@@ -42,6 +42,28 @@
            veilkind      - round 3 (minor 4): the veil takes a parked-copy stop for anything but a parked-copy stop
          SessionEndHook.cs
            hookthread    - round 3 (reviewer minor 3): the real hook no longer refuses a call from another thread
+         LibraryStore.cs, follow-up (owner ruling 2026-10-21, after the merge of wave A)
+           adoptnote       - item 2 (K28c): a refused "Use the newer copy" notes the repairs of a copy that is never loaded
+           corruptoverwrite- item 3: the safety copy of an unparsable library.json replaces an earlier library.json.corrupt (the old File.Copy(..., true))
+           corruptname     - item 3: the safety copy always takes the plain name (so a second one cannot be written)
+           corruptdedupe   - item 3: a file whose bytes are already kept is copied again on every Try again
+           corruptmsg      - item 3: the stop's text does not say a safety copy was made
+           corruptarg      - item 3: the veil is never told a safety copy was made (so it says "Nothing has been changed on disk")
+           corruptreset    - item 3: the safety copy of an earlier load leaks into the next
+         DataSafety.cs, follow-up
+           veilsafety      - item 3: the safety-copy hint is picked when there is NO safety copy
+           titleswap       - item 4: the folder-not-found title is the newer-copy title
+           hintswap        - item 4: the parked-copy hint says the unreadable-copy sentence
+           hintclaim       - item 3: the safety-copy hint claims "Nothing has been changed on disk" again
+           stopnofinal     - item 1: a stop that threw AFTER the file was finalised commits nothing
+           stopcommitany   - item 1: a stop that threw BEFORE the file was finalised commits the take anyway
+           endsave         - item 1: a throwing recording step skips the session-end save and flush
+           endflush        - item 1: a throwing save skips the flush
+           releaseunguarded- item 1: the release of the capture is no longer guarded (the screen run's failure)
+           finishunguarded - item 1: StopAsync / FinishAsync are no longer guarded
+           uiresetgone     - item 1: the recorder UI is not reset after a finalised-then-threw stop
+           takeempty       - item 1: a take with no content is committed
+           taketicks       - item 1: a committed take loses its start tick
          DataSafety.cs
            nocap         - finding 10: no maximum delay on the autosave debounce
            sessionend    - finding 10: a CANCELLED session end is acted on
@@ -83,13 +105,14 @@
     <HookSrc>..\..\src\Quill\Helpers\SessionEndHook.cs</HookSrc>
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
-    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute'">true</SafetyMutated>
+    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind' Or '$(Control)' == 'adoptnote' Or '$(Control)' == 'corruptoverwrite' Or '$(Control)' == 'corruptname' Or '$(Control)' == 'corruptdedupe' Or '$(Control)' == 'corruptmsg' Or '$(Control)' == 'corruptarg' Or '$(Control)' == 'corruptreset'">true</StoreMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'stopnofinal' Or '$(Control)' == 'stopcommitany' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Shim.cs" />
+    <Compile Include="MemberPins.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
@@ -173,8 +196,29 @@
                 Find="_pendingJson = json;"
                 Replace="_pendingJson ??= json;" />
     <MutateFile Condition="'$(Control)' == 'k28call'" Source="$(StoreSrc)" Dest="$(StoreMut)"
-                Find="Read(PendingPath, preserveCorrupt: false, noteRepairs: false)"
-                Replace="Read(PendingPath, preserveCorrupt: false, noteRepairs: true)" />
+                Find="var pr = Read(PendingPath, preserveCorrupt: false, noteRepairs: false);"
+                Replace="var pr = Read(PendingPath, preserveCorrupt: false, noteRepairs: true);" />
+    <MutateFile Condition="'$(Control)' == 'adoptnote'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="var pending = Read(PendingPath, preserveCorrupt: false, noteRepairs: false);"
+                Replace="var pending = Read(PendingPath, preserveCorrupt: false);" />
+    <MutateFile Condition="'$(Control)' == 'corruptoverwrite'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="File.Copy(path, target, false);"
+                Replace="File.Copy(path, first, true);" />
+    <MutateFile Condition="'$(Control)' == 'corruptname'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="var target = File.Exists(first) ? NextFreeCorruptName(dir, name) : first;"
+                Replace="var target = first;" />
+    <MutateFile Condition="'$(Control)' == 'corruptdedupe'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (new FileInfo(existing).Length == bytes.Length &amp;&amp;"
+                Replace="if (false &amp;&amp; new FileInfo(existing).Length == bytes.Length &amp;&amp;" />
+    <MutateFile Condition="'$(Control)' == 'corruptmsg'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="private static string SafetyCopyNote() =&gt; SafetyCopyPath == null ? &quot;&quot; :"
+                Replace="private static string SafetyCopyNote() =&gt; SafetyCopyPath == null || true ? &quot;&quot; :" />
+    <MutateFile Condition="'$(Control)' == 'corruptarg'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="safetyCopy: SafetyCopyPath != null);"
+                Replace="safetyCopy: false);" />
+    <MutateFile Condition="'$(Control)' == 'corruptreset'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="SafetyCopyPath = null;"
+                Replace=";" />
     <MutateFile Condition="'$(Control)' == 'k28read'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="if (noteRepairs) NoteRepairs(loadRepairs, &quot;on load&quot;);"
                 Replace="NoteRepairs(loadRepairs, &quot;on load&quot;);" />
@@ -246,6 +290,45 @@
     <MutateFile Condition="'$(Control)' == 'adoptempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (!HasContent(f)) continue;"
                 Replace="if (!HasContent(f) &amp;&amp; false) continue;" />
+    <MutateFile Condition="'$(Control)' == 'veilsafety'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find=": safetyCopy ? VeilHint.SafetyCopy"
+                Replace=": !safetyCopy ? VeilHint.SafetyCopy" />
+    <MutateFile Condition="'$(Control)' == 'titleswap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="VeilTitle.FolderNotFound =&gt; &quot;Quill could not find your notebooks folder&quot;,"
+                Replace="VeilTitle.FolderNotFound =&gt; &quot;A newer saved copy was found&quot;," />
+    <MutateFile Condition="'$(Control)' == 'hintswap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="VeilHint.Parked =&gt; &quot;Nothing has been changed on disk yet. Quill will not write to your library until you choose.&quot;,"
+                Replace="VeilHint.Parked =&gt; &quot;Nothing has been changed on disk. Quill will not write to your library until a library.json is in that folder and you press Try again.&quot;," />
+    <MutateFile Condition="'$(Control)' == 'hintclaim'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="VeilHint.SafetyCopy =&gt; &quot;Quill has not changed or removed any of your files."
+                Replace="VeilHint.SafetyCopy =&gt; &quot;Nothing has been changed on disk. Quill has not changed or removed any of your files." />
+    <MutateFile Condition="'$(Control)' == 'stopnofinal'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (finalised)"
+                Replace="if (finalised &amp;&amp; false)" />
+    <MutateFile Condition="'$(Control)' == 'stopcommitany'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (finalised)"
+                Replace="if (finalised || true)" />
+    <MutateFile Condition="'$(Control)' == 'endsave'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { commitRecording(); } catch (Exception ex) { first = ex; }"
+                Replace="commitRecording();" />
+    <MutateFile Condition="'$(Control)' == 'endflush'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { flush(); } catch (Exception ex) { first ??= ex; }"
+                Replace="flush();" />
+    <MutateFile Condition="'$(Control)' == 'releaseunguarded'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="catch (Exception ex) { problems.Add($&quot;releasing the capture:"
+                Replace="catch (InvalidProgramException ex) { problems.Add($&quot;releasing the capture:" />
+    <MutateFile Condition="'$(Control)' == 'finishunguarded'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="catch (Exception ex) { problems.Add($&quot;finishing the file:"
+                Replace="catch (InvalidProgramException ex) { problems.Add($&quot;finishing the file:" />
+    <MutateFile Condition="'$(Control)' == 'uiresetgone'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, elapsedBeforeStop, !Still(stillRecording));"
+                Replace="return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, elapsedBeforeStop, false);" />
+    <MutateFile Condition="'$(Control)' == 'takeempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!hasContent(path))"
+                Replace="if (false &amp;&amp; !hasContent(path))" />
+    <MutateFile Condition="'$(Control)' == 'taketicks'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="page.AudioStartTicks = startTicks;"
+                Replace=";" />
   </Target>
 
 </Project>

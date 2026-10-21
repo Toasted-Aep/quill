@@ -59,6 +59,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Quill.Models;
 using Quill.Services;
+using Quill.Tools;
 
 int failures = 0;
 var log = new List<string>();
@@ -1154,7 +1155,7 @@ Run("round 3 veil: title, hint and buttons for every load-stop state", () =>
     var (r6, a6, d6) = Fresh("veil-unreadable");
     File.WriteAllText(Path.Combine(d6, "library.json"), "garbage {{{");
     ResetStore(a6); LibraryStore.Load();
-    Expect("library.json that does not parse, no backup", LibraryStore.LoadIssueKind.Unreadable, VeilTitle.CouldNotOpen, VeilHint.Generic, true, false, false, false, true);
+    Expect("library.json that does not parse, no backup (follow-up: a safety copy was made, so the hint says so)", LibraryStore.LoadIssueKind.Unreadable, VeilTitle.CouldNotOpen, VeilHint.SafetyCopy, true, false, false, false, true);
     var (r7, a7, d7) = Fresh("veil-readerror");
     WriteLib(Path.Combine(d7, "library.json"), Lib("HELD"));
     ResetStore(a7);
@@ -1628,6 +1629,372 @@ Run("known1", () =>
 });
 
 // ---------------------------------------------------------------------------
+// FOLLOW-UP (owner ruling 2026-10-21, after the merge of wave A): the screen step 9 FAIL (WM_ENDSESSION during a
+// recording) and the round-3 reviewer's minors 1-3. Item 4 (the window's own wiring) is the whole-member pins at the end.
+// ---------------------------------------------------------------------------
+
+void SetRepairNotice(string? s) =>
+    typeof(LibraryStore).GetProperty("RepairNotice")!.GetSetMethod(true)!.Invoke(null, new object?[] { s });
+
+// item 2 (round 3 minor 1, reviewer K28c): a refused "Use the newer copy" read the parked copy with noteRepairs on, so
+// RepairNotice named a page that was never loaded and pointed at a crash.log line that does not exist.
+Run("follow-up item 2: a refused 'Use the newer copy' leaves no repair notice for a copy that was never loaded", () =>
+{
+    NotePage Wide() => new NotePage { Name = "Wide28c", PageSize = PageSizePreset.Custom, PageWidth = 1e308, PageHeight = 100, PageUnit = PageSizeUnit.Inches };
+    var (root, anchor, data) = Case("fu-k28c");
+    Directory.CreateDirectory(data);
+    WriteSettings(anchor, data);
+    string libPath = Path.Combine(data, "library.json"), pend = Path.Combine(data, "library.pending.json"), crash = Path.Combine(data, "crash.log");
+    WriteLib(libPath, Lib("LIB28C"));
+    WriteLib(pend, Lib("PEND28C", Wide()));
+    var t0 = DateTime.UtcNow.AddHours(-3);
+    File.SetLastWriteTimeUtc(libPath, t0); File.SetLastWriteTimeUtc(pend, t0.AddMinutes(30));
+    string hLib = Sha(libPath), hPend = Sha(pend);
+    ResetStore(anchor);
+    SetRepairNotice(null);
+    LibraryStore.Load();
+    Check("fu2: the readable newer copy beside an older library.json stops the load as the parked-copy stop",
+          LibraryStore.LoadFailed && LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ParkedCopyNewer, LibraryStore.LoadIssue.ToString());
+    bool adopted; string why;
+    using (Hold(libPath)) adopted = LibraryStore.AdoptParkedCopy(out why);
+    Check("fu2: library.json held by another program: 'Use the newer copy' is refused, with the stated words",
+          !adopted && why.Contains("could not be replaced") && why.Contains("Nothing was changed"), why);
+    Check("fu2: ...the refusal did NOT announce a repair of the copy that was never loaded", LibraryStore.RepairNotice == null, LibraryStore.RepairNotice ?? "");
+    Check("fu2: ...and wrote nothing: no crash.log, both files byte-identical", !File.Exists(crash) && Sha(libPath) == hLib && Sha(pend) == hPend);
+    LibraryStore.KeepLibraryOverParkedCopy();
+    LibraryStore.ResetPendingLoad();
+    var kept = LibraryStore.Load();
+    Check("fu2: 'Keep library.json' then opens the old library", !LibraryStore.LoadFailed && Marker(kept) == "LIB28C", LibraryStore.LoadError ?? Marker(kept));
+    Check("fu2: ...and the window has no repair notice to show (ReportStorageProblems shows RepairNotice and nothing else)",
+          LibraryStore.RepairNotice == null, LibraryStore.RepairNotice ?? "");
+    Check("fu2: ...crash.log holds no 'library repair' line (there is nothing to point at)", !File.Exists(crash) || !File.ReadAllText(crash).Contains("library repair"));
+    Check("fu2: ...the parked copy is still there, byte-identical", Sha(pend) == hPend);
+});
+
+// item 3 (round 3 minor 3, pre-existing on main): the Unreadable stop wrote library.json.corrupt BEFORE the user chose,
+// replacing any earlier one, while the veil said "Nothing has been changed on disk".
+Run("follow-up item 3: a safety copy of an unparsable library.json never replaces an earlier one, and the words are true", () =>
+{
+    string[] Names(string d) => Directory.GetFiles(d).Select(f => Path.GetFileName(f)!).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+    string Tree3(string d) => string.Join("|", Directory.GetFileSystemEntries(d, "*", SearchOption.AllDirectories)
+        .OrderBy(x => x, StringComparer.Ordinal).Select(f => Path.GetRelativePath(d, f) + (File.Exists(f) ? ":" + Sha(f) + ":" + File.GetLastWriteTimeUtc(f).Ticks : "")));
+
+    // A: an earlier library.json.corrupt, an unparsable library.json, no backup
+    var (rootA, anchorA, dataA) = Case("fu-corrupt-a");
+    Directory.CreateDirectory(dataA); WriteSettings(anchorA, dataA);
+    string libA = Path.Combine(dataA, "library.json"), earlier = libA + ".corrupt";
+    File.WriteAllText(earlier, "EARLIER-CORRUPT-COPY");
+    File.WriteAllText(libA, "garbage {{{ one");
+    var earlierTime = File.GetLastWriteTimeUtc(earlier);
+    string hLibA = Sha(libA), hEarlier = Sha(earlier);
+    ResetStore(anchorA);
+    LibraryStore.Load();
+    Check("fu3: the unparsable library.json with no backup stops the load as Unreadable", LibraryStore.LoadFailed && LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.Unreadable, LibraryStore.LoadIssue.ToString());
+    Check("fu3: ...the EARLIER library.json.corrupt is byte-identical and was not written again", Sha(earlier) == hEarlier && File.GetLastWriteTimeUtc(earlier) == earlierTime);
+    Check("fu3: ...library.json itself is byte-identical", Sha(libA) == hLibA);
+    var copy1 = LibraryStore.SafetyCopyPath;
+    Check("fu3: ...a safety copy was made under a NEW name, holding the unreadable bytes",
+          copy1 != null && copy1 != earlier && Path.GetFileName(copy1).StartsWith("library.json.corrupt-") && File.ReadAllText(copy1) == "garbage {{{ one", copy1 ?? "(none)");
+    Check("fu3: ...exactly one file was added to the folder", Names(dataA).Length == 3, string.Join(",", Names(dataA)));
+    string err = LibraryStore.LoadError ?? "";
+    Check("fu3: ...the stop's text says a safety copy was kept, names it, and says no file was changed or removed",
+          copy1 != null && err.Contains("safety copy") && err.Contains(Path.GetFileName(copy1)) && err.Contains("has not changed or removed any of your files"), err);
+    var v = LibraryStore.VeilFor(LibraryStore.LoadIssue);
+    string hint = LoadStopVeil.HintText(v.Hint);
+    Check("fu3: ...the veil's hint is the safety-copy one and does not claim 'Nothing has been changed on disk'",
+          v.Hint == VeilHint.SafetyCopy && hint.Contains("safety copy") && !hint.Contains("Nothing has been changed on disk"), v.Hint + ": " + hint);
+    Check("fu3: ...it still offers Try again and Open the folder, and nothing else", v.Retry && v.Folder && !v.Choose && !v.Adopt && !v.Keep, v.ToString());
+    string treeA = Tree3(dataA);
+    for (int i = 0; i < 2; i++) { LibraryStore.ResetPendingLoad(); LibraryStore.Load(); }
+    Check("fu3: Try again on the very same stop (twice) adds nothing: same copy, same folder, every byte and time unchanged",
+          LibraryStore.SafetyCopyPath == copy1 && Tree3(dataA) == treeA, string.Join(",", Names(dataA)));
+
+    // B: a different unreadable library.json later -> another new copy; the first copy and the earlier one are untouched
+    File.WriteAllText(libA, "garbage {{{ two");
+    LibraryStore.ResetPendingLoad(); LibraryStore.Load();
+    var copy2 = LibraryStore.SafetyCopyPath;
+    Check("fu3: a different unreadable library.json is kept under yet another name; the first copy and the earlier file stay as they were",
+          copy2 != null && copy2 != copy1 && copy2 != earlier && File.ReadAllText(copy2) == "garbage {{{ two" &&
+          File.ReadAllText(copy1!) == "garbage {{{ one" && Sha(earlier) == hEarlier && Names(dataA).Length == 4, string.Join(",", Names(dataA)));
+    File.WriteAllText(libA, "garbage {{{ three");
+    LibraryStore.ResetPendingLoad(); LibraryStore.Load();
+    var copy3 = LibraryStore.SafetyCopyPath;
+    Check("fu3: ...and a third in the same second gets its own name too (nothing is ever replaced)",
+          copy3 != null && copy3 != copy1 && copy3 != copy2 && File.ReadAllText(copy3) == "garbage {{{ three" &&
+          File.ReadAllText(copy2!) == "garbage {{{ two" && File.ReadAllText(copy1!) == "garbage {{{ one" && Names(dataA).Length == 5, string.Join(",", Names(dataA)));
+
+    // D: nothing in the way: the plain name is used
+    var (rootD, anchorD, dataD) = Case("fu-corrupt-d");
+    Directory.CreateDirectory(dataD); WriteSettings(anchorD, dataD);
+    string libD = Path.Combine(dataD, "library.json");
+    File.WriteAllText(libD, "garbage {{{ plain");
+    ResetStore(anchorD); LibraryStore.Load();
+    Check("fu3: with no earlier copy the plain name library.json.corrupt is used", LibraryStore.SafetyCopyPath == libD + ".corrupt" && File.ReadAllText(libD + ".corrupt") == "garbage {{{ plain", LibraryStore.SafetyCopyPath ?? "(none)");
+
+    // E: the backup is opened (not a stop): the notice names the copy that really exists
+    var (rootE, anchorE, dataE) = Case("fu-corrupt-e");
+    Directory.CreateDirectory(dataE); WriteSettings(anchorE, dataE);
+    string libE = Path.Combine(dataE, "library.json");
+    File.WriteAllText(libE + ".corrupt", "EARLIER-E");
+    File.WriteAllText(libE, "garbage {{{ e");
+    WriteLib(libE + ".bak", Lib("BAK-E"));
+    ResetStore(anchorE);
+    var libEl = LibraryStore.Load();
+    string notice = LibraryStore.LoadNotice ?? "";
+    var copyE = LibraryStore.SafetyCopyPath;
+    Check("fu3: library.json unparsable WITH a good backup: the backup opens, the earlier .corrupt is untouched, a new dated copy exists",
+          !LibraryStore.LoadFailed && Marker(libEl) == "BAK-E" && File.ReadAllText(libE + ".corrupt") == "EARLIER-E" && copyE != null && copyE != libE + ".corrupt" && File.ReadAllText(copyE) == "garbage {{{ e", copyE ?? "(none)");
+    Check("fu3: ...and the notice names the copy that exists, not a file name that was not written",
+          copyE != null && notice.Contains(Path.GetFileName(copyE)) && !notice.Contains("kept as library.json.corrupt beside"), notice);
+
+    // F: the backup cannot be read either (held): a read-error stop, after a copy was made -> the words say so
+    var (rootF, anchorF, dataF) = Case("fu-corrupt-f");
+    Directory.CreateDirectory(dataF); WriteSettings(anchorF, dataF);
+    string libF = Path.Combine(dataF, "library.json");
+    File.WriteAllText(libF, "garbage {{{ f");
+    WriteLib(libF + ".bak", Lib("BAK-F"));
+    ResetStore(anchorF);
+    using (Hold(libF + ".bak")) LibraryStore.Load();
+    var vF = LibraryStore.VeilFor(LibraryStore.LoadIssue);
+    Check("fu3: library.json unparsable and its backup held: a read-error stop whose hint and text admit the safety copy",
+          LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ReadError && vF.Hint == VeilHint.SafetyCopy && LibraryStore.SafetyCopyPath != null &&
+          (LibraryStore.LoadError ?? "").Contains(Path.GetFileName(LibraryStore.SafetyCopyPath!)), LibraryStore.LoadIssue + " " + vF.Hint);
+
+    // G: a stub ({}) is not copied (it did not throw), so the generic words ARE true
+    var (rootG, anchorG, dataG) = Case("fu-corrupt-g");
+    Directory.CreateDirectory(dataG); WriteSettings(anchorG, dataG);
+    File.WriteAllText(Path.Combine(dataG, "library.json"), "{}");
+    string treeG = Tree3(dataG);
+    ResetStore(anchorG); LibraryStore.Load();
+    var vG = LibraryStore.VeilFor(LibraryStore.LoadIssue);
+    Check("fu3: a stub library.json ({}) with no backup: no copy is made, the folder is byte-identical, and the plain 'Nothing has been changed on disk' hint is the one shown",
+          LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.Unreadable && LibraryStore.SafetyCopyPath == null && Tree3(dataG) == treeG && vG.Hint == VeilHint.Generic, LibraryStore.LoadIssue + " " + vG.Hint);
+
+    // the state does not leak into the next load
+    var (rootH, anchorH, dataH) = Case("fu-corrupt-h");
+    Directory.CreateDirectory(dataH); WriteSettings(anchorH, dataH);
+    WriteLib(Path.Combine(dataH, "library.json"), Lib("FINE"));
+    ResetStore(anchorH); LibraryStore.Load();
+    Check("fu3: a load that finds nothing wrong carries no safety copy over from an earlier load", LibraryStore.SafetyCopyPath == null && !LibraryStore.LoadFailed);
+});
+
+// item 4, words: the veil's title and hint moved out of MainWindow, so a swap of two of them is a failing check here.
+Run("follow-up item 4: the veil's words, state by state", () =>
+{
+    Check("veil words: the four titles are the four sentences",
+          LoadStopVeil.TitleText(VeilTitle.FolderNotFound) == "Quill could not find your notebooks folder" &&
+          LoadStopVeil.TitleText(VeilTitle.NewerCopy) == "A newer saved copy was found" &&
+          LoadStopVeil.TitleText(VeilTitle.CouldNotReadNow) == "Quill could not read your library right now" &&
+          LoadStopVeil.TitleText(VeilTitle.CouldNotOpen) == "Quill could not open your library");
+    string hGeneric = LoadStopVeil.HintText(VeilHint.Generic), hFolder = LoadStopVeil.HintText(VeilHint.Folder),
+           hParked = LoadStopVeil.HintText(VeilHint.Parked), hUnread = LoadStopVeil.HintText(VeilHint.ParkedUnreadable),
+           hSafety = LoadStopVeil.HintText(VeilHint.SafetyCopy);
+    Check("veil words: the folder hint says nothing was created and that a folder choice tells Quill where to look",
+          hFolder.StartsWith("Nothing has been created or changed.") && hFolder.Contains("Choosing a folder"));
+    Check("veil words: the parked-copy hint says nothing has been changed YET and that Quill writes nothing until the user chooses",
+          hParked.StartsWith("Nothing has been changed on disk yet.") && hParked.Contains("until you choose"));
+    Check("veil words: the unreadable-copy hint sends the user to put a library.json there and press Try again",
+          hUnread.StartsWith("Nothing has been changed on disk.") && hUnread.Contains("until a library.json is in that folder") && hUnread.Contains("Try again"));
+    Check("veil words: the generic hint points at the backups folder and Try again",
+          hGeneric.StartsWith("Nothing has been changed on disk.") && hGeneric.Contains("backups folder") && hGeneric.Contains("try again"));
+    Check("veil words: the safety-copy hint admits the only file that may have been added, and never says 'Nothing has been changed on disk'",
+          hSafety.Contains("safety copy") && hSafety.Contains("never replaced") && !hSafety.Contains("Nothing has been changed on disk"));
+    Check("veil words: the five hints are five different sentences", new[] { hGeneric, hFolder, hParked, hUnread, hSafety }.Distinct().Count() == 5);
+    // the decision: the safety-copy hint only when nothing more specific applies
+    Check("veil words: Decide(..., safetyCopy) picks the safety-copy hint for a plain stop and never over the folder, parked or unreadable-copy hints",
+          LoadStopVeil.Decide(false, false, false, false, false, true, safetyCopy: true).Hint == VeilHint.SafetyCopy &&
+          LoadStopVeil.Decide(false, false, true, false, false, true, safetyCopy: true).Hint == VeilHint.SafetyCopy &&
+          LoadStopVeil.Decide(true, false, false, false, false, true, safetyCopy: true).Hint == VeilHint.Folder &&
+          LoadStopVeil.Decide(false, true, false, true, false, true, safetyCopy: true).Hint == VeilHint.Parked &&
+          LoadStopVeil.Decide(false, true, false, false, true, true, safetyCopy: true).Hint == VeilHint.ParkedUnreadable &&
+          LoadStopVeil.Decide(false, false, false, false, false, true, safetyCopy: false).Hint == VeilHint.Generic);
+});
+
+// item 1 (screen step 9): WM_ENDSESSION while a recording runs.
+Run("follow-up item 1: RecorderStop guards every step of a recorder stop", () =>
+{
+    var order = new List<string>();
+    var ok = RecorderStop.Run(async () => { await Task.Yield(); order.Add("stop"); }, async () => { await Task.Yield(); order.Add("finish"); }, () => order.Add("release")).Result;
+    Check("recorder stop: stop, finish, release in that order; the file is finalised; nothing to report",
+          string.Join(",", order) == "stop,finish,release" && ok.Finalised && ok.Problem == null, string.Join(",", order));
+
+    order.Clear();
+    RecorderStopReport rel = default; Exception? leaked = null;
+    try { rel = RecorderStop.Run(async () => { await Task.Yield(); order.Add("stop"); }, async () => { await Task.Yield(); order.Add("finish"); },
+                                 () => { order.Add("release"); throw new InvalidOperationException("The specified object or value does not exist."); }).Result; }
+    catch (Exception ex) { leaked = ex; }
+    Check("recorder stop: the release THROWS after the file was finished (the screen run's failure): nothing leaves the call, the file is still reported finalised",
+          leaked == null && rel.Finalised, leaked?.GetType().Name ?? "");
+    Check("recorder stop: ...and the report says which step it was, in the exception's own words",
+          (rel.Problem ?? "").Contains("releasing the capture") && (rel.Problem ?? "").Contains("The specified object or value does not exist."), rel.Problem ?? "(null)");
+
+    order.Clear();
+    var fin = RecorderStop.Run(async () => { await Task.Yield(); order.Add("stop"); }, () => throw new InvalidOperationException("finish failed"), () => order.Add("release")).Result;
+    Check("recorder stop: FinishAsync throws -> the file is NOT reported finalised, the release still ran, the problem says finishing",
+          !fin.Finalised && order.Contains("release") && (fin.Problem ?? "").Contains("finishing the file") && (fin.Problem ?? "").Contains("finish failed"), fin.Problem ?? "(null)");
+
+    order.Clear();
+    var stp = RecorderStop.Run(() => throw new InvalidOperationException("stop failed"), async () => { await Task.Yield(); order.Add("finish"); }, () => order.Add("release")).Result;
+    Check("recorder stop: StopAsync throws -> FinishAsync is not attempted, the release still ran, not finalised",
+          !stp.Finalised && !order.Contains("finish") && order.Contains("release"), string.Join(",", order));
+
+    order.Clear();
+    var both = RecorderStop.Run(() => throw new InvalidOperationException("A"), async () => { await Task.Yield(); }, () => throw new InvalidOperationException("B")).Result;
+    Check("recorder stop: both a stop failure and a release failure are both reported", (both.Problem ?? "").Contains("A") && (both.Problem ?? "").Contains("B") && !both.Finalised, both.Problem ?? "(null)");
+
+    var none = RecorderStop.Run(null, null, () => order.Add("release")).Result;
+    Check("recorder stop: no recording object -> only the release runs and nothing is claimed finalised", !none.Finalised && none.Problem == null && order.Contains("release"));
+});
+
+Run("follow-up item 1: TakeCommit points a page at a finalised take, with its real start tick", () =>
+{
+    var (root, anchor, data) = Case("fu-takecommit");
+    Directory.CreateDirectory(data);
+    string full = Path.Combine(data, "full.m4a"), empty = Path.Combine(data, "empty.m4a"), old = Path.Combine(data, "old.m4a");
+    File.WriteAllBytes(full, new byte[5000]); File.WriteAllBytes(empty, Array.Empty<byte>()); File.WriteAllBytes(old, new byte[100]);
+    bool HasC(string p) => File.Exists(p) && new FileInfo(p).Length > 0;
+    void Del(string p) { if (File.Exists(p)) File.Delete(p); }
+
+    var fresh = new NotePage { Name = "fresh" };
+    var r1 = TakeCommit.Apply(fresh, full, 639281198587426310, HasC, Del);
+    Check("take commit: a finalised take on a page with no recording is committed with the tick it was recorded with",
+          r1.Kind == TakeCommitKind.Committed && !r1.Replaced && !r1.HadRecording && fresh.AudioFile == full && fresh.AudioStartTicks == 639281198587426310);
+
+    var had = new NotePage { Name = "had", AudioFile = old, AudioStartTicks = 777 };
+    var r2 = TakeCommit.Apply(had, full, 888, HasC, Del);
+    Check("take commit: a second take replaces the page's link, reports the previous file, and deletes nothing",
+          r2.Kind == TakeCommitKind.Committed && r2.Replaced && r2.Previous == old && had.AudioFile == full && had.AudioStartTicks == 888 && File.Exists(old) && File.Exists(full));
+
+    var keeps = new NotePage { Name = "keeps", AudioFile = old, AudioStartTicks = 777 };
+    var r3 = TakeCommit.Apply(keeps, empty, 999, HasC, Del);
+    Check("take commit: a take that captured nothing is discarded (only the empty placeholder is deleted) and the page keeps its recording and its tick",
+          r3.Kind == TakeCommitKind.Discarded && r3.HadRecording && keeps.AudioFile == old && keeps.AudioStartTicks == 777 && !File.Exists(empty) && File.Exists(old));
+
+    var nothing = TakeCommit.Apply(null, full, 1, HasC, Del);
+    var nopath = TakeCommit.Apply(fresh, null, 1, HasC, Del);
+    Check("take commit: no page or no path is no take, and nothing happens", nothing.Kind == TakeCommitKind.NoTake && nopath.Kind == TakeCommitKind.NoTake && File.Exists(full));
+});
+
+Run("follow-up item 1: SessionEnd.Finish runs the save and the flush whatever the recording step does", () =>
+{
+    var steps = new List<string>();
+    SessionEnd.Finish(() => steps.Add("commit"), () => true, () => steps.Add("save"), () => steps.Add("flush"));
+    Check("session end: commit, then save, then flush", string.Join(",", steps) == "commit,save,flush", string.Join(",", steps));
+
+    steps.Clear();
+    Exception? e1 = null;
+    try { SessionEnd.Finish(() => { steps.Add("commit"); throw new InvalidOperationException("stop threw"); }, () => true, () => steps.Add("save"), () => steps.Add("flush")); }
+    catch (Exception ex) { e1 = ex; }
+    Check("session end: the recording step THROWS -> the save and the flush still run, and the exception is rethrown at the end for the caller to steps",
+          string.Join(",", steps) == "commit,save,flush" && e1 is InvalidOperationException && e1.Message == "stop threw", string.Join(",", steps) + " " + e1?.Message);
+
+    steps.Clear();
+    Exception? e2 = null;
+    try { SessionEnd.Finish(() => steps.Add("commit"), () => true, () => { steps.Add("save"); throw new IOException("save threw"); }, () => steps.Add("flush")); }
+    catch (Exception ex) { e2 = ex; }
+    Check("session end: the save throws -> the flush still runs", string.Join(",", steps) == "commit,save,flush" && e2 is IOException, string.Join(",", steps));
+
+    steps.Clear();
+    SessionEnd.Finish(() => steps.Add("commit"), () => false, () => steps.Add("save"), () => steps.Add("flush"));
+    Check("session end: nothing unsaved -> no save, but still the flush (a write already in flight is waited for)", string.Join(",", steps) == "commit,flush", string.Join(",", steps));
+
+    steps.Clear();
+    Exception? e3 = null;
+    try { SessionEnd.Finish(() => throw new InvalidOperationException("first"), () => throw new InvalidOperationException("second"), () => steps.Add("save"), () => throw new InvalidOperationException("third")); }
+    catch (Exception ex) { e3 = ex; }
+    Check("session end: every step failing still rethrows the FIRST failure", e3?.Message == "first", e3?.Message ?? "(none)");
+});
+
+Run("follow-up item 1: WM_ENDSESSION during a recording - the chain MainWindow composes, driven with recorder fakes and the real store", () =>
+{
+    (ShutdownTakeVerdict verdict, bool uiReset, Library disk, string take, FakeRecorder rec, long ticks, List<string> notes, Exception? thrown, double ms, NotePage page)
+        Scenario(string name, StopMode mode, bool running = true, bool takePending = true, bool otherChange = true, int timeoutMs = 2000, bool placeholder = true, int takeBytes = 0)
+    {
+        var (root, anchor, data) = Case("fu-end-" + name);
+        Directory.CreateDirectory(data); WriteSettings(anchor, data);
+        WriteLib(Path.Combine(data, "library.json"), Lib("REC-" + name, new NotePage { Name = "Rec page" }));
+        ResetStore(anchor);
+        var lib = LibraryStore.Load();
+        LibraryStore.EnableSaving();
+        var pg = lib.Notebooks[0].Sections[0].Pages[0];
+        Directory.CreateDirectory(Path.Combine(data, "audio"));
+        string take = Path.Combine(data, "audio", $"{pg.Id}.m4a");
+        if (placeholder) File.WriteAllBytes(take, new byte[takeBytes]);   // the placeholder a recording creates before the microphone opens
+        long ticks = 639281198587426310L + name.Length;
+        var rec = new FakeRecorder(take, mode, running);
+        var notes = new List<string>();
+        bool unsaved = false, uiReset = false;
+        if (otherChange) { pg.Name = "Edited in this session"; unsaved = true; }
+        ShutdownTakeVerdict verdict = default;
+        Action commit = () =>
+        {
+            verdict = RecordingShutdown.Run(rec.IsRecording, takePending, Path.GetFileName(take), rec.ElapsedTime,
+                () => Task.Run(() => rec.StopRecordingAsync()), () => rec.TakeFinalised, () => rec.IsRecording, () => rec.LastStopProblem, timeoutMs, notes.Add);
+            if (verdict.Action == ShutdownTakeAction.Commit)
+            {
+                var done = TakeCommit.Apply(pg, take, ticks, p => File.Exists(p) && new FileInfo(p).Length > 0, p => File.Delete(p));
+                if (done.Kind == TakeCommitKind.Committed) unsaved = true;
+            }
+            if (verdict.ResetRecorderUi) uiReset = true;
+        };
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Exception? thrown = null;
+        try { SessionEnd.Finish(commit, () => unsaved, () => LibraryStore.Save(lib), () => LibraryStore.Flush()); }
+        catch (Exception ex) { thrown = ex; }
+        sw.Stop();
+        var disk = JsonSerializer.Deserialize<Library>(File.ReadAllText(Path.Combine(data, "library.json")))!;
+        return (verdict, uiReset, disk, take, rec, ticks, notes, thrown, sw.Elapsed.TotalMilliseconds, pg);
+    }
+
+    // the screen run's failure: the file is finalised, then the stop throws
+    var a = Scenario("finalise-then-throw", StopMode.FinaliseThenThrow);
+    var ap = a.disk.Notebooks[0].Sections[0].Pages[0];
+    Check("step 9: a stop that finalises the file and then throws does not escape the shutdown path", a.thrown == null, a.thrown?.Message ?? "");
+    Check("step 9: ...the take is COMMITTED to its page, with the AudioStartTicks it was recorded with, in the library that was saved",
+          a.verdict.Action == ShutdownTakeAction.Commit && ap.AudioFile == a.take && ap.AudioStartTicks == a.ticks, $"{a.verdict.Action} file={ap.AudioFile} ticks={ap.AudioStartTicks} want {a.ticks}");
+    Check("step 9: ...the session-end save ran: the edit made in the same session is on disk too", ap.Name == "Edited in this session");
+    Check("step 9: ...the recorder UI is reset (the Record toggle was left on, the timer frozen)", a.uiReset);
+    Check("step 9: ...the take file was kept, whole", File.Exists(a.take) && new FileInfo(a.take).Length == 71575);
+    Check("step 9: ...crash.log gets one note saying which stop threw and that the take was committed",
+          a.notes.Count == 1 && a.notes[0].Contains("threw after") && a.notes[0].Contains("finalised") && a.notes[0].Contains("committed to its page") && a.notes[0].Contains("The specified object or value does not exist."), string.Join(" | ", a.notes));
+
+    // the stop throws before the file is finalised
+    var b = Scenario("throw-before-finalise", StopMode.ThrowBeforeFinalise);
+    var bp = b.disk.Notebooks[0].Sections[0].Pages[0];
+    Check("step 9 (before finalising): nothing is committed - the saved library names no recording for the page", b.thrown == null && b.verdict.Action == ShutdownTakeAction.Leave && bp.AudioFile == null, $"{b.verdict.Action} file={bp.AudioFile}");
+    Check("step 9 (before finalising): ...the file is KEPT, exactly as the stop left it", File.Exists(b.take) && new FileInfo(b.take).Length == 10);
+    Check("step 9 (before finalising): ...the session-end save still ran (the other edit is on disk) and the recorder UI is reset (the recorder has stopped)", bp.Name == "Edited in this session" && b.uiReset);
+    Check("step 9 (before finalising): ...the note says nothing is committed and the file is kept", b.notes.Count == 1 && b.notes[0].Contains("before") && b.notes[0].Contains("nothing is committed, the file is kept"), string.Join(" | ", b.notes));
+
+    // the stop never finishes
+    var c = Scenario("hang", StopMode.Hang, timeoutMs: 300);
+    var cp = c.disk.Notebooks[0].Sections[0].Pages[0];
+    Check("step 9 (hang): a stop that never finishes is given up on after the bound, nothing is committed, the empty placeholder is not deleted",
+          c.thrown == null && c.verdict.Action == ShutdownTakeAction.Leave && cp.AudioFile == null && File.Exists(c.take) && c.ms < 3000, $"{c.verdict.Action} {c.ms:F0} ms");
+    Check("step 9 (hang): ...the save still ran, and the recorder UI is NOT reset (it is still recording as far as anyone knows)", cp.Name == "Edited in this session" && !c.uiReset);
+
+    // the ordinary stop
+    var d = Scenario("ok", StopMode.Ok);
+    var dp = d.disk.Notebooks[0].Sections[0].Pages[0];
+    Check("step 9 (ordinary stop): committed with its tick, saved, UI reset, and a clean stop has nothing to log",
+          d.verdict.Action == ShutdownTakeAction.Commit && dp.AudioFile == d.take && dp.AudioStartTicks == d.ticks && d.uiReset && d.notes.Count == 0 && Math.Abs(d.verdict.Duration.TotalSeconds - 4.2) < 0.001, string.Join(" | ", d.notes));
+
+    // a recorder that has already stopped (an earlier stop failed after finalising) but whose take is still pending
+    var e = Scenario("already-stopped", StopMode.Ok, running: false, takeBytes: 300);
+    var ep = e.disk.Notebooks[0].Sections[0].Pages[0];
+    Check("step 9 (already stopped): the recorder is not asked to stop again, and the finalised take is committed with its tick",
+          e.rec.StopCalls == 0 && e.verdict.Action == ShutdownTakeAction.Commit && ep.AudioFile == e.take && ep.AudioStartTicks == e.ticks, e.rec.StopCalls.ToString());
+    var f = Scenario("already-stopped-2", StopMode.Ok, running: false, placeholder: false);
+    Check("step 9 (already stopped, no file): the pending take is handed to the commit, which discards it - no recording is invented",
+          f.verdict.Action == ShutdownTakeAction.Commit && f.disk.Notebooks[0].Sections[0].Pages[0].AudioFile == null);
+
+    // nothing was recording
+    var g = Scenario("idle", StopMode.Ok, running: false, takePending: false, otherChange: false);
+    Check("step 9 (idle): nothing recording and nothing pending -> no action, no UI change, no note, no stop, and no save of an unchanged library",
+          g.verdict.Action == ShutdownTakeAction.None && !g.uiReset && g.notes.Count == 0 && g.rec.StopCalls == 0 && g.disk.Notebooks[0].Sections[0].Pages[0].Name == "Rec page");
+});
+
+// ---------------------------------------------------------------------------
 // 7. SOURCE PINS. They catch deletion, gross edits and some added calls; they do
 //    NOT prove the wiring - the screen run does.
 // ---------------------------------------------------------------------------
@@ -1678,14 +2045,15 @@ Run("pins", () =>
     int ec0 = main.IndexOf("case SessionEndAction.EndSession:", StringComparison.Ordinal);
     int ec1 = ec0 < 0 ? -1 : main.IndexOf("break;", ec0, StringComparison.Ordinal);
     string endCase = ec0 < 0 || ec1 < 0 ? "" : main.Substring(ec0, ec1 - ec0);
-    int ecCommit = endCase.IndexOf("CommitRecordingForShutdown(2000);", StringComparison.Ordinal);
-    int ecSave = endCase.IndexOf("SaveNow();", StringComparison.Ordinal);
-    int ecFlush = endCase.IndexOf("LibraryStore.Flush();", StringComparison.Ordinal);
-    Check("pin f10 (W1): WM_ENDSESSION (session ending) finishes a running recording FIRST, then saves what is unsaved, then flushes",
-          ecCommit >= 0 && ecSave > ecCommit && ecFlush > ecSave && endCase.Contains("if (_pendingSinceTs != null) SaveNow();"),
-          $"commit {ecCommit}, save {ecSave}, flush {ecFlush}");
+    int ecCommit = endCase.IndexOf("() => CommitRecordingForShutdown(2000),", StringComparison.Ordinal);
+    int ecUnsaved = endCase.IndexOf("() => _pendingSinceTs != null,", StringComparison.Ordinal);
+    int ecSave = endCase.IndexOf("() => SaveNow(),", StringComparison.Ordinal);
+    int ecFlush = endCase.IndexOf("LibraryStore.Flush);", StringComparison.Ordinal);
+    Check("pin f10 (W1, follow-up): WM_ENDSESSION (session ending) hands SessionEnd.Finish the recording commit FIRST, then the unsaved test, the save and the flush (the order and 'whatever the commit does' are SessionEnd.Finish, driven above)",
+          endCase.Contains("SessionEnd.Finish(") && ecCommit >= 0 && ecUnsaved > ecCommit && ecSave > ecUnsaved && ecFlush > ecSave,
+          $"commit {ecCommit}, unsaved {ecUnsaved}, save {ecSave}, flush {ecFlush}");
     Check("pin f10 (W1): ...the recording commit is bounded (2000 ms) and can never throw out of the message handler",
-          main.Contains("private void CommitRecordingForShutdown(int timeoutMs)") && main.Contains("if (!stop.Wait(timeoutMs))") &&
+          main.Contains("private void CommitRecordingForShutdown(int timeoutMs)") && safety.Contains("if (!stop.Wait(timeoutMs))") &&
           main.Contains("session end ({message:X}): the save failed"));
 
     // finding 10, round 2: ShutdownBlockReason only on the window's own thread, state only on success
@@ -1711,7 +2079,7 @@ Run("pins", () =>
     Check("pin f11: the Closed handler commits the recording BEFORE the close save, in the same handler",
           c > 0 && s > c && !main.Substring(c, s - c).Contains("Closed +="), $"commit at {c}, save at {s}");
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
-          main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
+          main.Contains("startStop: () => Task.Run(() => _audioRecorder.StopRecordingAsync()),") && safety.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
           store.Contains("AudioTakeAdoption.Adopt(lib, Path.Combine(Dir, \"audio\"))") && store.Contains("if (!seeded)"));
     string adoptCode = safety.Substring(safety.IndexOf("public static class AudioTakeAdoption", StringComparison.Ordinal));
@@ -1751,13 +2119,13 @@ Run("pins", () =>
           main.Contains("LoadAdoptBtn.Visibility = veil.Adopt ? Visibility.Visible : Visibility.Collapsed;") &&
           main.Contains("LoadKeepBtn.Visibility = veil.Keep ? Visibility.Visible : Visibility.Collapsed;") &&
           main.Contains("LoadFolderBtn.Visibility = veil.Folder ? Visibility.Visible : Visibility.Collapsed;") &&
-          main.Contains("LoadingErrorTitle.Text = veil.Title switch") && main.Contains("LoadingErrorHint.Text = veil.Hint switch") &&
+          main.Contains("LoadingErrorTitle.Text = LoadStopVeil.TitleText(veil.Title);") && main.Contains("LoadingErrorHint.Text = LoadStopVeil.HintText(veil.Hint);") &&
           main.Contains("ShowLibraryError(LibraryStore.LoadError ?? \"The library file could not be read.\", LibraryStore.LoadIssue);"));
     Check("pin k4 (round 3): the store's adapter hands the decision its own facts, un-negated",
           store.Contains("folder: kind == LoadIssueKind.FolderNotFound,") && store.Contains("parked: kind == LoadIssueKind.ParkedCopyNewer,") &&
           store.Contains("readError: kind == LoadIssueKind.ReadError || kind == LoadIssueKind.SettingsReadError,") &&
           store.Contains("parkedHasLibrary: ParkedCopyHasLibrary,") && store.Contains("parkedUnreadable: ParkedCopyUnreadable,") &&
-          store.Contains("folderStopExists: FolderStopExists);"));
+          store.Contains("folderStopExists: FolderStopExists,\n        safetyCopy: SafetyCopyPath != null);"));
     Check("pin k6: the new-library confirmation takes its words from the store, and Open the folder opens the folder the stop named",
           main.Contains("Text = LibraryStore.NewLibraryHereText(folder),") && main.Contains("LibraryStore.FolderStopExists && !string.IsNullOrWhiteSpace(LibraryStore.FolderStopPath)") &&
           main.Contains("LoadFolderBtn.Visibility = veil.Folder ? Visibility.Visible : Visibility.Collapsed;"));
@@ -1770,6 +2138,68 @@ Run("pins", () =>
     Check("pin f17: the veil's new buttons may take focus before the library is ready",
           main.Contains("ReferenceEquals(f, LoadChooseBtn)") && main.Contains("ReferenceEquals(f, LoadAdoptBtn)") && main.Contains("ReferenceEquals(f, LoadKeepBtn)"));
     Check("pin f17: the window shows the backup notice in a dialog", main.Contains("_ = ShowLoadNoticeAsync(notice);"));
+});
+
+// ---------------------------------------------------------------------------
+// 8. WHOLE-MEMBER PINS (follow-up item 4). The substring pins above found their text and nothing else, so a one-line
+//    change next to it built and stayed green (a thread guard before UiThreadCall.Dispatch re-created round 2's stuck
+//    shutdown reason; one line after VeilFor offered "Keep library.json" with nothing to keep). These compare the WHOLE
+//    member with the text in MemberPins.cs. Still not proof of the wiring: the SCREEN RUN is.
+// ---------------------------------------------------------------------------
+Run("pins: whole members (follow-up item 4)", () =>
+{
+    string? FindRoot(string? from)
+    {
+        while (from != null && !File.Exists(Path.Combine(from, "Quill.sln"))) from = Path.GetDirectoryName(from);
+        return from;
+    }
+    string? root = FindRoot(AppContext.BaseDirectory) ?? FindRoot(Directory.GetCurrentDirectory());
+    if (root == null) { Note("whole-member pins", "Quill.sln not found above the output folder; skipped"); return; }
+
+    // from the line holding the signature to the closing brace at the same indentation (or the one line, for an
+    // expression-bodied member). tools/... gen_members.py in the scratchpad does the same when the pinned text is made.
+    string Extract(string src, string sig)
+    {
+        int count = 0, at = -1;
+        for (int i = src.IndexOf(sig, StringComparison.Ordinal); i >= 0; i = src.IndexOf(sig, i + 1, StringComparison.Ordinal)) { count++; at = i; }
+        if (count != 1) return "(the signature was found " + count + " times)";
+        int ls = src.LastIndexOf('\n', at) + 1;
+        int le = src.IndexOf('\n', ls);
+        string first = src.Substring(ls, le - ls);
+        string ind = new string(' ', first.Length - first.TrimStart(' ').Length);
+        if (first.TrimEnd().EndsWith(';')) return first;
+        int pos = le + 1;
+        while (pos < src.Length)
+        {
+            int nl = src.IndexOf('\n', pos);
+            if (nl < 0) break;
+            string line = src.Substring(pos, nl - pos);
+            if (line == ind + "}" || line == ind + "};") return src.Substring(ls, nl - ls);
+            pos = nl + 1;
+        }
+        return "(no closing brace found)";
+    }
+
+    int pinned = 0;
+    foreach (var pin in MemberPins.All)
+    {
+        string text = File.ReadAllText(Path.Combine(root, pin.File.Replace('/', Path.DirectorySeparatorChar))).Replace("\r\n", "\n");
+        string actual = Extract(text, pin.Signature);
+        if (args.Contains("--members")) Console.WriteLine("// ---- " + pin.Label + "\n" + actual + "\n");
+        string expected = pin.Expected.Replace("\r\n", "\n");
+        string detail = "";
+        if (actual != expected)
+        {
+            var a = actual.Split('\n'); var e = expected.Split('\n');
+            int i = 0;
+            while (i < a.Length && i < e.Length && a[i] == e[i]) i++;
+            detail = $"first difference at line {i + 1} of the member: now [{(i < a.Length ? a[i].Trim() : "(end of member)")}] pinned [{(i < e.Length ? e[i].Trim() : "(end of member)")}]";
+            if (detail.Length > 300) detail = detail.Substring(0, 300) + "...";
+        }
+        Check($"pin member: {pin.Label}: the whole member is exactly the pinned text", actual == expected, detail);
+        pinned++;
+    }
+    Check("pin member: every pinned member was checked (" + pinned + ")", pinned == MemberPins.All.Length && pinned >= 20);
 });
 
 }

@@ -1,0 +1,365 @@
+// Follow-up (owner ruling 2026-10-21, item 4): EXACT TEXT of the few MainWindow / SessionEndHook / AudioRecorder members
+// that carry the wave's decisions. The source pins in Program.cs looked for substrings, so a one-line change outside the
+// substrings (a thread guard before the marshalling call, one extra line after VeilFor) built and stayed green; these
+// compare the WHOLE member, line for line, with the text below.
+//
+// WHEN YOU CHANGE ONE OF THESE MEMBERS ON PURPOSE the pin goes red and shows the first line that differs. Run
+//     DataSafetyProof.exe --members
+// to print the current text of every pinned member, review it, and paste it over the entry here. The pins catch
+// deletion, gross edits and added lines; the SCREEN RUN is still the wiring gate.
+namespace Quill.Tools;
+
+internal static class MemberPins
+{
+    public sealed record Pin(string Label, string File, string Signature, string Expected);
+
+    public static readonly Pin[] All =
+    {
+        new Pin("MainWindow.ScheduleSave (the autosave cap)", "src/Quill/MainWindow.xaml.cs", "private void ScheduleSave()", """
+    private void ScheduleSave()
+    {
+        // Before the library is adopted — and forever, if the load failed — the
+        // model in memory is a placeholder; never let it queue a write.
+        if (!_libraryReady) return;
+        // Settings are tiny and must not depend on the debounced multi-MB library
+        // write landing: mirror them now, so closing, crashing or another instance
+        // clobbering library.json cannot lose them. No-ops unless one changed.
+        LibraryStore.PersistSettings(_library);
+        // Finding 10 (orchestrator default 1): the debounce restarts on every change,
+        // so steady handwriting with no pause as long as the debounce never saved.
+        // The wait is now the debounce OR what is left of a 10 s cap measured from
+        // the first unsaved change, whichever is shorter.
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        _pendingSinceTs ??= now;
+        _saveTimer.Stop();
+        _saveTimer.Interval = AutosavePolicy.NextDelay(
+            TimeSpan.FromSeconds(Math.Clamp(_library.AutosaveSeconds, 0.5, 10)),
+            System.Diagnostics.Stopwatch.GetElapsedTime(_pendingSinceTs.Value, now));
+        _saveTimer.Start();
+    }
+"""),
+        new Pin("MainWindow.SaveNow", "src/Quill/MainWindow.xaml.cs", "private void SaveNow(bool releasing = false)", """
+    private void SaveNow(bool releasing = false)
+    {
+        if (!_libraryReady) return;
+        Surface.FlushTexts(releasing);
+        LibraryStore.Save(_library);
+        _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+        // A save that had to repair the model, or could not serialise it, says so
+        // here, on the UI thread, in the same breath - not up to 20 s later when
+        // the sync timer polls, which a close would never reach. SaveNow also runs
+        // while the window closes, when a status line may already be gone.
+        try { ReportStorageProblems(); } catch { }
+    }
+"""),
+        new Pin("MainWindow.OnSessionEndMessage (WM_QUERYENDSESSION / WM_ENDSESSION)", "src/Quill/MainWindow.xaml.cs", "private void OnSessionEndMessage(uint message, long wParam)", """
+    private void OnSessionEndMessage(uint message, long wParam)
+    {
+        try
+        {
+            switch (SessionEnd.Decide(message, wParam))
+            {
+                case SessionEndAction.SaveLibrary:
+                    // WM_QUERYENDSESSION: the session may still be cancelled, so the
+                    // recording is left running; the notes are written now.
+                    SaveNow();
+                    LibraryStore.Flush();
+                    break;
+                case SessionEndAction.EndSession:
+                    // WM_ENDSESSION, wParam set: the process can be killed as soon as
+                    // this returns. Finish a running recording, then save what is
+                    // still unsaved (the commit itself is one such change).
+                    // Follow-up (screen step 9): SessionEnd.Finish runs the save and the
+                    // flush whether or not the recording step threw.
+                    SessionEnd.Finish(
+                        () => CommitRecordingForShutdown(2000),
+                        () => _pendingSinceTs != null,
+                        () => SaveNow(),
+                        LibraryStore.Flush);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            LibraryStore.LogNote($"session end ({message:X}): the save failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+"""),
+        new Pin("MainWindow.OnLibraryWriteInFlight (the block reason's thread marshalling)", "src/Quill/MainWindow.xaml.cs", "private void OnLibraryWriteInFlight(bool _)", """
+    private void OnLibraryWriteInFlight(bool _)
+    {
+        if (_sessionEnd == null) return;
+        // Round 3: the inline-or-post decision is UiThreadCall.Dispatch (driven by the harness with a fake dispatcher)
+        UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess,
+            () => _sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight),
+            work => DispatcherQueue.TryEnqueue(() => work()));
+    }
+"""),
+        new Pin("MainWindow constructor: the Closed handler (commit the recording, then save)", "src/Quill/MainWindow.xaml.cs", "Closed += (_, _) =>\n        {\n            CaptureWindowPlacement();", """
+        Closed += (_, _) =>
+        {
+            CaptureWindowPlacement();
+            CommitRecordingForShutdown(4000);
+            SaveNow(releasing: true);
+            Surface.FlushPaint();
+            LibraryStore.Flush();
+            try { LibraryStore.WriteInFlightChanged -= OnLibraryWriteInFlight; _sessionEnd?.Dispose(); } catch { }
+        };
+"""),
+        new Pin("MainWindow constructor: the RootGrid.Loaded handler (installs the session-end hook)", "src/Quill/MainWindow.xaml.cs", "RootGrid.Loaded += (_, _) =>\n        {\n            if (_sessionEnd != null) return;", """
+        RootGrid.Loaded += (_, _) =>
+        {
+            if (_sessionEnd != null) return;
+            try
+            {
+                _sessionEnd = new SessionEndHook(WinRT.Interop.WindowNative.GetWindowHandle(this), OnSessionEndMessage);
+                LibraryStore.WriteInFlightChanged += OnLibraryWriteInFlight;
+                OnLibraryWriteInFlight(LibraryStore.WriteInFlight);
+            }
+            catch { }
+        };
+"""),
+        new Pin("MainWindow.BeginLibraryLoadAsync (the load, the Re-linked / Recovered status, the backup notice)", "src/Quill/MainWindow.xaml.cs", "private async Task BeginLibraryLoadAsync()", """
+    private async Task BeginLibraryLoadAsync()
+    {
+        Library loaded;
+        try { loaded = await LibraryStore.LoadAsync(); }
+        catch (Exception ex) { ShowLibraryError(ex.Message, LibraryStore.LoadIssueKind.Other); return; }
+
+        // A library that exists but will not parse must NOT become an empty one:
+        // the save gate stays shut and the veil turns into an error state, so no
+        // autosave, page switch or close handler can write over the real file.
+        if (LibraryStore.LoadFailed)
+        {
+            ShowLibraryError(LibraryStore.LoadError ?? "The library file could not be read.", LibraryStore.LoadIssue);
+            return;
+        }
+
+        LibraryStore.AdoptInPlace(_library, loaded);
+        // library.json carries the settings block of whichever instance wrote it
+        // last, which may be a stale snapshot that reverts a setting changed
+        // elsewhere. settings.json is rewritten the moment a setting changes, so
+        // it is the fresher of the two and wins for settings (#settings-persistence).
+        LibraryStore.ApplySettings(_library);
+        SyncLog.Initialize(_library);   // op-log shadow: only post-launch edits log (#collab)
+        LibraryStore.EnableSaving();    // the single point where writing becomes legal
+        FinishStartup();
+
+        // Data-safety wave A: say so when a recording was re-attached (finding 11)
+        // or a backup was opened (finding 17). The status line is the quick word;
+        // the dialog is the one that cannot be missed.
+        try
+        {
+            var rec = LibraryStore.RecoveredTakes;
+            if (rec != null)
+            {
+                foreach (var u in rec.Unattached)
+                    LibraryStore.LogNote($"audio: {System.IO.Path.GetFileName(u.FilePath)} is newer than the recording page \"{u.PageName}\" already has; left unattached, not deleted");
+                foreach (var r in rec.Repointed)
+                    LibraryStore.LogNote($"audio: page \"{r.PageName}\" named a recording whose path no longer exists; re-pointed at the same file name in this library's audio folder ({r.FilePath}), start tick kept");
+                foreach (var l in rec.LeftAlone)
+                    LibraryStore.LogNote($"audio: page \"{l.PageName}\" names {l.AudioFile}, which is not on disk ({l.Reason}); left exactly as it is");
+                // what REALLY happened: "Recovered" for a take attached to a page that
+                // had none, "Re-linked" for a path that moved with the folder
+                // round 3: whether to show it is AudioTakeAdoption.Announce (driven by the harness), not an inline test
+                AudioTakeAdoption.Announce(rec, said => ShowStatus(said));
+            }
+            if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
+        }
+        catch { }
+    }
+"""),
+        new Pin("MainWindow.ShowLibraryError (the veil: title, hint, five buttons)", "src/Quill/MainWindow.xaml.cs", "private void ShowLibraryError(string message, LibraryStore.LoadIssueKind kind = LibraryStore.LoadIssueKind.Other)", """
+    private void ShowLibraryError(string message, LibraryStore.LoadIssueKind kind = LibraryStore.LoadIssueKind.Other)
+    {
+        _loadErrorBase = message;
+        LoadingBusy.Visibility = Visibility.Collapsed;
+        LoadingErrorText.Text = message;
+        // What the choices are depends on why the load stopped. Whatever is shown,
+        // Quill writes nothing to the library until the user picks one.
+        // Round 3: WHICH title, hint and buttons is LibraryStore.VeilFor (LoadStopVeil.Decide), driven by the harness over
+        // every load-stop state; this only maps the answer onto the controls and the words
+        var veil = LibraryStore.VeilFor(kind);
+        // Follow-up (item 4): the words are LoadStopVeil.TitleText / HintText (read by the harness), not switches in here
+        LoadingErrorTitle.Text = LoadStopVeil.TitleText(veil.Title);
+        LoadingErrorHint.Text = LoadStopVeil.HintText(veil.Hint);
+        LoadRetryBtn.Visibility = veil.Retry ? Visibility.Visible : Visibility.Collapsed;
+        LoadChooseBtn.Visibility = veil.Choose ? Visibility.Visible : Visibility.Collapsed;
+        LoadAdoptBtn.Visibility = veil.Adopt ? Visibility.Visible : Visibility.Collapsed;
+        LoadKeepBtn.Visibility = veil.Keep ? Visibility.Visible : Visibility.Collapsed;
+        LoadFolderBtn.Visibility = veil.Folder ? Visibility.Visible : Visibility.Collapsed;
+        LoadingError.Visibility = Visibility.Visible;
+        LoadingVeil.Visibility = Visibility.Visible;
+        LoadingVeil.Opacity = 1;
+    }
+"""),
+        new Pin("MainWindow.RetryLoadAsync", "src/Quill/MainWindow.xaml.cs", "private async Task RetryLoadAsync()", """
+    private async Task RetryLoadAsync()
+    {
+        LoadingError.Visibility = Visibility.Collapsed;
+        LoadingBusy.Visibility = Visibility.Visible;
+        LibraryStore.ResetPendingLoad();   // really re-read the disk
+        await BeginLibraryLoadAsync();
+    }
+"""),
+        new Pin("MainWindow.LoadAdopt_Click (Use the newer copy)", "src/Quill/MainWindow.xaml.cs", "private async void LoadAdopt_Click(object sender, RoutedEventArgs e)", """
+    private async void LoadAdopt_Click(object sender, RoutedEventArgs e)
+    {
+        if (!LibraryStore.AdoptParkedCopy(out var why))
+        {
+            LoadingErrorText.Text = _loadErrorBase + "\n\n" + why;
+            return;
+        }
+        await RetryLoadAsync();
+    }
+"""),
+        new Pin("MainWindow.LoadKeep_Click (Keep library.json)", "src/Quill/MainWindow.xaml.cs", "private async void LoadKeep_Click(object sender, RoutedEventArgs e)", """
+    private async void LoadKeep_Click(object sender, RoutedEventArgs e)
+    {
+        LibraryStore.KeepLibraryOverParkedCopy();
+        await RetryLoadAsync();
+    }
+"""),
+        new Pin("MainWindow.CommitRecordingForShutdown", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordingForShutdown(int timeoutMs)", """
+    private void CommitRecordingForShutdown(int timeoutMs)
+    {
+        bool resetUi = false;
+        try
+        {
+            var verdict = RecordingShutdown.Run(
+                recorderRunning: _audioRecorder.IsRecording,
+                takePending: _recordingPath != null,
+                takeName: System.IO.Path.GetFileName(_recordingPath),
+                elapsedBeforeStop: _audioRecorder.ElapsedTime,
+                startStop: () => Task.Run(() => _audioRecorder.StopRecordingAsync()),
+                takeFinalised: () => _audioRecorder.TakeFinalised,
+                stillRecording: () => _audioRecorder.IsRecording,
+                stopProblem: () => _audioRecorder.LastStopProblem,
+                timeoutMs: timeoutMs,
+                note: LibraryStore.LogNote);
+            resetUi = verdict.ResetRecorderUi;
+            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration);
+        }
+        catch (Exception ex)
+        {
+            try { LibraryStore.LogNote($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+        }
+        if (resetUi) ResetRecorderUi();
+    }
+"""),
+        new Pin("MainWindow.ResetRecorderUi", "src/Quill/MainWindow.xaml.cs", "private void ResetRecorderUi()", """
+    private void ResetRecorderUi()
+    {
+        try
+        {
+            AudioRecordBtn.IsChecked = false;
+            RecordDot.Fill = new SolidColorBrush(Colors.Red);
+            AudioTimeText.Text = "0:00";
+            Surface.RecordingStartTicks = null;
+        }
+        catch { }
+    }
+"""),
+        new Pin("MainWindow.CommitRecordedTake", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordedTake(TimeSpan duration)", """
+    private void CommitRecordedTake(TimeSpan duration)
+    {
+        var page = _recordingPage;
+        var path = _recordingPath;
+        long ticks = _recordingStartTicks;
+        _recordingPage = null;
+        _recordingPath = null;
+        var done = TakeCommit.Apply(page, path, ticks, HasAudioContent,
+            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); });
+        if (done.Kind == TakeCommitKind.Discarded)
+        {
+            ShowStatus(done.HadRecording
+                ? "Nothing was captured — the existing recording is unchanged."
+                : "Nothing was captured.");
+            return;
+        }
+        if (done.Kind != TakeCommitKind.Committed) return;
+        ScheduleSave();
+        ShowStatus(done.Replaced
+            ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(done.Previous)}."
+            : $"Recording saved ({duration.TotalSeconds:F0}s).");
+    }
+"""),
+        new Pin("SessionEndHook constructor", "src/Quill/Helpers/SessionEndHook.cs", "public SessionEndHook(IntPtr hwnd, Action<uint, long> onMessage)", """
+    public SessionEndHook(IntPtr hwnd, Action<uint, long> onMessage)
+    {
+        _hwnd = hwnd;
+        _onMessage = onMessage;
+        _proc = Proc;
+        // built on the window's own (UI) thread; the only thread the calls are allowed on
+        _uiThread = Environment.CurrentManagedThreadId;
+        _state = new Quill.Services.ShutdownBlockState(
+            create: () => ShutdownBlockReasonCreate(_hwnd, "Quill is saving your notes."),
+            destroy: () => ShutdownBlockReasonDestroy(_hwnd),
+            onOwnThread: () => Environment.CurrentManagedThreadId == _uiThread);
+        try { _installed = SetWindowSubclass(hwnd, _proc, SubclassId, UIntPtr.Zero); }
+        catch { _installed = false; }
+    }
+"""),
+        new Pin("SessionEndHook.Proc", "src/Quill/Helpers/SessionEndHook.cs", "private IntPtr Proc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr refData)", """
+    private IntPtr Proc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr refData)
+    {
+        if (msg == Quill.Services.SessionEnd.WM_QUERYENDSESSION || msg == Quill.Services.SessionEnd.WM_ENDSESSION)
+        {
+            try { _onMessage(msg, wParam.ToInt64()); }
+            catch { /* a failed save must not stop the session ending, or the chain */ }
+        }
+        return DefSubclassProc(hWnd, msg, wParam, lParam);
+    }
+"""),
+        new Pin("SessionEndHook.SetBlocked", "src/Quill/Helpers/SessionEndHook.cs", "public bool SetBlocked(Func<bool> wanted) => _state.Reconcile(wanted);", """
+    public bool SetBlocked(Func<bool> wanted) => _state.Reconcile(wanted);
+"""),
+        new Pin("SessionEndHook.Dispose", "src/Quill/Helpers/SessionEndHook.cs", "public void Dispose()", """
+    public void Dispose()
+    {
+        SetBlocked(() => false);
+        if (!_installed) return;
+        _installed = false;
+        try { RemoveWindowSubclass(_hwnd, _proc, SubclassId); } catch { }
+    }
+"""),
+        new Pin("AudioRecorder.StopRecordingAsync", "src/Quill/Services/AudioRecorder.cs", "public async Task<TimeSpan> StopRecordingAsync()", """
+    public async Task<TimeSpan> StopRecordingAsync()
+    {
+        if (!_isRecording) return TimeSpan.Zero;
+
+        var duration = ElapsedTime;
+        var recording = _mediaRecording;
+
+        // Follow-up (screen step 9): every step is guarded on its own and nothing thrown by the release can leave this
+        // method, so the caller always gets its duration back and a finalised take is always committed (RecorderStop).
+        var report = await RecorderStop.Run(
+            recording == null ? null : async () => await recording.StopAsync(),
+            recording == null ? null : async () => await recording.FinishAsync(),
+            Cleanup);
+        TakeFinalised = report.Finalised;
+        LastStopProblem = report.Problem;
+        return duration;
+    }
+"""),
+        new Pin("AudioRecorder.Cleanup", "src/Quill/Services/AudioRecorder.cs", "private void Cleanup()", """
+    private void Cleanup()
+    {
+        _isRecording = false;
+        var timer = _timer;
+        var capture = _mediaCapture;
+        _timer = null;
+        _mediaRecording = null;
+        _mediaCapture = null;
+        try { timer?.Dispose(); }
+        finally { capture?.Dispose(); }
+    }
+"""),
+        new Pin("AudioRecorder.Dispose", "src/Quill/Services/AudioRecorder.cs", "public void Dispose()", """
+    public void Dispose()
+    {
+        try { Cleanup(); } catch { }
+    }
+"""),
+    };
+}

@@ -17,6 +17,65 @@ namespace Quill.Tools
     using System.Runtime.InteropServices;
     using System.Text;
 
+    /// <summary>How a <see cref="FakeRecorder"/> ends when it is told to stop.</summary>
+    internal enum StopMode
+    {
+        /// <summary>Finalises the file and returns its length.</summary>
+        Ok,
+        /// <summary>Finalises the file, then THROWS (what the screen run saw at WM_ENDSESSION: the release of the capture).</summary>
+        FinaliseThenThrow,
+        /// <summary>Throws BEFORE the file is finalised: some bytes are on disk, the take is not complete.</summary>
+        ThrowBeforeFinalise,
+        /// <summary>Never finishes.</summary>
+        Hang,
+    }
+
+    /// <summary>Follow-up (screen step 9): a recorder with the surface MainWindow's shutdown path uses
+    /// (IsRecording, ElapsedTime, StopRecordingAsync, TakeFinalised, LastStopProblem), writing a real file under the
+    /// harness's scratch folder. Like the real one it is "not recording" from the moment the release has started.</summary>
+    internal sealed class FakeRecorder
+    {
+        private readonly string _path;
+        private readonly StopMode _mode;
+        private readonly TaskCompletionSource _never = new();
+        public int StopCalls;
+        public bool IsRecording { get; private set; }
+        public bool TakeFinalised { get; private set; }
+        public string? LastStopProblem { get; private set; }
+        public TimeSpan ElapsedTime { get; set; } = TimeSpan.FromSeconds(4.2);
+
+        public FakeRecorder(string path, StopMode mode, bool running = true)
+        {
+            _path = path; _mode = mode; IsRecording = running;
+        }
+
+        public async Task<TimeSpan> StopRecordingAsync()
+        {
+            Interlocked.Increment(ref StopCalls);
+            await Task.Yield();
+            var duration = ElapsedTime;
+            switch (_mode)
+            {
+                case StopMode.Ok:
+                    File.WriteAllBytes(_path, new byte[71575]);
+                    TakeFinalised = true; IsRecording = false;
+                    return duration;
+                case StopMode.FinaliseThenThrow:
+                    File.WriteAllBytes(_path, new byte[71575]);
+                    TakeFinalised = true; IsRecording = false;
+                    LastStopProblem = "releasing the capture: InvalidOperationException: The specified object or value does not exist.";
+                    throw new InvalidOperationException("The specified object or value does not exist.");
+                case StopMode.ThrowBeforeFinalise:
+                    File.WriteAllBytes(_path, new byte[10]);
+                    IsRecording = false;
+                    throw new InvalidOperationException("The recording could not be finished.");
+                default:
+                    await _never.Task;
+                    return duration;
+            }
+        }
+    }
+
     /// <summary>Round 3 (reviewer minor 3): a REAL window the harness owns, so that
     /// ShutdownBlockReasonCreate succeeds on the thread that made it and the only thing
     /// that can make an off-thread call fail is the hook's own guard. It is a
