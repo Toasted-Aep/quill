@@ -1760,6 +1760,15 @@ Run("follow-up item 3: a safety copy of an unparsable library.json never replace
           LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.ReadError && vF.Hint == VeilHint.SafetyCopy && LibraryStore.SafetyCopyPath != null &&
           (LibraryStore.LoadError ?? "").Contains(Path.GetFileName(LibraryStore.SafetyCopyPath!)), LibraryStore.LoadIssue + " " + vF.Hint);
 
+    // an early stop (the storage folder is missing) right after a load that made a safety copy: the earlier load's copy
+    // must not be named in this stop's text (Load clears it before anything is read)
+    var (rootI, anchorI, dataI) = Case("fu-corrupt-i");
+    WriteSettings(anchorI, dataI);                        // dataI is never created: the folder stop
+    ResetStore(anchorI); LibraryStore.Load();
+    Check("fu3: a folder stop right after a load that made a safety copy does not mention it (the copy does not leak into the next load)",
+          LibraryStore.LoadIssue == LibraryStore.LoadIssueKind.FolderNotFound && LibraryStore.SafetyCopyPath == null && !(LibraryStore.LoadError ?? "").Contains("safety copy"),
+          LibraryStore.LoadIssue + " " + (LibraryStore.LoadError ?? "").Replace(Environment.NewLine, " "));
+
     // G: a stub ({}) is not copied (it did not throw), so the generic words ARE true
     var (rootG, anchorG, dataG) = Case("fu-corrupt-g");
     Directory.CreateDirectory(dataG); WriteSettings(anchorG, dataG);
