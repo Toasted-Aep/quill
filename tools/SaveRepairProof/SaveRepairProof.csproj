@@ -58,6 +58,7 @@
     <Compile Include="Shim.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="..\..\src\Quill\Services\DataSafety.cs" Link="DataSafety.cs" />
     <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
     <Compile Include="$(ModelsSrc)" Link="NoteModels.cs" Condition="'$(ModelsMutated)' != 'true'" />
     <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />

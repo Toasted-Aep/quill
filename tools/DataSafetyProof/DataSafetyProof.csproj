@@ -1,0 +1,251 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- DATA-SAFETY WAVE A, PROVED (cloud data-safety audit findings 8, 10, 11, 12,
+       17; docs/CONCEPTS-REF-2026-08-07.md section 62).
+
+       A HEADLESS harness over the REAL sources, <Compile Include>d straight out of
+       src/Quill (NoteModels, LayerModels, LibraryStore, SyncLog, DataSafety,
+       TextFlushPolicy): nothing here is a copy of the logic under test. Every file
+       it creates lives under %TEMP% in a folder it makes and removes; it redirects
+       LibraryStore's ANCHOR into that folder through the store's private test seam
+       (reached by reflection, as tools/LayerRoundTrip does for QUILL_DATA_FOLDER).
+
+       NOT InvariantGlobalization, on purpose: the shipped app runs on ICU.
+
+       NEGATIVE CONTROLS. Build with -p:Control=<name> and the project compiles a
+       MUTATED COPY of the shipping file (written to obj/, the shipping file is never
+       touched) with exactly one fix switched back off. Each mutant must COMPILE and
+       then turn the matching checks red; a mutant that does not compile proves
+       nothing, so the target fails the build if its text was not found exactly once.
+       The match is done on text with the line endings normalised.
+
+         LibraryStore.cs
+           folder        - finding 12: CheckConfiguredFolder never stops a load
+           parked        - finding 8: CheckParkedCopy never stops a load
+           pendingdelete - finding 8: a good save deletes a parked copy it did not park
+           iofallback    - finding 17: a READ error is treated as a parse error again
+           settingsio    - finding 17: a settings.json READ error falls to settings.json.bak again
+           noreset       - "Try again" no longer forgets the cached settings
+           noadopt       - finding 11: Load no longer re-attaches orphaned takes
+           aside         - finding 8: a new park overwrites a declined parked copy from an earlier session
+           k4stop        - round 2 (K4): an unreadable parked copy beside no library.json is not recognised (the dead end)
+           snapwording   - round 2 (K6): the new-library dialog keeps its "existing notebooks are not touched" promise for a folder with snapshots
+           snapstop      - round 2 (K6): the "no library in it" stop does not mention the saved copies in backups
+           readerrtext   - round 2 (K7): the read-error text says "did not parse" although library.json is missing
+           settingsmissing - round 2 (K8): the settings notice says "could not be read as settings" although settings.json is missing
+           chain         - round 2 (item 7): every queued snapshot is written, as the old ContinueWith chain did
+           oldestwins    - round 2 (item 7): a waiting snapshot is NOT replaced by a newer one (the file ends up stale)
+           k28call       - round 3 (K28): the parked-copy stop notes the load-time repair (crash.log) before the user has chosen
+           k28read       - round 3 (K28): Read ignores its noteRepairs switch
+           veilunreadable- round 3 (minor 4): the veil is told the OPPOSITE of "the parked copy is unreadable" (the reviewer's mutant)
+           veilhaslib    - round 3 (minor 4): the veil is told the opposite of "a library.json sits beside the parked copy"
+           veilkind      - round 3 (minor 4): the veil takes a parked-copy stop for anything but a parked-copy stop
+         SessionEndHook.cs
+           hookthread    - round 3 (reviewer minor 3): the real hook no longer refuses a call from another thread
+         DataSafety.cs
+           nocap         - finding 10: no maximum delay on the autosave debounce
+           sessionend    - finding 10: a CANCELLED session end is acted on
+           parkedorder   - finding 8: "newer" compares the wrong way round
+           adoptany      - finding 11: a take replaces a recording the page already has (round 2: rule 1 applied to every page)
+           zerotick      - finding 11 round 2: a re-pointed page loses its AudioStartTicks (the reviewer's K1/K3)
+           switchdangling- finding 11 round 2: a page naming a take that is not here is switched to another take (K2/K5)
+           statusrecovered - finding 11 round 2 (e): a re-pointed page is announced as "Recovered"
+           blockstate    - finding 10 round 2: the block-reason state is recorded even when the Win32 call failed
+           blockthread   - finding 10 round 2: the block-reason call is made from any thread
+           dispatchinline- round 3 (reviewer minor 2): the block-reason call runs inline on every thread (never posted)
+           dispatchnever - round 3 (reviewer minor 2): the block-reason call is always posted, even on the owner thread
+           veiladopt     - round 3 (minor 4): "Use the newer copy" is offered for an unreadable copy
+           veilretry     - round 3 (minor 4): Try again is hidden when there is NO library.json to keep (and shown when there is)
+           veilkeep      - round 3 (minor 4): "Keep library.json" is offered with no library.json to keep
+           veilfolder    - round 3 (minor 4): Open the folder is hidden for an existing folder and shown for a missing one
+           veilhint      - round 3 (minor 4): the unreadable-copy hint is shown for a readable copy
+           announcemute  - round 3 (minor 4): the Re-linked / Recovered status is never shown (the reviewer's mutant)
+           adoptempty    - finding 11: a zero-length placeholder is adopted
+
+       Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>DataSafetyProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <StoreSrc>..\..\src\Quill\Services\LibraryStore.cs</StoreSrc>
+    <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
+    <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
+    <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
+    <HookSrc>..\..\src\Quill\Helpers\SessionEndHook.cs</HookSrc>
+    <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
+    <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
+    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute'">true</SafetyMutated>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <Compile Include="$(HookSrc)" Link="SessionEndHook.cs" Condition="'$(HookMutated)' != 'true'" />
+    <Compile Include="$(HookMut)" Link="SessionEndHook.cs" Condition="'$(HookMutated)' == 'true'" />
+    <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
+    <Compile Include="$(SafetySrc)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' != 'true'" />
+    <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
+    <Compile Include="$(SafetyMut)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' == 'true'" />
+  </ItemGroup>
+
+  <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Dest ParameterType="System.String" Required="true" />
+      <Find ParameterType="System.String" Required="true" />
+      <Replace ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text = System.IO.File.ReadAllText(Source).Replace("\r\n", "\n");
+        var find = Find.Replace("\r\n", "\n");
+        var replace = Replace.Replace("\r\n", "\n");
+        int at = text.IndexOf(find, System.StringComparison.Ordinal);
+        if (at < 0 || text.IndexOf(find, at + 1, System.StringComparison.Ordinal) >= 0)
+        {
+            Log.LogError("negative control: the text to mutate was not found exactly once in " + Source + ": " + Find);
+            return false;
+        }
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Dest));
+        System.IO.File.WriteAllText(Dest, text.Replace(find, replace), new System.Text.UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="MutateSources" BeforeTargets="CoreCompile" Condition="'$(Control)' != ''">
+    <!-- LibraryStore.cs -->
+    <MutateFile Condition="'$(Control)' == 'folder'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (string.IsNullOrWhiteSpace(f)) return null;"
+                Replace="if (string.IsNullOrWhiteSpace(f) || true) return null;" />
+    <MutateFile Condition="'$(Control)' == 'parked'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (state.Kind != ParkedCopyKind.Newer) return null;"
+                Replace="if (state.Kind != ParkedCopyKind.Newer || true) return null;" />
+    <MutateFile Condition="'$(Control)' == 'pendingdelete'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (_parkedThisSession)"
+                Replace="if (_parkedThisSession || true)" />
+    <MutateFile Condition="'$(Control)' == 'iofallback'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="return new ReadOutcome(ReadKind.IoError, null,"
+                Replace="return new ReadOutcome(ReadKind.Unparsable, null," />
+    <MutateFile Condition="'$(Control)' == 'settingsio'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="SettingsReadError = true;"
+                Replace="SettingsReadError = false; if (p == SettingsPath &amp;&amp; File.Exists(SettingsPath + &quot;.bak&quot;)) continue;" />
+    <MutateFile Condition="'$(Control)' == 'noreset'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="_settings = null;" Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'noadopt'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (!seeded)" Replace="if (false &amp;&amp; !seeded)" />
+    <MutateFile Condition="'$(Control)' == 'aside'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (!_parkedThisSession) SetAsideEarlierParkedCopy();"
+                Replace="if (false &amp;&amp; !_parkedThisSession) SetAsideEarlierParkedCopy();" />
+    <MutateFile Condition="'$(Control)' == 'k4stop'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (pr.Kind == ReadKind.Unparsable)"
+                Replace="if (false &amp;&amp; pr.Kind == ReadKind.Unparsable)" />
+    <MutateFile Condition="'$(Control)' == 'snapwording'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (n == 0)"
+                Replace="if (n == 0 || true)" />
+    <MutateFile Condition="'$(Control)' == 'snapstop'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="(snaps == 0 ? &quot;&quot; :"
+                Replace="(snaps == 0 || true ? &quot;&quot; :" />
+    <MutateFile Condition="'$(Control)' == 'readerrtext'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="? (primaryExists"
+                Replace="? (true" />
+    <MutateFile Condition="'$(Control)' == 'settingsmissing'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="notices.Add((SettingsPrimaryMissing"
+                Replace="notices.Add((false" />
+    <MutateFile Condition="'$(Control)' == 'chain'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (_pendingJson != null) SupersededWrites++;"
+                Replace="if (json.Length >= 0) { var chained = json; _lastWrite = _lastWrite.ContinueWith(_ => WriteAll(chained), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default); return; }" />
+    <MutateFile Condition="'$(Control)' == 'oldestwins'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="_pendingJson = json;"
+                Replace="_pendingJson ??= json;" />
+    <MutateFile Condition="'$(Control)' == 'k28call'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="Read(PendingPath, preserveCorrupt: false, noteRepairs: false)"
+                Replace="Read(PendingPath, preserveCorrupt: false, noteRepairs: true)" />
+    <MutateFile Condition="'$(Control)' == 'k28read'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (noteRepairs) NoteRepairs(loadRepairs, &quot;on load&quot;);"
+                Replace="NoteRepairs(loadRepairs, &quot;on load&quot;);" />
+    <MutateFile Condition="'$(Control)' == 'veilunreadable'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="parkedUnreadable: ParkedCopyUnreadable,"
+                Replace="parkedUnreadable: !ParkedCopyUnreadable," />
+    <MutateFile Condition="'$(Control)' == 'veilhaslib'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="parkedHasLibrary: ParkedCopyHasLibrary,"
+                Replace="parkedHasLibrary: !ParkedCopyHasLibrary," />
+    <MutateFile Condition="'$(Control)' == 'veilkind'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="parked: kind == LoadIssueKind.ParkedCopyNewer,"
+                Replace="parked: kind != LoadIssueKind.ParkedCopyNewer," />
+    <!-- SessionEndHook.cs -->
+    <MutateFile Condition="'$(Control)' == 'hookthread'" Source="$(HookSrc)" Dest="$(HookMut)"
+                Find="onOwnThread: () =&gt; Environment.CurrentManagedThreadId == _uiThread);"
+                Replace="onOwnThread: () =&gt; true);" />
+    <!-- DataSafety.cs -->
+    <MutateFile Condition="'$(Control)' == 'nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="var d = debounce &lt; untilCap ? debounce : untilCap;"
+                Replace="var d = debounce;" />
+    <MutateFile Condition="'$(Control)' == 'sessionend'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="WM_ENDSESSION =&gt; wParam != 0 ? SessionEndAction.EndSession : SessionEndAction.Ignore,"
+                Replace="WM_ENDSESSION =&gt; SessionEndAction.EndSession," />
+    <MutateFile Condition="'$(Control)' == 'parkedorder'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="pending &gt; lib ? ParkedCopyKind.Newer : ParkedCopyKind.Older"
+                Replace="pending &lt; lib ? ParkedCopyKind.Newer : ParkedCopyKind.Older" />
+    <MutateFile Condition="'$(Control)' == 'adoptany'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (string.IsNullOrWhiteSpace(named))"
+                Replace="if (string.IsNullOrWhiteSpace(named) || true)" />
+    <MutateFile Condition="'$(Control)' == 'zerotick'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="page.AudioFile = sameName;     // AudioStartTicks is deliberately NOT touched"
+                Replace="page.AudioFile = sameName; page.AudioStartTicks = 0;" />
+    <MutateFile Condition="'$(Control)' == 'switchdangling'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (sameName == null)"
+                Replace="if (sameName == null &amp;&amp; best.ContainsKey(page.Id)) { page.AudioFile = best[page.Id].Path; page.AudioStartTicks = 0; result.Adopted.Add(new AdoptedTake(page.Id, page.Name, page.AudioFile)); continue; } if (sameName == null)" />
+    <MutateFile Condition="'$(Control)' == 'blockstate'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (ok) _blocked = want;"
+                Replace="_blocked = want;" />
+    <MutateFile Condition="'$(Control)' == 'blockthread'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!onThread) return false;"
+                Replace="if (false &amp;&amp; !onThread) return false;" />
+    <MutateFile Condition="'$(Control)' == 'dispatchinline'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (onOwnerThread) { call(); return UiRoute.RanHere; }"
+                Replace="if (onOwnerThread || true) { call(); return UiRoute.RanHere; }" />
+    <MutateFile Condition="'$(Control)' == 'dispatchnever'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (onOwnerThread) { call(); return UiRoute.RanHere; }"
+                Replace="if (onOwnerThread &amp;&amp; false) { call(); return UiRoute.RanHere; }" />
+    <MutateFile Condition="'$(Control)' == 'veiladopt'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Adopt: parked &amp;&amp; !unreadableCopy,"
+                Replace="Adopt: parked," />
+    <MutateFile Condition="'$(Control)' == 'veilretry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Retry: !(parked &amp;&amp; parkedHasLibrary),"
+                Replace="Retry: !(parked &amp;&amp; !parkedHasLibrary)," />
+    <MutateFile Condition="'$(Control)' == 'veilkeep'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Keep: parked &amp;&amp; parkedHasLibrary,"
+                Replace="Keep: parked," />
+    <MutateFile Condition="'$(Control)' == 'veilfolder'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Folder: !(folder &amp;&amp; !folderStopExists));"
+                Replace="Folder: !(folder &amp;&amp; folderStopExists));" />
+    <MutateFile Condition="'$(Control)' == 'veilhint'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find=": unreadableCopy ? VeilHint.ParkedUnreadable"
+                Replace=": !unreadableCopy ? VeilHint.ParkedUnreadable" />
+    <MutateFile Condition="'$(Control)' == 'announcemute'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (said != null) { show(said); return true; }"
+                Replace="if (said != null &amp;&amp; said.Length &lt; 0) { show(said); return true; }" />
+    <MutateFile Condition="'$(Control)' == 'statusrecovered'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Re-linked the recording for"
+                Replace="Recovered a recording for" />
+    <MutateFile Condition="'$(Control)' == 'adoptempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!HasContent(f)) continue;"
+                Replace="if (!HasContent(f) &amp;&amp; false) continue;" />
+  </Target>
+
+</Project>
