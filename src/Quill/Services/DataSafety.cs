@@ -82,6 +82,24 @@ public static class SessionEnd
         WM_ENDSESSION => wParam != 0 ? SessionEndAction.EndSession : SessionEndAction.Ignore,
         _ => SessionEndAction.Ignore,
     };
+
+    /// <summary>Follow-up (screen step 9): what a session that IS ending does, as one function so that no step can
+    /// stop the next. Finish a running recording, then save what is still unsaved, then flush the write queue. The
+    /// save and the flush run whether or not the recording step threw (on screen the stop threw inside the
+    /// cross-process SendMessage Windows uses at a real logoff, and nothing was saved); the first exception is
+    /// rethrown at the END, for the caller to log.</summary>
+    /// <param name="commitRecording">Stops a running recording and commits its take to its page.</param>
+    /// <param name="unsaved">True when a change is waiting for a save (the commit itself is one).</param>
+    /// <param name="save">Queues the library write.</param>
+    /// <param name="flush">Waits (bounded) for the write queue to drain.</param>
+    public static void Finish(Action commitRecording, Func<bool> unsaved, Action save, Action flush)
+    {
+        Exception? first = null;
+        try { commitRecording(); } catch (Exception ex) { first = ex; }
+        try { if (unsaved()) save(); } catch (Exception ex) { first ??= ex; }
+        try { flush(); } catch (Exception ex) { first ??= ex; }
+        if (first != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
+    }
 }
 
 /// <summary>The bookkeeping behind the ShutdownBlockReason (finding 10, round 2).
@@ -149,7 +167,7 @@ public sealed class ShutdownBlockState
 /// state. No decision here writes anything: whatever is offered, Quill changes nothing on disk until the user picks.</summary>
 public enum VeilTitle { CouldNotOpen, FolderNotFound, NewerCopy, CouldNotReadNow }
 
-public enum VeilHint { Generic, Folder, ParkedUnreadable, Parked }
+public enum VeilHint { Generic, Folder, ParkedUnreadable, Parked, SafetyCopy }
 
 public readonly record struct VeilChoices(
     VeilTitle Title, VeilHint Hint, bool Retry, bool Choose, bool Adopt, bool Keep, bool Folder);
@@ -162,8 +180,11 @@ public static class LoadStopVeil
     /// <param name="parkedHasLibrary">A library.json sits beside the parked copy, so "keep library.json" means something.</param>
     /// <param name="parkedUnreadable">The parked copy is not a readable library (round 2, K4): adopting it would be refused.</param>
     /// <param name="folderStopExists">The folder the folder stop is about exists (so it can be opened).</param>
+    /// <param name="safetyCopy">Follow-up (round 3 minor 3): the load made (or found) a safety copy of an unparsable
+    /// library.json before asking, so "nothing has been changed on disk" would no longer be true.</param>
     public static VeilChoices Decide(bool folder, bool parked, bool readError,
-                                     bool parkedHasLibrary, bool parkedUnreadable, bool folderStopExists)
+                                     bool parkedHasLibrary, bool parkedUnreadable, bool folderStopExists,
+                                     bool safetyCopy = false)
     {
         bool unreadableCopy = parked && parkedUnreadable;
         return new VeilChoices(
@@ -174,6 +195,7 @@ public static class LoadStopVeil
             Hint: folder ? VeilHint.Folder
                 : unreadableCopy ? VeilHint.ParkedUnreadable
                 : parked ? VeilHint.Parked
+                : safetyCopy ? VeilHint.SafetyCopy
                 : VeilHint.Generic,
             // a parked copy WITH a library.json to keep is a choice between two files, and Try again would only ask
             // again; with no library.json (or an unreadable copy) Try again is the way back in after the user has put
@@ -186,6 +208,27 @@ public static class LoadStopVeil
             // inside it (snapshots in backups)
             Folder: !(folder && !folderStopExists));
     }
+
+    /// <summary>The veil's title. Follow-up (item 4): the words moved here from MainWindow.ShowLibraryError, so that the
+    /// harness reads them (a swap of two titles in the window used to build and stay green).</summary>
+    public static string TitleText(VeilTitle title) => title switch
+    {
+        VeilTitle.FolderNotFound => "Quill could not find your notebooks folder",
+        VeilTitle.NewerCopy => "A newer saved copy was found",
+        VeilTitle.CouldNotReadNow => "Quill could not read your library right now",
+        _ => "Quill could not open your library",
+    };
+
+    /// <summary>The veil's hint line, with the same reason as <see cref="TitleText"/>. Every variant is true of the
+    /// state it is shown for: only <see cref="VeilHint.SafetyCopy"/> admits that a file was added.</summary>
+    public static string HintText(VeilHint hint) => hint switch
+    {
+        VeilHint.Folder => "Nothing has been created or changed. Quill will not start a new library in that folder while this message is showing. Choosing a folder tells Quill where to look from now on.",
+        VeilHint.ParkedUnreadable => "Nothing has been changed on disk. Quill will not write to your library until a library.json is in that folder and you press Try again.",
+        VeilHint.Parked => "Nothing has been changed on disk yet. Quill will not write to your library until you choose.",
+        VeilHint.SafetyCopy => "Quill has not changed or removed any of your files. At most it added a safety copy of the unreadable library.json, named above; an earlier safety copy is never replaced. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again.",
+        _ => "Nothing has been changed on disk. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again.",
+    };
 }
 
 /// <summary>Round 3 (fix-round reviewer, minor 2): WHERE a call that must run on the window's thread
@@ -209,6 +252,142 @@ public static class UiThreadCall
     {
         if (onOwnerThread) { call(); return UiRoute.RanHere; }
         return post(call) ? UiRoute.Posted : UiRoute.PostRefused;
+    }
+}
+
+/// <summary>Follow-up (screen step 9): ONE recorder stop, each step guarded on its own.
+///
+/// <para><b>The defect.</b> <c>AudioRecorder.StopRecordingAsync</c> guarded <c>StopAsync</c> and <c>FinishAsync</c>
+/// (one swallowed catch) but not <c>Cleanup</c>, whose <c>MediaCapture.Dispose()</c> is the only other step that can
+/// throw. A WM_ENDSESSION sent while a recording ran finalised the file (71 KB on disk 19 ms later), then the dispose
+/// threw "The specified object or value does not exist." on the worker thread; the exception left
+/// <c>StopRecordingAsync</c>, <c>CommitRecordingForShutdown</c> caught it, <c>CommitRecordedTake</c> never ran, nothing
+/// was saved and the Record toggle stayed on. Why the dispose throws there and not at a polite close is NOT established
+/// by reading (the stop runs inside a cross-process SendMessage); the fix does not depend on it.</para>
+///
+/// <para><b>Now.</b> The stop and the finish are one guarded step whose success is <see cref="RecorderStopReport.Finalised"/>
+/// (the file is complete); the release always runs after it; and nothing thrown by any step leaves this method. What went
+/// wrong is returned as text so the window can log which step it was.</para></summary>
+public readonly record struct RecorderStopReport(bool Finalised, string? Problem);
+
+public static class RecorderStop
+{
+    /// <param name="stopAsync">Stops the capture (null when there is no recording object).</param>
+    /// <param name="finishAsync">Finalises the file (null when there is no recording object).</param>
+    /// <param name="release">Releases the timer and the MediaCapture; may throw.</param>
+    public static async Task<RecorderStopReport> Run(Func<Task>? stopAsync, Func<Task>? finishAsync, Action release)
+    {
+        bool finalised = false;
+        var problems = new List<string>();
+        if (stopAsync != null && finishAsync != null)
+        {
+            try { await stopAsync(); await finishAsync(); finalised = true; }
+            catch (Exception ex) { problems.Add($"finishing the file: {ex.GetType().Name}: {ex.Message}"); }
+        }
+        try { release(); }
+        catch (Exception ex) { problems.Add($"releasing the capture: {ex.GetType().Name}: {ex.Message}"); }
+        return new RecorderStopReport(finalised, problems.Count == 0 ? null : string.Join("; ", problems));
+    }
+}
+
+/// <summary>What the window does with a recording that is still running when the session or the window ends.</summary>
+public enum ShutdownTakeAction { None, Commit, Leave }
+
+/// <param name="Action">None: nothing was recording. Commit: commit the take to its page now. Leave: do not commit.</param>
+/// <param name="Duration">The length to report for a committed take.</param>
+/// <param name="ResetRecorderUi">The recorder is no longer running, so the Record toggle, the dot and the timer must say so.</param>
+public readonly record struct ShutdownTakeVerdict(ShutdownTakeAction Action, TimeSpan Duration, bool ResetRecorderUi);
+
+/// <summary>Follow-up (screen step 9, owner ruling 2026-10-21): the decision <c>MainWindow.CommitRecordingForShutdown</c>
+/// used to make with a single catch. Whenever the take file is FINALISED the take is committed to its page (with the
+/// start tick it was recorded with), even if part of the stop threw; a stop that threw BEFORE the file was finalised, or
+/// did not finish in time, commits nothing and deletes nothing (the next launch re-attaches the file by name, tick 0).
+/// Never throws. The stop itself runs on a worker with a bounded wait, because this is called from a closing window and
+/// from a Windows shutdown, where waiting for ever is the one thing that must not happen.</summary>
+public static class RecordingShutdown
+{
+    public static ShutdownTakeVerdict Run(
+        bool recorderRunning, bool takePending, string? takeName, TimeSpan elapsedBeforeStop,
+        Func<Task<TimeSpan>> startStop, Func<bool> takeFinalised, Func<bool> stillRecording,
+        Func<string?> stopProblem, int timeoutMs, Action<string> note)
+    {
+        if (!recorderRunning)
+        {
+            // a take that was started but whose recorder has already stopped (an error, or an earlier shutdown stop that
+            // failed after the file was finalised) is committed or discarded exactly as Stop would
+            return takePending
+                ? new ShutdownTakeVerdict(ShutdownTakeAction.Commit, TimeSpan.Zero, true)
+                : new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, false);
+        }
+
+        TimeSpan duration = TimeSpan.Zero;
+        Exception? failure = null;
+        try
+        {
+            var stop = startStop();
+            if (!stop.Wait(timeoutMs))
+            {
+                Safe(note, $"audio: the recording did not stop within {timeoutMs} ms at shutdown; " +
+                           $"{takeName} is left on disk and is re-attached at the next launch");
+                return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, !Still(stillRecording));
+            }
+            duration = stop.Result;
+        }
+        catch (Exception ex) { failure = ex.GetBaseException(); }   // Wait / Result wrap the worker's exception
+
+        string? problem = null;
+        try { problem = stopProblem(); } catch { }
+        if (failure == null)
+        {
+            if (problem != null) Safe(note, $"audio: the recording stopped at shutdown, but {problem}");
+            return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, !Still(stillRecording));
+        }
+
+        bool finalised;
+        try { finalised = takeFinalised(); } catch { finalised = false; }
+        if (finalised)
+        {
+            Safe(note, $"audio: stopping the recording at shutdown threw after {takeName} was finalised " +
+                       $"({failure.GetType().Name}: {failure.Message}{(problem == null ? "" : "; " + problem)}); the take is committed to its page");
+            return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, elapsedBeforeStop, !Still(stillRecording));
+        }
+        Safe(note, $"audio: stopping the recording at shutdown failed before {takeName} was finalised " +
+                   $"({failure.GetType().Name}: {failure.Message}{(problem == null ? "" : "; " + problem)}); nothing is committed, the file is kept");
+        return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, !Still(stillRecording));
+    }
+
+    private static bool Still(Func<bool> stillRecording) { try { return stillRecording(); } catch { return true; } }
+
+    private static void Safe(Action<string> note, string text) { try { note(text); } catch { } }
+}
+
+public enum TakeCommitKind { NoTake, Discarded, Committed }
+
+/// <param name="HadRecording">The page already named a recording before this take.</param>
+public readonly record struct TakeCommitResult(TakeCommitKind Kind, bool Replaced, string? Previous, bool HadRecording);
+
+/// <summary>Points a page at a take only once it is on disk with content in it (moved here from
+/// <c>MainWindow.CommitRecordedTake</c> so the shutdown path can be driven by the harness). A take that captured nothing is
+/// discarded and the page keeps whatever recording it already had: the previous file is never deleted. A take that is
+/// committed keeps the start tick it was recorded with, because the ink follows the audio by it.</summary>
+public static class TakeCommit
+{
+    public static TakeCommitResult Apply(NotePage? page, string? path, long startTicks,
+                                         Func<string, bool> hasContent, Action<string> discardEmpty)
+    {
+        if (page == null || path == null) return new TakeCommitResult(TakeCommitKind.NoTake, false, null, false);
+        bool had = page.AudioFile != null;
+        if (!hasContent(path))
+        {
+            // nothing captured: drop only the empty placeholder the recording created
+            try { discardEmpty(path); } catch { }
+            return new TakeCommitResult(TakeCommitKind.Discarded, false, page.AudioFile, had);
+        }
+        var previous = page.AudioFile;
+        bool replaced = !string.IsNullOrEmpty(previous) && previous != path;
+        page.AudioFile = path;
+        page.AudioStartTicks = startTicks;
+        return new TakeCommitResult(TakeCommitKind.Committed, replaced, previous, had);
     }
 }
 

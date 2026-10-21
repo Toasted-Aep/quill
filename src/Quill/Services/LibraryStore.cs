@@ -364,7 +364,7 @@ public static class LibraryStore
     {
         LoadFailed = true;
         LoadIssue = kind;
-        LoadError = message;
+        LoadError = message + SafetyCopyNote();
         return new Library();
     }
 
@@ -521,7 +521,8 @@ public static class LibraryStore
         readError: kind == LoadIssueKind.ReadError || kind == LoadIssueKind.SettingsReadError,
         parkedHasLibrary: ParkedCopyHasLibrary,
         parkedUnreadable: ParkedCopyUnreadable,
-        folderStopExists: FolderStopExists);
+        folderStopExists: FolderStopExists,
+        safetyCopy: SafetyCopyPath != null);
 
     /// <summary>Finding 8 (orchestrator default 4). A parked save newer than
     /// library.json is the user's latest work and was never loaded; the next good
@@ -587,7 +588,11 @@ public static class LibraryStore
     public static bool AdoptParkedCopy(out string message)
     {
         message = "";
-        var pending = Read(PendingPath, preserveCorrupt: false);
+        // Follow-up (round 3 minor 1, reviewer K28c): noteRepairs: false. This read only checks that the copy is a
+        // library; if the swap below is refused the copy is NEVER loaded, and a repair noted here would reach the screen
+        // ("Quill repaired a number ... Details are in crash.log") for a page that is not in the library on screen, with
+        // no crash.log line behind it. The repair is noted when the adopted file is really loaded (the reload's Read).
+        var pending = Read(PendingPath, preserveCorrupt: false, noteRepairs: false);
         if (pending.Kind != ReadKind.Ok)
         {
             message = pending.Kind == ReadKind.IoError
@@ -667,6 +672,7 @@ public static class LibraryStore
         LoadError = null;
         LoadIssue = LoadIssueKind.None;
         LoadNotice = null;
+        SafetyCopyPath = null;
         RecoveredTakes = null;
         PendingImportSave = false;
         try
@@ -733,6 +739,7 @@ public static class LibraryStore
             // backup is how the newer library gets replaced by the older one.
             bool primaryExists = File.Exists(FilePath);
             var primary = Read(FilePath, preserveCorrupt: true);
+            SafetyCopyPath = primary.SafetyCopy;
             if (primary.Kind == ReadKind.IoError)
                 return FailLoad(LoadIssueKind.ReadError, ReadErrorText(FilePath, primary.Error, afterPrimaryFailed: false));
             var lib = primary.Library;
@@ -747,8 +754,10 @@ public static class LibraryStore
                     notices.Add(primaryExists
                         ? $"Quill could not read your library file ({FilePath}) as a library, so it opened " +
                           "library.json.bak - the save before the last one. Anything you did after that save is " +
-                          "not in what you are looking at. The file that would not read was kept as " +
-                          "library.json.corrupt beside it, and the backups folder holds older copies."
+                          "not in what you are looking at. " +
+                          (primary.SafetyCopy != null
+                              ? $"The file that would not read was kept as {Path.GetFileName(primary.SafetyCopy)} beside it, and the backups folder holds older copies."
+                              : "The backups folder holds older copies.")
                         : $"Quill did not find {FilePath}, so it opened library.json.bak instead - the last copy " +
                           "it kept. Anything you did after that save is not in what you are looking at.");
                 }
@@ -947,7 +956,7 @@ public static class LibraryStore
     }
 
     private enum ReadKind { Ok, Missing, Unparsable, IoError }
-    private readonly record struct ReadOutcome(ReadKind Kind, Library? Library, string? Error);
+    private readonly record struct ReadOutcome(ReadKind Kind, Library? Library, string? Error, string? SafetyCopy = null);
 
     /// <summary>Reads one library file and says WHY it did not produce a library
     /// (finding 17): <see cref="ReadKind.Missing"/> (no such file),
@@ -994,11 +1003,54 @@ public static class LibraryStore
             // good ".bak" that Save keeps, then let the caller fall back. Only a
             // file that was READ and did not parse is "corrupt"; a read error never
             // reaches here.
-            if (preserveCorrupt)
-                try { File.Copy(path, path + ".corrupt", true); } catch { }
-            return new ReadOutcome(ReadKind.Unparsable, null, ex.Message);
+            return new ReadOutcome(ReadKind.Unparsable, null, ex.Message,
+                                   preserveCorrupt ? PreserveCorruptCopy(path) : null);
         }
     }
+
+    /// <summary>Follow-up (round 3 minor 3, pre-existing on main; ORCHESTRATOR DEFAULT, not the owner's words): the safety
+    /// copy of a library.json that was read and did not parse. It used to be <c>File.Copy(path, path + ".corrupt", true)</c>,
+    /// made at the "could not open your library" stop BEFORE the user chose anything, replacing any earlier
+    /// library.json.corrupt, while the veil said "Nothing has been changed on disk". Now: a copy is NEVER written over an
+    /// existing file (<c>overwrite: false</c>; a name that is taken gets a dated one), a file whose bytes are already kept
+    /// under a .corrupt name is not copied again (so Try again on the same stop adds nothing), and the veil and the
+    /// message say a safety copy was made and name it (<see cref="SafetyCopyPath"/>). Returns the path of the copy that
+    /// holds these bytes, or null when none could be made (nothing is then claimed).</summary>
+    private static string? PreserveCorruptCopy(string path)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(path)!;
+            var name = Path.GetFileName(path) + ".corrupt";
+            var first = Path.Combine(dir, name);
+            var bytes = File.ReadAllBytes(path);
+            foreach (var existing in Directory.GetFiles(dir, name + "*"))
+                if (new FileInfo(existing).Length == bytes.Length &&
+                    File.ReadAllBytes(existing).AsSpan().SequenceEqual(bytes))
+                    return existing;
+            var target = File.Exists(first) ? NextFreeCorruptName(dir, name) : first;
+            File.Copy(path, target, false);
+            return target;
+        }
+        catch { return null; }
+    }
+
+    private static string NextFreeCorruptName(string dir, string name)
+    {
+        var stamp = $"{name}-{DateTime.Now:yyyyMMdd-HHmmss}";
+        var candidate = Path.Combine(dir, stamp);
+        for (int i = 2; File.Exists(candidate) && i < 1000; i++)
+            candidate = Path.Combine(dir, $"{stamp}-{i}");
+        return candidate;
+    }
+
+    /// <summary>The safety copy the last <see cref="Load"/> made (or found already kept) of an unparsable library.json,
+    /// or null. Set before the user is asked anything, so the veil can say so truthfully.</summary>
+    public static string? SafetyCopyPath { get; private set; }
+
+    private static string SafetyCopyNote() => SafetyCopyPath == null ? "" :
+        "\n\nQuill has not changed or removed any of your files. It kept a safety copy of the unreadable library.json beside it, " +
+        $"named {Path.GetFileName(SafetyCopyPath)}; an earlier safety copy is never replaced.";
 
     private static Library? TryRead(string path, bool preserveCorrupt) => Read(path, preserveCorrupt).Library;
 

@@ -1239,20 +1239,9 @@ public sealed partial class MainWindow : Window
         // Round 3: WHICH title, hint and buttons is LibraryStore.VeilFor (LoadStopVeil.Decide), driven by the harness over
         // every load-stop state; this only maps the answer onto the controls and the words
         var veil = LibraryStore.VeilFor(kind);
-        LoadingErrorTitle.Text = veil.Title switch
-        {
-            VeilTitle.FolderNotFound => "Quill could not find your notebooks folder",
-            VeilTitle.NewerCopy => "A newer saved copy was found",
-            VeilTitle.CouldNotReadNow => "Quill could not read your library right now",
-            _ => "Quill could not open your library",
-        };
-        LoadingErrorHint.Text = veil.Hint switch
-        {
-            VeilHint.Folder => "Nothing has been created or changed. Quill will not start a new library in that folder while this message is showing. Choosing a folder tells Quill where to look from now on.",
-            VeilHint.ParkedUnreadable => "Nothing has been changed on disk. Quill will not write to your library until a library.json is in that folder and you press Try again.",
-            VeilHint.Parked => "Nothing has been changed on disk yet. Quill will not write to your library until you choose.",
-            _ => "Nothing has been changed on disk. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again.",
-        };
+        // Follow-up (item 4): the words are LoadStopVeil.TitleText / HintText (read by the harness), not switches in here
+        LoadingErrorTitle.Text = LoadStopVeil.TitleText(veil.Title);
+        LoadingErrorHint.Text = LoadStopVeil.HintText(veil.Hint);
         LoadRetryBtn.Visibility = veil.Retry ? Visibility.Visible : Visibility.Collapsed;
         LoadChooseBtn.Visibility = veil.Choose ? Visibility.Visible : Visibility.Collapsed;
         LoadAdoptBtn.Visibility = veil.Adopt ? Visibility.Visible : Visibility.Collapsed;
@@ -2359,9 +2348,13 @@ public sealed partial class MainWindow : Window
                     // WM_ENDSESSION, wParam set: the process can be killed as soon as
                     // this returns. Finish a running recording, then save what is
                     // still unsaved (the commit itself is one such change).
-                    CommitRecordingForShutdown(2000);
-                    if (_pendingSinceTs != null) SaveNow();
-                    LibraryStore.Flush();
+                    // Follow-up (screen step 9): SessionEnd.Finish runs the save and the
+                    // flush whether or not the recording step threw.
+                    SessionEnd.Finish(
+                        () => CommitRecordingForShutdown(2000),
+                        () => _pendingSinceTs != null,
+                        () => SaveNow(),
+                        LibraryStore.Flush);
                     break;
             }
         }
@@ -12817,36 +12810,58 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// is the one thing that must not happen. If it does not finish in time the take
     /// is left exactly as it is on disk and NOT committed: the load re-attaches it
     /// by file name next time (<see cref="AudioTakeAdoption"/>), and no file is
-    /// deleted either way. Can never throw.</para></summary>
+    /// deleted either way.</para>
+    ///
+    /// <para>Follow-up (screen step 9): the decision is <see cref="RecordingShutdown.Run"/>
+    /// (driven by the harness with recorder fakes). A take whose file was FINALISED is
+    /// committed to its page with its real start tick even if part of the stop threw
+    /// (on screen the release of the capture threw inside the cross-process SendMessage
+    /// of WM_ENDSESSION and nothing was committed or saved); one that threw before the
+    /// file was finalised commits nothing and keeps the file. Either way the recorder UI
+    /// is reset once the recorder has stopped. Can never throw.</para></summary>
     private void CommitRecordingForShutdown(int timeoutMs)
     {
+        bool resetUi = false;
         try
         {
-            if (!_audioRecorder.IsRecording)
-            {
-                // a take that was started but whose recorder has already stopped
-                // (e.g. an error) is committed or discarded exactly as Stop would
-                if (_recordingPath != null) CommitRecordedTake(TimeSpan.Zero);
-                return;
-            }
-            var stop = Task.Run(() => _audioRecorder.StopRecordingAsync());
-            if (!stop.Wait(timeoutMs))
-            {
-                LibraryStore.LogNote($"audio: the recording did not stop within {timeoutMs} ms at shutdown; " +
-                                     $"{System.IO.Path.GetFileName(_recordingPath)} is left on disk and is re-attached at the next launch");
-                return;
-            }
-            CommitRecordedTake(stop.Result);
+            var verdict = RecordingShutdown.Run(
+                recorderRunning: _audioRecorder.IsRecording,
+                takePending: _recordingPath != null,
+                takeName: System.IO.Path.GetFileName(_recordingPath),
+                elapsedBeforeStop: _audioRecorder.ElapsedTime,
+                startStop: () => Task.Run(() => _audioRecorder.StopRecordingAsync()),
+                takeFinalised: () => _audioRecorder.TakeFinalised,
+                stillRecording: () => _audioRecorder.IsRecording,
+                stopProblem: () => _audioRecorder.LastStopProblem,
+                timeoutMs: timeoutMs,
+                note: LibraryStore.LogNote);
+            resetUi = verdict.ResetRecorderUi;
+            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration);
         }
         catch (Exception ex)
         {
             try { LibraryStore.LogNote($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
         }
+        if (resetUi) ResetRecorderUi();
+    }
+
+    /// <summary>The Record toggle, its dot and the timer say "not recording" once the recorder has stopped at shutdown.</summary>
+    private void ResetRecorderUi()
+    {
+        try
+        {
+            AudioRecordBtn.IsChecked = false;
+            RecordDot.Fill = new SolidColorBrush(Colors.Red);
+            AudioTimeText.Text = "0:00";
+            Surface.RecordingStartTicks = null;
+        }
+        catch { }
     }
 
     /// <summary>Points the page at a take only once it is on disk with content in
     /// it. A take that captured nothing is discarded and the page keeps whatever
-    /// recording it already had — the previous file is never deleted.</summary>
+    /// recording it already had — the previous file is never deleted. The decision is
+    /// <see cref="TakeCommit.Apply"/>; this saves and says so.</summary>
     private void CommitRecordedTake(TimeSpan duration)
     {
         var page = _recordingPage;
@@ -12854,25 +12869,19 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         long ticks = _recordingStartTicks;
         _recordingPage = null;
         _recordingPath = null;
-        if (page == null || path == null) return;
-
-        if (!HasAudioContent(path))
+        var done = TakeCommit.Apply(page, path, ticks, HasAudioContent,
+            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); });
+        if (done.Kind == TakeCommitKind.Discarded)
         {
-            // nothing captured: drop only the empty placeholder we created
-            try { if (System.IO.File.Exists(path)) System.IO.File.Delete(path); } catch { }
-            ShowStatus(page.AudioFile != null
+            ShowStatus(done.HadRecording
                 ? "Nothing was captured — the existing recording is unchanged."
                 : "Nothing was captured.");
             return;
         }
-
-        bool replaced = !string.IsNullOrEmpty(page.AudioFile) && page.AudioFile != path;
-        var previous = page.AudioFile;
-        page.AudioFile = path;
-        page.AudioStartTicks = ticks;
+        if (done.Kind != TakeCommitKind.Committed) return;
         ScheduleSave();
-        ShowStatus(replaced
-            ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(previous)}."
+        ShowStatus(done.Replaced
+            ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(done.Previous)}."
             : $"Recording saved ({duration.TotalSeconds:F0}s).");
     }
 

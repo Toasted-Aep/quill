@@ -17,6 +17,14 @@ public class AudioRecorder : IDisposable
 
     public bool IsRecording => _isRecording;
     public long RecordingStartTicks { get; private set; }
+
+    /// <summary>True once the last stop finished the take's file (StopAsync and FinishAsync both completed), even if
+    /// releasing the capture afterwards threw. The window commits a take whose stop threw only when this is true.</summary>
+    public bool TakeFinalised { get; private set; }
+
+    /// <summary>What went wrong in the last stop, as text, or null. Logged by the window so the next screen run shows
+    /// which step threw.</summary>
+    public string? LastStopProblem { get; private set; }
     public TimeSpan ElapsedTime => _isRecording ? DateTime.UtcNow - _startTime : TimeSpan.Zero;
 
     public event Action<TimeSpan>? ElapsedChanged;
@@ -48,6 +56,8 @@ public class AudioRecorder : IDisposable
     public async Task StartRecordingAsync(string filePath)
     {
         if (_isRecording) return;
+        TakeFinalised = false;
+        LastStopProblem = null;
 
         // Ensure directory exists
         var dir = Path.GetDirectoryName(filePath);
@@ -114,7 +124,7 @@ public class AudioRecorder : IDisposable
         }
         catch (Exception)
         {
-            Cleanup();
+            try { Cleanup(); } catch { }
             throw;
         }
     }
@@ -129,45 +139,36 @@ public class AudioRecorder : IDisposable
         if (!_isRecording) return TimeSpan.Zero;
 
         var duration = ElapsedTime;
+        var recording = _mediaRecording;
 
-        if (_mediaRecording != null)
-        {
-            try
-            {
-                await _mediaRecording.StopAsync();
-                await _mediaRecording.FinishAsync();
-            }
-            catch { }
-        }
-
-        Cleanup();
+        // Follow-up (screen step 9): every step is guarded on its own and nothing thrown by the release can leave this
+        // method, so the caller always gets its duration back and a finalised take is always committed (RecorderStop).
+        var report = await RecorderStop.Run(
+            recording == null ? null : async () => await recording.StopAsync(),
+            recording == null ? null : async () => await recording.FinishAsync(),
+            Cleanup);
+        TakeFinalised = report.Finalised;
+        LastStopProblem = report.Problem;
         return duration;
     }
 
+    /// <summary>Releases the timer and the capture. The fields are cleared FIRST, so even if a dispose throws the recorder
+    /// is stopped and clean; the capture is disposed even if the timer's dispose threw; the first exception is
+    /// rethrown for <see cref="RecorderStop.Run"/> to record.</summary>
     private void Cleanup()
     {
         _isRecording = false;
-        
-        if (_timer != null)
-        {
-            _timer.Dispose();
-            _timer = null;
-        }
-
-        if (_mediaRecording != null)
-        {
-            _mediaRecording = null;
-        }
-
-        if (_mediaCapture != null)
-        {
-            _mediaCapture.Dispose();
-            _mediaCapture = null;
-        }
+        var timer = _timer;
+        var capture = _mediaCapture;
+        _timer = null;
+        _mediaRecording = null;
+        _mediaCapture = null;
+        try { timer?.Dispose(); }
+        finally { capture?.Dispose(); }
     }
 
     public void Dispose()
     {
-        Cleanup();
+        try { Cleanup(); } catch { }
     }
 }
