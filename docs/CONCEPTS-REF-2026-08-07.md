@@ -13620,7 +13620,7 @@ Branch `data-safety`, cut from main at `eda57e2` (the finding-1 hotfix and its r
 the cloud audit `docs/design/data-safety-audit.md` on `cloud/data-safety-audit` (read at main `0c41c7b`
 on Linux), findings 8, 10, 11, 12 and 17, plus the second trigger of KNOWN-1. **Quill was not launched
 for any of this.** Everything below that says "proved" means: run headless against the real source files
-by `tools/DataSafetyProof` (158 checks; *269 after the fix round, 329 after round 3, 417 after the follow-up*) on files under `%TEMP%`. Every WIRING claim (the timer, the
+by `tools/DataSafetyProof` (158 checks; *269 after the fix round, 329 after round 3, 417 after the follow-up, 479 after the fix round of the follow-up*) on files under `%TEMP%`. Every WIRING claim (the timer, the
 window message, the veil's buttons, the recorder stop) is held by source pins, and **pins catch
 deletion, gross edits and some added calls; they do not prove the wiring. The SCREEN RUN (62.8) is the
 wiring gate.**
@@ -13775,7 +13775,7 @@ here" / Cancel). Nothing is written to the library until the user chooses; the v
 the new buttons and the dialog take focus. *Round 2: the dialog's words come from `LibraryStore.NewLibraryHereText`;
 for a folder with saved copies in `backups` it names them and says Quill keeps only the 12 newest.* *Round 3: which title, hint and buttons each row shows is `LibraryStore.VeilFor` (`LoadStopVeil.Decide`), driven by the harness over ten real load-stop states and 48 combinations of the facts; `MainWindow.ShowLibraryError` only maps the answer onto its controls and words. Two rows the screen plan did not reach are now steps 15 and 16 (an unreadable newer copy beside an older library.json; a readable one with no library.json).* *Follow-up: the words (`LoadStopVeil.TitleText` / `HintText`) moved out of the window into `DataSafety.cs` and are read by the harness; the "could not open your library" row (and the read-error row when the backup was unreadable too) shows the safety-copy hint when a safety copy was made.*
 
-### 62.5 Proved headless (`tools/DataSafetyProof`, 158 checks, exit 0; *269 after round 2, 329 after round 3, 417 after the follow-up*)
+### 62.5 Proved headless (`tools/DataSafetyProof`, 158 checks, exit 0; *269 after round 2, 329 after round 3, 417 after the follow-up, 479 after the fix round*)
 
 Scenarios: the cap (a 60 s simulation: the old rule makes NO save, the new one saves every ~10 s; a hard
 kill at any instant between 10 s and 60 s finds a save at most 10 s old), the session-end table, the
@@ -13883,7 +13883,7 @@ because the wiring cannot be run from a console):
 
 *Follow-up adds (net +88 checks): `RecorderStop.Run` with fakes (stop, finish and release in order; the release throwing after the file was finished, which is the screen run's failure; finish throwing; stop throwing; both failing; no recording object); `TakeCommit.Apply` (a finalised take keeps its real tick; a second take replaces the link and deletes nothing; an empty take is discarded and the page keeps its recording and tick); `SessionEnd.Finish` (order; a throwing recording step still saves and flushes and is rethrown at the end; a throwing save still flushes; nothing unsaved still flushes; every step failing rethrows the first); and the whole chain `MainWindow` composes, driven with a recorder fake that writes a real file under `%TEMP%` and the real `LibraryStore` (the library is read back from disk): a stop that finalises and then throws commits the take with its tick, saves the edit made in the same session, resets the recorder UI and logs which stop threw; a stop that throws before finalising commits nothing, keeps the 10-byte file, still saves and still resets the UI; a stop that never finishes is given up on after the bound, commits nothing, saves, and does not claim the recorder has stopped; an ordinary stop commits with its tick and logs nothing; an already-stopped recorder is not stopped again and its finalised take is committed; an idle recorder does nothing. K28c (a refused adopt leaves no repair notice, no `crash.log`, both files byte-identical, and after Keep the old library opens with no notice). The safety copy (an earlier `.corrupt` byte-identical and not rewritten; the new copy under a dated name; Try again twice adds nothing; a different garbage and a third in the same second each get their own name; the plain name when nothing is in the way; the backup-opened notice naming the copy; the held-backup read-error stop admitting it; a stub copied not at all; no leak into the next load). The veil's words, state by state. And **21 whole-member pins** (below).*
 
-*Follow-up, item 4, the whole-member pins.* `tools/DataSafetyProof/MemberPins.cs` holds the EXACT text of 21 members: in `MainWindow.xaml.cs` `ScheduleSave`, `SaveNow`, `OnSessionEndMessage`, `OnLibraryWriteInFlight`, the `Closed` handler and the `RootGrid.Loaded` handler in the constructor, `BeginLibraryLoadAsync`, `ShowLibraryError`, `RetryLoadAsync`, `LoadAdopt_Click`, `LoadKeep_Click`, `CommitRecordingForShutdown`, `ResetRecorderUi`, `CommitRecordedTake`; in `SessionEndHook.cs` the constructor, `Proc`, `SetBlocked` and `Dispose`; in `AudioRecorder.cs` `StopRecordingAsync`, `Cleanup` and `Dispose`. Each is compared line for line (signature line to the closing brace); a failure prints the first line that differs. After an intended edit run `DataSafetyProof.exe --members`, review the printed text and paste it over the entry. This is what the substring pins could not do: both of the reviewer's mutants build 0/0 and now go red (`offthread_return`, the `if (!DispatcherQueue.HasThreadAccess) return;` that re-creates round 2's stuck shutdown reason: pin `OnLibraryWriteInFlight`; `veil_with_keep`, `veil = veil with { Keep = veil.Adopt };`, which opens a new empty library while the user's newer work sits orphaned: pin `ShowLibraryError`). Where a decision could move into a pure helper it did (the veil's words, `SessionEnd.Finish`, `RecordingShutdown.Run`, `TakeCommit.Apply`), with behavioural controls. **The pins still catch deletion, gross edits and added lines only; what the window does on screen is the screen run's.**
+*Follow-up, item 4, the whole-member pins.* `tools/DataSafetyProof/MemberPins.cs` holds the EXACT text of 21 members (*fix round: 25, adding `AudioRecorder.HasAudioContent`, `AudioRecorder.NextTakePath`, `AudioRecorder.StartRecordingAsync` and the window's one-line `HasAudioContent`; the last one binds the real platform calls the stop runs, which the harness fakes*): in `MainWindow.xaml.cs` `ScheduleSave`, `SaveNow`, `OnSessionEndMessage`, `OnLibraryWriteInFlight`, the `Closed` handler and the `RootGrid.Loaded` handler in the constructor, `BeginLibraryLoadAsync`, `ShowLibraryError`, `RetryLoadAsync`, `LoadAdopt_Click`, `LoadKeep_Click`, `CommitRecordingForShutdown`, `ResetRecorderUi`, `CommitRecordedTake`; in `SessionEndHook.cs` the constructor, `Proc`, `SetBlocked` and `Dispose`; in `AudioRecorder.cs` `StopRecordingAsync`, `Cleanup` and `Dispose`. Each is compared line for line (signature line to the closing brace); a failure prints the first line that differs. After an intended edit run `DataSafetyProof.exe --members`, review the printed text and paste it over the entry. This is what the substring pins could not do: both of the reviewer's mutants build 0/0 and now go red (`offthread_return`, the `if (!DispatcherQueue.HasThreadAccess) return;` that re-creates round 2's stuck shutdown reason: pin `OnLibraryWriteInFlight`; `veil_with_keep`, `veil = veil with { Keep = veil.Adopt };`, which opens a new empty library while the user's newer work sits orphaned: pin `ShowLibraryError`). Where a decision could move into a pure helper it did (the veil's words, `SessionEnd.Finish`, `RecordingShutdown.Run`, `TakeCommit.Apply`), with behavioural controls. **The pins still catch deletion, gross edits and added lines only; what the window does on screen is the screen run's.**
 
 *Follow-up adds 20 controls (same method; each compiled 0 warnings 0 errors in a disposable copy under `%TEMP%` and went red; checks red measured on the final code):*
 
@@ -13900,8 +13900,8 @@ because the wiring cannot be run from a console):
 | *`titleswap`* | *DataSafety.cs* | *item 4: the folder-not-found title is the newer-copy title (the reviewer's `N_title_swap`)* | *1* |
 | *`hintswap`* | *DataSafety.cs* | *item 4: the parked-copy hint says the other sentence (the reviewer's `N_hint_swap`)* | *2* |
 | *`hintclaim`* | *DataSafety.cs* | *item 3: the safety-copy hint claims "Nothing has been changed on disk" again* | *2* |
-| *`stopnofinal`* | *DataSafety.cs* | *item 1: a stop that threw AFTER the file was finalised commits nothing (the screen run's failure)* | *2* |
-| *`stopcommitany`* | *DataSafety.cs* | *item 1: a stop that threw BEFORE the file was finalised commits the take anyway* | *2* |
+| ~~`stopnofinal`~~ | *DataSafety.cs* | *RETIRED in the fix round: it guarded a branch ("the stop threw after the file was finalised") that the shipped recorder never reaches, because `StopRecordingAsync` never throws* | *-* |
+| ~~`stopcommitany`~~ | *DataSafety.cs* | *RETIRED in the fix round, for the same reason; replaced by `problemleave`, `contentignored` and `leaveall` below* | *-* |
 | *`endsave`* | *DataSafety.cs* | *item 1: a throwing recording step skips the session-end save and flush* | *1* |
 | *`endflush`* | *DataSafety.cs* | *item 1: a throwing save skips the flush* | *1* |
 | *`releaseunguarded`* | *DataSafety.cs* | *item 1: the release of the capture is no longer guarded (the cause of the screen run's failure)* | *3* |
@@ -13925,6 +13925,118 @@ because the wiring cannot be run from a console):
 
 *The round-2 and round-3 wiring mutants (`closeorder`, `nocommit`, `nocapwire`, `nohook`, `blockalways`, `noreset`, `dialogtext`, `veil_retry_hidden`, `veil_adopt_always`, `marshal_or_true`, `marshal_never`, `marshal_nopost`, `veil_adopt_keep`, `veil_kind_arg`, `veil_issue_arg`, `status_mute`, `status_nocall`) were re-run against the new pins: all still build and still go red (`nocommitend` re-aimed at the new shape of the case).* **Honest limit: these are text. They catch the one-line changes the reviewers found, in the members listed; a change in a member that is not pinned, or a wiring mistake that is correct text (a handler attached to the wrong control in the XAML), is the screen run's to find.**
 
+*Fix round adds (net +62 checks, 417 to 479); the stand-in recorder is gone.* (a) `RecorderStop.Run` hands the outcome of stop-and-finish to its `finished` callback BEFORE the release (in order; a failed finish is handed over too; while the release is stuck the report is already out and observable without a sleep; a callback that throws changes nothing). (b) The REAL `AudioRecorder` is compiled into the harness and driven through its test seam (`AttachStepsForTest`; `RecorderRig` in `Shim.cs` fakes only the three platform calls of a stop and writes a real file): an ordinary stop; a second stop does nothing; the release throws (the screen run's shape: `StopRecordingAsync` still returns, `TakeFinalised` is true, the problem names the release, the recorder is not recording); a finish that throws; a `StopAsync` that throws (`FinishAsync` not attempted); both failing, in order; a release that hangs (`TakeFinalised` already true and no problem while it hangs, read off an event, not a clock); a finish that hangs (nothing claimed, still recording); an idle recorder. (c) `AudioRecorder.HasAudioContent` itself: a missing file, a zero-byte placeholder, ONE byte, 71,575 bytes, a folder; `NextTakePath` reuses a placeholder and never a take with even one byte. (d) `TakeCommit.Apply` with the real predicate and the new `atSessionEnd` flag: at an ordinary Stop the empty placeholder is deleted; at a session end it is not, and the page is unchanged. (e) The chain `MainWindow` composes (`RecordingShutdown.Run`, `TakeCommit.Apply`, `SessionEnd.Finish` or the close sequence, the real store, the library read back from disk), over the real recorder: ordinary; release throws; release hangs (bounded, committed with its tick, the page on disk names the take, so there is nothing for the next launch to adopt); finish throws with bytes on disk (committed, with and without an earlier recording on the page, which is kept whole); finish throws with none (not committed, **the empty file is not deleted**, the save ran, the UI reset); stop throws; both throw; finish hangs with and without bytes; already stopped with audio, with a zero-byte file, with no file; idle; and the close path for two of them. **Each scenario compares the one `crash.log` line it writes with the exact string** (they are the lines in the 62.8 step 9 table). (f) Every commit path against the real predicate: Stop, page switch, close and session end, each with a take of no file, 0, 1 and 71,575 bytes (16 checks): committed with its real tick iff the take has a byte; the earlier recording never touched; the empty placeholder deleted by Stop and page switch and KEPT by close and session end. (g) Pins: four call sites of `CommitRecordedTake` by count, the single `TakeCommit.Apply` call and the single `HasAudioContent` declaration in the window, and four more whole-member pins.
+
+*Fix round, controls.* Retired: `stopnofinal` and `stopcommitany` (above). Re-aimed at the new text: `takeempty`, `taketicks`, `endsave`, `endflush`, `releaseunguarded`, `finishunguarded` and `uiresetgone` (re-aimed at the new text of `Decide`). New (each compiled 0 warnings 0 errors in a disposable copy under `%TEMP%` and went red; the number is the failing checks, identical in both runs below):
+
+| control | mutated file | the fix switched off | checks red |
+|---|---|---|---|
+| *`problemleave`* | *DataSafety.cs* | *item 1: a take whose stop reported a problem is left instead of committed (the reviewer's `X_problem_leave`, which stayed green on `025cae0`)* | *10* |
+| *`contentignored`* | *DataSafety.cs* | *item 1: the file's content no longer decides, so a take with no audio is committed too* | *8* |
+| *`leaveall`* | *DataSafety.cs* | *item 1: a take with audio is never committed at a shutdown* | *16* |
+| *`sessiondelete`* | *DataSafety.cs* | *item 1: a session end deletes the empty placeholder* | *1* |
+| *`nodiscard`* | *DataSafety.cs* | *item 1: an ordinary Stop no longer deletes the empty placeholder* | *3* |
+| *`nonote`* | *DataSafety.cs* | *item 1: the one `crash.log` line is not written (the reviewer's `X_problem_nonote`, green on `025cae0`)* | *6* |
+| *`finishedlate`* | *DataSafety.cs* | *item 2: stop-and-finish is no longer reported before the release starts* | *6* |
+| *`recfinishedlate`* | *AudioRecorder.cs* | *item 2: the recorder publishes `TakeFinalised` / `LastStopProblem` only after the release* | *3* |
+| *`recstillrec`* | *AudioRecorder.cs* | *item 2: the recorder still says it is recording after the stop (the UI would not be reset)* | *11* |
+| *`hascontent_big`* | *AudioRecorder.cs* | *item 3: `HasAudioContent` needs more than 1,000,000 bytes (the reviewer's `X_hascontent_1mb`, green on `025cae0`)* | *27* |
+| *`hascontent_ge`* | *AudioRecorder.cs* | *item 3: an empty placeholder counts as content* | *15* |
+| *`hascontent_missing`* | *AudioRecorder.cs* | *item 3: a file that is not there counts as content (`FileInfo` throws, the catch says true)* | *10* |
+
+*Fix round, item 6: the counts reproduce.* What raced, and what was done. `LibraryStore` raises the "write over" signal AFTER it has completed the task `Flush` waits on, so `Flush` could return before the `false` event arrived; four checks read or cleared the event list straight after `Flush` (the f10 pair, "an ordinary save raises the same pair", the write queue's matched pairs and the held burst's pair), and so failed on controls that cannot reach them (the reviewer saw `uiresetgone` fail 3 where 62.5 said 1, `settingsio` 6 for 5, `statusrecovered` 5 for 4). The burst of six saves overlapped the first write only by luck on a fast disk, so `oldestwins` gave 1 or 2. The moved-folder case's `Directory.Move` was refused for a moment by the OS in two controls. Now the event handler pulses and `WaitFor` blocks on the pulse (its 10 s is only the bound after which the CHECK fails instead of hanging); the burst runs with `library.json` held, so the first write's first promote fails and the writer sleeps before its next try, the six saves take microseconds and the hold is released well inside that wait; `MoveDir` retries a move the OS refused (scaffolding between two steps, not a check). Two checks still contain a fixed `Thread.Sleep(350)` ("still in flight while the retries run"): the writer cannot finish before about 0.9 s of retries whatever the machine does, so they are a margin of about 550 ms against a stalled machine, not a race between a mutant and the writer. **The whole control set was run three times** (run 1 while the wiring mutants were building in parallel, which loads the machine; runs 2 and 3 alone), each control in a fresh disposable build. **Every one of the 69 controls failed the same number of checks in runs 2 and 3**, and run 1 agreed for all of them except `nodiscard`, whose first spelling of the mutation compiled with a warning and was rewritten before runs 2 and 3. The table is the full set (a control's description is in the tables above or in the `.csproj` header):
+
+| control | mutated file | failing checks, run 2 | run 3 |
+|---|---|---|---|
+| `folder` | LibraryStore.cs | 21 | 21 |
+| `parked` | LibraryStore.cs | 26 | 26 |
+| `pendingdelete` | LibraryStore.cs | 2 | 2 |
+| `iofallback` | LibraryStore.cs | 10 | 10 |
+| `settingsio` | LibraryStore.cs | 5 | 5 |
+| `noreset` | LibraryStore.cs | 1 | 1 |
+| `noadopt` | LibraryStore.cs | 6 | 6 |
+| `aside` | LibraryStore.cs | 1 | 1 |
+| `k4stop` | LibraryStore.cs | 7 | 7 |
+| `snapwording` | LibraryStore.cs | 3 | 3 |
+| `snapstop` | LibraryStore.cs | 1 | 1 |
+| `readerrtext` | LibraryStore.cs | 1 | 1 |
+| `settingsmissing` | LibraryStore.cs | 1 | 1 |
+| `chain` | LibraryStore.cs | 10 | 10 |
+| `oldestwins` | LibraryStore.cs | 2 | 2 |
+| `k28call` | LibraryStore.cs | 4 | 4 |
+| `adoptnote` | LibraryStore.cs | 2 | 2 |
+| `corruptoverwrite` | LibraryStore.cs | 2 | 2 |
+| `corruptname` | LibraryStore.cs | 8 | 8 |
+| `corruptdedupe` | LibraryStore.cs | 3 | 3 |
+| `corruptmsg` | LibraryStore.cs | 2 | 2 |
+| `corruptarg` | LibraryStore.cs | 3 | 3 |
+| `corruptreset` | LibraryStore.cs | 1 | 1 |
+| `k28read` | LibraryStore.cs | 6 | 6 |
+| `veilunreadable` | LibraryStore.cs | 4 | 4 |
+| `veilhaslib` | LibraryStore.cs | 4 | 4 |
+| `veilkind` | LibraryStore.cs | 15 | 15 |
+| `hookthread` | SessionEndHook.cs | 2 | 2 |
+| `nocap` | DataSafety.cs | 7 | 7 |
+| `sessionend` | DataSafety.cs | 1 | 1 |
+| `parkedorder` | DataSafety.cs | 16 | 16 |
+| `adoptany` | DataSafety.cs | 31 | 31 |
+| `zerotick` | DataSafety.cs | 7 | 7 |
+| `switchdangling` | DataSafety.cs | 7 | 7 |
+| `blockstate` | DataSafety.cs | 6 | 6 |
+| `blockthread` | DataSafety.cs | 5 | 5 |
+| `dispatchinline` | DataSafety.cs | 5 | 5 |
+| `dispatchnever` | DataSafety.cs | 4 | 4 |
+| `veiladopt` | DataSafety.cs | 2 | 2 |
+| `veilretry` | DataSafety.cs | 5 | 5 |
+| `veilkeep` | DataSafety.cs | 3 | 3 |
+| `veilfolder` | DataSafety.cs | 2 | 2 |
+| `veilhint` | DataSafety.cs | 13 | 13 |
+| `announcemute` | DataSafety.cs | 4 | 4 |
+| `statusrecovered` | DataSafety.cs | 4 | 4 |
+| `adoptempty` | DataSafety.cs | 2 | 2 |
+| `veilsafety` | DataSafety.cs | 9 | 9 |
+| `titleswap` | DataSafety.cs | 1 | 1 |
+| `hintswap` | DataSafety.cs | 2 | 2 |
+| `hintclaim` | DataSafety.cs | 2 | 2 |
+| `endsave` | DataSafety.cs | 1 | 1 |
+| `endflush` | DataSafety.cs | 1 | 1 |
+| `releaseunguarded` | DataSafety.cs | 10 | 10 |
+| `finishunguarded` | DataSafety.cs | 10 | 10 |
+| `uiresetgone` | DataSafety.cs | 5 | 5 |
+| `takeempty` | DataSafety.cs | 6 | 6 |
+| `taketicks` | DataSafety.cs | 18 | 18 |
+| `problemleave` | DataSafety.cs | 10 | 10 |
+| `contentignored` | DataSafety.cs | 8 | 8 |
+| `leaveall` | DataSafety.cs | 16 | 16 |
+| `sessiondelete` | DataSafety.cs | 1 | 1 |
+| `nodiscard` | DataSafety.cs | 3 | 3 |
+| `finishedlate` | DataSafety.cs | 6 | 6 |
+| `nonote` | DataSafety.cs | 6 | 6 |
+| `hascontent_big` | AudioRecorder.cs | 27 | 27 |
+| `hascontent_ge` | AudioRecorder.cs | 15 | 15 |
+| `hascontent_missing` | AudioRecorder.cs | 10 | 10 |
+| `recfinishedlate` | AudioRecorder.cs | 3 | 3 |
+| `recstillrec` | AudioRecorder.cs | 11 | 11 |
+
+*Fix round wiring mutants (a disposable copy of the tree under `%TEMP%` each, deleted afterwards; the APP built with 0 errors for each; the harness went red; every mutant a one-token change):*
+
+| mutant | the wiring changed | what went red |
+|---|---|---|
+| *`hascontent_window_big`* | *the window's `HasAudioContent` becomes its own `Length > 1000000` test* | *1 failing checks (pins and, for the recorder members, behaviour)* |
+| *`hascontent_rec_big`* | *`AudioRecorder.HasAudioContent` needs more than 1,000,000 bytes (the reviewer's `X_hascontent_1mb`)* | *28 failing checks (pins and, for the recorder members, behaviour)* |
+| *`commit_lambda`* | *`CommitRecordedTake` hands `TakeCommit.Apply` `p => true` instead of the predicate* | *2 failing checks (pins and, for the recorder members, behaviour)* |
+| *`stop_atend_true`* | *the Stop button commits with `atSessionEnd: true` (the placeholder is never deleted)* | *1 failing checks (pins and, for the recorder members, behaviour)* |
+| *`switch_atend_true`* | *the page switch commits with `atSessionEnd: true`* | *1 failing checks (pins and, for the recorder members, behaviour)* |
+| *`shutdown_atend_false`* | *the shutdown commit passes `atSessionEnd: false` (a session end deletes the empty placeholder)* | *2 failing checks (pins and, for the recorder members, behaviour)* |
+| *`takehascontent_true`* | *the shutdown decision is told every take has content* | *2 failing checks (pins and, for the recorder members, behaviour)* |
+| *`takehascontent_false`* | *the shutdown decision is told no take has content* | *2 failing checks (pins and, for the recorder members, behaviour)* |
+| *`start_finish_as_stop`* | *`StartRecordingAsync` binds the finish step to `StopAsync`* | *1 failing checks (pins and, for the recorder members, behaviour)* |
+| *`start_release_noop`* | *`StartRecordingAsync` binds the release to a no-op* | *1 failing checks (pins and, for the recorder members, behaviour)* |
+| *`nexttake_reuse`* | *`NextTakePath` reuses a take that has content (2 CS0162 warnings from the unreachable loop, 0 errors)* | *3 failing checks (pins and, for the recorder members, behaviour)* |
+| *`stop_late_publish`* | *`StopRecordingAsync` no longer reports stop-and-finish before the release* | *4 failing checks (pins and, for the recorder members, behaviour)* |
+
+*The 32 earlier wiring mutants were re-run against the new pins and all still build (0 errors; `nohook` 4 Warning(s)) and go red; failing checks: `closeorder` 2, `nocommit` 2, `nocapwire` 2, `nohook` 2, `blockalways` 3, `noreset` 2, `nocommitend` 2, `dialogtext` 1, `veil_retry_hidden` 2, `veil_adopt_always` 2, `marshal_or_true` 2, `marshal_never` 2, `marshal_nopost` 2, `veil_adopt_keep` 2, `veil_kind_arg` 2, `veil_issue_arg` 2, `status_mute` 2, `status_nocall` 2, `offthread_return` 1, `veil_with_keep` 1, `status_guarded` 1, `dispose_noclear` 1, `end_nosave` 2, `end_unsaved_false` 2, `no_resetui` 1, `commit_ticks0` 2, `finalised_false` 1, `stillrec_true` 1, `rec_nodispose` 14, `rec_finalised_true` 4, `keep_nocall` 2, `adopt_nomsg` 1. The two that move the recorder's `Cleanup` and `StopRecordingAsync` (`rec_nodispose`, `rec_finalised_true`) are now caught by behaviour as well as by the whole-member pin.* **Honest limit, unchanged: the pins are text, and `stop_atend_true`, `switch_atend_true`, `shutdown_atend_false`, `takehascontent_*` and `commit_lambda` are caught by pins only (the window cannot be run from a console); the screen run is the wiring gate.**
+
 ### 62.6 Regression gate
 
 `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors, on the final code. Every negative control above was built and run, then all 13 harnesses were built fresh (`--no-incremental`) and run from that output, `DataSafetyProof` last from a clean `bin`/`obj`. Every one exited 0:
@@ -13943,7 +14055,7 @@ because the wiring cannot be run from a console):
 | TextRotRoundTrip | exit 0; 25 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
 | TrimEngineProof | exit 0; 20 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
 | VeilRoundTrip | exit 0; 29 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
-| DataSafetyProof | exit 0; *417* PASS lines (158 in round 1, 269 in round 2, *329 in round 3*), 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| DataSafetyProof | exit 0; *479* PASS lines (158 in round 1, 269 in round 2, *329 in round 3, 417 in the follow-up*), 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
 
 (The "FAIL" counts of a harness that prints its own reproduced defects inside PASS lines are described in 58.12.7.)
 
@@ -13958,6 +14070,8 @@ files and `%LOCALAPPDATA%\Quill\paint` were not touched (the harness checks `syn
 *Round 3: the same gate again on the round-3 code (`1aa3a2e`; the commits after it change documents only): the app 0 warnings 0 errors; all 39 DataSafetyProof controls and the 8 SaveRepairProof controls (every one compiled 0/0 and went red, in a disposable copy under `%TEMP%`; round 2's builder had built the harness controls inside the worktree's `obj`); the 18 wiring controls (one disposable copy each); then the 13 harnesses built fresh with `--no-incremental` and run from that output, DataSafetyProof last from a clean `bin`/`obj` (329 PASS, 0 FAIL, exit 0). **Process, owner files:** CloneRoundTrip, LayerRoundTrip and TextRotRoundTrip rewrite the owner's `%LOCALAPPDATA%\Quill\synccursors.json` and `deviceid.txt` in a `finally` even when unchanged (the fix is on branch `harness-quiet-restore`, not here). They were therefore run ONCE, from a disposable copy of this branch's tree with only those restore calls switched off; both files' SHA-256 and last-write times were identical before and after the whole gate, and a byte copy taken first still matched. Disk stayed above 19 GB; the copies were deleted (logs kept); no `Quill.exe` was launched; both `library.json` files and `%LOCALAPPDATA%\Quill\paint` were not touched. The gate's first full attempt had run on `a17f9b4` and was stopped: it showed that SaveRepairProof's `silent` control no longer compiled, which is fixed in `02bc55d`, and the second attempt then showed that `k28read` followed the renamed line only after `1aa3a2e` (62.13).*
 
 *Follow-up: the same gate again on the follow-up code (the commits after it change documents only): the app 0 warnings 0 errors; all 59 DataSafetyProof controls (the 39 above and the 20 new) and the 8 SaveRepairProof controls, each compiled 0 warnings 0 errors and went red, in a disposable copy under `%TEMP%`; the 32 wiring mutants (one disposable copy each; the app built with 0 errors for each); then the 13 harnesses built fresh with `--no-incremental` and run from that output, DataSafetyProof last from a clean `bin`/`obj` (417 PASS, 0 FAIL, exit 0). The three older harnesses that used to rewrite the owner's `synccursors.json` and `deviceid.txt` are fixed on main (`1827fbf`), so this gate ran them in place; both files' SHA-256, size and last-write time were identical before and after the whole gate. Disk stayed above 19 GB; the copies were deleted (logs kept); no `Quill.exe` was launched; neither `library.json` and not `%LOCALAPPDATA%\Quill\paint` was touched.*
+
+*Fix round: the same gate on the code of `8ac017b` (the commits after it change documents only): the app 0 warnings 0 errors; all 69 DataSafetyProof controls and the 8 SaveRepairProof controls (each compiled 0/0 and went red, in a disposable copy under `%TEMP%`), the whole control set three times with identical counts (62.5); the 44 wiring mutants (the 32 earlier and 12 new, one disposable copy each; the app built with 0 errors for each); then the 13 harnesses built fresh with `--no-incremental` and run from that output, DataSafetyProof last from a clean `bin`/`obj` (479 PASS, 0 FAIL, exit 0). PASS lines of the others: CloneRoundTrip 37; ExportRotRoundTrip 37; HandleProof 1; LayerRoundTrip 231; PanelProof 6; PaperProof 5; SaveRepairProof 175; SeatProof 2; TextColourRoundTrip 74; TextRotRoundTrip 25; TrimEngineProof 20; VeilRoundTrip 29. Both library files, `%LOCALAPPDATA%\Quill\paint` and the other owner files were not touched (checked before and after, 62.15). No `Quill.exe` was launched; no screen or mouse automation.*
 
 ### 62.7 NOT ESTABLISHED (needs Windows, a window, or a microphone)
 
@@ -14146,3 +14260,23 @@ The owner merged wave A on 2026-10-21 (main `8864285`) with one screen FAIL and 
 **What this round did not change, and why.** No decision beyond the five items. The recorder's behaviour on a normal Stop is unchanged except that nothing thrown by the release can leave the call. The paint store, the save path, the read path and the settings were not touched. The one new default (the dated safety copy) is labelled in the code and its alternative parked in 62.9 (15); *fix round: the follow-up credited the owner with the "leave" outcome for a stop that threw before finalising ("what the owner's brief asked for, not a default"). That was wrong: the owner's only ruling was "merge now, fix after"; the decision rule came from the orchestrator's brief, and it is now an ORCHESTRATOR DEFAULT in both words and code, with a different content (62.15, item 1).* 62.9 (14) is the proposed scratch-only route to step 12 and (16) the launch-save observation. The launch save with no edit (62.9, 16) is an observation, not a change.
 
 **Honest limits.** The recorder fakes prove the decisions and the guards, not that the real `MediaCapture` stop finalises and commits inside a cross-process `SendMessage`; step 9 is that gate, and it also tells which step threw. The whole-member pins are text: they catch the one-line changes the reviewers found in the members listed and nothing in a member that is not listed. Step 12 stays NOT ESTABLISHED on screen.
+
+
+### 62.15 Fix round: the follow-up review's findings, and what was done
+
+The follow-up (`025cae0`) was reviewed independently (Opus, "holds-with-caveats": 1 major, 5 minors). This is the one fix round the owner's standing rule allows; anything left is parked, not fixed. The branch log was read first: **one commit after `025cae0` already existed** (`4b0b29b`, "step 1 - code only (harness and docs follow)"), the work of an earlier attempt that was cut off. It was diffed against `025cae0` and the worktree was clean: no fault was left mid-mutation, nothing was half-applied. **Kept**: all of its code (`RecorderStop.Run`'s `finished` callback, the `AudioRecorder` step seam `AttachStepsForTest`, `RecordingShutdown.Run` deciding by the file's content, `TakeCommit.Apply`'s `atSessionEnd`, the doc comments naming the rule an ORCHESTRATOR DEFAULT), because on reading it implements exactly the rule below; the only change to it is that the window's `HasAudioContent` is one line so the pin extractor can hold it. **Missing from it, and done here**: the harness (which no longer compiled), the controls (four of which no longer found their text), the pins, the racy checks, section 62, the TODO rows and the screen plan. Commits: `4b0b29b` (kept), then the WIP checkpoints for the harness, the determinism fix and the first documents, then the final commit (subject starts "Data-safety wave A follow-up"). Every finding was re-verified before it was touched.
+
+| # | Finding | Re-verified | Fix | Proof |
+|---|---|---|---|---|
+| 1 | **[major]** The stated rule for a stop that fails BEFORE the file is finalised ("commits nothing and keeps the file": 62.3, 62.14, TODO 12.10, the window's and `TakeFinalised`'s comments) is not what the code does, and the harness proved item 1 against a recorder that throws | **Yes, by reading and by driving the real recorder.** `RecorderStop.Run` swallows every step, so `StopRecordingAsync` cannot throw; the follow-up's `RecordingShutdown.Run` looked at `takeFinalised` only when the stop threw, so a failed finish took the "no exception" branch and the take was COMMITTED, and `TakeCommit` then deleted a zero-byte placeholder (the reviewer's K36b, K36c, K36d, K36f). | **One rule, stated and implemented once (ORCHESTRATOR DEFAULT, from the fix-round brief, not the owner's words; the owner may overrule it, 62.9, 17):** at a session end or a close a take whose file EXISTS WITH AUDIO CONTENT is committed with its real `AudioStartTicks` whether or not finishing or releasing threw or hung; a take with no content is never committed and its file is NEVER deleted at a session end. `RecordingShutdown.Run` decides by `AudioRecorder.HasAudioContent`; `TakeFinalised` and the problem text only word the one `crash.log` line; `TakeCommit.Apply(..., atSessionEnd)`. Code comments, 62.3, 62.14, TODO 12.10 and the screen plan say exactly this. | The harness drives the REAL `AudioRecorder` (compiled in; only its three platform calls are faked) through every shape (62.5 (b), (e)), with the exact `crash.log` line of each compared as a string. Controls: `problemleave` 10 (the reviewer's `X_problem_leave`, green before), `contentignored` 8, `leaveall` 16, `sessiondelete` 1, `nodiscard` 3, `nonote` 6, `uiresetgone` 5, `takeempty` 6, `taketicks` 18, `endsave` 1, `endflush` 1, `releaseunguarded` 10, `finishunguarded` 10; wiring mutants `shutdown_atend_false`, `takehascontent_true`, `takehascontent_false`, `no_resetui`, `finalised_false`, `stillrec_true` |
+| 2 | **[minor 3]** A release that HANGS after the file was finalised commits nothing (`TakeFinalised` was set only after the release), so the next launch adopts the take at tick 0 (K36e) | **Yes**: verdict Leave, page without `AudioFile`, "Recovered" at tick 0 next launch. | The outcome of stop-and-finish is handed to the recorder BEFORE the release starts (`TakeFinalised`, `LastStopProblem` set then and again at the end), and the decision rests on the file, so a hung or throwing release cannot cost the tick; the release stays bounded (2 s at a session end, 4 s at a close). *Honest: the commit happens when the bound runs out, not at the instant finishing completes; the bound is the price of a hang.* | A recorder whose release blocks: while it hangs `TakeFinalised` is already true and the stop has not ended (read off an event); the chain commits within the bound with the real tick and the page on disk names the take. Controls `finishedlate` 6, `recfinishedlate` 3, `recstillrec` 11; wiring `stop_late_publish` |
+| 3 | **[minor 4]** `AudioRecorder.HasAudioContent`, the only test between a finished take and `File.Delete`, is outside every pin and driven check (`Length > 1000000` stayed green and deleted real takes) | **Yes** (the reviewer's `X_hascontent_1mb`: app 0/0, 417/417). | Pinned exactly (with its other consumer `NextTakePath`, `StartRecordingAsync` which binds the real platform calls, and the window's one-line forward); the call sites counted; the harness hands the REAL predicate to `TakeCommit` on all four paths. | 62.5 (c) and (f): 16 path-by-size checks. Controls `hascontent_big` 27, `hascontent_ge` 15, `hascontent_missing` 10; wiring `hascontent_window_big`, `hascontent_rec_big`, `commit_lambda`, `stop_atend_true`, `switch_atend_true`, `nexttake_reuse`, `start_finish_as_stop`, `start_release_noop` |
+| 4 | **[minor 2]** Screen step 9's expected results were not all reachable and could not tell the rule from another (a "threw after finalised" line the recorder cannot write; nothing said for a "finishing the file" line) | **Yes**: the line was unreachable; K36b shows a finish failure committed under a note the plan never mentioned. Also true: the root cause's "the file was finalised" rests only on 71 KB on disk (a swallowed `FinishAsync` failure plus a throwing dispose fits the log equally well). | 62.8 step 9 rewritten around a table: each reachable `crash.log` line (clean, release failed, finishing failed with audio, finishing failed with none, release timed out, finishing timed out with and without audio, the two lines that must never appear) with what `library.json`, the page, the file and the toggle must show, and which outcome is a FAIL. 62.3 no longer says the file was finalised. | The strings in the table are the strings the harness compares (62.5 (e)). The screen run is the gate. |
+| 5 | **[minor 5]** The decision rule is credited to the owner ("owner ruling 2026-10-21", "what the owner's brief asked for, not a default") | **Yes**: the owner's 2026-10-21 answer is "merge now, fix after". | `RecordingShutdown`'s doc, 62.1 item 9, 62.3, 62.9 item 17 and 62.14 say ORCHESTRATOR DEFAULT; the 62.14 sentence is corrected in place. | - |
+| 6 | **[minor 6]** Racy checks fail on controls that cannot reach them, so per-control counts do not reproduce | **Yes** (62.5, "the counts reproduce"). | Waits on the event, the burst made to overlap the first write, the moved-folder step retries an OS hold. | The set of 69 controls run three times: identical counts (62.5). |
+
+**What this round did not change, and why.** No decision beyond the six items. The recorder's behaviour at an ordinary Stop and at a page switch is unchanged. The store, the read path, the veil and the settings were not touched. The one new default (the recording rule) is labelled in the code and its alternative parked in 62.9 (17). Two consequences of the rule are named there rather than hidden: a take whose finish failed may be partial and unplayable and still replaces the page's link (the earlier file stays on disk, unlinked, as with any second take), and a zero-byte placeholder is now left behind at a close.
+
+**Honest limits.** The harness proves the rule and every `crash.log` line against the real `AudioRecorder` with its three platform calls faked; it does not prove what the real `MediaCapture` does or leaves on disk when `FinishAsync` fails or the dispose hangs, inside a cross-process `SendMessage` (screen step 9), nor whether a take committed after a failed finish plays. The pins are text; the stop-flag, predicate-argument and call-site wiring mutants are caught by pins only. Which step threw on 2026-10-20 stays NOT ESTABLISHED. Step 12 stays NOT ESTABLISHED on screen. The reviewer's own harness (`skh4`) was not re-run: its stand-in recorder referenced the removed `FakeRecorder`; its K36 shapes (b, b2, c, d, e, f) are each a scenario here, against the same real recorder.
+
+**Owner files.** Neither `library.json` (`Documents\Quill`, `%LOCALAPPDATA%\LectureInk`) nor anything under `%LOCALAPPDATA%\Quill` (paint above all) was opened by this work; every file test ran under a `%TEMP%` folder it made and removed. `deviceid.txt` and `synccursors.json` have identical size, last-write time and SHA-256 prefix before and after each gate phase. Disposable copies were deleted (logs kept); disk stayed above 29 GB. `Quill.exe` was never launched; no screen, mouse or keyboard automation.
