@@ -55,8 +55,6 @@
            titleswap       - item 4: the folder-not-found title is the newer-copy title
            hintswap        - item 4: the parked-copy hint says the unreadable-copy sentence
            hintclaim       - item 3: the safety-copy hint claims "Nothing has been changed on disk" again
-           stopnofinal     - item 1: a stop that threw AFTER the file was finalised commits nothing
-           stopcommitany   - item 1: a stop that threw BEFORE the file was finalised commits the take anyway
            endsave         - item 1: a throwing recording step skips the session-end save and flush
            endflush        - item 1: a throwing save skips the flush
            releaseunguarded- item 1: the release of the capture is no longer guarded (the screen run's failure)
@@ -64,6 +62,21 @@
            uiresetgone     - item 1: the recorder UI is not reset after a finalised-then-threw stop
            takeempty       - item 1: a take with no content is committed
            taketicks       - item 1: a committed take loses its start tick
+         DataSafety.cs, fix round (the follow-up review; stopnofinal and stopcommitany are retired: they guarded a rule the shipped
+         recorder never reached, because AudioRecorder.StopRecordingAsync never throws)
+           problemleave    - item 1: a take whose stop reported a problem is left instead of committed (the reviewer's X_problem_leave)
+           contentignored  - item 1: the file's content no longer decides: a take with no audio is committed too
+           leaveall        - item 1: a take with audio is never committed at a shutdown
+           sessiondelete   - item 1: a session end deletes the empty placeholder
+           nodiscard       - item 1: an ordinary Stop no longer deletes the empty placeholder
+           finishedlate    - item 2: the outcome of stop-and-finish is no longer handed over before the release
+           nonote          - item 1: the one crash.log line is not written
+         AudioRecorder.cs, fix round
+           hascontent_big  - item 3: HasAudioContent needs more than 1,000,000 bytes (the reviewer's X_hascontent_1mb)
+           hascontent_ge   - item 3: an empty placeholder counts as content
+           hascontent_missing - item 3: a file that is not there counts as content (FileInfo throws, the catch says true)
+           recfinishedlate - item 2: the recorder publishes TakeFinalised only after the release
+           recstillrec     - item 2: the recorder still says it is recording after the stop
          DataSafety.cs
            nocap         - finding 10: no maximum delay on the autosave debounce
            sessionend    - finding 10: a CANCELLED session end is acted on
@@ -344,7 +357,7 @@
                 Replace="{ try { discardEmpty(path); } catch { } }" />
     <MutateFile Condition="'$(Control)' == 'nodiscard'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (!atSessionEnd) { try { discardEmpty(path); } catch { } }"
-                Replace="if (false) { try { discardEmpty(path); } catch { } }" />
+                Replace="if (!atSessionEnd &amp;&amp; startTicks &lt; 0) { try { discardEmpty(path); } catch { } }" />
     <MutateFile Condition="'$(Control)' == 'finishedlate'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="try { finished?.Invoke(new RecorderStopReport(finalised, problems.Count == 0 ? null : string.Join(&quot;; &quot;, problems))); } catch { }"
                 Replace=";" />
