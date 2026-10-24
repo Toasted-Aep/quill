@@ -104,9 +104,12 @@
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
     <HookSrc>..\..\src\Quill\Helpers\SessionEndHook.cs</HookSrc>
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
+    <AudioSrc>..\..\src\Quill\Services\AudioRecorder.cs</AudioSrc>
+    <AudioMut>$(MSBuildProjectDirectory)\obj\mutant\AudioRecorder.cs</AudioMut>
+    <AudioMutated Condition="'$(Control)' == 'hascontent_big' Or '$(Control)' == 'hascontent_ge' Or '$(Control)' == 'hascontent_missing' Or '$(Control)' == 'recfinishedlate' Or '$(Control)' == 'recstillrec'">true</AudioMutated>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind' Or '$(Control)' == 'adoptnote' Or '$(Control)' == 'corruptoverwrite' Or '$(Control)' == 'corruptname' Or '$(Control)' == 'corruptdedupe' Or '$(Control)' == 'corruptmsg' Or '$(Control)' == 'corruptarg' Or '$(Control)' == 'corruptreset'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'stopnofinal' Or '$(Control)' == 'stopcommitany' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -123,6 +126,10 @@
     <Compile Include="$(SafetySrc)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' != 'true'" />
     <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
     <Compile Include="$(SafetyMut)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' == 'true'" />
+    <!-- Fix round (item 3): the REAL AudioRecorder is compiled in, so the harness drives its stop (through the test seam)
+         and its HasAudioContent, the only test between a finished take and File.Delete. -->
+    <Compile Include="$(AudioSrc)" Link="AudioRecorder.cs" Condition="'$(AudioMutated)' != 'true'" />
+    <Compile Include="$(AudioMut)" Link="AudioRecorder.cs" Condition="'$(AudioMutated)' == 'true'" />
   </ItemGroup>
 
   <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
@@ -302,12 +309,6 @@
     <MutateFile Condition="'$(Control)' == 'hintclaim'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="VeilHint.SafetyCopy =&gt; &quot;Quill has not changed or removed any of your files."
                 Replace="VeilHint.SafetyCopy =&gt; &quot;Nothing has been changed on disk. Quill has not changed or removed any of your files." />
-    <MutateFile Condition="'$(Control)' == 'stopnofinal'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="if (finalised)"
-                Replace="if (finalised &amp;&amp; false)" />
-    <MutateFile Condition="'$(Control)' == 'stopcommitany'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="if (finalised)"
-                Replace="if (finalised || true)" />
     <MutateFile Condition="'$(Control)' == 'endsave'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="try { commitRecording(); } catch (Exception ex) { first = ex; }"
                 Replace="commitRecording();" />
@@ -321,14 +322,51 @@
                 Find="catch (Exception ex) { problems.Add($&quot;finishing the file:"
                 Replace="catch (InvalidProgramException ex) { problems.Add($&quot;finishing the file:" />
     <MutateFile Condition="'$(Control)' == 'uiresetgone'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, elapsedBeforeStop, !Still(stillRecording));"
-                Replace="return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, elapsedBeforeStop, false);" />
+                Find="return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, resetUi);"
+                Replace="return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, false);" />
     <MutateFile Condition="'$(Control)' == 'takeempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (!hasContent(path))"
                 Replace="if (false &amp;&amp; !hasContent(path))" />
     <MutateFile Condition="'$(Control)' == 'taketicks'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="page.AudioStartTicks = startTicks;"
                 Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'problemleave'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (content)"
+                Replace="if (content &amp;&amp; cause == null)" />
+    <MutateFile Condition="'$(Control)' == 'contentignored'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (content)"
+                Replace="if (content || true)" />
+    <MutateFile Condition="'$(Control)' == 'leaveall'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (content)"
+                Replace="if (content &amp;&amp; false)" />
+    <MutateFile Condition="'$(Control)' == 'sessiondelete'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!atSessionEnd) { try { discardEmpty(path); } catch { } }"
+                Replace="{ try { discardEmpty(path); } catch { } }" />
+    <MutateFile Condition="'$(Control)' == 'nodiscard'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!atSessionEnd) { try { discardEmpty(path); } catch { } }"
+                Replace="if (false) { try { discardEmpty(path); } catch { } }" />
+    <MutateFile Condition="'$(Control)' == 'finishedlate'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { finished?.Invoke(new RecorderStopReport(finalised, problems.Count == 0 ? null : string.Join(&quot;; &quot;, problems))); } catch { }"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'nonote'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (cause != null) Safe(note,"
+                Replace="if (false &amp;&amp; cause != null) Safe(note," />
+    <!-- AudioRecorder.cs, fix round -->
+    <MutateFile Condition="'$(Control)' == 'hascontent_big'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 0;"
+                Replace="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 1000000;" />
+    <MutateFile Condition="'$(Control)' == 'hascontent_ge'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 0;"
+                Replace="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt;= 0;" />
+    <MutateFile Condition="'$(Control)' == 'hascontent_missing'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 0;"
+                Replace="return new FileInfo(path).Length &gt; 0;" />
+    <MutateFile Condition="'$(Control)' == 'recfinishedlate'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="done =&gt; { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; });"
+                Replace="null);" />
+    <MutateFile Condition="'$(Control)' == 'recstillrec'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="        _isRecording = false;"
+                Replace="        _isRecording = true;" />
   </Target>
 
 </Project>

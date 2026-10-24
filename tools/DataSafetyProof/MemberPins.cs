@@ -7,6 +7,10 @@
 //     DataSafetyProof.exe --members
 // to print the current text of every pinned member, review it, and paste it over the entry here. The pins catch
 // deletion, gross edits and added lines; the SCREEN RUN is still the wiring gate.
+//
+// Fix round: AudioRecorder.HasAudioContent (the only test between a finished take and File.Delete), its other consumer
+// NextTakePath, and StartRecordingAsync (which binds the real platform calls the harness fakes) are pinned too, as is the
+// window's one-line HasAudioContent that every commit path hands TakeCommit.Apply.
 namespace Quill.Tools;
 
 internal static class MemberPins
@@ -233,12 +237,13 @@ internal static class MemberPins
                 elapsedBeforeStop: _audioRecorder.ElapsedTime,
                 startStop: () => Task.Run(() => _audioRecorder.StopRecordingAsync()),
                 takeFinalised: () => _audioRecorder.TakeFinalised,
+                takeHasContent: () => _recordingPath != null && HasAudioContent(_recordingPath),
                 stillRecording: () => _audioRecorder.IsRecording,
                 stopProblem: () => _audioRecorder.LastStopProblem,
                 timeoutMs: timeoutMs,
                 note: LibraryStore.LogNote);
             resetUi = verdict.ResetRecorderUi;
-            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration);
+            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration, atSessionEnd: true);
         }
         catch (Exception ex)
         {
@@ -260,8 +265,8 @@ internal static class MemberPins
         catch { }
     }
 """),
-        new Pin("MainWindow.CommitRecordedTake", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordedTake(TimeSpan duration)", """
-    private void CommitRecordedTake(TimeSpan duration)
+        new Pin("MainWindow.CommitRecordedTake", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd)", """
+    private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd)
     {
         var page = _recordingPage;
         var path = _recordingPath;
@@ -269,7 +274,7 @@ internal static class MemberPins
         _recordingPage = null;
         _recordingPath = null;
         var done = TakeCommit.Apply(page, path, ticks, HasAudioContent,
-            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); });
+            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); }, atSessionEnd);
         if (done.Kind == TakeCommitKind.Discarded)
         {
             ShowStatus(done.HadRecording
@@ -283,6 +288,9 @@ internal static class MemberPins
             ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(done.Previous)}."
             : $"Recording saved ({duration.TotalSeconds:F0}s).");
     }
+"""),
+        new Pin("MainWindow.HasAudioContent (the one predicate behind every commit path)", "src/Quill/MainWindow.xaml.cs", "private static bool HasAudioContent(string path) => Quill.Services.AudioRecorder.HasAudioContent(path);", """
+    private static bool HasAudioContent(string path) => Quill.Services.AudioRecorder.HasAudioContent(path);
 """),
         new Pin("SessionEndHook constructor", "src/Quill/Helpers/SessionEndHook.cs", "public SessionEndHook(IntPtr hwnd, Action<uint, long> onMessage)", """
     public SessionEndHook(IntPtr hwnd, Action<uint, long> onMessage)
@@ -323,20 +331,121 @@ internal static class MemberPins
         try { RemoveWindowSubclass(_hwnd, _proc, SubclassId); } catch { }
     }
 """),
+        new Pin("AudioRecorder.HasAudioContent (the only test between a finished take and File.Delete)", "src/Quill/Services/AudioRecorder.cs", "public static bool HasAudioContent(string path)", """
+    public static bool HasAudioContent(string path)
+    {
+        try { return File.Exists(path) && new FileInfo(path).Length > 0; }
+        catch { return true; }
+    }
+"""),
+        new Pin("AudioRecorder.NextTakePath (its other consumer: a take with content is never written over)", "src/Quill/Services/AudioRecorder.cs", "public static string NextTakePath(string dir, Guid pageId)", """
+    public static string NextTakePath(string dir, Guid pageId)
+    {
+        var first = Path.Combine(dir, $"{pageId}.m4a");
+        if (!HasAudioContent(first)) return first;
+        for (int i = 2; i < 1000; i++)
+        {
+            var p = Path.Combine(dir, $"{pageId}-take{i}.m4a");
+            if (!HasAudioContent(p)) return p;
+        }
+        return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
+    }
+"""),
+        new Pin("AudioRecorder.StartRecordingAsync (binds the real platform calls the stop runs; the harness fakes them)", "src/Quill/Services/AudioRecorder.cs", "public async Task StartRecordingAsync(string filePath)", """
+    public async Task StartRecordingAsync(string filePath)
+    {
+        if (_isRecording) return;
+        TakeFinalised = false;
+        LastStopProblem = null;
+
+        // Ensure directory exists
+        var dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        // MediaCapture needs the target file to already exist, but creating it
+        // must never destroy a take that is already there: the old code wrote an
+        // empty file unconditionally, so tapping record a second time truncated
+        // the previous recording to zero bytes BEFORE the microphone was even
+        // opened — unrecoverable even if the user stopped immediately.
+        // Only ever create a missing (or already-empty) file; anything with
+        // content in it is refused, and the caller records to a new path.
+        if (File.Exists(filePath))
+        {
+            long existing;
+            try { existing = new FileInfo(filePath).Length; }
+            catch { existing = -1; }   // cannot tell: assume occupied
+            if (existing != 0)
+                throw new InvalidOperationException(
+                    "A recording already exists at this path. Record to a new file instead.");
+        }
+        else
+        {
+            File.WriteAllBytes(filePath, Array.Empty<byte>());
+        }
+
+        _mediaCapture = new MediaCapture();
+        var settings = new MediaCaptureInitializationSettings
+        {
+            StreamingCaptureMode = StreamingCaptureMode.Audio,
+            MediaCategory = MediaCategory.Speech
+        };
+
+        try
+        {
+            await _mediaCapture.InitializeAsync(settings);
+        }
+        catch (Exception ex)
+        {
+            _mediaCapture.Dispose();
+            _mediaCapture = null;
+            throw new InvalidOperationException("Failed to initialize audio capture device. Ensure microphone access is enabled.", ex);
+        }
+        var capture = _mediaCapture;
+        _releaseCapture = capture.Dispose;
+
+        // Windows has no MP3 *encoder* for MediaCapture — recording to MP3
+        // throws at runtime on most machines. AAC in an .m4a container is the
+        // supported, efficient choice (#55).
+        var profile = MediaEncodingProfile.CreateM4a(AudioEncodingQuality.Medium);
+        var file = await StorageFile.GetFileFromPathAsync(filePath);
+
+        try
+        {
+            var recording = await _mediaCapture.PrepareLowLagRecordToStorageFileAsync(profile, file);
+            _mediaRecording = recording;
+            _stopStep = async () => await recording.StopAsync();
+            _finishStep = async () => await recording.FinishAsync();
+            await recording.StartAsync();
+            
+            _isRecording = true;
+            _startTime = DateTime.UtcNow;
+            RecordingStartTicks = DateTime.UtcNow.Ticks;
+
+            _timer = new System.Threading.Timer(OnTimerTick, null, 1000, 1000);
+        }
+        catch (Exception)
+        {
+            try { Cleanup(); } catch { }
+            throw;
+        }
+    }
+"""),
         new Pin("AudioRecorder.StopRecordingAsync", "src/Quill/Services/AudioRecorder.cs", "public async Task<TimeSpan> StopRecordingAsync()", """
     public async Task<TimeSpan> StopRecordingAsync()
     {
         if (!_isRecording) return TimeSpan.Zero;
 
         var duration = ElapsedTime;
-        var recording = _mediaRecording;
 
         // Follow-up (screen step 9): every step is guarded on its own and nothing thrown by the release can leave this
-        // method, so the caller always gets its duration back and a finalised take is always committed (RecorderStop).
-        var report = await RecorderStop.Run(
-            recording == null ? null : async () => await recording.StopAsync(),
-            recording == null ? null : async () => await recording.FinishAsync(),
-            Cleanup);
+        // method, so the caller always gets its duration back (it NEVER throws; a failure is only in TakeFinalised /
+        // LastStopProblem). Follow-up fix round: the outcome of stop-and-finish is published BEFORE the release starts, so a
+        // release that hangs cannot hide that the file was finished.
+        var report = await RecorderStop.Run(_stopStep, _finishStep, Cleanup,
+            done => { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; });
         TakeFinalised = report.Finalised;
         LastStopProblem = report.Problem;
         return duration;
@@ -347,12 +456,15 @@ internal static class MemberPins
     {
         _isRecording = false;
         var timer = _timer;
-        var capture = _mediaCapture;
+        var release = _releaseCapture;
         _timer = null;
         _mediaRecording = null;
         _mediaCapture = null;
+        _stopStep = null;
+        _finishStep = null;
+        _releaseCapture = null;
         try { timer?.Dispose(); }
-        finally { capture?.Dispose(); }
+        finally { release?.Invoke(); }
     }
 """),
         new Pin("AudioRecorder.Dispose", "src/Quill/Services/AudioRecorder.cs", "public void Dispose()", """

@@ -12796,8 +12796,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private string? _recordingPath;
     private long _recordingStartTicks;
 
-    private static bool HasAudioContent(string path) =>
-        Quill.Services.AudioRecorder.HasAudioContent(path);
+    private static bool HasAudioContent(string path) => Quill.Services.AudioRecorder.HasAudioContent(path);
 
     /// <summary>Finding 11 (orchestrator default 2): closing the window while a
     /// recording was running lost it, because the page was linked to its take only
