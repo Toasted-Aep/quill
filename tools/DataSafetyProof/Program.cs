@@ -43,6 +43,15 @@
 //                   (AudioTakeAdoption.Announce) driven over every load-stop state.
 //   7.  SOURCE PINS they catch deletion, gross edits and some added calls; they do
 //                   not prove the wiring. The SCREEN RUN is the wiring gate.
+//   FIX ROUND (the follow-up's review): the shutdown stop is driven through the REAL AudioRecorder (AudioRecorder.cs is
+//                   compiled in; only the three platform calls of a stop are faked, by RecorderRig, through the class's
+//                   test seam), so the checks run against the contract the app ships (StopRecordingAsync never throws; a
+//                   failure is only in TakeFinalised / LastStopProblem). The rule under test is an ORCHESTRATOR DEFAULT (the
+//                   owner may overrule it): at a session end a take whose file has audio is committed with its real tick
+//                   whatever the stop did (finishing threw, the release threw or hung), one with none is neither committed
+//                   nor deleted. AudioRecorder.HasAudioContent, the only test before File.Delete, is the real one at every
+//                   commit path (Stop, page switch, close, session end) and is pinned. Checks on the in-flight signal wait
+//                   on the event (WaitFor), never on the clock, so a control's failing-check count reproduces.
 //
 // NEGATIVE CONTROLS (see the .csproj): -p:Control=<name> compiles a mutated copy of
 // the shipping file with one fix switched off; each must compile and turn red the
@@ -176,6 +185,37 @@ string[] Snapshot(string root) =>
             .Select(f => Path.GetRelativePath(root, f)).OrderBy(x => x, StringComparer.Ordinal).ToArray()
         : Array.Empty<string>();
 FileStream Hold(string p) => new(p, FileMode.Open, FileAccess.Read, FileShare.None);
+
+// FIX ROUND (item 6): the harness waits on the EVENT, never on the clock. LibraryStore raises the "write over" signal AFTER it
+// has completed the task Flush waits on (WriterLoop: done.TrySetResult(); RaiseWriteInFlight(false)), so Flush can return
+// before the false event has been delivered. A check that read the list straight after Flush, or cleared it, raced the
+// writer thread, and so did every negative control that reached it (the counts in 62.5 did not reproduce). The handler pulses,
+// WaitFor blocks on the pulse until the condition holds; the 10 s is only the bound after which the CHECK fails instead of hanging.
+void Raise(List<bool> events, bool on) { lock (events) { events.Add(on); Monitor.PulseAll(events); } }
+bool WaitFor(List<bool> events, Func<bool> ready)
+{
+    var end = DateTime.UtcNow.AddSeconds(10);
+    lock (events)
+    {
+        while (!ready())
+        {
+            var left = end - DateTime.UtcNow;
+            if (left <= TimeSpan.Zero) return false;
+            Monitor.Wait(events, left);
+        }
+        return true;
+    }
+}
+// A directory move can be refused for a moment by the OS (a virus scanner or the indexer holding a file that was just
+// written). That is scaffolding between two steps of a case, not what the case checks, so it is retried; any other failure surfaces.
+void MoveDir(string from, string to)
+{
+    for (int i = 0; ; i++)
+    {
+        try { Directory.Move(from, to); return; }
+        catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && i < 100) { Thread.Sleep(100); }
+    }
+}
 string Marker(Library l) => l.Notebooks.Count > 0 ? l.Notebooks[0].Name : "(no notebooks)";
 
 try
@@ -261,7 +301,7 @@ Run("f10 in flight", () =>
     Check("f10: the case library loads", !LibraryStore.LoadFailed && Marker(lib) == "A", LibraryStore.LoadError ?? "ok");
     LibraryStore.EnableSaving();
     var events = new List<bool>();
-    void Handler(bool on) { lock (events) events.Add(on); }
+    void Handler(bool on) => Raise(events, on);
     LibraryStore.WriteInFlightChanged += Handler;
     Check("f10: idle, nothing is in flight", !LibraryStore.WriteInFlight);
     using (var hold = Hold(libPath))
@@ -273,12 +313,14 @@ Run("f10 in flight", () =>
         LibraryStore.Flush();
     }
     Check("f10: ...and not once the write is over (parked, but over)", !LibraryStore.WriteInFlight);
-    lock (events) Check("f10: the signal went true then false, once each", events.SequenceEqual(new[] { true, false }),
+    bool pair1 = WaitFor(events, () => events.Count >= 2);
+    lock (events) Check("f10: the signal went true then false, once each", pair1 && events.SequenceEqual(new[] { true, false }),
                         string.Join(",", events));
     lock (events) events.Clear();
     LibraryStore.Save(lib);
     LibraryStore.Flush();
-    lock (events) Check("f10: an ordinary save raises the same pair", events.SequenceEqual(new[] { true, false }), string.Join(",", events));
+    bool pair2 = WaitFor(events, () => events.Count >= 2);
+    lock (events) Check("f10: an ordinary save raises the same pair", pair2 && events.SequenceEqual(new[] { true, false }), string.Join(",", events));
     LibraryStore.WriteInFlightChanged -= Handler;
 });
 
@@ -481,16 +523,24 @@ Run("f10 write queue", () =>
     var lib = LibraryStore.Load();
     LibraryStore.EnableSaving();
     var events = new List<bool>();
-    void Handler(bool on) { lock (events) events.Add(on); }
+    void Handler(bool on) => Raise(events, on);
     LibraryStore.WriteInFlightChanged += Handler;
 
-    // healthy disk: a burst of saves ends with the LAST one on disk, never an older one
-    for (int i = 0; i < 6; i++) LibraryStore.Save(Lib("BURST-" + i));
+    // a burst of saves ends with the LAST one on disk, never an older one. Fix round (item 6): the burst must arrive while the
+    // first write is still in progress, and that is made so rather than hoped for: library.json is held, so the first write's
+    // first promote fails at once and the writer sleeps before its next try, the six saves take microseconds, and the hold is
+    // released well inside that wait (the retries run for ~0.9 s). Without the hold a fast disk could finish each write before the
+    // next save and a "keep the oldest" writer would pass by luck (control oldestwins gave 1 or 2 failing checks).
+    using (var burstHold = Hold(libPath))
+    {
+        for (int i = 0; i < 6; i++) LibraryStore.Save(Lib("BURST-" + i));
+    }
     LibraryStore.Flush();
     Check("f10 queue: after a burst of six saves library.json holds the LAST one",
           Marker(JsonSerializer.Deserialize<Library>(File.ReadAllText(libPath))!) == "BURST-5");
+    bool matched = WaitFor(events, () => events.Count >= 2 && events.Count(x => x) == events.Count(x => !x));
     Check("f10 queue: ...nothing is in flight and the signal came in matched pairs ending false",
-          !LibraryStore.WriteInFlight && events.Count >= 2 && events.Count % 2 == 0 && events.Last() == false &&
+          matched && !LibraryStore.WriteInFlight && events.Count % 2 == 0 && events.Last() == false &&
           events.Count(x => x) == events.Count(x => !x), string.Join(",", events));
 
     // the case that piles up: library.json held open, so every write spends about 1 s in its retries, while saves keep coming
@@ -517,7 +567,8 @@ Run("f10 write queue", () =>
               File.Exists(pend) && Marker(JsonSerializer.Deserialize<Library>(File.ReadAllText(pend))!) == "STATE-7");
     }
     Check("f10 queue: ...and the held library.json is byte-for-byte what it was (read after the hold is released)", Sha(libPath) == held);
-    lock (events) Check("f10 queue: the in-flight signal went true once and false once for the whole held burst", events.SequenceEqual(new[] { true, false }), string.Join(",", events));
+    bool heldPair = WaitFor(events, () => events.Count >= 2);
+    lock (events) Check("f10 queue: the in-flight signal went true once and false once for the whole held burst", heldPair && events.SequenceEqual(new[] { true, false }), string.Join(",", events));
     // the writer is not stuck: a save after the hold is released lands, and removes the copy this session parked
     LibraryStore.Save(Lib("STATE-FINAL")); LibraryStore.Flush();
     Check("f10 queue: after the hold is released the next save lands in library.json (a new writer starts)",
@@ -1575,7 +1626,7 @@ Run("f11 round 2: Load, the saved file, and a moved folder", () =>
     p2.AudioFile = Path.Combine(A, "audio", $"{p2.Id}-take2.m4a");
     File.WriteAllText(p1.AudioFile, "audio 1"); File.WriteAllText(p2.AudioFile, "audio 2");
     WriteLib(Path.Combine(A, "library.json"), Lib("MOVED-FOLDER", p1, p2, p3));
-    Directory.Move(A, B);                                   // the folder moved; the pages still say A\audio\...
+    MoveDir(A, B);                                          // the folder moved; the pages still say A\audio\...
     WriteSettings(anchor2, B);
     ResetStore(anchor2);
     var moved = LibraryStore.Load();
@@ -1593,7 +1644,7 @@ Run("f11 round 2: Load, the saved file, and a moved folder", () =>
     // the second PC: the same library.json opened under yet another path flips the paths again, ticks still kept
     LibraryStore.EnableSaving(); LibraryStore.Save(moved); LibraryStore.Flush();
     string C = Path.Combine(root2, "C");
-    Directory.Move(B, C);
+    MoveDir(B, C);
     WriteSettings(anchor2, C);
     ResetStore(anchor2);
     var again = LibraryStore.Load();
