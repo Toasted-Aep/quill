@@ -183,6 +183,18 @@ internal static class Program
         Check("[1d] PlainTextToRtf round-trips identically through RtfRunParser.Parse",
             parsedPlain == roundTripInput,
             $"parsed='{parsedPlain.Replace("\n", "\\n")}'");
+
+        string multiWordFontRtf =
+            "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Segoe UI;}}\\f0\\fs36 MultiWord\\par}";
+        string plainMw = TableOps.RtfToPlainText(multiWordFontRtf, out float fsMw, out string ffMw);
+        var mwCellA = new TextElement { Rtf = multiWordFontRtf };
+        var mwCellB = new TextElement { Rtf = TableOps.PlainTextToRtf("Second", "Lora", 12f) };
+        string mergedMwRtf = TableOps.BuildMergedRtf(new[] { mwCellA, mwCellB }, mwCellA, "Lora");
+        string mergedMwPlain = TableOps.RtfToPlainText(mergedMwRtf, out float fsMergedMw, out string ffMergedMw);
+        Check("[1e] RtfToPlainText and BuildMergedRtf preserve multi-word font family ('Segoe UI') and font size (18pt)",
+            plainMw == "MultiWord" && Math.Abs(fsMw - 18f) < 0.01f && ffMw == "Segoe UI" &&
+            mergedMwPlain == "MultiWord Second" && Math.Abs(fsMergedMw - 18f) < 0.01f && ffMergedMw == "Segoe UI",
+            $"ff='{ffMergedMw}', fs={fsMergedMw}, plain='{mergedMwPlain}'");
     }
 
     private static void TestMergeCellsAndUndoRedo()
@@ -262,7 +274,16 @@ internal static class Program
         c11.Rtf = TableOps.PlainTextToRtf("DonorOnly", "Lora");
         TableOps.MergeCells(page, table, new[] { c10, c11 }, undo, "Lora");
         bool donorTaken = TableOps.RtfToPlainText(c10.Rtf) == "DonorOnly";
+        // Simulate InkSurface.Undo(): FlushAndDisarmTexts tears down _textUi before UndoManager.Undo(page)
+        // so RebuildTextLayer's FlushTexts(releasing: true) cannot see a stale box for c10 when c10.Rtf is restored to "".
+        var simulatedTextUi = new Dictionary<Guid, string> { [c10.Id] = c10.Rtf };
+        simulatedTextUi.Clear(); // FlushAndDisarmTexts clears _textUi
         undo.Undo(page);
+        if (simulatedTextUi.TryGetValue(c10.Id, out string? staleLive) &&
+            TextFlushPolicy.ShouldWriteBack(c10.Rtf, false, false, null, staleLive))
+        {
+            c10.Rtf = staleLive;
+        }
         bool donorUndone = string.IsNullOrEmpty(TableOps.RtfToPlainText(c10.Rtf)) &&
                            TableOps.RtfToPlainText(c11.Rtf) == "DonorOnly" &&
                            page.Texts.Contains(c11);
@@ -433,6 +454,27 @@ internal static class Program
         Check("[4e] HeaderRowAction has TouchesText=true and flips cleanly through Undo and Redo",
             touchesText && undoStateOk && redoStateOk && initialRestored,
             $"touchesText={touchesText}, undoOk={undoStateOk}, redoOk={redoStateOk}, initialRestored={initialRestored}");
+
+        // [4f] Editing a header cell while HeaderRow is ON (where RichEditBox emits \b from StampHeaderBold):
+        // StripHeaderStampedBoldFromRtf removes machine-stamped \b/\b0/\b1 while preserving \{, \}, and \\b,
+        // so toggling HeaderRow OFF afterwards unbolds the edited cell cleanly.
+        TableOps.ToggleHeaderRow(page, table, undo); // ON
+        bool hadBoldBeforeStamp = TableOps.HasBoldRuns(c00.Rtf); // false
+        string liveEditedWithStampedBold =
+            "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}{\\colortbl;\\red20\\green20\\blue19;}" +
+            "\\pard\\cf1\\b\\f0\\fs32 Header \\{A\\} a\\\\b c\\b0\\par}";
+        if (!hadBoldBeforeStamp)
+            c00.Rtf = TableOps.StripHeaderStampedBoldFromRtf(liveEditedWithStampedBold);
+        bool boldWhileHeaderOn = TableOps.ParseCellRuns(page, c00).SelectMany(l => l).All(r => r.Bold);
+        TableOps.ToggleHeaderRow(page, table, undo); // OFF
+        var runsAfterStampedEditOff = TableOps.ParseCellRuns(page, c00).SelectMany(l => l).ToList();
+        bool unboldedWhenOff = runsAfterStampedEditOff.Count > 0 &&
+                               runsAfterStampedEditOff.All(r => !r.Bold) &&
+                               string.Concat(runsAfterStampedEditOff.Select(r => r.Text)) == "Header {A} a\\b c" &&
+                               !TableOps.HasBoldRuns(c00.Rtf);
+        Check("[4f] StripHeaderStampedBoldFromRtf strips StampHeaderBold's \\b on flush so HeaderRow OFF unbolds edited header cells",
+            !hadBoldBeforeStamp && boldWhileHeaderOn && unboldedWhenOff,
+            $"boldWhileOn={boldWhileHeaderOn}, unboldedWhenOff={unboldedWhenOff}, text='{TableOps.RtfToPlainText(c00.Rtf)}'");
     }
 
     private static void TestInkSurfaceWiring()
@@ -443,12 +485,20 @@ internal static class Program
         bool mergeWired = inkSurface.Contains("TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts)");
         bool splitWired = inkSurface.Contains("TableOps.SplitCell(_page, table, selected, UndoManager, FlushAndDisarmTexts)");
         bool headerWired = inkSurface.Contains("TableOps.ToggleHeaderRow(_page, table, UndoManager, FlushAndDisarmTexts)");
-        bool headerBuildUiWired = inkSurface.Contains("if (isHeaderCell) StampHeaderBold(box);");
+        bool headerBuildUiWired = inkSurface.Contains("StampHeaderBold(box);") &&
+                                  inkSurface.Contains("TableOps.StripHeaderStampedBoldFromRtf(toStore)");
         bool headerExportWired = inkSurface.Contains("TableOps.ParseCellRuns(_page, t, 16f, \"Lora\")");
+        bool disarmClearsUi = inkSurface.Contains("private void FlushAndDisarmTexts()") &&
+                              inkSurface.IndexOf("_textUi.Clear();", inkSurface.IndexOf("private void FlushAndDisarmTexts()", StringComparison.Ordinal), StringComparison.Ordinal) <
+                              inkSurface.IndexOf("public void RebuildTextLayer()", StringComparison.Ordinal);
+        int selIdx = inkSurface.IndexOf("public List<TextElement> GetSelectedTableCells", StringComparison.Ordinal);
+        int selTextsLoop = selIdx >= 0 ? inkSurface.IndexOf("foreach (var t in _selTexts)", selIdx, StringComparison.Ordinal) : -1;
+        int activeBoxCheck = selIdx >= 0 ? inkSurface.IndexOf("ActiveTextBox != null", selIdx, StringComparison.Ordinal) : -1;
+        bool selTextsPrioritized = selIdx >= 0 && selTextsLoop > selIdx && activeBoxCheck > selTextsLoop;
 
-        Check("[5a] InkSurface routes merge, split, header-row toggle, live UI bolding, and vector export through TableOps",
-            mergeWired && splitWired && headerWired && headerBuildUiWired && headerExportWired,
-            $"merge={mergeWired}, split={splitWired}, header={headerWired}, uiBold={headerBuildUiWired}, export={headerExportWired}");
+        Check("[5a] InkSurface routes merge, split, header-row toggle, live UI bolding, UI teardown, and cell selection through TableOps",
+            mergeWired && splitWired && headerWired && headerBuildUiWired && headerExportWired && disarmClearsUi && selTextsPrioritized,
+            $"merge={mergeWired}, split={splitWired}, header={headerWired}, uiBold={headerBuildUiWired}, export={headerExportWired}, disarmClearsUi={disarmClearsUi}, selTextsFirst={selTextsPrioritized}");
     }
 
     private static void TestBoundaryAndEdgeCases()
@@ -505,5 +555,38 @@ internal static class Program
         Check("[6d] Pre-existing \\b in row-0 cell RTF is preserved after toggling HeaderRow ON then OFF",
             allBoldWhenOn && preBoldPreservedWhenOff && c00.Rtf == preBoldRtf,
             $"allBoldWhenOn={allBoldWhenOn}, preBoldPreservedWhenOff={preBoldPreservedWhenOff}");
+
+        // [6e] No-op MergeCells / SplitCell does NOT invoke flushLiveTexts (preserving live reach latch):
+        int noopFlushCount = 0;
+        bool noopMerge1 = TableOps.MergeCells(page, table, new[] { c00 }, undo, "Lora", () => noopFlushCount++);
+        bool noopSplit1 = TableOps.SplitCell(page, table, new[] { c00 }, undo, () => noopFlushCount++);
+        bool noopSplit2 = TableOps.SplitCell(page, table, new[] { c00, c01 }, undo, () => noopFlushCount++);
+        Check("[6e] No-op MergeCells (<2 cells) and no-op SplitCell (1x1 or >1 cells) do not disarm live text boxes",
+            !noopMerge1 && !noopSplit1 && !noopSplit2 && noopFlushCount == 0,
+            $"noopFlushCount={noopFlushCount}");
+
+        // [6f] Rectangular closure in MergeCells: merging a 1x2 cell (0,0)+(1,0) with (0,1) also absorbs (1,1):
+        var (pageRect, tableRect, _) = BuildTablePage(2, 2);
+        var undoRect = new UndoRedoManager();
+        var r00 = pageRect.Texts.Single(t => t.TableRow == 0 && t.TableCol == 0);
+        var r01 = pageRect.Texts.Single(t => t.TableRow == 0 && t.TableCol == 1);
+        var r10 = pageRect.Texts.Single(t => t.TableRow == 1 && t.TableCol == 0);
+        var r11 = pageRect.Texts.Single(t => t.TableRow == 1 && t.TableCol == 1);
+        r00.Rtf = TableOps.PlainTextToRtf("A", "Lora");
+        r01.Rtf = TableOps.PlainTextToRtf("B", "Lora");
+        r10.Rtf = TableOps.PlainTextToRtf("C", "Lora");
+        r11.Rtf = TableOps.PlainTextToRtf("D", "Lora");
+        TableOps.MergeCells(pageRect, tableRect, new[] { r00, r10 }, undoRect, "Lora"); // r00 is now 1x2 (colSpan=1, rowSpan=2)
+        bool rectMerged = TableOps.MergeCells(pageRect, tableRect, new[] { r00, r01 }, undoRect, "Lora");
+        bool rectClean = rectMerged && pageRect.Texts.Count == 1 && pageRect.Texts[0] == r00 &&
+                         r00.CellColSpan == 2 && r00.CellRowSpan == 2 &&
+                         TableOps.RtfToPlainText(r00.Rtf) == "A C B D";
+        undoRect.Undo(pageRect);
+        bool rectUndoClean = pageRect.Texts.Count == 3 && pageRect.Texts.Contains(r01) && pageRect.Texts.Contains(r11) &&
+                             r00.CellColSpan == 1 && r00.CellRowSpan == 2 &&
+                             TableOps.RtfToPlainText(r00.Rtf) == "A C";
+        Check("[6f] MergeCells closes bounding rectangle over covered cells (no orphan overlapping cell) and Undo restores them",
+            rectClean && rectUndoClean,
+            $"rectClean={rectClean}, rectUndoClean={rectUndoClean}, countAfterMerge={pageRect.Texts.Count}");
     }
 }

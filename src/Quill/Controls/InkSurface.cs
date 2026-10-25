@@ -1033,6 +1033,7 @@ public sealed class InkSurface : UserControl
     /// restore's extra paragraph never reaches the model. Cleared with the
     /// reach latches, by every path that clears them.</summary>
     private readonly Dictionary<Guid, string> _trimRefused = new();
+    private readonly HashSet<Guid> _headerBoldStamped = new();
 
     /// <summary>§50: the box has been reached, so record what its document looked
     /// like at that moment. Once per build — a second focus must not move the
@@ -1120,21 +1121,31 @@ public sealed class InkSurface : UserControl
                 else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
                     GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
             }
-            if (toStore != null) model.Rtf = toStore;
+            if (toStore != null)
+            {
+                if (_headerBoldStamped.Contains(id))
+                    toStore = TableOps.StripHeaderStampedBoldFromRtf(toStore);
+                model.Rtf = toStore;
+            }
         }
     }
 
     /// <summary>Flushes live text boxes prior to an operation that mutates
     /// <see cref="TextElement.Rtf"/> in the model and then rebuilds the text
-    /// layer, clearing the reach/touch latches so <see cref="RebuildTextLayer"/>'s
-    /// own flush does not overwrite the newly mutated model RTF with the stale
-    /// pre-operation <c>RichEditBox</c> document.</summary>
+    /// layer, clearing the live UI map and reach/touch latches so
+    /// <see cref="RebuildTextLayer"/>'s own flush does not overwrite the newly
+    /// mutated model RTF with the stale pre-operation <c>RichEditBox</c> document.</summary>
     private void FlushAndDisarmTexts()
     {
         FlushTexts(releasing: true);
+        _textLayer.Children.Clear();
+        _textUi.Clear();
         _textReached.Clear();
         _textTouched.Clear();
         _trimRefused.Clear();
+        _headerBoldStamped.Clear();
+        ActiveTextBox = null;
+        LastTextBox = null;
     }
 
     // =======================================================================
@@ -9215,17 +9226,14 @@ public sealed class InkSurface : UserControl
     public List<TextElement> GetSelectedTableCells(ShapeElement table)
     {
         var list = new List<TextElement>();
-        if (ActiveTextBox != null && _textUi.FirstOrDefault(x => x.Value.Box == ActiveTextBox) is var pair && pair.Value.Box != null)
+        foreach (var t in _selTexts)
+        {
+            if (t.TableId == table.Id) list.Add(t);
+        }
+        if (list.Count == 0 && ActiveTextBox != null && _textUi.FirstOrDefault(x => x.Value.Box == ActiveTextBox) is var pair && pair.Value.Box != null)
         {
             var t = _page?.Texts.FirstOrDefault(x => x.Id == pair.Key);
             if (t != null && t.TableId == table.Id) list.Add(t);
-        }
-        if (list.Count == 0)
-        {
-            foreach (var t in _selTexts)
-            {
-                if (t.TableId == table.Id) list.Add(t);
-            }
         }
         return list;
     }
@@ -9423,6 +9431,7 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return;
         ClearSelection();
+        ActiveTextBox = null;
         foreach (var t in _page.Texts.Where(t => t.TableId == table.Id && t.TableRow == row))
             _selTexts.Add(t);
         RecomputeSelectionBounds();
@@ -9433,6 +9442,7 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return;
         ClearSelection();
+        ActiveTextBox = null;
         foreach (var t in _page.Texts.Where(t => t.TableId == table.Id && t.TableCol == col))
             _selTexts.Add(t);
         RecomputeSelectionBounds();
@@ -9863,6 +9873,7 @@ public sealed class InkSurface : UserControl
         _textReached.Clear();
         _textTouched.Clear();
         _trimRefused.Clear();   // 56.9: the release is over
+        _headerBoldStamped.Clear();
         ActiveTextBox = null;
         LastTextBox = null;
         if (_page == null) return;
@@ -9918,6 +9929,7 @@ public sealed class InkSurface : UserControl
         _textReached.Remove(t.Id);
         _textTouched.Remove(t.Id);
         _trimRefused.Remove(t.Id);
+        _headerBoldStamped.Remove(t.Id);
 
         var container = new Grid();
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -10087,7 +10099,11 @@ public sealed class InkSurface : UserControl
         // picker can set still show, and no existing note changes.
         bool isHeaderCell = TableOps.IsHeaderCell(_page, t);
         if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
-        if (isHeaderCell) StampHeaderBold(box);
+        if (isHeaderCell)
+        {
+            if (!TableOps.HasBoldRuns(builtFrom)) _headerBoldStamped.Add(t.Id);
+            StampHeaderBold(box);
+        }
 
         // 43.1: AND PUT THE RUN COLOURS BACK ONCE THE TEMPLATE HAS APPLIED.
         //
@@ -10149,7 +10165,11 @@ public sealed class InkSurface : UserControl
                 // a box that has a whole-box colour is re-stamped after the
                 // words go back in exactly as it was on the way through above.
                 if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
-                if (isHeaderCell) StampHeaderBold(box);
+                if (isHeaderCell)
+                {
+                    if (!TableOps.HasBoldRuns(builtFrom)) _headerBoldStamped.Add(t.Id);
+                    StampHeaderBold(box);
+                }
                 if (GeometryProbe.On)
                     GeometryProbe.Write("[3.3]", $"id={t.Id} RESTORED");
             }
@@ -10326,6 +10346,7 @@ public sealed class InkSurface : UserControl
             // symbol picker, and all of the format bar. Recording the document
             // as it stands NOW is what lets FlushTexts tell an edit from a
             // click that changed nothing.
+            if (_selTexts.Count > 0 && !_selTexts.Contains(t)) ClearSelection();
             NoteTextReached(t.Id, box);
             ActiveTextBox = box;
             LastTextBox = box;
@@ -10364,6 +10385,7 @@ public sealed class InkSurface : UserControl
                 _textReached.Remove(t.Id);   // §50: the box is gone with its baseline
                 _textTouched.Remove(t.Id);
                 _trimRefused.Remove(t.Id);
+                _headerBoldStamped.Remove(t.Id);
                 ContentChanged?.Invoke();
             }
         };

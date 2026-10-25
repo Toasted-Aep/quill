@@ -48,11 +48,25 @@ public static class TableOps
                 int sem = tbl.IndexOf(';');
                 if (sem > 0)
                 {
-                    int start = sem;
-                    while (start > 0 && tbl[start - 1] != ' ' && tbl[start - 1] != '}')
+                    int bs = tbl.LastIndexOf('\\', sem - 1);
+                    int brClose = tbl.LastIndexOf('}', sem - 1);
+                    int start = 0;
+                    if (brClose > bs)
                     {
-                        if (char.IsDigit(tbl[start - 1]) || tbl[start - 1] == '\\') break;
-                        start--;
+                        start = brClose + 1;
+                    }
+                    else if (bs >= 0)
+                    {
+                        int p = bs + 1;
+                        while (p < sem && char.IsLetter(tbl[p])) p++;
+                        while (p < sem && (tbl[p] == '-' || char.IsDigit(tbl[p]))) p++;
+                        if (p < sem && tbl[p] == ' ') p++;
+                        start = p;
+                    }
+                    else
+                    {
+                        int brOpen = tbl.LastIndexOf('{', sem - 1);
+                        if (brOpen >= 0) start = brOpen + 1;
                     }
                     string foundFont = tbl[start..sem].Trim();
                     if (!string.IsNullOrEmpty(foundFont)) fontFamily = foundFont;
@@ -252,11 +266,12 @@ public static class TableOps
         return sb.ToString();
     }
 
-    public static string PlainTextToRtf(string? plain, string fontFamily = "Lora")
+    public static string PlainTextToRtf(string? plain, string fontFamily = "Lora", float fontSize = 12f)
     {
         if (string.IsNullOrEmpty(plain)) return "";
         string safeFont = string.IsNullOrWhiteSpace(fontFamily) ? "Lora" : fontFamily;
-        return $@"{{\rtf1\ansi\deff0{{\fonttbl{{\f0 {safeFont};}}}}\fs24 {EscapeRtf(plain)}\par}}";
+        int halfPoints = Math.Max(8, (int)Math.Round(fontSize * 2f));
+        return $@"{{\rtf1\ansi\deff0{{\fonttbl{{\f0 {safeFont};}}}}\fs{halfPoints} {EscapeRtf(plain)}\par}}";
     }
 
     public static string BuildMergedPlainText(IReadOnlyList<TextElement> cells)
@@ -280,17 +295,19 @@ public static class TableOps
             .OrderBy(c => c.TableRow)
             .ThenBy(c => c.TableCol)
             .ToList();
-        var nonEmpty = new List<(TextElement Cell, string Plain)>();
+        var nonEmpty = new List<(TextElement Cell, string Plain, float FontSize, string FontFamily)>();
         foreach (var c in ordered)
         {
-            string plain = RtfToPlainText(c.Rtf);
+            bool hasFontTbl = !string.IsNullOrEmpty(c.Rtf) && c.Rtf.Contains("{\\fonttbl", StringComparison.Ordinal);
+            string plain = RtfToPlainText(c.Rtf, out float cellFs, out string cellFont);
             if (!string.IsNullOrWhiteSpace(plain))
-                nonEmpty.Add((c, plain));
+                nonEmpty.Add((c, plain, cellFs, hasFontTbl ? cellFont : fontFamily));
         }
         if (nonEmpty.Count > 1)
         {
             string joined = string.Join(" ", nonEmpty.Select(p => p.Plain));
-            return PlainTextToRtf(joined, fontFamily);
+            string chosenFont = string.IsNullOrWhiteSpace(nonEmpty[0].FontFamily) ? fontFamily : nonEmpty[0].FontFamily;
+            return PlainTextToRtf(joined, chosenFont, nonEmpty[0].FontSize);
         }
         if (nonEmpty.Count == 1)
             return nonEmpty[0].Cell.Rtf ?? "";
@@ -362,23 +379,54 @@ public static class TableOps
         Action? flushLiveTexts = null)
     {
         if (page == null || table == null || undo == null || selectedCells == null) return false;
-        flushLiveTexts?.Invoke();
 
-        var cells = selectedCells
+        var initial = selectedCells
             .Where(c => c != null && c.TableId == table.Id)
+            .Distinct()
+            .ToList();
+        if (initial.Count <= 1) return false;
+
+        int minRow = initial.Min(x => x.TableRow);
+        int maxRow = initial.Max(x => x.TableRow + Math.Max(1, x.CellRowSpan) - 1);
+        int minCol = initial.Min(x => x.TableCol);
+        int maxCol = initial.Max(x => x.TableCol + Math.Max(1, x.CellColSpan) - 1);
+
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (var t in page.Texts)
+            {
+                if (t == null || t.TableId != table.Id) continue;
+                int r0 = t.TableRow;
+                int r1 = r0 + Math.Max(1, t.CellRowSpan) - 1;
+                int c0 = t.TableCol;
+                int c1 = c0 + Math.Max(1, t.CellColSpan) - 1;
+                if (r0 <= maxRow && r1 >= minRow && c0 <= maxCol && c1 >= minCol)
+                {
+                    if (r0 < minRow) { minRow = r0; grew = true; }
+                    if (r1 > maxRow) { maxRow = r1; grew = true; }
+                    if (c0 < minCol) { minCol = c0; grew = true; }
+                    if (c1 > maxCol) { maxCol = c1; grew = true; }
+                }
+            }
+        }
+
+        var cells = page.Texts
+            .Where(t => t != null && t.TableId == table.Id &&
+                        t.TableRow >= minRow && t.TableRow <= maxRow &&
+                        t.TableCol >= minCol && t.TableCol <= maxCol)
+            .Concat(initial)
             .Distinct()
             .OrderBy(c => c.TableRow)
             .ThenBy(c => c.TableCol)
             .ToList();
         if (cells.Count <= 1) return false;
 
-        int minRow = cells.Min(x => x.TableRow);
-        int maxRow = cells.Max(x => x.TableRow + Math.Max(1, x.CellRowSpan) - 1);
-        int minCol = cells.Min(x => x.TableCol);
-        int maxCol = cells.Max(x => x.TableCol + Math.Max(1, x.CellColSpan) - 1);
-
         var topLeft = cells.FirstOrDefault(x => x.TableRow == minRow && x.TableCol == minCol);
         if (topLeft == null) return false;
+
+        flushLiveTexts?.Invoke();
 
         var hidden = cells.Where(x => x != topLeft).ToList();
         int fromColSpan = Math.Max(1, topLeft.CellColSpan);
@@ -405,12 +453,12 @@ public static class TableOps
         Action? flushLiveTexts = null)
     {
         if (page == null || table == null || undo == null || selectedCells == null) return false;
-        flushLiveTexts?.Invoke();
-
         if (selectedCells.Count != 1) return false;
         var cell = selectedCells[0];
         if (cell == null || cell.TableId != table.Id) return false;
         if (cell.CellColSpan <= 1 && cell.CellRowSpan <= 1) return false;
+
+        flushLiveTexts?.Invoke();
 
         int fromColSpan = Math.Max(1, cell.CellColSpan);
         int fromRowSpan = Math.Max(1, cell.CellRowSpan);
@@ -470,6 +518,118 @@ public static class TableOps
         if (page == null || cell?.TableId == null || cell.TableRow != 0) return false;
         var table = page.Shapes.FirstOrDefault(s => s.Id == cell.TableId && s.Kind == ShapeKind.Table);
         return IsHeaderCell(table, cell);
+    }
+
+    public static bool HasBoldRuns(string? rtf)
+    {
+        if (string.IsNullOrEmpty(rtf)) return false;
+        foreach (var line in RtfRunParser.Parse(rtf, 16f, "Lora"))
+            foreach (var run in line)
+                if (run.Bold) return true;
+        return false;
+    }
+
+    /// <summary>Removes machine-stamped <c>\b</c>/<c>\b0</c>/<c>\b1</c> control words
+    /// emitted by <c>RichEditBox</c> on a header cell that had no user-authored bold
+    /// runs prior to <c>StampHeaderBold</c>, preserving escaped <c>\\b</c>, braces,
+    /// and header groups untouched.</summary>
+    public static string StripHeaderStampedBoldFromRtf(string? rtf)
+    {
+        if (string.IsNullOrEmpty(rtf) || !rtf.StartsWith(@"{\rtf", StringComparison.Ordinal))
+            return rtf ?? "";
+
+        var sb = new StringBuilder(rtf.Length);
+        bool prevWasCtrlNoSpace = false;
+        for (int i = 0; i < rtf.Length; i++)
+        {
+            char c = rtf[i];
+            if (c == '{')
+            {
+                prevWasCtrlNoSpace = false;
+                bool copiedGroup = false;
+                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
+                {
+                    if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
+                    {
+                        int depth = 0;
+                        for (; i < rtf.Length; i++)
+                        {
+                            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
+                            {
+                                sb.Append(rtf[i]).Append(rtf[i + 1]);
+                                i++;
+                                continue;
+                            }
+                            sb.Append(rtf[i]);
+                            if (rtf[i] == '{') depth++;
+                            else if (rtf[i] == '}' && --depth == 0) break;
+                        }
+                        copiedGroup = true;
+                        break;
+                    }
+                }
+                if (!copiedGroup) sb.Append(c);
+                continue;
+            }
+            if (c == '}')
+            {
+                prevWasCtrlNoSpace = false;
+                sb.Append(c);
+                continue;
+            }
+            if (c == '\\')
+            {
+                if (i + 1 >= rtf.Length)
+                {
+                    sb.Append(c);
+                    break;
+                }
+                char next = rtf[i + 1];
+                if (!char.IsLetter(next))
+                {
+                    prevWasCtrlNoSpace = false;
+                    if (next == '\'' && i + 3 < rtf.Length)
+                    {
+                        sb.Append(rtf, i, 4);
+                        i += 3;
+                    }
+                    else
+                    {
+                        sb.Append(c).Append(next);
+                        i++;
+                    }
+                    continue;
+                }
+
+                int ctrlStart = i;
+                i++;
+                int ws = i;
+                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
+                string word = rtf[ws..i];
+                int ns = i;
+                while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
+                string num = rtf[ns..i];
+                bool hasTrailingSpace = i < rtf.Length && rtf[i] == ' ';
+                if (!hasTrailingSpace) i--;
+
+                if (word == "b" && (num.Length == 0 || num == "0" || num == "1"))
+                {
+                    if (hasTrailingSpace && prevWasCtrlNoSpace)
+                    {
+                        sb.Append(' ');
+                        prevWasCtrlNoSpace = false;
+                    }
+                    continue;
+                }
+
+                sb.Append(rtf, ctrlStart, i - ctrlStart + 1);
+                prevWasCtrlNoSpace = !hasTrailingSpace;
+                continue;
+            }
+            prevWasCtrlNoSpace = false;
+            sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     public static void ApplyHeaderBold(List<List<PdfVectorTextRun>>? lines, bool isHeaderCell)
