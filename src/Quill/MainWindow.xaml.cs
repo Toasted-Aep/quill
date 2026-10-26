@@ -12816,7 +12816,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// capture threw inside the cross-process SendMessage of WM_ENDSESSION and nothing was committed
     /// or saved); leaving it for the next launch would lose the tick. A take whose file holds no
     /// audio is never committed, and nothing is deleted here (the file is kept). Either way the
-    /// recorder UI is reset once the recorder has stopped. Can never throw.</para></summary>
+    /// recorder UI is reset once the recorder has stopped. Can never throw.</para>
+    ///
+    /// <para><b>OWNER RULING 2026-10-25</b> (it narrows the default above): when the page ALREADY links a
+    /// recording whose file has audio and the new take's FINISH failed or timed out, the page KEEPS its
+    /// old link; the new take stays on disk, unlinked, and the next launch says it is there
+    /// (<see cref="AudioTakeAdoption.Announce"/>). After the stop the recorder counts as stopped
+    /// (<see cref="AudioRecorder.MarkStoppedAtShutdown"/>) and a take that is left is forgotten, so a later
+    /// close does not stop or decide it a second time.</para></summary>
     private void CommitRecordingForShutdown(int timeoutMs)
     {
         bool resetUi = false;
@@ -12832,6 +12839,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 takeHasContent: () => _recordingPath != null && HasAudioContent(_recordingPath),
                 stillRecording: () => _audioRecorder.IsRecording,
                 stopProblem: () => _audioRecorder.LastStopProblem,
+                pageRecording: () => _recordingPage?.AudioFile is { } earlier && !string.IsNullOrWhiteSpace(earlier) && earlier != _recordingPath && HasAudioContent(earlier)
+                    ? System.IO.Path.GetFileName(earlier) : null,
+                markRecorderStopped: () => _audioRecorder.MarkStoppedAtShutdown(),
+                forgetTake: () => { _recordingPage = null; _recordingPath = null; },
                 timeoutMs: timeoutMs,
                 note: LibraryStore.LogNote);
             resetUi = verdict.ResetRecorderUi;

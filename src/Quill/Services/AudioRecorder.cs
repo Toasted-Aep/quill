@@ -166,6 +166,19 @@ public class AudioRecorder : IDisposable
         return duration;
     }
 
+    /// <summary>Round 3 (fix-round reviewer, minor 1, K38): after a shutdown stop was ATTEMPTED, whatever its outcome, the
+    /// recorder counts as stopped. A finish that hangs leaves <c>_isRecording</c> true (Cleanup never ran), and the later
+    /// polite close then ran a second stop on the same platform objects, waited the full bound and wrote a crash.log line that
+    /// contradicted the first. The hung worker keeps the platform objects (if it ever returns, <see cref="Cleanup"/> clears
+    /// the rest); this only stops the recorder from claiming it is still recording, and stops its timer. Never throws.</summary>
+    public void MarkStoppedAtShutdown()
+    {
+        _isRecording = false;
+        var timer = _timer;
+        _timer = null;
+        try { timer?.Dispose(); } catch { }
+    }
+
     /// <summary>Test seam for tools/DataSafetyProof: puts a recorder in the "recording" state with the three platform calls of
     /// a stop replaced by <paramref name="stop"/>, <paramref name="finish"/> and <paramref name="releaseCapture"/>, so the
     /// harness runs the real <see cref="StopRecordingAsync"/> and <see cref="Cleanup"/>. Nothing in the app calls it.</summary>

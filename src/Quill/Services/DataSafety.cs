@@ -300,43 +300,68 @@ public static class RecorderStop
 /// <summary>What the window does with a recording that is still running (or still pending) when the session or the window ends.</summary>
 public enum ShutdownTakeAction { None, Commit, Leave }
 
-/// <param name="Action">None: nothing was recording. Commit: commit the take to its page now. Leave: do not commit (and delete nothing).</param>
+/// <param name="Action">None: nothing was recording. Commit: commit the take to its page now. Leave: do not commit, delete nothing,
+/// and the take is SETTLED (the window forgets it, so a later close never decides it a second time); the file stays on disk for the
+/// next launch.</param>
 /// <param name="Duration">The length to report for a committed take.</param>
 /// <param name="ResetRecorderUi">The recorder is no longer running, so the Record toggle, the dot and the timer must say so.</param>
 public readonly record struct ShutdownTakeVerdict(ShutdownTakeAction Action, TimeSpan Duration, bool ResetRecorderUi);
 
-/// <summary>Follow-up fix round (screen step 9). <b>ORCHESTRATOR DEFAULT</b> - it came from the follow-up brief, not from the
-/// owner, whose only ruling on this was "merge now, fix after"; the owner may overrule it.
+/// <summary>Follow-up fix round (screen step 9) and round 3. <b>ORCHESTRATOR DEFAULT</b> (from the follow-up brief; the owner
+/// may overrule it) narrowed by <b>OWNER RULING 2026-10-25</b> (keep the good recording).
 ///
-/// <para><b>The rule.</b> At a session end (WM_ENDSESSION) or when the window closes, a take whose file EXISTS WITH AUDIO CONTENT
-/// is committed to its page with the start tick it was recorded with, whether or not finishing the file threw, releasing
-/// the capture threw, or the stop did not return within the bound. A take whose file holds no audio is never committed, and
-/// its file is never deleted at a session end. Leaving a take for the next launch to adopt always loses its tick (an adopted
-/// take gets tick 0), and the file is kept either way, so committing is never worse than leaving.</para>
+/// <para><b>The rule.</b> At a session end (WM_ENDSESSION) or when the window closes, a take whose file EXISTS WITH AUDIO
+/// CONTENT is committed to its page with the start tick it was recorded with, whether or not finishing the file threw,
+/// releasing the capture threw, or the stop did not return within the bound. A take whose file holds no audio is never
+/// committed, and its file is never deleted at a session end. Leaving a take for the next launch to adopt always loses its tick
+/// (an adopted take gets tick 0), and the file is kept either way, so committing is never worse than leaving.</para>
+///
+/// <para><b>OWNER RULING 2026-10-25, the one exception (it replaces the orchestrator default for this case).</b> When the page
+/// ALREADY links a recording whose file has audio, and the new take's FINISH failed or timed out (<c>finishFailed</c>: the stop
+/// threw, or <c>TakeFinalised</c> is false), the page KEEPS its old link (file and <c>AudioStartTicks</c> unchanged). The new
+/// take stays on disk, unlinked and never deleted; the next launch says it is there (<c>AudioTakeAdoption</c> reports a newer
+/// take beside an existing recording, and its <c>Announce</c> status names the page and says the newer take may be
+/// unfinished). A page with NO recording still gets the take committed with its real tick, and a take whose finish
+/// SUCCEEDED (a release that threw or hung does not count as a failed finish) still replaces the old link as it always did.</para>
+///
+/// <para><b>One stop, one decision.</b> Whatever the stop did, the recorder counts as STOPPED afterwards
+/// (<c>markRecorderStopped</c>; for a finish that hangs the platform objects are abandoned to the worker), and a take that
+/// was decided here is settled (committed by the caller, or forgotten through <c>forgetTake</c> for a Leave). A later close
+/// therefore starts no second stop on the same platform objects, waits for nothing, and writes nothing that contradicts the
+/// first line.</para>
 ///
 /// <para>The decision rests on the file (<c>takeHasContent</c> is <c>AudioRecorder.HasAudioContent</c>), not on the stop's own
-/// report: <c>TakeFinalised</c> and the stop's problem text only word the crash.log line. Never throws. The stop itself runs
-/// on a worker with a bounded wait, because this is called from a closing window and from a Windows shutdown, where waiting
-/// for ever is the one thing that must not happen.</para>
+/// report, except for the finish-failed exception above: <c>TakeFinalised</c> and the stop's problem text otherwise only word
+/// the crash.log line. Never throws. The stop itself runs on a worker with a bounded wait, because this is called from a
+/// closing window and from a Windows shutdown, where waiting for ever is the one thing that must not happen.</para>
 ///
 /// <para>crash.log: a clean stop writes nothing. Otherwise one line, <c>audio: {what happened}; {take} holds audio, so the take is
-/// committed to its page</c> (or <c>holds no audio, so nothing is committed and the file is kept</c>), where what happened is
-/// <c>the recording stopped at shutdown, but finishing the file: ...</c>, <c>... but releasing the capture: ...</c>, or
-/// <c>the recording did not stop within N ms at shutdown (finishing the file was done, but releasing the capture did not
-/// return)</c> / <c>(finishing the file was not done)</c>.</para></summary>
+/// committed to its page</c>, or <c>holds no audio, so nothing is committed and the file is kept</c>, or (owner ruling
+/// 2026-10-25) <c>holds audio, but the page already has a recording ({file}), so the page keeps that recording and {take}
+/// stays on disk, unlinked (the next launch says it is there)</c>, where what happened is <c>the recording stopped at
+/// shutdown, but finishing the file: ...</c>, <c>... but releasing the capture: ...</c>, or <c>the recording did not stop
+/// within N ms at shutdown (finishing the file was done, but releasing the capture did not return)</c> / <c>(finishing the
+/// file was not done[; the finishing problem])</c>.</para></summary>
 public static class RecordingShutdown
 {
+    /// <param name="pageRecording">The file NAME of the recording the take's page already links, when that file has audio; null when
+    /// the page has none (owner ruling 2026-10-25).</param>
+    /// <param name="markRecorderStopped">Makes the recorder count as stopped after a stop was attempted, whatever its outcome.</param>
+    /// <param name="forgetTake">Settles a take that is left (the window forgets its page, path and tick).</param>
     public static ShutdownTakeVerdict Run(
         bool recorderRunning, bool takePending, string? takeName, TimeSpan elapsedBeforeStop,
         Func<Task<TimeSpan>> startStop, Func<bool> takeFinalised, Func<bool> takeHasContent, Func<bool> stillRecording,
-        Func<string?> stopProblem, int timeoutMs, Action<string> note)
+        Func<string?> stopProblem, Func<string?> pageRecording, Action markRecorderStopped, Action forgetTake,
+        int timeoutMs, Action<string> note)
     {
         if (!recorderRunning)
         {
-            // a take that was started but whose recorder has already stopped (an error, or an earlier shutdown stop) is decided
-            // by its file, exactly as for a stop that has just ended
+            // a take that was started but whose recorder has already stopped (an error) is decided by its file, exactly as for a
+            // stop that has just ended; its finish counts as failed unless the recorder said it finished
+            bool finalisedEarlier;
+            try { finalisedEarlier = takeFinalised(); } catch { finalisedEarlier = false; }
             return takePending
-                ? Decide(null, TimeSpan.Zero, true, takeName, takeHasContent, note)
+                ? Decide(null, TimeSpan.Zero, true, !finalisedEarlier, takeName, takeHasContent, pageRecording, forgetTake, note)
                 : new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, false);
         }
 
@@ -351,6 +376,10 @@ public static class RecordingShutdown
         }
         catch (Exception ex) { failure = ex.GetBaseException(); }   // Wait / Result wrap the worker's exception
 
+        // round 3 (item 2): a stop was attempted, so the recorder counts as stopped whatever happened (a finish that hangs
+        // leaves the platform objects with the worker); a later close then starts no second stop
+        Safe(markRecorderStopped);
+
         string? problem = null;
         try { problem = stopProblem(); } catch { }
         bool finalised;
@@ -362,24 +391,40 @@ public static class RecordingShutdown
                                     : $"(finishing the file was not done{(problem == null ? "" : "; " + problem)})")
             : problem != null ? $"the recording stopped at shutdown, but {problem}"
             : null;
-        return Decide(cause, duration, !Still(stillRecording), takeName, takeHasContent, note);
+        return Decide(cause, duration, !Still(stillRecording), failure != null || !finalised, takeName, takeHasContent, pageRecording, forgetTake, note);
     }
 
-    private static ShutdownTakeVerdict Decide(string? cause, TimeSpan duration, bool resetUi, string? takeName,
-                                              Func<bool> takeHasContent, Action<string> note)
+    private static ShutdownTakeVerdict Decide(string? cause, TimeSpan duration, bool resetUi, bool finishFailed, string? takeName,
+                                              Func<bool> takeHasContent, Func<string?> pageRecording, Action forgetTake, Action<string> note)
     {
         bool content;
         try { content = takeHasContent(); } catch { content = false; }
         if (content)
         {
+            // OWNER RULING 2026-10-25: a take whose finish failed or timed out never replaces a recording the page already has
+            string? kept = null;
+            if (finishFailed)
+            {
+                try { kept = pageRecording(); } catch { kept = "an earlier recording"; }   // cannot tell: the safe direction is to keep the old link
+            }
+            if (kept != null)
+            {
+                Safe(note, $"audio: {cause ?? "the recording stopped at shutdown"}; {takeName} holds audio, but the page already has a recording ({kept}), " +
+                           $"so the page keeps that recording and {takeName} stays on disk, unlinked (the next launch says it is there)");
+                Safe(forgetTake);
+                return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, resetUi);
+            }
             if (cause != null) Safe(note, $"audio: {cause}; {takeName} holds audio, so the take is committed to its page");
             return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, resetUi);
         }
         Safe(note, $"audio: {cause ?? "the recording stopped at shutdown"}; {takeName} holds no audio, so nothing is committed and the file is kept");
+        Safe(forgetTake);
         return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, resetUi);
     }
 
     private static bool Still(Func<bool> stillRecording) { try { return stillRecording(); } catch { return true; } }
+
+    private static void Safe(Action act) { try { act(); } catch { } }
 
     private static void Safe(Action<string> note, string text) { try { note(text); } catch { } }
 }
@@ -487,7 +532,10 @@ public static class ParkedCopy
 /// <item>A page that names a recording that exists is left alone. A NEWER
 /// unattached take beside it is reported (<see cref="Result.Unattached"/>), never
 /// attached: an older take that was replaced and an interrupted newer one look the
-/// same on disk.</item>
+/// same on disk. <i>OWNER RULING 2026-10-25:</i> this is also how the next launch tells the
+/// user about a take a session end kept OFF a page that already had a recording (the take's
+/// finish failed or timed out): <see cref="StatusLine"/> names the page and says the newer
+/// take may be unfinished.</item>
 /// <item>A page that names a recording whose path is gone, where THE SAME FILE NAME
 /// is in this library's audio folder with content, is re-pointed at that file
 /// (<see cref="Result.Repointed"/>) and its <c>AudioStartTicks</c> is KEPT, so the
@@ -642,7 +690,7 @@ public static class AudioTakeAdoption
     }
 
     /// <summary>What the status line says about what the load really did, or null
-    /// when it did nothing the user needs told. "Recovered" is only ever said of a
+    /// when it did nothing the user needs told (owner ruling 2026-10-25: a newer take left beside a recording is something the user needs told). "Recovered" is only ever said of a
     /// take that was attached to a page that had none; a page whose path merely
     /// moved with the folder is "re-linked", because nothing was lost there.</summary>
     public static string? StatusLine(Result r)
@@ -656,6 +704,11 @@ public static class AudioTakeAdoption
             parts.Add($"Re-linked the recording for \"{r.Repointed[0].PageName}\" to this notebooks folder (its saved location no longer existed).");
         else if (r.Repointed.Count > 1)
             parts.Add($"Re-linked {r.Repointed.Count} recordings to this notebooks folder (their saved locations no longer existed).");
+        // OWNER RULING 2026-10-25: a newer take beside the recording a page already has is not attached, and the user is told
+        if (r.Unattached.Count == 1)
+            parts.Add($"A newer recording for \"{r.Unattached[0].PageName}\" was found beside the one the page already has. It may be unfinished, so the page keeps its recording; the newer file is still in the audio folder.");
+        else if (r.Unattached.Count > 1)
+            parts.Add($"Found {r.Unattached.Count} newer recordings (for example for \"{r.Unattached[0].PageName}\") beside the ones their pages already have. They may be unfinished, so the pages keep their recordings; the newer files are still in the audio folder.");
         return parts.Count == 0 ? null : string.Join(" ", parts);
     }
 
