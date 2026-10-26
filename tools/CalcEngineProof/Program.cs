@@ -135,9 +135,12 @@ EvalEq("5^0", true, 1);
 EvalEq("0 - 2^2", true, -4);
 EvalEq("-(2^2)", true, -4);
 
-// SUSPECT: ParseFactor parses its base via ParseUnary, so unary '-' binds tighter
-// than '^' and "-2^2" evaluates (-2)^2 = +4 instead of -(2^2) = -4.
-EvalEq("-2^2", true, 4, 1e-12, "SUSPECT: ");
+// Unary '-' binds before '^' (owner ruling: -2^2 evaluates (-2)^2 = 4).
+EvalEq("-2^2", true, 4);
+EvalEq("(-2)^2", true, 4);
+EvalEq("2^-1", true, 0.5);
+EvalEq("-2^-2", true, 0.25);
+EvalEq("-(2^-2)", true, -0.25);
 EvalEq("-2^3", true, -8);
 
 EvalEq("0!", true, 1);
@@ -161,15 +164,54 @@ EvalEq("(2 + 1)(3 + 2)", true, 15);
 EvalEq("2sin(30)", true, 1);
 EvalEq("3sqrt(16)", true, 12);
 
-// SUSPECT: SkipWs() before Peek() in ParseTerm treats space-separated numbers
-// as implicit multiplication ("2 3" -> 2 * 3 = 6).
-EvalEq("2 3", true, 6, 1e-12, "SUSPECT: ");
+// Bare numbers separated by space are rejected, while implicit multiplication works.
+EvalFail("2 3", true, "Unexpected input");
+EvalFail("10 20", true, "Unexpected input");
+EvalFail("1.5 2.5", true, "Unexpected input");
+EvalFail("1e5 2", true, "Unexpected input");
+EvalFail("2 3 + 4", true, "Unexpected input");
+EvalFail("(2 3)", true, "Unexpected input");
+EvalEq("2(3+1)", true, 8);
+EvalEq("(2)(3)", true, 6);
+EvalEq("(2)(3)(4)", true, 24);
+EvalEq("(2)pi", true, 2 * Math.PI);
+EvalXEq("2sin(x)", true, 30, 1);
+EvalXEq("2sin(x)", false, Math.PI / 6, 1);
+EvalXEq("2x", true, 6.5, 13);
+EvalXEq("2x(x + 1)", true, 3, 24);
 
-// SUSPECT: ParsePrimary only scans digits and '.' for numeric literals, so
-// scientific notation "1e5" is parsed as implicit multiplication 1 * e * 5,
-// and "1e-3" is parsed as (1 * e) - 3 rather than 0.001.
-EvalEq("1e5", true, 5 * Math.E, 1e-12, "SUSPECT: ");
-EvalEq("1e-3", true, Math.E - 3, 1e-12, "SUSPECT: ");
+// Scientific notation literals vs Euler's constant e
+EvalEq("1e5", true, 100000);
+EvalEq("1e-3", true, 0.001);
+EvalEq("2.5E+3", true, 2500);
+EvalEq("2.5e-3", true, 0.0025);
+EvalEq("1E0", true, 1);
+EvalEq("1e+0", true, 1);
+EvalEq("1e-0", true, 1);
+EvalEq(".5e2", true, 50);
+EvalEq(".25E-1", true, 0.025);
+EvalEq("1.e3", true, 1000);
+EvalEq("-1e5", true, -100000);
+EvalEq("+1.5e2", true, 150);
+EvalEq("1e2 + 2.5e1", true, 125);
+EvalEq("1e5 * 1e-3", true, 100);
+EvalEq("6e6 / 2e3", true, 3000);
+EvalEq("1e2^2", true, 10000);
+EvalEq("2^1e1", true, 1024);
+EvalEq("1e1!", true, 3628800);
+EvalEq("2e", true, 2 * Math.E);
+EvalEq("2E", true, 2 * Math.E);
+EvalEq("2e + 1", true, 2 * Math.E + 1);
+EvalEq("2e - 3", true, 2 * Math.E - 3);
+EvalEq("2e^2", true, 2 * Math.Pow(Math.E, 2));
+EvalEq("2exp(1)", true, 2 * Math.E);
+EvalEq("1e2e", true, 100 * Math.E);
+EvalEq("1e2pi", true, 100 * Math.PI);
+EvalEq("1e2(3 + 4)", true, 700);
+EvalFail(".e5", true);
+EvalFail("1e+", true);
+EvalFail("1e-", true);
+EvalFail("1e309", true, "Undefined");
 
 EvalXEq("x", true, 7.5, 7.5);
 EvalXEq("3x^2 - 2x + 1", true, 4, 41);
@@ -309,14 +351,37 @@ EvalFail("1.2.3", true);
 EvalFail(".", true);
 EvalFail("2 @ 3", true);
 
-// SUSPECT: Because '√' is replaced with "sqrt" and function calls require '(',
-// "√9" without parentheses fails as "Unexpected 's'" whereas "√(9)" succeeds.
-EvalFail("\u221A9", true, "Unexpected 's'");
+// Unicode square and cube root symbols with and without brackets
+EvalEq("\u221A9", true, 3);
+EvalEq("\u221B27", true, 3);
+EvalEq("\u221A(9)", true, 3);
+EvalEq("\u221A144", true, 12);
+EvalEq("\u221B64", true, 4);
+EvalEq("\u221A0.25", true, 0.5);
+EvalEq("\u221A.25", true, 0.5);
+EvalEq("\u221A1e4", true, 100);
+EvalEq("\u221B1e-3", true, 0.1);
+EvalEq("\u221A(16 + 9)", true, 5);
+EvalEq("\u221B(-27)", true, -3);
+EvalEq("2\u221A9", true, 6);
+EvalEq("3\u221B27", true, 9);
+EvalEq("-\u221A9", true, -3);
+EvalEq("\u221A9 + \u221B27", true, 6);
+EvalEq("\u221A\u221A81", true, 3);
+EvalEq("2^\u221A9", true, 8);
+EvalEq("\u221A9^2", true, 9);
+EvalFail("\u221A", true);
+EvalFail("\u221B", true);
+EvalFail("\u221A+", true);
 
-// SUSPECT: ParsePrimary only consumes a closing ')' with `if (Peek() == ')') _i++;`
-// instead of requiring it, so unclosed parentheses at the end of an expression succeed.
-EvalEq("(2 + 3", true, 5, 1e-12, "SUSPECT: ");
-EvalEq("sin(30", true, 0.5, 1e-12, "SUSPECT: ");
+// Unclosed parentheses fail with "Missing )"
+EvalFail("(2 + 3", true, "Missing )");
+EvalFail("sin(30", true, "Missing )");
+EvalFail("((1 + 2)", true, "Missing )");
+EvalFail("2 * (3 + (4 * 5)", true, "Missing )");
+EvalFail("sqrt(9", true, "Missing )");
+EvalFail("\u221A(9", true, "Missing )");
+EvalFail("cos(60", true, "Missing )");
 
 // ---------------------------------------------------------------------------
 // 8. ProgCalc: bases 2/8/10/16, bitwise/shift/arithmetic precedence, errors
@@ -383,13 +448,23 @@ ProgFail(null, 10);
 ProgFail("(1 + 2))", 10, "Unexpected input");
 ProgFail("99999999999999999999999999999", 10);
 
-// SUSPECT: ProgCalc.ParseUnary handles '~', 'not', '-' and '−', but does not handle
-// unary '+', so "+5" fails in ProgCalc even though "+5" succeeds in CalcEngine.
-ProgFail("+5", 10, "Unexpected '+'", "SUSPECT: ");
+// ProgCalc unary '+' and unclosed parentheses
+ProgEq("+5", 10, 5);
+ProgEq("++5", 10, 5);
+ProgEq("+-5", 10, -5);
+ProgEq("-+5", 10, -5);
+ProgEq("+(3 + 4)", 10, 7);
+ProgEq("10 + +5", 10, 15);
+ProgEq("4 * +3", 10, 12);
+ProgEq("+FF", 16, 255);
+ProgEq("+1010", 2, 10);
+ProgEq("+77", 8, 63);
+ProgFail("+", 10);
 
-// SUSPECT: ProgCalc.ParsePrimary also consumes closing ')' with an `if` without
-// requiring it, so an unclosed parenthesis at the end of the expression succeeds.
-ProgEq("(1 + 2", 10, 3, "SUSPECT: ");
+ProgFail("(1 + 2", 10, "Missing )");
+ProgFail("((10 | 2)", 10, "Missing )");
+ProgFail("(FF & 0F", 16, "Missing )");
+ProgFail("(1010 ^ 0101", 2, "Missing )");
 
 foreach (var l in log) Console.WriteLine(l);
 Console.WriteLine();
