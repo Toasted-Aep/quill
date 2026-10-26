@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>ExportFormatProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <FontSubsetterSrc Condition="'$(FontSubsetterSrc)' == ''">..\..\src\Quill\Services\FontSubsetter.cs</FontSubsetterSrc>
+    <HtmlSvgSrc Condition="'$(HtmlSvgSrc)' == ''">..\..\src\Quill\Services\HtmlSvgExporter.cs</HtmlSvgSrc>
+    <PdfSrc Condition="'$(PdfSrc)' == ''">..\..\src\Quill\Services\PdfExporter.cs</PdfSrc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="$(FontSubsetterSrc)" Link="FontSubsetter.cs" />
+    <Compile Include="$(HtmlSvgSrc)" Link="HtmlSvgExporter.cs" />
+    <Compile Include="$(PdfSrc)" Link="PdfExporter.cs" />
+  </ItemGroup>
+
+</Project>
