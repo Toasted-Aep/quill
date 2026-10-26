@@ -173,7 +173,7 @@ public class AudioRecorder : IDisposable
     /// the rest); this only stops the recorder from claiming it is still recording, and stops its timer. Never throws.</summary>
     public void MarkStoppedAtShutdown()
     {
-        _isRecording = false;
+        _isRecording = false;   // the recorder counts as stopped
         var timer = _timer;
         _timer = null;
         try { timer?.Dispose(); } catch { }

@@ -394,8 +394,18 @@ public static class RecordingShutdown
         return Decide(cause, duration, !Still(stillRecording), failure != null || !finalised, takeName, takeHasContent, pageRecording, forgetTake, note);
     }
 
+    /// <summary>The verdict, and the one place a left take is settled: a Leave is forgotten (<paramref name="forgetTake"/>) so that
+    /// a later close finds nothing pending and decides nothing a second time.</summary>
     private static ShutdownTakeVerdict Decide(string? cause, TimeSpan duration, bool resetUi, bool finishFailed, string? takeName,
                                               Func<bool> takeHasContent, Func<string?> pageRecording, Action forgetTake, Action<string> note)
+    {
+        var verdict = Judge(cause, duration, resetUi, finishFailed, takeName, takeHasContent, pageRecording, note);
+        if (verdict.Action == ShutdownTakeAction.Leave) Safe(forgetTake);
+        return verdict;
+    }
+
+    private static ShutdownTakeVerdict Judge(string? cause, TimeSpan duration, bool resetUi, bool finishFailed, string? takeName,
+                                             Func<bool> takeHasContent, Func<string?> pageRecording, Action<string> note)
     {
         bool content;
         try { content = takeHasContent(); } catch { content = false; }
@@ -411,14 +421,12 @@ public static class RecordingShutdown
             {
                 Safe(note, $"audio: {cause ?? "the recording stopped at shutdown"}; {takeName} holds audio, but the page already has a recording ({kept}), " +
                            $"so the page keeps that recording and {takeName} stays on disk, unlinked (the next launch says it is there)");
-                Safe(forgetTake);
                 return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, resetUi);
             }
             if (cause != null) Safe(note, $"audio: {cause}; {takeName} holds audio, so the take is committed to its page");
             return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, resetUi);
         }
         Safe(note, $"audio: {cause ?? "the recording stopped at shutdown"}; {takeName} holds no audio, so nothing is committed and the file is kept");
-        Safe(forgetTake);
         return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, resetUi);
     }
 

@@ -11,6 +11,9 @@
 // Fix round: AudioRecorder.HasAudioContent (the only test between a finished take and File.Delete), its other consumer
 // NextTakePath, and StartRecordingAsync (which binds the real platform calls the harness fakes) are pinned too, as is the
 // window's one-line HasAudioContent that every commit path hands TakeCommit.Apply.
+//
+// Round 3 (owner rulings 2026-10-25): AudioRecord_Click (the Start branch's "_recordingStartTicks = _audioRecorder.RecordingStartTicks;"
+// was outside every pin, so a mutant that saved every take with tick 0 stayed green) and AudioRecorder.MarkStoppedAtShutdown are pinned too.
 namespace Quill.Tools;
 
 internal static class MemberPins
@@ -224,6 +227,65 @@ internal static class MemberPins
         await RetryLoadAsync();
     }
 """),
+        new Pin("MainWindow.AudioRecord_Click (the Start branch keeps the recorder's start tick; the Stop branch commits with atSessionEnd: false)", "src/Quill/MainWindow.xaml.cs", "private async void AudioRecord_Click(object sender, RoutedEventArgs e)", """
+    private async void AudioRecord_Click(object sender, RoutedEventArgs e)
+    {
+        if (_curPage == null) return;
+
+        if (AudioRecordBtn.IsChecked == true)
+        {
+            // Start recording. A new take ALWAYS goes to a new file — the page's
+            // existing recording is never opened for writing (#audio-safety).
+            var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
+            Directory.CreateDirectory(dir);
+            var filePath = Quill.Services.AudioRecorder.NextTakePath(dir, _curPage.Id);
+
+            try
+            {
+                // Stop active player
+                _audioPlayer.Pause();
+
+                await _audioRecorder.StartRecordingAsync(filePath);
+                // Remember what is being recorded, but do NOT repoint the page at
+                // it yet: until the take is finalised the page must keep pointing
+                // at the recording the user already has.
+                _recordingPage = _curPage;
+                _recordingPath = filePath;
+                _recordingStartTicks = _audioRecorder.RecordingStartTicks;
+                // live ink/audio sync only — this field is not persisted
+                Surface.RecordingStartTicks = _recordingStartTicks;
+
+                // Glow red dot animation
+                RecordDot.Fill = new SolidColorBrush(Colors.DarkRed);
+                ShowStatus(_recordingPage.AudioFile != null && _recordingPath != _recordingPage.AudioFile
+                    ? "Recording a new take… the existing recording is kept."
+                    : "Recording started…");
+            }
+            catch (Exception ex)
+            {
+                _recordingPage = null;
+                _recordingPath = null;
+                AudioRecordBtn.IsChecked = false;
+                ShowStatus($"Failed to start recording: {ex.Message}");
+            }
+        }
+        else
+        {
+            // Stop recording
+            try
+            {
+                var duration = await _audioRecorder.StopRecordingAsync();
+                RecordDot.Fill = new SolidColorBrush(Colors.Red);
+                CommitRecordedTake(duration, atSessionEnd: false);
+                SyncAudioPlaybackStateForCurrentPage();
+            }
+            catch (Exception ex)
+            {
+                ShowStatus($"Error saving recording: {ex.Message}");
+            }
+        }
+    }
+"""),
         new Pin("MainWindow.CommitRecordingForShutdown", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordingForShutdown(int timeoutMs)", """
     private void CommitRecordingForShutdown(int timeoutMs)
     {
@@ -240,6 +302,10 @@ internal static class MemberPins
                 takeHasContent: () => _recordingPath != null && HasAudioContent(_recordingPath),
                 stillRecording: () => _audioRecorder.IsRecording,
                 stopProblem: () => _audioRecorder.LastStopProblem,
+                pageRecording: () => _recordingPage?.AudioFile is { } earlier && !string.IsNullOrWhiteSpace(earlier) && earlier != _recordingPath && HasAudioContent(earlier)
+                    ? System.IO.Path.GetFileName(earlier) : null,
+                markRecorderStopped: () => _audioRecorder.MarkStoppedAtShutdown(),
+                forgetTake: () => { _recordingPage = null; _recordingPath = null; },
                 timeoutMs: timeoutMs,
                 note: LibraryStore.LogNote);
             resetUi = verdict.ResetRecorderUi;
@@ -449,6 +515,15 @@ internal static class MemberPins
         TakeFinalised = report.Finalised;
         LastStopProblem = report.Problem;
         return duration;
+    }
+"""),
+        new Pin("AudioRecorder.MarkStoppedAtShutdown (a stop was attempted: the recorder counts as stopped)", "src/Quill/Services/AudioRecorder.cs", "public void MarkStoppedAtShutdown()", """
+    public void MarkStoppedAtShutdown()
+    {
+        _isRecording = false;   // the recorder counts as stopped
+        var timer = _timer;
+        _timer = null;
+        try { timer?.Dispose(); } catch { }
     }
 """),
         new Pin("AudioRecorder.Cleanup", "src/Quill/Services/AudioRecorder.cs", "private void Cleanup()", """

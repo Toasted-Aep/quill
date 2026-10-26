@@ -71,6 +71,17 @@
            nodiscard       - item 1: an ordinary Stop no longer deletes the empty placeholder
            finishedlate    - item 2: the outcome of stop-and-finish is no longer handed over before the release
            nonote          - item 1: the one crash.log line is not written
+         DataSafety.cs, round 3 of the follow-up (owner rulings 2026-10-25)
+           keepoldoff      - item 1: a take whose finish failed or timed out replaces the page's good recording again (the orchestrator default)
+           keepoldalways   - item 1: ANY take, even one whose finish succeeded, is kept off a page that has a recording
+           finishfailedinv - item 1: a finish that failed or timed out is no longer seen as one (only a stop that threw is)
+           nokeepnote      - item 1: the one crash.log line for a kept recording is not written
+           nomarkstopped   - item 2 (K38): the recorder is not marked stopped after a session-end stop (a later close stops it a second time)
+           noforget        - item 2 (K38): a take that is left is not forgotten (a later close decides it again)
+           unattachedmute  - item 1: the next launch says nothing about a newer take beside a page's recording
+           unattachednowarn- item 1: the next launch's line no longer says the newer take may be unfinished
+         AudioRecorder.cs, round 3
+           recmarkstopped  - item 2 (K38): MarkStoppedAtShutdown leaves the recorder recording
          AudioRecorder.cs, fix round
            hascontent_big  - item 3: HasAudioContent needs more than 1,000,000 bytes (the reviewer's X_hascontent_1mb)
            hascontent_ge   - item 3: an empty placeholder counts as content
@@ -119,10 +130,10 @@
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <AudioSrc>..\..\src\Quill\Services\AudioRecorder.cs</AudioSrc>
     <AudioMut>$(MSBuildProjectDirectory)\obj\mutant\AudioRecorder.cs</AudioMut>
-    <AudioMutated Condition="'$(Control)' == 'hascontent_big' Or '$(Control)' == 'hascontent_ge' Or '$(Control)' == 'hascontent_missing' Or '$(Control)' == 'recfinishedlate' Or '$(Control)' == 'recstillrec'">true</AudioMutated>
+    <AudioMutated Condition="'$(Control)' == 'recmarkstopped' Or '$(Control)' == 'hascontent_big' Or '$(Control)' == 'hascontent_ge' Or '$(Control)' == 'hascontent_missing' Or '$(Control)' == 'recfinishedlate' Or '$(Control)' == 'recstillrec'">true</AudioMutated>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind' Or '$(Control)' == 'adoptnote' Or '$(Control)' == 'corruptoverwrite' Or '$(Control)' == 'corruptname' Or '$(Control)' == 'corruptdedupe' Or '$(Control)' == 'corruptmsg' Or '$(Control)' == 'corruptarg' Or '$(Control)' == 'corruptreset'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'unattachedmute' Or '$(Control)' == 'unattachednowarn'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -364,6 +375,35 @@
     <MutateFile Condition="'$(Control)' == 'nonote'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (cause != null) Safe(note,"
                 Replace="if (false &amp;&amp; cause != null) Safe(note," />
+    <!-- DataSafety.cs, round 3 of the follow-up -->
+    <MutateFile Condition="'$(Control)' == 'keepoldoff'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (finishFailed)"
+                Replace="if (finishFailed &amp;&amp; false)" />
+    <MutateFile Condition="'$(Control)' == 'keepoldalways'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (finishFailed)"
+                Replace="if (finishFailed || true)" />
+    <MutateFile Condition="'$(Control)' == 'finishfailedinv'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="failure != null || !finalised, takeName"
+                Replace="failure != null, takeName" />
+    <MutateFile Condition="'$(Control)' == 'nokeepnote'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Safe(note, $&quot;audio: {cause ?? &quot;the recording stopped at shutdown&quot;}; {takeName} holds audio, but the page already"
+                Replace="if (kept == null) Safe(note, $&quot;audio: {cause ?? &quot;the recording stopped at shutdown&quot;}; {takeName} holds audio, but the page already" />
+    <MutateFile Condition="'$(Control)' == 'nomarkstopped'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Safe(markRecorderStopped);"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'noforget'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (verdict.Action == ShutdownTakeAction.Leave) Safe(forgetTake);"
+                Replace="if (verdict.Action == ShutdownTakeAction.Leave &amp;&amp; false) Safe(forgetTake);" />
+    <MutateFile Condition="'$(Control)' == 'unattachedmute'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (r.Unattached.Count == 1)"
+                Replace="if (r.Unattached.Count == 1 &amp;&amp; false)" />
+    <MutateFile Condition="'$(Control)' == 'unattachednowarn'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="It may be unfinished, so the page keeps its recording;"
+                Replace="The page keeps its recording;" />
+    <!-- AudioRecorder.cs, round 3 -->
+    <MutateFile Condition="'$(Control)' == 'recmarkstopped'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="_isRecording = false;   // the recorder counts as stopped"
+                Replace="_isRecording = true;" />
     <!-- AudioRecorder.cs, fix round -->
     <MutateFile Condition="'$(Control)' == 'hascontent_big'" Source="$(AudioSrc)" Dest="$(AudioMut)"
                 Find="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 0;"
