@@ -254,18 +254,41 @@ foreach (var kind in new[] { GridKind.Dot, GridKind.Lined, GridKind.Graph, GridK
           specIso.Weight == 1 && specIso.Opacity == 1 && specIso.Angle == 30 && specIso.Density == 24 &&
           specTri.Angle == 60);
 
-    // SUSPECT: NotePage.GridAngle defaults to 30 in NoteModels.cs (`public double GridAngle { get; set; } = 30;`),
-    // so FromPage(new NotePage(), GridKind.Triangle) sees p.GridAngle == 30 > 0 and sets Angle = 30 instead of
-    // DefaultAngle(GridKind.Triangle) = 60.
+    // A new NotePage has GridAngle == 0 (unset), so FromPage resolves to DefaultAngle(kind):
+    // 60 for Triangle, 30 for Isometric and every other kind.
     var freshPageTri = GridSpec.FromPage(new NotePage(), GridKind.Triangle);
-    Check("SUSPECT: FromPage(new NotePage(), GridKind.Triangle) returns Angle=30 instead of 60 because NotePage.GridAngle defaults to 30",
-          freshPageTri.Angle == 30, $"got Angle={freshPageTri.Angle}");
+    Check("FromPage(new NotePage(), GridKind.Triangle) returns Angle=60 (DefaultAngle)",
+          freshPageTri.Angle == 60, $"got Angle={freshPageTri.Angle}");
 
-    // SUSPECT: FromPage(null, GridKind.Triangle) returns early before applying DefaultAngle(kind),
-    // leaving Angle at GridSpec's property initializer 30 instead of 60.
     var nullPageTri = GridSpec.FromPage(null, GridKind.Triangle);
-    Check("SUSPECT: FromPage(null, GridKind.Triangle) returns Angle=30 instead of 60",
-          nullPageTri.Angle == 30, $"got Angle={nullPageTri.Angle}");
+    Check("FromPage(null, GridKind.Triangle) returns Angle=60 (DefaultAngle)",
+          nullPageTri.Angle == 60, $"got Angle={nullPageTri.Angle}");
+
+    Check("new GridSpec { Kind = Triangle }.Angle defaults to 60 and Isometric defaults to 30",
+          new GridSpec { Kind = GridKind.Triangle }.Angle == 60 &&
+          new GridSpec { Kind = GridKind.Isometric }.Angle == 30);
+
+    Check("FromPage(new NotePage(), kind) keeps Angle=30 for Isometric and all non-Triangle kinds",
+          allKinds.Where(k => k != GridKind.Triangle)
+                  .All(k => GridSpec.FromPage(new NotePage(), k).Angle == 30));
+
+    // Saved-angle-kept: a page saved by today's build with GridAngle 30 must still show 30
+    var savedTriMem = new NotePage { Grid = GridType.Triangle, GridAngle = 30 };
+    var savedTriJson = JsonSerializer.Deserialize<NotePage>("{\"Grid\":5,\"GridAngle\":30}")!;
+    var savedTriCustomJson = JsonSerializer.Deserialize<NotePage>("{\"Grid\":5,\"GridAngle\":45}")!;
+    var savedTriUnsetJson = JsonSerializer.Deserialize<NotePage>("{\"Grid\":5}")!;
+    Check("Saved page in-memory with GridAngle=30 keeps Angle=30 on Triangle grid",
+          GridSpec.FromPage(savedTriMem, GridKind.Triangle).Angle == 30,
+          $"got Angle={GridSpec.FromPage(savedTriMem, GridKind.Triangle).Angle}");
+    Check("Saved page deserialized from JSON with GridAngle=30 keeps Angle=30 on Triangle grid",
+          GridSpec.FromPage(savedTriJson, GridKind.Triangle).Angle == 30,
+          $"got Angle={GridSpec.FromPage(savedTriJson, GridKind.Triangle).Angle}");
+    Check("Saved page deserialized from JSON with custom GridAngle=45 keeps Angle=45 on Triangle grid",
+          GridSpec.FromPage(savedTriCustomJson, GridKind.Triangle).Angle == 45,
+          $"got Angle={GridSpec.FromPage(savedTriCustomJson, GridKind.Triangle).Angle}");
+    Check("Saved page deserialized from JSON without GridAngle key resolves to DefaultAngle=60 on Triangle and 30 on Isometric",
+          GridSpec.FromPage(savedTriUnsetJson, GridKind.Triangle).Angle == 60 &&
+          GridSpec.FromPage(savedTriUnsetJson, GridKind.Isometric).Angle == 30);
 }
 
 // Opacity clamping in FromPage

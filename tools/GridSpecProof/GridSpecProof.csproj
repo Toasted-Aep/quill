@@ -11,12 +11,13 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <GridSpecSrc Condition="'$(GridSpecSrc)' == ''">..\..\src\Quill\Services\GridSpec.cs</GridSpecSrc>
     <GridLatticeSrc Condition="'$(GridLatticeSrc)' == ''">..\..\src\Quill\Services\GridLattice.cs</GridLatticeSrc>
+    <NoteModelsSrc Condition="'$(NoteModelsSrc)' == ''">..\..\src\Quill\Models\NoteModels.cs</NoteModelsSrc>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Shim.cs" />
-    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="$(NoteModelsSrc)" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="$(GridSpecSrc)" Link="GridSpec.cs" />
     <Compile Include="$(GridLatticeSrc)" Link="GridLattice.cs" />
