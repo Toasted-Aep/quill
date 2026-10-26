@@ -27,7 +27,9 @@ public class AudioRecorder : IDisposable
 
     /// <summary>True once the last stop finished the take's file (StopAsync and FinishAsync both completed), even if
     /// releasing the capture afterwards threw or never returned: it is set BEFORE the release starts. It words the crash.log
-    /// line; it does not decide whether a take is committed (that is whether the file holds audio, RecordingShutdown).</summary>
+    /// line; whether a take is committed is whether the file holds audio, with ONE exception (owner ruling 2026-10-25): when
+    /// the finish failed or timed out (this is false) and the page already links a recording, the take is kept off the page
+    /// (RecordingShutdown).</summary>
     public bool TakeFinalised { get; private set; }
 
     /// <summary>What went wrong in the last stop, as text, or null (set before the release starts, and again when the stop

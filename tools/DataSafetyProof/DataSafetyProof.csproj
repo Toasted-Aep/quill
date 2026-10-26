@@ -418,8 +418,8 @@
                 Find="done =&gt; { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; });"
                 Replace="null);" />
     <MutateFile Condition="'$(Control)' == 'recstillrec'" Source="$(AudioSrc)" Dest="$(AudioMut)"
-                Find="        _isRecording = false;"
-                Replace="        _isRecording = true;" />
+                Find="        var release = _releaseCapture;"
+                Replace="        var release = _releaseCapture; _isRecording = true;" />
   </Target>
 
 </Project>

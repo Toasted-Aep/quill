@@ -2043,8 +2043,11 @@ Run("fix round: the REAL AudioRecorder's stop never throws, and tells the truth 
     r7.Recorder.MarkStoppedAtShutdown();
     Check("recorder (round 3, K38): MarkStoppedAtShutdown makes a recorder whose finish hangs say it is NOT recording and report zero elapsed time",
           !r7.Recorder.IsRecording && r7.Recorder.ElapsedTime == TimeSpan.Zero);
-    Check("recorder (round 3, K38): ...and a stop asked for afterwards starts nothing (no second stop on the same platform objects) and returns zero",
-          r7.Recorder.StopRecordingAsync().Result == TimeSpan.Zero && r7.StopCalls == 1 && r7.FinishCalls == 1);
+    // (asked on a worker with a bound: a recorder that still counted as recording would run a second stop and wait on the hung finish)
+    var again7 = Task.Run(() => r7.Recorder.StopRecordingAsync());
+    bool again7Done = again7.Wait(3000);
+    Check("recorder (round 3, K38): ...and a stop asked for afterwards starts nothing (no second stop on the same platform objects) and returns zero at once",
+          again7Done && again7.Result == TimeSpan.Zero && r7.StopCalls == 1 && r7.FinishCalls == 1, $"done={again7Done} stops={r7.StopCalls}");
     Check("recorder (round 3, K38): ...and it never throws, on an idle recorder or called twice", Throws(() => { r7.Recorder.MarkStoppedAtShutdown(); new AudioRecorder().MarkStoppedAtShutdown(); }) == null);
     r7.Free(); stopping7.Wait(10000);
 
@@ -2223,14 +2226,23 @@ Run("follow-up item 1 (fix round): WM_ENDSESSION / close during a recording - th
         {
             uiReset = false; verdict = default;
             var sw2 = System.Diagnostics.Stopwatch.StartNew();
-            try { commit(4000); LibraryStore.Save(lib); LibraryStore.Flush(); }
+            try { commit(4000); }                                   // what is timed is the decision and the stop: a save or flush is not (an outside hold on library.json can slow those)
             catch (Exception ex) { thrown ??= ex; }
             sw2.Stop();
+            try { LibraryStore.Save(lib); LibraryStore.Flush(); }
+            catch (Exception ex) { thrown ??= ex; }
             closeVerdict = verdict; closeMs = sw2.Elapsed.TotalMilliseconds; closeUi = uiReset;
             verdict = firstVerdict; uiReset = firstUi;
         }
-        var diskLib = JsonSerializer.Deserialize<Library>(File.ReadAllText(libPath))!;
-        bool untouched = File.ReadAllBytes(libPath).SequenceEqual(libBefore) && File.GetLastWriteTimeUtc(libPath) == libTimeBefore;
+        // reading the saved file back retries a moment: another process (a scanner) may briefly hold a file this harness has just written
+        byte[] libNow = Array.Empty<byte>();
+        for (int tries = 0; ; tries++)
+        {
+            try { libNow = File.ReadAllBytes(libPath); break; }
+            catch (IOException) when (tries < 50) { Thread.Sleep(100); }
+        }
+        var diskLib = JsonSerializer.Deserialize<Library>(libNow)!;
+        bool untouched = libNow.SequenceEqual(libBefore) && File.GetLastWriteTimeUtc(libPath) == libTimeBefore;
         rig.Free();    // a hung step must not outlive its scenario
         Library? relaunched = null; AudioTakeAdoption.Result? launch = null;
         if (relaunch)  // the NEXT LAUNCH: the real Load, which runs the real adoption scan
