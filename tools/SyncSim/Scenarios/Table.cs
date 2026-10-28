@@ -120,6 +120,7 @@ internal static class Table
         var r = new Result();
         r.Check("exception", s.Exceptions == 0, s.FirstException);
         r.Check("soak", s.Violating == 0, s.FirstViolation);
+        if (s.Transient > 0) r.Note($"{s.Transient} seed(s) hit a transient file error and were retried once ({s.FirstTransient})");
         r.Note($"{(full ? "FULL" : "SAFE")} soak: {s.Seeds} seeds, {s.Violating} violating, {s.Exceptions} exceptions, {sw.Elapsed.TotalSeconds:0.0}s; by check: " +
                (s.ByCheck.Count == 0 ? "none" : string.Join(", ", s.ByCheck.Select(kv => $"{kv.Key}={kv.Value}"))));
         return r;

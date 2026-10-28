@@ -24,10 +24,10 @@ internal static class Soak
 {
     internal sealed class Summary
     {
-        public int Seeds, Violating, Exceptions;
+        public int Seeds, Violating, Exceptions, Transient;
         public readonly SortedDictionary<string, int> ByCheck = new(StringComparer.Ordinal);
         public readonly List<string> Digests = new();
-        public string FirstViolation = "", FirstException = "";
+        public string FirstViolation = "", FirstException = "", FirstTransient = "";
     }
 
     public static Summary Run(bool full, int from, int count)
@@ -38,7 +38,18 @@ internal static class Soak
             s.Seeds++;
             try
             {
-                var (r, digest) = OneSeed(full, seed);
+                (Result r, string digest) one;
+                try { one = OneSeed(full, seed); }
+                catch (IOException ex)
+                {
+                    // A file lock from outside the harness (a scanner, an indexer, another
+                    // build on this PC) is not a result about the sync code. Retry the seed
+                    // once, and say so; a second failure is a real exception.
+                    s.Transient++;
+                    if (s.FirstTransient.Length == 0) s.FirstTransient = $"seed {seed}: {ex.GetType().Name}: {ex.Message}";
+                    one = OneSeed(full, seed);
+                }
+                var (r, digest) = one;
                 s.Digests.Add(digest);
                 if (r.Failing.Count > 0)
                 {

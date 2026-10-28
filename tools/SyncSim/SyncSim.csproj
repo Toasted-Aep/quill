@@ -34,15 +34,20 @@
                          Parent (the stage-1 hotfix, in one line)
            fixglob     - SyncLog.MergeForeign reads only oplog.[12 hex].jsonl, so a sync
                          client's conflict copy is not taken for a new actor
-           fixshadow   - SyncLog.MergeForeign rebuilds its shadow only for ... (see below)
+           fixshadow   - SyncLog.MergeForeign stops rebuilding its whole shadow after a merge
+                         (it only adds keys it has not seen)
+           fixseen     - SyncLog.MergeForeign always re-reads a peer's log from offset 0
+                         (the lamport high-water mark still filters). Written under the
+                         control name 'plantseen' because it began as a planted fault.
          Plant controls (a PASS must turn into FAIL):
            plantpgdel  - SyncLog.Apply never removes a page on a page tombstone
            plantlamp   - SyncLog.OnSaved stops bumping its per-device counter
            plantdelop  - SyncLog.OnSaved never writes a delete op
-           plantseen   - SyncLog.MergeForeign does not advance the read position
-           planttrash  - LibraryStore.DeletePage forgets to put the page in the trash
+           planttrash  - LibraryStore.DeletePage files the page in the trash as a notebook
 
-       Both properties keep the build output apart: pass -o to a scratch folder. -->
+       Results of each: docs/design/syncsim-stage0.md. The output folder is separate for
+       a control build: pass -o to a scratch folder.
+      -->
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
