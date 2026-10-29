@@ -62,8 +62,9 @@ Assert("ToolWheel.BestInk is still white-or-black by ratio", wheelSrc,
 //     PagePlate.RingFill's shell grey on a light one. PagePlate.RingFill and the
 //     "ring gone" columns below are KEPT as the record of what §34 measured; the
 //     seats' own arithmetic (PagePlate.Seat against SeatBackdrop) did not move.
-Assert("ToolWheel.Refresh takes its ring fill from DialRing (§60), not PagePlate.RingFill", wheelSrc,
-       "var ringFill = look.Fill;");
+// 2026-10-29 (60.15) put the ring back on MAIN'S look (the shell's: DialRing.Ring) and the page's colour on the DISCS.
+Assert("ToolWheel.Refresh takes its ring fill from DialRing.Ring (60.15), not PagePlate.RingFill", wheelSrc,
+       "var ringFill = ring.Fill;");
 // (c) The shadow's alpha is the linked constant, and its gradient is still
 //     SOLID out to solid*0.98 - which is what makes the wash under a seat flat.
 Assert("ToolWheel.ShadowBrush takes its alpha from PagePlate.ShadowAlpha", wheelSrc,

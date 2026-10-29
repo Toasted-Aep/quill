@@ -70,6 +70,15 @@ public static class DialSize
         return (v, Math.Abs(stored - v) > 1e-9);
     }
 
+    /// <summary>A5 (screen run, d321298): whether a transform that is drawn at
+    /// <paramref name="drawn"/> must be written to show <paramref name="want"/>.
+    /// <c>ToolWheel.SyncScale</c> asks this of the TRANSFORM ITSELF on every call,
+    /// not of the last size it computed - the size can already be the stored 135%
+    /// while the transform still reads 1.0, which is what a relaunch drew (the
+    /// dial placed as 135% and painted as 100%). Half a thousandth is the dial's
+    /// own tolerance everywhere else.</summary>
+    public static bool NeedsDraw(double drawn, double want) => !(Math.Abs(drawn - want) <= 0.0005);
+
     public static int ToPercent(double scale) => (int)Math.Round(Clamp(scale) * 100);
     public static double FromPercent(double percent) => Clamp(percent / 100.0);
 
