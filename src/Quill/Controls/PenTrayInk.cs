@@ -43,6 +43,13 @@ public static class PenTrayInk
     /// text.*</summary>
     public const double RuleFloor = 1.5;
 
+    /// <summary>What the divider search actually aims at: a little above the floor.
+    /// The plate is an estimate that the screen run found within 1 L* of the real
+    /// one; at the tones of a divider that is 0.03 to 0.06 of contrast, and the
+    /// estimate alone left Darkprint under a light theme at 1.48:1 on the real
+    /// plate. Aiming 0.06 above keeps the REAL plate at the floor.</summary>
+    public const double RuleAim = RuleFloor + 0.06;
+
     /// <summary>Where the hairline's alpha search starts: <c>PageTheme.PageOutline</c>'s
     /// 36 (14%).</summary>
     public const byte RuleAlpha0 = 36;
@@ -84,8 +91,8 @@ public static class PenTrayInk
         for (int a = RuleAlpha0; a <= 255; a++)
         {
             var line = PageTheme.WithAlpha(ink, (byte)a);
-            if (PagePlate.Contrast(PageTheme.Over(line, plate), plate) >= RuleFloor
-                && PagePlate.Contrast(PageTheme.Over(line, page), page) >= RuleFloor) return line;
+            if (PagePlate.Contrast(PageTheme.Over(line, plate), plate) >= RuleAim
+                && PagePlate.Contrast(PageTheme.Over(line, page), page) >= RuleAim) return line;
         }
         return PageTheme.WithAlpha(ink, 255);
     }

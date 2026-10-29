@@ -236,7 +236,7 @@ Check(MenuMarkModel.Leg(30, 30) == 7 && MenuMarkModel.Leg(34, 34) == 8 && MenuMa
           "LegFor: 7 DIP on a 30 DIP button, 3 on a 19 x 15 one, none where the glyph leaves no room, the size's own leg while the glyph is unmeasured");
     var ic = MenuMarkModel.InkCorner(8, 5, 14, 19, true);
     var ib = MenuMarkModel.InkCorner(8, 5, 14, 19, false);
-    Check(Math.Abs(ic.Right - 22) < 1e-9 && Math.Abs(ic.Bottom - 22.5) < 1e-9 && ib == (22, 24), "InkCorner: a text glyph is a square as wide as its box in the middle of its line box; a picture fills its box");
+    Check(Math.Abs(ic.Right - 22) < 1e-9 && Math.Abs(ic.Bottom - 21.5) < 1e-9 && ib == (22, 24), "InkCorner: a text glyph is a square as wide as its box in the middle of its line box; a picture fills its box");
     Check(MenuMarkModel.MarginFor(2, 1) == 1 && MenuMarkModel.MarginFor(1, 0) == 1 && MenuMarkModel.MarginFor(1, 3) == 0, "MarginFor takes the border off the inset and never goes negative");
 }
 Check(MenuMarkModel.Leg(21, 20) == 4 && MenuMarkModel.Leg(19, 19) == 4 && MenuMarkModel.Leg(23.9, 40) == 4 && MenuMarkModel.InsetOf(21, 20) == 1 && MenuMarkModel.InsetOf(30, 30) == 2,

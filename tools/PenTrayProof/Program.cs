@@ -33,8 +33,13 @@ using static QuillProof.SourcePins;
 //                       marked hook lines removed, hash to what they were at
 //                       f843f32; the markers are exactly the four hooks.
 //
+// 60.17 (screen run of d321298, fixes 2026-10-29): hiding slides to the tray's own edge; the
+// tray clears the chrome bars' cluster and scrolls inside what is left; a wheel notch is the
+// platform's step; a pen press keeps the scroll; the grip re-tints (strong references); the
+// plate estimate is held to the ten plates the screen read; dividers are 1.5:1 on those plates.
+//
 // SOURCE PINS CATCH DELETION AND GROSS EDITS; THEY DO NOT PROVE WIRING. The
-// screen run (maximized) is the wiring gate. NOTHING HERE WAS SEEN ON SCREEN.
+// screen run (maximized) is the wiring gate.
 // =====================================================================
 
 bool failed = false;
@@ -91,8 +96,46 @@ int ColumnsOf()
 #if NEGATIVE_FIT
 const double Maximized = 640;           // a canvas too short for twelve pens
 #else
-const double Maximized = 865;           // 2880 x 1800 at 200 %, maximized: about 1440 x 865 DIP
+const double Maximized = 867;           // 2880 x 1800 at 200 %, maximized: the live canvas the screen run measured (D1; the first harness assumed 865)
 #endif
+
+// B2b: the top gap, through a seam the CHROME control can break
+double TopGapOf(bool chromeUp)
+{
+#if NEGATIVE_CHROME
+    return 24;                           // the first round: the tray starts 24 DIP down whatever the chrome bars do (under the gallery button)
+#else
+    return PenTrayModel.TopGap(chromeUp);
+#endif
+}
+double PensViewportOf(int n, bool touch, double canvas, bool chromeUp)
+{
+#if NEGATIVE_CHROME
+    return PenTrayModel.PensViewport(n, touch, canvas, false);
+#else
+    return PenTrayModel.PensViewport(n, touch, canvas, chromeUp);
+#endif
+}
+
+// B2c: a wheel notch, through a seam the WHEEL control can break
+double WheelOf(double off, int delta, double ext, double vp, int lines = 3)
+{
+#if NEGATIVE_WHEEL
+    return Math.Clamp(off - delta / 120.0 * 2 * PenTrayModel.PenPitch(false), 0, Math.Max(0, ext - vp));     // the first round: two seats, 56 DIP
+#else
+    return PenTrayModel.WheelTarget(off, delta, ext, vp, lines);
+#endif
+}
+
+// the plate's estimate, through a seam the PLATE control can break
+Color PlateOf(Color page, bool shellDark)
+{
+#if NEGATIVE_PLATE
+    return PageTheme.Over(PageTheme.WithAlpha(shellDark ? Color.FromArgb(255, 0x1A, 0x19, 0x1D) : Color.FromArgb(255, 0xFB, 0xFA, 0xF6), (byte)Math.Round(255 * (shellDark ? 0.18 : 0.26))), page);   // the brush's own tint opacity
+#else
+    return PenTrayInk.Plate(page, shellDark);
+#endif
+}
 
 double DragOf(double off0, double y0, double y, double ext, double vp)
 {
@@ -132,6 +175,18 @@ Color TrayRuleOf(Color page, bool shellDark)
 Console.WriteLine("***NEGATIVE CONTROL: the dividers, grip and arrows in the stock WinUI theme brushes (keyed to the app theme)***");
 #elif NEGATIVE_WIRING
 Console.WriteLine("***NEGATIVE CONTROL: MainWindow.PenTray.cs with the reviewer's R8, R13 and R17 mutants applied***");
+#elif NEGATIVE_HIDE
+Console.WriteLine("***NEGATIVE CONTROL: hiding fades in place (the slide is gone from the source)***");
+#elif NEGATIVE_KEEP
+Console.WriteLine("***NEGATIVE CONTROL: the scroll is restored one tick after the rebuild, before the content has an extent***");
+#elif NEGATIVE_RETINT
+Console.WriteLine("***NEGATIVE CONTROL: the grip's dots are not tracked for a re-tint***");
+#elif NEGATIVE_CHROME
+Console.WriteLine("***NEGATIVE CONTROL: the tray's top ignores the chrome bars (under the gallery button)***");
+#elif NEGATIVE_WHEEL
+Console.WriteLine("***NEGATIVE CONTROL: a wheel notch is two seats, 56 DIP, not the platform's step***");
+#elif NEGATIVE_PLATE
+Console.WriteLine("***NEGATIVE CONTROL: the plate estimated at the brush's own 18 % / 26 %, up to 24 L* too pale***");
 #elif NEGATIVE_EDGEGAP
 Console.WriteLine("***NEGATIVE CONTROL: EdgeGapV is 0 (R11)***");
 #endif
@@ -249,6 +304,37 @@ Console.WriteLine("== 4. HEIGHTS: the whole panel at 8, 12 and 20 pens ==");
 }
 
 Console.WriteLine();
+Console.WriteLine("== 4b. THE LIVE SIZES (D1) AND THE CHROME CLEARANCE (B2b) ==");
+{
+    // LITERALS the maximized screen run read (rule 10: the live layout wins): PenRow and the pens' scroller, in DIP
+    //   normal (canvas 867):  8 pens 552, 12 pens 664, 20 pens 819 with a 489 scroller
+    //   touch  (canvas 855):  8 pens 724, 12 pens 807 with a 433 scroller, 20 pens 807 with a 433 scroller
+    double Row(int n, bool touch, double canvas, bool chrome) => PenTrayModel.ChromeV + PenTrayModel.FixedHeight(touch) + PensViewportOf(n, touch, canvas, chrome);
+    Check(PenTrayModel.CanvasNormal == 867 && PenTrayModel.CanvasTouch == 855, "the live canvases are 867 DIP (normal) and 855 (touch: its top chrome is 12 DIP taller), as measured");
+    foreach (var (n, touch, canvas, row, vp) in new[] { (8, false, 867.0, 552.0, 222.0), (12, false, 867.0, 664.0, 334.0), (20, false, 867.0, 819.0, 489.0),
+                                                        (8, true, 855.0, 724.0, 350.0), (12, true, 855.0, 807.0, 433.0), (20, true, 855.0, 807.0, 433.0) })
+    {
+        bool ok = Math.Abs(Row(n, touch, canvas, false) - row) < 1e-9 && Math.Abs(PensViewportOf(n, touch, canvas, false) - vp) < 1e-9;
+        Check(ok, $"{n} pens, {(touch ? "touch" : "normal")}, canvas {canvas:0}: the panel is {Row(n, touch, canvas, false):0.#} DIP and the pens' scroller {PensViewportOf(n, touch, canvas, false):0.#} - the live {row:0.#} and {vp:0.#}");
+    }
+    // B2b: with the chrome bars up the top clears their cluster (it ends 52 DIP down) with 8 DIP of air; the pens scroll inside what is left
+    var cb = Src("src", "Quill", "Controls", "ChromeBars.cs");
+    var dm = Regex.Match(cb, @"const double DialRimTop = ([\d.]+);");
+    Check(dm.Success && double.Parse(dm.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) == 52, "ChromeBars.Metrics.DialRimTop is the 52 DIP the cluster ends at");
+    Check(TopGapOf(true) >= 52 + 8 && TopGapOf(true) == 60 && TopGapOf(false) == 24 && PenTrayModel.BottomGap == 24, "the tray's top clears the chrome cluster (52 + 8 = 60 DIP) when it is up, 24 otherwise; the bottom keeps 24");
+    foreach (var (n, touch, canvas) in new[] { (20, false, 867.0), (20, true, 855.0), (12, true, 855.0), (12, false, 867.0) })
+    {
+        double row = Row(n, touch, canvas, true);
+        double top = TopGapOf(true), bottom = PenTrayModel.BottomGap;
+        Check(top + row + bottom <= canvas + 1e-9, $"{n} pens, {(touch ? "touch" : "normal")}, chrome up: the tray ({row:0.#} DIP) sits between the cluster (top {top:0}) and the bottom inset ({bottom:0}) in a {canvas:0} canvas", $"{top + row + bottom:0.#} > {canvas}");
+    }
+    Check(Math.Abs(Row(20, false, 867, true) - 783) < 1e-9 && PensViewportOf(20, false, 867, true) == 453, "20 pens, chrome up: 783 DIP with a 453 DIP scroller (the 819 under the gallery button is gone)");
+    Check(PensViewportOf(12, false, 867, true) == PenTrayModel.PensExtent(12, false), "12 pens still fit with the chrome up: no scrolling, no cues");
+    Check(PensViewportOf(12, true, 855, true) == 397 && PensViewportOf(12, true, 855, true) < PenTrayModel.PensExtent(12, true), "12 pens in touch mode with the chrome up scroll in a 397 DIP scroller");
+    Check(Math.Abs(PensViewportOf(20, false, 867, true) - (867 - 60 - 24 - 15 - 315)) < 1e-9, "the scroller is the canvas less the margins, the border and padding (15) and the fixed 315");
+}
+
+Console.WriteLine();
 Console.WriteLine("== 5. OVERFLOW: the fade, the arrows, the wheel, the pen drag ==");
 {
     double vp = 300, ext = 700;
@@ -273,9 +359,17 @@ Console.WriteLine("== 5. OVERFLOW: the fade, the arrows, the wheel, the pen drag
     // arrows and the wheel
     Check(PenTrayModel.ArrowTarget(0, 1, ext, vp, false) > 0 && PenTrayModel.ArrowTarget(0, 1, ext, vp, false) < vp, "the down arrow takes nearly a page (not past it)");
     Check(PenTrayModel.ArrowTarget(0, -1, ext, vp, false) == 0 && PenTrayModel.ArrowTarget(390, 1, ext, vp, false) == ext - vp, "the arrows stop at both ends");
-    Check(PenTrayModel.WheelTarget(100, -120, ext, vp, false) == 100 + 2 * PenTrayModel.PenPitch(false), "a wheel notch down moves the pens two seats down");
-    Check(PenTrayModel.WheelTarget(100, 120, ext, vp, false) == 100 - 2 * PenTrayModel.PenPitch(false), "a wheel notch up moves them two seats up");
-    Check(PenTrayModel.WheelTarget(0, 120, ext, vp, false) == 0 && PenTrayModel.WheelTarget(399, -120, ext, vp, false) == ext - vp, "the wheel stops at both ends");
+    // B2c: the platform's own step. LITERAL: the screen run read 49 DIP per notch from the pens' own ScrollViewer (three lines)
+    Check(Math.Abs(WheelOf(100, -120, 1000, 300) - 149) < 1e-9 && Math.Abs(WheelOf(200, 120, 1000, 300) - 151) < 1e-9, "a wheel notch moves the pens 49 DIP (three lines, as the pens' own ScrollViewer does), down for a negative delta and up for a positive one", $"{WheelOf(100, -120, 1000, 300)}");
+    Check(Math.Abs(WheelOf(100, -120, 1000, 300, 5) - (100 + 5 * 49.0 / 3)) < 1e-9 && Math.Abs(WheelOf(100, -120, 1000, 300, 0) - 400) < 1e-9, "five lines per notch move five lines; the 'one screen at a time' setting (0) moves a viewport");
+    Check(Math.Abs(WheelOf(100, -60, 1000, 300) - 124.5) < 1e-9, "a half notch (a precision wheel) moves half a step");
+    Check(WheelOf(0, 120, ext, vp) == 0 && WheelOf(399, -120, ext, vp) == ext - vp, "the wheel stops at both ends");
+    Check(PenTrayModel.DefaultWheelLines == 3 && Math.Abs(PenTrayModel.WheelLineDip * 3 - 49) < 1e-9, "the default is 3 lines and 49 DIP");
+    // B2d: the scroll survives the rebuild; B2a: the hide travel
+    Check(PenTrayModel.KeepOffset(65, 558, 489) == 65 && PenTrayModel.KeepOffset(65, 0, 0) == 0 && PenTrayModel.KeepOffset(200, 558, 489) == 69 && PenTrayModel.KeepOffset(-5, 558, 489) == 0,
+          "the kept offset is clamped to what the new content allows (and 0 while it has no extent: the reason the restore waits for a layout pass)");
+    Check(PenTrayModel.HideTravel("Left", 145, 12) == -157 && PenTrayModel.HideTravel("Right", 145, 12) == 157 && PenTrayModel.HideTravel("Top", 145, 12) == 0 && PenTrayModel.HideMs == 180,
+          "hiding slides the tray its own width plus its 12 DIP margin toward its edge: left dock to the left, right dock to the right, 180 ms");
     // who takes the notch: the panel-wide handler, only when the tray is up, nothing under the pointer has taken it, and there is something to scroll
     Check(PenTrayModel.TakesWheel(true, false, 400) && !PenTrayModel.TakesWheel(true, true, 400) && !PenTrayModel.TakesWheel(false, false, 400) && !PenTrayModel.TakesWheel(true, false, 0),
           "the panel's wheel handler takes a notch only while the tray is up, only if the pens' own scroller has not (else it would scroll twice), only if there is something to scroll");
@@ -305,6 +399,18 @@ Console.WriteLine();
 Console.WriteLine("== 7. THE TRAY'S SOURCE: every call it makes, pinned, with a count ==");
 Console.WriteLine("  (a pin catches deletion and gross edits only; the screen run is the wiring gate)");
 string traySrc = Src("src", "Quill", "MainWindow.PenTray.cs");
+#if NEGATIVE_HIDE
+traySrc = traySrc.Replace("TraySlide(PenRow, PenTrayModel.HideTravel(_trayDock, PenRow.ActualWidth, PenTrayModel.SideMargin), PenTrayModel.HideMs);", "");
+#endif
+#if NEGATIVE_KEEP
+traySrc = traySrc.Replace("if (keep > 0) PenTrayKeepScroll(sv, keep);", "if (keep > 0) DispatcherQueue.TryEnqueue(() => { try { _trayPens?.ChangeView(null, keep, null, true); } catch { } });");
+#endif
+#if NEGATIVE_RETINT
+traySrc = traySrc.Replace("(_trayInkSink ?? _trayInksBuild).Add(new TrayInk(s, role, stroke));", "");
+#endif
+#if NEGATIVE_CHROME
+traySrc = traySrc.Replace("bool chrome = _chromeBars?.IsVisible == true;", "bool chrome = false;");
+#endif
 #if NEGATIVE_WIRING
 traySrc = traySrc.Replace("PenTrayModel.TakesWheel(_trayDock != null, e.Handled, sv.ScrollableHeight)", "PenTrayModel.TakesWheel(_trayDock != null, false, sv.ScrollableHeight)")                  // R8
                .Replace("k == 0 ? _eraserChip : BuildToolCell(order[k]);", "k == 0 ? new Button() : BuildToolCell(order[k]);")                                                      // R13
@@ -342,8 +448,11 @@ Pin("PenTrayBuild: the pen-drag handlers are attached with handledEventsToo, and
     "UIElement.PointerPressedEvent", "TrayPenPressed),true", "UIElement.PointerMovedEvent", "TrayPenMoved),true",
     "UIElement.PointerReleasedEvent", "UIElement.PointerCanceledEvent", "UIElement.PointerCaptureLostEvent",
     "ApplyTouchMode(true)", "RefreshPenSelection();", "SyncPenRowColour();", "PenTrayFit();", "returntrue;");
-Pin("PenTrayBuild: the scroll position survives a rebuild (every pen click rebuilds the strip)",
-    "private bool PenTrayBuild()", "double keep=_trayPens?.VerticalOffset??0;", "ChangeView(null,keep,null,true)");
+Pin("PenTrayBuild: the scroll position survives a rebuild (every pen click rebuilds the strip), restored by PenTrayKeepScroll once the content has a layout",
+    "private bool PenTrayBuild()", "double keep=_trayPens?.VerticalOffset??0;", "if(keep>0)PenTrayKeepScroll(sv,keep);");
+Pin("PenTrayKeepScroll waits for an extent, clamps by PenTrayModel.KeepOffset, asks again after each layout pass and lets go after eight (B2d)",
+    "private void PenTrayKeepScroll(ScrollViewer sv, double keep)",
+    "sv.ViewportHeight>0&&sv.ExtentHeight>0", "PenTrayModel.KeepOffset(keep,sv.ExtentHeight,sv.ViewportHeight)", "sv.ChangeView(null,to,null,true);", "tries=99;", "if(tries>=8)sv.LayoutUpdated-=Try;", "sv.LayoutUpdated+=Try;");
 Pin("BuildTrayPen: a stretched button holding the lying chip, resting at the dock's own edge, with the legacy click and context flyout",
     "private Button BuildTrayPen(PenPreset p, string dock)",
     "BuildLyingChip(", "_penLifts[p.Id]=lift;", "Height=PenTrayModel.SeatThick", "HorizontalAlignment=HorizontalAlignment.Stretch",
@@ -357,9 +466,14 @@ Pin("PenTrayRefresh: pens slide by PenTrayModel.Lift (along x), the eraser chip 
     "private bool PenTrayRefresh()",
     "if(_trayDock==null)returnfalse;", "kv.Value.X=PenTrayModel.Lift(_trayDock,penMode&&kv.Key==_activePresetId).X;",
     "_eraserLift.Y=Surface.Tool==ToolType.Eraser?-PenTrayModel.LegacyLift:0;", "kv.Value.Y=ToolCellLive(kv.Key)?-PenTrayModel.LegacyLift:0;", "returntrue;");
-Pin("PenTrayFadeIn: the row slides in from the edge it hides into",
+Pin("PenTrayFadeIn: a legacy dock is not its business; it re-fits first (the chrome may have come or gone); hiding SLIDES to the edge by PenTrayModel.HideTravel and fades (B2a); showing comes back from the edge",
     "private bool PenTrayFadeIn(bool showRow)",
-    "if(!showRow||_trayDock==null)returnfalse;", "FadeIn(PenRow,slideX:PenTrayModel.EdgeDirection(_trayDock).X*24);", "returntrue;");
+    "if(_trayDock==null)returnfalse;", "PenTrayFit();", "if(!showRow)", "if(PenRow.Visibility==Visibility.Visible)",
+    "TraySlide(PenRow,PenTrayModel.HideTravel(_trayDock,PenRow.ActualWidth,PenTrayModel.SideMargin),PenTrayModel.HideMs);", "FadeOut(PenRow,PenTrayModel.HideMs);", "returntrue;",
+    "if(_traySlideSb!=null)TraySlide(PenRow,0,140);", "FadeIn(PenRow,slideX:PenTrayModel.EdgeDirection(_trayDock).X*24);", "returntrue;");
+Pin("TraySlide animates the element's own TranslateX from where it is, and puts it back at rest when it has finished (a hidden tray is collapsed by then)",
+    "private void TraySlide(FrameworkElement el, double toX, int ms)",
+    "_traySlideSb?.Stop();", "From=ct.TranslateX,To=toX", "CompositeTransform.TranslateX", "ct.TranslateX=0;", "_traySlideSb=sb;", "sb.Begin();");
 Pin("PenTrayDress: the add and hide buttons take the model's height, the hide arrow is drawn for the dock, the AppBarSeparator is hidden, two horizontal dividers go in",
     "private void PenTrayDress(string dock)",
     "BtnAddPreset.Height=PenTrayModel.ButtonH;", "BtnPenRowCollapse.Height=PenTrayModel.ButtonH;", "BtnPenRowCollapse.Content=TrayHideArrow(dock);",
@@ -384,12 +498,26 @@ Pin("the grip's dots and the chevrons are Marks painted through TrayInked; the d
     "private FrameworkElement TrayGripArt()", "TrayInked(newMicrosoft.UI.Xaml.Shapes.Path{Data=dots},TrayInkRole.Mark)");
 Pin("TrayChevron: a stroked Mark through TrayInked",
     "private FrameworkElement TrayChevron(string data, double size)", "ParseGeometry(data)", "TrayInkRole.Mark,stroke:true");
-Pin("PenTrayRetint repaints every live tracked shape on a page change; HookTray subscribes it to PageTheme.Changed once",
-    "private void PenTrayRetint()", "shape.TryGetTarget(outvars)", "TrayPaint(s,role,stroke);");
+Pin("PenTrayRetint repaints every tracked shape, from BOTH builders' lists, on a page change (B2e: strong references - a weak one to a wrapper nothing holds died and the grip kept the launch page's tint)",
+    "private void PenTrayRetint()", "foreach(varlistinnew[]{_trayInksDress,_trayInksBuild})", "foreach(varinkinlist)", "TrayPaint(ink.Shape,ink.Role,ink.Stroke);");
+Pin("TrayInked tracks the shape (strongly) in the list of whichever builder is running, and paints it",
+    "private T TrayInked<T>(T s, TrayInkRole role, bool stroke = false) where T : Microsoft.UI.Xaml.Shapes.Shape",
+    "(_trayInkSink??_trayInksBuild).Add(newTrayInk(s,role,stroke));", "TrayPaint(s,role,stroke);");
+Pin("PenTrayDress clears and fills its own ink list (the grip, the hide arrow, the stack's dividers) and lets go of the sink",
+    "private void PenTrayDress(string dock)", "_trayInksDress.Clear();", "_trayInkSink=_trayInksDress;", "PenGrip.Child=TrayGripArt();", "_trayInkSink=null;");
+Pin("PenTrayBuild clears and fills its own ink list (the block's divider, the end arrows) and lets go of the sink",
+    "private bool PenTrayBuild()", "_trayInksBuild.Clear();", "_trayInkSink=_trayInksBuild;", "_trayInkSink=null;");
+Pin("TrayPaint fills a Fill shape and strokes a Stroke one (the divider and the grip dots fill, the chevrons stroke)",
+    "private static void TrayPaint(Microsoft.UI.Xaml.Shapes.Shape s, TrayInkRole role, bool stroke)",
+    "varbrush=newSolidColorBrush(TrayInkOf(role));", "if(stroke)s.Stroke=brush;elses.Fill=brush;");
 Pin("HookTray subscribes the retint",
     "private void HookTray()", "if(_trayHooked)return;", "_trayHooked=true;", "PageTheme.Changed+=PenTrayRetint;");
-Pin("PenTrayFit: the scroller takes PenTrayModel.PensViewport for the live canvas height and touch flag",
-    "private void PenTrayFit()", "PenTrayModel.PensViewport(_trayPenButtons.Count,_library.TouchMode,CanvasArea.ActualHeight)", "_trayPensHost.Height=h;", "PenTrayEdges();");
+Pin("PenTrayFit: the top margin clears the chrome bars' cluster when it is up (B2b) and the scroller takes PenTrayModel.PensViewport for the live canvas height, touch flag and chrome",
+    "private void PenTrayFit()", "boolchrome=_chromeBars?.IsVisible==true;", "doubletop=PenTrayModel.TopGap(chrome);",
+    "PenRow.Margin=newThickness(m.Left,top,m.Right,PenTrayModel.BottomGap);",
+    "PenTrayModel.PensViewport(_trayPenButtons.Count,_library.TouchMode,CanvasArea.ActualHeight,chrome)", "_trayPensHost.Height=h;", "PenTrayEdges();");
+Pin("TrayWheelLines reads the Windows wheel-scroll setting (SPI_GETWHEELSCROLLLINES), 0 for one screen, 3 when it cannot be read; the wheel handler uses it (B2c)",
+    "private static int TrayWheelLines()", "SystemParametersInfo(0x0068", "n==uint.MaxValue?0:(int)Math.Min(n,100u)", "returnPenTrayModel.DefaultWheelLines;");
 Pin("PenTrayEdges: both arrows shown by CanScrollUp / CanScrollDown (R17: the down arrow), pens faded by EdgeOpacity",
     "private void PenTrayEdges()",
     "bool up = PenTrayModel.CanScrollUp(off), down = PenTrayModel.CanScrollDown(off, ext, vp);",
@@ -417,7 +545,7 @@ Pin("TrayArrow: an end arrow scrolls by PenTrayModel.ArrowTarget",
 {
     int dispositions = Count(tray, "PenTrayModel.");
     Console.WriteLine($"  ({pins} pins; the tray source calls PenTrayModel {dispositions} times)");
-    Check(pins == 29, $"the tray carries exactly 29 pins (found {pins}) - a pin added or lost needs this number and the section 60 list changed with it");
+    Check(pins == 36, $"the tray carries exactly 36 pins (found {pins}) - a pin added or lost needs this number and the section 60 list changed with it");
     Check(Count(tray, "ThemeResource") == 0 && Count(tray, "StaticResource") == 0, "no tray mark is a stock theme brush any more (default 4): the code names no ThemeResource and no StaticResource");
     Check(dispositions >= 25, "the tray draws its numbers from PenTrayModel, not its own literals", $"{dispositions}");
 }
@@ -428,8 +556,9 @@ Pin("TrayArrow: an end arrow scrolls by PenTrayModel.ArrowTarget",
 Console.WriteLine();
 Console.WriteLine("== 7b. THE DIVIDERS, GRIP AND ARROWS ARE THE PAGE'S INK, CONTRAST CHECKED ON EVERY PAPER (orchestrator default 4, 2026-10-07; the owner may overrule) ==");
 Console.WriteLine("The first round drew them from stock WinUI theme brushes keyed to the APP THEME. They are PenTrayInk now: the page's ink (PageTheme.OnPage), moved along L* only as far as 3:1");
-Console.WriteLine("needs for the grip and the arrows; the divider is that ink at the least alpha that stands 1.3:1 off the plate. Measured against the tray's plate ESTIMATED as the app theme's");
-Console.WriteLine("acrylic tint (App.xaml CardBrushFloat: #1A191D at 18% dark, #FBFAF6 at 26% light) over the page, and against the bare page. Whether the real acrylic agrees is the screen run's.");
+Console.WriteLine("needs for the grip and the arrows; the divider is that ink at the least alpha that stands 1.5:1 off the plate (default 13, accepted by the owner 2026-10-19). Measured against the");
+Console.WriteLine("tray's plate ESTIMATED as the app theme's acrylic tint (#1A191D dark, #FBFAF6 light) at the 32% / 31% EFFECTIVE cover the screen run's ten plates fit (the brush says 18% / 26%) over the page,");
+Console.WriteLine("and against the bare page - and then, in 7c, against the THIRTEEN plates the screen run actually read, which is what makes the estimate more than a model of itself.");
 Console.WriteLine();
 {
     var papers = Enum.GetValues<PaperKind>().Select(k => (Name: k.ToString(), Page: GroundOfPaper(k)))
@@ -440,7 +569,7 @@ Console.WriteLine();
     foreach (var (name, page) in papers)
         foreach (bool shellDark in new[] { true, false })
         {
-            var plate = PenTrayInk.Plate(page, shellDark);
+            var plate = PlateOf(page, shellDark);
             var mark = TrayMarkOf(page, shellDark);
             var rule = TrayRuleOf(page, shellDark);
             double mp = QuillRatio(PageTheme.Over(mark, plate), plate), mg = QuillRatio(PageTheme.Over(mark, page), page);
@@ -452,15 +581,56 @@ Console.WriteLine();
             bool moves = !mark.Equals(PagePlate.Ink(page));
             if (moves) moved++;
             if (Math.Min(mp, mg) < 3.0 - 1e-6) Fail($"{at}: the tray's marks are {Math.Min(mp, mg):F2}:1 (floor 3.0)");
-            if (Math.Min(rp, rg) < 1.3 - 1e-6) Fail($"{at}: the tray's dividers are {Math.Min(rp, rg):F2}:1 (floor 1.3)");
+            if (Math.Min(rp, rg) < 1.5 - 1e-6) Fail($"{at}: the tray's dividers are {Math.Min(rp, rg):F2}:1 (floor 1.5)");
             Console.WriteLine($"| {name} | {(shellDark ? "dark" : "light")} | `{plate.R:X2}{plate.G:X2}{plate.B:X2}` | `{mark.R:X2}{mark.G:X2}{mark.B:X2}` | {mp:F2}:1 | {mg:F2}:1 | a{rule.A} | {rp:F2}:1 | {rg:F2}:1 | {(moves ? "yes" : "no")} |");
         }
     Console.WriteLine();
     Console.WriteLine($"  weakest mark {worstMark:F2}:1 ({worstMarkAt}); weakest divider {worstRule:F2}:1 ({worstRuleAt}); {moved} of {cases} cases move the mark off the page's own ink to reach the floor.");
     // the floors are LITERALS here, not PenTrayInk's constants: the reviewer-style mutant that lowers the constant must not lower the gate with it
     Check(worstMark >= 3.0 - 1e-6, $"every grip dot and arrow stands at least 3.0:1 off the tray on all {cases} (paper, app theme) cases", $"{worstMark:F2}:1 at {worstMarkAt}");
-    Check(worstRule >= 1.3 - 1e-6, $"every divider stands at least 1.3:1 off the tray on all {cases} cases", $"{worstRule:F2}:1 at {worstRuleAt}");
-    Check(PenTrayInk.MarkFloor == 3.0 && PenTrayInk.RuleFloor == 1.3 && PenTrayInk.RuleAlpha0 == 36, "PenTrayInk's floors are 3.0 and 1.3 and the divider's search starts at PageOutline's alpha 36");
+    Check(worstRule >= 1.5 - 1e-6, $"every divider stands at least 1.5:1 off the tray on all {cases} cases", $"{worstRule:F2}:1 at {worstRuleAt}");
+    Check(PenTrayInk.MarkFloor == 3.0 && PenTrayInk.RuleFloor == 1.5 && PenTrayInk.RuleAlpha0 == 36 && PenTrayInk.RuleAim >= 1.5 && PenTrayInk.RuleAim <= 1.6, "PenTrayInk's floors are 3.0 and 1.5, the divider's search aims at 1.5 to 1.6 and starts at PageOutline's alpha 36");
+    Check(PenTrayInk.Acrylic(true).Opacity == 0.32 && PenTrayInk.Acrylic(false).Opacity == 0.31, "the plate estimate's effective cover is the fitted 32 % (dark) and 31 % (light)");
+
+    // 7c. THE PLATE THE SCREEN READ (RUN-LOG B2f, 2026-10-13): thirteen real plates, literals. The estimate must be within 1.5 L* of each, and the shipping divider and mark must clear
+    // their floors on the REAL plate, not only on the estimate.
+    Console.WriteLine();
+    Console.WriteLine("  7c. the thirteen plates the screen run read off the real tray (app theme in the left column):");
+    var real13 = new (string Name, Color Page, bool Dark, string Hex)[]
+    {
+        ("default page", Color.FromArgb(255, 0xFA, 0xF9, 0xF5), true, "B2B1AF"),
+        ("Plain White", GroundOfPaper(PaperKind.PlainWhite), true, "B3B3B4"),
+        ("Crumpled", GroundOfPaper(PaperKind.Crumpled), true, "ABA8A3"),
+        ("Lightweight", GroundOfPaper(PaperKind.Lightweight), true, "AFADAB"),
+        ("Heavyweight", GroundOfPaper(PaperKind.Heavyweight), true, "A7A39C"),
+        ("Rippled", GroundOfPaper(PaperKind.Rippled), true, "ADABA6"),
+        ("Blueprint", GroundOfPaper(PaperKind.Blueprint), true, "2F5F86"),
+        ("Brown Paper", GroundOfPaper(PaperKind.BrownPaper), true, "78573B"),
+        ("Darkprint", GroundOfPaper(PaperKind.Darkprint), true, "24272D"),
+        ("default page", Color.FromArgb(255, 0xFA, 0xF9, 0xF5), false, "F8F7F3"),
+        ("Blueprint", GroundOfPaper(PaperKind.Blueprint), false, "7AA3C3"),
+        ("Brown Paper", GroundOfPaper(PaperKind.BrownPaper), false, "BB9E83"),
+        ("Darkprint", GroundOfPaper(PaperKind.Darkprint), false, "6A6D70"),
+    };
+    Console.WriteLine("  | paper | theme | real plate | estimate | dL* | rule on the real plate | mark on the real plate |");
+    Console.WriteLine("  |---|---|---|---|---|---|---|");
+    int plateBad = 0; double worstDl = 0, worstRealRule = 99, worstRealMark = 99;
+    foreach (var (nm, pg, dk, hx) in real13)
+    {
+        var real = Color.FromArgb(255, Convert.ToByte(hx.Substring(0, 2), 16), Convert.ToByte(hx.Substring(2, 2), 16), Convert.ToByte(hx.Substring(4, 2), 16));
+        var est = PlateOf(pg, dk);
+        double dl = Math.Abs(PageTheme.Lightness(est) - PageTheme.Lightness(real));
+        var rule = PenTrayInk.Rule(pg, dk); var mk = PenTrayInk.Mark(pg, dk);
+        double rr = QuillRatio(PageTheme.Over(rule, real), real), mr = QuillRatio(PageTheme.Over(mk, real), real);
+        worstDl = Math.Max(worstDl, dl); worstRealRule = Math.Min(worstRealRule, rr); worstRealMark = Math.Min(worstRealMark, mr);
+        bool bad = dl > 1.5 || rr < 1.5 - 1e-6 || mr < 3.0 - 1e-6;
+        if (bad) plateBad++;
+        if (dl > 1.5) Fail($"{nm} ({(dk ? "dark" : "light")}): the plate estimate #{est.R:X2}{est.G:X2}{est.B:X2} is {dl:F2} L* off the real #{hx} (gate 1.5)");
+        if (rr < 1.5 - 1e-6) Fail($"{nm} ({(dk ? "dark" : "light")}): the divider is {rr:F2}:1 on the REAL plate #{hx} (floor 1.5)");
+        if (mr < 3.0 - 1e-6) Fail($"{nm} ({(dk ? "dark" : "light")}): the grip and arrows are {mr:F2}:1 on the REAL plate #{hx} (floor 3.0)");
+        Console.WriteLine($"  | {nm} | {(dk ? "dark" : "light")} | `{hx}` | `{est.R:X2}{est.G:X2}{est.B:X2}` | {dl:F2} | {rr:F2}:1 | {mr:F2}:1 |{(bad ? "  <- FAILS" : "")}");
+    }
+    Check(plateBad == 0, $"on all {real13.Length} real plates the estimate is within 1.5 L* (worst {worstDl:F2}), every divider is at least 1.5:1 (worst {worstRealRule:F2}:1) and every mark at least 3:1 (worst {worstRealMark:F2}:1)");
     // page-keyed: the same page gives the same mark whatever else; and on the SAME side of the line it is the page's own ink unless the floor needs more
     var wh = Color.FromArgb(255, 0xFA, 0xFA, 0xFA);
     Check(PenTrayInk.Mark(wh, true).Equals(PenTrayInk.Mark(wh, true)), "the mark is a function of the page and the app theme alone (no hidden state)");
@@ -585,11 +755,11 @@ Check(legacy.Length == 13, "thirteen legacy members are pinned");
     Check(ok, "PenTrayBuild on a legacy dock: restores only if the tray was ever up, then 'not mine'", why);
     var (ok2, why2) = PinIn(tray, "private bool PenTrayRefresh()", "if(_trayDock==null)returnfalse;");
     Check(ok2, "PenTrayRefresh: 'not mine' while the tray is not up", why2);
-    var (ok3, why3) = PinIn(tray, "private bool PenTrayFadeIn(bool showRow)", "if(!showRow||_trayDock==null)returnfalse;");
+    var (ok3, why3) = PinIn(tray, "private bool PenTrayFadeIn(bool showRow)", "if(_trayDock==null)returnfalse;");
     Check(ok3, "PenTrayFadeIn: 'not mine' while the tray is not up", why3);
     var (ok4, why4) = PinIn(tray, "private void PenTrayApply(string dock)", "if(!PenTrayModel.IsSide(dock)){if(_trayDock==null)return;");
     Check(ok4, "PenTrayApply on a legacy dock the tray was never on: returns before it does anything", why4);
-    Check(!tray.Contains("PenRow.Margin=") && !tray.Contains("PenStack.Orientation=") && !tray.Contains("PenScroll.HorizontalScrollMode="), "the tray never sets the row's margin, its orientation or its horizontal scroll mode: the legacy ApplyPenDock keeps them");
+    Check(Count(tray, "PenRow.Margin=") == 1 && !tray.Contains("PenStack.Orientation=") && !tray.Contains("PenScroll.HorizontalScrollMode="), "the tray sets the row's margin in ONE place (PenTrayFit: the top clearance, B2b) and never its orientation or its horizontal scroll mode: the legacy ApplyPenDock keeps them");
 }
 
 Console.WriteLine();
