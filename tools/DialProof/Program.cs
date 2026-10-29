@@ -302,6 +302,8 @@ Console.WriteLine("***NEGATIVE CONTROL: the empty cell's + at its old 45 % opaci
 Console.WriteLine("***NEGATIVE CONTROL: a lifted pinch is never remembered (P7)***");
 #elif NEGATIVE_RESTING
 Console.WriteLine("***NEGATIVE CONTROL: a pinch may start while the first finger scrubs or drags (Q1)***");
+#elif NEGATIVE_MENU
+Console.WriteLine("***NEGATIVE CONTROL: a MenuFlyout stays where ShowAt left it, top-left on the dot (A7)***");
 #elif NEGATIVE_BAKE
 Console.WriteLine("***NEGATIVE CONTROL: the grain is baked at the first Refresh, before the rasterization scale is known (D2)***");
 #elif NEGATIVE_DRAWN
@@ -833,6 +835,39 @@ Console.WriteLine();
         if (worstSlot > 1e-6) { Fail($"{name}: an assignment flyout opens {worstSlot:F2} DIP from its sector's mark"); bad++; }
     }
     Check(bad == 0, $"every dial flyout anchor lands on the dial at {scalesUnderTest.Count} sizes (70, 100, 160 %, touch mode, and what each maximized canvas draws), at 3 dial centres, for the middle and all {slotCount} sectors");
+
+    // A7 (screen run, d321298): a MenuFlyout opens with its TOP-LEFT on the anchor, so its centre hangs half its width to the right (81 DIP for the 162-wide
+    // Mouse-mode menu, 86 for the 172-wide Shape menu, at every size; spec <= 12). ToolWheel.CentreMenu measures the open menu and moves it by DialReach.MenuShift.
+    // The model: a menu of each measured width whose left edge starts at the dot, at every size and dock, ends centred on the dot (<= 12 DIP; exact unless the
+    // window holds it against an edge).
+    static double MenuShiftOf(double left, double w, double cx, double winW)
+    {
+#if NEGATIVE_MENU
+        return 0;                                               // the first round: the menu stays where ShowAt left it, top-left on the dot
+#else
+        return DialReach.MenuShift(left, w, cx, winW);
+#endif
+    }
+    {
+        int menuBad = 0, menuCases = 0; double worstMenu = 0;
+        foreach (var (_, s) in scalesUnderTest)
+            foreach (var (hn, cx, ww) in new[] { ("top-left dock", 10 + half * s, 1440.0), ("top-right dock", 1440 - 10 - half * s, 1440.0), ("top-centre dock", 720.0, 1440.0) })
+                foreach (double mw in new[] { 81.0, 162.0, 172.0 })        // 162 and 172 are the widths the screen run measured (UIA px / 2: 81 and 86 DIP half-widths)
+                {
+                    double left = cx;                                       // ShowAt's top-left corner is on the dot
+                    double dx = MenuShiftOf(left, mw, cx, ww);
+                    double centre = left + dx + mw / 2;
+                    bool held = left + dx <= 1e-9 || left + dx + mw >= ww - 1e-9;       // held against a window edge: cannot be centred
+                    double err = Math.Abs(centre - cx);
+                    menuCases++;
+                    if (!held) worstMenu = Math.Max(worstMenu, err);
+                    if (!held && err > 12) { menuBad++; Fail($"{hn} at {s * 100:0.#} %: a {mw}-wide menu is centred {err:F1} DIP from the dot (spec 12)"); }
+                    if (left + dx < -1e-9 || left + dx + mw > ww + 1e-9) { menuBad++; Fail($"{hn} at {s * 100:0.#} %: the menu leaves the window"); }
+                }
+        Check(menuBad == 0, $"a menu opened on the dial is centred on the dot to within 12 DIP (worst {worstMenu:F6} DIP) and never leaves the window, at every size and dock ({menuCases} cases)");
+        Check(Math.Abs(DialReach.MenuShift(300, 162, 300, 1440) + 81) < 1e-9 && Math.Abs(DialReach.MenuShift(300, 172, 300, 1440) + 86) < 1e-9,
+              "the two measured menus move left by exactly the 81 and 86 DIP the screen run found them right of the dot");
+    }
     // default 9: the scrub preview's box follows the dial (the hoop drawn in it keeps its place around the ring)
     Console.WriteLine();
     Console.WriteLine($"  The scrub preview (a {previewBox:0} DIP box centred on the dial; the hoop is drawn 8 DIP inside its edge): how far the hoop's outer edge stands clear of the popped rim");
@@ -1121,8 +1156,15 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (PinIn(wheel, "private void ShowAssign(int slot)", "var at = Pt(SlotMid(slot), MarkR);", "DialReach.ShieldPoint(PopOut, Half, _scale, at.X, at.Y);",
                    "Position = new Point(ax, ay)").Ok
              && AbsentIn(wheel, "private void ShowAssign(int slot)", "Half - PopOut", "new Point(at.X").Ok, "ShowAssign anchors with an unscaled offset")),
-        ("every ShowAt on the dial is a reviewed one: three open at ShieldAt() (Mouse mode, the extra-command flyouts, the colour-picker fallback), one at the sector's mark",
+        ("every ShowAt on the dial is a reviewed one: three open at ShieldAt() (ShowOnDial's menu and non-menu, the colour-picker fallback), one at the sector's mark",
             (Count(wheel, ".ShowAt(") == 4 && Count(wheel, ".ShowAt(_shield, ShieldAt())") == 3 && Count(wheel, "fly.ShowAt(_shield, new FlyoutShowOptions") == 1, "")),
+        ("ToolWheel.ShowMouseModes and the extra-command flyouts (Shape) open through ShowOnDial, which has a MenuFlyout measured once open and centred on the dial by DialReach.MenuShift, and undoes the move on close (A7)",
+            (PinIn(wheel, "private void ShowMouseModes()", "ShowOnDial(menu);").Ok
+             && PinIn(wheel, "private void ShowOnDial(FlyoutBase fly)", "if (fly is MenuFlyout menu)", "menu.Opened += Opened;", "menu.ShowAt(_shield, ShieldAt());", "return;", "fly.ShowAt(_shield, ShieldAt());").Ok
+             && PinIn(wheel, "private void CentreMenu(MenuFlyout menu)", "while (n != null && n is not MenuFlyoutPresenter)", "TransformToVisual(root)",
+                      "DialReach.MenuShift(left, p.ActualWidth, DotRootPoint().X,", "p.RenderTransform = new TranslateTransform { X = was + dx };", "menu.Closed += Closed;").Ok
+             && PinIn(wheel, "private void CentreMenu(MenuFlyout menu)", "p.RenderTransform = null;").Ok
+             && Count(wheel, "ShowOnDial(xf)") == 1, "a menu is opened without being centred")),
         ("ToolWheel.PlaceAt sizes and centres the scrub preview's box from the live scale (default 9), and DrawPreview draws in that box",
             (PinIn(wheel, "private void PlaceAt(Point centre)", "double box = PreviewSide; _preview.Width = _preview.Height = box; _preview.Margin = new Thickness(cx - box / 2, cy - box / 2, 0, 0);").Ok
              && PinIn(wheel, "private double PreviewSide", "=> DialReach.PreviewBox(PreviewBox, _scale);").Ok

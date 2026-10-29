@@ -61,6 +61,23 @@ public static class DialReach
     public static (double X, double Y) HostPoint(double centreX, double centreY, double half, double scale, double wheelX, double wheelY) =>
         (centreX + (wheelX - half) * scale, centreY + (wheelY - half) * scale);
 
+    /// <summary>A7 (screen run, d321298): how far a MenuFlyout that opened with its
+    /// top-left corner on the dial's centre (<c>ShowAt(shield, point)</c> is a
+    /// context-menu anchor and ignores Placement) must move sideways to hang
+    /// CENTRED on it. <paramref name="left"/> and <paramref name="width"/> are the
+    /// menu's measured left edge and width, <paramref name="centreX"/> the dial's
+    /// centre, all in the same (root) coordinates; the result keeps the menu inside
+    /// the window (<paramref name="windowW"/>, infinity for none) - a menu that
+    /// cannot be centred without leaving the window is held against its edge. The
+    /// screen run measured the Mouse-mode and Shape menus 81 and 86 DIP right of the
+    /// dot at every size; the spec is 12.</summary>
+    public static double MenuShift(double left, double width, double centreX, double windowW)
+    {
+        double want = centreX - width / 2;
+        if (windowW > width) want = Math.Clamp(want, 0, windowW - width);
+        return want - left;
+    }
+
     /// <summary>The scrub preview's box at this scale: the 420 DIP square the
     /// hollow circle is drawn in, kept the same proportion to the dial it hoops.
     /// (The pen's own width inside it stays life size.)</summary>

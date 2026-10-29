@@ -2837,7 +2837,7 @@ public sealed class ToolWheel
             case "Redo": _surface.Redo(); break;
             case "MouseMode": ShowMouseModes(); break;
             case var c when Extra(c) is { } x:
-                if (x.Flyout != null) { try { x.Flyout()?.ShowAt(_shield, ShieldAt()); } catch { } }
+                if (x.Flyout != null) { try { if (x.Flyout() is { } xf) ShowOnDial(xf); } catch { } }
                 else x.Run?.Invoke();
                 break;
         }
@@ -3326,7 +3326,56 @@ public sealed class ToolWheel
             item.Click += (_, _) => _h.SetMouseMode(m);
             menu.Items.Add(item);
         }
-        menu.ShowAt(_shield, ShieldAt());
+        ShowOnDial(menu);
+    }
+
+    /// <summary>Opens a flyout on the dial. A <see cref="Flyout"/> centres itself on
+    /// the point (Placement Bottom) and always did; a <see cref="MenuFlyout"/> does
+    /// not - <c>ShowAt(element, FlyoutShowOptions.Position)</c> is a context-menu
+    /// anchor, its top-left corner lands ON the point and Placement is ignored, so
+    /// the Mouse-mode and Shape menus hung 81 and 86 DIP to the right of the dot at
+    /// every size (A7). The menu is therefore measured once it is open and moved
+    /// sideways to be centred (<see cref="DialReach.MenuShift"/>), exactly as the
+    /// assignment list already is; its top edge stays on the dial's centre. The
+    /// move is undone when the menu closes, because the Shape menu's presenter is
+    /// the same one the top bar's button opens.</summary>
+    private void ShowOnDial(FlyoutBase fly)
+    {
+        if (fly is MenuFlyout menu)
+        {
+            void Opened(object? s, object e)
+            {
+                menu.Opened -= Opened;
+                CentreMenu(menu);
+            }
+            menu.Opened += Opened;
+            menu.ShowAt(_shield, ShieldAt());
+            return;
+        }
+        fly.ShowAt(_shield, ShieldAt());
+    }
+
+    private void CentreMenu(MenuFlyout menu)
+    {
+        _host.DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                DependencyObject? n = menu.Items.Count > 0 ? menu.Items[0] : null;
+                while (n != null && n is not MenuFlyoutPresenter) n = VisualTreeHelper.GetParent(n);
+                if (n is not MenuFlyoutPresenter p || p.ActualWidth <= 0) return;
+                var root = (UIElement?)_host.XamlRoot?.Content ?? _host;
+                double left = p.TransformToVisual(root).TransformPoint(new Point(0, 0)).X;
+                double dx = DialReach.MenuShift(left, p.ActualWidth, DotRootPoint().X,
+                                                (root as FrameworkElement)?.ActualWidth ?? double.PositiveInfinity);
+                if (Math.Abs(dx) < 0.5) return;
+                double was = (p.RenderTransform as TranslateTransform)?.X ?? 0;
+                p.RenderTransform = new TranslateTransform { X = was + dx };
+                void Closed(object? s, object e) { menu.Closed -= Closed; try { p.RenderTransform = null; } catch { } }
+                menu.Closed += Closed;
+            }
+            catch { }
+        });
     }
 
     /// <summary>11.22 item 4's entry: the Brushes library, aimed at this slot.
