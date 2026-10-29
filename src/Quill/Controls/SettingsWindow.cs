@@ -206,9 +206,12 @@ public sealed class SettingsWindow
     private static Color Muted => PageTheme.OnPanelMuted;
     // Orchestrator default 7 (2026-10-07, owner may overrule): every CAPTION in Settings is words someone has
     // to read, so it takes §59.3's caption colour (4.5:1 on the panel on every paper and app theme), not
-    // OnPanelMuted, which measures 3.03:1 on Blueprint under a dark app theme. Muted stays for what is not a
-    // caption: the field tags beside inputs and the off state of a chip or an icon.
+    // OnPanelMuted, which measures 3.03:1 on Blueprint under a dark app theme.
+    // OWNER RULING 2026-10-19 (default 7 finished): the FIELD TAGS beside inputs and every OFF STATE (a chip, an
+    // icon, a sub-tab, a circle's label) are words and marks someone has to read too, so they take the same 4.5:1
+    // (OffInk = OnPanelCaption) on every paper and app theme. Muted is left for what is DISABLED, which is exempt.
     private static Color CaptionInk => PageTheme.OnPanelCaption;
+    private static Color OffInk => PageTheme.OnPanelCaption;
     private static Color Line => PageTheme.PanelOutline;
     private static Color Accent => PageTheme.Accent;
     private static Color PanelFill => PageTheme.Panel;
@@ -1930,7 +1933,7 @@ public sealed class SettingsWindow
     {
         Text = t,
         FontSize = T(BodySize),
-        Foreground = B(Muted),
+        Foreground = B(OffInk),
         VerticalAlignment = VerticalAlignment.Center,
     };
 
@@ -2010,7 +2013,7 @@ public sealed class SettingsWindow
                 Text = sys,
                 FontSize = T(SubTabSize),
                 FontWeight = on ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = B(on ? Ink : Muted),
+                Foreground = B(on ? Ink : OffInk),
                 Margin = new Thickness(0, 0, 0, 5),
             };
             var rule = new Border
@@ -2173,10 +2176,10 @@ public sealed class SettingsWindow
         // Touch of THIS section — so the tap does not also ask for a rebuild.
         strip.Children.Add(Circle(UnitD, "Wheel", cur == ToolSurface.Wheel,
             () => ToolSurfaceService.Set(ToolSurface.Wheel),
-            inner: Icons.Mark(Icons.SurfaceWheel, cur == ToolSurface.Wheel ? Ink : Muted, 40)));
+            inner: Icons.Mark(Icons.SurfaceWheel, cur == ToolSurface.Wheel ? Ink : OffInk, 40)));
         strip.Children.Add(Circle(UnitD, "Bar", cur == ToolSurface.Bar,
             () => ToolSurfaceService.Set(ToolSurface.Bar),
-            inner: Icons.Mark(Icons.SurfaceBar, cur == ToolSurface.Bar ? Ink : Muted, 40)));
+            inner: Icons.Mark(Icons.SurfaceBar, cur == ToolSurface.Bar ? Ink : OffInk, 40)));
         box.Children.Add(HRow(strip, "toolsetup"));
 
         // ---- §21: the radial dial's dock ---------------------------------
@@ -2875,7 +2878,7 @@ public sealed class SettingsWindow
                 _h.SetEraserStyle?.Invoke(st);
                 _h.Save();
                 Touch("Eraser Action");
-            }, inner: Icons.Mark(glyph, on ? Ink : Muted, 30, stroked: stroked, thickness: 2));
+            }, inner: Icons.Mark(glyph, on ? Ink : OffInk, 30, stroked: stroked, thickness: 2));
             ToolTipService.SetToolTip(cell, tip);
             strip.Children.Add(cell);
         }
@@ -3012,7 +3015,7 @@ public sealed class SettingsWindow
                     // would rebuild the section twice on one tap.
                     _h.SetMouseMode!(mode.Tag);
                     _h.Save();
-                }, inner: Icons.Mark(mode.Glyph, on ? Ink : Muted, 34,
+                }, inner: Icons.Mark(mode.Glyph, on ? Ink : OffInk, 34,
                                      stroked: mode.Stroked, thickness: 1.7),
                    enabled: modesLive);
                 ToolTipService.SetToolTip(cell, modesLive
@@ -3099,7 +3102,7 @@ public sealed class SettingsWindow
         {
             var f = fa;
             bool on = f.Tag == cur;
-            var mark = Icons.Mark(f.Glyph, on ? Ink : Muted, 32, stroked: f.Stroked, thickness: 2);
+            var mark = Icons.Mark(f.Glyph, on ? Ink : OffInk, 32, stroked: f.Stroked, thickness: 2);
             var cell = Circle(SwatchD, f.Label, on, () =>
             {
                 if (!f.Live) return;
@@ -3615,7 +3618,7 @@ public sealed class SettingsWindow
             Margin = new Thickness(-CapPad, 8, -CapPad, 0),
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = B(selected ? Ink : Muted),
+            Foreground = B(selected ? Ink : OffInk),
             FontWeight = selected ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
         };
 
@@ -3635,7 +3638,7 @@ public sealed class SettingsWindow
             ring.Stroke = B(on ? Ink : Line);
             ring.StrokeThickness = on ? 2 : 1;
             if (newFill != null) ring.Fill = newFill;
-            text.Foreground = B(on ? Ink : Muted);
+            text.Foreground = B(on ? Ink : OffInk);
             text.FontWeight = on ? Microsoft.UI.Text.FontWeights.Bold
                                  : Microsoft.UI.Text.FontWeights.Normal;
         });

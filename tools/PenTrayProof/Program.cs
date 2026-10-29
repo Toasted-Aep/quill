@@ -591,6 +591,16 @@ Console.WriteLine();
     Check(worstRule >= 1.5 - 1e-6, $"every divider stands at least 1.5:1 off the tray on all {cases} cases", $"{worstRule:F2}:1 at {worstRuleAt}");
     Check(PenTrayInk.MarkFloor == 3.0 && PenTrayInk.RuleFloor == 1.5 && PenTrayInk.RuleAlpha0 == 36 && PenTrayInk.RuleAim >= 1.5 && PenTrayInk.RuleAim <= 1.6, "PenTrayInk's floors are 3.0 and 1.5, the divider's search aims at 1.5 to 1.6 and starts at PageOutline's alpha 36");
     Check(PenTrayInk.Acrylic(true).Opacity == 0.32 && PenTrayInk.Acrylic(false).Opacity == 0.31, "the plate estimate's effective cover is the fitted 32 % (dark) and 31 % (light)");
+    {
+        // the estimate's tints are App.xaml's own CardBrushFloat tints (parked: "acrylic constants not tied to App.xaml")
+        string appXaml = Src("src", "Quill", "App.xaml");
+        var lt = Regex.Match(appXaml, "x:Key=\"Light\">.*?x:Key=\"CardBrushFloat\" TintColor=\"(#[0-9A-Fa-f]{6})\"", RegexOptions.Singleline);
+        var dk = Regex.Match(appXaml, "x:Key=\"Default\">.*?x:Key=\"CardBrushFloat\" TintColor=\"(#[0-9A-Fa-f]{6})\"", RegexOptions.Singleline);
+        string H(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+        Check(lt.Success && dk.Success && string.Equals(lt.Groups[1].Value, H(PenTrayInk.Acrylic(false).Tint), StringComparison.OrdinalIgnoreCase)
+              && string.Equals(dk.Groups[1].Value, H(PenTrayInk.Acrylic(true).Tint), StringComparison.OrdinalIgnoreCase),
+              $"PenTrayInk's tints are App.xaml's CardBrushFloat tints (light {lt.Groups[1].Value}, dark {dk.Groups[1].Value})");
+    }
 
     // 7c. THE PLATE THE SCREEN READ (RUN-LOG B2f, 2026-10-13): thirteen real plates, literals. The estimate must be within 1.5 L* of each, and the shipping divider and mark must clear
     // their floors on the REAL plate, not only on the estimate.

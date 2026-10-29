@@ -230,6 +230,8 @@ Check(MenuMarkModel.Leg(30, 30) == 7 && MenuMarkModel.Leg(34, 34) == 8 && MenuMa
           "MinSide is 12, MaxAspect 1.6, MinShownLeg 3 and GlyphGap 1 DIP (literals gated here)");
     Check(MenuMarkModel.Qualifies(19, 15) && MenuMarkModel.Qualifies(47.5, 32) && MenuMarkModel.Qualifies(40, 29) && MenuMarkModel.Qualifies(38, 27) && MenuMarkModel.Qualifies(34, 22),
           "Search / Order (19 x 15), Highlight (47.5 x 32), the gallery menu (40 x 29) and search (38 x 27) and the + (34 x 22) all qualify");
+    Check(MenuMarkModel.Qualifies(16, 16) && MenuMarkModel.Qualifies(16.0, 25.6) && !MenuMarkModel.Qualifies(16.0, 25.61) && MenuMarkModel.Qualifies(15.99, 15.99),
+          "Qualifies at exactly 16.0 DIP (the old floor, parked as untested): a 16 x 16 button qualifies, 16 x 25.6 is exactly 1.6:1 and qualifies, 16 x 25.61 does not; and 15.99 now qualifies too (the floor moved to 12)");
     Check(!MenuMarkModel.Qualifies(66, 30) && !MenuMarkModel.Qualifies(60, 32) && !MenuMarkModel.Qualifies(11.99, 11.99) && MenuMarkModel.Qualifies(12, 12) && !MenuMarkModel.Qualifies(48.1, 30) && MenuMarkModel.Qualifies(48, 30),
           "the Zoom button (66 x 30) and a text button (60 x 32) do not qualify; the floor is exactly 12 DIP and the aspect exactly 1.6:1");
     Check(MenuMarkModel.LegFor(30, 30, 22, 22) == 7 && MenuMarkModel.LegFor(19, 15, 15, 13) == 3 && MenuMarkModel.LegFor(19, 15, 17, 14) == 0 && MenuMarkModel.LegFor(30, 30, double.NaN, 20) == 7,

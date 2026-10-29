@@ -202,6 +202,14 @@ Color CaptionInkOf()
     return PageTheme.OnPanelCaption;
 #endif
 }
+Color OffInkOf()
+{
+#if NEGATIVE_OFFINK
+    return PageTheme.OnPanelMuted;                              // the field tags and off states as they were (3.03:1 on Blueprint)
+#else
+    return PageTheme.OnPanelCaption;                            // = SettingsWindow.OffInk
+#endif
+}
 double PlusOf(Color pg)
 {
 #if NEGATIVE_PLUS
@@ -294,6 +302,8 @@ Console.WriteLine("***NEGATIVE CONTROL: Settings' slider uses the stock WinUI tr
 Console.WriteLine("***NEGATIVE CONTROL: the dial's flyouts are anchored with the unscaled numbers (right only at 100 %)***");
 #elif NEGATIVE_PREVIEW
 Console.WriteLine("***NEGATIVE CONTROL: the scrub preview's box is a fixed 420 DIP***");
+#elif NEGATIVE_OFFINK
+Console.WriteLine("***NEGATIVE CONTROL: Settings' field tags and off states are OnPanelMuted (owner ruling 2026-10-19)***");
 #elif NEGATIVE_CAPTION
 Console.WriteLine("***NEGATIVE CONTROL: Settings' captions are OnPanelMuted***");
 #elif NEGATIVE_PLUS
@@ -726,8 +736,8 @@ Console.WriteLine();
 // =====================================================================
 Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its track, thumb and words ==");
 {
-    double worstRail = 99, worstFill = 99, worstInk = 99, worstCap = 99;
-    string atRail = "", atFill = "", atInk = "", atCap = "";
+    double worstRail = 99, worstFill = 99, worstInk = 99, worstCap = 99, worstOff = 99;
+    string atRail = "", atFill = "", atInk = "", atCap = "", atOff = "";
     var accentWas = PageTheme.Accent;
     foreach (var (name, pg) in papers)
         foreach (var (sname, shellOpt) in themeSources)
@@ -746,6 +756,8 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
             double rr = Ratio(rail, plate), rf = Ratio(fill, plate);
             double ri = Ratio(Over(PageTheme.OnPanel, plate), plate);
             double rc = Ratio(Over(CaptionInkOf(), plate), plate);
+            double ro = Ratio(Over(OffInkOf(), plate), plate);
+            if (ro < worstOff) { worstOff = ro; atOff = $"{name}, {sname}"; }
             string at = $"{name}, {sname}";
             if (rr < worstRail) { worstRail = rr; atRail = at; }
             if (rf < worstFill) { worstFill = rf; atFill = at; }
@@ -756,7 +768,8 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
     Check(worstRail >= PageTheme.TrackTarget - 1e-9, $"the empty track is at least {PageTheme.TrackTarget}:1 on the plate on every paper and app theme", $"{worstRail:F3}:1 at {atRail}");
     Check(worstFill >= PageTheme.TrackTarget - 1e-9, $"the filled track and thumb are at least {PageTheme.TrackTarget}:1 on the plate", $"{worstFill:F3}:1 at {atFill}");
     Check(worstInk >= PageTheme.TextFloor, $"the label (the percentage) and the section words are at least {PageTheme.TextFloor}:1", $"{worstInk:F3}:1 at {atInk}");
-    Check(worstCap >= PageTheme.TextFloor, $"every caption in Settings (the Caption() helper and Adopt's caption role: PageTheme.OnPanelCaption, §59.3's rule; orchestrator default 7) is at least {PageTheme.TextFloor}:1 on the panel on every paper and app theme", $"{worstCap:F3}:1 at {atCap}");
+    Check(worstCap >= TextGate, $"every caption in Settings (the Caption() helper and Adopt's caption role: PageTheme.OnPanelCaption, §59.3's rule; orchestrator default 7, accepted by the owner 2026-10-19) is at least {TextGate}:1 (a literal) on the panel on every paper and app theme", $"{worstCap:F3}:1 at {atCap}");
+    Check(worstOff >= TextGate, $"OWNER RULING 2026-10-19: the field tags and every off state in Settings (OffInk = OnPanelCaption: a chip, an icon, a sub-tab, a circle's label) are at least {TextGate}:1 on the panel on every paper and app theme (worst {worstOff:F2}:1, {atOff}); they were OnPanelMuted, 3.03:1 on Blueprint", $"{worstOff:F3}:1 at {atOff}");
     double mutedWorst = 99; string mutedAt = "";
     foreach (var (name, pg) in papers)
         foreach (var (sname, shellOpt) in themeSources)
@@ -1210,8 +1223,14 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (PinIn(settings, "private static Color CaptionInk", "=> PageTheme.OnPanelCaption;").Ok
              && PinIn(settings, "private TextBlock Caption(string t) => new()", "FontSize = T(CaptionSize), Foreground = B(CaptionInk),").Ok
              && PinIn(settings, "private void Adopt(DependencyObject? node)", "t.Foreground = B(caption ? CaptionInk : Ink);").Ok
-             && Count(settings, "Foreground = B(Muted)") == 1 && PinIn(settings, "private TextBlock FieldTag(string t) => new()", "Foreground = B(Muted),").Ok,
-             "a caption is OnPanelMuted again, or a second text was left on it")),
+             && Count(settings, "Foreground = B(Muted)") == 0 && PinIn(settings, "private TextBlock FieldTag(string t) => new()", "Foreground = B(OffInk),").Ok,
+             "a caption or field tag is OnPanelMuted again")),
+        ("OWNER RULING 2026-10-19: OffInk is OnPanelCaption, and every off state in Settings (sub-tab, surface icons, eraser/mouse/finger cells, circle labels) is `on ? Ink : OffInk`; OnPanelMuted is left on the disabled things only (a disabled label, the disabled tap-and-hold marks, the toggle's off track)",
+            (PinIn(settings, "private static Color OffInk", "=> PageTheme.OnPanelCaption;").Ok
+             && Count(settings, "? Ink : OffInk") == 8 && Count(settings, "? Ink : Muted") == 1
+             && Count(settings, "Icons.Mark(glyph, Muted, 30") == 1 && Count(settings, "PageTheme.WithAlpha(Muted, 115)") == 1
+             && PinIn(settings, "private static Color Muted", "=> PageTheme.OnPanelMuted;").Ok,
+             "an off state went back to Muted, or a disabled one to OffInk")),
         ("MarkR is the expression the harness measures with", (Count(wheel, "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;") == 1, "")),
         ("every PopOut in ToolWheel's code is a known use: the geometry constants, the pop, the initial shield, and ONLY the scaled DialReach calls for anything that is a size on screen",
             PopOutAllowlist(wheel)),
