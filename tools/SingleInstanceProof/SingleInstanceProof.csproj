@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Data safety, audit finding 9 (one Quill per library): the acceptance harness
+       for the DECISIONS in src/Quill/Services/SingleInstancePolicy.cs.
+
+       IT LINKS THE SHIPPING SOURCE rather than copying it, as tools/HandleProof and
+       tools/DataSafetyProof do: which library a launch would open, the key made
+       from it, redirect-or-start, may-the-folder-picker-switch. Every figure comes out of
+       SingleInstancePolicy.cs as the app compiles it.
+
+       WHAT IT CANNOT LINK is asserted against the SOURCE TEXT instead (section 6):
+       Program.cs, SingleInstance.cs, MainWindow.SingleInstance.cs and the three
+       edits in MainWindow.xaml.cs are WinUI / WinRT and cannot run in a console.
+       The real AppInstance hand-over is proven only by the on-screen check in
+       ag-reports/single-instance.md.
+
+       FILES: every file the harness touches is inside ONE fresh folder under
+       %TEMP%, and every path is checked against it first (Guard throws). It never
+       reads Documents\Quill, %LOCALAPPDATA%\Quill or anything else of the owner's.
+
+       Run:  dotnet build tools/SingleInstanceProof/SingleInstanceProof.csproj -c Debug,
+             then run SingleInstanceProof.exe from its fresh bin output. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SingleInstanceProof</RootNamespace>
+    <AssemblyName>SingleInstanceProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Services\SingleInstancePolicy.cs" Link="SingleInstancePolicy.cs" />
+  </ItemGroup>
+
+</Project>

@@ -356,12 +356,14 @@ public sealed partial class MainWindow : Window
         // seconds but can never stop the save that follows it.
         Closed += (_, _) =>
         {
+            SingleInstanceClosingBegins();   // audit finding 9: a second launch now waits for the flush
             CaptureWindowPlacement();
             CommitRecordingForShutdown(4000);
             SaveNow(releasing: true);
             Surface.FlushPaint();
             LibraryStore.Flush();
             try { LibraryStore.WriteInFlightChanged -= OnLibraryWriteInFlight; _sessionEnd?.Dispose(); } catch { }
+            SingleInstanceClosingEnds();     // only now may another Quill claim this library
         };
         // Finding 10 (orchestrator default 1): Windows logoff / shutdown sends
         // WM_QUERYENDSESSION and WM_ENDSESSION and no WM_CLOSE, so Closed above
@@ -6394,8 +6396,16 @@ public sealed partial class MainWindow : Window
         {
             var f = await PickFolderAsync();
             if (f == null) return;
+            // Audit finding 9: a library another Quill window has open is refused, and
+            // nothing is written, copied or created.
+            if (!SingleInstance.MaySwitchTo(f))
+            {
+                ShowStatus(Quill.Services.SingleInstancePolicy.FolderOpenElsewhereMessage);
+                return;
+            }
             Surface.FlushTexts();
             LibraryStore.SetDataFolder(f, _library);
+            SingleInstance.Rekey(LibraryStore.Dir);
             folderText.Text = LibraryStore.Dir;
             ShowStatus(Loc.T("Status.StorageUpdated"));
         };
