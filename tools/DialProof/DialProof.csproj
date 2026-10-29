@@ -49,6 +49,19 @@
                              numbers (PopOut, PopOut) and (at - (Half - PopOut)),
                              right only at 100 % - the first round's defect
 
+       Added by the fix round of 2026-10-29 (CONCEPTS-REF 60.15, 60.16):
+         -p:Negative=DISC    the discs in a tone of the page, not its exact colour
+         -p:Negative=INK     the size digits in the shell's ink whatever the ring is
+         -p:Negative=SEP     main's separator, not held to a floor (the screen: 9.0 to 10.6 L*)
+         -p:Negative=GLYPH   neutral glyphs in one fixed light ink
+         -p:Negative=OUTLINE pen glyphs never outlined
+         -p:Negative=ARC     the colour arc is the 58 % round-capped arc again
+         -p:Negative=DRAWN   the dial's transform is only written when the size CHANGES (A5)
+         -p:Negative=BAKE    the grain is baked before the rasterization scale is known (D2)
+         -p:Negative=MENU    a MenuFlyout stays top-left on the dot (A7)
+         -p:Negative=DOT     the colour wheel is anchored on the maths even where the drawn dot is elsewhere (A7)
+         -p:Negative=OFFINK  Settings' field tags and off states in OnPanelMuted (owner ruling 2026-10-19)
+
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/DialProof/DialProof.csproj -c Release [-p:Negative=X]
        and run bin/Release/net8.0/DialProof.exe. A build failure exits non-zero

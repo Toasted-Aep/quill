@@ -39,6 +39,14 @@
                              dividers, grip and arrows (keyed to the app theme,
                              not the page; orchestrator default 4)
 
+       Added by the fix round of 2026-10-29 (CONCEPTS-REF 60.16, B2):
+         -p:Negative=HIDE    hiding fades in place (the slide is gone)
+         -p:Negative=KEEP    the scroll is restored a tick after the rebuild, before the extent exists
+         -p:Negative=RETINT  the grip's dots are not tracked for a re-tint
+         -p:Negative=CHROME  the tray's top ignores the chrome bars (under the gallery button)
+         -p:Negative=WHEEL   a wheel notch is two seats (56 DIP), not the platform's step
+         -p:Negative=PLATE   the plate estimated at the brush's own 18 % / 26 %
+
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PenTrayProof/PenTrayProof.csproj -c Release [-p:Negative=X]
        and run bin/Release/net8.0/PenTrayProof.exe. A build failure exits non-zero

@@ -547,7 +547,7 @@ Console.WriteLine("  the run, a deletion or a rewording fails it. A pin proves n
         ("Wrap's Fit decides on the MEASURED size through MenuMarkModel.Qualifies, takes the leg from MenuMarkModel.Leg, and shows or collapses the triangle by it (T7)",
             "private static void Wrap(Button b, Mark mark)",
             new[] { "double w = b.ActualWidth, h = b.ActualHeight; bool show = MenuMarkModel.Qualifies(w, h); double leg = 0; if (show) { var (inkR, inkB) = InkCorner(b, inner); leg = MenuMarkModel.LegFor(w, h, inkR, inkB); show = leg > 0; } if (show) { double inset = MenuMarkModel.InsetOf(w, h); if (tri.Width != leg) { Resize(tri, leg); } tri.Margin = new Thickness(0, 0, MenuMarkModel.MarginFor(inset, b.BorderThickness.Right), MenuMarkModel.MarginFor(inset, b.BorderThickness.Bottom)); } tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;",
-                    "b.SizeChanged += (_, _) => Fit();" }),
+                    "b.SizeChanged += (_, _) => Fit(); if (inner is FrameworkElement glyph) glyph.SizeChanged += (_, _) => Fit();" }),
         ("the triangle is drawn geometry that a click goes through (T9) and stands in the bottom-right corner, MenuMarkModel.Inset in",
             "private static Polygon Triangle(double leg)",
             new[] { "var tri = new Polygon { IsHitTestVisible = false, Width = leg, Height = leg };" }),

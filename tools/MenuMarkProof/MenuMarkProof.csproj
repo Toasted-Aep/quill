@@ -30,6 +30,13 @@
                              (T7), the button's padding left on (T12), the
                              triangle hit-testable (T9)
 
+       Added by the fix round of 2026-10-29 (CONCEPTS-REF 60.16, B1):
+         -p:Negative=SURFACE the shell triangle computed against PageTheme.Surface, not the plate the
+                             button stands on (the screen's #4F5052 / #A2A2A1)
+         -p:Negative=STRETCH the host does not fill the button: the triangle lands in the content box
+         -p:Negative=ASPECT  the d321298 rule (16 DIP floor, 1.25:1): five measured buttons show none
+         -p:Negative=NOROOM  the leg ignores the room the glyph leaves
+
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/MenuMarkProof/MenuMarkProof.csproj -c Release [-p:Negative=X]
        and run bin/Release/net8.0/MenuMarkProof.exe. A build failure exits non-zero

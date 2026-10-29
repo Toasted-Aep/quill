@@ -151,6 +151,9 @@ internal static class MenuMark
             tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
         b.SizeChanged += (_, _) => Fit();
+        // the glyph is laid out after the button is sized (a font icon's box arrives with its font): re-fit
+        // when it does, or a triangle cut to an unmeasured glyph would keep the size's leg for ever
+        if (inner is FrameworkElement glyph) glyph.SizeChanged += (_, _) => Fit();
         b.Loaded += (_, _) => { Fit(); mark.Tint(); };
         Fit();
         // the wrap leaves the size alone, so SizeChanged will not fire for it:
