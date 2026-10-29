@@ -60,7 +60,16 @@ public sealed partial class MainWindow
     // re-tinted whenever the page changes; the shapes are tracked weakly so a
     // rebuilt tray does not leak the old ones.
     private enum TrayInkRole { Rule, Mark }
-    private readonly List<(WeakReference<Microsoft.UI.Xaml.Shapes.Shape> Shape, TrayInkRole Role, bool Stroke)> _trayInks = new();
+    private readonly record struct TrayInk(Microsoft.UI.Xaml.Shapes.Shape Shape, TrayInkRole Role, bool Stroke);
+
+    // B2e (screen run, d321298): the grip's dots kept the colour of the page the app launched on. The
+    // shapes were tracked by WeakReference, and a managed wrapper of a XAML element that nothing in
+    // managed code holds can be collected while the element lives on, so the grip's entry died and the
+    // retint dropped it. The shapes are held STRONGLY, in one list per builder (PenTrayDress makes the
+    // grip, the hide arrow and the stack's dividers; PenTrayBuild the rest), and a rebuild clears only
+    // its own list, so nothing leaks and nothing live is dropped.
+    private readonly List<TrayInk> _trayInksDress = new(), _trayInksBuild = new();
+    private List<TrayInk>? _trayInkSink;
 
     private static Color TrayInkOf(TrayInkRole role) =>
         role == TrayInkRole.Rule ? PenTrayInk.Rule(PageTheme.PageGround, PageTheme.IsDark)
@@ -74,19 +83,16 @@ public sealed partial class MainWindow
 
     private T TrayInked<T>(T s, TrayInkRole role, bool stroke = false) where T : Microsoft.UI.Xaml.Shapes.Shape
     {
-        _trayInks.Add((new WeakReference<Microsoft.UI.Xaml.Shapes.Shape>(s), role, stroke));
+        (_trayInkSink ?? _trayInksBuild).Add(new TrayInk(s, role, stroke));
         TrayPaint(s, role, stroke);
         return s;
     }
 
     private void PenTrayRetint()
     {
-        for (int i = _trayInks.Count - 1; i >= 0; i--)
-        {
-            var (shape, role, stroke) = _trayInks[i];
-            if (shape.TryGetTarget(out var s)) TrayPaint(s, role, stroke);
-            else _trayInks.RemoveAt(i);
-        }
+        foreach (var list in new[] { _trayInksDress, _trayInksBuild })
+            foreach (var ink in list)
+                TrayPaint(ink.Shape, ink.Role, ink.Stroke);
     }
 
     // ---- the pen-drag state (one pen at a time) ---------------------------
@@ -126,6 +132,8 @@ public sealed partial class MainWindow
         _trayDock = dock;
         PenTrayDress(dock);
         HookTray();
+        _trayInksBuild.Clear();
+        _trayInkSink = _trayInksBuild;
 
         PresetPanel.Children.Clear();
         _toolLifts.Clear();
@@ -201,9 +209,37 @@ public sealed partial class MainWindow
         RefreshPenSelection();
         SyncPenRowColour();
         PenTrayFit();
-        if (keep > 0)
-            DispatcherQueue.TryEnqueue(() => { try { _trayPens?.ChangeView(null, keep, null, true); } catch { } });
+        _trayInkSink = null;
+        if (keep > 0) PenTrayKeepScroll(sv, keep);
         return true;
+    }
+
+    /// <summary>B2d (screen run, d321298): the scroll survives the rebuild every pen
+    /// click causes. The restore used to be one dispatcher tick later, before the
+    /// new content had been through a layout pass - its extent was 0, the clamp
+    /// took the offset to 0, and a pen press after a pen-drag scroll went back to
+    /// the top (65 % to 0 %). It now waits for the scroller's layout to have an
+    /// extent (PenTrayModel.KeepOffset clamps to it) and asks again after each
+    /// layout pass until the offset is where it was, or eight passes have gone by.</summary>
+    private void PenTrayKeepScroll(ScrollViewer sv, double keep)
+    {
+        int tries = 0;
+        void Try(object? s, object e)
+        {
+            tries++;
+            try
+            {
+                if (sv.ViewportHeight > 0 && sv.ExtentHeight > 0)
+                {
+                    double to = PenTrayModel.KeepOffset(keep, sv.ExtentHeight, sv.ViewportHeight);
+                    if (Math.Abs(sv.VerticalOffset - to) > 0.5) sv.ChangeView(null, to, null, true);
+                    else tries = 99;
+                }
+            }
+            catch { tries = 99; }
+            if (tries >= 8) sv.LayoutUpdated -= Try;
+        }
+        sv.LayoutUpdated += Try;
     }
 
     /// <summary>Called first in RefreshPenSelection. The tray's cue for the live
@@ -227,9 +263,56 @@ public sealed partial class MainWindow
     /// when it did that; false leaves the legacy fade-in/out to run.</summary>
     private bool PenTrayFadeIn(bool showRow)
     {
-        if (!showRow || _trayDock == null) return false;
+        if (_trayDock == null) return false;
+        PenTrayFit();       // the chrome bars may have just come or gone: the top clearance and the pens' room follow
+        if (!showRow)
+        {
+            // B2a (screen run, d321298): hiding slides the tray to its own edge (and fades as it goes) - it
+            // used to fade out in place. Only a tray that is on screen has anywhere to go.
+            if (PenRow.Visibility == Visibility.Visible)
+            {
+                TraySlide(PenRow, PenTrayModel.HideTravel(_trayDock, PenRow.ActualWidth, PenTrayModel.SideMargin), PenTrayModel.HideMs);
+                FadeOut(PenRow, PenTrayModel.HideMs);
+            }
+            return true;
+        }
+        if (_traySlideSb != null) TraySlide(PenRow, 0, 140);      // shown again while it was still leaving: it comes back
         FadeIn(PenRow, slideX: PenTrayModel.EdgeDirection(_trayDock).X * 24);
         return true;
+    }
+
+    private Microsoft.UI.Xaml.Media.Animation.Storyboard? _traySlideSb;
+
+    /// <summary>Slides an element's X translation from where it is to
+    /// <paramref name="toX"/>, then puts it back at rest (a hidden tray is collapsed
+    /// by then; a returning one is at 0 already).</summary>
+    private void TraySlide(FrameworkElement el, double toX, int ms)
+    {
+        if (_reduceMotion) return;
+        try
+        {
+            _traySlideSb?.Stop();
+            var ct = EnsureCT(el);
+            var a = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+            {
+                From = ct.TranslateX, To = toX,
+                Duration = new Duration(TimeSpan.FromMilliseconds(ms)),
+                EasingFunction = new Microsoft.UI.Xaml.Media.Animation.QuadraticEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseIn },
+            };
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(a, el);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(a, "(UIElement.RenderTransform).(CompositeTransform.TranslateX)");
+            var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+            sb.Children.Add(a);
+            sb.Completed += (_, _) =>
+            {
+                if (!ReferenceEquals(_traySlideSb, sb)) return;
+                _traySlideSb = null;
+                try { sb.Stop(); ct.TranslateX = 0; } catch { }
+            };
+            _traySlideSb = sb;
+            sb.Begin();
+        }
+        catch { }
     }
 
     // =====================================================================
@@ -240,6 +323,8 @@ public sealed partial class MainWindow
     {
         _trayGripOriginal ??= PenGrip.Child;
         _trayHideOriginal ??= BtnPenRowCollapse.Content;
+        _trayInksDress.Clear();
+        _trayInkSink = _trayInksDress;
 
         PenGrip.Child = TrayGripArt();
         PenGrip.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -258,6 +343,7 @@ public sealed partial class MainWindow
         // ApplyPenDock capped a vertical row at 760 DIP; the tray's own scroller
         // takes the height the canvas has (PenTrayFit)
         PenScroll.MaxHeight = double.PositiveInfinity;
+        _trayInkSink = null;
     }
 
     private void PenTrayRestore()
@@ -294,18 +380,43 @@ public sealed partial class MainWindow
         {
             if (_trayPens is not { } sv || !PenTrayModel.TakesWheel(_trayDock != null, e.Handled, sv.ScrollableHeight)) return;
             int d = e.GetCurrentPoint(PenRow).Properties.MouseWheelDelta;
-            double to = PenTrayModel.WheelTarget(sv.VerticalOffset, d, sv.ExtentHeight, sv.ViewportHeight, _library.TouchMode);
+            double to = PenTrayModel.WheelTarget(sv.VerticalOffset, d, sv.ExtentHeight, sv.ViewportHeight, TrayWheelLines());
             sv.ChangeView(null, to, null, false);
             e.Handled = true;
         };
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = false)]
+    private static extern bool SystemParametersInfo(uint action, uint param, ref uint value, uint winIni);
+
+    /// <summary>B2c: the Windows wheel-scroll setting, in lines per notch (0 = one
+    /// screen at a time), 3 when it cannot be read - PenTrayModel turns it into DIP.</summary>
+    private static int TrayWheelLines()
+    {
+        try
+        {
+            uint n = 0;
+            if (SystemParametersInfo(0x0068 /* SPI_GETWHEELSCROLLLINES */, 0, ref n, 0))
+                return n == uint.MaxValue ? 0 : (int)Math.Min(n, 100u);
+        }
+        catch { }
+        return PenTrayModel.DefaultWheelLines;
+    }
+
     /// <summary>The height the pens' scroller takes: every pen when they fit the
-    /// canvas, otherwise what is left of it (PenTrayModel.PensViewport).</summary>
+    /// space between the top chrome and the bottom inset, otherwise what is left of
+    /// it (PenTrayModel.PensViewport). B2b: the top margin clears the chrome bars'
+    /// cluster whenever it is up, so a tray of 20 pens no longer runs under the
+    /// chrome's gallery button; the scroller takes the rest and scrolls inside it.</summary>
     private void PenTrayFit()
     {
         if (_trayDock == null || _trayPensHost == null) return;
-        double h = PenTrayModel.PensViewport(_trayPenButtons.Count, _library.TouchMode, CanvasArea.ActualHeight);
+        bool chrome = _chromeBars?.IsVisible == true;
+        var m = PenRow.Margin;
+        double top = PenTrayModel.TopGap(chrome);
+        if (Math.Abs(m.Top - top) > 0.01 || Math.Abs(m.Bottom - PenTrayModel.BottomGap) > 0.01)
+            PenRow.Margin = new Thickness(m.Left, top, m.Right, PenTrayModel.BottomGap);
+        double h = PenTrayModel.PensViewport(_trayPenButtons.Count, _library.TouchMode, CanvasArea.ActualHeight, chrome);
         if (double.IsNaN(_trayPensHost.Height) || Math.Abs(_trayPensHost.Height - h) > 0.01) _trayPensHost.Height = h;
         PenTrayEdges();
     }

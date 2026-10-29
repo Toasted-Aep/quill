@@ -61,6 +61,20 @@ public static class DialReach
     public static (double X, double Y) HostPoint(double centreX, double centreY, double half, double scale, double wheelX, double wheelY) =>
         (centreX + (wheelX - half) * scale, centreY + (wheelY - half) * scale);
 
+    /// <summary>A7 (screen run, d321298): where a flyout aimed at the dial's dot is anchored, given the
+    /// point the layout maths puts the dot at (<paramref name="mx"/>, <paramref name="my"/>) and the point the
+    /// dot's own element is drawn at (<paramref name="ex"/>, <paramref name="ey"/>), both in root DIP. The
+    /// drawn dot wins whenever the two differ by at least <see cref="DotAgree"/> and by less than
+    /// <see cref="DotStale"/> (further apart than that is a layout pass that has not run yet, not the
+    /// dot); within <see cref="DotAgree"/> the maths stays, so a dial that already agrees is not touched.</summary>
+    public static (double X, double Y) DotAnchor(double mx, double my, double ex, double ey)
+    {
+        double d = Math.Sqrt((ex - mx) * (ex - mx) + (ey - my) * (ey - my));
+        return (d >= DotAgree && d < DotStale) ? (ex, ey) : (mx, my);
+    }
+    public const double DotAgree = 0.25;
+    public const double DotStale = 40;
+
     /// <summary>A7 (screen run, d321298): how far a MenuFlyout that opened with its
     /// top-left corner on the dial's centre (<c>ShowAt(shield, point)</c> is a
     /// context-menu anchor and ignores Placement) must move sideways to hang

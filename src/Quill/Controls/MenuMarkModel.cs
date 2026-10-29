@@ -45,9 +45,14 @@ namespace Quill.Controls;
 /// </summary>
 public static class MenuMarkModel
 {
-    /// <summary>A button whose shorter side is under this carries no triangle:
-    /// even the small triangle plus its inset would meet the glyph.</summary>
-    public const double MinSide = 16;
+    /// <summary>A button whose shorter side is under this carries no triangle.
+    /// *Was 16: the screen run (d321298) measured the notebook panel's Search and
+    /// Order at 19 x 15 DIP, under it, and they showed none. Orchestrator default
+    /// 12 (2026-10-29, owner may overrule): every button that opens a menu
+    /// carries the cue unless it is round; the leg is sized to the button and to
+    /// its glyph (<see cref="LegFor"/>), so 12 only keeps the model from drawing
+    /// into a button that cannot hold even a <see cref="MinShownLeg"/> triangle.*</summary>
+    public const double MinSide = 12;
 
     /// <summary>A button whose shorter side is under this is "small": it gets
     /// <see cref="SmallLeg"/> and <see cref="SmallInset"/> instead of the
@@ -70,7 +75,15 @@ public static class MenuMarkModel
     /// 1.19 (the 38 x 32 gallery buttons and Settings' ellipsis) - all square
     /// as the owner means it; the Zoom drop-down (about 2.4) and the text
     /// buttons are not.</summary>
-    public const double MaxAspect = 1.25;
+    public const double MaxAspect = 1.6;
+
+    /// <summary>The least leg that is drawn at all, and the room kept between the
+    /// triangle and the glyph's ink box, both in DIP (the room as a sum of the two
+    /// offsets, 0.7 DIP as a plain distance). *The builders' own numbers.* A
+    /// button whose glyph leaves less room than <see cref="MinShownLeg"/> plus
+    /// <see cref="GlyphGap"/> shows no triangle rather than one on the glyph.</summary>
+    public const double MinShownLeg = 3;
+    public const double GlyphGap = 1;
 
     /// <summary>The leg as a fraction of the button's shorter side, then held to
     /// <see cref="MinLeg"/>..<see cref="MaxLeg"/>: 7 DIP on the top bar's 30 DIP
@@ -111,6 +124,42 @@ public static class MenuMarkModel
     /// <summary>How far in from the button's edges the right angle stands:
     /// <see cref="SmallInset"/> on a small button, otherwise <see cref="Inset"/>.</summary>
     public static double InsetOf(double w, double h) => Math.Min(w, h) < FullSide ? SmallInset : Inset;
+
+    /// <summary>B1(c), the screen run (d321298): the leg for a button whose glyph's
+    /// ink box ends at (<paramref name="inkRight"/>, <paramref name="inkBottom"/>),
+    /// in the button's own coordinates: the size's leg (<see cref="Leg"/>), cut
+    /// back to the room the glyph leaves (to half a DIP, keeping
+    /// <see cref="GlyphGap"/>), or 0 when that is under <see cref="MinShownLeg"/>.
+    /// An unmeasured glyph (NaN: not laid out yet) keeps the size's leg. The
+    /// triangle can therefore never touch the glyph the run found it touching
+    /// (0.5 DIP on Export, Page settings and the ellipsis).</summary>
+    public static double LegFor(double w, double h, double inkRight, double inkBottom)
+    {
+        double leg = Leg(w, h);
+        if (double.IsNaN(inkRight) || double.IsNaN(inkBottom)) return leg;
+        double inset = InsetOf(w, h);
+        double room = (w - inset - inkRight) + (h - inset - inkBottom) - GlyphGap;
+        double fit = Math.Min(leg, Math.Floor(room * 2) / 2);
+        return fit >= MinShownLeg ? fit : 0;
+    }
+
+    /// <summary>The bottom-right of a glyph's ink box from the box its element
+    /// occupies (<paramref name="left"/>, <paramref name="top"/>,
+    /// <paramref name="w"/> x <paramref name="h"/>, in the button's coordinates).
+    /// A text glyph or font icon draws a square about as wide as its box is wide,
+    /// centred in a taller line box (<paramref name="glyphInBox"/>); a picture, a
+    /// path or a coloured plate fills its box.</summary>
+    public static (double Right, double Bottom) InkCorner(double left, double top, double w, double h, bool glyphInBox)
+    {
+        if (!glyphInBox) return (left + w, top + h);
+        double side = Math.Min(w, h);
+        return (left + (w + side) / 2, top + (h + side) / 2);
+    }
+
+    /// <summary>How far in from the button's OUTER corner the right angle stands,
+    /// given the border that is already between that corner and the content
+    /// the triangle is laid out in (never negative).</summary>
+    public static double MarginFor(double inset, double border) => Math.Max(0, inset - border);
 
     /// <summary>The three corners in the triangle's own leg x leg box, origin
     /// top-left: the right angle is at the BOTTOM-RIGHT (<c>leg, leg</c>), the

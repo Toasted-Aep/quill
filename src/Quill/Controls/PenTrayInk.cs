@@ -35,20 +35,29 @@ public static class PenTrayInk
     public const double MarkFloor = PagePlate.MarkFloor;
 
     /// <summary>The divider between groups is a hairline, not a mark that carries
-    /// meaning, so it is held to a visible 1.3:1 rather than 3:1 (the same
+    /// meaning, so it is held to a visible 1.5:1 rather than 3:1 (the same
     /// reasoning as <c>PageTheme.PageOutline</c>, which is not floored at all).
-    /// *The builders' own number (overrulable).*</summary>
-    public const double RuleFloor = 1.3;
+    /// *Was 1.3 (the builders' own number); the screen run (d321298) read four
+    /// paper/theme cases at 1.26 to 1.29 on the real plate. Orchestrator default 13
+    /// (accepted by the owner 2026-10-19): at least 1.5:1, a divider is not
+    /// text.*</summary>
+    public const double RuleFloor = 1.5;
 
     /// <summary>Where the hairline's alpha search starts: <c>PageTheme.PageOutline</c>'s
     /// 36 (14%).</summary>
     public const byte RuleAlpha0 = 36;
 
-    /// <summary>App.xaml's <c>CardBrushFloat</c>: the tint and its opacity, light
-    /// and dark.</summary>
+    /// <summary>App.xaml's <c>CardBrushFloat</c>: the tint, and the EFFECTIVE cover
+    /// it has over the page. *The brush says 18 % (dark) and 26 % (light); the
+    /// screen run (d321298) read the real plates off ten paper/theme cases and a
+    /// plain tint-over-page fits them to under 0.9 L* at 32 % (dark) and 31 %
+    /// (light) - the acrylic's luminosity layer does the rest - where 18 % / 26 %
+    /// put the plate up to 24 L* too pale (#D2D1CE against the real #B2B1AF on the
+    /// default page, dark). tools/PenTrayProof holds the estimate to the measured
+    /// plates.*</summary>
     public static (Color Tint, double Opacity) Acrylic(bool shellDark) =>
-        shellDark ? (Color.FromArgb(255, 0x1A, 0x19, 0x1D), 0.18)
-                  : (Color.FromArgb(255, 0xFB, 0xFA, 0xF6), 0.26);
+        shellDark ? (Color.FromArgb(255, 0x1A, 0x19, 0x1D), 0.32)
+                  : (Color.FromArgb(255, 0xFB, 0xFA, 0xF6), 0.31);
 
     /// <summary>The tray's plate as estimated: the app theme's acrylic tint over
     /// the page.</summary>

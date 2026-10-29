@@ -304,6 +304,8 @@ Console.WriteLine("***NEGATIVE CONTROL: a lifted pinch is never remembered (P7)*
 Console.WriteLine("***NEGATIVE CONTROL: a pinch may start while the first finger scrubs or drags (Q1)***");
 #elif NEGATIVE_MENU
 Console.WriteLine("***NEGATIVE CONTROL: a MenuFlyout stays where ShowAt left it, top-left on the dot (A7)***");
+#elif NEGATIVE_DOT
+Console.WriteLine("***NEGATIVE CONTROL: the colour wheel is anchored on the layout maths even where the drawn dot is elsewhere (A7)***");
 #elif NEGATIVE_BAKE
 Console.WriteLine("***NEGATIVE CONTROL: the grain is baked at the first Refresh, before the rasterization scale is known (D2)***");
 #elif NEGATIVE_DRAWN
@@ -868,6 +870,35 @@ Console.WriteLine();
         Check(Math.Abs(DialReach.MenuShift(300, 162, 300, 1440) + 81) < 1e-9 && Math.Abs(DialReach.MenuShift(300, 172, 300, 1440) + 86) < 1e-9,
               "the two measured menus move left by exactly the 81 and 86 DIP the screen run found them right of the dot");
     }
+// A7, the colour wheel: its ring stood 5.5 to 6.1 DIP off the dot at 70 % and 110 % (within 0.3 at 100 % and 160 %). The anchor is the dot AS DRAWN:
+// DialReach.DotAnchor takes the drawn dot over the layout maths when they differ by a hair and are still within one layout pass of each other.
+{
+    static (double X, double Y) AnchorOf(double mx, double my, double ex, double ey)
+    {
+#if NEGATIVE_DOT
+        return (mx, my);                                          // the maths always: the first round
+#else
+        return DialReach.DotAnchor(mx, my, ex, ey);
+#endif
+    }
+    int dotBad = 0; double worstDot = 0;
+    // the screen run's offsets (DIP): 70 % (-5.2, -3.2), 110 % (-4.9, -2.4), 100 % (0.3, -0.1), 160 % (-0.3, 0.3): the maths point is wrong by that much from the dot as drawn
+    foreach (var (sz, ox, oy) in new[] { (0.7, -5.2, -3.2), (1.1, -4.9, -2.4), (1.0, 0.3, -0.1), (1.6, -0.3, 0.3) })
+    {
+        double cx = 10 + 116.6 * sz, cy = 40 + 116.6 * sz;       // the dot as drawn
+        var (ax, ay) = AnchorOf(cx + ox, cy + oy, cx, cy);        // the maths point is off by the measured amount
+        double off = Math.Sqrt((ax - cx) * (ax - cx) + (ay - cy) * (ay - cy));
+        // at 100 % and 160 % the two agree within a third of a DIP (0.3): the maths stays or the drawn dot is taken, either is within 1
+        worstDot = Math.Max(worstDot, off);
+        if (off > 1.0) { dotBad++; Fail($"at {sz * 100:0} %: the colour wheel is anchored {off:F2} DIP from the dot as drawn (spec 1)"); }
+    }
+    Check(dotBad == 0, $"the colour wheel's anchor is within 1 DIP of the dot as drawn at 70, 100, 110 and 160 % when the maths point is off by the screen run's offsets (worst {worstDot:F2} DIP)");
+    var (sx, sy) = DialReach.DotAnchor(100, 100, 100.1, 100);
+    Check(sx == 100 && sy == 100, "a drawn dot within a quarter DIP of the maths leaves the anchor where it is (a dial that already agrees is not touched)");
+    var (tx, ty) = DialReach.DotAnchor(100, 100, 300, 100);
+    Check(tx == 100 && ty == 100, "a drawn dot 200 DIP away is a layout pass that has not run yet, not the dot: the maths stays");
+    Check(DialReach.DotAgree == 0.25 && DialReach.DotStale == 40, "DotAgree is 0.25 and DotStale 40 DIP");
+}
     // default 9: the scrub preview's box follows the dial (the hoop drawn in it keeps its place around the ring)
     Console.WriteLine();
     Console.WriteLine($"  The scrub preview (a {previewBox:0} DIP box centred on the dial; the hoop is drawn 8 DIP inside its edge): how far the hoop's outer edge stands clear of the popped rim");
@@ -1156,6 +1187,10 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (PinIn(wheel, "private void ShowAssign(int slot)", "var at = Pt(SlotMid(slot), MarkR);", "DialReach.ShieldPoint(PopOut, Half, _scale, at.X, at.Y);",
                    "Position = new Point(ax, ay)").Ok
              && AbsentIn(wheel, "private void ShowAssign(int slot)", "Half - PopOut", "new Point(at.X").Ok, "ShowAssign anchors with an unscaled offset")),
+        ("ToolWheel.DotRootPoint anchors on the dot as drawn: its own element's centre through the root transform, handed to DialReach.DotAnchor with the maths point (A7)",
+            (PinIn(wheel, "public Point DotRootPoint()", "var p = t.TransformPoint(_centre);", "if (_dot.IsLoaded && _dot.ActualWidth > 0)",
+                   "_dot.TransformToVisual(", "TransformPoint(new Point(_dot.ActualWidth / 2, _dot.ActualHeight / 2));",
+                   "DialReach.DotAnchor(p.X, p.Y, q.X, q.Y);", "p = new Point(ax, ay);").Ok, "")),
         ("every ShowAt on the dial is a reviewed one: three open at ShieldAt() (ShowOnDial's menu and non-menu, the colour-picker fallback), one at the sector's mark",
             (Count(wheel, ".ShowAt(") == 4 && Count(wheel, ".ShowAt(_shield, ShieldAt())") == 3 && Count(wheel, "fly.ShowAt(_shield, new FlyoutShowOptions") == 1, "")),
         ("ToolWheel.ShowMouseModes and the extra-command flyouts (Shape) open through ShowOnDial, which has a MenuFlyout measured once open and centred on the dial by DialReach.MenuShift, and undoes the move on close (A7)",

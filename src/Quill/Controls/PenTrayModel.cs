@@ -139,6 +139,28 @@ public static class PenTrayModel
     /// height the panel may not use.</summary>
     public const double EdgeGapV = 48;
 
+    /// <summary>B2b (screen run, d321298): THE SPACE THE TRAY MAY USE. Its top
+    /// clears the chrome bars' top-left cluster when that is up
+    /// (<see cref="ChromeClear"/>: the cluster ends 52 DIP below the canvas's
+    /// top - <c>ChromeBars.Metrics.DialRimTop</c> - plus 8 DIP of air), else the
+    /// plain <see cref="TopGapBase"/>; its bottom keeps <see cref="BottomGap"/>.
+    /// With 20 pens the tray was 819 DIP, started 24 DIP down and ran under the
+    /// chrome's notebook-gallery button (it ends 52 DIP down); the pens' own
+    /// scroller takes whatever is left and scrolls inside it.</summary>
+    public const double TopGapBase = 24, BottomGap = 24, ChromeClear = 60;
+
+    public static double TopGap(bool chromeUp) => chromeUp ? ChromeClear : TopGapBase;
+    public static double EdgeGap(bool chromeUp) => TopGap(chromeUp) + BottomGap;
+
+    /// <summary>D1 (screen run, d321298): THE LIVE CANVAS HEIGHTS the maximized
+    /// 2880 x 1800 run measured (the layout wins, rule 10): 867 DIP in normal
+    /// mode and 855 in touch mode, whose top chrome is 12 DIP taller. The model's
+    /// own arithmetic was right all along - at these heights it gives the live
+    /// 489 DIP pens viewport (normal, 20 pens) and 433 (touch) the run read; the
+    /// earlier harness assumed a canvas of 865 for both and so differed by +2
+    /// and -10.</summary>
+    public const double CanvasNormal = 867, CanvasTouch = 855;
+
     public static double CellWidth(bool touch) => touch ? Math.Max(CellW, TouchMinW) : CellW;
     public static double CellHeight(bool touch) => touch ? Math.Max(CellH, TouchMinH) : CellH;
     public static int ToolRows => (ToolCells + ToolColumns - 1) / ToolColumns;
@@ -185,12 +207,14 @@ public static class PenTrayModel
     /// showing.</summary>
     public static double TotalHeight(int pens, bool touch) => ChromeV + FixedHeight(touch) + PensExtent(pens, touch);
 
-    /// <summary>The height the panel may have on a canvas this tall.</summary>
-    public static double Available(double canvasHeight) => canvasHeight - EdgeGapV;
+    /// <summary>The height the panel may have on a canvas this tall
+    /// (<paramref name="chromeUp"/>: the chrome bars' cluster is on screen and the
+    /// top clears it).</summary>
+    public static double Available(double canvasHeight, bool chromeUp = false) => canvasHeight - EdgeGap(chromeUp);
 
     /// <summary>What the pens may use of it.</summary>
-    public static double PensRoom(double canvasHeight, bool touch) =>
-        Available(canvasHeight) - ChromeV - FixedHeight(touch);
+    public static double PensRoom(double canvasHeight, bool touch, bool chromeUp = false) =>
+        Available(canvasHeight, chromeUp) - ChromeV - FixedHeight(touch);
 
     /// <summary>The pens always keep at least two seats of the column.</summary>
     public static double MinViewport(bool touch) => PensExtent(2, touch);
@@ -198,19 +222,19 @@ public static class PenTrayModel
     /// <summary>The height of the pens' own scroller: every pen when they fit,
     /// otherwise the room there is (never under two seats). An unmeasured canvas
     /// (zero or less) shows every pen.</summary>
-    public static double PensViewport(int pens, bool touch, double canvasHeight)
+    public static double PensViewport(int pens, bool touch, double canvasHeight, bool chromeUp = false)
     {
         double extent = PensExtent(pens, touch);
         if (!(canvasHeight > 0)) return extent;
-        return Math.Min(extent, Math.Max(PensRoom(canvasHeight, touch), MinViewport(touch)));
+        return Math.Min(extent, Math.Max(PensRoom(canvasHeight, touch, chromeUp), MinViewport(touch)));
     }
 
-    public static bool Fits(int pens, bool touch, double canvasHeight) =>
-        !(canvasHeight > 0) || PensExtent(pens, touch) <= PensRoom(canvasHeight, touch);
+    public static bool Fits(int pens, bool touch, double canvasHeight, bool chromeUp = false) =>
+        !(canvasHeight > 0) || PensExtent(pens, touch) <= PensRoom(canvasHeight, touch, chromeUp);
 
     /// <summary>How many pens the column shows without scrolling.</summary>
-    public static int MaxPensThatFit(bool touch, double canvasHeight) =>
-        Math.Max(0, (int)Math.Floor((PensRoom(canvasHeight, touch) + PenGap) / PenPitch(touch)));
+    public static int MaxPensThatFit(bool touch, double canvasHeight, bool chromeUp = false) =>
+        Math.Max(0, (int)Math.Floor((PensRoom(canvasHeight, touch, chromeUp) + PenGap) / PenPitch(touch)));
 
     // ---- the overflow cues -------------------------------------------------
 
@@ -251,10 +275,40 @@ public static class PenTrayModel
     public static bool TakesWheel(bool trayUp, bool alreadyHandled, double scrollableHeight) =>
         trayUp && !alreadyHandled && scrollableHeight > 0;
 
+    /// <summary>B2c (screen run, d321298): A WHEEL NOTCH IS THE PLATFORM'S OWN STEP.
+    /// The pens' ScrollViewer moved 49 DIP per notch where the panel's own handler
+    /// moved two seats (56): two different steps on one panel. The panel's handler
+    /// now takes the platform's: the Windows wheel-scroll setting
+    /// (SPI_GETWHEELSCROLLLINES, 3 by default) times the line the ScrollViewer's
+    /// own notch is made of, 49 / 3 DIP as measured; a setting of "one screen at a
+    /// time" (0 here) moves a viewport.</summary>
+    public const int DefaultWheelLines = 3;
+    public const double WheelLineDip = 49.0 / 3;
+    public static double NotchStep(int lines, double viewport) => lines <= 0 ? viewport : lines * WheelLineDip;
+
     /// <summary>A wheel notch (120 units) over any part of the panel moves the
-    /// pens two seats.</summary>
-    public static double WheelTarget(double offset, int wheelDelta, double extent, double viewport, bool touch) =>
-        Math.Clamp(offset - wheelDelta / 120.0 * 2 * PenPitch(touch), 0, Math.Max(0, extent - viewport));
+    /// pens <see cref="NotchStep"/>.</summary>
+    public static double WheelTarget(double offset, int wheelDelta, double extent, double viewport, int lines = DefaultWheelLines) =>
+        Math.Clamp(offset - wheelDelta / 120.0 * NotchStep(lines, viewport), 0, Math.Max(0, extent - viewport));
+
+    // ---- keeping the scroll, and hiding -------------------------------------
+
+    /// <summary>B2d (screen run, d321298): where the pens go back to after the
+    /// strip is rebuilt (every pen click rebuilds it): the offset they had,
+    /// clamped to what the new content allows. The rebuild used to ask a tick
+    /// early, before the new content had an extent, and a clamp to zero lost the
+    /// scroll (65 % to 0 % on a pen click).</summary>
+    public static double KeepOffset(double keep, double extent, double viewport) =>
+        Math.Clamp(keep, 0, Math.Max(0, extent - viewport));
+
+    /// <summary>B2a (screen run, d321298): hiding SLIDES THE TRAY TO ITS OWN EDGE
+    /// (the builders' own earlier choice, 60.14, orchestrator default 14) instead of
+    /// fading in place: how far it travels, signed (left dock: negative), the
+    /// panel's width plus its margin to that edge, and for how long.</summary>
+    public const double SideMargin = 12;
+    public const int HideMs = 180;
+    public static double HideTravel(string? dock, double width, double edgeMargin = SideMargin) =>
+        EdgeDirection(dock).X * (width + edgeMargin);
 
     // ---- pen-drag scrolling ------------------------------------------------
 

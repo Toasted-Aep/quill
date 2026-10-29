@@ -123,18 +123,30 @@ internal static class MenuMark
         host.Children.Add(inner);
         b.Padding = new Thickness(0);
         host.Children.Add(tri);
+        // B1(b), the screen run (d321298): the button's ContentPresenter centres its content by
+        // HorizontalContentAlignment / VerticalContentAlignment (Center), which overrode the host's
+        // Stretch - the host shrank to the content and the triangle landed in the CONTENT box's corner,
+        // 4 to 12 DIP in from the button's own and on the glyph. Stretch lets the host fill the button.
+        b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        b.VerticalContentAlignment = VerticalAlignment.Stretch;
         b.Content = host;
 
         void Fit()
         {
             double w = b.ActualWidth, h = b.ActualHeight;
             bool show = MenuMarkModel.Qualifies(w, h);
+            double leg = 0;
             if (show)
             {
-                double leg = MenuMarkModel.Leg(w, h);
+                var (inkR, inkB) = InkCorner(b, inner);
+                leg = MenuMarkModel.LegFor(w, h, inkR, inkB);
+                show = leg > 0;
+            }
+            if (show)
+            {
                 double inset = MenuMarkModel.InsetOf(w, h);
                 if (tri.Width != leg) { Resize(tri, leg); }
-                tri.Margin = new Thickness(0, 0, inset, inset);
+                tri.Margin = new Thickness(0, 0, MenuMarkModel.MarginFor(inset, b.BorderThickness.Right), MenuMarkModel.MarginFor(inset, b.BorderThickness.Bottom));
             }
             tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -144,6 +156,23 @@ internal static class MenuMark
         // the wrap leaves the size alone, so SizeChanged will not fire for it:
         // ask again once the new content has been through a layout pass
         try { b.DispatcherQueue.TryEnqueue(Fit); } catch { }
+    }
+
+    /// <summary>Where the glyph's ink box ends, in the button's own coordinates (the
+    /// model's <see cref="MenuMarkModel.InkCorner"/> on the content element's measured
+    /// box), or NaN when the content has not been laid out.</summary>
+    private static (double Right, double Bottom) InkCorner(Button b, UIElement inner)
+    {
+        try
+        {
+            if (inner is FrameworkElement fe && fe.ActualWidth > 0 && fe.ActualHeight > 0)
+            {
+                var tl = fe.TransformToVisual(b).TransformPoint(new Point(0, 0));
+                return MenuMarkModel.InkCorner(tl.X, tl.Y, fe.ActualWidth, fe.ActualHeight, fe is TextBlock or FontIcon);
+            }
+        }
+        catch { }
+        return (double.NaN, double.NaN);
     }
 
     /// <summary>The triangle for the two code-built chrome bars, whose square is

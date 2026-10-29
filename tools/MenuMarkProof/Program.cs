@@ -28,6 +28,12 @@ using static QuillProof.SourcePins;
 //                       a COUNT - a button that opens a menu and is neither
 //                       fails the build of this harness.
 //
+// 60.17 (screen run of d321298, fixes 2026-10-29): the shell triangle is computed against the
+// plate the shell button REALLY stands on (PageTheme.ShellPlate: #242225 dark, #FCFCFB light),
+// held to the literal 1.26..1.69:1 band of the owner's pictures on every paper x theme; the
+// triangle is in the BUTTON's own bottom-right corner (the host fills the button) and is cut
+// back so it never touches the glyph; every menu button that is not round carries one.
+//
 // SOURCE PINS CATCH DELETION AND GROSS EDITS; THEY DO NOT PROVE WIRING. The
 // screen run (maximized) is the wiring gate.
 // =====================================================================
@@ -77,6 +83,9 @@ bool QualifiesOf(double w, double h)
 #elif NEGATIVE_SMALL
     if (!(w > 0) || !(h > 0)) return false;               // the first round: a 24 DIP floor, no small tier
     return Math.Min(w, h) >= 24 && Math.Max(w, h) / Math.Min(w, h) <= MenuMarkModel.MaxAspect;
+#elif NEGATIVE_ASPECT
+    if (!(w > 0) || !(h > 0)) return false;               // the d321298 rule: a 16 DIP floor and 1.25:1 - Search, Order, Highlight, the gallery buttons and the + show none
+    return Math.Min(w, h) >= 16 && Math.Max(w, h) / Math.Min(w, h) <= 1.25;
 #else
     return MenuMarkModel.Qualifies(w, h);
 #endif
@@ -88,6 +97,18 @@ double LegOf(double w, double h)
     return Math.Min(w, h) * 0.5;                          // half the button: runs into the glyph
 #else
     return MenuMarkModel.Leg(w, h);
+#endif
+}
+
+// the leg the wrapper draws for a button whose glyph's ink box ends at (inkR, inkB)
+double LegForOf(double w, double h, double inkR, double inkB)
+{
+#if NEGATIVE_NOROOM
+    return MenuMarkModel.Leg(w, h);                       // the size's leg whatever the glyph leaves: 0.5 DIP from the glyph on a 30 DIP button, on it on Search and Order
+#elif NEGATIVE_GLYPH
+    return Math.Min(w, h) * 0.5;
+#else
+    return MenuMarkModel.LegFor(w, h, inkR, inkB);
 #endif
 }
 
@@ -107,6 +128,14 @@ Console.WriteLine("***NEGATIVE CONTROL: the first round's token, 20% on a dark p
 Console.WriteLine("***NEGATIVE CONTROL: no small tier (a button under 24 DIP carries no triangle)***");
 #elif NEGATIVE_WRAP
 Console.WriteLine("***NEGATIVE CONTROL: MenuMark.cs with the reviewer's T7, T9 and T12 mutants applied***");
+#elif NEGATIVE_STRETCH
+Console.WriteLine("***NEGATIVE CONTROL: the host does not fill the button (the content alignment stays Center): the triangle lands in the content box's corner (B1b)***");
+#elif NEGATIVE_ASPECT
+Console.WriteLine("***NEGATIVE CONTROL: the d321298 qualifying rule (16 DIP floor, 1.25:1): Search, Order, Highlight, the gallery buttons and the + show none (B1c)***");
+#elif NEGATIVE_NOROOM
+Console.WriteLine("***NEGATIVE CONTROL: the leg ignores the room the glyph leaves (B1b)***");
+#elif NEGATIVE_SURFACE
+Console.WriteLine("***NEGATIVE CONTROL: the shell triangle is computed against PageTheme.Surface, not the plate the shell button stands on (B1a)***");
 #endif
 
 // =====================================================================
@@ -157,23 +186,28 @@ var shapes = new (string Name, double W, double H, bool Square, double InkR, dou
     ("Settings page-size ellipsis: 38 x 32, 18 DIP mark", 38, 32, true, 19 + 9, 16 + 9),
     ("touch mode minimum 44 x 42, FontIcon 14", 44, 42, true, 22 + 7, 21 + 7),
     ("notebook panel search / order: about 21 x 20 by arithmetic (11 DIP FontIcon, padding 4,2): SMALL tier", 21, 20, true, 10.5 + 5.5, 10 + 5.5),
+    ("notebook panel search / order AS THE SCREEN RUN MEASURED THEM: 19 x 15, 11 DIP FontIcon centred (the least it can be)", 19, 15, true, 9.5 + 5.5, 7.5 + 5.5),
     ("notebook panel search / order, the least it can be: 19 x 19", 19, 19, true, 9.5 + 5.5, 9.5 + 5.5),
-    ("a 15 x 15 button: under MinSide, none", 15, 15, false, 0, 0),
-    ("notebook panel accent '+' (padding 10,4, 12 DIP icon): about 32 x 24 by arithmetic, 1.33:1 - wider than the 1.25 rule, none (PARKED)", 32, 24, false, 0, 0),
-    ("Zoom drop-down: about 75 x 30 (also has its own chevron)", 75, 30, false, 0, 0),
-    ("text button 'Save...': about 60 x 32", 60, 32, false, 0, 0),
+    ("writing bar highlight 'ab' AS MEASURED: 47.5 x 32 (1.48:1), a yellow plate about 27 x 19 centred", 47.5, 32, true, (47.5 + 27) / 2, (32 + 19) / 2),
+    ("gallery app menu AS MEASURED: 40 x 29 (1.38:1), the 16 DIP app icon", 40, 29, true, 20 + 8, 14.5 + 8),
+    ("gallery search AS MEASURED: 38 x 27 (1.41:1), FontIcon 14 (a 14 DIP square of ink in its line box)", 38, 27, true, 19 + 7, 13.5 + 7),
+    ("notebook panel accent '+' AS MEASURED: 34 x 22 (1.55:1), 12 DIP FontIcon", 34, 22, true, 17 + 6, 11 + 6),
+    ("an 11 x 11 button: under MinSide, none", 11, 11, false, 0, 0),
+    ("Zoom drop-down AS MEASURED: 66 x 30 (also has its own chevron)", 66, 30, false, 0, 0),
+    ("text button 'Save...': about 60 x 32 (1.88:1)", 60, 32, false, 0, 0),
     ("a button that is not laid out yet: 0 x 0", 0, 0, false, 0, 0),
 };
 foreach (var s in shapes)
 {
     bool q = QualifiesOf(s.W, s.H);
-    double leg = LegOf(s.W, s.H);
+    double leg = q ? LegForOf(s.W, s.H, s.InkR, s.InkB) : 0;
     string clr = "-", dist = "-";
     if (s.Square)
     {
         double clear = (s.W - MenuMarkModel.InsetOf(s.W, s.H) - s.InkR) + (s.H - MenuMarkModel.InsetOf(s.W, s.H) - s.InkB) - leg;
+        if (!(leg >= MenuMarkModel.MinShownLeg)) Fail($"{s.Name}: no triangle is drawn (leg {leg}) on a button the rule says carries one");
         clr = $"{clear:F1}"; dist = $"{clear / Math.Sqrt(2):F1} DIP";
-        if (!(clear > 0)) Fail($"{s.Name}: the leg {leg} meets the glyph's ink corner (clearance {clear:F1})");
+        if (!(clear >= MenuMarkModel.GlyphGap - 1e-9)) Fail($"{s.Name}: the leg {leg} comes within {clear:F1} (summed offsets) of the glyph's ink corner (room kept: {MenuMarkModel.GlyphGap})");
     }
     if (q != s.Square) Fail($"{s.Name}: qualifies = {q}, expected {s.Square}");
     Console.WriteLine($"| {s.Name} | {s.W} x {s.H} | {(q ? "yes" : "no")} | {(q ? leg.ToString("F0") : "-")} | {(s.Square ? $"({s.InkR:F1}, {s.InkB:F1})" : "-")} | {clr} | {dist} |");
@@ -190,21 +224,37 @@ var c8 = MenuMarkModel.Corners(8);
 Check(c8[0] == (8, 0) && c8[1] == (8, 8) && c8[2] == (0, 8), "the corners are top-right, bottom-right (the right angle), bottom-left");
 Check(MenuMarkModel.Leg(30, 30) == 7 && MenuMarkModel.Leg(34, 34) == 8 && MenuMarkModel.Leg(44, 42) == 10 && MenuMarkModel.Leg(24, 24) == 6,
       "the leg is 7 / 8 / 10 / 6 DIP at 30 / 34 / 44x42 / 24");
+{
+    // LegFor and InkCorner: the leg is cut back to what the glyph leaves, never drawn under 3 DIP, and never on the glyph
+    Check(MenuMarkModel.MinSide == 12 && MenuMarkModel.MaxAspect == 1.6 && MenuMarkModel.MinShownLeg == 3 && MenuMarkModel.GlyphGap == 1,
+          "MinSide is 12, MaxAspect 1.6, MinShownLeg 3 and GlyphGap 1 DIP (literals gated here)");
+    Check(MenuMarkModel.Qualifies(19, 15) && MenuMarkModel.Qualifies(47.5, 32) && MenuMarkModel.Qualifies(40, 29) && MenuMarkModel.Qualifies(38, 27) && MenuMarkModel.Qualifies(34, 22),
+          "Search / Order (19 x 15), Highlight (47.5 x 32), the gallery menu (40 x 29) and search (38 x 27) and the + (34 x 22) all qualify");
+    Check(!MenuMarkModel.Qualifies(66, 30) && !MenuMarkModel.Qualifies(60, 32) && !MenuMarkModel.Qualifies(11.99, 11.99) && MenuMarkModel.Qualifies(12, 12) && !MenuMarkModel.Qualifies(48.1, 30) && MenuMarkModel.Qualifies(48, 30),
+          "the Zoom button (66 x 30) and a text button (60 x 32) do not qualify; the floor is exactly 12 DIP and the aspect exactly 1.6:1");
+    Check(MenuMarkModel.LegFor(30, 30, 22, 22) == 7 && MenuMarkModel.LegFor(19, 15, 15, 13) == 3 && MenuMarkModel.LegFor(19, 15, 17, 14) == 0 && MenuMarkModel.LegFor(30, 30, double.NaN, 20) == 7,
+          "LegFor: 7 DIP on a 30 DIP button, 3 on a 19 x 15 one, none where the glyph leaves no room, the size's own leg while the glyph is unmeasured");
+    var ic = MenuMarkModel.InkCorner(8, 5, 14, 19, true);
+    var ib = MenuMarkModel.InkCorner(8, 5, 14, 19, false);
+    Check(Math.Abs(ic.Right - 22) < 1e-9 && Math.Abs(ic.Bottom - 22.5) < 1e-9 && ib == (22, 24), "InkCorner: a text glyph is a square as wide as its box in the middle of its line box; a picture fills its box");
+    Check(MenuMarkModel.MarginFor(2, 1) == 1 && MenuMarkModel.MarginFor(1, 0) == 1 && MenuMarkModel.MarginFor(1, 3) == 0, "MarginFor takes the border off the inset and never goes negative");
+}
 Check(MenuMarkModel.Leg(21, 20) == 4 && MenuMarkModel.Leg(19, 19) == 4 && MenuMarkModel.Leg(23.9, 40) == 4 && MenuMarkModel.InsetOf(21, 20) == 1 && MenuMarkModel.InsetOf(30, 30) == 2,
       "a small button (shorter side under 24) has a 4 DIP leg 1 DIP in; the others keep their leg and the 2 DIP inset (default 3: Search and Order carry a smaller triangle)");
 {
-    // every plausible Search / Order size (the glyph is an 11 DIP FontIcon, centred): the small triangle clears the ink box's corner
+    // every plausible Search / Order size from the 19 x 15 the screen run measured up to 24 x 24 (the glyph is an 11 DIP FontIcon, centred): a triangle is drawn
+    // (at least MinShownLeg) and it keeps the room GlyphGap from the ink box's corner
     int n = 0, bad = 0;
-    for (double sw = 18; sw <= 24; sw += 0.5)
-        for (double sh = 18; sh <= 24; sh += 0.5)
+    for (double sw = 19; sw <= 24; sw += 0.5)
+        for (double sh = 15; sh <= 24; sh += 0.5)
         {
-            if (Math.Max(sw, sh) / Math.Min(sw, sh) > MenuMarkModel.MaxAspect) continue;      // a wide one is not square: no triangle, by the squareness rule
             if (!QualifiesOf(sw, sh)) { bad++; continue; }
-            double clear = (sw - MenuMarkModel.InsetOf(sw, sh) - (sw / 2 + 5.5)) + (sh - MenuMarkModel.InsetOf(sw, sh) - (sh / 2 + 5.5)) - LegOf(sw, sh);
+            double leg = LegForOf(sw, sh, sw / 2 + 5.5, sh / 2 + 5.5);
+            double clear = (sw - MenuMarkModel.InsetOf(sw, sh) - (sw / 2 + 5.5)) + (sh - MenuMarkModel.InsetOf(sw, sh) - (sh / 2 + 5.5)) - leg;
             n++;
-            if (!(clear > 0)) bad++;
+            if (!(leg >= MenuMarkModel.MinShownLeg) || !(clear >= MenuMarkModel.GlyphGap - 1e-9)) bad++;
         }
-    Check(bad == 0 && n > 100, $"for all {n} square-ish sizes from 18 x 18 to 24 x 24 a notebook-panel button qualifies and its small triangle clears the 11 DIP glyph's ink box", $"{bad} sizes do not");
+    Check(bad == 0 && n > 100, $"for all {n} sizes from 19 x 15 (what the screen run measured) to 24 x 24 a notebook-panel button qualifies, shows at least a {MenuMarkModel.MinShownLeg} DIP triangle, and it keeps {MenuMarkModel.GlyphGap} (summed) from the 11 DIP glyph's ink box", $"{bad} sizes do not");
     var xamlText = File.ReadAllText(FindUp(Path.Combine("src", "Quill", "MainWindow.xaml")) ?? throw new FileNotFoundException("MainWindow.xaml"));
     foreach (var nm in new[] { "SearchBtn", "OrderBtn" })
         Check(Regex.IsMatch(xamlText, "x:Name=\"" + nm + "\" Padding=\"4,2\" Background=\"Transparent\" BorderThickness=\"0\""),
@@ -237,11 +287,15 @@ var themeSources = new (string Name, Color? Shell)[]
 var white = Color.FromArgb(255, 255, 255, 255);
 var grounds = new (string Class, Func<Color, (Color Plate, Color Ink)> Of)[]
 {
-    ("shell", pg => (PageTheme.Surface, PageTheme.OnSurface)),
+    ("shell", pg => (PageTheme.ShellPlate(PageTheme.IsDark), PageTheme.ShellInk(PageTheme.IsDark))),
     ("panel", pg => (PageTheme.Panel, PageTheme.OnPanel)),
     ("bars",  pg => (PagePlate.Of(pg, PagePlate.Full), PagePlate.Ink(pg))),
     ("accent", pg => (PageTheme.Accent, white)),
 };
+const double BandLo = 1.26, BandHi = 1.69;                  // LITERALS: the band the owner's two pictures set (1.42 and 1.61:1), not what PageTheme computes
+var shellMarks = new HashSet<string>();
+Check(Hex(PageTheme.ShellPlate(true)) == "#242225" && Hex(PageTheme.ShellPlate(false)) == "#FCFCFB",
+      "the shell plates are the two the screen run read off the real bars (#242225 under the dark theme, #FCFCFB under the light one), not PageTheme.Surface");
 Console.WriteLine("| ground | min ratio (where) | max ratio (where) | L* walk of the plate-to-ink distance, min..max | max spread over the plate | cases |");
 Console.WriteLine("|---|---|---|---|---|---|");
 foreach (var (cls, of) in grounds)
@@ -253,7 +307,12 @@ foreach (var (cls, of) in grounds)
         {
             PageTheme.SetGrounds(shell ?? pg, pg);
             var (plate, ink) = of(pg);
+#if NEGATIVE_SURFACE
+            var mark = cls == "shell" ? MarkOf(PageTheme.Surface, PageTheme.OnSurface) : MarkOf(plate, ink);   // the first round: keyed to Surface, judged on the plate the button stands on
+#else
             var mark = MarkOf(plate, ink);
+#endif
+            if (cls == "shell") shellMarks.Add(Hex(mark));
             double ratio = Ratio(mark, plate);
             double lp = L(plate), li = L(ink), lm = L(mark);
             double mixP = PageTheme.MenuMarkMixOf(plate);
@@ -272,6 +331,7 @@ foreach (var (cls, of) in grounds)
             bool okSat = over <= 3;
             bool okDistinct = mark != plate;
             if (!okRatio) { Fail($"{what}: ratio {ratio:F2}:1 is outside {FloorGate}..2.5"); bad++; }
+            if (cls == "shell" && (ratio < BandLo || ratio > BandHi)) { Fail($"{what}: the shell triangle is {ratio:F2}:1 on the real plate, outside the owner's {BandLo}..{BandHi}:1"); bad++; }
             if (!okWalk) { Fail($"{what}: L* {lm:F1} is not {mixP * 100:0}% of the way from {lp:F1} to {li:F1}"); bad++; }
             if (!okSat) { Fail($"{what}: the mark is {over} channel-levels MORE saturated than its plate"); bad++; }
             if (!okDistinct) { Fail($"{what}: the mark IS the plate"); bad++; }
@@ -279,6 +339,19 @@ foreach (var (cls, of) in grounds)
     Console.WriteLine($"| {cls} | {rmin:F2}:1 ({rminAt}) | {rmax:F2}:1 ({rmaxAt}) | {wmin * 100:F0}%..{wmax * 100:F0}% | {smax} | {cases} ({floored} floor-bound){(bad > 0 ? $"  <- {bad} FAIL" : "")} |");
 }
 Console.WriteLine();
+Check(shellMarks.Count == 2, $"the shell triangle takes exactly TWO colours across 10 papers x 3 theme sources - the plate it stands on is the app theme's, not the page's (found {shellMarks.Count}: {string.Join(", ", shellMarks)})");
+foreach (bool dk in new[] { true, false })
+{
+    // the real plate is an acrylic over whatever is behind the window: the mark, fixed, stays quiet over a plate a few L* either side
+    var plate = PageTheme.ShellPlate(dk); var mk = MarkOf(plate, PageTheme.ShellInk(dk));
+    double worstLo = 99, worstHi = 0;
+    foreach (double dl in new[] { -4.0, -2, 0, 2, 4 })
+    {
+        var p2 = PageTheme.WithLightness(plate, Math.Clamp(L(plate) + dl, 0, 100));
+        double r = Ratio(mk, p2); worstLo = Math.Min(worstLo, r); worstHi = Math.Max(worstHi, r);
+    }
+    Check(worstLo >= 1.2 && worstHi <= 1.8, $"{(dk ? "dark" : "light")} shell: the triangle {Hex(mk)} stays {worstLo:F2}..{worstHi:F2}:1 over a plate within 4 L* of {Hex(plate)} (gated 1.2..1.8)");
+}
 Console.WriteLine("  reported, not gated: the 'accent' row assumes the stock accent button's white ink on PageTheme.Accent (#D97757 by default); WinUI's");
 Console.WriteLine("  AccentButtonStyle also picks a darker accent shade in a light theme and a lighter one in a dark theme, which the screen run can see.");
 Console.WriteLine();
@@ -369,8 +442,10 @@ Check(attachCount == attached.Count, $"MainWindow carries exactly {attached.Coun
     Check(ok, "the constructor calls AttachMenuMarks", why);
 }
 {
-    var (ok, why) = PinIn(main, "private static (Color Plate, Color Ink) ShellGrounds()", "(PageTheme.Surface, PageTheme.OnSurface);");
-    Check(ok, "the shell sites are coloured from PageTheme.Surface / OnSurface", why);
+    var (ok, why) = PinIn(main, "private static (Color Plate, Color Ink) ShellGrounds()", "(PageTheme.ShellPlate(PageTheme.IsDark), PageTheme.ShellInk(PageTheme.IsDark));");
+    Check(ok, "the shell sites are coloured from the plate the shell button stands on, PageTheme.ShellPlate / ShellInk by the app theme (B1a)", why);
+    var (ok0, why0) = AbsentIn(main, "private static (Color Plate, Color Ink) ShellGrounds()", "PageTheme.Surface", "PageTheme.OnSurface");
+    Check(ok0, "ShellGrounds no longer reads PageTheme.Surface / OnSurface, which are the PAGE's tones under ThemeSource Page (the first round: 1.96:1, 2.49:1, 8.8:1)", why0);
     var (ok2, why2) = PinIn(main, "private static (Color Plate, Color Ink) AccentGrounds()", "(PageTheme.Accent, Colors.White);");
     Check(ok2, "the accent '+' is coloured from PageTheme.Accent under white", why2);
 }
@@ -431,10 +506,10 @@ Console.WriteLine("    cards, pages) open on right-click, not on click: no trian
 Console.WriteLine();
 Console.WriteLine($"  THE LIST: {attached.Count + 3} buttons are WIRED to carry the triangle ({attached.Count} in MainWindow.xaml incl. GallerySearchBtn, 3 built in code: ChromeBars AI,");
 Console.WriteLine($"  ChromeBars Import, Settings' ellipsis); {excludedXaml.Count + excludedText.Count + 1} are excluded with a reason (ZoomBtn, GallerySaveBtn, CalcConstBtn, ChromeUi.IconMenuButton).");
-Console.WriteLine("  WIRED is not SHOWN: a wired button shows one only when its MEASURED size qualifies (MenuMarkModel.Qualifies). Thirteen are 30 DIP or larger (top bar, writing bar, gallery, the");
-Console.WriteLine("  two chrome bars, Settings' ellipsis). SearchBtn and OrderBtn (about 21 x 20 by arithmetic, never measured) take the SMALL triangle (orchestrator default 3). The accent '+'");
-Console.WriteLine("  (AddMenuBtn: padding 10,4 round a 12 DIP icon, about 32 x 24 by arithmetic = 1.33:1) is wider than the builders' 1.25:1 squareness rule and so shows NONE unless the screen");
-Console.WriteLine("  measures it squarer - PARKED for the owner (raise MenuMarkModel.MaxAspect to 1.4 and it carries one). The first round's 'sixteen carry a triangle' was wrong in normal mode.");
+Console.WriteLine("  WIRED is not SHOWN: a wired button shows one only when its MEASURED size qualifies (MenuMarkModel.Qualifies: a shorter side of 12 DIP or more and at most 1.6:1) and its");
+Console.WriteLine("  glyph leaves room for at least a 3 DIP leg (MenuMarkModel.LegFor). Since the screen run of d321298 (orchestrator default 12, owner may overrule) that takes in Search and Order");
+Console.WriteLine("  (19 x 15), Highlight (47.5 x 32), the gallery app menu (40 x 29) and search (38 x 27) and the accent '+' (34 x 22), which showed none; the Zoom button (66 x 30, its own");
+Console.WriteLine("  chevron) and the text buttons stay out. 1.6 is the builders' own number: between the + (1.55) and the text buttons (1.88).");
 Console.WriteLine();
 
 // =====================================================================
@@ -446,6 +521,9 @@ Console.WriteLine("  (the triangle hit-testable) edited MenuMark.cs and survived
 Console.WriteLine("  the run, a deletion or a rewording fails it. A pin proves no wiring - whether the wrapped buttons keep their size is for the maximized screen run.");
 {
     string wrapSrc = Src("src", "Quill", "Controls", "MenuMark.cs").Replace("\r\n", "\n");
+#if NEGATIVE_STRETCH
+    wrapSrc = wrapSrc.Replace("b.HorizontalContentAlignment = HorizontalAlignment.Stretch;", "").Replace("b.VerticalContentAlignment = VerticalAlignment.Stretch;", "");
+#endif
 #if NEGATIVE_WRAP
     wrapSrc = wrapSrc.Replace("bool show = MenuMarkModel.Qualifies(w, h);", "bool show = true;")
                      .Replace("        b.Padding = new Thickness(0);\n", "")
@@ -457,10 +535,16 @@ Console.WriteLine("  the run, a deletion or a rewording fails it. A pin proves n
         ("Wrap moves the button's padding onto its content as a margin, centres it, then ZEROES the button's own padding before the triangle joins (T12)",
             "private static void Wrap(Button b, Mark mark)",
             new[] { "var pad = b.Padding;", "fe.Margin = new Thickness(fe.Margin.Left + pad.Left, fe.Margin.Top + pad.Top, fe.Margin.Right + pad.Right, fe.Margin.Bottom + pad.Bottom);",
-                    "host.Children.Add(inner); b.Padding = new Thickness(0); host.Children.Add(tri); b.Content = host;" }),
+                    "host.Children.Add(inner); b.Padding = new Thickness(0); host.Children.Add(tri);" }),
+        ("Wrap lets the host FILL the button: Stretch on both content alignments before the content is set, or the triangle lands in the content box's corner, 4 to 12 DIP in (B1b)",
+            "private static void Wrap(Button b, Mark mark)",
+            new[] { "b.HorizontalContentAlignment = HorizontalAlignment.Stretch; b.VerticalContentAlignment = VerticalAlignment.Stretch; b.Content = host;" }),
+        ("Fit measures the glyph: the ink corner of the content, the model's LegFor over it, hidden at 0, the margin by MarginFor",
+            "private static (double Right, double Bottom) InkCorner(Button b, UIElement inner)",
+            new[] { "fe.TransformToVisual(b).TransformPoint(new Point(0, 0));", "return MenuMarkModel.InkCorner(tl.X, tl.Y, fe.ActualWidth, fe.ActualHeight, fe is TextBlock or FontIcon);" }),
         ("Wrap's Fit decides on the MEASURED size through MenuMarkModel.Qualifies, takes the leg from MenuMarkModel.Leg, and shows or collapses the triangle by it (T7)",
             "private static void Wrap(Button b, Mark mark)",
-            new[] { "double w = b.ActualWidth, h = b.ActualHeight; bool show = MenuMarkModel.Qualifies(w, h); if (show) { double leg = MenuMarkModel.Leg(w, h); double inset = MenuMarkModel.InsetOf(w, h); if (tri.Width != leg) { Resize(tri, leg); } tri.Margin = new Thickness(0, 0, inset, inset); } tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;",
+            new[] { "double w = b.ActualWidth, h = b.ActualHeight; bool show = MenuMarkModel.Qualifies(w, h); double leg = 0; if (show) { var (inkR, inkB) = InkCorner(b, inner); leg = MenuMarkModel.LegFor(w, h, inkR, inkB); show = leg > 0; } if (show) { double inset = MenuMarkModel.InsetOf(w, h); if (tri.Width != leg) { Resize(tri, leg); } tri.Margin = new Thickness(0, 0, MenuMarkModel.MarginFor(inset, b.BorderThickness.Right), MenuMarkModel.MarginFor(inset, b.BorderThickness.Bottom)); } tri.Visibility = show ? Visibility.Visible : Visibility.Collapsed;",
                     "b.SizeChanged += (_, _) => Fit();" }),
         ("the triangle is drawn geometry that a click goes through (T9) and stands in the bottom-right corner, MenuMarkModel.Inset in",
             "private static Polygon Triangle(double leg)",

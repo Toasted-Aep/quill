@@ -396,6 +396,27 @@ public static class PageTheme
         return mark;
     }
 
+    /// <summary>B1(a), the screen run (d321298): THE PLATE A SHELL BUTTON ACTUALLY
+    /// STANDS ON. The top bar, writing bar, notebook panel and gallery are all
+    /// <c>CardBrush</c> (App.xaml), an acrylic keyed to the APP'S element theme
+    /// (<see cref="IsDark"/>) and not to <see cref="Surface"/>, which under
+    /// <c>ThemeSource = "Page"</c> is the PAGE's tone: the first round measured the
+    /// triangle against <see cref="Surface"/>, and on the real bar it came out at
+    /// 1.96:1 (dark), 2.49:1 (light) and 8.6 to 8.8:1 on Blueprint and Brown Paper
+    /// under Page. What the screen run read off the real bars (a pixel mode, over
+    /// the window's backdrop at the app's default liquidness) is #242225 under the
+    /// dark theme and #FCFCFB under the light one; these are those two, and the
+    /// glyph ink is the stock button foreground over them (white; #E4000000 over
+    /// the light plate). They are measurements, not a derivation: the acrylic shows
+    /// what is behind the window, so the harness holds the mark inside its band for
+    /// a plate several L* either side of them too.</summary>
+    public static Color ShellPlate(bool dark) =>
+        dark ? Color.FromArgb(255, 0x24, 0x22, 0x25) : Color.FromArgb(255, 0xFC, 0xFC, 0xFB);
+
+    /// <summary>B1(a): the glyph ink on <see cref="ShellPlate"/> (see there).</summary>
+    public static Color ShellInk(bool dark) =>
+        dark ? Color.FromArgb(255, 0xFF, 0xFF, 0xFF) : Color.FromArgb(255, 0x1B, 0x1B, 0x1A);
+
     /// <summary>§59: A MARK HELD TO A FLOOR AGAINST EVERY GROUND IT CAN STAND
     /// ON. Returns <paramref name="mark"/> untouched when it already clears
     /// <paramref name="floor"/> on all of them; otherwise moves it along L*

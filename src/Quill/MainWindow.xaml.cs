@@ -2972,13 +2972,16 @@ public sealed partial class MainWindow : Window
     // ellipsis draw theirs where they build the button. Not here, with the
     // reason: ZoomBtn (a DropDownButton - wide, with its own chevron), the
     // gallery's text buttons (GallerySaveBtn "Save...", CalcConstBtn "Const").
-    // The colour is the shell's (Surface / OnSurface) because these buttons
-    // stand on the shell's glass; the accent "+" stands on the accent. Whether a
-    // button is square is decided on its MEASURED size by MenuMarkModel, on
-    // every layout, so touch mode's 44 x 42 keeps the mark and a wide one never
-    // has it.
+    // The colour is the shell's (ShellPlate / ShellInk) because these buttons
+    // stand on the shell's glass (CardBrush, whose real colour is PageTheme.ShellPlate -
+    // the screen run measured the triangle against PageTheme.Surface and it was
+    // 1.96:1 and, under ThemeSource Page, 8.8:1); the accent "+" stands on the accent.
+    // Whether a button carries one is decided on its MEASURED size by MenuMarkModel,
+    // on every layout, so touch mode's 44 x 42 keeps the mark; since the screen run
+    // (orchestrator default 12) every button that opens a menu carries it unless it
+    // is round, which takes in Search, Order, Highlight, the gallery buttons and the +.
     // =======================================================================
-    private static (Color Plate, Color Ink) ShellGrounds() => (PageTheme.Surface, PageTheme.OnSurface);
+    private static (Color Plate, Color Ink) ShellGrounds() => (PageTheme.ShellPlate(PageTheme.IsDark), PageTheme.ShellInk(PageTheme.IsDark));
     private static (Color Plate, Color Ink) AccentGrounds() => (PageTheme.Accent, Colors.White);
 
     private void AttachMenuMarks()

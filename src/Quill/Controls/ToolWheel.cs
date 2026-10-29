@@ -3271,6 +3271,24 @@ public sealed class ToolWheel
         {
             var t = _host.TransformToVisual((UIElement?)_host.XamlRoot?.Content ?? _host);
             var p = t.TransformPoint(_centre);
+            // A7 (screen run, d321298): the colour wheel's ring stood 5.5 to 6.1 DIP off the dot at
+            // 70% and 110% (and within 0.3 at 100% and 160%). The anchor is the dot AS IT IS DRAWN:
+            // when the dot's own element is laid out, its centre through the same root transform is
+            // what the user sees and what the ring must be centred on, so DialReach.DotAnchor takes
+            // it over the maths wherever the two disagree by more than a hair - but only while they
+            // are within a layout pass of each other (a stale arrangement mid-move is not the dot).
+            // Where they agree, as at 100%, nothing changes.
+            try
+            {
+                if (_dot.IsLoaded && _dot.ActualWidth > 0)
+                {
+                    var q = _dot.TransformToVisual((UIElement?)_host.XamlRoot?.Content ?? _host)
+                                .TransformPoint(new Point(_dot.ActualWidth / 2, _dot.ActualHeight / 2));
+                    var (ax, ay) = DialReach.DotAnchor(p.X, p.Y, q.X, q.Y);
+                    p = new Point(ax, ay);
+                }
+            }
+            catch { }
             // 10.2 item 8. The dot's own element, not the maths, so a future
             // change to _centre or to the disc layout that moved the dot
             // without moving this point would show up as a mismatch here
