@@ -202,6 +202,10 @@ try
         Check(Key(junc, FolderCanonicaliser.Canonicalise) == Key(real, FolderCanonicaliser.Canonicalise), "junction and its target -> the same key");
         Check(Key(Path.Combine(junc, "sub"), FolderCanonicaliser.Canonicalise) == Key(Path.Combine(real, "sub"), FolderCanonicaliser.Canonicalise), "a folder reached THROUGH the junction -> the same key as the real one");
         Check(Key(Path.Combine(junc, "new", "deep"), FolderCanonicaliser.Canonicalise) == Key(Path.Combine(real, "new", "deep"), FolderCanonicaliser.Canonicalise), "a not-yet-existing folder below the junction -> the same key");
+        // the whole decision pipeline, as Program.Main runs it: the SAME library reached through a junction is ONE library
+        var ij = SingleInstancePolicy.Identify(junc, anchor, oldAnchor, Reader, Parse, FolderCanonicaliser.Canonicalise);
+        var ir = SingleInstancePolicy.Identify(real, anchor, oldAnchor, Reader, Parse, FolderCanonicaliser.Canonicalise);
+        Check(ij.Key == ir.Key, "Identify (the pipeline Program.Main runs): junction and target resolve to ONE key");
         Directory.Delete(junc);        // removes the link only
     }
     else Console.WriteLine("  [skip] mklink /J not available here (listed in the report)");
@@ -326,6 +330,9 @@ try
     string src(params string[] p) => File.ReadAllText(Path.Combine(new[] { repo, "src", "Quill" }.Concat(p).ToArray())).Replace("\r\n", "\n");
     string program = src("Program.cs"), si = src("SingleInstance.cs"), policy = src("Services", "SingleInstancePolicy.cs");
     string mainwin = src("MainWindow.xaml.cs"), mwSi = src("MainWindow.SingleInstance.cs"), csproj = src("Quill.csproj"), store = src("Services", "LibraryStore.cs");
+    // code only: a commented-out call must not satisfy an assertion
+    string Strip(string s) => Regex.Replace(Regex.Replace(s, @"//[^\r\n]*", ""), @"/\*.*?\*/", "", RegexOptions.Singleline);
+    program = Strip(program); si = Strip(si); mwSi = Strip(mwSi); mainwin = Strip(mainwin);
 
     // (a) the real app resolves the library the way section 1 assumes
     void Has(string label, string hay, string needle)
