@@ -882,6 +882,10 @@ Console.WriteLine();
         Check(menuBad == 0, $"a menu opened on the dial is centred on the dot to within 12 DIP (worst {worstMenu:F6} DIP) and never leaves the window, at every size and dock ({menuCases} cases)");
         Check(Math.Abs(DialReach.MenuShift(300, 162, 300, 1440) + 81) < 1e-9 && Math.Abs(DialReach.MenuShift(300, 172, 300, 1440) + 86) < 1e-9,
               "the two measured menus move left by exactly the 81 and 86 DIP the screen run found them right of the dot");
+        // The window holds a menu: a dot 20 DIP from the left edge would centre a 172-wide menu at -66, so it stops at 0 (shift -20); a dot 10 DIP from
+        // the right edge stops it at 1440 - 172 (shift -162); a window narrower than the menu is not clamped (-86). Literals, so a mutant that drops the clamp goes red.
+        Check(DialReach.MenuShift(20, 172, 20, 1440) == -20 && DialReach.MenuShift(1430, 172, 1430, 1440) == -162 && DialReach.MenuShift(100, 172, 100, 150) == -86,
+              "a menu opened by a dot near a window edge is held inside the window (shift -20 at the left edge, -162 at the right), and a window narrower than the menu is not clamped");
     }
 // A7, the colour wheel: its ring stood 5.5 to 6.1 DIP off the dot at 70 % and 110 % (within 0.3 at 100 % and 160 %). The anchor is the dot AS DRAWN:
 // DialReach.DotAnchor takes the drawn dot over the layout maths when they differ by a hair and are still within one layout pass of each other.
