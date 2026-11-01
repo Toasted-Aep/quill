@@ -14,6 +14,9 @@
 //
 // Round 3 (owner rulings 2026-10-25): AudioRecord_Click (the Start branch's "_recordingStartTicks = _audioRecorder.RecordingStartTicks;"
 // was outside every pin, so a mutant that saved every take with tick 0 stayed green) and AudioRecorder.MarkStoppedAtShutdown are pinned too.
+//
+// Round 4 (owner rulings 2026-10-29): CommitRecordedTake (its finishFailed parameter), KeepTakeOffPage, the launch's two notices
+// (ShowLoadNoticesAsync, ShowLoadNoticeAsync, ShowNoticeDialogAsync) and both Cleanup overloads (the stop worker acts on its own recording) are pinned too.
 namespace Quill.Tools;
 
 internal static class MemberPins
@@ -171,7 +174,7 @@ internal static class MemberPins
                 // round 3: whether to show it is AudioTakeAdoption.Announce (driven by the harness), not an inline test
                 AudioTakeAdoption.Announce(rec, said => ShowStatus(said));
             }
-            if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
+            _ = ShowLoadNoticesAsync(LibraryStore.LoadNotice);
         }
         catch { }
     }
@@ -276,7 +279,7 @@ internal static class MemberPins
             {
                 var duration = await _audioRecorder.StopRecordingAsync();
                 RecordDot.Fill = new SolidColorBrush(Colors.Red);
-                CommitRecordedTake(duration, atSessionEnd: false);
+                CommitRecordedTake(duration, atSessionEnd: false, finishFailed: !_audioRecorder.TakeFinalised);
                 SyncAudioPlaybackStateForCurrentPage();
             }
             catch (Exception ex)
@@ -307,9 +310,10 @@ internal static class MemberPins
                 markRecorderStopped: () => _audioRecorder.MarkStoppedAtShutdown(),
                 forgetTake: () => { _recordingPage = null; _recordingPath = null; },
                 timeoutMs: timeoutMs,
-                note: LibraryStore.LogNote);
+                note: LibraryStore.LogNote,
+                keptOff: () => KeepTakeOffPage(_recordingPage, _recordingPath));
             resetUi = verdict.ResetRecorderUi;
-            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration, atSessionEnd: true);
+            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration, atSessionEnd: true, finishFailed: false);
         }
         catch (Exception ex)
         {
@@ -331,8 +335,8 @@ internal static class MemberPins
         catch { }
     }
 """),
-        new Pin("MainWindow.CommitRecordedTake", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd)", """
-    private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd)
+        new Pin("MainWindow.CommitRecordedTake (round 4: finishFailed keeps a failed take off a page that has a good recording)", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd, bool finishFailed)", """
+    private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd, bool finishFailed)
     {
         var page = _recordingPage;
         var path = _recordingPath;
@@ -340,7 +344,14 @@ internal static class MemberPins
         _recordingPage = null;
         _recordingPath = null;
         var done = TakeCommit.Apply(page, path, ticks, HasAudioContent,
-            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); }, atSessionEnd);
+            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); }, atSessionEnd, finishFailed);
+        if (done.Kind == TakeCommitKind.KeptOff)
+        {
+            KeepTakeOffPage(page, path);
+            try { LibraryStore.LogNote(TakeCommit.KeptOffLine(System.IO.Path.GetFileName(path) ?? "", System.IO.Path.GetFileName(done.Previous) ?? "", _audioRecorder.LastStopProblem)); } catch { }
+            ShowStatus("The recording could not be finished, so this page keeps the recording it already had. The new take is still in the audio folder; Quill tells you about it once, the next time it starts.");
+            return;
+        }
         if (done.Kind == TakeCommitKind.Discarded)
         {
             ShowStatus(done.HadRecording
@@ -353,6 +364,51 @@ internal static class MemberPins
         ShowStatus(done.Replaced
             ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(done.Previous)}."
             : $"Recording saved ({duration.TotalSeconds:F0}s).");
+    }
+"""),
+        new Pin("MainWindow.KeepTakeOffPage (round 4: the durable record of a take kept off a page)", "src/Quill/MainWindow.xaml.cs", "private void KeepTakeOffPage(NotePage? page, string? path)", """
+    private void KeepTakeOffPage(NotePage? page, string? path)
+    {
+        if (page == null || path == null) return;
+        if (KeptOffNotice.Keep(_library, page.Id, path)) ScheduleSave();
+    }
+"""),
+        new Pin("MainWindow.ShowLoadNoticesAsync (round 4: the backup notice, then the one-time notice for a take kept off a page)", "src/Quill/MainWindow.xaml.cs", "private async Task ShowLoadNoticesAsync(string? backupNotice)", """
+    private async Task ShowLoadNoticesAsync(string? backupNotice)
+    {
+        try
+        {
+            if (backupNotice != null) await ShowLoadNoticeAsync(backupNotice);
+            await KeptOffNotice.AnnounceAsync(_library, System.IO.Path.Combine(LibraryStore.Dir, "audio"),
+                text => ShowNoticeDialogAsync(KeptOffNotice.Title, text), ScheduleSave);
+        }
+        catch { }
+    }
+"""),
+        new Pin("MainWindow.ShowLoadNoticeAsync", "src/Quill/MainWindow.xaml.cs", "private async Task ShowLoadNoticeAsync(string notice) => await ShowNoticeDialogAsync(\"Quill opened a backup copy\", notice);", """
+    private async Task ShowLoadNoticeAsync(string notice) => await ShowNoticeDialogAsync("Quill opened a backup copy", notice);
+"""),
+        new Pin("MainWindow.ShowNoticeDialogAsync", "src/Quill/MainWindow.xaml.cs", "private async Task ShowNoticeDialogAsync(string title, string notice)", """
+    private async Task ShowNoticeDialogAsync(string title, string notice)
+    {
+        try
+        {
+            await Task.Delay(900);   // let the startup veil finish fading
+            var dlg = new ContentDialog
+            {
+                Title = title,
+                Content = new ScrollViewer
+                {
+                    MaxHeight = 360,
+                    Content = new TextBlock { Text = notice, TextWrapping = TextWrapping.Wrap, MaxWidth = 460 },
+                },
+                CloseButtonText = "OK",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot,
+            };
+            await dlg.ShowAsync();
+        }
+        catch { try { ShowStatus(notice.Split('\n')[0]); } catch { } }
     }
 """),
         new Pin("MainWindow.HasAudioContent (the one predicate behind every commit path)", "src/Quill/MainWindow.xaml.cs", "private static bool HasAudioContent(string path) => Quill.Services.AudioRecorder.HasAudioContent(path);", """
@@ -421,6 +477,7 @@ internal static class MemberPins
     public async Task StartRecordingAsync(string filePath)
     {
         if (_isRecording) return;
+        _generation = new object();
         TakeFinalised = false;
         LastStopProblem = null;
 
@@ -509,11 +566,18 @@ internal static class MemberPins
         // Follow-up (screen step 9): every step is guarded on its own and nothing thrown by the release can leave this
         // method, so the caller always gets its duration back (it NEVER throws; a failure is only in TakeFinalised /
         // LastStopProblem). Follow-up fix round: the outcome of stop-and-finish is published BEFORE the release starts, so a
-        // release that hangs cannot hide that the file was finished.
-        var report = await RecorderStop.Run(_stopStep, _finishStep, Cleanup,
-            done => { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; });
-        TakeFinalised = report.Finalised;
-        LastStopProblem = report.Problem;
+        // release that hangs cannot hide that the file was finished. Round 4 (K59): this stop belongs to THIS recording's
+        // objects, taken now; a worker that outlives MarkStoppedAtShutdown touches nothing of a recording that started after it.
+        var gen = _generation;
+        var timer = _timer;
+        var release = _releaseCapture;
+        var report = await RecorderStop.Run(_stopStep, _finishStep, () => Cleanup(gen, timer, release),
+            done => { if (ReferenceEquals(_generation, gen)) { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; } });
+        if (ReferenceEquals(_generation, gen))
+        {
+            TakeFinalised = report.Finalised;
+            LastStopProblem = report.Problem;
+        }
         return duration;
     }
 """),
@@ -526,21 +590,25 @@ internal static class MemberPins
         try { timer?.Dispose(); } catch { }
     }
 """),
-        new Pin("AudioRecorder.Cleanup", "src/Quill/Services/AudioRecorder.cs", "private void Cleanup()", """
-    private void Cleanup()
+        new Pin("AudioRecorder.Cleanup (round 4, K59: acts on the recording it was started for)", "src/Quill/Services/AudioRecorder.cs", "private void Cleanup(object? generation, System.Threading.Timer? timer, Action? release)", """
+    private void Cleanup(object? generation, System.Threading.Timer? timer, Action? release)
     {
-        _isRecording = false;
-        var timer = _timer;
-        var release = _releaseCapture;
-        _timer = null;
-        _mediaRecording = null;
-        _mediaCapture = null;
-        _stopStep = null;
-        _finishStep = null;
-        _releaseCapture = null;
+        if (ReferenceEquals(_generation, generation))
+        {
+            _isRecording = false;
+            _timer = null;
+            _mediaRecording = null;
+            _mediaCapture = null;
+            _stopStep = null;
+            _finishStep = null;
+            _releaseCapture = null;
+        }
         try { timer?.Dispose(); }
         finally { release?.Invoke(); }
     }
+"""),
+        new Pin("AudioRecorder.Cleanup() (the current recording: a failed start, Dispose)", "src/Quill/Services/AudioRecorder.cs", "private void Cleanup() => Cleanup(_generation, _timer, _releaseCapture);", """
+    private void Cleanup() => Cleanup(_generation, _timer, _releaseCapture);
 """),
         new Pin("AudioRecorder.Dispose", "src/Quill/Services/AudioRecorder.cs", "public void Dispose()", """
     public void Dispose()
