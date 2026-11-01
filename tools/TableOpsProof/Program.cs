@@ -195,6 +195,58 @@ internal static class Program
             plainMw == "MultiWord" && Math.Abs(fsMw - 18f) < 0.01f && ffMw == "Segoe UI" &&
             mergedMwPlain == "MultiWord Second" && Math.Abs(fsMergedMw - 18f) < 0.01f && ffMergedMw == "Segoe UI",
             $"ff='{ffMergedMw}', fs={fsMergedMw}, plain='{mergedMwPlain}'");
+
+        // [1f] Turkish \fcharset238 (CP1250) and \fcharset162 (CP1254) hex escapes:
+        string tr238Rtf =
+            "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}{\\f1\\fnil\\fcharset238 Lora;}}" +
+            "\\f0 \\'d6\\u287?renci \\f1\\'ba\\u305?k \\'aa\\f0\\par}";
+        string tr162Rtf =
+            "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fnil\\fcharset162 Segoe UI;}}" +
+            "\\f0 \\'d6\\'f0renci \\'fe\\'fdk \\'de\\'dd\\'e7\\'c7\\par}";
+        string tr238Plain = TableOps.RtfToPlainText(tr238Rtf);
+        string tr162Plain = TableOps.RtfToPlainText(tr162Rtf);
+        string tr238Runs = string.Concat(RtfRunParser.Parse(tr238Rtf, 16f, "Lora").SelectMany(l => l).Select(r => r.Text));
+        string tr162Runs = string.Concat(RtfRunParser.Parse(tr162Rtf, 16f, "Segoe UI").SelectMany(l => l).Select(r => r.Text));
+        Check("[1f] RtfToPlainText and RtfRunParser decode Turkish \\fcharset238 (CP1250) and \\fcharset162 (CP1254) \\'xx escapes",
+            tr238Plain == "Öğrenci şık Ş" && tr238Runs == "Öğrenci şık Ş" &&
+            tr162Plain == "Öğrenci şık ŞİçÇ" && tr162Runs == "Öğrenci şık ŞİçÇ",
+            $"tr238='{tr238Plain}', tr162='{tr162Plain}'");
+
+        // [1g] Greek (\fcharset161 CP1253) and Cyrillic (\fcharset204 CP1251):
+        string elCyrRtf =
+            "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset161 Calibri;}{\\f1\\fswiss\\fcharset204 Calibri;}}" +
+            "\\f0 \\'c5\\'eb\\'eb\\'e7\\'ed\\'e9\\'ea\\'dc \\f1 \\'d0\\'f3\\'f1\\'f1\\'ea\\'e8\\'e9\\par}";
+        string elCyrPlain = TableOps.RtfToPlainText(elCyrRtf);
+        string elCyrRuns = string.Concat(RtfRunParser.Parse(elCyrRtf, 16f, "Calibri").SelectMany(l => l).Select(r => r.Text));
+        Check("[1g] RtfToPlainText and RtfRunParser decode Greek (\\fcharset161) and Cyrillic (\\fcharset204) \\'xx escapes",
+            elCyrPlain == "Ελληνικά Русский" && elCyrRuns == "Ελληνικά Русский",
+            $"elCyr='{elCyrPlain}'");
+
+        // [1h] DBCS Chinese (\fcharset134 CP936) and Japanese (\fcharset128 CP932), plus active body run font selection:
+        string cjkRtf =
+            "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss\\fcharset161 Calibri;}{\\f1\\fnil\\fcharset134 SimSun;}{\\f2\\fnil\\fcharset128 MS Gothic;}{\\f3\\fnil\\fcharset0 Lora;}}" +
+            "\\f1 \\'d6\\'d0\\'ce\\'c4 \\f2 \\'93\\'fa\\'96\\'7b\\'8c\\'ea \\f3 Latin\\par}";
+        string cjkPlain = TableOps.RtfToPlainText(cjkRtf, out _, out string cjkBodyFont);
+        string cjkRuns = string.Concat(RtfRunParser.Parse(cjkRtf, 16f, "Lora").SelectMany(l => l).Select(r => r.Text));
+        Check("[1h] RtfToPlainText and RtfRunParser decode DBCS Chinese (CP936) & Japanese (CP932) and pick active body font over first fonttbl entry",
+            cjkPlain == "中文 日本語 Latin" && cjkRuns == "中文 日本語 Latin" && cjkBodyFont == "Lora",
+            $"cjk='{cjkPlain}', font='{cjkBodyFont}'");
+
+        // [1i] Leading, internal, and trailing spaces preserved in RtfToPlainText:
+        string spacedInput = "  lead a   b trail  ";
+        string spacedRtf = TableOps.PlainTextToRtf(spacedInput, "Lora");
+        string spacedPlain = TableOps.RtfToPlainText(spacedRtf);
+        Check("[1i] RtfToPlainText preserves leading, internal, and trailing spaces without trimming",
+            spacedPlain == spacedInput,
+            $"spacedPlain='{spacedPlain}'");
+
+        // [1j] \uN\'xx 4-char hex fallback skip in both RtfToPlainText and RtfRunParser:
+        string uHexFallbackRtf = "{\\rtf1\\ansi{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}}\\f0\\fs24 \\u351\\'baTail\\par}";
+        string uHexPlain = TableOps.RtfToPlainText(uHexFallbackRtf);
+        string uHexRuns = string.Concat(RtfRunParser.Parse(uHexFallbackRtf, 12f, "Lora").SelectMany(l => l).Select(r => r.Text));
+        Check("[1j] RtfToPlainText and RtfRunParser skip all 4 chars of \\'xx fallback after \\uN",
+            uHexPlain == "şTail" && uHexRuns == "şTail",
+            $"plain='{uHexPlain}', runs='{uHexRuns}'");
     }
 
     private static void TestMergeCellsAndUndoRedo()
@@ -298,6 +350,75 @@ internal static class Program
             reloaded.Texts.Count == 3 && reloaded00.CellColSpan == 2 &&
             TableOps.RtfToPlainText(reloaded00.Rtf) == expectedMergedPlain,
             $"reloadedCount={reloaded.Texts.Count}, plain='{TableOps.RtfToPlainText(reloaded00.Rtf)}'");
+
+        // [2g] Owner Ruling: Merge -> type appended text in merged cell -> Undo keeps typed words in first cell; Redo keeps them too:
+        var (page2, table2, _) = BuildTablePage(1, 2);
+        var undo2 = new UndoRedoManager();
+        var mA = page2.Texts.Single(t => t.TableRow == 0 && t.TableCol == 0);
+        var mB = page2.Texts.Single(t => t.TableRow == 0 && t.TableCol == 1);
+        mA.Rtf = TableOps.PlainTextToRtf("Alpha", "Lora");
+        mB.Rtf = TableOps.PlainTextToRtf("Beta", "Lora");
+        TableOps.MergeCells(page2, table2, new[] { mA, mB }, undo2, "Lora");
+        mA.Rtf = TableOps.PlainTextToRtf("Alpha Beta Gamma", "Lora");
+        undo2.Undo(page2);
+        string mAAfterUndo = TableOps.RtfToPlainText(mA.Rtf);
+        string mBAfterUndo = TableOps.RtfToPlainText(mB.Rtf);
+        undo2.Redo(page2);
+        string mAAfterRedo = TableOps.RtfToPlainText(mA.Rtf);
+        Check("[2g] Undo after typing in merged cell keeps typed words in first cell ('Alpha Gamma') and restores B1 ('Beta'); Redo preserves 'Gamma'",
+            mAAfterUndo == "Alpha Gamma" && mBAfterUndo == "Beta" && mAAfterRedo == "Alpha Beta Gamma",
+            $"undoA='{mAAfterUndo}', undoB='{mBAfterUndo}', redoA='{mAAfterRedo}'");
+
+        // [2h] Merge -> middle insertion in merged cell -> Undo keeps whole current text in first cell (duplicate acceptable, loss not):
+        undo2.Undo(page2);
+        mA.Rtf = TableOps.PlainTextToRtf("Alpha", "Lora");
+        mB.Rtf = TableOps.PlainTextToRtf("Beta", "Lora");
+        var undoMid = new UndoRedoManager();
+        TableOps.MergeCells(page2, table2, new[] { mA, mB }, undoMid, "Lora");
+        mA.Rtf = TableOps.PlainTextToRtf("Alpha MID Beta", "Lora");
+        undoMid.Undo(page2);
+        Check("[2h] Undo after non-separable middle edit keeps whole current text in first cell and restores donor cell",
+            TableOps.RtfToPlainText(mA.Rtf) == "Alpha MID Beta" && TableOps.RtfToPlainText(mB.Rtf) == "Beta",
+            $"undoA='{TableOps.RtfToPlainText(mA.Rtf)}', undoB='{TableOps.RtfToPlainText(mB.Rtf)}'");
+
+        // [2i] Merge -> replace text in merged cell -> Undo keeps current text in first cell:
+        mA.Rtf = TableOps.PlainTextToRtf("Alpha", "Lora");
+        mB.Rtf = TableOps.PlainTextToRtf("Beta", "Lora");
+        var undoRep = new UndoRedoManager();
+        TableOps.MergeCells(page2, table2, new[] { mA, mB }, undoRep, "Lora");
+        mA.Rtf = TableOps.PlainTextToRtf("ReplacedText", "Lora");
+        undoRep.Undo(page2);
+        Check("[2i] Undo after replacing text in merged cell keeps replacement in first cell and restores donor cell",
+            TableOps.RtfToPlainText(mA.Rtf) == "ReplacedText" && TableOps.RtfToPlainText(mB.Rtf) == "Beta",
+            $"undoA='{TableOps.RtfToPlainText(mA.Rtf)}', undoB='{TableOps.RtfToPlainText(mB.Rtf)}'");
+
+        // [2j] Merge -> Undo -> type ' Delta' in A1 -> Redo keeps 'Delta' in merged cell -> Undo mirror keeps 'Alpha Delta' in A1:
+        mA.Rtf = TableOps.PlainTextToRtf("Alpha", "Lora");
+        mB.Rtf = TableOps.PlainTextToRtf("Beta", "Lora");
+        var undoRedoType = new UndoRedoManager();
+        TableOps.MergeCells(page2, table2, new[] { mA, mB }, undoRedoType, "Lora");
+        undoRedoType.Undo(page2);
+        mA.Rtf = TableOps.PlainTextToRtf("Alpha Delta", "Lora");
+        undoRedoType.Redo(page2);
+        string afterRedoWithDelta = TableOps.RtfToPlainText(mA.Rtf);
+        undoRedoType.Undo(page2);
+        string afterSecondUndo = TableOps.RtfToPlainText(mA.Rtf);
+        Check("[2j] Redo after typing in A1 preserves typed 'Delta' in merged cell and subsequent Undo preserves 'Alpha Delta'",
+            afterRedoWithDelta.Contains("Alpha") && afterRedoWithDelta.Contains("Beta") && afterRedoWithDelta.Contains("Delta") &&
+            afterSecondUndo.Contains("Alpha") && afterSecondUndo.Contains("Delta") && TableOps.RtfToPlainText(mB.Rtf) == "Beta",
+            $"redo='{afterRedoWithDelta}', undo2='{afterSecondUndo}'");
+
+        // [2k] Single non-empty cell merge preserves rich RTF byte-for-byte (kills K7):
+        string richSingleCellRtf =
+            "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}}{\\colortbl;\\red224\\green49\\blue49;}" +
+            "\\f0\\fs32 \\b Bold\\b0  \\i\\cf1 RedItalic\\cf0\\i0\\par}";
+        mA.Rtf = richSingleCellRtf;
+        mB.Rtf = "";
+        var undoSingleRich = new UndoRedoManager();
+        TableOps.MergeCells(page2, table2, new[] { mA, mB }, undoSingleRich, "Lora");
+        Check("[2k] Merging one rich non-empty cell with an empty cell preserves rich RTF byte-for-byte",
+            mA.Rtf == richSingleCellRtf,
+            $"sameBytes={mA.Rtf == richSingleCellRtf}");
     }
 
     private static void TestSplitCellAndUndoRedo()
@@ -315,17 +436,18 @@ internal static class Program
             merged && page.Texts.Count == 1 && topLeft.CellColSpan == 2 && topLeft.CellRowSpan == 2,
             $"count={page.Texts.Count}, span={topLeft.CellColSpan}x{topLeft.CellRowSpan}");
 
-        // Split the 2x2 cell back into 4 cells:
-        bool split = TableOps.SplitCell(page, table, new[] { topLeft }, undo);
+        // Split the 2x2 cell back into 4 cells (verifying flushLiveTexts is called once):
+        int splitFlushCount = 0;
+        bool split = TableOps.SplitCell(page, table, new[] { topLeft }, undo, () => splitFlushCount++);
         var distinctIdsAfterSplit = page.Texts.Select(t => t.Id).Distinct().Count();
         var coordsAfterSplit = page.Texts
             .OrderBy(t => t.TableRow).ThenBy(t => t.TableCol)
             .Select(t => $"({t.TableRow},{t.TableCol}:{t.CellColSpan}x{t.CellRowSpan})")
             .ToArray();
-        Check("[3b] SplitCell on 2x2 merged cell produces 4 cells with distinct Ids and 1x1 spans",
-            split && page.Texts.Count == 4 && distinctIdsAfterSplit == 4 &&
+        Check("[3b] SplitCell on 2x2 merged cell flushes live text once and produces 4 cells with distinct Ids and 1x1 spans",
+            split && splitFlushCount == 1 && page.Texts.Count == 4 && distinctIdsAfterSplit == 4 &&
             string.Join(",", coordsAfterSplit) == "(0,0:1x1),(0,1:1x1),(1,0:1x1),(1,1:1x1)",
-            $"count={page.Texts.Count}, distinctIds={distinctIdsAfterSplit}, coords={string.Join(",", coordsAfterSplit)}");
+            $"flushCount={splitFlushCount}, count={page.Texts.Count}, distinctIds={distinctIdsAfterSplit}, coords={string.Join(",", coordsAfterSplit)}");
 
         // Undo the split: must return to 1 cell with 2x2 span (NOT 7 cells / duplicates!):
         undo.Undo(page);
@@ -455,26 +577,25 @@ internal static class Program
             touchesText && undoStateOk && redoStateOk && initialRestored,
             $"touchesText={touchesText}, undoOk={undoStateOk}, redoOk={redoStateOk}, initialRestored={initialRestored}");
 
-        // [4f] Editing a header cell while HeaderRow is ON (where RichEditBox emits \b from StampHeaderBold):
-        // StripHeaderStampedBoldFromRtf removes machine-stamped \b/\b0/\b1 while preserving \{, \}, and \\b,
-        // so toggling HeaderRow OFF afterwards unbolds the edited cell cleanly.
-        TableOps.ToggleHeaderRow(page, table, undo); // ON
-        bool hadBoldBeforeStamp = TableOps.HasBoldRuns(c00.Rtf); // false
-        string liveEditedWithStampedBold =
+        // [4f] Display-only header bold: partial bold ('Name' bold + ' (kg)' plain) in a header cell
+        // renders all-bold while HeaderRow is ON, never writes whole-cell \b into cell.Rtf on edit/recolour,
+        // and turning HeaderRow OFF shows the exact stored formatting ('Name' bold, ' (kg)' plain).
+        string partialBoldRtf =
             "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}{\\colortbl;\\red20\\green20\\blue19;}" +
-            "\\pard\\cf1\\b\\f0\\fs32 Header \\{A\\} a\\\\b c\\b0\\par}";
-        if (!hadBoldBeforeStamp)
-            c00.Rtf = TableOps.StripHeaderStampedBoldFromRtf(liveEditedWithStampedBold);
-        bool boldWhileHeaderOn = TableOps.ParseCellRuns(page, c00).SelectMany(l => l).All(r => r.Bold);
+            "\\pard\\cf1\\f0\\fs32 \\b Name\\b0  (kg)x\\par}";
+        c00.Rtf = partialBoldRtf;
+        TableOps.ToggleHeaderRow(page, table, undo); // ON
+        var runsWhileOn = TableOps.ParseCellRuns(page, c00).SelectMany(l => l).ToList();
+        bool allBoldWhileOn = runsWhileOn.Count >= 2 && runsWhileOn.All(r => r.Bold);
         TableOps.ToggleHeaderRow(page, table, undo); // OFF
-        var runsAfterStampedEditOff = TableOps.ParseCellRuns(page, c00).SelectMany(l => l).ToList();
-        bool unboldedWhenOff = runsAfterStampedEditOff.Count > 0 &&
-                               runsAfterStampedEditOff.All(r => !r.Bold) &&
-                               string.Concat(runsAfterStampedEditOff.Select(r => r.Text)) == "Header {A} a\\b c" &&
-                               !TableOps.HasBoldRuns(c00.Rtf);
-        Check("[4f] StripHeaderStampedBoldFromRtf strips StampHeaderBold's \\b on flush so HeaderRow OFF unbolds edited header cells",
-            !hadBoldBeforeStamp && boldWhileHeaderOn && unboldedWhenOff,
-            $"boldWhileOn={boldWhileHeaderOn}, unboldedWhenOff={unboldedWhenOff}, text='{TableOps.RtfToPlainText(c00.Rtf)}'");
+        var runsWhileOff = TableOps.ParseCellRuns(page, c00).SelectMany(l => l).ToList();
+        bool exactRunsRestoredWhenOff = runsWhileOff.Count == 2 &&
+                                        runsWhileOff[0].Bold && runsWhileOff[0].Text == "Name" &&
+                                        !runsWhileOff[1].Bold && runsWhileOff[1].Text == " (kg)x" &&
+                                        c00.Rtf == partialBoldRtf;
+        Check("[4f] Display-only header bold renders all runs bold while ON and preserves partial bold ('Name' bold, ' (kg)x' plain) when OFF",
+            allBoldWhileOn && exactRunsRestoredWhenOff,
+            $"allBoldWhileOn={allBoldWhileOn}, exactRunsRestoredWhenOff={exactRunsRestoredWhenOff}");
     }
 
     private static void TestInkSurfaceWiring()
@@ -485,20 +606,69 @@ internal static class Program
         bool mergeWired = inkSurface.Contains("TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts)");
         bool splitWired = inkSurface.Contains("TableOps.SplitCell(_page, table, selected, UndoManager, FlushAndDisarmTexts)");
         bool headerWired = inkSurface.Contains("TableOps.ToggleHeaderRow(_page, table, UndoManager, FlushAndDisarmTexts)");
-        bool headerBuildUiWired = inkSurface.Contains("StampHeaderBold(box);") &&
-                                  inkSurface.Contains("TableOps.StripHeaderStampedBoldFromRtf(toStore)");
+        bool headerDisplayOnlyFontWeight = inkSurface.Contains("box.FontWeight = isHeaderCell ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;") &&
+                                           !inkSurface.Contains("StampHeaderBold");
         bool headerExportWired = inkSurface.Contains("TableOps.ParseCellRuns(_page, t, 16f, \"Lora\")");
-        bool disarmClearsUi = inkSurface.Contains("private void FlushAndDisarmTexts()") &&
-                              inkSurface.IndexOf("_textUi.Clear();", inkSurface.IndexOf("private void FlushAndDisarmTexts()", StringComparison.Ordinal), StringComparison.Ordinal) <
-                              inkSurface.IndexOf("public void RebuildTextLayer()", StringComparison.Ordinal);
-        int selIdx = inkSurface.IndexOf("public List<TextElement> GetSelectedTableCells", StringComparison.Ordinal);
-        int selTextsLoop = selIdx >= 0 ? inkSurface.IndexOf("foreach (var t in _selTexts)", selIdx, StringComparison.Ordinal) : -1;
-        int activeBoxCheck = selIdx >= 0 ? inkSurface.IndexOf("ActiveTextBox != null", selIdx, StringComparison.Ordinal) : -1;
-        bool selTextsPrioritized = selIdx >= 0 && selTextsLoop > selIdx && activeBoxCheck > selTextsLoop;
+        bool undoGatedOnTableOps = inkSurface.Contains("if (TableOps.ShouldDisarmBeforeUndoRedo(act)) FlushAndDisarmTexts();\n        else FlushTexts();") ||
+                                   inkSurface.Contains("if (TableOps.ShouldDisarmBeforeUndoRedo(act)) FlushAndDisarmTexts();\r\n        else FlushTexts();");
+        bool selCellsDelegated = inkSurface.Contains("return TableOps.ResolveSelectedTableCells(table, _selTexts, activeText);");
+        bool focusClearDelegated = inkSurface.Contains("TableOps.ClearStaleTextSelectionOnFocus(_selTexts, t);");
+        bool rowColSelectDelegated = inkSurface.Contains("TableOps.SelectTableRowCells(_page, table, row, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });") &&
+                                     inkSurface.Contains("TableOps.SelectTableColumnCells(_page, table, col, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });");
+        bool healIdsWired = inkSurface.Contains("TableOps.HealDuplicateTextIds(page);") &&
+                            inkSurface.Contains("TableOps.HealDuplicateTextIds(_page);");
 
-        Check("[5a] InkSurface routes merge, split, header-row toggle, live UI bolding, UI teardown, and cell selection through TableOps",
-            mergeWired && splitWired && headerWired && headerBuildUiWired && headerExportWired && disarmClearsUi && selTextsPrioritized,
-            $"merge={mergeWired}, split={splitWired}, header={headerWired}, uiBold={headerBuildUiWired}, export={headerExportWired}, disarmClearsUi={disarmClearsUi}, selTextsFirst={selTextsPrioritized}");
+        Check("[5a] InkSurface delegates table merge/split/header, display-only FontWeight, Undo/Redo disarm gate, cell selection, focus selection clear, and ID healing to TableOps",
+            mergeWired && splitWired && headerWired && headerDisplayOnlyFontWeight && headerExportWired &&
+            undoGatedOnTableOps && selCellsDelegated && focusClearDelegated && rowColSelectDelegated && healIdsWired,
+            $"merge={mergeWired}, split={splitWired}, header={headerWired}, fontWeight={headerDisplayOnlyFontWeight}, undoGate={undoGatedOnTableOps}, selCells={selCellsDelegated}, focusClear={focusClearDelegated}, rowCol={rowColSelectDelegated}, heal={healIdsWired}");
+
+        // [5b] Behavioural tests of the pure TableOps wiring helpers called by InkSurface:
+        var (page, table, _) = BuildTablePage(2, 2);
+        var otherTable = new ShapeElement { Kind = ShapeKind.Table, TRows = 1, TCols = 1 };
+        page.Shapes.Add(otherTable);
+        var c00 = page.Texts.Single(t => t.TableRow == 0 && t.TableCol == 0);
+        var c01 = page.Texts.Single(t => t.TableRow == 0 && t.TableCol == 1);
+        var otherCell = new TextElement { TableId = otherTable.Id, TableRow = 0, TableCol = 0 };
+        var freeText = new TextElement { TableId = null, Rtf = "Hello" };
+        page.Texts.Add(otherCell);
+        page.Texts.Add(freeText);
+
+        var undo = new UndoRedoManager();
+        TableOps.ToggleHeaderRow(page, table, undo);
+        bool disarmHeader = TableOps.ShouldDisarmBeforeUndoRedo(undo.PeekUndo);
+        var colorAct = new RecolourTextsAction(new List<TextElement> { freeText }, "#E03131");
+        bool disarmColor = TableOps.ShouldDisarmBeforeUndoRedo(colorAct);
+
+        var selFromSelTexts = TableOps.ResolveSelectedTableCells(table, new[] { c00, otherCell, freeText }, c01);
+        var selFromActiveBox = TableOps.ResolveSelectedTableCells(table, Array.Empty<TextElement>(), c01);
+        var selFromOtherActive = TableOps.ResolveSelectedTableCells(table, Array.Empty<TextElement>(), otherCell);
+
+        var selTexts = new List<TextElement> { c00, c01 };
+        bool clearedWhenInside = TableOps.ClearStaleTextSelectionOnFocus(selTexts, c00);
+        bool keptCountWhenInside = selTexts.Count == 2;
+        bool clearedWhenOutside = TableOps.ClearStaleTextSelectionOnFocus(selTexts, freeText);
+        bool emptyWhenOutside = selTexts.Count == 0;
+
+        int rowColClearCallbacks = 0;
+        TableOps.SelectTableRowCells(page, table, 0, selTexts, () => rowColClearCallbacks++);
+        bool rowSelected = selTexts.Count == 2 && selTexts.Contains(c00) && selTexts.Contains(c01) && rowColClearCallbacks == 1;
+        TableOps.SelectTableColumnCells(page, table, 1, selTexts, () => rowColClearCallbacks++);
+        bool colSelected = selTexts.Count == 2 && selTexts.All(t => t.TableId == table.Id && t.TableCol == 1) && rowColClearCallbacks == 2;
+
+        var dupCell = new TextElement { Id = c00.Id, TableId = table.Id, TableRow = 2, TableCol = 0 };
+        page.Texts.Add(dupCell);
+        int healed = TableOps.HealDuplicateTextIds(page);
+        bool distinctAfterHeal = healed == 1 && dupCell.Id != c00.Id && page.Texts.Select(t => t.Id).Distinct().Count() == page.Texts.Count;
+
+        Check("[5b] TableOps wiring helpers enforce disarm-only-on-table-actions, table-scoped selection resolution, focus _selTexts clearing, row/col selection, and duplicate ID healing",
+            disarmHeader && !disarmColor &&
+            selFromSelTexts.Count == 1 && selFromSelTexts[0] == c00 &&
+            selFromActiveBox.Count == 1 && selFromActiveBox[0] == c01 &&
+            selFromOtherActive.Count == 0 &&
+            !clearedWhenInside && keptCountWhenInside && clearedWhenOutside && emptyWhenOutside &&
+            rowSelected && colSelected && distinctAfterHeal,
+            $"disarmHeader={disarmHeader}, disarmColor={disarmColor}, selCounts=({selFromSelTexts.Count},{selFromActiveBox.Count},{selFromOtherActive.Count}), focusClear=({clearedWhenInside},{clearedWhenOutside}), heal={healed}");
     }
 
     private static void TestBoundaryAndEdgeCases()
@@ -588,5 +758,34 @@ internal static class Program
         Check("[6f] MergeCells closes bounding rectangle over covered cells (no orphan overlapping cell) and Undo restores them",
             rectClean && rectUndoClean,
             $"rectClean={rectClean}, rectUndoClean={rectUndoClean}, countAfterMerge={pageRect.Texts.Count}");
+
+        // [6g] Downward expansion in bounding rectangle closure (r1 > maxRow):
+        // In a 3x3 table, wideRow2 (row=2, col=0, colSpan=3) is placed first in page.Texts,
+        // and tallRow1 (row=1, col=1, rowSpan=2) is placed after it. Merging initial {(0,0), (0,1), (1,0)}
+        // starts with minRow=0, maxRow=1, minCol=0, maxCol=1. Pass 1 skips wideRow2 (r0=2 > maxRow=1),
+        // then hits tallRow1 which expands maxRow from 1 to 2 via (r1 > maxRow) ONLY. Pass 2 then
+        // visits wideRow2 and expands maxCol from 1 to 2 (3x3 full merge). Kills K5.
+        var (pageDown, tableDown, _) = BuildTablePage(3, 3);
+        var undoDown = new UndoRedoManager();
+        var d00 = pageDown.Texts.Single(t => t.TableRow == 0 && t.TableCol == 0);
+        var d01 = pageDown.Texts.Single(t => t.TableRow == 0 && t.TableCol == 1);
+        var d10 = pageDown.Texts.Single(t => t.TableRow == 1 && t.TableCol == 0);
+        var d11 = pageDown.Texts.Single(t => t.TableRow == 1 && t.TableCol == 1);
+        var d21 = pageDown.Texts.Single(t => t.TableRow == 2 && t.TableCol == 1);
+        var d20 = pageDown.Texts.Single(t => t.TableRow == 2 && t.TableCol == 0);
+        var d22 = pageDown.Texts.Single(t => t.TableRow == 2 && t.TableCol == 2);
+        // Make d20 span columns 0..2 on row 2, and place it first in page.Texts:
+        d20.CellColSpan = 3;
+        pageDown.Texts.Remove(d21);
+        pageDown.Texts.Remove(d22);
+        pageDown.Texts.Remove(d20);
+        pageDown.Texts.Insert(0, d20);
+        // Make d11 span rows 1..2 on col 1:
+        d11.CellRowSpan = 2;
+        bool downMerged = TableOps.MergeCells(pageDown, tableDown, new[] { d00, d01, d10 }, undoDown, "Lora");
+        Check("[6g] MergeCells downward bounding-rectangle expansion (r1 > maxRow) triggers second pass to absorb row-2 wide cell",
+            downMerged && pageDown.Texts.Count == 1 && pageDown.Texts[0] == d00 &&
+            d00.CellColSpan == 3 && d00.CellRowSpan == 3,
+            $"count={pageDown.Texts.Count}, span={d00.CellColSpan}x{d00.CellRowSpan}");
     }
 }
