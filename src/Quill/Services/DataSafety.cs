@@ -319,9 +319,11 @@ public readonly record struct ShutdownTakeVerdict(ShutdownTakeAction Action, Tim
 /// <para><b>OWNER RULING 2026-10-25, the one exception (it replaces the orchestrator default for this case).</b> When the page
 /// ALREADY links a recording whose file has audio, and the new take's FINISH failed or timed out (<c>finishFailed</c>: the stop
 /// threw, or <c>TakeFinalised</c> is false), the page KEEPS its old link (file and <c>AudioStartTicks</c> unchanged). The new
-/// take stays on disk, unlinked and never deleted; the next launch says it is there (<c>AudioTakeAdoption</c> reports a newer
-/// take beside an existing recording, and its <c>Announce</c> status names the page and says the newer take may be
-/// unfinished). A page with NO recording still gets the take committed with its real tick, and a take whose finish
+/// take stays on disk, unlinked and never deleted. <b>OWNER RULINGS 2026-10-29 (round 4):</b> the rule is the same at every
+/// way a recording can end (Stop, a page switch, a close, a session end: <see cref="TakeCommit.Apply"/> for the first two), and the
+/// take is written into the library as a <see cref="KeptOffTake"/> the moment it is kept off (<c>keptOff</c> below; never inferred
+/// from file names), so that the next launch says it is there EVERY time this happens and only ONCE for each take
+/// (<see cref="KeptOffNotice"/>). A page with NO recording still gets the take committed with its real tick, and a take whose finish
 /// SUCCEEDED (a release that threw or hung does not count as a failed finish) still replaces the old link as it always did.</para>
 ///
 /// <para><b>One stop, one decision.</b> Whatever the stop did, the recorder counts as STOPPED afterwards
@@ -338,7 +340,7 @@ public readonly record struct ShutdownTakeVerdict(ShutdownTakeAction Action, Tim
 /// <para>crash.log: a clean stop writes nothing. Otherwise one line, <c>audio: {what happened}; {take} holds audio, so the take is
 /// committed to its page</c>, or <c>holds no audio, so nothing is committed and the file is kept</c>, or (owner ruling
 /// 2026-10-25) <c>holds audio, but the page already has a recording ({file}), so the page keeps that recording and {take}
-/// stays on disk, unlinked (the next launch says it is there)</c>, where what happened is <c>the recording stopped at
+/// stays on disk, unlinked (the next launch says it is there, once)</c>, where what happened is <c>the recording stopped at
 /// shutdown, but finishing the file: ...</c>, <c>... but releasing the capture: ...</c>, or <c>the recording did not stop
 /// within N ms at shutdown (finishing the file was done, but releasing the capture did not return)</c> / <c>(finishing the
 /// file was not done[; the finishing problem])</c>.</para></summary>
@@ -348,11 +350,14 @@ public static class RecordingShutdown
     /// the page has none (owner ruling 2026-10-25).</param>
     /// <param name="markRecorderStopped">Makes the recorder count as stopped after a stop was attempted, whatever its outcome.</param>
     /// <param name="forgetTake">Settles a take that is left (the window forgets its page, path and tick).</param>
+    /// <param name="keptOff">Round 4 (owner rulings 2026-10-29): called exactly once, BEFORE <paramref name="forgetTake"/>, when the
+    /// take is kept off a page that already has a recording; the window writes the take into the library there (<see cref="KeptOffNotice.Keep"/>)
+    /// and schedules the save. Never called for a take that holds no audio, nor for one that is committed.</param>
     public static ShutdownTakeVerdict Run(
         bool recorderRunning, bool takePending, string? takeName, TimeSpan elapsedBeforeStop,
         Func<Task<TimeSpan>> startStop, Func<bool> takeFinalised, Func<bool> takeHasContent, Func<bool> stillRecording,
         Func<string?> stopProblem, Func<string?> pageRecording, Action markRecorderStopped, Action forgetTake,
-        int timeoutMs, Action<string> note)
+        int timeoutMs, Action<string> note, Action? keptOff = null)
     {
         if (!recorderRunning)
         {
@@ -361,7 +366,7 @@ public static class RecordingShutdown
             bool finalisedEarlier;
             try { finalisedEarlier = takeFinalised(); } catch { finalisedEarlier = false; }
             return takePending
-                ? Decide(null, TimeSpan.Zero, true, !finalisedEarlier, takeName, takeHasContent, pageRecording, forgetTake, note)
+                ? Decide(null, TimeSpan.Zero, true, !finalisedEarlier, takeName, takeHasContent, pageRecording, forgetTake, note, keptOff)
                 : new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, false);
         }
 
@@ -391,21 +396,21 @@ public static class RecordingShutdown
                                     : $"(finishing the file was not done{(problem == null ? "" : "; " + problem)})")
             : problem != null ? $"the recording stopped at shutdown, but {problem}"
             : null;
-        return Decide(cause, duration, !Still(stillRecording), failure != null || !finalised, takeName, takeHasContent, pageRecording, forgetTake, note);
+        return Decide(cause, duration, !Still(stillRecording), failure != null || !finalised, takeName, takeHasContent, pageRecording, forgetTake, note, keptOff);
     }
 
     /// <summary>The verdict, and the one place a left take is settled: a Leave is forgotten (<paramref name="forgetTake"/>) so that
     /// a later close finds nothing pending and decides nothing a second time.</summary>
     private static ShutdownTakeVerdict Decide(string? cause, TimeSpan duration, bool resetUi, bool finishFailed, string? takeName,
-                                              Func<bool> takeHasContent, Func<string?> pageRecording, Action forgetTake, Action<string> note)
+                                              Func<bool> takeHasContent, Func<string?> pageRecording, Action forgetTake, Action<string> note, Action? keptOff)
     {
-        var verdict = Judge(cause, duration, resetUi, finishFailed, takeName, takeHasContent, pageRecording, note);
+        var verdict = Judge(cause, duration, resetUi, finishFailed, takeName, takeHasContent, pageRecording, note, keptOff);
         if (verdict.Action == ShutdownTakeAction.Leave) Safe(forgetTake);
         return verdict;
     }
 
     private static ShutdownTakeVerdict Judge(string? cause, TimeSpan duration, bool resetUi, bool finishFailed, string? takeName,
-                                             Func<bool> takeHasContent, Func<string?> pageRecording, Action<string> note)
+                                             Func<bool> takeHasContent, Func<string?> pageRecording, Action<string> note, Action? keptOff)
     {
         bool content;
         try { content = takeHasContent(); } catch { content = false; }
@@ -420,7 +425,10 @@ public static class RecordingShutdown
             if (kept != null)
             {
                 Safe(note, $"audio: {cause ?? "the recording stopped at shutdown"}; {takeName} holds audio, but the page already has a recording ({kept}), " +
-                           $"so the page keeps that recording and {takeName} stays on disk, unlinked (the next launch says it is there)");
+                           $"so the page keeps that recording and {takeName} stays on disk, unlinked (the next launch says it is there, once)");
+                // round 4 (owner rulings 2026-10-29): the durable record is written HERE, when the take is kept off, not worked
+                // out from file names at the next launch
+                if (keptOff != null) Safe(keptOff);
                 return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, resetUi);
             }
             if (cause != null) Safe(note, $"audio: {cause}; {takeName} holds audio, so the take is committed to its page");
@@ -437,7 +445,7 @@ public static class RecordingShutdown
     private static void Safe(Action<string> note, string text) { try { note(text); } catch { } }
 }
 
-public enum TakeCommitKind { NoTake, Discarded, Committed }
+public enum TakeCommitKind { NoTake, Discarded, Committed, KeptOff }
 
 /// <param name="HadRecording">The page already named a recording before this take.</param>
 public readonly record struct TakeCommitResult(TakeCommitKind Kind, bool Replaced, string? Previous, bool HadRecording);
@@ -446,11 +454,25 @@ public readonly record struct TakeCommitResult(TakeCommitKind Kind, bool Replace
 /// <c>MainWindow.CommitRecordedTake</c> so the shutdown path can be driven by the harness). A take that captured nothing is
 /// discarded and the page keeps whatever recording it already had: the previous file is never deleted. A take that is
 /// committed keeps the start tick it was recorded with, because the ink follows the audio by it. <b>At a session end
-/// (<c>atSessionEnd</c>) nothing is deleted at all</b>: a take with no content is neither committed nor removed.</summary>
+/// (<c>atSessionEnd</c>) nothing is deleted at all</b>: a take with no content is neither committed nor removed.
+///
+/// <para><b>OWNER RULING 2026-10-29 (round 4): keep the good recording EVERYWHERE.</b> When the take's FINISH failed
+/// (<c>finishFailed</c>: the stop threw or did not complete) and the page already links a recording whose file has audio, the page
+/// KEEPS that recording (file and tick unchanged) and the result is <see cref="TakeCommitKind.KeptOff"/>: nothing is linked,
+/// nothing is deleted, and the caller records the take (<see cref="KeptOffNotice.Keep"/>) so the next launch says it is there.
+/// This is the Stop and the page-switch half of a rule that <see cref="RecordingShutdown"/> already applied at a close and a
+/// session end. A page with no recording still gets the take; a take whose finish succeeded still replaces.</para></summary>
 public static class TakeCommit
 {
+    /// <summary>The crash.log line for a take kept off a page at an ordinary Stop or a page switch (the shutdown paths write theirs
+    /// from <see cref="RecordingShutdown"/>).</summary>
+    public static string KeptOffLine(string takeName, string keptName, string? problem) =>
+        $"audio: the recording stopped, but finishing the file did not complete{(string.IsNullOrEmpty(problem) ? "" : " (" + problem + ")")}; {takeName} holds audio, " +
+        $"but the page already has a recording ({keptName}), so the page keeps that recording and {takeName} stays on disk, unlinked (the next launch says it is there, once)";
+
     public static TakeCommitResult Apply(NotePage? page, string? path, long startTicks,
-                                         Func<string, bool> hasContent, Action<string> discardEmpty, bool atSessionEnd)
+                                         Func<string, bool> hasContent, Action<string> discardEmpty, bool atSessionEnd,
+                                         bool finishFailed = false)
     {
         if (page == null || path == null) return new TakeCommitResult(TakeCommitKind.NoTake, false, null, false);
         bool had = page.AudioFile != null;
@@ -461,6 +483,10 @@ public static class TakeCommit
             return new TakeCommitResult(TakeCommitKind.Discarded, false, page.AudioFile, had);
         }
         var previous = page.AudioFile;
+        // OWNER RULING 2026-10-29: a take whose finish failed never replaces a good recording (cannot tell: hasContent errs towards
+        // "occupied", so the old link is kept)
+        if (finishFailed && !string.IsNullOrWhiteSpace(previous) && previous != path && hasContent(previous))
+            return new TakeCommitResult(TakeCommitKind.KeptOff, false, previous, true);
         bool replaced = !string.IsNullOrEmpty(previous) && previous != path;
         page.AudioFile = path;
         page.AudioStartTicks = startTicks;
@@ -540,10 +566,11 @@ public static class ParkedCopy
 /// <item>A page that names a recording that exists is left alone. A NEWER
 /// unattached take beside it is reported (<see cref="Result.Unattached"/>), never
 /// attached: an older take that was replaced and an interrupted newer one look the
-/// same on disk. <i>OWNER RULING 2026-10-25:</i> this is also how the next launch tells the
-/// user about a take a session end kept OFF a page that already had a recording (the take's
-/// finish failed or timed out): <see cref="StatusLine"/> names the page and says the newer
-/// take may be unfinished.</item>
+/// same on disk. <i>OWNER RULINGS 2026-10-25 and 2026-10-29 (round 4):</i> a take kept OFF a page that already had a recording (its
+/// finish failed or timed out) is NOT found by this scan: the window wrote it into the library when it was kept off
+/// (<see cref="KeptOffTake"/>), and <see cref="KeptOffNotice"/> tells the user once, whatever the file's name (the scan compares names,
+/// and a page whose recording lives in another folder, or is not a take name, hides a newer take from it). What this rule still
+/// finds is a take a KILLED process left beside a recording; it is noted in the same record, so that it too is said once.</item>
 /// <item>A page that names a recording whose path is gone, where THE SAME FILE NAME
 /// is in this library's audio folder with content, is re-pointed at that file
 /// (<see cref="Result.Repointed"/>) and its <c>AudioStartTicks</c> is KEPT, so the
@@ -591,8 +618,11 @@ public static class AudioTakeAdoption
         /// <summary>Pages naming a recording that is not on disk and not in this
         /// library's audio folder either: untouched.</summary>
         public List<LeftAlone> LeftAlone { get; } = new();
+        /// <summary>Round 4: the load changed <see cref="Library.KeptOffTakes"/> (a stale entry pruned, or a take a killed process left
+        /// beside a recording noted for the one-time notice).</summary>
+        public bool RecordsChanged { get; set; }
         /// <summary>True when the load changed the model (the window must save).</summary>
-        public bool ChangedModel => Adopted.Count > 0 || Repointed.Count > 0;
+        public bool ChangedModel => Adopted.Count > 0 || Repointed.Count > 0 || RecordsChanged;
     }
 
     public static bool TryParseTake(string fileName, out Guid pageId, out TakeOrder order)
@@ -623,6 +653,8 @@ public static class AudioTakeAdoption
         var result = new Result();
         bool haveDir;
         try { haveDir = Directory.Exists(audioDir); } catch { haveDir = false; }
+        // round 4: an entry whose file is gone has nothing left to tell
+        try { if (KeptOffNotice.Prune(lib, audioDir)) result.RecordsChanged = true; } catch { }
 
         // the best (highest-numbered) take with content, per page id
         var best = new Dictionary<Guid, (TakeOrder Order, string Path)>();
@@ -692,15 +724,21 @@ public static class AudioTakeAdoption
                     if (best.TryGetValue(page.Id, out var newer) &&
                         TryParseTake(System.IO.Path.GetFileName(named), out var curId, out var curOrder) &&
                         curId == page.Id && newer.Order.CompareTo(curOrder) > 0)
+                    {
                         result.Unattached.Add(new AdoptedTake(page.Id, page.Name, newer.Path));
+                        // round 4: noted ONCE in the library (a take already recorded, announced or not, is left as it is)
+                        try { if (KeptOffNotice.Note(lib, page.Id, newer.Path)) result.RecordsChanged = true; } catch { }
+                    }
                 }
         return result;
     }
 
     /// <summary>What the status line says about what the load really did, or null
-    /// when it did nothing the user needs told (owner ruling 2026-10-25: a newer take left beside a recording is something the user needs told). "Recovered" is only ever said of a
+    /// when it did nothing the user needs told. "Recovered" is only ever said of a
     /// take that was attached to a page that had none; a page whose path merely
-    /// moved with the folder is "re-linked", because nothing was lost there.</summary>
+    /// moved with the folder is "re-linked", because nothing was lost there. <b>Round 4 (owner rulings 2026-10-29):</b> a newer take
+    /// beside a recording is NOT said here any more: a status line fades after about three seconds and this is said only once, so it
+    /// is a dialog the user dismisses (<see cref="KeptOffNotice"/>).</summary>
     public static string? StatusLine(Result r)
     {
         var parts = new List<string>();
@@ -712,11 +750,6 @@ public static class AudioTakeAdoption
             parts.Add($"Re-linked the recording for \"{r.Repointed[0].PageName}\" to this notebooks folder (its saved location no longer existed).");
         else if (r.Repointed.Count > 1)
             parts.Add($"Re-linked {r.Repointed.Count} recordings to this notebooks folder (their saved locations no longer existed).");
-        // OWNER RULING 2026-10-25: a newer take beside the recording a page already has is not attached, and the user is told
-        if (r.Unattached.Count == 1)
-            parts.Add($"A newer recording for \"{r.Unattached[0].PageName}\" was found beside the one the page already has. It may be unfinished, so the page keeps its recording; the newer file is still in the audio folder.");
-        else if (r.Unattached.Count > 1)
-            parts.Add($"Found {r.Unattached.Count} newer recordings (for example for \"{r.Unattached[0].PageName}\") beside the ones their pages already have. They may be unfinished, so the pages keep their recordings; the newer files are still in the audio folder.");
         return parts.Count == 0 ? null : string.Join(" ", parts);
     }
 
@@ -730,5 +763,165 @@ public static class AudioTakeAdoption
         var said = StatusLine(r);
         if (said != null) { show(said); return true; }
         return false;
+    }
+}
+
+/// <summary>Round 4 (OWNER RULINGS 2026-10-29): the next-launch notice for a recording that was KEPT OFF a page.
+///
+/// <para><b>The rulings.</b> (1) Such a take is announced at the next launch EVERY time it happens. Round 3 inferred it at launch from
+/// file names (a take whose name sorted after the page's linked recording), so it stayed silent when the page's recording lived in
+/// another folder (a changed storage folder, the LectureInk migration), was not a take name, or sorted after the new take. Now a
+/// durable record, <see cref="KeptOffTake"/>, is written into the library AT THE MOMENT the take is kept off
+/// (<see cref="Keep"/>), and the notice is driven by the record alone. (2) It is said ONCE, at the next launch only, never again for that
+/// take; the file stays and nothing is deleted. <see cref="KeptOffTake.Announced"/> persists that it was said, written only when true.</para>
+///
+/// <para><b>ORCHESTRATOR DEFAULT</b> (the owner may overrule it): because it is said only once and a status line fades after about three
+/// seconds, it is shown the way the backup notice is, as a dialog the user dismisses (<see cref="AnnounceAsync"/>, wired in
+/// MainWindow.BeginLibraryLoadAsync).</para>
+///
+/// <para>The record is also the dedupe table for <see cref="AudioTakeAdoption"/>'s scan, which still finds a take a KILLED process left
+/// beside a recording and notes it with <see cref="Note"/>: whether it was said is the entry, not the scan. An entry whose file is gone
+/// is pruned at load (<see cref="Prune"/>); a reused file name is a NEW take (<see cref="Keep"/> replaces the entry, unannounced).</para></summary>
+public static class KeptOffNotice
+{
+    /// <summary>The dialog's title.</summary>
+    public const string Title = "A newer recording was kept off its page";
+
+    /// <summary>What <see cref="Prepare"/> found: the words, and the entries to mark once they have been shown.</summary>
+    public sealed class Plan
+    {
+        public string Text { get; init; } = "";
+        public List<KeptOffTake> Entries { get; init; } = new();
+    }
+
+    private static string NameOf(string? path)
+    {
+        try { return System.IO.Path.GetFileName(path ?? "") ?? ""; } catch { return ""; }
+    }
+
+    private static bool Exists(string? path)
+    {
+        try { return !string.IsNullOrWhiteSpace(path) && File.Exists(path); }
+        catch { return true; }   // cannot tell: assume it is there, never forget a take
+    }
+
+    private static bool HasContent(string path)
+    {
+        try { return new FileInfo(path).Length > 0; }
+        catch { return false; }
+    }
+
+    private static bool Has(Library lib, Guid pageId, string name) =>
+        lib.KeptOffTakes != null && lib.KeptOffTakes.Any(t => t != null && t.PageId == pageId && string.Equals(NameOf(t.File), name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Writes the record: <paramref name="path"/> was kept off the page <paramref name="pageId"/>. Replaces an entry for the
+    /// same page and file name (a name that is free again is a NEW take, said again). Returns true when the model changed (the caller
+    /// schedules the save). Never throws.</summary>
+    public static bool Keep(Library? lib, Guid pageId, string? path)
+    {
+        try
+        {
+            if (lib == null || pageId == Guid.Empty || string.IsNullOrWhiteSpace(path)) return false;
+            var name = NameOf(path);
+            if (name.Length == 0) return false;
+            var list = lib.KeptOffTakes ??= new List<KeptOffTake>();
+            list.RemoveAll(t => t != null && t.PageId == pageId && string.Equals(NameOf(t.File), name, StringComparison.OrdinalIgnoreCase));
+            list.Add(new KeptOffTake { PageId = pageId, File = path!, Announced = false });
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>The scan's entry point: records a newer take found beside a recording ONLY when no entry for that page and file name
+    /// exists yet (an announced one stays announced). Returns true when it added one.</summary>
+    public static bool Note(Library lib, Guid pageId, string path)
+    {
+        var name = NameOf(path);
+        if (name.Length == 0 || Has(lib, pageId, name)) return false;
+        return Keep(lib, pageId, path);
+    }
+
+    private static string? Resolve(KeptOffTake t, string audioDir)
+    {
+        if (Exists(t.File)) return t.File;
+        var name = NameOf(t.File);
+        if (name.Length == 0) return null;
+        string candidate;
+        try { candidate = System.IO.Path.Combine(audioDir ?? "", name); } catch { return null; }
+        return Exists(candidate) ? candidate : null;
+    }
+
+    /// <summary>Drops entries whose file can no longer be found (neither at its recorded path nor under this library's audio folder
+    /// by name), and turns an empty list back into null so the library is byte-identical to one that never had any. Returns true when
+    /// something changed. Nothing on disk is touched.</summary>
+    public static bool Prune(Library? lib, string audioDir)
+    {
+        var list = lib?.KeptOffTakes;
+        if (lib == null || list == null) return false;
+        int before = list.Count;
+        list.RemoveAll(t => t == null || Resolve(t, audioDir) == null);
+        if (list.Count == before) return false;
+        if (list.Count == 0) lib.KeptOffTakes = null;
+        return true;
+    }
+
+    private static NotePage? FindPage(Library lib, Guid id)
+    {
+        foreach (var nb in lib.Notebooks ?? new List<Notebook>())
+            foreach (var sec in nb?.Sections ?? new List<Section>())
+                foreach (var page in sec?.Pages ?? new List<NotePage>())
+                    if (page != null && page.Id == id) return page;
+        return null;
+    }
+
+    /// <summary>What is due to be said NOW: every entry not yet announced whose file is still there with content, whose page still
+    /// exists, and that the page does not link (a take the page links is not kept off anything). Null when there is nothing. Writes
+    /// nothing.</summary>
+    public static Plan? Prepare(Library? lib, string audioDir)
+    {
+        var list = lib?.KeptOffTakes;
+        if (lib == null || list == null) return null;
+        var entries = new List<KeptOffTake>();
+        var names = new List<string>();
+        var files = new List<string>();
+        foreach (var t in list)
+        {
+            if (t == null || t.Announced) continue;
+            var file = Resolve(t, audioDir);
+            if (file == null || !HasContent(file)) continue;
+            var page = FindPage(lib, t.PageId);
+            if (page == null) continue;
+            if (string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;
+            entries.Add(t); names.Add(page.Name); files.Add(NameOf(file));
+        }
+        if (entries.Count == 0) return null;
+        string text = entries.Count == 1
+            ? $"A newer recording for \"{names[0]}\" was kept off the page. It may be unfinished, so the page keeps the recording it already had. " +
+              $"The newer file, {files[0]}, is still in the audio folder, and nothing was deleted. Quill tells you this only once."
+            : $"{entries.Count} newer recordings were kept off their pages (for example for \"{names[0]}\"). They may be unfinished, so the pages keep the recordings " +
+              "they already had. The newer files are still in the audio folder, and nothing was deleted. Quill tells you this only once.";
+        return new Plan { Text = text, Entries = entries };
+    }
+
+    /// <summary>Persists that the entries of <paramref name="plan"/> were shown: <see cref="KeptOffTake.Announced"/> becomes true.</summary>
+    public static void MarkShown(Library lib, Plan plan)
+    {
+        foreach (var t in plan.Entries) t.Announced = true;
+    }
+
+    /// <summary>The whole decision: says what is due ONCE and marks it said. <paramref name="show"/> displays the words (the window's
+    /// dialog; it may throw, and the take is still marked, because the window's own fallback has put the first line in the status);
+    /// <paramref name="changed"/> is told the model changed (the window schedules the save). Returns whether anything was shown.
+    /// A second call, in this process or after a reload of the saved library, shows nothing for the same take.</summary>
+    public static async Task<bool> AnnounceAsync(Library? lib, string audioDir, Func<string, Task> show, Action? changed)
+    {
+        if (lib == null) return false;
+        Plan? plan;
+        try { plan = Prepare(lib, audioDir); } catch { return false; }
+        if (plan == null) return false;
+        try { await show(plan.Text); } catch { }
+        MarkShown(lib, plan);
+        try { changed?.Invoke(); } catch { }
+        return true;
     }
 }

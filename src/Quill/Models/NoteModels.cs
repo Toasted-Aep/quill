@@ -622,6 +622,22 @@ public class Notebook
     public override string ToString() => Name;
 }
 
+/// <summary>Data-safety wave A follow-up, round 4 (OWNER RULINGS 2026-10-29): the durable record of a recording that was
+/// KEPT OFF a page. A take whose finish failed or timed out never replaces a recording the page already has; it stays on
+/// disk, unlinked and never deleted, and this entry is what lets the next launch say so ONCE. It is written when the take is
+/// kept off (never inferred from file names), and <see cref="Announced"/> is written only when true, so a library that has
+/// never kept a take off a page is byte-identical to one saved before this field existed.</summary>
+public class KeptOffTake
+{
+    /// <summary>The page the take was recorded on.</summary>
+    public Guid PageId { get; set; }
+    /// <summary>The take's file, as the window knew it (an absolute path into the audio folder it was recorded in).</summary>
+    public string File { get; set; } = "";
+    /// <summary>True once the user has been told about this take. Written only when true.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Announced { get; set; }
+}
+
 public class Library
 {
     public List<Notebook> Notebooks { get; set; } = new();
@@ -864,6 +880,10 @@ public class Library
     // Gesture bindings as "gesture=command" (the CalcConstants idiom), e.g.
     // "TwoFingerTap=Undo". Empty = every gesture unassigned.
     public List<string> GestureBindings { get; set; } = new();
+    /// <summary>Round 4 (owner rulings 2026-10-29): recordings kept off a page whose finish failed (see <see cref="KeptOffTake"/>).
+    /// NULL until the first one, and null is not written, so an untouched library gains nothing at all.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<KeptOffTake>? KeptOffTakes { get; set; }
 }
 
 // ===========================================================================

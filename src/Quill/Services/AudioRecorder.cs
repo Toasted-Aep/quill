@@ -22,6 +22,13 @@ public class AudioRecorder : IDisposable
     private Func<Task>? _finishStep;
     private Action? _releaseCapture;
 
+    // Round 4 (review minor 3, K59): ONE object per recording, replaced when a new recording starts. A stop worker that is still
+    // running when MarkStoppedAtShutdown has let a NEW recording begin carries the generation of ITS recording, so when it finally
+    // returns its Cleanup releases ITS capture and timer only, and it publishes TakeFinalised / LastStopProblem only while its
+    // recording is still the current one. Without it the old worker released the new recording's capture and left the old take's
+    // "finished" in the new take's state.
+    private object? _generation;
+
     public bool IsRecording => _isRecording;
     public long RecordingStartTicks { get; private set; }
 
@@ -68,6 +75,7 @@ public class AudioRecorder : IDisposable
     public async Task StartRecordingAsync(string filePath)
     {
         if (_isRecording) return;
+        _generation = new object();
         TakeFinalised = false;
         LastStopProblem = null;
 
@@ -160,11 +168,18 @@ public class AudioRecorder : IDisposable
         // Follow-up (screen step 9): every step is guarded on its own and nothing thrown by the release can leave this
         // method, so the caller always gets its duration back (it NEVER throws; a failure is only in TakeFinalised /
         // LastStopProblem). Follow-up fix round: the outcome of stop-and-finish is published BEFORE the release starts, so a
-        // release that hangs cannot hide that the file was finished.
-        var report = await RecorderStop.Run(_stopStep, _finishStep, Cleanup,
-            done => { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; });
-        TakeFinalised = report.Finalised;
-        LastStopProblem = report.Problem;
+        // release that hangs cannot hide that the file was finished. Round 4 (K59): this stop belongs to THIS recording's
+        // objects, taken now; a worker that outlives MarkStoppedAtShutdown touches nothing of a recording that started after it.
+        var gen = _generation;
+        var timer = _timer;
+        var release = _releaseCapture;
+        var report = await RecorderStop.Run(_stopStep, _finishStep, () => Cleanup(gen, timer, release),
+            done => { if (ReferenceEquals(_generation, gen)) { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; } });
+        if (ReferenceEquals(_generation, gen))
+        {
+            TakeFinalised = report.Finalised;
+            LastStopProblem = report.Problem;
+        }
         return duration;
     }
 
@@ -193,26 +208,33 @@ public class AudioRecorder : IDisposable
         _releaseCapture = releaseCapture;
         _startTime = DateTime.UtcNow - runningFor;
         RecordingStartTicks = _startTime.Ticks;
+        _generation = new object();
         _isRecording = true;
     }
 
     /// <summary>Releases the timer and the capture. The fields are cleared FIRST, so even if a dispose throws the recorder
     /// is stopped and clean; the capture is disposed even if the timer's dispose threw; the first exception is
-    /// rethrown for <see cref="RecorderStop.Run"/> to record.</summary>
-    private void Cleanup()
+    /// rethrown for <see cref="RecorderStop.Run"/> to record. Round 4 (K59): it acts on the recording it was started for
+    /// (<paramref name="generation"/>, <paramref name="timer"/>, <paramref name="release"/>); the recorder's own fields are
+    /// cleared only while that recording is still the current one.</summary>
+    private void Cleanup(object? generation, System.Threading.Timer? timer, Action? release)
     {
-        _isRecording = false;
-        var timer = _timer;
-        var release = _releaseCapture;
-        _timer = null;
-        _mediaRecording = null;
-        _mediaCapture = null;
-        _stopStep = null;
-        _finishStep = null;
-        _releaseCapture = null;
+        if (ReferenceEquals(_generation, generation))
+        {
+            _isRecording = false;
+            _timer = null;
+            _mediaRecording = null;
+            _mediaCapture = null;
+            _stopStep = null;
+            _finishStep = null;
+            _releaseCapture = null;
+        }
         try { timer?.Dispose(); }
         finally { release?.Invoke(); }
     }
+
+    /// <summary>Releases whatever the CURRENT recording holds (a failed start, and <see cref="Dispose"/>).</summary>
+    private void Cleanup() => Cleanup(_generation, _timer, _releaseCapture);
 
     public void Dispose()
     {

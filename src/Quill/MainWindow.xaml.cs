@@ -636,7 +636,23 @@ public sealed partial class MainWindow : Window
                 // round 3: whether to show it is AudioTakeAdoption.Announce (driven by the harness), not an inline test
                 AudioTakeAdoption.Announce(rec, said => ShowStatus(said));
             }
-            if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
+            _ = ShowLoadNoticesAsync(LibraryStore.LoadNotice);
+        }
+        catch { }
+    }
+
+    /// <summary>The dialogs of a launch, one after the other (two ContentDialogs cannot be open at once): the backup notice, if a
+    /// backup was opened (finding 17), then, <b>round 4 (OWNER RULINGS 2026-10-29)</b>, the notice for a recording that was kept off a
+    /// page, which is said ONCE, at the next launch only (<see cref="KeptOffNotice.AnnounceAsync"/> marks it said in the library and
+    /// schedules the save). <b>ORCHESTRATOR DEFAULT</b> (the owner may overrule it): it is a dialog the user dismisses, the way the
+    /// backup notice is, because it is said only once and a status line fades after about three seconds.</summary>
+    private async Task ShowLoadNoticesAsync(string? backupNotice)
+    {
+        try
+        {
+            if (backupNotice != null) await ShowLoadNoticeAsync(backupNotice);
+            await KeptOffNotice.AnnounceAsync(_library, System.IO.Path.Combine(LibraryStore.Dir, "audio"),
+                text => ShowNoticeDialogAsync(KeptOffNotice.Title, text), ScheduleSave);
         }
         catch { }
     }
@@ -644,14 +660,17 @@ public sealed partial class MainWindow : Window
     /// <summary>Finding 17: the user is told, in words, whenever a backup was
     /// opened instead of the file they expected. A dialog rather than the status
     /// line, which fades after three seconds.</summary>
-    private async Task ShowLoadNoticeAsync(string notice)
+    private async Task ShowLoadNoticeAsync(string notice) => await ShowNoticeDialogAsync("Quill opened a backup copy", notice);
+
+    /// <summary>A notice the user dismisses; never throws (the status line carries the first line if the dialog cannot open).</summary>
+    private async Task ShowNoticeDialogAsync(string title, string notice)
     {
         try
         {
             await Task.Delay(900);   // let the startup veil finish fading
             var dlg = new ContentDialog
             {
-                Title = "Quill opened a backup copy",
+                Title = title,
                 Content = new ScrollViewer
                 {
                     MaxHeight = 360,
@@ -12649,7 +12668,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             var switchDuration = await _audioRecorder.StopRecordingAsync();
             // commit against the page the take was RECORDED on: this runs after
             // SwitchToPage has already moved _curPage to the new page
-            CommitRecordedTake(switchDuration, atSessionEnd: false);
+            CommitRecordedTake(switchDuration, atSessionEnd: false, finishFailed: !_audioRecorder.TakeFinalised);
             AudioRecordBtn.IsChecked = false;
             RecordDot.Fill = new SolidColorBrush(Colors.Red);
         }
@@ -12779,7 +12798,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             {
                 var duration = await _audioRecorder.StopRecordingAsync();
                 RecordDot.Fill = new SolidColorBrush(Colors.Red);
-                CommitRecordedTake(duration, atSessionEnd: false);
+                CommitRecordedTake(duration, atSessionEnd: false, finishFailed: !_audioRecorder.TakeFinalised);
                 SyncAudioPlaybackStateForCurrentPage();
             }
             catch (Exception ex)
@@ -12820,8 +12839,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     ///
     /// <para><b>OWNER RULING 2026-10-25</b> (it narrows the default above): when the page ALREADY links a
     /// recording whose file has audio and the new take's FINISH failed or timed out, the page KEEPS its
-    /// old link; the new take stays on disk, unlinked, and the next launch says it is there
-    /// (<see cref="AudioTakeAdoption.Announce"/>). After the stop the recorder counts as stopped
+    /// old link; the new take stays on disk, unlinked. <b>OWNER RULINGS 2026-10-29 (round 4):</b> the rule is the same at a Stop and at
+    /// a page switch (<see cref="CommitRecordedTake"/>), and the take is written into the library when it is kept off
+    /// (<see cref="KeepTakeOffPage"/>), so the next launch says it is there every time and only once
+    /// (<see cref="KeptOffNotice"/>). After the stop the recorder counts as stopped
     /// (<see cref="AudioRecorder.MarkStoppedAtShutdown"/>) and a take that is left is forgotten, so a later
     /// close does not stop or decide it a second time.</para></summary>
     private void CommitRecordingForShutdown(int timeoutMs)
@@ -12844,9 +12865,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 markRecorderStopped: () => _audioRecorder.MarkStoppedAtShutdown(),
                 forgetTake: () => { _recordingPage = null; _recordingPath = null; },
                 timeoutMs: timeoutMs,
-                note: LibraryStore.LogNote);
+                note: LibraryStore.LogNote,
+                keptOff: () => KeepTakeOffPage(_recordingPage, _recordingPath));
             resetUi = verdict.ResetRecorderUi;
-            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration, atSessionEnd: true);
+            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(verdict.Duration, atSessionEnd: true, finishFailed: false);
         }
         catch (Exception ex)
         {
@@ -12868,12 +12890,23 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         catch { }
     }
 
+    /// <summary>Round 4 (OWNER RULINGS 2026-10-29): writes the durable record of a take kept off its page into the library
+    /// (<see cref="KeptOffNotice.Keep"/>) and schedules the save, so the next launch can say so, once, whatever the take's file name.</summary>
+    private void KeepTakeOffPage(NotePage? page, string? path)
+    {
+        if (page == null || path == null) return;
+        if (KeptOffNotice.Keep(_library, page.Id, path)) ScheduleSave();
+    }
+
     /// <summary>Points the page at a take only once it is on disk with content in
     /// it. A take that captured nothing is discarded and the page keeps whatever
     /// recording it already had — the previous file is never deleted. The decision is
     /// <see cref="TakeCommit.Apply"/>; this saves and says so. <paramref name="atSessionEnd"/> is true only from the
-    /// shutdown path, where an empty placeholder is not deleted either.</summary>
-    private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd)
+    /// shutdown path, where an empty placeholder is not deleted either. <b>OWNER RULING 2026-10-29 (round 4):</b> when
+    /// <paramref name="finishFailed"/> (the stop did not finish the file) and the page already has a recording with audio, the
+    /// page keeps it and the take is kept off the page and recorded for the next launch's one-time notice, at a Stop and a page switch as
+    /// at a close and a session end.</summary>
+    private void CommitRecordedTake(TimeSpan duration, bool atSessionEnd, bool finishFailed)
     {
         var page = _recordingPage;
         var path = _recordingPath;
@@ -12881,7 +12914,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         _recordingPage = null;
         _recordingPath = null;
         var done = TakeCommit.Apply(page, path, ticks, HasAudioContent,
-            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); }, atSessionEnd);
+            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); }, atSessionEnd, finishFailed);
+        if (done.Kind == TakeCommitKind.KeptOff)
+        {
+            KeepTakeOffPage(page, path);
+            try { LibraryStore.LogNote(TakeCommit.KeptOffLine(System.IO.Path.GetFileName(path) ?? "", System.IO.Path.GetFileName(done.Previous) ?? "", _audioRecorder.LastStopProblem)); } catch { }
+            ShowStatus("The recording could not be finished, so this page keeps the recording it already had. The new take is still in the audio folder; Quill tells you about it once, the next time it starts.");
+            return;
+        }
         if (done.Kind == TakeCommitKind.Discarded)
         {
             ShowStatus(done.HadRecording
