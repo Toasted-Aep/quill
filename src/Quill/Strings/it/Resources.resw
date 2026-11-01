@@ -76,6 +76,9 @@
   <data name="Status.StorageUpdated" xml:space="preserve">
     <value>Cartella di archivio aggiornata — i taccuini si sincronizzano da qui.</value>
   </data>
+  <data name="Status.StorageOpenElsewhere" xml:space="preserve">
+    <value>Questa cartella di archivio è già aperta in un'altra finestra di Quill. Non è stato modificato nulla.</value>
+  </data>
   <data name="Settings.Font.Header" xml:space="preserve">
     <value>Carattere e dimensione predefiniti</value>
   </data>

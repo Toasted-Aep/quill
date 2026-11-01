@@ -76,6 +76,9 @@
   <data name="Status.StorageUpdated" xml:space="preserve">
     <value>Depo klasörü güncellendi — defterler artık buradan eşitleniyor.</value>
   </data>
+  <data name="Status.StorageOpenElsewhere" xml:space="preserve">
+    <value>Bu depo klasörü başka bir Quill penceresinde zaten açık. Hiçbir şey değiştirilmedi.</value>
+  </data>
   <data name="Settings.Font.Header" xml:space="preserve">
     <value>Varsayılan metin yazı tipi ve boyutu</value>
   </data>

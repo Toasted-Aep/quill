@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -11,6 +12,18 @@ namespace Quill.Services;
 // The owner's ruling: ONE QUILL PER LIBRARY. A second launch on the same library
 // brings the first window forward and exits; two different libraries (including a
 // scratch one chosen with QUILL_DATA_FOLDER) run side by side.
+//
+// Owner rulings (2026-10-29):
+//   1. Start anyway: if the single-instance identification or the AppInstance API
+//      throws, Quill starts anyway (today's behaviour) on every path.
+//   2. Translations: the storage-folder refusal message goes into the Loc tables
+//      (en-US, tr, it) under Status.StorageOpenElsewhere; the not-responding box
+//      runs before Loc loads and uses a small built-in table (en, tr, it) chosen
+//      from CultureInfo.CurrentUICulture, falling back to English for any other.
+//   3. Network share reached by two names counts as two libraries (accepted).
+//   4. The rest of audit finding 9 (close-save skipped when nothing changed,
+//      re-check for another writer before promoting, rotating conflict archives,
+//      settings merge) is queued as a later job.
 //
 // This file holds the DECISIONS as plain static functions over strings and
 // files, with no WinUI and no WinRT, so tools/SingleInstanceProof links the
@@ -72,9 +85,43 @@ public static class SingleInstancePolicy
     public const string EnvVarName = "QUILL_DATA_FOLDER";
 
     /// <summary>Owner ruling 2026-10-27, shown by the second launch when the first
-    /// does not answer.</summary>
+    /// does not answer (English / fallback).</summary>
     public const string NotRespondingMessage =
         "Quill is already open with this library but is not responding. Close it first.";
+
+    public const string NotRespondingMessageTr =
+        "Quill bu kitaplıkla zaten açık ancak yanıt vermiyor. Önce onu kapatın.";
+
+    public const string NotRespondingMessageIt =
+        "Quill è già aperto con questa libreria ma non risponde. Chiudilo prima.";
+
+    private static readonly IReadOnlyDictionary<string, string> NotRespondingMessages =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["en"] = NotRespondingMessage,
+            ["tr"] = NotRespondingMessageTr,
+            ["it"] = NotRespondingMessageIt,
+        };
+
+    /// <summary>Picks the not-responding box text from the Windows display language
+    /// (<see cref="CultureInfo.CurrentUICulture"/> when <paramref name="uiCulture"/> is
+    /// null), falling back to English for any language other than en, tr or it
+    /// (owner ruling 2026-10-29; runs before Loc loads).</summary>
+    public static string GetNotRespondingMessage(CultureInfo? uiCulture = null)
+    {
+        try
+        {
+            var c = uiCulture ?? CultureInfo.CurrentUICulture;
+            if (NotRespondingMessages.TryGetValue(c.TwoLetterISOLanguageName, out var msg))
+                return msg;
+        }
+        catch { }
+        return NotRespondingMessage;
+    }
+
+    /// <summary>Loc key for the storage-folder picker refusal (owner ruling 2026-10-29:
+    /// translated in Strings/en-US, Strings/tr and Strings/it Resources.resw).</summary>
+    public const string FolderOpenElsewhereKey = "Status.StorageOpenElsewhere";
 
     /// <summary>Owner ruling 2026-10-27, shown when the storage folder picker names a
     /// library another Quill window already has open.</summary>
@@ -232,6 +279,68 @@ public static class SingleInstancePolicy
         return ownerResponsive == false ? LaunchAction.RefuseNotResponding : LaunchAction.RedirectAndExit;
     }
 
+    /// <summary>Owner ruling 2026-10-29: runs the full startup claim-or-hand-over
+    /// sequence over caller-supplied identification and AppInstance seams. Returns
+    /// true when this process should start the app (either because it claimed the
+    /// key as the first instance, or fail-open because identification or any
+    /// AppInstance API call threw); false when it handed over to the existing
+    /// instance or refused a non-responding one.</summary>
+    public static bool ClaimOrHandOver<TInstance>(
+        Func<string> identifyKey,
+        Func<string, TInstance> findOrRegister,
+        Func<TInstance, bool> isCurrent,
+        Action<TInstance, string> onClaimedAsFirst,
+        Func<TInstance, bool?> isOwnerResponsive,
+        Action<TInstance> allowForeground,
+        Func<TInstance, bool> redirectActivation,
+        Action refuseNotResponding)
+    {
+        string key;
+        try { key = identifyKey(); }
+        catch { return true; }   // identification threw: start anyway (owner ruling 2026-10-29)
+
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            TInstance owner;
+            bool current;
+            try
+            {
+                owner = findOrRegister(key);
+                current = isCurrent(owner);
+                if (current)
+                {
+                    onClaimedAsFirst(owner, key);
+                    return true;
+                }
+            }
+            catch { return true; }   // AppInstance claim/registration threw: start anyway
+
+            bool? responsive;
+            try { responsive = isOwnerResponsive(owner); }
+            catch { responsive = null; }
+
+            var action = Decide(true, responsive);
+            if (action == LaunchAction.RefuseNotResponding) { refuseNotResponding(); return false; }
+
+            try { allowForeground(owner); } catch { }
+            try
+            {
+                bool done = redirectActivation(owner);
+                if (!done) { refuseNotResponding(); return false; }   // took no hand-over: not responding
+                return false;                                         // handed over: exit, window-less, write nothing
+            }
+            catch
+            {
+                // The owner went away between the lookup and the hand-over (its key is
+                // free again, or about to be), or the redirect API threw: look again.
+                continue;
+            }
+        }
+        // All attempts threw in the AppInstance redirect API (not a timeout and not a
+        // hung window): fail open and start anyway (owner ruling 2026-10-29).
+        return true;
+    }
+
     /// <summary>The storage-folder picker: may this Quill switch to
     /// <paramref name="newKey"/>? Not when ANOTHER instance holds it. Switching to
     /// the key this very instance already holds is a no-op, not a collision.</summary>
@@ -241,6 +350,21 @@ public static class SingleInstancePolicy
         foreach (var k in keysHeldByOtherInstances)
             if (string.Equals(k, newKey, StringComparison.Ordinal)) return false;
         return true;
+    }
+
+    /// <summary>Storage-folder picker guard with fail-open (owner ruling 2026-10-29):
+    /// if folder normalisation or AppInstance.GetInstances() throws, allow the switch
+    /// rather than blocking the user.</summary>
+    public static bool MaySwitchTo(
+        Func<string> computeNewKey,
+        string? ownKey,
+        Func<IEnumerable<string>> getKeysHeldByOtherInstances)
+    {
+        try
+        {
+            return MaySwitchTo(computeNewKey(), ownKey, getKeysHeldByOtherInstances());
+        }
+        catch { return true; }
     }
 
     /// <summary>After a successful storage-folder change: does the registration move?</summary>

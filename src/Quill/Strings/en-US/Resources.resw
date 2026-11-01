@@ -76,6 +76,9 @@
   <data name="Status.StorageUpdated" xml:space="preserve">
     <value>Storage folder updated — notebooks now sync from here.</value>
   </data>
+  <data name="Status.StorageOpenElsewhere" xml:space="preserve">
+    <value>That storage folder is already open in another Quill window. Nothing was changed.</value>
+  </data>
   <data name="Settings.Font.Header" xml:space="preserve">
     <value>Default text font &amp; size</value>
   </data>

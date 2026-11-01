@@ -6400,7 +6400,7 @@ public sealed partial class MainWindow : Window
             // nothing is written, copied or created.
             if (!SingleInstance.MaySwitchTo(f))
             {
-                ShowStatus(Quill.Services.SingleInstancePolicy.FolderOpenElsewhereMessage);
+                ShowStatus(Loc.T(Quill.Services.SingleInstancePolicy.FolderOpenElsewhereKey));
                 return;
             }
             Surface.FlushTexts();

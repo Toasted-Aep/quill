@@ -28,7 +28,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SingleInstanceProof</RootNamespace>
     <AssemblyName>SingleInstanceProof</AssemblyName>
-    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>

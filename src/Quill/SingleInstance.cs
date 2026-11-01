@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.Windows.AppLifecycle;
 using Quill.Services;
@@ -62,53 +63,29 @@ internal static class SingleInstance
             FolderCanonicaliser.Canonicalise);
     }
 
-    /// <summary>Returns true when this process is the first Quill on its library and
+    /// <summary>Returns true when this process is the first Quill on its library (or
+    /// when identification or the AppInstance API threw, owner ruling 2026-10-29) and
     /// should start the app; false when it has handed over (or refused) and must
     /// exit without creating a window.</summary>
-    public static bool ClaimOrHandOver()
-    {
-        string key;
-        try { key = IdentifyThisLaunch().Key; }
-        catch { return true; }   // cannot tell: behave as before this feature rather than never start
-
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            AppInstance owner;
-            try { owner = AppInstance.FindOrRegisterForKey(key); }
-            catch { return true; }
-
-            if (owner.IsCurrent)
+    public static bool ClaimOrHandOver() =>
+        SingleInstancePolicy.ClaimOrHandOver(
+            identifyKey: () => IdentifyThisLaunch().Key,
+            findOrRegister: key => AppInstance.FindOrRegisterForKey(key),
+            isCurrent: owner => owner.IsCurrent,
+            onClaimedAsFirst: (owner, key) =>
             {
                 _self = owner;
                 _ownKey = key;
                 owner.Activated += OnRedirectedActivation;
-                return true;
-            }
-
-            bool? responsive = OwnerResponsive(owner);
-            var action = SingleInstancePolicy.Decide(true, responsive);
-            if (action == LaunchAction.RefuseNotResponding) { Refuse(); return false; }
-
-            // Let the first instance take the foreground, then hand the launch over.
-            try { AllowSetForegroundWindow(owner.ProcessId); } catch { }
-            bool done;
-            try
+            },
+            isOwnerResponsive: OwnerResponsive,
+            allowForeground: owner => AllowSetForegroundWindow(owner.ProcessId),
+            redirectActivation: owner =>
             {
                 var args = AppInstance.GetCurrent().GetActivatedEventArgs();
-                done = Task.Run(async () => await owner.RedirectActivationToAsync(args)).Wait(RedirectTimeoutMs);
-                if (!done) { Refuse(); return false; }   // took no hand-over: not responding
-                return false;                            // handed over: exit, window-less, write nothing
-            }
-            catch
-            {
-                // The owner went away between the lookup and the hand-over (its key is
-                // free again, or about to be): look again instead of guessing.
-                continue;
-            }
-        }
-        Refuse();
-        return false;
-    }
+                return Task.Run(async () => await owner.RedirectActivationToAsync(args)).Wait(RedirectTimeoutMs);
+            },
+            refuseNotResponding: Refuse);
 
     private static bool? OwnerResponsive(AppInstance owner)
     {
@@ -126,7 +103,7 @@ internal static class SingleInstance
     {
         try
         {
-            MessageBoxW(IntPtr.Zero, SingleInstancePolicy.NotRespondingMessage, "Quill",
+            MessageBoxW(IntPtr.Zero, SingleInstancePolicy.GetNotRespondingMessage(CultureInfo.CurrentUICulture), "Quill",
                 MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
         }
         catch { }
@@ -144,16 +121,11 @@ internal static class SingleInstance
     /// <summary>The picker asks before it writes anything: is this folder already
     /// open in another Quill window? Read-only. When the instance list cannot be
     /// read the answer is "no" (the same as before this feature).</summary>
-    public static bool MaySwitchTo(string newFolder)
-    {
-        try
-        {
-            string newKey = SingleInstancePolicy.InstanceKey(NormaliseFolder(newFolder));
-            var others = AppInstance.GetInstances().Where(i => !i.IsCurrent).Select(i => i.Key).ToList();
-            return SingleInstancePolicy.MaySwitchTo(newKey, _ownKey, others);
-        }
-        catch { return true; }
-    }
+    public static bool MaySwitchTo(string newFolder) =>
+        SingleInstancePolicy.MaySwitchTo(
+            () => SingleInstancePolicy.InstanceKey(NormaliseFolder(newFolder)),
+            _ownKey,
+            () => AppInstance.GetInstances().Where(i => !i.IsCurrent).Select(i => i.Key).ToList());
 
     /// <summary>After the folder really changed (LibraryStore.Dir is the truth): move
     /// this process's registration to the new library. If someone took the new key in
