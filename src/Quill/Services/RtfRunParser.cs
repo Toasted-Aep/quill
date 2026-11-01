@@ -12,6 +12,11 @@ namespace Quill.Services;
 /// </summary>
 public static class RtfRunParser
 {
+    static RtfRunParser()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    }
+
     private struct Fmt
     {
         public float Size;
@@ -35,13 +40,24 @@ public static class RtfRunParser
         if (string.IsNullOrEmpty(rtf)) return lines;
 
         var fonts = ParseFontTable(rtf);
+        var fontsWithCharset = ParseFontTableWithCharset(rtf);
         var colours = ParseColorTable(rtf);
         var fmt = new Fmt { Size = defaultSize, FontIdx = -1 };
         var stack = new Stack<Fmt>();
+        var pendingBytes = new List<byte>();
         var sb = new StringBuilder();
+
+        void FlushPendingBytes()
+        {
+            if (pendingBytes.Count == 0) return;
+            int cs = fontsWithCharset.TryGetValue(fmt.FontIdx, out var fe) ? fe.Charset : 0;
+            sb.Append(EncodingFromCharset(cs).GetString(pendingBytes.ToArray()));
+            pendingBytes.Clear();
+        }
 
         void Flush()
         {
+            FlushPendingBytes();
             if (sb.Length == 0) return;
             var name = fonts.TryGetValue(fmt.FontIdx, out var n) && n.Length > 0 ? n : defaultFont;
             cur.Add(new PdfVectorTextRun(sb.ToString(), fmt.Size, name, fmt.Bold, fmt.Italic, fmt.Colour));
@@ -58,8 +74,10 @@ public static class RtfRunParser
         for (int i = 0; i < rtf.Length; i++)
         {
             char c = rtf[i];
+            if (c is '\r' or '\n' or '\0') continue;
             if (c == '{')
             {
+                FlushPendingBytes();
                 // header groups carry no body text: skip them whole
                 bool skipped = false;
                 foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
@@ -69,6 +87,11 @@ public static class RtfRunParser
                         int depth = 0;
                         for (; i < rtf.Length; i++)
                         {
+                            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
+                            {
+                                i++;
+                                continue;
+                            }
                             if (rtf[i] == '{') depth++;
                             else if (rtf[i] == '}' && --depth == 0) break;
                         }
@@ -87,17 +110,18 @@ public static class RtfRunParser
             }
             if (c == '\\')
             {
+                if (i + 3 < rtf.Length && rtf[i + 1] == '\'' &&
+                    byte.TryParse(rtf.AsSpan(i + 2, 2), System.Globalization.NumberStyles.HexNumber, null, out byte bv))
+                {
+                    pendingBytes.Add(bv);
+                    i += 3;
+                    continue;
+                }
+                FlushPendingBytes();
                 if (i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
                 {
                     sb.Append(rtf[i + 1]);
                     i++;
-                    continue;
-                }
-                if (i + 3 < rtf.Length && rtf[i + 1] == '\'' &&
-                    byte.TryParse(rtf.AsSpan(i + 2, 2), System.Globalization.NumberStyles.HexNumber, null, out byte bv))
-                {
-                    sb.Append((char)bv);
-                    i += 3;
                     continue;
                 }
                 i++;
@@ -118,6 +142,27 @@ public static class RtfRunParser
                         break;
                     case "tab":
                         sb.Append(' ');
+                        break;
+                    case "emdash":
+                        sb.Append('\u2014');
+                        break;
+                    case "endash":
+                        sb.Append('\u2013');
+                        break;
+                    case "lquote":
+                        sb.Append('\u2018');
+                        break;
+                    case "rquote":
+                        sb.Append('\u2019');
+                        break;
+                    case "ldblquote":
+                        sb.Append('\u201C');
+                        break;
+                    case "rdblquote":
+                        sb.Append('\u201D');
+                        break;
+                    case "bullet":
+                        sb.Append('\u2022');
                         break;
                     case "fs":
                         if (int.TryParse(num, out int hp) && hp > 4) { Flush(); fmt.Size = hp / 2f; }
@@ -159,7 +204,7 @@ public static class RtfRunParser
                 }
                 continue;
             }
-            if (c is '\r' or '\n' or '\0') continue;
+            FlushPendingBytes();
             sb.Append(c);
         }
         Flush();
@@ -455,6 +500,60 @@ public static class RtfRunParser
         foreach (Match m in Regex.Matches(rtf[at..end], @"\\f(\d+)[^;]*?\s([^;\\{}]+);"))
             if (int.TryParse(m.Groups[1].Value, out int idx))
                 map[idx] = m.Groups[2].Value.Trim();
+        return map;
+    }
+
+    public static Encoding EncodingFromCharset(int fcharset) => fcharset switch
+    {
+        0 or 1 or 2 => Encoding.GetEncoding(1252),
+        77 => Encoding.GetEncoding(10000),
+        128 => Encoding.GetEncoding(932),
+        129 => Encoding.GetEncoding(949),
+        130 => Encoding.GetEncoding(1361),
+        134 => Encoding.GetEncoding(936),
+        136 => Encoding.GetEncoding(950),
+        161 => Encoding.GetEncoding(1253),
+        162 => Encoding.GetEncoding(1254),
+        163 => Encoding.GetEncoding(1258),
+        177 => Encoding.GetEncoding(1255),
+        178 => Encoding.GetEncoding(1256),
+        186 => Encoding.GetEncoding(1257),
+        204 => Encoding.GetEncoding(1251),
+        222 => Encoding.GetEncoding(874),
+        238 => Encoding.GetEncoding(1250),
+        254 => Encoding.GetEncoding(437),
+        255 => Encoding.GetEncoding(850),
+        _ => Encoding.GetEncoding(1252)
+    };
+
+    public static Dictionary<int, (string Family, int Charset)> ParseFontTableWithCharset(string? rtf)
+    {
+        var map = new Dictionary<int, (string Family, int Charset)>();
+        if (string.IsNullOrEmpty(rtf)) return map;
+        int at = rtf.IndexOf("{\\fonttbl", StringComparison.Ordinal);
+        if (at < 0) return map;
+
+        int depth = 0, end = -1;
+        for (int i = at; i < rtf.Length; i++)
+        {
+            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
+            {
+                i++;
+                continue;
+            }
+            if (rtf[i] == '{') depth++;
+            else if (rtf[i] == '}' && --depth == 0) { end = i; break; }
+        }
+        if (end < 0) return map;
+
+        foreach (Match m in Regex.Matches(rtf[at..end], @"\\f(\d+)([^;]*?)\s([^;\\{}]+);"))
+        {
+            if (!int.TryParse(m.Groups[1].Value, out int idx)) continue;
+            int charset = 0;
+            var csMatch = Regex.Match(m.Groups[2].Value, @"\\fcharset(\d+)");
+            if (csMatch.Success) int.TryParse(csMatch.Groups[1].Value, out charset);
+            map[idx] = (m.Groups[3].Value.Trim(), charset);
+        }
         return map;
     }
 }

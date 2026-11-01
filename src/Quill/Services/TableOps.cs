@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Quill.Models;
 
 namespace Quill.Services;
@@ -12,13 +13,78 @@ namespace Quill.Services;
 /// and headless verification harnesses.</summary>
 public static class TableOps
 {
+    static TableOps()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        CellMergeAction.RtfToPlainTextHook = RtfToPlainText;
+        CellMergeAction.PlainTextToRtfHook = PlainTextToRtf;
+    }
+
+    public static Encoding EncodingFromCharset(int fcharset) => fcharset switch
+    {
+        0 or 1 or 2 => Encoding.GetEncoding(1252),
+        77 => Encoding.GetEncoding(10000), // Mac Roman
+        128 => Encoding.GetEncoding(932),  // Shift-JIS (Japanese)
+        129 => Encoding.GetEncoding(949),  // Unified Hangul (Korean)
+        130 => Encoding.GetEncoding(1361), // Johab (Korean)
+        134 => Encoding.GetEncoding(936),  // GBK / GB2312 (Simplified Chinese)
+        136 => Encoding.GetEncoding(950),  // Big5 (Traditional Chinese)
+        161 => Encoding.GetEncoding(1253), // Greek
+        162 => Encoding.GetEncoding(1254), // Turkish
+        163 => Encoding.GetEncoding(1258), // Vietnamese
+        177 => Encoding.GetEncoding(1255), // Hebrew
+        178 => Encoding.GetEncoding(1256), // Arabic
+        186 => Encoding.GetEncoding(1257), // Baltic
+        204 => Encoding.GetEncoding(1251), // Russian / Cyrillic
+        222 => Encoding.GetEncoding(874),  // Thai
+        238 => Encoding.GetEncoding(1250), // Eastern European / Latin-2 (WinUIEdit Turkish)
+        254 => Encoding.GetEncoding(437),  // IBM PC OEM
+        255 => Encoding.GetEncoding(850),  // OEM Multilingual Latin 1
+        _ => Encoding.GetEncoding(1252)
+    };
+
+    public static Dictionary<int, (string Family, int Charset)> ParseFontTableWithCharset(string? rtf)
+    {
+        var map = new Dictionary<int, (string Family, int Charset)>();
+        if (string.IsNullOrEmpty(rtf)) return map;
+        int at = rtf.IndexOf("{\\fonttbl", StringComparison.Ordinal);
+        if (at < 0) return map;
+
+        int depth = 0, end = -1;
+        for (int i = at; i < rtf.Length; i++)
+        {
+            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
+            {
+                i++;
+                continue;
+            }
+            if (rtf[i] == '{') depth++;
+            else if (rtf[i] == '}' && --depth == 0) { end = i; break; }
+        }
+        if (end < 0) return map;
+
+        foreach (Match m in Regex.Matches(rtf[at..end], @"\\f(\d+)([^;]*?)\s([^;\\{}]+);"))
+        {
+            if (!int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
+                continue;
+            int charset = 0;
+            var csMatch = Regex.Match(m.Groups[2].Value, @"\\fcharset(\d+)");
+            if (csMatch.Success)
+                int.TryParse(csMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out charset);
+            map[idx] = (m.Groups[3].Value.Trim(), charset);
+        }
+        return map;
+    }
+
     public static string RtfToPlainText(string? rtf)
         => RtfToPlainText(rtf, out _, out _);
 
     /// <summary>Extracts plain text from RTF with <c>\par</c> and <c>\line</c>
     /// mapped to <c>'\n'</c>, skipping <c>{\fonttbl</c>, <c>{\colortbl</c>,
     /// <c>{\stylesheet</c>, and <c>{\*</c> groups, decoding <c>\{</c>, <c>\}</c>,
-    /// <c>\\</c>, <c>\'xx</c>, and <c>\uN?</c>, and ignoring NUL (<c>'\0'</c>).</summary>
+    /// <c>\\</c>, <c>\'xx</c> (via the active run's <c>\fcharset</c> code page,
+    /// including DBCS pairs), and <c>\uN?</c>, preserving leading/trailing spaces,
+    /// and ignoring NUL (<c>'\0'</c>).</summary>
     public static string RtfToPlainText(string? rtf, out float fontSize, out string fontFamily)
     {
         fontSize = 16f;
@@ -27,61 +93,47 @@ public static class TableOps
         if (!rtf.StartsWith(@"{\rtf", StringComparison.Ordinal))
             return rtf.Replace("\0", "").Trim('\r', '\n');
 
-        int tblIdx = rtf.IndexOf("{\\fonttbl", StringComparison.Ordinal);
-        if (tblIdx >= 0)
+        var fonts = ParseFontTableWithCharset(rtf);
+        int defaultFontIdx = 0;
+        var deffMatch = Regex.Match(rtf, @"\\deff(\d+)");
+        if (deffMatch.Success)
+            int.TryParse(deffMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out defaultFontIdx);
+
+        int currentFontIdx = defaultFontIdx;
+        var fontStack = new Stack<int>();
+        string? firstBodyCharset0Font = null;
+        string? firstBodyFont = null;
+        var pendingBytes = new List<byte>();
+        var sb = new StringBuilder();
+        bool sizeFound = false;
+
+        void RecordActiveBodyFont()
         {
-            int depth = 0;
-            int endTbl = -1;
-            for (int k = tblIdx; k < rtf.Length; k++)
+            if (fonts.TryGetValue(currentFontIdx, out var fe) && !string.IsNullOrEmpty(fe.Family))
             {
-                if (rtf[k] == '\\' && k + 1 < rtf.Length && (rtf[k + 1] is '{' or '}' or '\\'))
-                {
-                    k++;
-                    continue;
-                }
-                if (rtf[k] == '{') depth++;
-                else if (rtf[k] == '}' && --depth == 0) { endTbl = k; break; }
-            }
-            if (endTbl > tblIdx)
-            {
-                string tbl = rtf[tblIdx..endTbl];
-                int sem = tbl.IndexOf(';');
-                if (sem > 0)
-                {
-                    int bs = tbl.LastIndexOf('\\', sem - 1);
-                    int brClose = tbl.LastIndexOf('}', sem - 1);
-                    int start = 0;
-                    if (brClose > bs)
-                    {
-                        start = brClose + 1;
-                    }
-                    else if (bs >= 0)
-                    {
-                        int p = bs + 1;
-                        while (p < sem && char.IsLetter(tbl[p])) p++;
-                        while (p < sem && (tbl[p] == '-' || char.IsDigit(tbl[p]))) p++;
-                        if (p < sem && tbl[p] == ' ') p++;
-                        start = p;
-                    }
-                    else
-                    {
-                        int brOpen = tbl.LastIndexOf('{', sem - 1);
-                        if (brOpen >= 0) start = brOpen + 1;
-                    }
-                    string foundFont = tbl[start..sem].Trim();
-                    if (!string.IsNullOrEmpty(foundFont)) fontFamily = foundFont;
-                }
+                firstBodyFont ??= fe.Family;
+                if (fe.Charset == 0)
+                    firstBodyCharset0Font ??= fe.Family;
             }
         }
 
-        var sb = new StringBuilder();
-        bool sizeFound = false;
+        void FlushPendingBytes()
+        {
+            if (pendingBytes.Count == 0) return;
+            RecordActiveBodyFont();
+            int cs = fonts.TryGetValue(currentFontIdx, out var fe) ? fe.Charset : 0;
+            sb.Append(EncodingFromCharset(cs).GetString(pendingBytes.ToArray()));
+            pendingBytes.Clear();
+        }
+
         for (int i = 0; i < rtf.Length; i++)
         {
             char c = rtf[i];
             if (c == '\0' || c == '\r' || c == '\n') continue;
             if (c == '{')
             {
+                FlushPendingBytes();
+                bool skippedHeader = false;
                 foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
                 {
                     if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
@@ -97,33 +149,44 @@ public static class TableOps
                             if (rtf[i] == '{') depth++;
                             else if (rtf[i] == '}' && --depth == 0) break;
                         }
+                        skippedHeader = true;
                         break;
                     }
                 }
+                if (!skippedHeader)
+                    fontStack.Push(currentFontIdx);
                 continue;
             }
-            if (c == '}') continue;
+            if (c == '}')
+            {
+                FlushPendingBytes();
+                if (fontStack.Count > 0)
+                    currentFontIdx = fontStack.Pop();
+                continue;
+            }
             if (c == '\\')
             {
                 if (i + 1 >= rtf.Length) break;
                 char next = rtf[i + 1];
+                if (i + 3 < rtf.Length && next == '\'' &&
+                    byte.TryParse(rtf.AsSpan(i + 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte bv))
+                {
+                    pendingBytes.Add(bv);
+                    i += 3;
+                    continue;
+                }
+                FlushPendingBytes();
                 if (next is '{' or '}' or '\\')
                 {
+                    RecordActiveBodyFont();
                     sb.Append(next);
                     i++;
                     continue;
                 }
-                if (next == '~') { sb.Append(' '); i++; continue; }
-                if (next == '_') { sb.Append('-'); i++; continue; }
+                if (next == '~') { RecordActiveBodyFont(); sb.Append(' '); i++; continue; }
+                if (next == '_') { RecordActiveBodyFont(); sb.Append('-'); i++; continue; }
                 if (next == '-') { i++; continue; }
                 if (next is '\r' or '\n') { sb.Append('\n'); i++; continue; }
-                if (i + 3 < rtf.Length && next == '\'' &&
-                    byte.TryParse(rtf.AsSpan(i + 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte bv))
-                {
-                    sb.Append(DecodeCp1252Byte(bv));
-                    i += 3;
-                    continue;
-                }
                 if (!char.IsLetter(next))
                 {
                     i++;
@@ -146,34 +209,47 @@ public static class TableOps
                         sb.Append('\n');
                         break;
                     case "tab":
+                        RecordActiveBodyFont();
                         sb.Append('\t');
                         break;
                     case "emdash":
+                        RecordActiveBodyFont();
                         sb.Append('\u2014');
                         break;
                     case "endash":
+                        RecordActiveBodyFont();
                         sb.Append('\u2013');
                         break;
                     case "lquote":
+                        RecordActiveBodyFont();
                         sb.Append('\u2018');
                         break;
                     case "rquote":
+                        RecordActiveBodyFont();
                         sb.Append('\u2019');
                         break;
                     case "ldblquote":
+                        RecordActiveBodyFont();
                         sb.Append('\u201C');
                         break;
                     case "rdblquote":
+                        RecordActiveBodyFont();
                         sb.Append('\u201D');
                         break;
                     case "bullet":
+                        RecordActiveBodyFont();
                         sb.Append('\u2022');
+                        break;
+                    case "f" when int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fi):
+                        currentFontIdx = fi;
+                        RecordActiveBodyFont();
                         break;
                     case "fs" when !sizeFound && int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int hp) && hp > 4:
                         fontSize = hp / 2f;
                         sizeFound = true;
                         break;
                     case "u" when int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int uc):
+                        RecordActiveBodyFont();
                         sb.Append(uc < 0 ? (char)(uc + 65536) : (char)uc);
                         if (i + 1 < rtf.Length)
                         {
@@ -186,46 +262,23 @@ public static class TableOps
                 }
                 continue;
             }
+            FlushPendingBytes();
+            RecordActiveBodyFont();
             sb.Append(c);
         }
+        FlushPendingBytes();
 
-        string[] rawLines = sb.ToString().Split('\n');
-        for (int li = 0; li < rawLines.Length; li++)
-            rawLines[li] = rawLines[li].Trim();
-        return string.Join('\n', rawLines).Trim('\n');
+        if (!string.IsNullOrEmpty(firstBodyCharset0Font))
+            fontFamily = firstBodyCharset0Font;
+        else if (!string.IsNullOrEmpty(firstBodyFont))
+            fontFamily = firstBodyFont;
+        else if (fonts.TryGetValue(defaultFontIdx, out var defFont) && !string.IsNullOrEmpty(defFont.Family))
+            fontFamily = defFont.Family;
+        else if (fonts.Values.FirstOrDefault(v => !string.IsNullOrEmpty(v.Family)) is var anyFont && !string.IsNullOrEmpty(anyFont.Family))
+            fontFamily = anyFont.Family;
+
+        return sb.ToString().TrimEnd('\r', '\n');
     }
-
-    private static char DecodeCp1252Byte(byte b) => b switch
-    {
-        0x80 => '\u20AC',
-        0x82 => '\u201A',
-        0x83 => '\u0192',
-        0x84 => '\u201E',
-        0x85 => '\u2026',
-        0x86 => '\u2020',
-        0x87 => '\u2021',
-        0x88 => '\u02C6',
-        0x89 => '\u2030',
-        0x8A => '\u0160',
-        0x8B => '\u2039',
-        0x8C => '\u0152',
-        0x8E => '\u017D',
-        0x91 => '\u2018',
-        0x92 => '\u2019',
-        0x93 => '\u201C',
-        0x94 => '\u201D',
-        0x95 => '\u2022',
-        0x96 => '\u2013',
-        0x97 => '\u2014',
-        0x98 => '\u02DC',
-        0x99 => '\u2122',
-        0x9A => '\u0161',
-        0x9B => '\u203A',
-        0x9C => '\u0153',
-        0x9E => '\u017E',
-        0x9F => '\u0178',
-        _ => (char)b
-    };
 
     /// <summary>Escapes a plain-text string for direct insertion into an RTF body.</summary>
     public static string EscapeRtf(string? plain)
@@ -281,7 +334,7 @@ public static class TableOps
             .Where(c => c != null)
             .OrderBy(c => c.TableRow)
             .ThenBy(c => c.TableCol)
-            .Select(c => RtfToPlainText(c.Rtf))
+            .Select(c => RtfToPlainText(c.Rtf).Trim())
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .ToList();
         return string.Join(" ", pieces);
@@ -299,7 +352,7 @@ public static class TableOps
         foreach (var c in ordered)
         {
             bool hasFontTbl = !string.IsNullOrEmpty(c.Rtf) && c.Rtf.Contains("{\\fonttbl", StringComparison.Ordinal);
-            string plain = RtfToPlainText(c.Rtf, out float cellFs, out string cellFont);
+            string plain = RtfToPlainText(c.Rtf, out float cellFs, out string cellFont).Trim();
             if (!string.IsNullOrWhiteSpace(plain))
                 nonEmpty.Add((c, plain, cellFs, hasFontTbl ? cellFont : fontFamily));
         }
@@ -506,6 +559,129 @@ public static class TableOps
         return true;
     }
 
+    /// <summary>True only for table actions that mutate or replace cell models
+    /// (<see cref="CellMergeAction"/>, <see cref="CellSplitAction"/>,
+    /// <see cref="HeaderRowAction"/>). Non-table actions (such as
+    /// <see cref="RecolourTextsAction"/> or <see cref="AddTextAction"/>) must
+    /// use ordinary <c>FlushTexts()</c> so <c>RebuildTextLayer()</c> preserves
+    /// in-progress typing made after the action.</summary>
+    public static bool ShouldDisarmBeforeUndoRedo(IPageAction? action)
+        => action is CellMergeAction or CellSplitAction or HeaderRowAction;
+
+    /// <summary>Resolves the selected cells belonging to <paramref name="table"/>,
+    /// prioritizing multi-cell selection (<paramref name="selectedTexts"/>) over
+    /// the currently focused text element (<paramref name="activeText"/>).</summary>
+    public static List<TextElement> ResolveSelectedTableCells(
+        ShapeElement? table,
+        IEnumerable<TextElement>? selectedTexts,
+        TextElement? activeText = null)
+    {
+        var list = new List<TextElement>();
+        if (table == null) return list;
+        if (selectedTexts != null)
+        {
+            foreach (var t in selectedTexts)
+            {
+                if (t != null && t.TableId == table.Id)
+                    list.Add(t);
+            }
+        }
+        if (list.Count == 0 && activeText != null && activeText.TableId == table.Id)
+        {
+            list.Add(activeText);
+        }
+        return list;
+    }
+
+    /// <summary>Clears stale multi-text selection (<paramref name="selectedTexts"/>)
+    /// when keyboard focus moves to a <see cref="TextElement"/> outside that
+    /// selection, without clearing stroke or shape selections.</summary>
+    public static bool ClearStaleTextSelectionOnFocus(
+        ICollection<TextElement>? selectedTexts,
+        TextElement? focusedText)
+    {
+        if (selectedTexts == null || focusedText == null) return false;
+        if (selectedTexts.Count > 0 && !selectedTexts.Contains(focusedText))
+        {
+            selectedTexts.Clear();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Selects all cells in <paramref name="row"/> of <paramref name="table"/>
+    /// into <paramref name="selectedTexts"/> and invokes <paramref name="clearActiveText"/>.</summary>
+    public static void SelectTableRowCells(
+        NotePage? page,
+        ShapeElement? table,
+        int row,
+        ICollection<TextElement>? selectedTexts,
+        Action? clearActiveText = null)
+    {
+        if (page == null || table == null || selectedTexts == null) return;
+        selectedTexts.Clear();
+        clearActiveText?.Invoke();
+        foreach (var t in page.Texts)
+        {
+            if (t != null && t.TableId == table.Id && t.TableRow == row)
+                selectedTexts.Add(t);
+        }
+    }
+
+    /// <summary>Selects all cells in <paramref name="col"/> of <paramref name="table"/>
+    /// into <paramref name="selectedTexts"/> and invokes <paramref name="clearActiveText"/>.</summary>
+    public static void SelectTableColumnCells(
+        NotePage? page,
+        ShapeElement? table,
+        int col,
+        ICollection<TextElement>? selectedTexts,
+        Action? clearActiveText = null)
+    {
+        if (page == null || table == null || selectedTexts == null) return;
+        selectedTexts.Clear();
+        clearActiveText?.Invoke();
+        foreach (var t in page.Texts)
+        {
+            if (t != null && t.TableId == table.Id && t.TableCol == col)
+                selectedTexts.Add(t);
+        }
+    }
+
+    /// <summary>Heals duplicate cell/text IDs on a loaded page (such as duplicate
+    /// cells persisted by the pre-fix split bug): removes exact duplicate table-slot
+    /// entries sharing an ID and assigns fresh GUIDs to any remaining duplicate IDs.</summary>
+    public static int HealDuplicateTextIds(NotePage? page)
+    {
+        if (page?.Texts == null) return 0;
+        int healed = 0;
+        var seenIds = new HashSet<Guid>();
+        var seenTableSlots = new HashSet<(Guid TableId, int Row, int Col)>();
+        for (int i = 0; i < page.Texts.Count; i++)
+        {
+            var t = page.Texts[i];
+            if (t == null) continue;
+            bool dupId = !seenIds.Add(t.Id);
+            if (t.TableId is Guid tid)
+            {
+                bool dupSlot = !seenTableSlots.Add((tid, t.TableRow, t.TableCol));
+                if (dupId && dupSlot)
+                {
+                    page.Texts.RemoveAt(i);
+                    i--;
+                    healed++;
+                    continue;
+                }
+            }
+            if (dupId)
+            {
+                t.Id = Guid.NewGuid();
+                seenIds.Add(t.Id);
+                healed++;
+            }
+        }
+        return healed;
+    }
+
     public static bool IsHeaderCell(ShapeElement? table, TextElement? cell)
         => table != null && cell != null &&
            table.Kind == ShapeKind.Table &&
@@ -527,109 +703,6 @@ public static class TableOps
             foreach (var run in line)
                 if (run.Bold) return true;
         return false;
-    }
-
-    /// <summary>Removes machine-stamped <c>\b</c>/<c>\b0</c>/<c>\b1</c> control words
-    /// emitted by <c>RichEditBox</c> on a header cell that had no user-authored bold
-    /// runs prior to <c>StampHeaderBold</c>, preserving escaped <c>\\b</c>, braces,
-    /// and header groups untouched.</summary>
-    public static string StripHeaderStampedBoldFromRtf(string? rtf)
-    {
-        if (string.IsNullOrEmpty(rtf) || !rtf.StartsWith(@"{\rtf", StringComparison.Ordinal))
-            return rtf ?? "";
-
-        var sb = new StringBuilder(rtf.Length);
-        bool prevWasCtrlNoSpace = false;
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{')
-            {
-                prevWasCtrlNoSpace = false;
-                bool copiedGroup = false;
-                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
-                {
-                    if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
-                    {
-                        int depth = 0;
-                        for (; i < rtf.Length; i++)
-                        {
-                            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
-                            {
-                                sb.Append(rtf[i]).Append(rtf[i + 1]);
-                                i++;
-                                continue;
-                            }
-                            sb.Append(rtf[i]);
-                            if (rtf[i] == '{') depth++;
-                            else if (rtf[i] == '}' && --depth == 0) break;
-                        }
-                        copiedGroup = true;
-                        break;
-                    }
-                }
-                if (!copiedGroup) sb.Append(c);
-                continue;
-            }
-            if (c == '}')
-            {
-                prevWasCtrlNoSpace = false;
-                sb.Append(c);
-                continue;
-            }
-            if (c == '\\')
-            {
-                if (i + 1 >= rtf.Length)
-                {
-                    sb.Append(c);
-                    break;
-                }
-                char next = rtf[i + 1];
-                if (!char.IsLetter(next))
-                {
-                    prevWasCtrlNoSpace = false;
-                    if (next == '\'' && i + 3 < rtf.Length)
-                    {
-                        sb.Append(rtf, i, 4);
-                        i += 3;
-                    }
-                    else
-                    {
-                        sb.Append(c).Append(next);
-                        i++;
-                    }
-                    continue;
-                }
-
-                int ctrlStart = i;
-                i++;
-                int ws = i;
-                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
-                string word = rtf[ws..i];
-                int ns = i;
-                while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                string num = rtf[ns..i];
-                bool hasTrailingSpace = i < rtf.Length && rtf[i] == ' ';
-                if (!hasTrailingSpace) i--;
-
-                if (word == "b" && (num.Length == 0 || num == "0" || num == "1"))
-                {
-                    if (hasTrailingSpace && prevWasCtrlNoSpace)
-                    {
-                        sb.Append(' ');
-                        prevWasCtrlNoSpace = false;
-                    }
-                    continue;
-                }
-
-                sb.Append(rtf, ctrlStart, i - ctrlStart + 1);
-                prevWasCtrlNoSpace = !hasTrailingSpace;
-                continue;
-            }
-            prevWasCtrlNoSpace = false;
-            sb.Append(c);
-        }
-        return sb.ToString();
     }
 
     public static void ApplyHeaderBold(List<List<PdfVectorTextRun>>? lines, bool isHeaderCell)

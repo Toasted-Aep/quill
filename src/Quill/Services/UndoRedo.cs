@@ -1420,6 +1420,30 @@ public class CellStyleAction : IPageAction
 // top-left cell's RTF and width, and removing/restoring the covered cells.
 public class CellMergeAction : IPageAction
 {
+    public delegate string RtfToPlainDelegate(string? rtf, out float fontSize, out string fontFamily);
+    public delegate string PlainToRtfDelegate(string? plain, string fontFamily, float fontSize);
+    public static RtfToPlainDelegate? RtfToPlainTextHook;
+    public static PlainToRtfDelegate? PlainTextToRtfHook;
+
+    static CellMergeAction()
+    {
+        var tableOpsType = typeof(CellMergeAction).Assembly.GetType("Quill.Services.TableOps");
+        if (tableOpsType != null)
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(tableOpsType.TypeHandle);
+    }
+
+    private static string ExtractPlain(string? rtf, out float fontSize, out string fontFamily)
+    {
+        if (RtfToPlainTextHook != null)
+            return RtfToPlainTextHook(rtf, out fontSize, out fontFamily);
+        fontSize = 16f;
+        fontFamily = "Lora";
+        return rtf ?? "";
+    }
+
+    private static string BuildRtf(string? plain, string fontFamily, float fontSize)
+        => PlainTextToRtfHook != null ? PlainTextToRtfHook(plain, fontFamily, fontSize) : (plain ?? "");
+
     private readonly TextElement _cell;
     private readonly int _fromColSpan, _toColSpan, _fromRowSpan, _toRowSpan;
     private readonly string _fromRtf, _toRtf;
@@ -1451,20 +1475,112 @@ public class CellMergeAction : IPageAction
     {
         _cell.CellColSpan = _toColSpan;
         _cell.CellRowSpan = _toRowSpan;
-        _cell.Rtf = _toRtf;
         _cell.Width = _toWidth;
         foreach (var t in _hiddenTexts) page.Texts.Remove(t);
+
+        string currentRtf = _cell.Rtf ?? "";
+        string fromRtf = _fromRtf ?? "";
+        string toRtf = _toRtf ?? "";
+
+        if (string.Equals(currentRtf, fromRtf, StringComparison.Ordinal))
+        {
+            _cell.Rtf = toRtf;
+            return;
+        }
+
+        string plainNow = ExtractPlain(currentRtf, out float sizeNow, out string fontNow);
+        string plainFrom = ExtractPlain(fromRtf, out _, out _);
+        string plainTo = ExtractPlain(toRtf, out float sizeTo, out string fontTo);
+
+        if (plainNow == plainFrom)
+        {
+            _cell.Rtf = toRtf;
+            return;
+        }
+
+        bool hasTo = !string.IsNullOrEmpty(toRtf);
+        string font = hasTo && !string.IsNullOrEmpty(fontTo) ? fontTo : (!string.IsNullOrEmpty(fontNow) ? fontNow : "Lora");
+        float size = hasTo && sizeTo > 0 ? sizeTo : (sizeNow > 0 ? sizeNow : 16f);
+
+        if (string.IsNullOrEmpty(plainFrom))
+        {
+            string trimmedNow = plainNow.TrimStart();
+            string newPlain = string.IsNullOrEmpty(plainTo) ? trimmedNow : (plainTo + " " + trimmedNow);
+            _cell.Rtf = BuildRtf(newPlain, font, size);
+        }
+        else if (plainNow.StartsWith(plainFrom, StringComparison.Ordinal))
+        {
+            string diff = plainNow.Substring(plainFrom.Length);
+            string newPlain = plainTo + diff;
+            _cell.Rtf = BuildRtf(newPlain, font, size);
+        }
+        else if (plainNow.EndsWith(plainFrom, StringComparison.Ordinal))
+        {
+            string diff = plainNow.Substring(0, plainNow.Length - plainFrom.Length);
+            string newPlain = diff + plainTo;
+            _cell.Rtf = BuildRtf(newPlain, font, size);
+        }
+        else
+        {
+            var donors = _hiddenTexts.Select(h => ExtractPlain(h.Rtf, out _, out _).Trim()).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+            string newPlain = donors.Count > 0 ? plainNow + " " + string.Join(" ", donors) : plainNow;
+            _cell.Rtf = BuildRtf(newPlain, font, size);
+        }
     }
     public void Undo(NotePage page)
     {
         _cell.CellColSpan = _fromColSpan;
         _cell.CellRowSpan = _fromRowSpan;
-        _cell.Rtf = _fromRtf;
         _cell.Width = _fromWidth;
         foreach (var t in _hiddenTexts)
         {
             if (!page.Texts.Contains(t))
                 page.Texts.Add(t);
+        }
+
+        string currentRtf = _cell.Rtf ?? "";
+        string toRtf = _toRtf ?? "";
+        string fromRtf = _fromRtf ?? "";
+
+        if (string.Equals(currentRtf, toRtf, StringComparison.Ordinal))
+        {
+            _cell.Rtf = fromRtf;
+            return;
+        }
+
+        string plainNow = ExtractPlain(currentRtf, out float sizeNow, out string fontNow);
+        string plainTo = ExtractPlain(toRtf, out _, out _);
+        string plainFrom = ExtractPlain(fromRtf, out float sizeFrom, out string fontFrom);
+
+        if (plainNow == plainTo)
+        {
+            _cell.Rtf = fromRtf;
+            return;
+        }
+
+        bool hasFrom = !string.IsNullOrEmpty(fromRtf);
+        string font = hasFrom && !string.IsNullOrEmpty(fontFrom) ? fontFrom : (!string.IsNullOrEmpty(fontNow) ? fontNow : "Lora");
+        float size = hasFrom && sizeFrom > 0 ? sizeFrom : (sizeNow > 0 ? sizeNow : 16f);
+
+        if (string.IsNullOrEmpty(plainTo))
+        {
+            _cell.Rtf = currentRtf;
+        }
+        else if (plainNow.StartsWith(plainTo, StringComparison.Ordinal))
+        {
+            string diff = plainNow.Substring(plainTo.Length);
+            string newPlain = string.IsNullOrEmpty(plainFrom) ? diff.TrimStart() : plainFrom + diff;
+            _cell.Rtf = BuildRtf(newPlain, font, size);
+        }
+        else if (plainNow.EndsWith(plainTo, StringComparison.Ordinal))
+        {
+            string diff = plainNow.Substring(0, plainNow.Length - plainTo.Length);
+            string newPlain = string.IsNullOrEmpty(plainFrom) ? diff.TrimEnd() : diff + plainFrom;
+            _cell.Rtf = BuildRtf(newPlain, font, size);
+        }
+        else
+        {
+            _cell.Rtf = currentRtf;
         }
     }
 }
