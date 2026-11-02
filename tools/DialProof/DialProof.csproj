@@ -1,11 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- CONCEPTS-REF §60's acceptance harness (the dial's ring, its size and its
-       placement; docs/CONCEPTS-REF-2026-08-07.md §60).
+  <!-- CONCEPTS-REF §60's acceptance harness (the dial's face, its size and its
+       placement; docs/CONCEPTS-REF-2026-08-07.md §60, and §60.18 for the stage 1
+       revamp of 2026-11).
 
        IT LINKS THE SHIPPING SOURCE, as tools/SeatProof and tools/PlacementProof
        do. DialRing.cs is the colour and pixel arithmetic ToolWheel paints the
-       ring with, DialSize.cs the clamp, scale and fit it sizes the dial with,
+       dial with, DialSize.cs the clamp, scale and fit it sizes the dial with,
        PanelPlacement.cs the dock and pane solver, and NoteModels.cs the real
        Library, so the persistence check is run on the model the app saves.
        ToolWheel.cs and SettingsWindow.cs are WinUI partials and cannot be
@@ -14,15 +15,9 @@
        proves nothing about wiring - the screen run is the wiring gate.
 
        Negative controls (each must build and then exit non-zero):
-         -p:Negative=RING    the pre-ruling ring: transparent on a dark ground,
-                             a light grey mixed from the shell's tokens on a
-                             light one (§7 / §1.1), no grain
          -p:Negative=CLAMP   the size is not held to 70%..160%
          -p:Negative=PANE    a pane keeps clear of the dial's 100% radius
                              whatever size it is drawn at
-         -p:Negative=GRAIN   a grain with no spread (a flat ring)
-         -p:Negative=HOVER   the hover wash keyed to the SHELL's ink (as the old
-                             comments measured), not the page's
          -p:Negative=PINCH   a second finger re-arms the one-pointer machine
                              (the state before this section: it orphaned the
                              first finger's gesture and never pinched)
@@ -33,12 +28,6 @@
          -p:Negative=CAPTION Settings' captions in OnPanelMuted, 3.03:1 on
                              Blueprint under a dark app theme (orchestrator
                              default 7)
-         -p:Negative=SEAT    the first round's seat: floored against the shadow only,
-                             1.5:1 off the ring on Blueprint, Brown Paper and
-                             Darkprint (orchestrator default 1)
-         -p:Negative=POP     the popped sector filled with the SHELL's ink, 1.09:1
-                             off a white ring under the default dark shell
-                             (orchestrator default 1)
          -p:Negative=PLUS    the empty cell's + at its old 45% opacity, 2.34:1 on
                              Blueprint (orchestrator default 8)
          -p:Negative=COMMIT  a lifted pinch is never remembered (the reviewer's P7:
@@ -48,19 +37,30 @@
          -p:Negative=ANCHOR  the dial's flyouts anchored with the UNSCALED
                              numbers (PopOut, PopOut) and (at - (Half - PopOut)),
                              right only at 100 % - the first round's defect
-
-       Added by the fix round of 2026-10-29 (CONCEPTS-REF 60.15, 60.16):
-         -p:Negative=DISC    the discs in a tone of the page, not its exact colour
-         -p:Negative=INK     the size digits in the shell's ink whatever the ring is
-         -p:Negative=SEP     main's separator, not held to a floor (the screen: 9.0 to 10.6 L*)
-         -p:Negative=GLYPH   neutral glyphs in one fixed light ink
-         -p:Negative=OUTLINE pen glyphs never outlined
          -p:Negative=ARC     the colour arc is the 58 % round-capped arc again
          -p:Negative=DRAWN   the dial's transform is only written when the size CHANGES (A5)
          -p:Negative=BAKE    the grain is baked before the rasterization scale is known (D2)
          -p:Negative=MENU    a MenuFlyout stays top-left on the dot (A7)
          -p:Negative=DOT     the colour wheel is anchored on the maths even where the drawn dot is elsewhere (A7)
          -p:Negative=OFFINK  Settings' field tags and off states in OnPanelMuted (owner ruling 2026-10-19)
+         -p:Negative=GRAIN   a dial with no grain (a flat one)
+         -p:Negative=GLYPH   neutral glyphs in one fixed light ink
+
+       Added by DIAL REVAMP STAGE 1 (CONCEPTS-REF 60.18; they replace the controls of
+       the 2026-10-29 round that named the discs, the shell-keyed ring and the popped
+       sector: RING, DISC, HOVER, INK, SEP, POP and OUTLINE as they were):
+         -p:Negative=FACE    the dial's fill is a tone of the page (the old centre disc), not its colour
+         -p:Negative=BLACK   the grain lifted onto every ground: a black page gets a grey dial
+         -p:Negative=SEP     the separator as it was before stage 1 (alpha 36 up to 12 L*), not 30% of it
+         -p:Negative=FAINT   a separator too faint to see on any paper
+         -p:Negative=THEME   the dial keyed to the app theme again
+         -p:Negative=LIGHT   the selected slot lights up in a fixed accent, not the pen's colour
+         -p:Negative=SELINK  the selected pen's preview stays in the pen's colour
+         -p:Negative=DISC    (source text) a disc under the pens and tools is back
+         -p:Negative=SHADOW  (source text) the drop shadow is back
+         -p:Negative=POP     (source text) the popped sector is back
+         -p:Negative=OUTLINE (source text) a pen preview gets an outline
+         -p:Negative=UNDO    undo moved off the left side of the outer band
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/DialProof/DialProof.csproj -c Release [-p:Negative=X]

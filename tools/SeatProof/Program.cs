@@ -43,6 +43,7 @@ static string RepoRoot()
 }
 var root = RepoRoot();
 string wheelSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "ToolWheel.cs"));
+string dialSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "DialRing.cs"));
 string mainSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "MainWindow.xaml.cs"));
 
 Console.WriteLine("== 0. THE UNLINKABLE FOUR, ASSERTED AGAINST THE SOURCE TEXT ==");
@@ -52,30 +53,30 @@ void Assert(string label, string haystack, string needle)
     Console.WriteLine($"  [{(ok ? "ok" : "MOVED")}] {label}");
     if (!ok) Fail($"{label} - the source no longer contains: {needle.Trim()}");
 }
+void AssertAbsent(string label, string haystack, string needle)
+{
+    bool ok = !haystack.Contains(needle, StringComparison.Ordinal);
+    Console.WriteLine($"  [{(ok ? "ok" : "BACK")}] {label}");
+    if (!ok) Fail($"{label} - the source contains again: {needle.Trim()}");
+}
 
-// (a) BestInk, transcribed above.
-Assert("ToolWheel.BestInk is still white-or-black by ratio", wheelSrc,
-       "Contrast(Colors.White, plate) > Contrast(Colors.Black, plate) ? Colors.White : Colors.Black;");
+// (a) BestInk, transcribed above. DIAL REVAMP STAGE 1 (60.18) moved it out of the WinUI partial into DialRing, where tools/DialProof links it.
+Assert("DialRing.BestInk is still white-or-black by ratio", dialSrc,
+       "return PagePlate.Contrast(White, opaque) > PagePlate.Contrast(Black, opaque) ? White : Black;");
 // (b) The ring's fill. §60 (2026-09-29) SUPERSEDES §7 / §1.1 FOR THE RING'S
 //     FILL: it is the page's own colour on every paper (DialRing.Fill, measured
 //     in tools/DialProof), no longer transparent on a dark ground and no longer
 //     PagePlate.RingFill's shell grey on a light one. PagePlate.RingFill and the
 //     "ring gone" columns below are KEPT as the record of what §34 measured; the
 //     seats' own arithmetic (PagePlate.Seat against SeatBackdrop) did not move.
-// 2026-10-29 (60.15) put the ring back on MAIN'S look (the shell's: DialRing.Ring) and the page's colour on the DISCS.
-Assert("ToolWheel.Refresh takes its ring fill from DialRing.Ring (60.15), not PagePlate.RingFill", wheelSrc,
-       "var ringFill = ring.Fill;");
-// (c) The shadow's alpha is the linked constant, and its gradient is still
-//     SOLID out to solid*0.98 - which is what makes the wash under a seat flat.
-Assert("ToolWheel.ShadowBrush takes its alpha from PagePlate.ShadowAlpha", wheelSrc,
-       "var wash = Color.FromArgb(PagePlate.ShadowAlpha, 0, 0, 0);");
-Assert("ToolWheel.ShadowBrush is still solid out to solid * 0.98", wheelSrc,
-       "b.GradientStops.Add(new GradientStop { Offset = solid * 0.98, Color = wash });");
-Assert("ToolWheel's shadow still spans (RingOut + 14) * 2", wheelSrc,
-       "_shadow.Width = _shadow.Height = (RingOut + 14) * 2;");
-Assert("ToolWheel's shadow is still offset y+2", wheelSrc,
-       "Canvas.SetTop(_shadow, Half - RingOut - 14 + 2);");
-Assert("ToolWheel's shadow still goes in FIRST", wheelSrc, "_wheel.Children.Add(_shadow);");
+// STAGE 1 (60.18, the owner's test of 2026-11-01): the WHOLE dial is the page's exact colour (DialRing.Face) and has NO drop shadow and NO seats, so the
+// shadow / seat assertions this file used to make about ToolWheel are now assertions that they are GONE. The PagePlate arithmetic below is kept as
+// the record of what section 34 measured; the dial no longer stands on any of it.
+Assert("ToolWheel.Refresh paints the dial from DialRing.Ring(page ground) (60.18), not PagePlate.RingFill", wheelSrc,
+       "var ring = DialRing.Ring(pg);");
+AssertAbsent("ToolWheel has no drop shadow any more (the owner: remove the dial's shadow)", wheelSrc, "_shadow");
+AssertAbsent("ToolWheel has no ShadowBrush any more", wheelSrc, "ShadowBrush");
+AssertAbsent("ToolWheel no longer reads PagePlate.ShadowAlpha", wheelSrc, "PagePlate.ShadowAlpha");
 // (d) The three shell grounds MainWindow.ResolveGround can return. There is no
 //     way to link this method; the literals are asserted instead.
 Assert("MainWindow.ResolveGround still returns #0F0E10 / #000000 for dark", mainSrc,
@@ -87,28 +88,16 @@ Assert("Theme still defaults to Dark", File.ReadAllText(Path.Combine(root, "src"
 Assert("ThemeSource still defaults to Manual", File.ReadAllText(Path.Combine(root, "src", "Quill", "Models", "NoteModels.cs")),
        "public string ThemeSource { get; set; } = \"Manual\";");
 
-// The geometry claim PagePlate.ShadowAlpha's remarks make: every seat lies
-// wholly inside the SOLID part of the shadow, so the wash under it is flat.
-// R, RingIn, RingOut, MarkR, SeatSize are private consts in a WinUI partial;
-// they are re-derived here from the same expressions and asserted in the text.
+// The geometry the dial keeps. R, RingIn, RingOut, MarkR are private consts in a WinUI partial; they are asserted in the text.
 {
     Assert("ToolWheel.R is still 98", wheelSrc, "private const double R = 98;");
     Assert("ToolWheel.RingOut is still 1.00 * R", wheelSrc, "private const double RingOut = 1.00 * R;");
     Assert("ToolWheel.RingIn is still 0.58 * R", wheelSrc, "private const double RingIn = 0.58 * R;");
     Assert("ToolWheel.MarkBox is still 23", wheelSrc, "private const double MarkBox = 23;");
-    Assert("ToolWheel.SeatSize is still 26", wheelSrc, "private const double SeatSize = 26;");
+    AssertAbsent("ToolWheel has no seat under a mark any more (SeatSize is gone)", wheelSrc, "SeatSize");
     Assert("ToolWheel.ArcStroke is still 2.6", wheelSrc, "private const double ArcStroke = 2.6;");
     Assert("ToolWheel.MarkR is still RingIn + ArcStroke + 1.2 + MarkBox / 2", wheelSrc,
            "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;");
-    const double r = 98, ringIn = 0.58 * r, ringOut = 1.00 * r;
-    const double markR = ringIn + 2.6 + 1.2 + 23 / 2.0, seatSize = 26;
-    double shadowR = ringOut + 14;
-    double solidR = shadowR * (ringOut / shadowR) * 0.98;
-    double seatFar = markR + seatSize / 2 + 2;      // +2 for the shadow's y offset
-    Console.WriteLine($"  shadow solid to {solidR:F2} DIP | seat band {markR - seatSize / 2:F2}..{markR + seatSize / 2:F2} DIP" +
-                      $" | farthest seat point from the shadow's centre {seatFar:F2} DIP" +
-                      $" -> {(seatFar <= solidR ? "wholly inside the solid part" : "**CROSSES THE GRADIENT**")}");
-    if (seatFar > solidR) Fail("a seat reaches the shadow's gradient; the wash under it is not flat");
 }
 Console.WriteLine();
 

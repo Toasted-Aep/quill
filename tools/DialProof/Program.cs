@@ -10,24 +10,23 @@ using Disc = Quill.Controls.PanelPlacement.Disc;
 using static QuillProof.SourcePins;
 
 // =====================================================================
-// §60 (the owner's rulings of 2026-09-29 and 2026-10-29, "Dial, menus, pen
-// row"), part A: THE RADIAL DIAL. Measured against the SHIPPED arithmetic:
-// DialRing.cs and DialSize.cs are compiled in, not copied.
+// §60.18, DIAL REVAMP STAGE 1 (the owner's test of 2026-11-01 and his rulings of
+// 2026-11-01 and 2026-11-02): THE RADIAL DIAL. Measured against the SHIPPED
+// arithmetic: DialRing.cs and DialSize.cs are compiled in, not copied.
 //
-//   1. THE DISCS  (OWNER RULING 2026-10-29, U1) every pen and tool - and the
-//                 empty cell's + - sits on an opaque disc in the page's EXACT
-//                 colour, carrying a fine still single-colour grain of 4.0 L*
-//                 peak-to-peak, on the nine papers and the default page. Measured
-//                 on the BAKED BITMAP laid over each disc, at 200 % and at
-//                 160 % x 200 %.
-//   2. THE RING   keeps main's look (the shell's); what stands on it - the hover
-//                 step, the separators, the outer hairline, the size labels - is
-//                 held to literal floors on what the ring really is, on every paper
-//                 x both app themes x ThemeSource Page.
-//   3. GLYPHS, THE POPPED SECTOR AND THE + the neutral glyphs in the page's ink
-//                 >= 3:1 on the disc; the pen glyphs in their own colour, outlined
-//                 exactly where that is under 3:1; the popped sector >= 3:1 off the
-//                 ring AND off the disc riding on it; the colour arcs (U2).
+//   1. ONE FACE   the whole dial - ring and centre - is the page's EXACT colour on
+//                 every paper (a totally black page gives a totally black dial), with
+//                 the page's grain over it (4.0 L* peak-to-peak, none on a ground under
+//                 5 L*): no disc under any pen or tool, no drop shadow. Measured on the
+//                 BAKED BITMAP, at 200 % and at 160 % x 200 %.
+//   2. WHAT STANDS ON IT  the separators about 30 % as opaque as before and held to a
+//                 floor, the hover step, the outer hairline, the text and the glyphs:
+//                 literal floors on every ground, and none of it reads the app theme.
+//   3. PREVIEWS, LIGHT-UP, UNDO / REDO  a pen is its preview in its own colour with no
+//                 outline (white on white is invisible, on purpose); the selected slot
+//                 lights up in the pen's colour with a black or white preview; nothing
+//                 pops out; undo and redo are two transparent icons on the outer band,
+//                 left side.
 //   4. THE SIZE   70 % .. 160 %, the clamp, the pinch, how touch mode's 1.1
 //                 combines, the stored default, and that the DRAWN transform
 //                 follows the stored size (A5).
@@ -36,7 +35,7 @@ using static QuillProof.SourcePins;
 //                 window, panes clear of the disc.
 //   6. PERSISTENCE the new Library field loads from every older library.json.
 //   7. SOURCE PINS  deletion and gross edits to what the app calls. THEY DO NOT
-//                PROVE WIRING; the SCREEN RUN (maximized) is the wiring gate.
+//                PROVE WIRING; the owner's SCREEN CHECK is the wiring gate.
 // =====================================================================
 
 bool failed = false;
@@ -72,6 +71,9 @@ static double Num(string src, string pattern, string what)
 
 // ---- the dial's geometry, READ from the shipping source ------------------
 var wheelSrc = Src("src", "Quill", "Controls", "ToolWheel.cs");
+#if NEGATIVE_UNDO
+wheelSrc = wheelSrc.Replace("UndoMid = 284", "UndoMid = 100");        // undo moved off the left side (and onto the right)
+#endif
 var barsSrc = Src("src", "Quill", "Controls", "ChromeBars.cs");
 var menuSrc = Src("src", "Quill", "Controls", "BottomMenu.cs");
 double R = Num(wheelSrc, @"const double R = ([\d.]+);", "ToolWheel.R");
@@ -105,74 +107,120 @@ var themeSources = new (string Name, Color? Shell)[]
     ("ThemeSource Page (shell = page)",  null),
 };
 
-// =====================================================================
-// THE RING AND THE DISCS as ToolWheel.Refresh asks DialRing for them. Each wrapper
-// is where a negative control swaps in the WRONG thing, so the gates below see it.
-// =====================================================================
-DialRing.Shell ShellFor(Color page, Color? shellOpt)
+// the grounds the dial is gated on: the nine papers, the default page, and the extremes the owner's rulings name (a totally black page gives a
+// totally black dial; text and glyphs keep their floors on every one of them), the dark app shell's own ground and the mid greys at the crossover
+var grounds = papers.Concat(new (string Name, Color Ground)[]
 {
-    PageTheme.SetGrounds(shellOpt ?? page, page);
-    return DialRing.ShellNow();
+    ("black #000000", Color.FromArgb(255, 0x00, 0x00, 0x00)),
+    ("shell black #0F0E10", Color.FromArgb(255, 0x0F, 0x0E, 0x10)),
+    ("near-black #1A1A1A", Color.FromArgb(255, 0x1A, 0x1A, 0x1A)),
+    ("mid grey #767676", Color.FromArgb(255, 0x76, 0x76, 0x76)),
+    ("mid grey #808080", Color.FromArgb(255, 0x80, 0x80, 0x80)),
+    ("blue #0000FF", Color.FromArgb(255, 0x00, 0x00, 0xFF)),
+    ("red #FF0000", Color.FromArgb(255, 0xFF, 0x00, 0x00)),
+    ("white #FFFFFF", Color.FromArgb(255, 0xFF, 0xFF, 0xFF)),
+}).ToArray();
+
+// =====================================================================
+// THE DIAL as ToolWheel.Refresh asks DialRing for it. Each wrapper is where a
+// negative control swaps in the WRONG thing, so the gates below see it.
+// =====================================================================
+// The separator as it stood BEFORE stage 1: the page's ink at the least alpha from 36 that stands 12 L* off the face (literals: the oracle for "about 30% as opaque as now").
+static Color OldSeparator(Color back, Color ink)
+{
+    double l0 = PageTheme.Lightness(back);
+    for (int a = 36; a <= 255; a++)
+    {
+        var line = PageTheme.WithAlpha(ink, (byte)a);
+        if (Math.Abs(PageTheme.Lightness(PageTheme.Over(line, back)) - l0) >= 12.0) return line;
+    }
+    return PageTheme.WithAlpha(ink, 255);
 }
 
-DialRing.RingLook RingOf(Color page, Color? shellOpt)
+DialRing.RingLook RingOf(Color page)
 {
-    var s = ShellFor(page, shellOpt);
-    var r = DialRing.Ring(page, s);
-#if NEGATIVE_RING
-    // THE 2026-09-29 RING (the design 2026-10-29 reverses): the PAGE's colour, opaque, on every paper
-    return r with { Fill = DialRing.Fill(page) };
-#elif NEGATIVE_HOVER
-    // the shell's ink at main's own alpha, whatever the ring is: 1.1 L* over a white page under the dark shell
-    var wash = PageTheme.WithAlpha(s.OnSurface, s.Dark ? DialRing.HoverAlphaDark0 : DialRing.HoverAlphaLight0);
-    return r with { Hover = s.Dark ? wash : Over(wash, r.Backdrop) };
-#elif NEGATIVE_INK
-    // the shell's ink on the ring whatever the ring is (main's size digits: near-white on a white page)
-    return r with { Ink = s.OnSurface };
-#elif NEGATIVE_SEP
-    // main's separator, unfloored: the shell's ink at alpha 36
-    return r with { Separator = PageTheme.WithAlpha(s.OnSurface, 36) };
-#elif NEGATIVE_POP
-    // main's popped sector, whatever it stands on: the shell's ink
-    return r with { PopFill = s.OnSurface };
+    var r = DialRing.Ring(page);
+#if NEGATIVE_SEP
+    // the separator as it was before stage 1: not 30% of it
+    return r with { Separator = OldSeparator(r.Face, r.Ink) };
+#elif NEGATIVE_FAINT
+    // a separator too faint to see on any paper
+    return r with { Separator = PageTheme.WithAlpha(r.Ink, 1) };
+#elif NEGATIVE_THEME
+    // the dial keyed to the app theme again: the shell's ground as the dial's colour
+    return r with { Face = PageTheme.Ground };
 #else
     return r;
 #endif
 }
 
-Color DiscFillOf(Color page)
+Color FaceOf(Color page)
 {
-#if NEGATIVE_DISC
-    return PagePlate.Seat(page);                                // the first rounds' disc: a different page TONE
+#if NEGATIVE_FACE
+    return PagePlate.Of(page, PagePlate.Tint);                  // the old centre disc: a tone of the page, not its colour
 #else
-    return DialRing.Fill(page);
+    return DialRing.Face(page);
 #endif
 }
 
-int PeakOf(Color page)
+byte[] BakeOf(Color page, int px)
 {
 #if NEGATIVE_GRAIN
-    return 0;                     // a flat disc: no tooth at all
+    return new byte[px * px * 4];                               // no overlay at all: a flat dial, no tooth
+#elif NEGATIVE_BLACK
+    return LiftedBake(page, px);                                // the grain lifted onto every ground, black included
 #else
-    return DialRing.Discs(page).PeakAlpha;
+    return DialRing.BakeFace(page, px);
+#endif
+}
+#if NEGATIVE_BLACK
+static byte[] LiftedBake(Color page, int px)
+{
+    int peak = DialRing.GrainPeakAlpha(page);
+    if (peak == 0) peak = 12;                                   // only the grounds that take no grain are lifted
+    bool light = !DialRing.GrainDarkens(page) || DialRing.GrainPeakAlpha(page) == 0;
+    var buf = new byte[px * px * 4];
+    double c = px / 2.0;
+    for (int y = 0; y < px; y++)
+        for (int x = 0; x < px; x++)
+        {
+            double d = Math.Sqrt((x + 0.5 - c) * (x + 0.5 - c) + (y + 0.5 - c) * (y + 0.5 - c));
+            double cover = Math.Clamp(c - d + 0.5, 0, 1);
+            if (cover <= 0) continue;
+            int a = (int)Math.Round(DialRing.GrainLevel(x, y, peak) * cover);
+            if (a == 0) continue;
+            int i = (y * px + x) * 4;
+            byte v = light ? (byte)a : (byte)0;
+            buf[i] = v; buf[i + 1] = v; buf[i + 2] = v; buf[i + 3] = (byte)a;
+        }
+    return buf;
+}
+#endif
+
+Color LightUpOf(Color page, Color? pen)
+{
+#if NEGATIVE_LIGHT
+    return Color.FromArgb(255, 0xD9, 0x77, 0x57);               // a fixed accent, not the selected pen's colour
+#else
+    return DialRing.LightUp(page, pen);
+#endif
+}
+
+Color PreviewInkOf(Color pen, bool selected)
+{
+#if NEGATIVE_SELINK
+    return Color.FromArgb(255, pen.R, pen.G, pen.B);            // the selected preview stays in the pen's colour, on a slice that IS that colour
+#else
+    return DialRing.PreviewInk(pen, selected);
 #endif
 }
 
 Color GlyphInkOf(Color page)
 {
 #if NEGATIVE_GLYPH
-    return Color.FromArgb(255, 0xF2, 0xF2, 0xF2);               // the dark shell's ink on every paper
+    return Color.FromArgb(255, 0xF2, 0xF2, 0xF2);               // one fixed light ink on every paper
 #else
-    return DialRing.Discs(page).Ink;
-#endif
-}
-
-(Color Fill, Color? Outline) PenGlyphOf(Color page, Color pen)
-{
-#if NEGATIVE_OUTLINE
-    return (pen, null);                                         // the pen's colour with no outline, on any disc
-#else
-    return DialRing.PenGlyph(page, pen);
+    return DialRing.Ring(page).GlyphInk;
 #endif
 }
 
@@ -272,22 +320,34 @@ double PinchOf(double start, double d0, double d1)
 #endif
 }
 
-#if NEGATIVE_RING
-Console.WriteLine("***NEGATIVE CONTROL: the ring in the page's colour (the 2026-09-29 design the 2026-10-29 ruling reverses)***");
-#elif NEGATIVE_DISC
-Console.WriteLine("***NEGATIVE CONTROL: the discs in a tone of the page, not its exact colour***");
+#if NEGATIVE_FACE
+Console.WriteLine("***NEGATIVE CONTROL: the dial's fill is a tone of the page (the old centre disc), not its exact colour***");
+#elif NEGATIVE_BLACK
+Console.WriteLine("***NEGATIVE CONTROL: the grain is lifted onto every ground, so a black page gets a grey dial***");
 #elif NEGATIVE_GRAIN
-Console.WriteLine("***NEGATIVE CONTROL: discs with no grain***");
-#elif NEGATIVE_HOVER
-Console.WriteLine("***NEGATIVE CONTROL: the hover wash in the shell's ink at main's own alpha***");
-#elif NEGATIVE_INK
-Console.WriteLine("***NEGATIVE CONTROL: the size digits in the shell's ink whatever the ring is***");
+Console.WriteLine("***NEGATIVE CONTROL: a dial with no grain***");
 #elif NEGATIVE_SEP
-Console.WriteLine("***NEGATIVE CONTROL: main's separator, not held to a floor***");
+Console.WriteLine("***NEGATIVE CONTROL: the separator as it was before stage 1 (alpha 36 up to 12 L*), not 30% of it***");
+#elif NEGATIVE_FAINT
+Console.WriteLine("***NEGATIVE CONTROL: a separator too faint to see on any paper***");
+#elif NEGATIVE_THEME
+Console.WriteLine("***NEGATIVE CONTROL: the dial keyed to the app theme again (the shell's ground)***");
+#elif NEGATIVE_LIGHT
+Console.WriteLine("***NEGATIVE CONTROL: the selected slot lights up in a fixed accent, not the pen's colour***");
+#elif NEGATIVE_SELINK
+Console.WriteLine("***NEGATIVE CONTROL: the selected pen's preview stays in the pen's colour on a slice of that colour***");
 #elif NEGATIVE_GLYPH
 Console.WriteLine("***NEGATIVE CONTROL: neutral glyphs in one fixed light ink***");
+#elif NEGATIVE_DISC
+Console.WriteLine("***NEGATIVE CONTROL: a seat (disc) under the pens and tools is back in the source***");
+#elif NEGATIVE_SHADOW
+Console.WriteLine("***NEGATIVE CONTROL: the dial's drop shadow is back in the source***");
+#elif NEGATIVE_POP
+Console.WriteLine("***NEGATIVE CONTROL: the popped sector is back in the source***");
 #elif NEGATIVE_OUTLINE
-Console.WriteLine("***NEGATIVE CONTROL: pen glyphs never outlined***");
+Console.WriteLine("***NEGATIVE CONTROL: a pen preview is given an outline in the source***");
+#elif NEGATIVE_UNDO
+Console.WriteLine("***NEGATIVE CONTROL: undo is moved off the left side of the outer band***");
 #elif NEGATIVE_ARC
 Console.WriteLine("***NEGATIVE CONTROL: the colour arc at 58 % of its slice with round caps (11.2 item 9)***");
 #elif NEGATIVE_CLAMP
@@ -323,42 +383,39 @@ Console.WriteLine("***NEGATIVE CONTROL: the dial's transform is only written whe
 #endif
 
 // =====================================================================
-// 1. THE DISCS: the page's exact colour, opaque, plus the grain
+// 1. THE WHOLE DIAL IS THE PAGE'S EXACT COLOUR - ring and centre, no discs, no shadow
 // =====================================================================
-double seatSize = Num(wheelSrc, @"const double SeatSize = ([\d.]+);", "ToolWheel.SeatSize");
-Console.WriteLine("== 1. EVERY PEN AND TOOL SITS ON A DISC IN THE PAGE'S EXACT COLOUR PLUS A 4 L* GRAIN, ON EVERY PAPER (owner ruling 2026-10-29, U1) ==");
-Console.WriteLine("measure: L* of each texel of the baked overlay composited over the page colour; the SPREAD is max - min over the disc's");
-Console.WriteLine("interior texels (target 4.0, gated 3.5..4.5 - the compositor works in bytes), sigma its standard deviation, shift the mean's");
-Console.WriteLine($"distance from the page's own L*. The bitmap is baked at one texel per physical pixel: {(int)Math.Round(seatSize * 1.0 * 2.0)} px at 100 % x 200 %, {(int)Math.Round(seatSize * 1.6 * 2.0)} at 160 % x 200 %.");
+const double GrainFlatGate = 5.0;     // literals: a ground under 5 L* takes no grain at all; the grain's spread is 4.0 L*
+Console.WriteLine("== 1. THE WHOLE DIAL (RING AND CENTRE) IS THE PAGE'S EXACT COLOUR ON EVERY PAPER (owner's test 2026-11-01, ruling 2026-11-02) ==");
+Check(DialRing.GrainFlatBelow == GrainFlatGate && DialRing.GrainSpread == 4.0, "DialRing's grain constants are the literals gated here: spread 4.0 L*, none on a ground under 5 L*");
+Console.WriteLine("The face is the page's own colour byte for byte (alpha 255), on the nine papers, the default page and the extremes (black, white, mid greys, the");
+Console.WriteLine("dark app shell's #0F0E10). The page's grain lies over it as ONE bitmap, baked at one texel per physical pixel: measured as the L* of each texel of");
+Console.WriteLine("the baked overlay composited over the page colour - the SPREAD is max - min over the interior (target 4.0, gated 3.5..4.5; the compositor works in");
+Console.WriteLine("bytes), sigma its standard deviation, shift the mean's distance from the page's own L*. A ground under 5 L* bakes NO grain: every texel is the page's");
+Console.WriteLine($"colour exactly, so a black page is black in every pixel. The bitmap is the whole dial: {(int)Math.Round(ringOut * 2 * 1.0 * 2.0)} px at 100 % x 200 %, {(int)Math.Round(ringOut * 2 * 1.6 * 2.0)} at 160 % x 200 %.");
 Console.WriteLine();
-Console.WriteLine("| paper | page | disc fill | ink | peak alpha | spread @200% | sigma | mean shift | spread @160% | single colour | still | outside disc clear |");
-Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
+Console.WriteLine("| ground | page | dial fill | grain | ink | peak alpha | spread @200% | sigma | mean shift | spread @160% | single colour | still | outside the dial clear |");
+Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
 var bakeMs = new List<double>();
-foreach (var (name, pg) in papers)
+foreach (var (name, pg) in grounds)
 {
-    var fill = DiscFillOf(pg);
+    var fill = FaceOf(pg);
     bool same = fill.A == 255 && fill.R == pg.R && fill.G == pg.G && fill.B == pg.B;
-    if (!same) Fail($"{name}: the disc's fill is {Hex(fill)} (alpha {fill.A}), not the page's own {Hex(pg)} exactly");
+    if (!same) Fail($"{name}: the dial's fill is {Hex(fill)} (alpha {fill.A}), not the page's own {Hex(pg)} exactly");
 
+    bool flat = L(pg) < GrainFlatGate;                           // the literal rule, not DialRing's answer
     double rs = 2.0;
     double[] spreads = new double[2];
-    bool single = true, still = true, clearOutside = true;
+    bool single = true, still = true, clearOutside = true, lifted = false;
     double sigma = 0, shift = 0;
     double scale = 1;
     for (int k = 0; k < 2; k++, scale = 1.6)
     {
-        int px = (int)Math.Round(seatSize * scale * rs);
-        byte[] tile;
+        int px = (int)Math.Round(ringOut * 2 * scale * rs);
         var sw = Stopwatch.StartNew();
-#if NEGATIVE_GRAIN
-        tile = new byte[px * px * 4];                    // no overlay at all
-#else
-        tile = DialRing.BakeDisc(pg, px);
-#endif
+        byte[] tile = BakeOf(pg, px);
         sw.Stop(); bakeMs.Add(sw.Elapsed.TotalMilliseconds);
-#if !NEGATIVE_GRAIN
-        if (!tile.AsSpan().SequenceEqual(DialRing.BakeDisc(pg, px))) still = false;
-#endif
+        if (!tile.AsSpan().SequenceEqual(BakeOf(pg, px))) still = false;
         double c = px / 2.0, rout = px / 2.0;
         double lo = double.MaxValue, hi = double.MinValue, sum = 0, sum2 = 0; long n = 0;
         double l0 = L(pg);
@@ -368,197 +425,280 @@ foreach (var (name, pg) in papers)
             {
                 int i = (y * px + x) * 4;
                 byte b = tile[i], g = tile[i + 1], r = tile[i + 2], a = tile[i + 3];
+                if (flat) { if (a != 0 || b != 0 || g != 0 || r != 0) lifted = true; continue; }
                 double d = Math.Sqrt((x + 0.5 - c) * (x + 0.5 - c) + (y + 0.5 - c) * (y + 0.5 - c));
                 bool interior = d <= rout - 1.5;
                 if (d > rout + 1) { if (a != 0) clearOutside = false; continue; }
                 if (!(b == g && g == r)) single = false;
                 if (a > 0 && (ink ? r != 0 : r != a)) single = false;     // one ink: all black, or all white
                 if (!interior) continue;
-                double v = L(DialRing.Seen(pg, b, g, r, a));
+                double v = a == 0 ? l0 : L(DialRing.Seen(pg, b, g, r, a));
                 lo = Math.Min(lo, v); hi = Math.Max(hi, v); sum += v; sum2 += v * v; n++;
             }
-        double mean = sum / n;
-        spreads[k] = hi - lo;
-        if (k == 0) { sigma = Math.Sqrt(Math.Max(0, sum2 / n - mean * mean)); shift = Math.Abs(mean - l0); }
+        if (!flat)
+        {
+            double mean = sum / n;
+            spreads[k] = hi - lo;
+            if (k == 0) { sigma = Math.Sqrt(Math.Max(0, sum2 / n - mean * mean)); shift = Math.Abs(mean - l0); }
+        }
     }
-    bool okSpread = spreads[0] >= 3.5 && spreads[0] <= 4.5 && spreads[1] >= 3.5 && spreads[1] <= 4.5;
+    bool okSpread = flat || (spreads[0] >= 3.5 && spreads[0] <= 4.5 && spreads[1] >= 3.5 && spreads[1] <= 4.5);
+    if (lifted) Fail($"{name}: the ground is under 5 L* and must show the page's exact colour in every pixel, but the bitmap lifts it (a grey on a black page)");
     if (!okSpread) Fail($"{name}: the grain's spread is {spreads[0]:F2} L* at 200 % and {spreads[1]:F2} L* at 160 % x 200 %, not 4.0 +- 0.5");
     if (!single) Fail($"{name}: the grain is not ONE colour (a texel is not the one ink)");
     if (!still) Fail($"{name}: two bakes differ - the grain is not still");
-    if (!clearOutside) Fail($"{name}: the overlay paints outside the disc");
-    string inkName = DialRing.GrainDarkens(pg) ? "black" : "white";
-    Console.WriteLine($"| {name} | `{Hex(pg)}` L* {L(pg):F1} | `{Hex(fill)}` {(same ? "(exact)" : "**NOT THE PAGE**")} | {inkName} | {PeakOf(pg)} | {spreads[0]:F2} L* | {sigma:F2} | {shift:F2} L* | {spreads[1]:F2} L* | {(single ? "yes" : "NO")} | {(still ? "yes" : "NO")} | {(clearOutside ? "yes" : "NO")} |{(same && okSpread && single && still && clearOutside ? "" : "  <- FAILS")}");
+    if (!clearOutside) Fail($"{name}: the overlay paints outside the dial");
+    string inkName = flat ? "-" : DialRing.GrainDarkens(pg) ? "black" : "white";
+    string spread0 = flat ? "none" : $"{spreads[0]:F2} L*", spread1 = flat ? "none" : $"{spreads[1]:F2} L*";
+    bool rowOk = same && okSpread && single && still && clearOutside && !lifted;
+    Console.WriteLine($"| {name} | `{Hex(pg)}` L* {L(pg):F1} | `{Hex(fill)}` {(same ? "(exact)" : "**NOT THE PAGE**")} | {(flat ? "none (flat)" : "yes")} | {inkName} | {(flat ? "0" : DialRing.Ring(pg).PeakAlpha.ToString())} | {spread0} | {sigma:F2} | {shift:F2} L* | {spread1} | {(single ? "yes" : "NO")} | {(still ? "yes" : "NO")} | {(clearOutside ? "yes" : "NO")} |{(rowOk ? "" : "  <- FAILS")}");
 }
 Console.WriteLine();
-Console.WriteLine($"  bake cost (once per colour and size, then cached; one bitmap shared by the ten discs): {bakeMs.Min():F2} to {bakeMs.Max():F2} ms over {bakeMs.Count} bakes (this PC, Release)");
-Console.WriteLine("  A disc is the page's colour on every paper in the table above - Plain White included - and never a tone of it: the fill takes the PAGE ground and no theme source.");
-Console.WriteLine();
-
-// =====================================================================
-// 2. THE RING keeps main's look; what stands on it is held to literal floors
-// =====================================================================
-Console.WriteLine("== 2. THE RING KEEPS MAIN'S LOOK (THE SHELL'S): hover, separators, outer hairline, labels ==");
-// the gates are LITERALS: a mutant that lowers DialRing's constant must not lower the gate with it
-const double HoverGate = 4.5, SepGate = 12.0, EdgeGate = 22.0, TextGate = 4.5, GlyphGate = 3.0, PopGate = 2.8;
-Check(DialRing.HoverFloor == HoverGate && DialRing.SeparatorFloor == SepGate && DialRing.EdgeFloor == EdgeGate && DialRing.TextFloor == TextGate
-      && DialRing.GlyphFloor == GlyphGate && DialRing.PopFloor == PopGate,
-      "DialRing's floors are the literals gated here: hover 4.5 L*, separator 12 L*, outer hairline 22 L*, label 4.5:1, glyph 3:1, popped sector 2.8:1 (3:1 but for one case, see section 3)");
-Check(PageTheme.TextFloor == TextGate, "PageTheme.TextFloor is the literal 4.5 (the status line, links, captions and Settings words are held to it)");
-Console.WriteLine($"floors: hover step >= {HoverGate} L*; a separator {SepGate} L* (the screen measured 9.0 to 10.6 against a model of 10 on Blueprint and Brown Paper: A2) and the outer hairline");
-Console.WriteLine($"{EdgeGate} L* off what the ring REALLY is (the page under the dial's shadow under a dark shell, the shell's grey under a light one); a size label >= {TextGate}:1.");
-Console.WriteLine();
-Console.WriteLine("| paper | app theme | ring | hover step | separator dL* | edge dL* | ink | label | ink is the shell's (= main) |");
-Console.WriteLine("|---|---|---|---|---|---|---|---|---|");
-double minHover = 99, minSep = 99, minEdge = 99, minLabel = 99;
-string minHoverAt = "", minSepAt = "", minEdgeAt = "", minLabelAt = "";
-int sameAsMain = 0, ringCases = 0;
-var pinnedFills = new Dictionary<string, string>();
-foreach (var (name, pg) in papers)
+Console.WriteLine($"  bake cost (once per colour and size, then cached; ONE bitmap for the whole dial): {bakeMs.Min():F2} to {bakeMs.Max():F2} ms over {bakeMs.Count} bakes (this PC, Release)");
 {
-    foreach (var (sname, shellOpt) in themeSources)
-    {
-        var r = RingOf(pg, shellOpt);
-        var s = DialRing.ShellNow();
-        var back = r.Backdrop;
-        var hover = r.Hover;
-        double step = Math.Abs(L(Over(hover, back)) - L(back));
-        double sepStep = Math.Abs(L(Over(r.Separator, back)) - L(back));
-        double edgeStep = Math.Abs(L(Over(r.Edge, back)) - L(back));
-        double labelWorst = Ratio(r.Ink, back);
-        bool mine = r.Ink.Equals(s.OnSurface);
-        ringCases++; if (mine) sameAsMain++;
-        string at = $"{name}, {sname}";
-        if (step < minHover) { minHover = step; minHoverAt = at; }
-        if (sepStep < minSep) { minSep = sepStep; minSepAt = at; }
-        if (edgeStep < minEdge) { minEdge = edgeStep; minEdgeAt = at; }
-        if (labelWorst < minLabel) { minLabel = labelWorst; minLabelAt = at; }
-        bool bad = step < HoverGate || sepStep < SepGate - 0.05 || edgeStep < EdgeGate - 0.05 || labelWorst < TextGate;
-        if (step < HoverGate) Fail($"{at}: the hover wash moves a sector only {step:F2} L* (floor {HoverGate})");
-        if (sepStep < SepGate - 0.05) Fail($"{at}: a separator stands only {sepStep:F2} L* off the ring (floor {SepGate})");
-        if (edgeStep < EdgeGate - 0.05) Fail($"{at}: the outer hairline stands only {edgeStep:F2} L* off the ring (floor {EdgeGate})");
-        if (labelWorst < TextGate) Fail($"{at}: a size label is {labelWorst:F2}:1 on the ring (floor {TextGate})");
-        // THE RING IS NOT THE PAGE'S COLOUR (the reversal): never an opaque fill that is the page's own colour, and under a pinned shell the same
-        // fill on every paper (it follows the shell, not the paper); a dark shell has no fill at all (main).
-        bool pageColoured = r.Fill.A == 255 && r.Fill.R == pg.R && r.Fill.G == pg.G && r.Fill.B == pg.B;
-        if (pageColoured) Fail($"{at}: the ring's fill is the page's own colour {Hex(pg)} - the 2026-09-29 design the 2026-10-29 ruling reverses");
-        if (shellOpt != null)
-        {
-            string key = sname, val = r.Fill.A == 0 ? "transparent" : Hex(r.Fill);
-            if (pinnedFills.TryGetValue(key, out var was)) { if (was != val) Fail($"{at}: the ring's fill {val} differs from {was} on another paper under the same pinned shell - it should follow the shell"); }
-            else pinnedFills[key] = val;
-            if (s.Dark && r.Fill.A != 0) Fail($"{at}: a dark shell has a ring fill {Hex(r.Fill)} - main leaves it transparent");
-            if (!s.Dark && r.Fill.A != 255) Fail($"{at}: a light shell has a transparent ring - main gives it the shell's grey");
-        }
-        Console.WriteLine($"| {name} | {sname} | {(r.Fill.A == 0 ? "transparent over the page and the shadow `" + Hex(back) + "`" : "`" + Hex(r.Fill) + "`")} | {step:F2} L* | {sepStep:F1} | {edgeStep:F1} | `{Hex(r.Ink)}` | {labelWorst:F2}:1 | {(mine ? "yes" : "no")} |{(bad || pageColoured ? "  <- FAILS" : "")}");
-    }
+    var blackGround = Color.FromArgb(255, 0, 0, 0);
+    int px = 392; var tile = BakeOf(blackGround, px);
+    bool allBlack = FaceOf(blackGround).Equals(blackGround);
+    for (int i = 0; i < tile.Length && allBlack; i += 4)
+        if (!DialRing.Seen(blackGround, tile[i], tile[i + 1], tile[i + 2], tile[i + 3]).Equals(blackGround)) allBlack = false;
+    Check(allBlack, "A TOTALLY BLACK PAGE GIVES A TOTALLY BLACK DIAL: the face is #000000 and every texel of the baked overlay composites to #000000 (never a lifted grey)");
+    var whiteGround = Color.FromArgb(255, 255, 255, 255);
+    Check(FaceOf(whiteGround).Equals(whiteGround), "and a totally white page a totally white dial (the face is #FFFFFF)");
 }
-Console.WriteLine();
-Console.WriteLine($"  weakest hover step {minHover:F2} L* ({minHoverAt}); weakest separator {minSep:F2} L* ({minSepAt}); weakest outer hairline {minEdge:F2} L* ({minEdgeAt}); weakest label {minLabel:F2}:1 ({minLabelAt})");
-Console.WriteLine($"  the ring's ink is the shell's own OnSurface (main's, unchanged) in {sameAsMain} of {ringCases} (paper, app theme) cases; in the rest the shell's ink does not hold 4.5:1 on what the ring really is");
-Console.WriteLine("  (the default dark shell over WHITE paper: near-white digits on a near-white ring, which main shipped) and the page's ink stands in.");
-Check(sameAsMain > 0 && sameAsMain < ringCases, "the shell's ink is kept wherever it is legible and replaced only where it is not");
 Console.WriteLine();
 
 // =====================================================================
-// 3. GLYPHS, THE POPPED SECTOR, THE + AND THE COLOUR ARCS
+// 2. WHAT STANDS ON THE FACE: literal floors on every ground; none of it reads the app theme
 // =====================================================================
-Console.WriteLine("== 3. GLYPHS ON THE DISC, THE POPPED SECTOR, THE EMPTY + AND THE COLOUR ARCS ==");
-Console.WriteLine($"Neutral glyphs (eraser, lasso, text, the others) are the PAGE's ink, >= {GlyphGate}:1 on the disc at BOTH ends of the grain. A pen glyph keeps the pen's own colour and gets the");
-Console.WriteLine($"white-or-black outline (branch penicon-outline-contrast 9267a9e) EXACTLY where that colour is under {GlyphGate}:1 on the disc: the silhouette then reads off the outline (>= {GlyphGate}:1).");
-Console.WriteLine($"The empty cell's + is the glyph ink at its opacity, >= {GlyphGate}:1. The popped sector is >= {PopGate}:1 off the ring it is pulled out of AND off the disc riding on it.");
+Console.WriteLine("== 2. WHAT STANDS ON THE FACE: separators at 30%, the hover step, the outer hairline, text and glyphs - literal floors on every ground ==");
+// the gates are LITERALS: a mutant that lowers DialRing's constant must not lower the gate with it
+const double HoverGate = 4.5, SepGate = 3.5, EdgeGate = 22.0, TextGate = 4.5, GlyphGate = 3.0, ToolLightGate = 15.0;
+const double ShareLo = 0.20, ShareHi = 0.42, ShareHiExtreme = 0.55;     // the nine papers and the default page: about 30%; a saturated primary needs more alpha to stand its floor off
+Check(DialRing.HoverFloor == HoverGate && DialRing.EdgeFloor == EdgeGate && DialRing.TextFloor == TextGate && DialRing.GlyphFloor == GlyphGate
+      && DialRing.ToolLightFloor == ToolLightGate && DialRing.SeparatorFloor >= SepGate && DialRing.SeparatorFloor <= 12.0 * 0.30 + 1e-9 && DialRing.SeparatorShare == 0.30,
+      "DialRing's floors are the literals gated here: hover 4.5 L*, outer hairline 22 L*, label 4.5:1, glyph 3:1, a tool's light-up 15 L*; the separator is held to a floor (3.5 L* gated, 3.6 aimed = 30% of the old 12) and its share is 0.30");
+Check(PageTheme.TextFloor == TextGate, "PageTheme.TextFloor is the literal 4.5 (the status line, links, captions and Settings words are held to it)");
+Console.WriteLine($"floors: a separator >= {SepGate} L* off the face on every ground (a FLOOR, not a fixed alpha) and its alpha {ShareLo:0.##}..{ShareHi:0.##} of what the pre-stage-1 line needed (alpha 36 up to 12 L*:");
+Console.WriteLine($"the owner: \"about 30% as opaque as now\"); hover step >= {HoverGate} L*; the outer hairline {EdgeGate} L*; a size label and a centre readout >= {TextGate}:1 and a glyph >= {GlyphGate}:1 at BOTH ends of the grain.");
 Console.WriteLine();
+Console.WriteLine("| ground | separator alpha now -> new | share | separator dL* | hover step | edge dL* | text ink | label (flat / grain peak) | glyph ink | glyph (flat / peak) | + opacity | + worst |");
+Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
+double minSep = 99, minHover = 99, minEdge = 99, minLabel = 99, minGlyph = 99, minPlus = 99, minShare = 99, maxShare = 0;
+string minSepAt = "", minHoverAt = "", minEdgeAt = "", minLabelAt = "", minGlyphAt = "", minPlusAt = "", minShareAt = "", maxShareAt = "";
+int groundIx = -1;
+foreach (var (name, pg) in grounds)
+{
+    groundIx++;
+    bool isPaper = groundIx < papers.Length;
+    double shareHi = isPaper ? ShareHi : ShareHiExtreme;
+    var r = RingOf(pg);
+    var back = FaceOf(pg);
+    var peak = DialRing.GrainAt(pg, DialRing.Ring(pg).PeakAlpha);
+    double sepStep = Math.Abs(L(Over(r.Separator, back)) - L(back));
+    double hoverStep = Math.Abs(L(Over(r.Hover, back)) - L(back));
+    double edgeStep = Math.Abs(L(Over(r.Edge, back)) - L(back));
+    double lf = Ratio(r.Ink, back), lp = Ratio(r.Ink, peak), lw = Math.Min(lf, lp);
+    var glyph = GlyphInkOf(pg);
+    double gf = Ratio(glyph, back), gp = Ratio(glyph, peak), gw = Math.Min(gf, gp);
+    var nowSep = OldSeparator(back, r.Ink);
+    double share = r.Separator.A / (double)nowSep.A;
+    double po = PlusOf(pg);
+    var plusInk = PageTheme.WithAlpha(glyph, (byte)Math.Round(255 * po));
+    double pw = Math.Min(Ratio(Over(plusInk, back), back), Ratio(Over(plusInk, peak), peak));
+    if (sepStep < minSep) { minSep = sepStep; minSepAt = name; }
+    if (hoverStep < minHover) { minHover = hoverStep; minHoverAt = name; }
+    if (edgeStep < minEdge) { minEdge = edgeStep; minEdgeAt = name; }
+    if (lw < minLabel) { minLabel = lw; minLabelAt = name; }
+    if (gw < minGlyph) { minGlyph = gw; minGlyphAt = name; }
+    if (pw < minPlus) { minPlus = pw; minPlusAt = name; }
+    if (share < minShare) { minShare = share; minShareAt = name; }
+    if (share > maxShare) { maxShare = share; maxShareAt = name; }
+    bool bad = sepStep < SepGate - 0.05 || share < ShareLo || share > shareHi || hoverStep < HoverGate || edgeStep < EdgeGate - 0.05 || lw < TextGate || gw < GlyphGate - 1e-9 || pw < GlyphGate - 0.005;
+    if (sepStep < SepGate - 0.05) Fail($"{name}: a separator stands only {sepStep:F2} L* off the face (floor {SepGate}) - it must stay visible on every paper");
+    if (share < ShareLo || share > shareHi) Fail($"{name}: the separator's alpha is {share * 100:0} % of the old line's ({r.Separator.A} against {nowSep.A}), not about 30 % ({ShareLo * 100:0}..{shareHi * 100:0})");
+    if (hoverStep < HoverGate) Fail($"{name}: the hover wash moves a slice only {hoverStep:F2} L* (floor {HoverGate})");
+    if (edgeStep < EdgeGate - 0.05) Fail($"{name}: the outer hairline stands only {edgeStep:F2} L* off the face (floor {EdgeGate})");
+    if (lw < TextGate) Fail($"{name}: text {Hex(r.Ink)} is {lw:F2}:1 on the dial (floor {TextGate}) - flat {lf:F2}, grain peak {lp:F2}");
+    if (gw < GlyphGate - 1e-9) Fail($"{name}: a neutral glyph {Hex(glyph)} is {gw:F2}:1 on the dial (floor {GlyphGate}) - flat {gf:F2}, grain peak {gp:F2}");
+    if (pw < GlyphGate - 0.005) Fail($"{name}: the empty cell's + is {pw:F2}:1 on the dial (floor {GlyphGate}) at {po * 100:0} % opacity");
+    Console.WriteLine($"| {name} | {nowSep.A} -> {r.Separator.A} | {share * 100:0} % | {sepStep:F1} | {hoverStep:F2} L* | {edgeStep:F1} | `{Hex(r.Ink)}` | {lf:F2} / {lp:F2}:1 | `{Hex(glyph)}` | {gf:F2} / {gp:F2}:1 | {po * 100:0} % | {pw:F2}:1 |{(bad ? "  <- FAILS" : "")}");
+}
+Console.WriteLine();
+Console.WriteLine($"  weakest separator {minSep:F2} L* ({minSepAt}); share of the old line {minShare * 100:0} % ({minShareAt}) to {maxShare * 100:0} % ({maxShareAt}); weakest hover step {minHover:F2} L* ({minHoverAt}); weakest outer hairline {minEdge:F2} L* ({minEdgeAt})");
+Console.WriteLine($"  weakest text {minLabel:F2}:1 ({minLabelAt}); weakest neutral glyph {minGlyph:F2}:1 ({minGlyphAt}); weakest empty + {minPlus:F2}:1 ({minPlusAt})");
+{
+    // THE DIAL READS NO APP THEME: the look for a page colour is the same whatever the shell is pinned to (dark, light, or the page itself).
+    int diff = 0;
+    foreach (var (name, pg) in grounds)
+    {
+        PageTheme.SetGrounds(pg, pg);
+        var baseline = RingOf(pg);
+        foreach (var (sname, shellOpt) in themeSources)
+        {
+            PageTheme.SetGrounds(shellOpt ?? pg, pg);
+            if (!RingOf(pg).Equals(baseline)) { diff++; Fail($"{name}: the dial's look changes with the app theme ({sname}) - the theme colours the top bar only"); }
+        }
+    }
+    Check(diff == 0, $"the dial's whole look is the same under every app theme source ({grounds.Length} grounds x {themeSources.Length} shells): the theme colours the top bar only, the dial follows the page");
+}
+Console.WriteLine();
+
+// =====================================================================
+// 3. PEN PREVIEWS, THE LIGHT-UP, AND UNDO / REDO ON THE OUTER BAND
+// =====================================================================
+Console.WriteLine("== 3. PEN PREVIEWS (D1), THE SELECTED SLOT LIGHTS UP IN THE PEN'S COLOUR (D6), UNDO / REDO ON THE OUTER BAND (D3) ==");
 var penColours = new List<string>();
 {
     var qm = Regex.Match(Src("src", "Quill", "MainWindow.xaml.cs"), @"QuickColors\s*=\s*\{([^}]*)\}");
     if (!qm.Success) throw new InvalidOperationException("source pin broken: MainWindow.QuickColors");
     foreach (Match m in Regex.Matches(qm.Groups[1].Value, "#[0-9A-Fa-f]{6}")) penColours.Add(m.Value.ToUpperInvariant());
-    foreach (var extra in new[] { "#3A3A38", "#2E7D6B" }) if (!penColours.Contains(extra)) penColours.Add(extra);     // Graphite and Teal: the pen-colour sheet's others
+    // Graphite and Teal (the pen-colour sheet's others) and the scratch library's six pens: White, Black, Blue, Brown, Grey, Crimson;
+    // plus light, dark and MID colours either side of the white/black crossover (luminance 0.179, #767676)
+    foreach (var extra in new[] { "#3A3A38", "#2E7D6B", "#FFFFFF", "#000000", "#1F4FD8", "#8B5A2B", "#808080", "#DC143C",
+                                  "#767676", "#777777", "#757575", "#7F7F7F", "#8C8C8C", "#FFE08A", "#0A1A3C", "#2E80C2" })
+        if (!penColours.Contains(extra)) penColours.Add(extra);
 }
 static Color Parse6(string hex) => Color.FromArgb(255, Convert.ToByte(hex.Substring(1, 2), 16), Convert.ToByte(hex.Substring(3, 2), 16), Convert.ToByte(hex.Substring(5, 2), 16));
-Console.WriteLine($"({penColours.Count} pen colours: the dial's QuickColors plus Graphite and Teal)");
+// an INDEPENDENT oracle for black-or-white: WCAG relative luminance written out here, not DialRing's or PageTheme's
+static double Lin(byte v) { double c = v / 255.0; return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4); }
+static double Lum(Color c) => 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+static double Wcag(Color a, Color b) { double x = Lum(a), y = Lum(b); return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); }
+var white = Color.FromArgb(255, 255, 255, 255);
+var blackInk = Color.FromArgb(255, 0, 0, 0);
+Console.WriteLine($"({penColours.Count} pen colours: the dial's QuickColors, Graphite, Teal, the scratch library's six, and mid colours either side of #767676)");
 Console.WriteLine();
-Console.WriteLine("| paper | glyph ink | on flat | on grain peak | + opacity | + worst | pens outlined | outline ink | worst UNOUTLINED pen | worst outlined silhouette |");
-Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|");
-int totalPairs = 0, totalOutlined = 0;
-double worstGlyph = 99, worstPlus = 99, worstPenFree = 99, worstPenOut = 99;
-string worstGlyphAt = "", worstPlusAt = "", worstPenFreeAt = "", worstPenOutAt = "";
-foreach (var (name, pg) in papers)
+
+// ---- D6: the selected slot lights up in the PEN'S colour; its preview is black or white, whichever contrasts more ----
 {
-    var flat = DiscFillOf(pg);
-    var peak = DialRing.GrainAt(pg, PeakOf(pg));
-    var ink = GlyphInkOf(pg);
-    double gf = Ratio(ink, flat), gp = Ratio(ink, peak), gw = Math.Min(gf, gp);
-    if (gw < worstGlyph) { worstGlyph = gw; worstGlyphAt = name; }
-    if (gw < GlyphGate - 1e-9) Fail($"{name}: a neutral glyph {Hex(ink)} is {gw:F2}:1 on its disc (floor {GlyphGate}) - flat {gf:F2}, grain peak {gp:F2}");
+    int litBad = 0, pairs = 0;
+    double worstOn = 99; string worstOnAt = "";
+    foreach (var (name, pg) in grounds)
+        foreach (var hex in penColours)
+        {
+            var pen = Parse6(hex);
+            var lit = LightUpOf(pg, pen);
+            pairs++;
+            if (!(lit.A == 255 && lit.R == pen.R && lit.G == pen.G && lit.B == pen.B)) { litBad++; Fail($"{name}: the selected {hex} pen lights its slot up in {Hex(lit)} (alpha {lit.A}), not in its own colour"); }
+        }
+    Check(litBad == 0, $"the selected slot lights up in the selected pen's OWN colour, opaque and exact: {pairs} (ground, pen) pairs");
 
-    double po = PlusOf(pg);
-    var plusInk = PageTheme.WithAlpha(DialRing.Discs(pg).Ink, (byte)Math.Round(255 * po));
-    double pw = Math.Min(Ratio(Over(plusInk, flat), flat), Ratio(Over(plusInk, peak), peak));
-    if (pw < worstPlus) { worstPlus = pw; worstPlusAt = name; }
-    if (pw < GlyphGate - 0.005) Fail($"{name}: the empty cell's + is {pw:F2}:1 on its disc (floor {GlyphGate}) at {po * 100:0} % opacity");
-
-    int outlined = 0; double freeWorst = 99, outWorst = 99; Color? oc = null;
+    int inkBad = 0;
     foreach (var hex in penColours)
     {
         var pen = Parse6(hex);
-        var (fill, outline) = PenGlyphOf(pg, pen);
-        totalPairs++;
-        if (!(fill.R == pen.R && fill.G == pen.G && fill.B == pen.B)) Fail($"{name}: the pen {hex} is drawn in {Hex(fill)} - a pen glyph keeps the pen's own colour");
-        double pf = Math.Min(Ratio(fill, flat), Ratio(fill, peak));
-        if (outline is { } o)
-        {
-            outlined++; totalOutlined++; oc = o;
-            double ow = Math.Min(Ratio(o, flat), Ratio(o, peak));
-            outWorst = Math.Min(outWorst, ow);
-            if (pf >= GlyphGate) Fail($"{name}: the pen {hex} already stands {pf:F2}:1 on the disc but was outlined - only a pen under {GlyphGate}:1 gets one");
-            if (ow < GlyphGate) Fail($"{name}: the pen {hex} ({pf:F2}:1 on the disc) has an outline {Hex(o)} that is only {ow:F2}:1 on it");
-        }
-        else
-        {
-            freeWorst = Math.Min(freeWorst, pf);
-            if (pf < GlyphGate) Fail($"{name}: the pen {hex} is {pf:F2}:1 on its disc with NO outline (floor {GlyphGate})");
-        }
+        var ink = PreviewInkOf(pen, true);
+        bool bw = (ink.R == 255 && ink.G == 255 && ink.B == 255) || (ink.R == 0 && ink.G == 0 && ink.B == 0);
+        double chosen = Wcag(ink, pen), other = Wcag(ink.R == 255 ? blackInk : white, pen);
+        if (chosen < worstOn) { worstOn = chosen; worstOnAt = hex; }
+        if (!bw || chosen < other - 1e-9 || chosen < TextGate) { inkBad++; Fail($"the selected {hex} pen's preview is {Hex(ink)}: {chosen:F2}:1 on the pen's colour, the other of black/white gives {other:F2}:1 (black or white, whichever contrasts more, and at least {TextGate}:1)"); }
     }
-    if (freeWorst < worstPenFree) { worstPenFree = freeWorst; worstPenFreeAt = name; }
-    if (outWorst < worstPenOut) { worstPenOut = outWorst; worstPenOutAt = name; }
-    Console.WriteLine($"| {name} | `{Hex(ink)}` | {gf:F2}:1 | {gp:F2}:1 | {po * 100:0} % | {pw:F2}:1 | {outlined} of {penColours.Count} | {(oc is { } c2 ? "`" + Hex(c2) + "`" : "-")} | {(freeWorst > 90 ? "-" : freeWorst.ToString("F2") + ":1")} | {(outWorst > 90 ? "-" : outWorst.ToString("F2") + ":1")} |");
+    Check(inkBad == 0, $"the selected pen's preview is black or white, whichever contrasts MORE with the pen's colour, on all {penColours.Count} pens (light, dark and mid)  [weakest {worstOn:F2}:1 on {worstOnAt}]");
+    // the whole sRGB cube (17 levels a channel): never worse than 4.5:1, never the worse of the two
+    int cubeBad = 0; long cube = 0; double cubeWorst = 99;
+    for (int r = 0; r <= 255; r += 16)
+        for (int g = 0; g <= 255; g += 16)
+            for (int b = 0; b <= 255; b += 16)
+            {
+                var pen = Color.FromArgb(255, (byte)Math.Min(255, r), (byte)Math.Min(255, g), (byte)Math.Min(255, b));
+                var ink = PreviewInkOf(pen, true);
+                double chosen = Wcag(ink, pen), other = Wcag(ink.R == 255 ? blackInk : white, pen);
+                cube++; cubeWorst = Math.Min(cubeWorst, chosen);
+                if (chosen < other - 1e-9 || chosen < TextGate) cubeBad++;
+            }
+    Check(cubeBad == 0, $"over {cube} colours spread across the sRGB cube the selected preview is never worse than {TextGate}:1 (worst {cubeWorst:F3}:1 - the two curves cross at 4.583:1) and never the worse of black and white");
+
+    // an UNSELECTED pen's preview is the pen's own colour, exactly, on every ground - no outline, no lift, no contrast fix
+    int exactBad = 0;
+    foreach (var (name, pg) in grounds)
+        foreach (var hex in penColours)
+        {
+            var pen = Parse6(hex);
+            var ink = PreviewInkOf(pen, false);
+            if (!(ink.A == 255 && ink.R == pen.R && ink.G == pen.G && ink.B == pen.B)) { exactBad++; Fail($"{name}: an unselected {hex} pen is previewed in {Hex(ink)}, not its own colour"); }
+        }
+    Check(exactBad == 0, "an unselected pen's preview is the pen's own colour exactly on every ground (no outline, no contrast correction)");
+    var plainWhite = GroundOf(PaperKind.PlainWhite);
+    var whitePen = Parse6("#FFFFFF");
+    double whiteOnWhite = Wcag(PreviewInkOf(whitePen, false), plainWhite);
+    Check(whiteOnWhite < 1.2, $"white ink on a white page is INVISIBLE, on purpose ({whiteOnWhite:F2}:1: it tells the user that pen would not show)");
+    double blackOnBlack = Wcag(PreviewInkOf(Parse6("#000000"), false), Color.FromArgb(255, 0, 0, 0));
+    Check(blackOnBlack < 1.2, $"and black ink on a black page ({blackOnBlack:F2}:1)");
+
+    // a TOOL with no colour of its own (eraser, lasso, text, a command): the light-up is a step of the page's ink, >= 15 L* off the face; its glyph and label black or white
+    Console.WriteLine();
+    Console.WriteLine("| ground | tool light-up | off the face | glyph on it | label on it |");
+    Console.WriteLine("|---|---|---|---|---|");
+    foreach (var (name, pg) in grounds)
+    {
+        var lit = LightUpOf(pg, null);
+        double step = Math.Abs(L(lit) - L(FaceOf(pg)));
+        var ink = DialRing.OnLit(lit);
+        double on = Wcag(ink, lit);
+        bool bad = step < ToolLightGate - 1e-9 || on < TextGate || lit.A != 255;
+        if (step < ToolLightGate - 1e-9) Fail($"{name}: a colourless tool's light-up {Hex(lit)} is only {step:F2} L* off the face (floor {ToolLightGate})");
+        if (on < TextGate) Fail($"{name}: the glyph/label {Hex(ink)} on a colourless tool's light-up {Hex(lit)} is {on:F2}:1 (floor {TextGate})");
+        Console.WriteLine($"| {name} | `{Hex(lit)}` | {step:F1} L* | `{Hex(ink)}` {on:F2}:1 | `{Hex(ink)}` {on:F2}:1 |{(bad ? "  <- FAILS" : "")}");
+    }
+    Console.WriteLine("  (the owner's ruling names pens only: a colourless tool lights up in a step of the PAGE's own ink, parked for the owner)");
 }
-Console.WriteLine();
-Console.WriteLine($"  weakest neutral glyph {worstGlyph:F2}:1 ({worstGlyphAt}); weakest + {worstPlus:F2}:1 ({worstPlusAt}); weakest un-outlined pen {worstPenFree:F2}:1 ({worstPenFreeAt}); weakest outline {worstPenOut:F2}:1 ({worstPenOutAt})");
-Console.WriteLine($"  {totalOutlined} of {totalPairs} (pen, paper) pairs need the outline; every one of the {totalPairs} reads at >= {GlyphGate}:1 either as its own colour or off its outline.");
-Check(totalOutlined > 0 && totalOutlined < totalPairs, "some pens need the outline and some do not (it is conditional, not blanket)");
 Console.WriteLine();
 
-Console.WriteLine($"| paper | app theme | popped sector | vs the ring | vs the disc (flat / peak) | its label | label vs sector | the shell's own ink kept |");
-Console.WriteLine("|---|---|---|---|---|---|---|---|");
-double minPopRing = 99, minPopDisc = 99, minPopLabel = 99; string minPopRingAt = "", minPopDiscAt = "", minPopLabelAt = "";
-int popKept = 0, popCases = 0;
-foreach (var (name, pg) in papers)
+// ---- D1: the size feel of a preview ----
 {
-    var flat = DiscFillOf(pg);
-    var peak = DialRing.GrainAt(pg, PeakOf(pg));
-    foreach (var (sname, shellOpt) in themeSources)
+    double prev = 0; bool mono = true, bounded = true;
+    for (double sz = 1; sz <= 24; sz += 0.5)
     {
-        var r = RingOf(pg, shellOpt);
-        var s = DialRing.ShellNow();
-        var pop = r.PopFill;
-        double vr = Ratio(pop, r.Backdrop), vd = Math.Min(Ratio(pop, flat), Ratio(pop, peak));
-        double lw = Ratio(r.PopLabel, pop);
-        bool kept = pop.Equals(s.OnSurface);
-        popCases++; if (kept) popKept++;
-        string at = $"{name}, {sname}";
-        if (vr < minPopRing) { minPopRing = vr; minPopRingAt = at; }
-        if (vd < minPopDisc) { minPopDisc = vd; minPopDiscAt = at; }
-        if (lw < minPopLabel) { minPopLabel = lw; minPopLabelAt = at; }
-        if (vr < PopGate - 1e-6) Fail($"{at}: the popped sector {Hex(pop)} stands only {vr:F2}:1 off the ring (floor {PopGate})");
-        if (vd < PopGate - 1e-6) Fail($"{at}: the disc on the popped sector stands only {vd:F2}:1 off it (floor {PopGate}); this was 1.63:1 on Blueprint and 1.59:1 on Brown Paper in the screen run");
-        if (lw < TextGate - 0.005) Fail($"{at}: the popped sector's label {Hex(r.PopLabel)} is {lw:F2}:1 on its fill (floor {TextGate})");
-        Console.WriteLine($"| {name} | {sname} | `{Hex(pop)}` | {vr:F2}:1 | {vd:F2}:1 | `{Hex(r.PopLabel)}` | {lw:F2}:1 | {(kept ? "yes" : "no")} |{(vr < PopGate || vd < PopGate || lw < TextGate ? "  <- FAILS" : "")}");
+        double sc = DialRing.PreviewScale(sz);
+        if (sc < prev - 1e-12) mono = false;
+        if (sc < 0.66 - 1e-9 || sc > 1.0 + 1e-9) bounded = false;
+        prev = sc;
     }
+    Check(mono && bounded, "a pen preview's size feel grows with the pen's size and stays between 66% and 100% of the mark box (so it never reaches the label)");
+    Check(Math.Abs(DialRing.PreviewScale(1) - 0.66) < 1e-9 && Math.Abs(DialRing.PreviewScale(24) - 1.0) < 1e-9 && DialRing.PreviewScale(3.5) < DialRing.PreviewScale(8) && DialRing.PreviewScale(8) < DialRing.PreviewScale(16),
+          "a 1 px pen is 66%, a 24 px pen 100%, and the small pens still read as different sizes (3.5 < 8 < 16)");
 }
 Console.WriteLine();
-Console.WriteLine($"  weakest popped sector vs the ring {minPopRing:F2}:1 ({minPopRingAt}); vs the disc on it {minPopDisc:F2}:1 ({minPopDiscAt}); its label {minPopLabel:F2}:1 ({minPopLabelAt})");
-Console.WriteLine($"  the shell's own ink (main's popped sector) is kept in {popKept} of {popCases} cases and replaced by the page's where it stands under {PopGate}:1 off the ring or the disc");
+
+// ---- D3: undo and redo on the OUTER band, left side, transparent, dimmed when unavailable ----
+double satSize = Num(wheelSrc, @"const double SatSize = ([\d.]+);", "ToolWheel.SatSize");
+double undoMid = Num(wheelSrc, @"const double UndoMid = ([\d.]+), RedoMid = [\d.]+;", "ToolWheel.UndoMid");
+double redoMid = Num(wheelSrc, @"const double UndoMid = [\d.]+, RedoMid = ([\d.]+);", "ToolWheel.RedoMid");
+double satHalf = Num(wheelSrc, @"const double SatHalf = ([\d.]+);", "ToolWheel.SatHalf");
+double satR = (ringOut + popOut) / 2;       // pinned in section 7: SatR = (RingOut + PopOut) / 2
+Console.WriteLine($"Undo and redo (read from the source): icons {satSize:0.#} DIP at r {satR:F1} (the band between the ring's edge {ringOut:F1} and the rim {popOut:F1}), undo at bearing {undoMid:0}, redo at {redoMid:0}, pressable {satHalf:0} degrees either side.");
+{
+    (double X, double Y) P(double bearing, double r) { double t = (bearing - 90) * Math.PI / 180; return (r * Math.Cos(t), r * Math.Sin(t)); }
+    var u = P(undoMid, satR); var rd = P(redoMid, satR);
+    Check(satR - satSize / 2 >= ringOut - 1e-9 && satR + satSize / 2 <= popOut + 1e-9,
+          "both icons lie wholly on the OUTER band (outside the ring's edge, inside the rim): not on the inner disc", $"r {satR - satSize / 2:F1}..{satR + satSize / 2:F1} in {ringOut:F1}..{popOut:F1}");
+    Check(satR + satSize / 2 <= half, "and inside the dial's footprint, so nothing about the window fit moves");
+    Check(undoMid > 225 && undoMid < 315 && redoMid > 225 && redoMid < 315 && u.X < 0 && rd.X < 0, "both are on the LEFT side of the dial (as the reference picture shows)", $"undo {undoMid}, redo {redoMid}");
+    Check(u.Y < rd.Y, "undo is above redo", $"undo y {u.Y:F1}, redo y {rd.Y:F1}");
+    Check(undoMid - satHalf >= redoMid + satHalf + 2.0 - 1e-9, "their pressable spans do not touch (at least a 2 degree gap), so one press is one action", $"{undoMid - satHalf} vs {redoMid + satHalf}");
+    Check(Math.Sqrt((u.X - rd.X) * (u.X - rd.X) + (u.Y - rd.Y) * (u.Y - rd.Y)) >= satSize + 4, "and the two icons do not overlap each other");
+}
+{
+    const double Dim = 0.35;
+    Check(DialRing.UnavailableOpacity == Dim, "an unavailable undo / redo is drawn at the literal 0.35 opacity (lower, not hidden)");
+    double worstOn = 99, worstDim = 99, worstDimExtreme = 99; string atOn = "", atDim = "", atDimExtreme = "";
+    int gi = -1;
+    foreach (var (name, pg) in grounds)
+    {
+        gi++;
+        var back = FaceOf(pg);
+        var peak = DialRing.GrainAt(pg, DialRing.Ring(pg).PeakAlpha);
+        var ink = GlyphInkOf(pg);
+        // they stand on the PAGE (outside the face): full opacity must hold the glyph floor on the page, dimmed must still be there to be seen
+        double on = Math.Min(Ratio(ink, back), Ratio(ink, peak));
+        var dimmed = Over(PageTheme.WithAlpha(ink, (byte)Math.Round(255 * Dim)), back);
+        double dim = Ratio(dimmed, back);
+        if (on < worstOn) { worstOn = on; atOn = name; }
+        if (gi < papers.Length) { if (dim < worstDim) { worstDim = dim; atDim = name; } }
+        else if (dim < worstDimExtreme) { worstDimExtreme = dim; atDimExtreme = name; }
+    }
+    Check(worstOn >= GlyphGate - 1e-9, $"an available undo / redo is at least {GlyphGate}:1 on the page on every ground", $"{worstOn:F2}:1 at {atOn}");
+    Check(worstDim >= 1.5 && worstDimExtreme >= 1.2, $"a dimmed one is still discernible: at least 1.5:1 against the page on the nine papers and the default page (worst {worstDim:F2}:1, {atDim}) and 1.2:1 on the extremes (worst {worstDimExtreme:F2}:1, {atDimExtreme}: a pure red page)");
+}
 Console.WriteLine();
 
 // ---- the colour arcs (U2) ---------------------------------------------------
@@ -574,15 +714,15 @@ double slice = 360.0 / slotCount;
 double arcCover = slice * arcSpanFrac + arcOverlap;             // the angular extent one arc paints, in degrees
 double labelR = ringIn + arcStroke + 1.2 + markBox + 1.4 + labelLine / 2;       // pinned in section 7
 double bandOut = ringIn + arcStroke, labelInner = labelR - labelLine / 2;
-Console.WriteLine("The colour arcs (owner ruling 2026-10-29, U2): each pen's arc fills its WHOLE slice edge to edge with FLAT caps; neighbours meet in one band.");
+Console.WriteLine("The colour arcs (owner ruling 2026-10-29, U2; kept by stage 1: colour bands PASSED on screen): each pen's arc fills its WHOLE slice edge to edge with FLAT caps; neighbours meet in one band.");
 Console.WriteLine($"  slice {slice:0.##} deg; one arc paints {arcCover:F2} deg (span fraction {arcSpanFrac:0.##} + {arcOverlap:0.##} deg of overlap); the band is r {ringIn:F1}..{bandOut:F1}; the size digits' line box starts at r {labelInner:F1} (clear by {labelInner - bandOut:F1} DIP).");
 Check(arcSpanFrac == 1.0, "the colour arc spans the whole slice: ArcSpanFrac is the literal 1.0 (it was 0.58)", $"{arcSpanFrac}");
 Check(arcCover >= slice - 1e-9 && arcCover <= slice + 1.0, "so one arc covers the slice and a hair more: neighbouring arcs meet with no gap and overlap by under a degree", $"{arcCover:F2} deg for a {slice} deg slice");
 Check(labelInner - bandOut >= 20.0, "the colour band stays at least 20 DIP clear of the size digits' line box (the reason the arc was ever shortened - a digit is centred on its slice's midline at r ~91, the band is at r 57..59)", $"{labelInner - bandOut:F1}");
 Check(PinIn(wheelArcs, "private void BuildWheel()", "double half = Span * ArcSpanFrac / 2 + ArcOverlapDeg / 2;", "StrokeStartLineCap = PenLineCap.Flat,", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[i] = p;").Ok
       && AbsentIn(wheelArcs, "private void BuildWheel()", "PenLineCap.Round").Ok, "the arcs have FLAT caps (square ends) and no round cap is left in BuildWheel");
-Check(PinIn(wheelArcs, "private void BuildWheel()", "_seat[i] = s;", "_seatGrain[i] = gi;", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[i] = p;", "_mark[i] = g;").Ok,
-      "the colour arcs are built AFTER the discs and their grain and BEFORE the marks, so the band is painted over the discs (one stripe, popped slice included)");
+Check(PinIn(wheelArcs, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[i] = p;", "_sep[i] = l;", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[i] = p;", "_mark[i] = g;").Ok,
+      "the colour arcs are built AFTER the face, its grain, the slices and the separators and BEFORE the marks, so the band is painted over the lit slice (one stripe all the way round)");
 Check(PinIn(wheelArcs, "private void BuildWheel()", "StartPoint = Pt(edge, RingIn + ArcStroke)").Ok,
       "each separator starts OUTSIDE the band (RingIn + ArcStroke): a separator never cuts the colour band");
 Check(PinIn(wheelArcs, "public void Refresh()", "var arc = SlotColour(id);", "if (live && arc is { } c)", "_rimArc[i].Opacity = 1;", "else _rimArc[i].Opacity = 0;").Ok,
@@ -1090,15 +1230,12 @@ static (bool Ok, string Why) PopOutAllowlist(string code)
     var known = new (string Frag, int Uses)[]
     {
         ("private const double PopOut = 1.19 * R;", 1),
+        ("private const double SatR = (RingOut + PopOut) / 2;", 1),                // wheel-canvas geometry: the middle of the outer band, scaled by the transform
         ("private const double Half = PopOut + 16;", 1),
         ("_shield = HitCircle(PopOut * 2);", 1),                                   // the construction-time size; PlaceAt resizes it
         ("DialReach.Rim(PopOut, _scale)", 1),
         ("DialReach.ShieldCentre(PopOut, _scale)", 1),
         ("DialReach.ShieldPoint(PopOut, Half, _scale, at.X, at.Y)", 1),
-        ("double push = act ? (PopOut - RingOut) / 2 : 0;", 1),                    // wheel-canvas geometry, scaled by the transform
-        ("double from = RingOut / PopOut;", 1),
-        ("double dB = k / PopOut * 180 / Math.PI;", 1),
-        ("Pt(b0, PopOut - k)", 1), ("Pt(b0 + dB, PopOut)", 1), ("Pt(b1 - dB, PopOut)", 1), ("Size(PopOut, PopOut)", 2), ("Pt(b1, PopOut - k)", 1),
         ("if (r <= PopOut + 2)", 1),                                               // Aim: r is already divided by the scale
     };
     int total = Count(code, "PopOut"), seen = 0;
@@ -1111,8 +1248,17 @@ static (bool Ok, string Why) PopOutAllowlist(string code)
 Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove NO wiring - the maximized SCREEN RUN is the wiring gate) ==");
 {
     var wheel = CodeOf("src", "Quill", "Controls", "ToolWheel.cs");
+    var dialSrc = CodeOf("src", "Quill", "Controls", "DialRing.cs");
 #if NEGATIVE_BAKE
     wheel = wheel.Replace("if(root==null)return;", "");        // D2: bake at the first Refresh, before the scale is known
+#elif NEGATIVE_DISC
+    wheel += "privatereadonlyEllipse[]_seat=newEllipse[Slots];";        // a disc under every pen and tool, back
+#elif NEGATIVE_SHADOW
+    wheel += "_wheel.Children.Add(_shadow);";                          // the drop shadow, back
+#elif NEGATIVE_POP
+    wheel += "_pop.RenderTransform=_popScale;";                        // the popped sector, back
+#elif NEGATIVE_OUTLINE
+    wheel = wheel.Replace("Icons.Mark(Icons.PenStroke(p.Pen),fg,size)", "Icons.Mark(Icons.PenStroke(p.Pen),fg,size,outline:fg)");     // a contrasting outline on the preview, back
 #endif
     var settings = CodeOf("src", "Quill", "Controls", "SettingsWindow.cs");
     var main = CodeOf("src", "Quill", "MainWindow.xaml.cs");
@@ -1139,42 +1285,67 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (Count(main, "DialScale = () => _toolWheel?.UserScale ?? DialSize.Default,") == 1
              && Count(main, "SetDialScale = v => _toolWheel?.SetUserScale(v),") == 1
              && Count(main, "DialScaleChanged = cb => { if (_toolWheel != null) _toolWheel.ScaleChanged += cb; },") == 1, "")),
-        ("ToolWheel.Refresh reads the RING from DialRing.Ring (the shell, main's look) and the DISCS from DialRing.Discs (the page), then paints fill, hover, edge, separators and labels from the ring",
+        ("ToolWheel.Refresh paints the WHOLE dial from DialRing.Ring(page ground): the face in the page's exact colour, the outer hairline, the separators, the labels; and gives the grain its bitmap (§60.18)",
             PinIn(wheel, "public void Refresh()",
                   "var pg = PageGround;",
-                  "var ring = DialRing.Ring(pg, DialRing.ShellNow());",
-                  "var disc = DialRing.Discs(pg);",
-                  "var ringFill = ring.Fill;",
-                  "var hoverFill = ring.Hover;",
+                  "var ring = DialRing.Ring(pg);",
+                  "_face.Fill = new SolidColorBrush(ring.Face);",
                   "_ringEdge.Stroke = new SolidColorBrush(ring.Edge);",
                   "_sep[i].Stroke = new SolidColorBrush(ring.Separator);",
-                  "_label[i].Foreground = new SolidColorBrush(act ? ring.PopLabel : ring.Ink);",
-                  "SyncGrain(PageGround);")),
-        ("ToolWheel.Refresh puts every live cell on a disc in DialRing's exact page colour, the neutral glyph in the page's ink, a pen glyph through DialRing.PenGlyph with its outline, the + at its opacity, the popped sector in the ring's PopFill",
-            (PinIn(wheel, "public void Refresh()", "bool seated = live;", "_seat[i].Fill = new SolidColorBrush(disc.Fill);", "_seat[i].Opacity = seated ? 1 : 0;").Ok
-             && PinIn(wheel, "public void Refresh()", "Color fg = disc.Ink;", "Color? iconOutline = null;", "(fg, iconOutline) = DialRing.PenGlyph(pg, SafeInk(iconPen.Color));", "var art = SlotArt(id, fg, iconOutline);").Ok
-             && PinIn(wheel, "public void Refresh()", "double a = live ? (empty ? disc.PlusOpacity : 1) : 0;").Ok
-             && PinIn(wheel, "public void Refresh()", "_pop.Fill = new SolidColorBrush(ring.PopFill);").Ok
-             && AbsentIn(wheel, "public void Refresh()", "PagePlate.Seat(", "SeatFor()", "PagePlate.RingFill", "seatPlate", "seatInk", "PenColourInIcon", "look.").Ok
-             && Count(wheel, "SeatFor") == 0 && Count(wheel, "PenColourInIcon") == 0, "a disc is not the page's exact colour, or a glyph is keyed to a seat tone / the shell again, or the old pen-colour switch is back")),
-        ("ToolWheel.SlotArt and PenStrokeMark hand the outline to Icons.Mark (a second stroked copy behind the silhouette), 1.2 grid units thick",
-            (PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, Color? outline = null)", "if (PenOf(id) is { } pen) return PenStrokeMark(pen, fg, outline);").Ok
-             && PinIn(wheel, "private static FrameworkElement? PenStrokeMark(PenPreset p, Color fg, Color? outline = null)", "Icons.Mark(Icons.PenStroke(p.Pen), fg, MarkBox, outline: outline, outlineThickness: OutlineThickness)").Ok
-             && Count(wheel, "private const double OutlineThickness = 1.2;") == 1, "")),
-        ("ToolWheel.BuildWheel gives every disc a grain image of its own size on the disc's own transform, and no ring-sized grain image is left",
-            (PinIn(wheel, "private void BuildWheel()", "_seat[i] = s;", "Width = SeatSize, Height = SeatSize, Stretch = Stretch.Fill,", "RenderTransform = _seatT[i]", "_seatGrain[i] = gi;").Ok
-             && Count(wheel, "_grain.") == 0 && Count(wheel, "private readonly Image _grain ") == 0, "")),
-        ("ToolWheel.SyncGrain bakes at the display's rasterization scale, ONLY once the XamlRoot (and so the scale) is known (D2), once per colour and size, not mid-pinch, and re-bakes when the root's scale changes",
-            PinIn(wheel, "private void SyncGrain(Color ground)",
+                  "_label[i].Foreground = new SolidColorBrush(act ? DialRing.OnLit(lit) : ring.Ink);",
+                  "SyncGrain(pg, ring.Grain);")),
+        ("D6 / D7: the SELECTED slice lights up in DialRing.LightUp (the pen's own colour), the hover wash on the others, transparent at rest - and nothing grows, travels or is drawn above the ring: no popped sector, flash, rise, pop translate, or sector with a rim of its own",
+            (PinIn(wheel, "public void Refresh()", "Color lit = act ? DialRing.LightUp(pg, arc) : default;",
+                   "_sector[i].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);", "_sector[i].Opacity = 1;").Ok
+             && PinIn(wheel, "private void BuildWheel()", "Data = Sector(mid - Span / 2 + Seam, mid + Span / 2 - Seam, RingIn, RingOut),", "_sector[i] = p;").Ok
+             && Count(wheel, "_popScale") == 0 && Count(wheel, "_flashScale") == 0 && Count(wheel, "PopGeometry") == 0 && Count(wheel, "Rise()") == 0
+             && Count(wheel, "_flash") == 0 && Count(wheel, "private readonly Path _pop") == 0 && Count(wheel, "PopCorner") == 0
+             && Count(wheel, "_markT") == 0 && Count(wheel, "_labelT") == 0 && Count(wheel, "_active") == 0
+             && PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "if (r <= RingOut + 2) return (Zone.Sector, slot);", "if (r <= PopOut + 2)", "return (Zone.Grip, -1);").Ok,
+             "a popped sector, its flash, its rise, a pop translate, or a sector with a rim of its own is back")),
+        ("D2: no disc, circle or plate under any pen or tool, and no drop shadow: the ten seats, the centre disc, their grain images, the shadow and ShadowBrush are gone, and DialRing has no disc",
+            (Count(wheel, "_seat") == 0 && Count(wheel, "_disc") == 0 && Count(wheel, "SeatSize") == 0 && Count(wheel, "_shadow") == 0 && Count(wheel, "ShadowBrush") == 0
+             && Count(wheel, "PlateFor") == 0 && Count(wheel, "PagePlate.Seat") == 0 && Count(wheel, "PagePlate.RingFill") == 0
+             && PinIn(wheel, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[i] = p;").Ok
+             && Count(dialSrc, "Discs(") == 0 && Count(dialSrc, "DiscLook") == 0, "a seat, a disc, a plate or a shadow is back")),
+        ("the WHOLE dial is keyed to the PAGE and reads no app theme: DialRing names no shell token, and ToolWheel no longer asks DialRing for a shell",
+            (Count(dialSrc, "PageTheme.OnSurface") == 0 && Count(dialSrc, "PageTheme.Surface") == 0 && Count(dialSrc, "PageTheme.Ground") == 0 && Count(dialSrc, "PageTheme.IsDark") == 0
+             && Count(dialSrc, "PageTheme.Panel") == 0 && Count(dialSrc, "ShellNow") == 0 && Count(wheel, "ShellNow") == 0 && Count(wheel, "DialRing.Shell") == 0, "the dial reads a shell token again")),
+        ("D1 / D6: a pen is its PREVIEW in its own colour with NO outline - black or white when selected - scaled by the pen's size; the neutral glyph is the page's ink; a lit tool's glyph is black or white by the slice",
+            (PinIn(wheel, "public void Refresh()", "Color fg = act ? DialRing.OnLit(lit) : ring.GlyphInk;",
+                   "if (pen != null && arc is { } penColour) fg = DialRing.PreviewInk(penColour, act);",
+                   "var art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1);").Ok
+             && PinIn(wheel, "public void Refresh()", "double a = live ? (empty ? ring.PlusOpacity : 1) : 0;").Ok
+             && PinIn(wheel, "private static FrameworkElement? PenStrokeMark(PenPreset p, Color fg, double previewScale)", "double size = MarkBox * previewScale;", "var mark = Icons.Mark(Icons.PenStroke(p.Pen), fg, size);").Ok
+             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale = 1)", "if (PenOf(id) is { } pen) return PenStrokeMark(pen, fg, previewScale);").Ok
+             && Count(wheel, "outline:") == 0 && Count(wheel, "OutlineThickness") == 0 && Count(wheel, "PenGlyph") == 0 && Count(dialSrc, "OutlineInk") == 0 && Count(dialSrc, "PenGlyph") == 0
+             && AbsentIn(wheel, "public void Refresh()", "PagePlate.", "PenColourInIcon", "iconOutline").Ok, "a pen preview gets an outline, or is keyed to a seat tone, again")),
+        ("the colour band and the lit slice are ONE colour: SlotColour is the opaque pen colour (SafeInk) both read",
+            PinIn(wheel, "private Color? SlotColour(string id)", "if (PenOf(id) is not { } pen) return null;", "return SafeInk(pen.Color);")),
+        ("D3: undo and redo are two transparent icons on the OUTER band: BuildWheel puts them on the band's middle (SatR) at bearings UndoMid / RedoMid, Aim resolves them there (and nowhere in the centre), Refresh keeps them live and dimmed when unavailable, and nothing is painted behind them",
+            (Count(wheel, "private const double SatR = (RingOut + PopOut) / 2;") == 1
+             && PinIn(wheel, "private void BuildWheel()", "var undoAt = Polar(UndoMid, SatR);", "var redoAt = Polar(RedoMid, SatR);", "Put(_undoArt, undoAt.X, undoAt.Y, SatSize);", "Put(_redoArt, redoAt.X, redoAt.Y, SatSize);").Ok
+             && PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "if (q < 225) return (Zone.Smooth, -1);", "return (Zone.Hub, -1);", "if (Within(b, UndoMid, SatHalf)) return (Zone.Undo, -1);", "if (Within(b, RedoMid, SatHalf)) return (Zone.Redo, -1);", "return (Zone.Grip, -1);").Ok
+             && PinIn(wheel, "public void Refresh()", "Button(_undoArt, Icons.UndoRound, false, _surface.UndoManager.CanUndo, ring.GlyphInk);", "Button(_redoArt, Icons.UndoRound, true, _surface.UndoManager.CanRedo, ring.GlyphInk);").Ok
+             && PinIn(wheel, "private void Button(Canvas host, string icon, bool mirror, bool live, Color fg)", "host.Children.Clear();", "host.Opacity = live ? 1 : DialRing.UnavailableOpacity;", "host.Children.Add(Icons.Mark(icon, fg, SatSize, mirror: mirror));").Ok
+             && AbsentIn(wheel, "private static Geometry? HoverGeometry(Zone z)", "Zone.Undo", "Zone.Redo").Ok
+             && Count(wheel, "SatX") == 0 && Count(wheel, "SatY") == 0 && Count(wheel, "QuadUndo") == 0 && Count(wheel, "QuadRedo") == 0
+             && Count(wheel, "_surface.UndoManager.Changed += Refresh;") == 1, "undo or redo is back on the inner disc, has a plate, or is not repainted live")),
+        ("ToolWheel.BuildWheel lays the face first and the grain over it, both the dial's own size and unhittable",
+            PinIn(wheel, "private void BuildWheel()", "_face.Width = _face.Height = RingOut * 2;", "_face.IsHitTestVisible = false;", "_wheel.Children.Add(_face);",
+                  "_grain.Width = _grain.Height = RingOut * 2;", "_grain.Stretch = Stretch.Fill;", "_grain.IsHitTestVisible = false;", "_wheel.Children.Add(_grain);")),
+        ("ToolWheel.SyncGrain bakes ONE bitmap for the whole dial at the display's rasterization scale, ONLY once the XamlRoot (and so the scale) is known (D2), once per colour and size, not mid-pinch, re-bakes when the root's scale changes, and shows none on a flat ground",
+            PinIn(wheel, "private void SyncGrain(Color ground, bool grain)",
                   "if (_pinchUser != null) return;",
                   "var root = _host.XamlRoot;",
                   "if (root == null) return;",
                   "root.Changed +=",
+                  "if (!grain) { _grain.Visibility = Visibility.Collapsed; return; }",
                   "rs = root.RasterizationScale;",
-                  "int px = (int)Math.Round(SeatSize * _scale * rs);",
+                  "int px = (int)Math.Round(RingOut * 2 * _scale * rs);",
                   "foreach (var g in _grains) if (g.Colour == colour && g.Px == px)",
-                  "DialRing.BakeDisc(ground, px)",
-                  "foreach (var im in _seatGrain) im.Source = bmp;")),
+                  "DialRing.BakeFace(ground, px)",
+                  "_grain.Source = bmp;")),
         ("ToolWheel.Refresh paints a sector at full opacity (the ring is never a hole) and washes only a live one",
             PinIn(wheel, "public void Refresh()", "bool hover = _hoverSlot == i && !act && live;", "_sector[i].Opacity = 1;")),
         ("ToolWheel.SyncScale writes the transform whenever it is not at the size (A5), asking DialSize.NeedsDraw of the transform itself, and Drop's animation holds nothing over later writes",
