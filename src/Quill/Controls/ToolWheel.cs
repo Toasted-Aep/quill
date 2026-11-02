@@ -284,7 +284,7 @@ public sealed class ToolWheel
     // pixel of the band at the rim, so two flat ends that meet on a radius never
     // leave an anti-aliased seam of the shell between them. The slice's own
     // separator starts OUTSIDE the band (RingIn + ArcStroke) so it never crosses
-    // it, and the arcs are painted over the seats and the popped sector so the
+    // it, and the arcs are painted over the slices (the lit one included) so the
     // band is one stripe all the way round. The band sits at r 56.8..59.4 and the
     // size digits' line box starts at 85.0: 25 DIP of ring between them, and a
     // digit is centred on its slice's midline - the band cannot touch one.
@@ -858,7 +858,7 @@ public sealed class ToolWheel
     ///
     /// <para>The four "centre" docks take the window's own midline; the corners
     /// take the same padded inset the dial has always had. Both are clamped so
-    /// the popped rim stays on screen in a window too small to hold the dial
+    /// the rim stays on screen in a window too small to hold the dial
     /// twice over - a clamp, not a fallback, so the eight docks collapse toward
     /// each other rather than one of them vanishing.</para></summary>
     private Point AnchorPoint(DialAnchor a)
@@ -939,7 +939,7 @@ public sealed class ToolWheel
     }
 
     /// <summary>§59.2 (TODO 8.21): the dial as the panel solver needs it - its
-    /// centre and the radius of its outermost painted part (the popped sector,
+    /// centre and the radius of its outermost painted part (the rim,
     /// <c>PopOut</c>, at the live touch scale) in HOST coordinates, which are
     /// <see cref="PanelLayout"/>'s coordinates too (both are hosted on
     /// CanvasArea). Null while the dial is off screen.
@@ -2082,8 +2082,8 @@ public sealed class ToolWheel
 
         // ---- 17.17: WHAT IS DRAGGED ------------------------------------
         //
-        // The rim. The band between the ring's outer edge and the popped
-        // radius, everywhere except under the popped sector itself.
+        // The rim. The band between the ring's outer edge and PopOut, everywhere
+        // except under the two icons undo and redo hold (§60.18).
         //
         // The section names the two candidates it expects and rules both out:
         // the ring "would fight the ring's own controls" - all ten sectors are
@@ -2809,7 +2809,7 @@ public sealed class ToolWheel
 
     /// <summary>The dial's bounds in host coordinates, for the shared panel
     /// overlap system - it asks rather than the dial hard-coding a dodge. The
-    /// POPPED radius, since that is the furthest the ring ever reaches.</summary>
+    /// rim's radius, since that is the furthest the dial ever reaches.</summary>
     public Rect Bounds
     {
         get
