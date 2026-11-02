@@ -59,6 +59,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Quill.Models;
 using Quill.Services;
+using Quill.Tools;
 
 int failures = 0;
 var log = new List<string>();
@@ -1651,7 +1652,10 @@ Run("pins", () =>
     Check("pin f10: ScheduleSave asks AutosavePolicy.NextDelay and keeps the oldest pending change",
           main.Contains("AutosavePolicy.NextDelay(") && main.Contains("_pendingSinceTs ??= now;"));
     Check("pin f10: ...SaveNow clears it only after LibraryStore.Save(_library)",
-          main.Contains("LibraryStore.Save(_library);\n        _pendingSinceTs = null;"));
+          main.Contains("LibraryStore.Save(_library)") &&
+          main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("_pendingSinceTs = null;", StringComparison.Ordinal));
+    Check("pin 20.10: SaveNow uses TextFlushSafety.FlushAndSave",
+          main.Contains("TextFlushSafety.FlushAndSave(\n            () => Surface.FlushTexts(releasing),\n            () => LibraryStore.Save(_library),"));
     Check("pin f10: the subclass forwards to DefSubclassProc (so another hook still sees the messages)",
           hook.Contains("return DefSubclassProc(hWnd, msg, wParam, lParam);") && hook.Contains("SetWindowSubclass(hwnd, _proc,"));
     Check("pin f10: the window hands both messages to SessionEnd.Decide",
@@ -1771,6 +1775,143 @@ Run("pins", () =>
           main.Contains("ReferenceEquals(f, LoadChooseBtn)") && main.Contains("ReferenceEquals(f, LoadAdoptBtn)") && main.Contains("ReferenceEquals(f, LoadKeepBtn)"));
     Check("pin f17: the window shows the backup notice in a dialog", main.Contains("_ = ShowLoadNoticeAsync(notice);"));
 });
+
+// ---------------------------------------------------------------------------
+// 8. TEXT FLUSH SAFETY (audit item 20.10)
+// ---------------------------------------------------------------------------
+Run("text-flush-safety", () =>
+{
+    // flush ok -> save runs, problem not logged
+    bool flushed = false, saved = false;
+    Exception? loggedEx = null;
+    TextFlushSafety.FlushAndSave(
+        () => flushed = true,
+        () => saved = true,
+        ex => loggedEx = ex);
+    Check("flush-save: flush ok calls flush", flushed);
+    Check("flush-save: flush ok calls save", saved);
+    Check("flush-save: flush ok does not log problem", loggedEx == null);
+
+    // flush throws -> problem logged, save STILL runs, exception does NOT escape
+    flushed = false;
+    saved = false;
+    loggedEx = null;
+    bool flushEscaped = false;
+    var flushBoom = new InvalidOperationException("RichEdit COM failure");
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => { flushed = true; throw flushBoom; },
+            () => saved = true,
+            ex => loggedEx = ex);
+    }
+    catch (Exception ex) when (ReferenceEquals(ex, flushBoom))
+    {
+        flushEscaped = true;
+    }
+    Check("flush-save: flush throws called flush", flushed);
+    Check("flush-save: flush throws does not let exception escape", !flushEscaped);
+    Check("flush-save: flush throws logged problem once", ReferenceEquals(loggedEx, flushBoom));
+    Check("flush-save: flush throws STILL runs save", saved);
+
+    // save throws -> exception propagates to caller, logProblem not called
+    flushed = false;
+    loggedEx = null;
+    var saveBoom = new IOException("Disk write failure");
+    bool saveThrew = false;
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => flushed = true,
+            () => throw saveBoom,
+            ex => loggedEx = ex);
+    }
+    catch (IOException ex) when (ReferenceEquals(ex, saveBoom))
+    {
+        saveThrew = true;
+    }
+    Check("flush-save: save throws keeps today's behaviour (propagates)", saveThrew);
+    Check("flush-save: save throws does not call logProblem", loggedEx == null);
+
+    // flush throws AND save throws -> problem logged, save runs, save exception propagates
+    loggedEx = null;
+    saveThrew = false;
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => throw flushBoom,
+            () => throw saveBoom,
+            ex => loggedEx = ex);
+    }
+    catch (IOException ex) when (ReferenceEquals(ex, saveBoom))
+    {
+        saveThrew = true;
+    }
+    catch (Exception ex) when (ReferenceEquals(ex, flushBoom))
+    {
+        // mutant let flush exception escape instead of running save
+    }
+    Check("flush-save: flush throws and save throws logs flush problem", ReferenceEquals(loggedEx, flushBoom));
+    Check("flush-save: flush throws and save throws propagates save exception", saveThrew);
+});
+
+// ---------------------------------------------------------------------------
+// 9. WHOLE-MEMBER PINS (audit item 20.10)
+// ---------------------------------------------------------------------------
+Run("pins: whole members (audit 20.10)", () =>
+{
+    string? FindRoot(string? from)
+    {
+        while (from != null && !File.Exists(Path.Combine(from, "Quill.sln"))) from = Path.GetDirectoryName(from);
+        return from;
+    }
+    string? root = FindRoot(AppContext.BaseDirectory) ?? FindRoot(Directory.GetCurrentDirectory());
+    if (root == null) { Note("whole-member pins", "Quill.sln not found above the output folder; skipped"); return; }
+
+    string Extract(string src, string sig)
+    {
+        int count = 0, at = -1;
+        for (int i = src.IndexOf(sig, StringComparison.Ordinal); i >= 0; i = src.IndexOf(sig, i + 1, StringComparison.Ordinal)) { count++; at = i; }
+        if (count != 1) return "(the signature was found " + count + " times)";
+        int ls = src.LastIndexOf('\n', at) + 1;
+        int le = src.IndexOf('\n', ls);
+        string first = src.Substring(ls, le - ls);
+        string ind = new string(' ', first.Length - first.TrimStart(' ').Length);
+        if (first.TrimEnd().EndsWith(';')) return first;
+        int pos = le + 1;
+        while (pos < src.Length)
+        {
+            int nl = src.IndexOf('\n', pos);
+            if (nl < 0) break;
+            string line = src.Substring(pos, nl - pos);
+            if (line == ind + "}" || line == ind + "};") return src.Substring(ls, nl - ls);
+            pos = nl + 1;
+        }
+        return "(no closing brace found)";
+    }
+
+    int pinned = 0;
+    foreach (var pin in MemberPins.All)
+    {
+        string text = File.ReadAllText(Path.Combine(root, pin.File.Replace('/', Path.DirectorySeparatorChar))).Replace("\r\n", "\n");
+        string actual = Extract(text, pin.Signature);
+        if (args.Contains("--members")) Console.WriteLine("// ---- " + pin.Label + "\n" + actual + "\n");
+        string expected = pin.Expected.Replace("\r\n", "\n");
+        string detail = "";
+        if (actual != expected)
+        {
+            var a = actual.Split('\n'); var e = expected.Split('\n');
+            int i = 0;
+            while (i < a.Length && i < e.Length && a[i] == e[i]) i++;
+            detail = $"first difference at line {i + 1} of the member: now [{(i < a.Length ? a[i].Trim() : "(end of member)")}] pinned [{(i < e.Length ? e[i].Trim() : "(end of member)")}]";
+            if (detail.Length > 300) detail = detail.Substring(0, 300) + "...";
+        }
+        Check($"pin member: {pin.Label}: the whole member is exactly the pinned text", actual == expected, detail);
+        pinned++;
+    }
+    Check("pin member: every pinned member was checked (" + pinned + ")", pinned == MemberPins.All.Length && pinned >= 4);
+});
+
 
 }
 finally

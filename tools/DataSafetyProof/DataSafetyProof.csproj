@@ -61,6 +61,10 @@
            veilhint      - round 3 (minor 4): the unreadable-copy hint is shown for a readable copy
            announcemute  - round 3 (minor 4): the Re-linked / Recovered status is never shown (the reviewer's mutant)
            adoptempty    - finding 11: a zero-length placeholder is adopted
+           notry         - audit 20.10: text flush has no try/catch around it
+           insidetry     - audit 20.10: save is inside the try block (skipped when flush throws)
+           logmissing    - audit 20.10: text flush exception is not logged
+           rethrow       - audit 20.10: text flush exception rethrows before save
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
@@ -84,12 +88,13 @@
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Shim.cs" />
+    <Compile Include="MemberPins.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
@@ -246,6 +251,19 @@
     <MutateFile Condition="'$(Control)' == 'adoptempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (!HasContent(f)) continue;"
                 Replace="if (!HasContent(f) &amp;&amp; false) continue;" />
+    <!-- Audit item 20.10: text flush safety controls -->
+    <MutateFile Condition="'$(Control)' == 'notry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex) { logProblem(ex); }"
+                Replace="flush();" />
+    <MutateFile Condition="'$(Control)' == 'insidetry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex) { logProblem(ex); }&#xD;&#xA;        save();"
+                Replace="try { flush(); save(); }&#xD;&#xA;        catch (Exception ex) { logProblem(ex); }" />
+    <MutateFile Condition="'$(Control)' == 'logmissing'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="catch (Exception ex) { logProblem(ex); }"
+                Replace="catch (Exception ex) { /* log missing */ }" />
+    <MutateFile Condition="'$(Control)' == 'rethrow'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="catch (Exception ex) { logProblem(ex); }"
+                Replace="catch (Exception ex) { logProblem(ex); throw; }" />
   </Target>
 
 </Project>

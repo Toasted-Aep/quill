@@ -2396,8 +2396,14 @@ public sealed partial class MainWindow : Window
     private void SaveNow(bool releasing = false)
     {
         if (!_libraryReady) return;
-        Surface.FlushTexts(releasing);
-        LibraryStore.Save(_library);
+        // Audit 20.10: if a text flush throws (e.g. disposed COM RichEdit pointer),
+        // log it once to crash.log but STILL save the library so an exit or close
+        // never discards the user's unsaved notes. If the flush threw half-way,
+        // the save writes what the model holds.
+        TextFlushSafety.FlushAndSave(
+            () => Surface.FlushTexts(releasing),
+            () => LibraryStore.Save(_library),
+            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"));
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
         // A save that had to repair the model, or could not serialise it, says so
         // here, on the UI thread, in the same breath - not up to 20 s later when
@@ -6394,8 +6400,12 @@ public sealed partial class MainWindow : Window
         {
             var f = await PickFolderAsync();
             if (f == null) return;
-            Surface.FlushTexts();
-            LibraryStore.SetDataFolder(f, _library);
+            // Audit 20.10: if a text flush throws, log it and still save into the new folder.
+            // If the flush threw half-way, the save writes what the model holds.
+            TextFlushSafety.FlushAndSave(
+                () => Surface.FlushTexts(),
+                () => LibraryStore.SetDataFolder(f, _library),
+                ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed before changing storage folder: {ex.GetType().Name}: {ex.Message}"));
             folderText.Text = LibraryStore.Dir;
             ShowStatus(Loc.T("Status.StorageUpdated"));
         };
@@ -10530,7 +10540,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (GalleryPanel.Visibility == Visibility.Visible) BuildGallery();
             if (_curPage != null && changed.Contains(_curPage.Id))
             {
-                Surface.FlushTexts();
+                // Audit 20.10: text flush exception must not abort reloading and saving the merged state.
+                // If the flush threw half-way, the save writes what the model holds.
+                try { Surface.FlushTexts(); }
+                catch (Exception ex)
+                {
+                    LibraryStore.LogProblemOnce("text flush", $"text flush failed during merge: {ex.GetType().Name}: {ex.Message}");
+                }
                 Surface.LoadPage(_curPage);   // re-render the merged content
             }
             ScheduleSave();                    // persist the merged state

@@ -468,3 +468,27 @@ public static class AudioTakeAdoption
         return false;
     }
 }
+
+/// <summary>Audit item 20.10 (2026-11-02 hotfix): text flush safety before saving.
+///
+/// <para><b>The defect.</b> <c>MainWindow.SaveNow</c> ran <c>Surface.FlushTexts(releasing)</c>
+/// directly in front of <c>LibraryStore.Save(_library)</c> with no guard. An exception
+/// from the RichEdit text flush (such as a disposed COM pointer or invalid text range)
+/// aborted <c>SaveNow</c> before the save could run, skipping the library save, paint flush,
+/// and file flush. At window close or OS session end, all unsaved work of the session was lost.</para>
+///
+/// <para><b>The decision.</b> Run the flush; if it throws, log it once through the log
+/// action and STILL run the save. If a flush throws half-way, the save writes what the
+/// model holds. A save that itself throws keeps today's behaviour (propagates to the caller).</para></summary>
+public static class TextFlushSafety
+{
+    /// <param name="flush">The text flush action (e.g. Surface.FlushTexts).</param>
+    /// <param name="save">The save action (e.g. LibraryStore.Save).</param>
+    /// <param name="logProblem">Logs an exception thrown by flush (e.g. to crash.log).</param>
+    public static void FlushAndSave(Action flush, Action save, Action<Exception> logProblem)
+    {
+        try { flush(); }
+        catch (Exception ex) { logProblem(ex); }
+        save();
+    }
+}
