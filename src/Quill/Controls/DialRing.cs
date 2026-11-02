@@ -9,46 +9,47 @@ namespace Quill.Controls;
 /// that <c>tools/DialProof</c> can link this file and measure the very colours
 /// and the very pixels <see cref="ToolWheel"/> paints with.
 ///
-/// <para><b>OWNER RULING 2026-10-29 (60.15) REVERSES THE 2026-09-29 RING.</b>
-/// "Make the pens and tool icons have an opaque background that mimic the page
-/// colour (as you can see in the picture the circles look horrible)". Every pen
-/// and tool - and the empty cell's + - sits on an OPAQUE DISC in the EXACT colour
-/// of the page, carrying the page's grain, standing out against the RING, and the
-/// RING keeps the look it has on main (the shell's, §7 / §1.1). The 2026-09-29
-/// design - the ring in the page's colour plus grain, the seats a different page
-/// tone - is gone: <see cref="Fill"/> and the grain now belong to the DISCS.</para>
+/// <para><b>DIAL REVAMP, STAGE 1 (owner's test of 2026-11-01, rulings 2026-11-01 and
+/// 2026-11-02, CONCEPTS-REF 60.18) SUPERSEDES THE 2026-10-29 OPAQUE DISCS (U1) AND
+/// THE PEN-OUTLINE-ON-THE-DIAL RULE.</b> There is no disc, no circle, no plate under
+/// any pen or tool, and no shell-keyed ring: the WHOLE dial - ring and centre - is
+/// ONE face in the page's EXACT colour (<see cref="Face"/>, byte for byte, on every
+/// paper: a totally black page gives a totally black dial, never a lifted grey),
+/// carrying the page's fine still grain where there is one to carry. Pens and tools
+/// stand BY THEMSELVES on it. Nothing here reads the app theme: the theme colours the
+/// top bar only, and the dial always follows the page.</para>
 ///
-/// <para><b>Two keyings, and they are not the same thing.</b> The DISC is keyed to
-/// the PAGE (<c>PagePlate.Ground(page)</c>, never <c>PageTheme.Ground</c>, which
-/// on the default <c>ThemeSource = "Manual"</c> is one fixed shell colour that
-/// knows nothing about the paper, §24). The RING is keyed to the SHELL, as on
-/// main: transparent over the page and the dial's shadow under a dark shell, the
-/// shell's grey (<c>PagePlate.RingFill</c>) under a light one. What stands on the
-/// ring - its hairlines, hover wash and size labels - uses the shell's ink
-/// wherever that is legible on what the ring really is (so a dark shell over a
-/// dark paper is byte-for-byte main), and the page's ink where the shell's is not
-/// (the default dark shell over WHITE paper: near-white digits on a near-white
-/// ring, which main shipped).</para>
+/// <para><b>Selecting lights a slot up; it does not pop out.</b> The selected slice
+/// fills with the selected PEN's own colour (<see cref="LightUp"/>), and that pen's
+/// preview is drawn in black or white, whichever contrasts more with that colour
+/// (<see cref="BestInk"/>). A tool with no colour of its own (eraser, lasso, text,
+/// the commands) lights up in <see cref="ToolLight"/>, a step of the page's own ink
+/// - the builder's choice, parked for the owner.</para>
+///
+/// <para><b>A pen is shown as its preview, with no outline.</b> The pen's own colour,
+/// on the page-coloured ring: white ink on a white page is therefore invisible, on
+/// purpose (the owner: it tells the user that pen would not show). No contrasting
+/// outline is ever added to a pen preview.</para>
 ///
 /// <para><b>The grain, and the one measure it is stated in.</b> Contrast is a
-/// property of lightness, so it is stated in L*: the grain's PEAK-TO-PEAK SPREAD
-/// is <see cref="GrainSpread"/> = 4.0 L* on every paper (4% of the 0..100 scale),
-/// which for the uniform noise used is a standard deviation of 4 / sqrt(12) =
-/// 1.15 L*. It is ONE colour: a single ink laid over the page colour at a
-/// per-pixel alpha from 0 to the peak <see cref="GrainPeakAlpha"/>, which is
-/// searched per ground so the spread comes out at 4.0 L* on a pale paper and on a
-/// near-black one alike. The hue never moves, only the lightness does.</para>
+/// property of lightness, so it is stated in L*: the grain's PEAK-TO-PEAK SPREAD is
+/// <see cref="GrainSpread"/> = 4.0 L* (4% of the 0..100 scale), a standard deviation
+/// of 4 / sqrt(12) = 1.15 L* for the uniform noise used. It is ONE colour: a single
+/// ink laid over the page colour at a per-pixel alpha from 0 to the peak
+/// <see cref="GrainPeakAlpha"/>. The grain is a bitmap over the face and never
+/// under it, so the face itself is always the page's exact colour; a ground darker
+/// than <see cref="GrainFlatBelow"/> L* (black, and the near-blacks the eye reads as
+/// black) takes NO grain at all, so that a black page is black in every pixel.</para>
 ///
 /// <para><b>Why the grain is a bitmap, and why this bitmap.</b> XAML has no tiling
-/// brush, and an <c>ImageBrush</c> would map the bitmap to each ellipse's own
-/// bounding box and need pre-scaling against the dial's render transform. So the
-/// grain is ONE small <c>Image</c> per disc, the disc's own size, drawn above the
-/// disc's fill and below its glyph, whose pixels carry the disc's circle
-/// (anti-aliased, so no mask is needed) and the grain's alpha. The ten share one
-/// bitmap, baked ONCE per (page colour, size) at ONE TEXEL PER PHYSICAL PIXEL -
-/// and only once the display's rasterization scale is known (the first bake used
-/// to run before it was, at one texel per DIP stretched 2x: the soft grain the
-/// screen run found at launch, D2).</para>
+/// brush, and an <c>ImageBrush</c> would map the bitmap to the ellipse's bounding
+/// box and need pre-scaling against the dial's render transform. So the grain is ONE
+/// <c>Image</c>, the dial's own size, drawn above the face and below everything that
+/// stands on it, whose pixels carry the dial's circle (anti-aliased, so no mask is
+/// needed) and the grain's alpha. It is baked ONCE per (page colour, size) at ONE
+/// TEXEL PER PHYSICAL PIXEL - and only once the display's rasterization scale is
+/// known (the first bake used to run before it was, at one texel per DIP stretched
+/// 2x: the soft grain the screen run found at launch, D2).</para>
 /// </summary>
 public static class DialRing
 {
@@ -56,51 +57,64 @@ public static class DialRing
     /// runs 0..100, so 4% of it is 4.0.</summary>
     public const double GrainSpread = 4.0;
 
-    /// <summary>The least L* the ring's hover wash must lift or sink it. Main's
-    /// own wash (26/255 of the ink on a dark ring, 7% of it on a light one) is the
-    /// start of the search and stays wherever it already clears this.</summary>
-    public const double HoverFloor = 4.5;
+    /// <summary>A ground whose L* is under this takes no grain: the dial is then the
+    /// page's exact colour in every pixel. 5 L* is where the eye stops telling a
+    /// ground from black (#0F0E10 is 4.4; #000000 is 0). Parked as a question.</summary>
+    public const double GrainFlatBelow = 5.0;
 
-    /// <summary>The least L* a separator hairline, and the outer hairline, must
-    /// stand off the ring. The separator was gated at 10 and the screen measured
-    /// 9.0 to 10.6 on Blueprint and Brown Paper (A2): the model and the
-    /// compositor differ by about one L*, so the model aims two above the bar.</summary>
-    public const double SeparatorFloor = 12.0;
+    /// <summary>The least L* the ring's hover wash must lift or sink it. Main's own
+    /// wash (26/255 of the ink) is the start of the search and stays wherever it
+    /// already clears this.</summary>
+    public const double HoverFloor = 4.5;
+    public const byte HoverAlpha0 = 26;
+
+    /// <summary>The separator between two slices, and where it stood before stage 1
+    /// (the 2026-11-01 test: "about 30% as opaque as now"). The line is held to a
+    /// FLOOR, not a fixed alpha: the least alpha, from <see cref="SeparatorAlpha0"/>
+    /// up, that stands <see cref="SeparatorFloor"/> L* off the face. Both numbers are
+    /// <see cref="SeparatorShare"/> of what they were (alpha 36 and 12 L*), so on
+    /// every paper the line is about 30% as opaque as it was.</summary>
+    public const double SeparatorShare = 0.30;
+    public const byte SeparatorAlpha0 = 11;
+    public const double SeparatorFloor = 3.6;
+
+    /// <summary>The outer hairline: the ONLY thing that says where the dial ends now
+    /// that it is the page's colour and has no shadow. The page's ink at the least
+    /// alpha, from <see cref="EdgeAlpha0"/>, that stands <see cref="EdgeFloor"/> L*
+    /// off the face. Unchanged by stage 1.</summary>
+    public const byte EdgeAlpha0 = 92;
     public const double EdgeFloor = 22.0;
 
-    /// <summary>Main's alphas for the two hairlines (§1.1's Outline, 36 = 14% of
-    /// the ink, and "Outline at 40%", 92 = 36%): where each search starts.</summary>
-    public const byte SeparatorAlpha0 = 36;
-    public const byte EdgeAlpha0 = 92;
-
-    /// <summary>Main's hover wash: 26/255 of the ink over a transparent (dark)
-    /// ring, 18/255 = 7% of it mixed into an opaque (light) one.</summary>
-    public const byte HoverAlphaDark0 = 26;
-    public const byte HoverAlphaLight0 = 18;
-
-    /// <summary>Text on the ring (the size labels): WCAG's body-text floor.</summary>
+    /// <summary>Text on the dial (the size labels, the centre's readouts): WCAG's
+    /// body-text floor, held at BOTH ends of the grain.</summary>
     public const double TextFloor = 4.5;
 
-    /// <summary>A glyph on a disc: WCAG's non-text floor.</summary>
+    /// <summary>A glyph on the dial: WCAG's non-text floor, held at both ends of the
+    /// grain.</summary>
     public const double GlyphFloor = 3.0;
 
-    /// <summary>The popped sector against the ring it is pulled out of and against
-    /// the disc standing on it. WCAG's 3:1 holds on every paper and app theme but
-    /// one: a DARK paper under a LIGHT shell (Darkprint with the pinned light
-    /// theme) has a light ring and a dark disc, and the best ONE fill can do
-    /// against both is 2.9:1 (a mid tone). The gate is 2.8.</summary>
-    public const double PopFloor = 2.8;
+    /// <summary>How far the light-up of a tool with no colour of its own stands off
+    /// the face, in L*: clear, and still a light-up and not a second ground.</summary>
+    public const double ToolLightFloor = 15.0;
+
+    /// <summary>Undo / redo on the outer ring when that action is not available: the
+    /// same icon at this opacity. Literal 0.35 (it was 30% inside the disc).</summary>
+    public const double UnavailableOpacity = 0.35;
+
+    /// <summary>A pen preview's smallest size, as a share of the mark box: the size
+    /// of a 1 px pen. The 24 px pen fills the box.</summary>
+    public const double PreviewScaleMin = 0.66;
 
     private static readonly Color White = Color.FromArgb(255, 255, 255, 255);
     private static readonly Color Black = Color.FromArgb(255, 0, 0, 0);
 
     // ---------------------------------------------------------------------
-    // The disc: the page's colour, exactly, opaque
+    // The face: the page's colour, exactly, opaque
     // ---------------------------------------------------------------------
 
-    /// <summary>What every disc's fill is: the page's own ground, opaque, byte for
-    /// byte. No tone, no tint, no branch.</summary>
-    public static Color Fill(Color pageGround) =>
+    /// <summary>What the whole dial's fill is: the page's own ground, opaque, byte
+    /// for byte. No tone, no tint, no branch, no theme.</summary>
+    public static Color Face(Color pageGround) =>
         Color.FromArgb(255, pageGround.R, pageGround.G, pageGround.B);
 
     // ---------------------------------------------------------------------
@@ -114,6 +128,10 @@ public static class DialRing
     /// floor on its darkest specks.</summary>
     public const double GrainMargin = 6.0;
 
+    /// <summary>True when the ground carries a grain at all: its L* is at least
+    /// <see cref="GrainFlatBelow"/>.</summary>
+    public static bool HasGrain(Color ground) => PageTheme.Lightness(Face(ground)) >= GrainFlatBelow;
+
     /// <summary>True when the grain is dark specks, false when it is light ones.
     /// Normally the page's own side - dark specks on a light page, light specks
     /// on a dark one, by <see cref="PagePlate.BaseIsDark"/>'s L* split - and, on a
@@ -122,7 +140,7 @@ public static class DialRing
     /// grain can only add contrast to what stands on it.</summary>
     public static bool GrainDarkens(Color ground)
     {
-        var flat = Fill(ground);
+        var flat = Face(ground);
         double w = PagePlate.Contrast(White, flat), b = PagePlate.Contrast(Black, flat);
         if (Math.Max(w, b) < GrainMargin) return w > b;
         return !PagePlate.BaseIsDark(ground);
@@ -138,9 +156,11 @@ public static class DialRing
 
     /// <summary>The peak alpha, 1..255, whose strongest pixel stands
     /// <see cref="GrainSpread"/> L* from the ground (the nearest whole alpha - the
-    /// compositor works in bytes, so the measure is taken on bytes).</summary>
+    /// compositor works in bytes, so the measure is taken on bytes). 0 for a ground
+    /// that takes no grain.</summary>
     public static int GrainPeakAlpha(Color ground)
     {
+        if (!HasGrain(ground)) return 0;
         double l0 = PageTheme.Lightness(ground);
         int best = 1; double bestErr = double.MaxValue;
         for (int a = 1; a <= 255; a++)
@@ -168,17 +188,19 @@ public static class DialRing
         return (int)(h % (uint)(peak + 1));
     }
 
-    /// <summary>The overlay of ONE disc, as premultiplied BGRA bytes, one texel per
-    /// physical pixel: <paramref name="px"/> square, the circle filling it. A
+    /// <summary>The overlay of the WHOLE dial, as premultiplied BGRA bytes, one texel
+    /// per physical pixel: <paramref name="px"/> square, the circle filling it. A
     /// texel's alpha is its grain level times how much of that texel the circle
     /// covers (a one-pixel ramp at the rim), so the bitmap is its own mask and
-    /// nothing outside the circle is painted.</summary>
-    public static byte[] BakeDisc(Color ground, int px)
+    /// nothing outside the circle is painted. A ground with no grain bakes an empty
+    /// bitmap: the face shows through untouched.</summary>
+    public static byte[] BakeFace(Color ground, int px)
     {
         int peak = GrainPeakAlpha(ground);
         bool light = !GrainDarkens(ground);       // white ink: premultiplied colour = alpha
         double c = px / 2.0, rout = px / 2.0;
         var buf = new byte[px * px * 4];
+        if (peak == 0) return buf;
         for (int y = 0; y < px; y++)
         {
             double dy = y + 0.5 - c;
@@ -203,7 +225,7 @@ public static class DialRing
     /// the same arithmetic on bytes, for the harness.)</summary>
     public static Color Seen(Color ground, byte b, byte g, byte r, byte a)
     {
-        if (a == 0) return Fill(ground);
+        if (a == 0) return Face(ground);
         // premultiplied: out = src + dst * (1 - a)
         double f = 1 - a / 255.0;
         static byte C(byte s, byte d, double f) => (byte)Math.Clamp(Math.Round(s + d * f), 0, 255);
@@ -214,11 +236,11 @@ public static class DialRing
     /// (<see cref="PagePlate.Ink"/>, which is <c>PageTheme.OnPage</c>).</summary>
     public static Color PageInk(Color ground) => PagePlate.Ink(ground);
 
-    /// <summary>The disc's palest-to-darkest pixels: the ground, and the ground
-    /// under the grain's strongest alpha. A glyph has to hold its contrast against
-    /// both ends.</summary>
+    /// <summary>The dial's palest-to-darkest pixels: the ground, and the ground
+    /// under the grain's strongest alpha. Text and a glyph have to hold their
+    /// contrast against both ends.</summary>
     public static (Color Flat, Color Peak) Pixels(Color ground) =>
-        (Fill(ground), GrainAt(ground, GrainPeakAlpha(ground)));
+        (Face(ground), GrainAt(ground, GrainPeakAlpha(ground)));
 
     private static double Worst(Color mark, Color ground)
     {
@@ -227,40 +249,46 @@ public static class DialRing
     }
 
     // ---------------------------------------------------------------------
-    // What stands on a disc
+    // Black or white, whichever contrasts more
     // ---------------------------------------------------------------------
 
-    /// <summary>The neutral glyphs' ink (eraser, lasso, text, the others, and the
-    /// +): the PAGE's ink, which is what a mark on this page is drawn in, held to
-    /// <see cref="GlyphFloor"/> at both ends of the grain (moved along L* only
-    /// where it is not - <see cref="PageTheme.LegibleOn"/>).</summary>
+    /// <summary>WHITE OR BLACK, WHICHEVER CONTRASTS MORE with <paramref name="c"/>
+    /// (WCAG ratio, ties to black). The two curves cross at luminance 0.179, where
+    /// both give 4.583:1: no colour a user can pick does worse, so a mark in this
+    /// ink clears 4.5:1 on any pen colour or any tint (the owner's D6: "black or
+    /// white, whichever contrasts more with that colour").</summary>
+    public static Color BestInk(Color c)
+    {
+        var opaque = Color.FromArgb(255, c.R, c.G, c.B);
+        return PagePlate.Contrast(White, opaque) > PagePlate.Contrast(Black, opaque) ? White : Black;
+    }
+
+    // ---------------------------------------------------------------------
+    // What stands on the face
+    // ---------------------------------------------------------------------
+
+    /// <summary>The neutral glyphs' ink (eraser, lasso, text, the others, the + and
+    /// the undo / redo arrows): the PAGE's ink, held to <see cref="GlyphFloor"/> at
+    /// both ends of the grain (moved along L* only where it is not -
+    /// <see cref="PageTheme.LegibleOn"/>).</summary>
     public static Color GlyphInk(Color ground)
     {
         var (flat, peak) = Pixels(ground);
         return PageTheme.LegibleOn(PageInk(ground), GlyphFloor, flat, peak);
     }
 
-    /// <summary>The colour of the outline a pen glyph is given when its own
-    /// colour is not <see cref="GlyphFloor"/> off the disc: white or black,
-    /// whichever stands further off the disc's worse pixel (ties to white).
-    /// BestInk's two candidates, as the pen-icon ruling has it (branch
-    /// penicon-outline-contrast, 9267a9e) - and never worse than 4.58:1.</summary>
-    public static Color OutlineInk(Color ground) =>
-        Worst(White, ground) >= Worst(Black, ground) ? White : Black;
-
-    /// <summary>A pen glyph: the pen's own colour, and the outline it needs. The
-    /// outline is null where the pen colour already stands <see cref="GlyphFloor"/>
-    /// off the disc at both ends of the grain - only the pens that fall under it
-    /// get one.</summary>
-    public static (Color Fill, Color? Outline) PenGlyph(Color ground, Color pen)
+    /// <summary>The ink of TEXT on the dial (the size labels, the centre's
+    /// readouts): the page's ink held to <see cref="TextFloor"/> at both ends of the
+    /// grain, and where no ink of the page's hue can, pure white or black.</summary>
+    public static Color Ink(Color ground)
     {
-        pen = Color.FromArgb(255, pen.R, pen.G, pen.B);
-        return Worst(pen, ground) >= GlyphFloor ? (pen, null) : (pen, OutlineInk(ground));
+        var (flat, peak) = Pixels(ground);
+        return PageTheme.LegibleOn(PageInk(ground), TextFloor, flat, peak);
     }
 
     /// <summary>The empty cell's + (the glyph ink) as an opacity: 45% - it has
     /// always read as "not assigned yet" - wherever that already stands
-    /// <see cref="GlyphFloor"/> off the disc at both ends of the grain, otherwise
+    /// <see cref="GlyphFloor"/> off the face at both ends of the grain, otherwise
     /// the least in 5% steps that does (never above 1).</summary>
     public const double PlusOpacity0 = 0.45;
     public static double PlusOpacity(Color ground)
@@ -278,68 +306,59 @@ public static class DialRing
         return 1.0;
     }
 
-    /// <summary>Everything a disc needs for ONE page colour. Cached by the
-    /// colour's bytes: the searches walk up to 255 alphas through a Lab
-    /// conversion each.</summary>
-    public readonly record struct DiscLook(Color Fill, int PeakAlpha, Color Ink, Color Outline, double PlusOpacity);
+    // ---------------------------------------------------------------------
+    // Light-up: the selected slot
+    // ---------------------------------------------------------------------
 
-    private static readonly System.Collections.Generic.Dictionary<uint, DiscLook> DiscCache = new();
-
-    public static DiscLook Discs(Color ground)
+    /// <summary>The light-up of a tool with NO colour of its own (eraser, lasso, text,
+    /// a command): the page's ink laid over the page in the least 5% step that stands
+    /// <see cref="ToolLightFloor"/> L* off it, opaque. On a white page a light grey
+    /// slice with a black glyph; on a black page a dark grey one with a white glyph.
+    /// The builder's choice (the owner's ruling names pens only): parked.</summary>
+    public static Color ToolLight(Color ground)
     {
-        uint key = ((uint)ground.R << 16) | ((uint)ground.G << 8) | ground.B;
-        lock (DiscCache)
+        var back = Face(ground);
+        var ink = PageInk(ground);
+        double l0 = PageTheme.Lightness(back);
+        for (int pct = 5; pct <= 100; pct += 5)
         {
-            if (DiscCache.TryGetValue(key, out var hit)) return hit;
-            var look = new DiscLook(Fill(ground), GrainPeakAlpha(ground), GlyphInk(ground), OutlineInk(ground), PlusOpacity(ground));
-            if (DiscCache.Count > 64) DiscCache.Clear();      // a colour picker drags through thousands
-            DiscCache[key] = look;
-            return look;
+            var c = PageTheme.Over(PageTheme.WithAlpha(ink, (byte)Math.Round(255 * pct / 100.0)), back);
+            if (Math.Abs(PageTheme.Lightness(c) - l0) >= ToolLightFloor) return Color.FromArgb(255, c.R, c.G, c.B);
         }
+        return Color.FromArgb(255, ink.R, ink.G, ink.B);
     }
 
+    /// <summary>What the SELECTED slice fills with: the selected pen's own colour,
+    /// opaque, exactly - and for a tool with no colour (<paramref name="pen"/> null)
+    /// <see cref="ToolLight"/>.</summary>
+    public static Color LightUp(Color ground, Color? pen) =>
+        pen is { } p ? Color.FromArgb(255, p.R, p.G, p.B) : ToolLight(ground);
+
+    /// <summary>The ink of everything standing on a lit slice (the selected pen's
+    /// preview, a tool's glyph, the size label): black or white, whichever contrasts
+    /// more with the slice.</summary>
+    public static Color OnLit(Color lit) => BestInk(lit);
+
+    /// <summary>A pen's preview colour. UNSELECTED: the pen's own colour, exactly,
+    /// and no outline - white ink on a white page is invisible, on purpose. SELECTED:
+    /// black or white, whichever contrasts more with the pen's colour (the slice is
+    /// that colour).</summary>
+    public static Color PreviewInk(Color pen, bool selected) =>
+        selected ? BestInk(pen) : Color.FromArgb(255, pen.R, pen.G, pen.B);
+
+    /// <summary>The size feel of a pen's preview: its mark's share of the mark box,
+    /// <see cref="PreviewScaleMin"/> for a 1 px pen up to 1 for a 24 px one, by the
+    /// square root of the size so that the small pens still read as different sizes.</summary>
+    public static double PreviewScale(double penSize) =>
+        PreviewScaleMin + (1 - PreviewScaleMin) * Math.Sqrt(Math.Clamp((penSize - 1) / 23.0, 0, 1));
+
     // ---------------------------------------------------------------------
-    // The ring: main's look, the shell's
+    // The ring: everything keyed to the page and to nothing in the shell
     // ---------------------------------------------------------------------
-
-    /// <summary>The shell's four tokens the ring is keyed to
-    /// (<c>PageTheme.OnSurface</c>, <c>Surface</c>, <c>Ground</c>,
-    /// <c>IsDark</c>) - passed in, so the harness can set the shell, and the page,
-    /// independently.</summary>
-    public readonly record struct Shell(Color OnSurface, Color Surface, Color Ground, bool Dark);
-
-    public static Shell ShellNow() =>
-        new(PageTheme.OnSurface, PageTheme.Surface, PageTheme.Ground, PageTheme.IsDark);
-
-    /// <summary>What the ring really is, as one opaque colour a mark can be
-    /// measured on: under a dark shell the ring has no fill and shows the page
-    /// through the dial's own shadow (<see cref="PagePlate.SeatBackdrop"/>);
-    /// under a light one it is <c>PagePlate.RingFill</c>.</summary>
-    public static Color RingBackdrop(Color ground, Shell s) =>
-        s.Dark ? PagePlate.SeatBackdrop(ground) : PagePlate.RingFill(s.Surface, s.Ground);
-
-    /// <summary>MAIN'S RING FILL: nothing on a dark shell (the ring shows the page
-    /// and the shadow), the shell's grey on a light one.</summary>
-    public static Color RingFillOf(Shell s) =>
-        s.Dark ? Color.FromArgb(0, 0, 0, 0) : PagePlate.RingFill(s.Surface, s.Ground);
-
-    /// <summary>The ink of everything that stands on the ring (size labels,
-    /// hairlines, the hover wash): the shell's own OnSurface wherever it holds
-    /// <see cref="TextFloor"/> on what the ring really is - every case where the
-    /// shell and the page agree, and so every case main got right - otherwise the
-    /// page's ink where that does, otherwise pure white or black.</summary>
-    public static Color RingInk(Color ground, Shell s)
-    {
-        var back = RingBackdrop(ground, s);
-        if (PagePlate.Contrast(s.OnSurface, back) >= TextFloor) return s.OnSurface;
-        var page = PageInk(ground);
-        if (PagePlate.Contrast(page, back) >= TextFloor) return page;
-        return PagePlate.Contrast(White, back) >= PagePlate.Contrast(Black, back) ? White : Black;
-    }
 
     /// <summary>A hairline in <paramref name="ink"/> at the least alpha, from
     /// <paramref name="from"/>, that stands <paramref name="floor"/> L* off the
-    /// ring.</summary>
+    /// face.</summary>
     private static Color Hairline(Color back, Color ink, byte from, double floor)
     {
         double l0 = PageTheme.Lightness(back);
@@ -351,79 +370,41 @@ public static class DialRing
         return PageTheme.WithAlpha(ink, 255);
     }
 
-    /// <summary>The wash over a sector under the pointer. Over a transparent
-    /// (dark) ring it is main's translucent wash and composites onto the page;
-    /// over an opaque one it is main's 7% mix, opaque. Either way raised from main's
-    /// start only as far as <see cref="HoverFloor"/> needs, in L*, on what the ring
-    /// really is.</summary>
-    private static Color HoverOf(Color back, Color ink, bool dark)
+    /// <summary>The wash over a slice under the pointer: translucent, in the dial's
+    /// ink, from <see cref="HoverAlpha0"/> up only as far as <see cref="HoverFloor"/>
+    /// needs, in L*, against the face.</summary>
+    private static Color HoverOf(Color back, Color ink)
     {
         double l0 = PageTheme.Lightness(back);
-        byte start = dark ? HoverAlphaDark0 : HoverAlphaLight0;
-        for (int a = start; a <= 160; a++)
+        for (int a = HoverAlpha0; a <= 160; a++)
         {
             var wash = PageTheme.WithAlpha(ink, (byte)a);
-            var seen = PageTheme.Over(wash, back);
-            if (Math.Abs(PageTheme.Lightness(seen) - l0) >= HoverFloor)
-                return dark ? wash : seen;
+            if (Math.Abs(PageTheme.Lightness(PageTheme.Over(wash, back)) - l0) >= HoverFloor) return wash;
         }
-        var last = PageTheme.WithAlpha(ink, 160);
-        return dark ? last : PageTheme.Over(last, back);
+        return PageTheme.WithAlpha(ink, 160);
     }
 
-    /// <summary>The popped sector's fill. Main's is the shell's OnSurface; it stays
-    /// wherever it stands <see cref="PopFloor"/> off BOTH the ring it is pulled out
-    /// of and the page-coloured disc that rides on it (the dark shell over white
-    /// paper: a near-white sector over a near-white ring and a white disc,
-    /// 1.09:1). Otherwise the page's ink, if that does. Otherwise (a DARK paper
-    /// under a LIGHT shell: a light ring and a dark disc, which no ink of either
-    /// side stands off) the shell's ink moved along L* to the nearest value that
-    /// does, or - where none stands both off by <see cref="PopFloor"/> - the one
-    /// that stands them off equally (the best one fill can do).</summary>
-    public static Color PopFill(Color ground, Shell s)
-    {
-        var back = RingBackdrop(ground, s);
-        double Both(Color c) => Math.Min(PagePlate.Contrast(c, back), Worst(c, ground));
-        if (Both(s.OnSurface) >= PopFloor) return s.OnSurface;
-        var page = PageInk(ground);
-        if (Both(page) >= PopFloor) return page;
-        double lo = 0, hi = 100;                       // Both() rises then falls along L*: ternary search for its top
-        for (int i = 0; i < 48; i++)
-        {
-            double a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
-            if (Both(PageTheme.WithLightness(s.OnSurface, a)) < Both(PageTheme.WithLightness(s.OnSurface, b))) lo = a; else hi = b;
-        }
-        return PageTheme.WithLightness(s.OnSurface, (lo + hi) / 2);
-    }
+    /// <summary>Everything the dial needs for ONE page colour.</summary>
+    public readonly record struct RingLook(Color Face, bool Grain, int PeakAlpha, Color Ink, Color GlyphInk,
+                                           double PlusOpacity, Color Hover, Color Separator, Color Edge);
 
-    /// <summary>The popped sector's size label: the page's raised surface
-    /// (<c>PageTheme.RaisedOf</c>), moved along L* only as far as
-    /// <see cref="TextFloor"/> needs against the sector's fill.</summary>
-    public static Color PopLabel(Color ground, Color popFill) =>
-        PageTheme.LegibleOn(PageTheme.RaisedOf(ground), TextFloor, popFill);
-
-    /// <summary>Everything the ring needs for ONE (page, shell) pair.</summary>
-    public readonly record struct RingLook(Color Fill, Color Backdrop, Color Ink, Color Hover,
-                                           Color Separator, Color Edge, Color PopFill, Color PopLabel);
-
-    private static readonly System.Collections.Generic.Dictionary<(uint, uint, uint, uint, bool), RingLook> RingCache = new();
+    private static readonly System.Collections.Generic.Dictionary<uint, RingLook> RingCache = new();
 
     private static uint Key(Color c) => ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
 
-    public static RingLook Ring(Color ground, Shell s)
+    public static RingLook Ring(Color ground)
     {
-        var key = (Key(ground), Key(s.OnSurface), Key(s.Surface), Key(s.Ground), s.Dark);
+        uint key = Key(ground);
         lock (RingCache)
         {
             if (RingCache.TryGetValue(key, out var hit)) return hit;
-            var back = RingBackdrop(ground, s);
-            var ink = RingInk(ground, s);
-            var pop = PopFill(ground, s);
-            var look = new RingLook(RingFillOf(s), back, ink, HoverOf(back, ink, s.Dark),
+            var back = Face(ground);
+            var ink = Ink(ground);
+            var look = new RingLook(back, HasGrain(ground), GrainPeakAlpha(ground), ink, GlyphInk(ground),
+                                    PlusOpacity(ground), HoverOf(back, ink),
                                     Hairline(back, ink, SeparatorAlpha0, SeparatorFloor),
-                                    Hairline(back, ink, EdgeAlpha0, EdgeFloor),
-                                    pop, PopLabel(ground, pop));
-            if (RingCache.Count > 256) RingCache.Clear();
+                                    Hairline(back, ink, EdgeAlpha0, EdgeFloor));
+            if (RingCache.Count > 256) RingCache.Clear();     // a colour picker drags through thousands
             RingCache[key] = look;
             return look;
         }

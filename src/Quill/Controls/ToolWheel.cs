@@ -43,59 +43,47 @@ public enum DialAnchor
 }
 
 /// <summary>
-/// The radial tool dial, rebuilt against the measured Concepts reference
-/// (docs/CONCEPTS-REF-2026-08-07.md §1, which supersedes UI-SPEC-V2 §1).
+/// The radial tool dial (docs/CONCEPTS-REF-2026-08-07.md §1, which supersedes
+/// UI-SPEC-V2 §1; §60.18 is the revamp's stage 1 and supersedes §1's pop-out, §7's
+/// shell-keyed ring and the 2026-10-29 discs).
 ///
 /// ── THE SHAPE ────────────────────────────────────────────────────────────
 /// Let R be the ring's outer radius (nominally 98 DIP). Everything is a ratio
 /// of R, so the whole dial scales from one number:
 ///
-///     ring outer edge         1.00 R    hairline Outline at 40%
-///     ring inner = disc edge  0.70 R
-///     inner disc              0.70 R    filled Surface, no border
+///     ring outer edge         1.00 R    one hairline: the only edge
+///     ring inner              0.58 R    where the colour band sits
 ///     centre colour dot       0.195 R   the active pen's colour
-///     ACTIVE SECTOR outer     1.19 R    the sector is PULLED OUTWARD
+///     the rim                 1.19 R    the drag band; undo and redo sit in it
 ///
-/// EIGHT sectors of 45°, sector 0 centred up-and-left and running clockwise.
-/// Angles in the reference are COMPASS BEARINGS - 0° at twelve o'clock, positive
-/// clockwise - and every public number in this file is stated that way, because
-/// mixing the two conventions is what put the old build's sectors 45° out.
+/// TEN slots of 36 degrees, slot 0 centred up-and-left and running clockwise.
+/// Angles are COMPASS BEARINGS - 0 at twelve o'clock, positive clockwise - and
+/// every public number in this file is stated that way, because mixing the two
+/// conventions is what put the old build's sectors 45 degrees out.
 /// <see cref="Pt"/> is the single place a bearing becomes a screen point.
 ///
-/// ── WHAT WAS MISSING ─────────────────────────────────────────────────────
-/// The shipped dial had ten sectors, three concentric annuli, and no pop-out at
-/// all. The pop-out is the reference's single strongest cue: the selected tool's
-/// sector is REDRAWN at 1.19 R, filled OnSurface, with its icon and label
-/// inverted to Surface and its outer corners rounded. You can see which tool is
-/// live from across the room, which is the entire point of a radial dial and is
-/// the one thing a colour-only highlight cannot do.
-///
-/// Beneath that: stroke-silhouette marks and size labels ROTATED TO FOLLOW THE
-/// RING (so the ones at the bottom read upside-down - that is correct, and the
-/// reference's text tool shows it plainly), an inner disc laid out from §1.4's
-/// ratio table rather than by eye, a coloured arc on the disc rim under every
-/// sector that holds a coloured tool, and undo/redo as satellites OUTSIDE the
-/// ring with no sector and no background of their own.
+/// ── §60.18: ONE FACE, PENS BY THEMSELVES, LIGHT UP ───────────────────────
+/// The WHOLE dial - ring and centre - is one face in the page's EXACT colour
+/// with the page's fine grain over it (<see cref="DialRing"/>), no drop shadow.
+/// There is no disc, circle or plate under any pen or tool. A pen is its
+/// PREVIEW, the mark that pen makes, in the pen's own colour, drawn straight on
+/// the face (white ink on a white page is invisible, on purpose). Selecting a
+/// slot LIGHTS IT UP - the slice fills with the selected pen's colour and the
+/// preview turns black or white, whichever contrasts more - and nothing moves:
+/// no pop-out, no bigger sector. Undo and redo are two transparent icons on the
+/// outer band, left side, dimmed when there is nothing to undo or redo.
 ///
 /// ── THEME ────────────────────────────────────────────────────────────────
-/// Every colour comes from <see cref="PageTheme"/>, which derives the whole
-/// shell from the PAGE GROUND. Nothing here reads Settings.Theme and nothing
-/// hard-codes a grey. §7's rule was honoured literally: on a dark ground
-/// (Blueprint, Brown Paper, Darkprint) the RING went fully transparent - only
-/// separators, marks and labels survived - while the inner disc stayed opaque.
-/// §60 (the owner's ruling of 2026-09-29) OVERRULES THAT FOR THE RING'S FILL:
-/// every tool sector is the PAGE's colour plus a fine still grain, on every
-/// paper, light ones included (their light-grey ring is gone). See
-/// <see cref="DialRing"/>. The seats, the marks and the popped sector are as
-/// they were.
+/// Nothing here reads the app theme. The theme colours the top bar only; the dial
+/// follows the PAGE'S colour on every paper (<see cref="PageGround"/>).
 ///
 /// ── INPUT ────────────────────────────────────────────────────────────────
 /// Everything arrives on <see cref="_shield"/>, one transparent circle exactly
-/// the size of the POPPED rim, plus two small satellite circles. That keeps the
-/// three shipped input defects fixed: no phantom hover (events only exist inside
-/// the shield), slots can be picked (the press never reaches InkSurface, so
-/// InkSurface never captures and never drops the pointer mid-gesture), and the
-/// dial is still not modal - one pixel beyond the shield belongs to the canvas.
+/// the size of the rim. That keeps the three shipped input defects fixed: no
+/// phantom hover (events only exist inside the shield), slots can be picked (the
+/// press never reaches InkSurface, so InkSurface never captures and never drops
+/// the pointer mid-gesture), and the dial is still not modal - one pixel beyond
+/// the shield belongs to the canvas.
 ///
 /// Rendering is code-built <see cref="Path"/> geometry, never Win2D and never
 /// inside InkSurface, so the ink renderer pays nothing for the chrome. The one
@@ -116,24 +104,22 @@ public sealed class ToolWheel
     // pays for item 5's larger marks and item 8's colour bar.
     private const double RingIn = 0.58 * R;        // 56.8  ring inner = disc edge
     private const double RingOut = 1.00 * R;       // 98.0  ring outer edge
-    private const double PopOut = 1.19 * R;        // 116.6 the ACTIVE sector's outer edge
+    private const double PopOut = 1.19 * R;        // 116.6 the rim: the drag band's outer edge (undo and redo sit in the band)
     private const double DotR = 0.195 * R;         // 19.1  centre colour dot - UNCHANGED
-    private const double PopCorner = 6;            // §1.2 rounded outer corners
 
-    // 10.2 item 5 SUPERSEDES §1.6: undo and redo are no longer satellites
-    // outside the ring, they are BUTTONS INSIDE THE WHEEL - on the inner disc's
-    // bottom arc, the one part of §1.4's layout that was empty. The ring is
-    // therefore the outermost thing the dial draws again, and the footprint
-    // comes off the popped radius instead of a satellite orbit: 265 DIP across
-    // rather than 301, so the dial got smaller as well as tidier.
-    // 11.22 item 1 keeps them inside the disc but makes them HALVES OF THE
-    // BOTTOM QUADRANT rather than free-floating buttons, so the hit test is the
-    // wedge and these two numbers only place the glyph. They already sit on the
-    // wedges' midlines - atan2 puts them at 247.6 and 292.4 degrees against
-    // midlines of 247.5 and 292.5 - so nothing has to move.
-    private const double SatSize = 21;             // the two glyphs, inside the disc
-    private const double SatX = 0.28 * DiscR;      // 15.92  either side of the midline
-    private const double SatY = 0.68 * DiscR;      // 38.65  below the value row
+    // §60.18 (D3, owner's test 2026-11-01) SUPERSEDES 10.2 item 5 AND 11.22 item 1:
+    // undo and redo are OFF the inner disc and ON THE OUTER BAND, left side, as in
+    // the reference picture - two transparent icons, no plate behind either,
+    // dimmed (DialRing.UnavailableOpacity) while there is nothing to undo or redo.
+    // The band is the rim between the ring's edge and PopOut, 18.6 DIP deep; an
+    // 18 DIP icon fits it, centred on the band's middle (SatR). Undo is the upper
+    // of the pair (bearing 284, up and left of nine o'clock), redo the lower (256);
+    // each is pressable over SatHalf degrees either side of its bearing, which
+    // leaves a 4 degree gap between them, and the rest of the band stays the grip.
+    private const double SatSize = 18;             // the two icons, on the outer band
+    private const double SatR = (RingOut + PopOut) / 2;     // 107.3 the middle of the band
+    private const double UndoMid = 284, RedoMid = 256;      // bearings
+    private const double SatHalf = 10;             // degrees either side
     private const double Half = PopOut + 16;       // 132.6
     private const double Footprint = Half * 2;
 
@@ -179,24 +165,10 @@ public sealed class ToolWheel
     // long label cannot reach its neighbour's separator.
     private const double LabelW = 46;
 
-    // 17.4: the diameter of a mark's page-coloured seat.
-    //
-    // It has to cover the mark's INK, and the marks do not fill their 24 grid
-    // evenly - scratchpad/mark_holes.py measures the reach of every one of them
-    // from the box's centre and the worst is StrokeChisel at 13.53 grid units,
-    // which is 25.93 DIP across at MarkBox 23. Rounded up to 26, and the two
-    // clearances that bound it from either side, measured on the constants above
-    // rather than guessed:
-    //
-    //     inner edge  MarkR - 13 = 59.14   the colour arcs reach 59.44
-    //     outer edge  MarkR + 13 = 85.14   the size labels' line box starts 85.04
-    //     and 29.21 DIP of clear page between one seat and the next
-    //
-    // Both overlap by a fraction of a DIP, and both are harmless because the
-    // seat is added to the canvas FIRST - before the sectors, the arcs, the pop
-    // and the marks - so everything it meets is painted over it, and the hover
-    // tint still composites on top instead of being hidden underneath.
-    private const double SeatSize = 26;
+    // §60.18: the marks stand BY THEMSELVES on the face - the 26 DIP seat under each
+    // of them (17.4, 17.19, 60.15) is gone, so the MarkBox below is the only size
+    // a mark has. A pen's preview is scaled inside it by the pen's size
+    // (DialRing.PreviewScale).
 
     // §1.4 inner disc, all offsets in units of r = RingIn.
     private const double DiscR = RingIn;
@@ -285,17 +257,17 @@ public sealed class ToolWheel
     // 29 DIP squares - is gone with it, and so is the 46%-covered size plate and
     // the 977 DIP2 of tool ring the column plates used to paint on.
     //
-    // 11.22 item 1's quadrants, as BEARINGS: this file measures 0 at twelve
-    // o'clock and counts clockwise, the reference measures 0 at three o'clock
-    // and counts anticlockwise, so bearing = 90 - horizon angle.
+    // 11.22 item 1's quadrants, as BEARINGS (this file measures 0 at twelve
+    // o'clock and counts clockwise; the reference measures 0 at three o'clock and
+    // counts anticlockwise, so bearing = 90 - horizon angle). §60.18 takes undo and
+    // redo off the disc, so the bottom quarter is an inert hub and the other three
+    // keep the quadrants they had:
     //
     //      size      45..135 horizon  ->  315..45  bearing   (top)
     //      opacity  315..45           ->   45..135           (right)
-    //      redo     270..315          ->  135..180           (bottom right)
-    //      undo     225..270          ->  180..225           (bottom left)
+    //      hub      225..315          ->  135..225           (bottom: nothing)
     //      stability 135..225         ->  225..315           (left)
-    private const double QuadSize = 45, QuadOpacity = 135, QuadRedo = 180,
-                         QuadUndo = 225, QuadSmooth = 315;
+    private const double QuadSize = 45, QuadOpacity = 135, QuadHub = 225, QuadSmooth = 315;
 
     // 11.22 item 2: "icons for opacity, size and stability grow 20%." 14 -> 16.8.
     private const double SetBox = 16.8;            // the three property glyphs
@@ -338,7 +310,7 @@ public sealed class ToolWheel
     private const int AssignMs = 550;
     private const double PreviewBox = 420;
 
-    private enum Zone { None, Dot, Size, Opacity, Smooth, Sector, Undo, Redo, Grip }
+    private enum Zone { None, Dot, Size, Opacity, Smooth, Sector, Undo, Redo, Grip, Hub }
 
     /// <summary>The three scrubable properties, in the order §1.4 lays them out.</summary>
     private enum Prop { Size = 0, Opacity = 1, Smooth = 2 }
@@ -483,42 +455,23 @@ public sealed class ToolWheel
     private readonly ValuePopover _popover = new();
 
     // ---- painted parts -------------------------------------------------
-    private readonly Ellipse _shadow = new();
-    private readonly Path[] _sector = new Path[Slots];
-    // 17.19 SUPERSEDES 17.4 AND 17.18.1: one flat plate per slot, OVER the
-    // sector fill, carrying the PEN'S OWN COLOUR - or white / black on a cell
-    // that holds a tool, a command or nothing, since those have no colour of
-    // their own to show. Both themes, one rule, no branch. See the block in
-    // BuildWheel for why it moved above the sectors.
-    private readonly Ellipse[] _seat = new Ellipse[Slots];
-    private readonly TranslateTransform[] _seatT = new TranslateTransform[Slots];
-    private readonly Path[] _sep = new Path[Slots];
-    private readonly Ellipse _ringEdge = new();
-    // 60.15: the grain over each disc. One small Image per disc (SeatSize square,
-    // riding the disc's own transform), all ten sharing ONE bitmap baked once per
-    // (page colour, size) at one texel per physical pixel and cached; see DialRing
-    // for why it is an overlay and not a brush.
-    private readonly Image[] _seatGrain = new Image[Slots];
+    // 60.18: ONE face (the page's exact colour) under the whole dial, one grain image
+    // over it, and nothing else behind a pen or a tool: no disc, no plate, no shadow,
+    // no popped sector. The grain is baked ONCE per (page colour, size) at one texel
+    // per physical pixel and cached; see DialRing for why it is an overlay and not a
+    // brush.
+    private readonly Ellipse _face = new();
+    private readonly Image _grain = new();
     private readonly List<(uint Colour, int Px, WriteableBitmap Bmp)> _grains = new();
     private (uint Colour, int Px) _grainNow;
     private bool _rootChangedHooked;
-    private readonly Path _pop = new();            // the active sector, at 1.19 R
-    // 10.2 item 7: the same geometry as _pop, in Accent, faded out over the
-    // selection. "Rises AND LIGHTS UP" is two things and this is the second.
-    private readonly Path _flash = new();
-    // Scaled about the DIAL CENTRE, not the path's own bounds, so growing it
-    // reads as the sector being pulled out of the ring along its own radius.
-    private readonly ScaleTransform _popScale = new() { CenterX = Half, CenterY = Half };
-    private readonly ScaleTransform _flashScale = new() { CenterX = Half, CenterY = Half };
+    // The slices: transparent at rest, the hover wash under the pointer, the
+    // LIGHT-UP (the selected pen's colour) on the selected one. They never move.
+    private readonly Path[] _sector = new Path[Slots];
+    private readonly Path[] _sep = new Path[Slots];
+    private readonly Ellipse _ringEdge = new();
     private readonly Canvas[] _mark = new Canvas[Slots];
     private readonly TextBlock[] _label = new TextBlock[Slots];
-    // §1.2: when a sector is pulled out to 1.19 R its contents go with it.
-    // Without this the mark and the label stay on the ring's own mid-band and
-    // the popped wedge reads as an empty black tab with the icon stuck at its
-    // base - which is what it looked like on screen.
-    private readonly TranslateTransform[] _markT = new TranslateTransform[Slots];
-    private readonly TranslateTransform[] _labelT = new TranslateTransform[Slots];
-    private readonly Ellipse _disc = new();
     // 11.2 item 13: ONE plate, moved to whichever of the five inner controls is
     // under the pointer. One element rather than five because only one can be
     // hovered at a time, and five would each need their own theme sync.
@@ -535,14 +488,6 @@ public sealed class ToolWheel
     private double _scale = 1;
     private Point _centre;
     private int _hoverSlot = -1;
-    private int _active = -1;          // the popped sector, cached for the hit test
-    private int _rose = -2;            // which sector the rise animation last played for
-    // Held in a FIELD on purpose: an unrooted Storyboard can be collected while
-    // it is still running, at which point it simply stops and Completed never
-    // fires. Every animation below is FillBehavior.Stop over a value Refresh has
-    // already written, so a collected storyboard costs the motion and nothing
-    // else - but the reference is kept anyway so it normally does not happen.
-    private Storyboard? _riseSb;
     private Zone _hoverZone = Zone.None;
     private Prop? _dragProp;
     private bool _scrubbing;
@@ -1167,24 +1112,25 @@ public sealed class ToolWheel
         return DialSize.NeedsDraw(was, _scale);
     }
 
-    /// <summary>60.15: keeps the discs' grain the right one for the page colour
-    /// and the size on screen. The bitmap is baked at ONE TEXEL PER PHYSICAL PIXEL
-    /// (a disc's size times the dial's scale times the display's rasterization
-    /// scale), so at 200% a 26 DIP disc is 52 px across and crisp; it is cached by
-    /// (colour, size) and a repaint that changes neither costs a comparison. It is
-    /// never regenerated per frame, and not at all while a pinch is in flight - the
-    /// old bitmap is simply scaled with the dial for those moments and the right
-    /// one is baked when the fingers lift.
+    /// <summary>60.18: keeps the dial's grain the right one for the page colour and the
+    /// size on screen. ONE bitmap, the dial's own circle, baked at ONE TEXEL PER
+    /// PHYSICAL PIXEL (the dial's diameter times the dial's scale times the display's
+    /// rasterization scale), so at 200% a 196 DIP dial is 392 px across and crisp; it
+    /// is cached by (colour, size) and a repaint that changes neither costs a
+    /// comparison. It is never regenerated per frame, and not at all while a pinch is
+    /// in flight - the old bitmap is simply scaled with the dial for those moments and
+    /// the right one is baked when the fingers lift. A ground that takes no grain
+    /// (black and the near-blacks, DialRing.GrainFlatBelow) shows the face alone.
     ///
     /// <para><b>D2 (screen run, d321298): never before the scale is known.</b> The
     /// first bake used to run from the first Refresh, when the host has no
     /// XamlRoot yet and the scale read as 1.0 - one texel per DIP, stretched 2x on
     /// a 200% display, which is the soft grain the run measured at launch (a
-    /// later bake was crisp). Now a null XamlRoot bakes NOTHING (the discs show
-    /// their exact page colour, with no grain, for those few milliseconds), the
+    /// later bake was crisp). Now a null XamlRoot bakes NOTHING (the dial shows
+    /// its exact page colour, with no grain, for those few milliseconds), the
     /// root's Changed event is hooked once it exists, and a change of
     /// rasterization scale re-bakes (the size in pixels is in the cache key).</para></summary>
-    private void SyncGrain(Color ground)
+    private void SyncGrain(Color ground, bool grain)
     {
         if (_pinchUser != null) return;
         var root = _host.XamlRoot;
@@ -1192,14 +1138,15 @@ public sealed class ToolWheel
         if (!_rootChangedHooked)
         {
             _rootChangedHooked = true;
-            try { root.Changed += (_, _) => { if (_on) SyncGrain(PageGround); }; } catch { }
+            try { root.Changed += (_, _) => { if (_on) { var g = PageGround; SyncGrain(g, DialRing.HasGrain(g)); } }; } catch { }
         }
+        if (!grain) { _grain.Visibility = Visibility.Collapsed; return; }
         double rs = 1.0;
         try { rs = root.RasterizationScale; } catch { return; }
-        int px = (int)Math.Round(SeatSize * _scale * rs);
+        int px = (int)Math.Round(RingOut * 2 * _scale * rs);
         if (px < 8) return;
         uint colour = ((uint)ground.R << 16) | ((uint)ground.G << 8) | ground.B;
-        if (_grainNow == (colour, px) && _seatGrain[0].Source != null) return;
+        if (_grainNow == (colour, px) && _grain.Source != null) { _grain.Visibility = Visibility.Visible; return; }
 
         WriteableBitmap? bmp = null;
         foreach (var g in _grains) if (g.Colour == colour && g.Px == px) { bmp = g.Bmp; break; }
@@ -1207,20 +1154,19 @@ public sealed class ToolWheel
         {
             try
             {
-                var bytes = DialRing.BakeDisc(ground, px);
+                var bytes = DialRing.BakeFace(ground, px);
                 bmp = new WriteableBitmap(px, px);
-                using (var s = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
-                    s.Write(bytes, 0, bytes.Length);
+                using (var st = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
+                    st.Write(bytes, 0, bytes.Length);
                 bmp.Invalidate();
                 _grains.Add((colour, px, bmp));
                 if (_grains.Count > 4) _grains.RemoveAt(0);
             }
-            catch { foreach (var im in _seatGrain) im.Visibility = Visibility.Collapsed; return; }
+            catch { _grain.Visibility = Visibility.Collapsed; return; }
         }
-        foreach (var im in _seatGrain) im.Source = bmp;
+        _grain.Source = bmp;
         _grainNow = (colour, px);
-        for (int i = 0; i < Slots; i++)
-            _seatGrain[i].Visibility = _seat[i].Opacity > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _grain.Visibility = Visibility.Visible;
     }
 
     /// <summary>The one place the wheel's parts are laid out against a centre.
@@ -1283,256 +1229,35 @@ public sealed class ToolWheel
         // times touch mode's 1.1, held to what the window fits - DialSize.
         if (SyncScale()) Place();
 
-        // ---- the palette, all of it from the page ground -----------------
+        // The shell's own tokens survive for exactly ONE thing: the tool-options strip
+        // under the dial (BuildToolOptions), which is not part of the dial.
         var onSurface = PageTheme.OnSurface;
         var surface = PageTheme.Surface;
         var outline = PageTheme.Outline;
 
-        // ---- §60: THE RING, ON THE PAGE'S OWN GROUND ---------------------
+        // ---- §60.18: THE WHOLE DIAL IS THE PAGE'S EXACT COLOUR -----------
         //
-        // Everything that stands ON the ring - its fill, the hover wash, the two
-        // hairlines and the size labels - comes from DialRing, keyed to the PAGE
-        // ground (the paper the user is drawing on) and to nothing in the shell.
-        // The ring used to be keyed to PageTheme.Ground / Surface / OnSurface, the
-        // SHELL's tokens, which agree with the paper only under ThemeSource
-        // "Page"; under the default "Manual" a dark shell over white paper drew
-        // F2F2F2 hairlines on a white ring.
-        //
-        // OWNER RULING 2026-10-29 (60.15) REVERSES THIS: the RING is main's again
-        // (the shell's, with its ink checked on what it really is - DialRing.Ring)
-        // and the page's colour and grain moved to the ten DISCS (DialRing.Discs).
+        // Everything that is painted ON the dial - the face, the hover wash, the
+        // separators, the outer hairline, the labels, the readouts and the glyphs -
+        // comes from DialRing, keyed to the PAGE's ground (the paper the user is
+        // drawing on) and to nothing in the shell or the app theme: the theme
+        // colours the top bar only. The face is the page's colour BYTE FOR BYTE, ring
+        // and centre alike, so a totally black page gives a totally black dial; the
+        // page's grain lies over it as a still bitmap (SyncGrain), except on a ground
+        // too dark to carry one. There is no drop shadow, no disc under a pen or a
+        // tool, and no popped sector.
         var pg = PageGround;
-        var ring = DialRing.Ring(pg, DialRing.ShellNow());
-        var disc = DialRing.Discs(pg);
-
-        // ---- §24: THE DIAL'S PLATES, AND THEY COME OFF THE PAGE ----------
-        //
-        // "make the radial dial button backgrounds the current theme colour.
-        // just not make it transparent. keep the dark grey (for black
-        // background) and light grey (for light background) for opacity,
-        // stability, size buttons but make them inhibit the colour of the
-        // background slightly, like slightly blueish grey (#7EA0B9) if blueprint
-        // is selected. make pen colour appear just on the inner arc of the
-        // button and in the pen icon."
-        //
-        // ONE colour, for the inner disc and for every cell's seat alike, out of
-        // PagePlate's shared formula at its Tint endpoint - the same expression
-        // ChromeBars evaluates at Full for §17.2's corner plates. That the user
-        // gave a single example colour for "the buttons" is why it is one value
-        // and not two: #7EA0B9 on Blueprint is what base 180 at t = 0.40 returns,
-        // to within a unit on all three channels.
-        //
-        // "BACKGROUND" HERE MEANS THE PAGE. Both of the user's examples
-        // (Blueprint, black) are papers, and PageTheme.Ground is the SHELL's
-        // ground - a fixed colour under the default ThemeSource = "Manual" that
-        // knows nothing about the paper. See PlateFor.
-        //
-        // WHAT IT COSTS: §17.19's pen-coloured plate, which the fourth screen run
-        // called the best-looking of the new work. The user has replaced it -
-        // every plate takes the grey, pens included - and the pen's colour
-        // survives on §1.5's inner arc, which this does not touch.
-        //
-        // WHAT IT FIXES, and this was already broken before §24 touched it: on
-        // Blueprint the inner disc was PageTheme.Surface #8FADD3 carrying
-        // OnSurface #F2F2F2 at 2.06:1, and on Brown Paper #CAA689 at 2.01:1 -
-        // both already under the 3:1 floor. Re-keying the disc's marks to the
-        // plate they actually stand on takes those to 7.56:1 and 7.74:1.
-        var plate = PlateFor();
-        // §0's rule, and it is not optional. The ground moved, so the mark on it
-        // is resolved against THAT ground and nothing else. Keeping onSurface
-        // here would have been §17.4 for the third time in this file: measured,
-        // 2.48:1 on Blueprint and 2.42:1 on Brown Paper, both under the floor.
-        // BestInk can never do worse than 4.583:1 for any colour in sRGB.
-        var plateInk = BestInk(plate);
-        var plateMuted = PageTheme.WithAlpha(plateInk, 140);
-        var plateOutline = PageTheme.WithAlpha(plateInk, 36);
-
-        // ---- §29: THE SEAT'S OWN GROUND, AND IT IS NO LONGER THE DISC'S ----
-        //
-        // "the 10 tools displayed have a transparent bg when in dark ui mode",
-        // set against "the opacity, stability, size, redo and undo backgrounds
-        // are perfect" - which is the disc, three lines below. Both were this
-        // one `plate` value. §29 splits them: the DISC keeps Of(page, Tint) byte
-        // for byte on every page, and the SEAT takes the same expression under a
-        // contrast floor. §29 gated that floor to the dark base's branch and
-        // said "on all six white stocks, on Blueprint and on Brown Paper the two
-        // are still the identical colour". §34 WITHDRAWS THAT. The floor was
-        // being measured against the PAGE, and a seat is not on the page - it is
-        // on PagePlate.SeatBackdrop, the page under this dial's own drop shadow,
-        // wherever §7 has taken the ring's fill away. Against that surface Plain
-        // White measured 1.020:1, worse than the black page that was reported,
-        // and the six white stocks now move. Blueprint (2.097:1) and Brown Paper
-        // (2.085:1) clear the floor on their own and are still byte-identical,
-        // so the user's #7EA0B9 survives the gate being removed rather than
-        // because of it. §24's "one colour for the disc and every cell alike" is
-        // now gone on every page, not just the near-black ones.
-        //
-        // WHY THEY HAD TO SPLIT, since the colour was never the disc's problem:
-        // a seat is SeatSize 26 DIP across carrying a MarkBox of 23, so the
-        // seat's grey shows as a ~1.5 DIP fringe around a mark BestInk has just
-        // driven to 10:1 or better against it. The disc is 113 DIP of the same
-        // grey carrying five small readouts. One value cannot be both the
-        // largest flat area in the dial and its smallest, and the user has now
-        // reported each end of that - one as perfect, one as absent.
-        //
-        // WHAT WAS CHECKED AND FOUND FALSE, because the obvious diagnosis is:
-        // the seat is NOT collapsing into the page. On a black page it is 18.47
-        // L* off the page, the largest separation of any ground the dial ships
-        // against, and 1.525:1, the highest ratio of any of them. See
-        // PagePlate.SeatFloor - the reason an L* floor cannot fix this.
-        //
-        // §34: AND THE SECOND THING FOUND FALSE IS THE SURFACE ITSELF. Both
-        // figures above are seat-versus-PAGE, and the seat is on the shadow. The
-        // black page is the one ground where the two agree, because 18% black
-        // over #000000 is still #000000 - which is exactly why measuring only
-        // the reported case left the defect standing on all six white stocks.
-        // §0's rule, and this is the FOURTH time it applies in this file - the
-        // three earlier ones are quoted above. The seat's ground moved, so the
-        // mark standing on it is resolved against the SEAT. plateInk stays with
-        // the disc's glyphs, readouts and undo/redo, which did not move.
-
-        // §1.1: "Sector fill is Surface lightened toward the ground - near-white
-        // on a paper page." §7: on a Blueprint / Brown Paper / Darkprint page the
-        // RING goes fully transparent, and only separators, marks and labels
-        // remain. The inner disc stays opaque in every case.
-        //
-        // §34: THE EXPRESSION IS UNCHANGED AND HAS MOVED. It is a seat's other
-        // possible backdrop - a seat is drawn OVER the sector - so it now lives
-        // beside the shadow in PagePlate, where tools/SeatProof can link the
-        // constant the app paints instead of carrying a second copy of 0.62.
-        // Both operands are still the SHELL's tokens, which is the same
-        // shell-keying items 2.1 and 2.2 removed elsewhere; §34 flags it and
-        // leaves it, because the ring is a large visible surface and re-keying
-        // it is a ruling rather than a tuning.
-        //
-        // §60 SUPERSEDES §1.1's "Surface lightened toward the ground" AND §7'S
-        // TRANSPARENT DARK RING FOR THIS FILL: one rule, no branch, the page's
-        // own colour, opaque, with the grain laid over it (SyncGrain). The 17.4 /
-        // 17.19 text above and below still describes the seats and marks, which
-        // did not move.
-        var ringFill = ring.Fill;
-
-        // ---- 17.4: what is actually BEHIND a mark ------------------------
-        //
-        // THE DEFECT. On a dark ground the line above gives the ring no fill at
-        // all, so a sector mark has nothing behind it but the page - grain, grid
-        // and all - and the marks that are authored with even-odd counters show
-        // it straight through themselves: Text's bowl is 20% of the mark, the
-        // eraser's worn face 16%, Mix's lens 24%. A pen's mark is worse: it is
-        // painted at THE PEN'S OWN OPACITY (60..255 alpha, below), so on a
-        // transparent sector it composites onto the page and is literally
-        // translucent. In light mode none of this shows, because the sector
-        // underneath is opaque.
-        //
-        // Section 0's warning, exactly: the code below used to resolve the mark's
-        // seat from PageTheme.Surface - the INNER DISC's token - because the
-        // ring's own has no definition on the dark side. A colour taken from the
-        // wrong token is how a mark ends up judged against a backdrop it is not
-        // on, and the contrast test that decides whether a pen keeps its own ink
-        // was reading the disc while the mark sat on the page.
-        //
-        // 17.19 SETTLES IT, AND SUPERSEDES BOTH 17.4 AND 17.18.1.
-        //
-        // 17.4's fix was a plate of PageTheme.Ground - the page's own colour,
-        // findable because the page's grain and grid stop at its edge. True, and
-        // measured passing, but only on a page that HAS grain or a grid: on a
-        // plain black page there is nothing to interrupt and the plate is
-        // invisible by construction. 17.18.1 proposed lifting it a step in L*.
-        // The user replaced both:
-        //
-        //     a pen cell's plate is THAT PEN'S OWN COLOUR
-        //     a tool cell's plate is WHITE OR BLACK, by the page background
-        //     the mark is WHITE OR BLACK, whichever contrasts with the plate
-        //
-        // One rule, both themes, no light/dark branch - and section 0's rule is
-        // now satisfied BY CONSTRUCTION rather than by care: the mark is judged
-        // against the surface it actually sits on, because the plate IS that
-        // surface. There is no longer a seat colour to resolve from a token, so
-        // the whole family of defects behind 17.4 - a contrast test reading the
-        // disc while the mark sat on the page, counters showing the page
-        // through a mark, a pen mark composited at the pen's own alpha - is
-        // unreachable rather than fixed case by case.
-        //
-        // 17.4's OTHER half still holds: the plate is flat and carries no page
-        // texture.
-
-        // The hover tint, and why it is no longer ONE expression.
-        //
-        // It was Mix(ringFill, onSurface, dark ? 0.10 : 0.07) on both sides. On
-        // the dark side the line above leaves the ring with no fill, and Mix -
-        // alone among this file's copies of it - interpolates the ALPHA channel
-        // too, so that mix ran from Colors.Transparent, i.e. from ARGB(0,0,0,0).
-        // A tenth of the way toward a WHITE ink starting at a transparent BLACK
-        // is ARGB(26,24,24,24): the ink's alpha carried on Transparent's own
-        // primaries. The sector went DARKER under the pointer on exactly the
-        // pages whose ink is white.
-        //
-        // Measured over the page, through the shadow the ring sits on
-        // (scratchpad/hover_wash.py). In L*, because a percentage of luminance
-        // says nothing on a page whose luminance is 0.003, the hover step was:
-        //
-        //     light grounds   -4.75 .. -5.28   the cue the reference has
-        //     Blueprint       -3.23            visible, but the wrong way
-        //     Brown Paper     -3.37            visible, but the wrong way
-        //     Darkprint       -0.53            under one L*, i.e. nothing
-        //     pinned dark     +0.30            under one L*, i.e. nothing
-        //     OLED black      +0.55            #000000 -> #020202
-        //
-        // That is section 0's warning in its other form: ringFill has NO COLOUR
-        // on this side of the theme, so a value derived from it is not the
-        // ring's colour, it is Transparent's.
-        //
-        // Where the ring has no fill of its own, the tint is carried on the
-        // INK's colour at the same weight instead - 26/255 = 10.2%, which is
-        // what the dark branch already asked for, and the same wash _hoverPlate
-        // uses for the disc's five controls and ChromeUi.Wash for a selected
-        // chip. An alpha wash composites onto whatever the transparent ring is
-        // really showing, which is the page, so it needs no opinion about what
-        // that is. The same five grounds now measure +5.36, +5.48, +9.90, +10.62
-        // and +8.76 L* - a lift, of the light side's own size or better, on
-        // every one of them. OLED black goes #000000 -> #191919.
-        //
-        // THE LIGHT BRANCH IS UNTOUCHED. ringFill is opaque there, the mix never
-        // saw a transparent operand, and light mode measures the same -4.75 to
-        // -5.28 L* it did before.
-        //
-        // §60: AND THE WASH IS NOW KEYED TO THE PAGE TOO. The ring is opaque
-        // page colour on every paper, so the cue is the page's ink washed over it
-        // to a fixed 6 L* step (DialRing.HoverStep; the floor is the 4.75 the
-        // light side always measured), the same on every paper, light or dark -
-        // not 0.07 / 10% of the SHELL's ink, which on a dark shell over a white
-        // paper was a LIFT of an already-white ring.
-        var hoverFill = ring.Hover;
-
-        _shadow.Fill = ShadowBrush();
-        // §24: the disc is the "background" of the size / opacity / stability
-        // buttons the user named, so it takes the shared plate rather than
-        // PageTheme.Surface - which is derived from the SHELL's ground and is
-        // therefore one fixed grey for every paper on a default install. On Plain
-        // White the two agree byte for byte (#D1D1D1); across the nine shipped
-        // papers they differ by at most 9.04 L*. This is a re-pointing, not a
-        // redesign.
-        _disc.Fill = new SolidColorBrush(plate);
-        // §1.1 calls this "Outline at 40%". Read literally that is 0.14 x 0.40 =
-        // 5.6% of OnSurface, which is not a hairline - it is nothing, and on a
-        // dark ground where §7 takes the ring's fill away it is the only thing
-        // left holding the outer edge. Read as "the outline token's colour at
-        // 40%" it is a hairline you can actually see, which is what the
-        // reference shows, so that is the reading taken.
-        //
-        // §60: the ring is the page's colour now, so this hairline is the ONLY
-        // thing that says where the ring ends. It is the page's ink at the least
-        // alpha that stands 22 L* off the ring's worst grain pixel (92 on the
-        // light papers, as before; stronger on Blueprint and Brown Paper).
+        var ring = DialRing.Ring(pg);
+        _face.Fill = new SolidColorBrush(ring.Face);
+        // The ring's outer hairline is the ONLY thing that says where the dial ends
+        // now that it is the page's own colour: the page's ink at the least alpha that
+        // stands 22 L* off the face.
         _ringEdge.Stroke = new SolidColorBrush(ring.Edge);
         _ringEdge.Fill = null;
 
         var ids = ResolveSlots();
         int active = -1;
         for (int i = 0; i < Slots; i++) if (IsActive(ids[i])) { active = i; break; }
-        // Aim() runs on every pointer move; resolving the slots there allocated
-        // an array and ran a LINQ lookup per pen, per move.
-        _active = active;
 
         var taken = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < Slots; i++)
@@ -1541,96 +1266,51 @@ public sealed class ToolWheel
             bool live = Available(id);
             bool act = i == active;
             bool hover = _hoverSlot == i && !act && live;
-            // 11.2 item 11: an EMPTY cell is not a dead cell. It carries a
-            // muted + and answers a tap by opening the same assignment list a
-            // press-hold does, which is the only way a user could ever fill it.
+            // 11.2 item 11: an EMPTY cell is not a dead cell. It carries a muted +
+            // and answers a tap by opening the same assignment list a press-hold
+            // does, which is the only way a user could ever fill it.
             bool empty = id.Length == 0;
+            var pen = PenOf(id);
+            var arc = SlotColour(id);
 
-            // The plain sector. The ACTIVE one is not painted here at all - it is
-            // redrawn by _pop at 1.19 R, on top of everything.
-            _sector[i].Fill = new SolidColorBrush(
-                act ? Colors.Transparent
-                : hover ? hoverFill
-                : ringFill);
-            // §60: never transparent - an unavailable cell keeps its solid
-            // ring (it still paints no seat and no mark, 16.3).
+            // ---- §60.18 (D6, D7): THE SELECTED SLOT LIGHTS UP, IT DOES NOT MOVE ----
+            // The slice is transparent at rest (the page-coloured face shows), the hover
+            // wash under the pointer, and on the selected slot it fills with the
+            // selected PEN'S OWN COLOUR - or, for a tool with no colour of its own, with
+            // DialRing.ToolLight. It never grows or travels.
+            Color lit = act ? DialRing.LightUp(pg, arc) : default;
+            _sector[i].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);
             _sector[i].Opacity = 1;
 
-            // §24: the seat, on every sector including the popped one - the pop
-            // is the SECTOR's cue and the seat is the CELL's, they are different
-            // elements and both hold. One colour for all eight, pens included:
-            // "EVERY plate takes the grey", and never transparent.
-            //
-            // Two cells still get none, and §17.19's reasoning for that is
-            // untouched by the user's ruling. An UNAVAILABLE one (16.3) is
-            // already painting no mark, and a bare filled button with nothing on
-            // it would be precisely the "live-looking control that silently does
-            // nothing" that section rules out. An EMPTY one keeps 11.2 item 11's
-            // bare muted + on the sector: an unassigned sector must not read as
-            // an assigned one, which is the one thing the + exists to prevent.
-            // 60.15 (U1): EVERY live cell sits on an opaque disc in the page's EXACT
-            // colour - the empty cell's + included (the owner lists it among the
-            // glyphs on a disc). An unavailable cell (16.3) has no disc and no mark.
-            bool seated = live;
-            _seat[i].Fill = new SolidColorBrush(disc.Fill);
-            _seat[i].Opacity = seated ? 1 : 0;
-            _seatGrain[i].Visibility = seated && _seatGrain[i].Source != null ? Visibility.Visible : Visibility.Collapsed;
+            // §1.1: separators are hairlines between the slices. §60.18: about 30% as
+            // opaque as they were, held to a floor on every paper (DialRing.Ring).
+            _sep[i].Stroke = new SolidColorBrush(ring.Separator);
 
-            // §1.1: separators are hairlines in Outline from 0.70 R to 1.00 R,
-            // and §7 keeps them when the ring itself has gone.
-            _sep[i].Stroke = new SolidColorBrush(ring.Separator);   // main's hairline, held 12 L* off what the ring really is
-
-            // §24 keeps §17.19's mark rule and re-points its ground: the mark
-            // is WHITE OR BLACK, whichever contrasts better with the seat it is
-            // drawn on, and the seat is now the page-derived grey rather than the
-            // pen's colour. Measured, that choice can never do worse than
-            // 4.583:1 for any colour in sRGB - see BestInk - and over the nine
-            // shipped papers it runs 5.48:1 (Heavyweight) to 7.86:1 (Darkprint)
-            // after §34 moved the six white stocks' seats; it was 7.56:1 to
-            // 13.75:1 before. The + on a seatless empty cell keeps onSurface, because
-            // there it really is standing on the sector and the page.
-            //
-            // THE PEN'S COLOUR IN THE PEN ICON is the user's ruling and is NOT
-            // on: it measures 1.01:1 at worst and no grey plate can carry all
-            // eight shipped pens past 3:1. The path is live behind
-            // PenColourInIcon, which is where the numbers are written down. The
-            // constant is read SECOND so the compiler never sees a constant-false
-            // left operand and never reports the right one unreachable.
-            // 60.15 (U1): a neutral glyph (eraser, lasso, text, the +, ...) is the PAGE's
-            // ink, >= 3:1 on the disc at both ends of the grain; a pen glyph keeps the
-            // pen's own colour and gets the white-or-black outline (the pen-icon
-            // ruling, branch penicon-outline-contrast 9267a9e) exactly where that
-            // colour is under 3:1 on the disc.
-            Color fg = disc.Ink;
-            Color? iconOutline = null;
-            if (PenOf(id) is { } iconPen) (fg, iconOutline) = DialRing.PenGlyph(pg, SafeInk(iconPen.Color));
+            // ---- §60.18 (D1, D2, D6): WHAT STANDS ON THE FACE ----------------------
+            // A PEN is its PREVIEW: the mark that pen makes, in the pen's own colour,
+            // drawn straight on the face with NO outline (white ink on a white page is
+            // invisible, on purpose), scaled by the pen's size; when selected it is
+            // black or white, whichever contrasts more with the pen's colour, because
+            // the slice behind it is that colour. A neutral glyph (eraser, lasso, text,
+            // a command, the +) is the page's ink at 3:1; on a lit slice it is black
+            // or white by the slice.
+            Color fg = act ? DialRing.OnLit(lit) : ring.GlyphInk;
+            if (pen != null && arc is { } penColour) fg = DialRing.PreviewInk(penColour, act);
             _mark[i].Children.Clear();
-            var art = SlotArt(id, fg, iconOutline);
+            var art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1);
             if (art != null) _mark[i].Children.Add(art);
 
-            var pen = PenOf(id);
             _label[i].Text = pen != null ? SizeLabel(pen.Size) : "";
-            // §60: a label stands on the ring (the page's colour), so it takes the
-            // ring's own ink - pure white or black, >= 4.5:1 on every grain pixel
-            // - and the popped sector's label keeps §1.2's (its fill is unchanged).
-            _label[i].Foreground = new SolidColorBrush(act ? ring.PopLabel : ring.Ink);       // the ring's ink, 4.5:1 on what the ring really is
+            // a label stands on the face (the dial's ink, 4.5:1 at both ends of the
+            // grain) or, on the lit slice, black or white by the slice.
+            _label[i].Foreground = new SolidColorBrush(act ? DialRing.OnLit(lit) : ring.Ink);
 
-            double a = live ? (empty ? disc.PlusOpacity : 1) : 0;       // the + holds 3:1 on its disc on every paper
+            double a = live ? (empty ? ring.PlusOpacity : 1) : 0;       // the + holds 3:1 on the face on every paper
             _mark[i].Opacity = a;
             _label[i].Opacity = live ? 1 : 0;
 
-            // Ride outward with the pop, along the sector's own radius. 17.19
-            // adds the plate to the two that already did: it stands under the
-            // mark, so it has to travel with it or the mark steps off it.
-            double push = act ? (PopOut - RingOut) / 2 : 0;
-            var outward = Polar(SlotMid(i), push);
-            _markT[i].X = outward.X; _markT[i].Y = outward.Y;
-            _labelT[i].X = outward.X; _labelT[i].Y = outward.Y;
-            _seatT[i].X = outward.X; _seatT[i].Y = outward.Y;
-
-            // §1.5: a 45° arc on the disc rim, in the tool's colour, aligned to
-            // its sector. Neutral tools paint nothing at all.
-            var arc = SlotColour(id);
+            // §1.5: a band along the ring's inner edge, in the pen's colour, filling
+            // the slice edge to edge. Neutral tools paint nothing at all.
             if (live && arc is { } c)
             {
                 _rimArc[i].Stroke = new SolidColorBrush(c);
@@ -1643,20 +1323,7 @@ public sealed class ToolWheel
         }
         if (!taken.SetEquals(_taken)) { _taken = taken; SlotsChanged?.Invoke(_taken); }
 
-        SyncGrain(PageGround);
-
-        // ---- §1.2 the active sector, pulled outward ----------------------
-        if (active >= 0)
-        {
-            _pop.Data = PopGeometry(active);
-            _pop.Fill = new SolidColorBrush(ring.PopFill);       // main's (the shell's ink) wherever it holds 3:1 off the ring and the disc, else the page's
-            _pop.Visibility = Visibility.Visible;
-            // A SECOND geometry, not the same instance: WinUI's one-parent
-            // rule covers Geometry too, and sharing it throws mid-Refresh.
-            _flash.Data = PopGeometry(active);
-            _flash.Fill = new SolidColorBrush(PageTheme.Accent);
-        }
-        else { _pop.Visibility = Visibility.Collapsed; _flash.Visibility = Visibility.Collapsed; }
+        SyncGrain(pg, ring.Grain);
 
         // ---- §1.4 the inner disc ----------------------------------------
         var ap = ToolPen();
@@ -1675,16 +1342,11 @@ public sealed class ToolWheel
             if (sel.Any) return v is { } n ? $"{n * scale:0.#}{suffix}" : "—";
             return "";
         }
-        // 17.14: A DISABLED READOUT SHOWS NOTHING, NOT A DASH. The "-" used to be
-        // produced inside Read, which asked Enabled itself; the guard is now
+        // 17.14: A DISABLED READOUT SHOWS NOTHING, NOT A DASH. The guard is
         // enabled[] - the array Refresh has ALREADY read out of the one disabled
-        // predicate, three lines up - so removing the dash removed a call to that
-        // predicate rather than adding a second answer to the same question.
-        //
-        // The guard is also load-bearing for a second reason: ap is null whenever
-        // the active tool is not a pen, and the pen fallbacks below dereference
-        // it. Short-circuiting on enabled[] is what keeps them from being
-        // evaluated at all - the dash used to do that job by being non-empty.
+        // predicate - and it is also load-bearing: ap is null whenever the active
+        // tool is not a pen, and the pen fallbacks below dereference it.
+        // Short-circuiting on enabled[] is what keeps them from being evaluated.
         string[] read =
         {
             !enabled[0] ? ""
@@ -1699,19 +1361,21 @@ public sealed class ToolWheel
                 : $"{ap!.Stabiliser * 100:0}%",
         };
 
-        // §24: these three are the buttons the user named by name, and they
-        // stand on the disc, so they are keyed to the disc's fill and not to the
-        // shell's OnSurface. On Blueprint and Brown Paper that is the difference
-        // between 2.06:1 / 2.01:1 and 7.56:1 / 7.74:1.
-        Glyph(_sizeGlyph, Icons.Size, enabled[0] ? plateInk : plateMuted, stroked: false);
-        Glyph(_opacGlyph, Icons.Opacity, enabled[1] ? plateInk : plateMuted, stroked: false);
-        Glyph(_smoothGlyph, Icons.Smoothness, enabled[2] ? plateInk : plateMuted, stroked: true);
+        // §60.18: the centre is the same face as the ring, so its readouts and glyphs
+        // are keyed to it: the dial's text ink (4.5:1 at both ends of the grain), a
+        // disabled one at 140/255 of that, the dot's ring a hairline of it.
+        var ink = ring.Ink;
+        var muted = PageTheme.WithAlpha(ink, 140);
+        var dotOutline = PageTheme.WithAlpha(ink, 36);
+        Glyph(_sizeGlyph, Icons.Size, enabled[0] ? ink : muted, stroked: false);
+        Glyph(_opacGlyph, Icons.Opacity, enabled[1] ? ink : muted, stroked: false);
+        Glyph(_smoothGlyph, Icons.Smoothness, enabled[2] ? ink : muted, stroked: true);
         _sizeText.Text = read[0];
         _opacText.Text = read[1];
         _smoothText.Text = read[2];
         foreach (var (t, en) in new[] { (_sizeText, enabled[0]), (_opacText, enabled[1]), (_smoothText, enabled[2]) })
         {
-            t.Foreground = new SolidColorBrush(en ? plateInk : plateMuted);
+            t.Foreground = new SolidColorBrush(en ? ink : muted);
             t.Opacity = en ? 1 : 0.6;
         }
         // 16.5 / 16.4. Placement is state-dependent, so it happens here rather
@@ -1725,50 +1389,44 @@ public sealed class ToolWheel
         // one fill that cannot be mistaken for a colour the subject carries.
         // 16.9 keeps it live for a stroke and fills it with THAT STROKE's colour.
         //
-        // NOTE what is NOT touched here: the per-pen colour arcs on the ring,
-        // painted above as _rimArc. 16.3 is explicit - "the user was explicit" -
-        // that they must not grey. They REPORT which colour each pen carries, and
-        // that stays true whatever is selected; greying them would destroy
-        // information rather than disable a control.
+        // NOTE what is NOT touched here: the per-pen colour bands on the ring,
+        // painted above as _rimArc. 16.3 is explicit that they must not grey. They
+        // REPORT which colour each pen carries, and that stays true whatever is
+        // selected.
         bool colourDead = ColourInert;
         _dot.Fill = new SolidColorBrush(colourDead ? Colors.White : SelectionColour() ?? ActiveColour());
-        // §24: the dot sits on the disc, so its ring is the disc's outline, not
-        // the shell's. PageTheme.Outline is OnSurface at alpha 36 and would be a
-        // hairline of the wrong ink on Blueprint and Brown Paper.
         _dot.Stroke = new SolidColorBrush(
-            colourDead ? plateOutline : _hoverZone == Zone.Dot ? PageTheme.Accent : plateOutline);
+            colourDead ? dotOutline : _hoverZone == Zone.Dot ? PageTheme.Accent : dotOutline);
         _dot.StrokeThickness = !colourDead && _hoverZone == Zone.Dot ? 3 : 2;
 
         // ---- 11.2 item 13: hover indicators ------------------------------
-        PlaceHover(plateInk);      // §24: the wash is carried on the DISC's ink
+        PlaceHover(ring.Hover);
 
-        // ---- 10.2 item 5: undo and redo, inside the disc -----------------
-        // 11.2 item 14: the redesigned pair.
-        // §24: on the disc, so keyed to the disc. The user's list named size,
-        // opacity and stability; these two sit on the same fill and would have
-        // been the only marks on it still keyed to the shell.
-        Button(_undoArt, Icons.UndoRound, false, _surface.UndoManager.CanUndo, plateInk);
-        Button(_redoArt, Icons.UndoRound, true, _surface.UndoManager.CanRedo, plateInk);
+        // ---- §60.18 (D3): undo and redo, on the OUTER band, left side ----
+        // Two transparent icons in the page's glyph ink (they stand on the page, not
+        // on the face), dimmed to DialRing.UnavailableOpacity while there is nothing
+        // to undo or redo, and repainted live (the undo manager's Changed event calls
+        // Refresh).
+        Button(_undoArt, Icons.UndoRound, false, _surface.UndoManager.CanUndo, ring.GlyphInk);
+        Button(_redoArt, Icons.UndoRound, true, _surface.UndoManager.CanRedo, ring.GlyphInk);
 
         BuildToolOptions(onSurface, outline, surface);
         _popover.Sync();
         // 10.2 item 9: the preview follows the POPOVER, not the drag.
         SyncPreview();
-        // 10.2 item 7. Last, so the geometry and the fills it animates are
-        // already the ones the frame will use.
-        if (_rose != active) { _rose = active; if (active >= 0) Rise(); }
     }
 
-    /// <summary>11.2 item 13: "hover indicators on opacity, size, stability,
-    /// undo and redo." A soft plate behind whichever of the five the pointer is
-    /// over. The colour dot keeps its own accent ring, which it already had and
-    /// which reads better on a filled circle than a plate behind it would.
+    /// <summary>11.2 item 13: "hover indicators on opacity, size and stability." A
+    /// soft plate behind whichever of the three the pointer is over. The colour dot
+    /// keeps its own accent ring, which it already had and which reads better on a
+    /// filled circle than a plate behind it would. (§60.18: undo and redo are on the
+    /// outer band now and have no plate; they are transparent.)
     ///
     /// <para>11.20 item 10: the plate is now the HIT REGION, drawn exactly.
     /// Rebuilt each paint rather than cached - WinUI's one-parent rule covers
-    /// Geometry, and a shared instance throws mid-Refresh (see PopGeometry).
-    /// Twenty segments cost nothing next to that risk.</para></summary>
-    private void PlaceHover(Color ink)
+    /// Geometry, and a shared instance throws mid-Refresh. Twenty segments cost
+    /// nothing next to that risk.</para></summary>
+    private void PlaceHover(Color wash)
     {
         if (HoverGeometry(_hoverZone) is not { } geo)
         {
@@ -1776,7 +1434,7 @@ public sealed class ToolWheel
             return;
         }
         _hoverPlate.Data = geo;
-        _hoverPlate.Fill = new SolidColorBrush(PageTheme.WithAlpha(ink, 26));
+        _hoverPlate.Fill = new SolidColorBrush(wash);
         _hoverPlate.Visibility = Visibility.Visible;
     }
 
@@ -1791,75 +1449,24 @@ public sealed class ToolWheel
     /// table, so the two cannot drift apart.</para>
     ///
     /// <para>Rebuilt each paint rather than cached: WinUI's one-parent rule
-    /// covers Geometry, and a shared instance throws mid-Refresh (see
-    /// PopGeometry).</para></summary>
+    /// covers Geometry, and a shared instance throws mid-Refresh.</para></summary>
     private static Geometry? HoverGeometry(Zone z) => z switch
     {
         Zone.Size => Sector(QuadSmooth, QuadSize, DotR, DiscR),
         Zone.Opacity => Sector(QuadSize, QuadOpacity, DotR, DiscR),
-        Zone.Redo => Sector(QuadOpacity, QuadRedo, DotR, DiscR),
-        Zone.Undo => Sector(QuadRedo, QuadUndo, DotR, DiscR),
-        Zone.Smooth => Sector(QuadUndo, QuadSmooth, DotR, DiscR),
+        Zone.Smooth => Sector(QuadHub, QuadSmooth, DotR, DiscR),
         _ => null,
     };
 
+    /// <summary>§60.18: one of the outer band's two icons - the mark in the page's
+    /// glyph ink, at full opacity while its action is available and at
+    /// <see cref="DialRing.UnavailableOpacity"/> while it is not. No plate, no
+    /// background: the icon stands straight on the page.</summary>
     private void Button(Canvas host, string icon, bool mirror, bool live, Color fg)
     {
         host.Children.Clear();
-        // Same treatment §1.6 gave the satellites - OnSurface when available,
-        // OnSurface at 30% when not, never hidden - now that they are cells on
-        // the disc rather than free-floating marks.
-        var c = live ? fg : PageTheme.WithAlpha(fg, 77);
-        host.Children.Add(Icons.Mark(icon, c, SatSize, mirror: mirror));
-    }
-
-    /// <summary>10.2 item 7: "on selecting a cell it rises and lights up."
-    ///
-    /// <para>The rise is the popped sector scaled about the DIAL'S centre from
-    /// the ring's own radius up to 1.19 R, so it grows outward along its own
-    /// radial midline rather than swelling in place; the light is the same
-    /// wedge in Accent, fading out over it. Both animate FillBehavior.Stop over
-    /// values Refresh has already written, which is what makes a storyboard
-    /// that is collected or never begins cost the motion and nothing else.</para></summary>
-    private void Rise()
-    {
-        _popScale.ScaleX = _popScale.ScaleY = 1;
-        _flashScale.ScaleX = _flashScale.ScaleY = 1;
-        _flash.Opacity = 0;
-        _flash.Visibility = Visibility.Visible;
-        if (_h.ReduceMotion()) return;
-        try
-        {
-            _riseSb?.Stop();
-            var sb = new Storyboard();
-            void Track(DependencyObject t, string prop, double a, double b, int ms, double c1 = 0.16)
-            {
-                var anim = new DoubleAnimationUsingKeyFrames
-                {
-                    EnableDependentAnimation = true,
-                    FillBehavior = FillBehavior.Stop,
-                };
-                anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = a });
-                anim.KeyFrames.Add(new SplineDoubleKeyFrame
-                {
-                    KeyTime = TimeSpan.FromMilliseconds(ms),
-                    Value = b,
-                    KeySpline = new KeySpline { ControlPoint1 = new Point(c1, 1), ControlPoint2 = new Point(0.3, 1) }
-                });
-                Storyboard.SetTarget(anim, t);
-                Storyboard.SetTargetProperty(anim, prop);
-                sb.Children.Add(anim);
-            }
-            double from = RingOut / PopOut;          // start flush with the ring
-            Track(_popScale, "ScaleX", from, 1, 190);
-            Track(_popScale, "ScaleY", from, 1, 190);
-            Track(_flashScale, "ScaleX", from, 1, 190);
-            Track(_flashScale, "ScaleY", from, 1, 190);
-            Track(_flash, "Opacity", 0.8, 0, 340, 0.4);
-            _riseSb = sb;
-            sb.Begin();
-        }
-        catch { }
+        host.Opacity = live ? 1 : DialRing.UnavailableOpacity;
+        host.Children.Add(Icons.Mark(icon, fg, SatSize, mirror: mirror));
     }
 
     private static void Glyph(Canvas host, string data, Color fg, bool stroked)
@@ -1936,32 +1543,6 @@ public sealed class ToolWheel
         return geo;
     }
 
-    /// <summary>§1.2: the active sector at 1.19 R with its two OUTER corners
-    /// rounded by ~6 DIP. The inner edge stays square against the disc, which is
-    /// what makes the sector read as pulled out of the ring rather than as a
-    /// free-floating lozenge.</summary>
-    private static Geometry PopGeometry(int slot)
-    {
-        double mid = SlotMid(slot);
-        double b0 = mid - Span / 2 + Seam, b1 = mid + Span / 2 - Seam;
-        double k = PopCorner;
-        double dB = k / PopOut * 180 / Math.PI;      // the corner's angular bite
-
-        var fig = new PathFigure { StartPoint = Pt(b0, PopOut - k), IsClosed = true, IsFilled = true };
-        fig.Segments.Add(new ArcSegment { Point = Pt(b0 + dB, PopOut), Size = new Size(k, k),
-                                          SweepDirection = SweepDirection.Clockwise });
-        fig.Segments.Add(new ArcSegment { Point = Pt(b1 - dB, PopOut), Size = new Size(PopOut, PopOut),
-                                          SweepDirection = SweepDirection.Clockwise });
-        fig.Segments.Add(new ArcSegment { Point = Pt(b1, PopOut - k), Size = new Size(k, k),
-                                          SweepDirection = SweepDirection.Clockwise });
-        fig.Segments.Add(new LineSegment { Point = Pt(b1, RingIn) });
-        fig.Segments.Add(new ArcSegment { Point = Pt(b0, RingIn), Size = new Size(RingIn, RingIn),
-                                          SweepDirection = SweepDirection.Counterclockwise });
-        var geo = new PathGeometry();
-        geo.Figures.Add(fig);
-        return geo;
-    }
-
     /// <summary>An open arc, for §1.5's rim colours.</summary>
     private static Geometry Arc(double b0, double b1, double r)
     {
@@ -1976,25 +1557,26 @@ public sealed class ToolWheel
 
     private void BuildWheel()
     {
-        // §1.1: one soft drop shadow for the whole dial (y+2, blur 12, black at
-        // 18%). A radial-gradient ellipse rather than a composition DropShadow:
-        // the shadow sits over a Win2D swap chain, and a real backdrop-sampling
-        // effect there smears by a frame every time the ink moves under it.
-        //
-        // §34: AND ITS INTERIOR IS NOT DECORATION - IT IS A BACKDROP. The
-        // stand-in is SOLID at 18% from the centre out to 96.04 DIP, which is
-        // correct only while the thing above it is opaque. §7 takes the ring's
-        // fill away on a dark shell, and from then on the ten seats (59.14 to
-        // 85.14 DIP, wholly inside that solid part) stand on this wash over the
-        // page rather than on the page. §29 measured all ten against the page
-        // and was measuring a surface they do not touch. PagePlate.ShadowAlpha
-        // and PagePlate.SeatBackdrop are where that is now written down.
-        _shadow.Width = _shadow.Height = (RingOut + 14) * 2;
-        _shadow.IsHitTestVisible = false;
-        Canvas.SetLeft(_shadow, Half - RingOut - 14);
-        Canvas.SetTop(_shadow, Half - RingOut - 14 + 2);
-        _wheel.Children.Add(_shadow);
+        // §60.18: THE FACE - the whole dial, ring and centre, in the page's exact colour
+        // (Refresh fills it) - goes in FIRST, and the page's grain over it. There is no
+        // drop shadow behind it (the owner's test: "remove the dial's shadow"), no disc
+        // under any pen or tool, and no popped sector above the ring.
+        _face.Width = _face.Height = RingOut * 2;
+        _face.IsHitTestVisible = false;
+        Canvas.SetLeft(_face, Half - RingOut);
+        Canvas.SetTop(_face, Half - RingOut);
+        _wheel.Children.Add(_face);
 
+        _grain.Width = _grain.Height = RingOut * 2;
+        _grain.Stretch = Stretch.Fill;
+        _grain.IsHitTestVisible = false;
+        _grain.Visibility = Visibility.Collapsed;
+        Canvas.SetLeft(_grain, Half - RingOut);
+        Canvas.SetTop(_grain, Half - RingOut);
+        _wheel.Children.Add(_grain);
+
+        // The ten slices, over the face and its grain: transparent at rest, the hover
+        // wash under the pointer, the light-up on the selected one (Refresh).
         for (int i = 0; i < Slots; i++)
         {
             double mid = SlotMid(i);
@@ -2007,16 +1589,7 @@ public sealed class ToolWheel
             _wheel.Children.Add(p);
         }
 
-        // 11.2 item 8: the colour bars used to sit ON THE DISC's rim, inside
-        // the inner circle. They are part of the TOOLS ring now, so they are
-        // drawn over the sector fills and the disc is drawn under both.
-        _disc.Width = _disc.Height = DiscR * 2;
-        _disc.IsHitTestVisible = false;
-        Canvas.SetLeft(_disc, Half - DiscR);
-        Canvas.SetTop(_disc, Half - DiscR);
-        _wheel.Children.Add(_disc);
-
-        // Separators AFTER the sectors so they survive §7's transparent ring.
+        // Separators AFTER the slices, so they show over a lit one too.
         for (int i = 0; i < Slots; i++)
         {
             double edge = SlotMid(i) - Span / 2;
@@ -2037,66 +1610,8 @@ public sealed class ToolWheel
         Canvas.SetTop(_ringEdge, Half - RingOut);
         _wheel.Children.Add(_ringEdge);
 
-        // The popped sector paints OVER the ring and under the sector content.
-        _pop.IsHitTestVisible = false;
-        _pop.Visibility = Visibility.Collapsed;
-        _pop.RenderTransform = _popScale;
-        _wheel.Children.Add(_pop);
-
-        // 10.2 item 7's "lights up", directly over it and under the content.
-        _flash.IsHitTestVisible = false;
-        _flash.Visibility = Visibility.Collapsed;
-        _flash.Opacity = 0;
-        _flash.RenderTransform = _flashScale;
-        _wheel.Children.Add(_flash);
-
-        // ---- 17.19: THE PLATES, AND WHY THEY MOVED UP THE STACK ----------
-        //
-        // Under 17.4 these went in FIRST, before the sectors, and that was
-        // correct for what they were: a page-coloured patch that only showed on
-        // a DARK ground, where section 7 leaves the ring transparent and the
-        // sector above them paints nothing. The hover tint, painted on the
-        // sector, then composited over the plate instead of being buried.
-        //
-        // 17.19 makes the plate the PEN'S OWN COLOUR, in both themes and with no
-        // light/dark branch - so it now has to show on a LIGHT ground too, where
-        // the sector fill is opaque and would bury it completely. They go in
-        // after the ring, after the popped sector and after its flash, and
-        // before the marks. The one thing that changes with them: a hover no
-        // longer washes over the plate, only over the sector around it, which is
-        // right - a coloured button is not a place to put a tint.
-        for (int i = 0; i < Slots; i++)
-        {
-            var at = Pt(SlotMid(i), MarkR);
-            var s = new Ellipse { Width = SeatSize, Height = SeatSize, IsHitTestVisible = false };
-            Canvas.SetLeft(s, at.X - SeatSize / 2);
-            Canvas.SetTop(s, at.Y - SeatSize / 2);
-            // The plate rides out with the pop exactly as the mark standing on it
-            // does. It did not need to before, because it was hidden on the
-            // active sector; 17.19 paints it there too.
-            _seatT[i] = new TranslateTransform();
-            s.RenderTransform = _seatT[i];
-            _seat[i] = s;
-            _wheel.Children.Add(s);
-
-            // 60.15 (U1): the disc's grain, the disc's own size and the disc's own
-            // transform, above its fill and below its glyph. Its bitmap is its own
-            // circle, so it needs no clip. SyncGrain gives it a bitmap.
-            var gi = new Image
-            {
-                Width = SeatSize, Height = SeatSize, Stretch = Stretch.Fill,
-                IsHitTestVisible = false, Visibility = Visibility.Collapsed,
-                RenderTransform = _seatT[i]
-            };
-            Canvas.SetLeft(gi, at.X - SeatSize / 2);
-            Canvas.SetTop(gi, at.Y - SeatSize / 2);
-            _seatGrain[i] = gi;
-            _wheel.Children.Add(gi);
-        }
-
-        // 60.15 (U2): the colour arcs, painted OVER the discs and the popped sector
-        // (so the band is one stripe, popped slice included) and under the marks.
-        // The whole slice, edge to edge, FLAT caps, a hair of overlap each side.
+        // 60.15 (U2): the colour bands, over the slices and under the marks. The whole
+        // slice, edge to edge, FLAT caps, a hair of overlap each side.
         for (int i = 0; i < Slots; i++)
         {
             double mid = SlotMid(i);
@@ -2114,35 +1629,23 @@ public sealed class ToolWheel
         }
 
         // 10.2 item 6. The MARK takes the inner part of the cell and is NEVER
-        // rotated - "every mark upright regardless of sector" - so its transform
-        // is the bare radial translate that carries it out with the pop. The
-        // LABEL takes the outer part and keeps §1.3's rotation, which is the one
-        // half of §1.3 that 10.2 explicitly leaves standing: labels below the
-        // horizontal midline still read upside-down, and that is correct.
+        // rotated - "every mark upright regardless of sector". The LABEL takes the
+        // outer part and keeps §1.3's rotation, which is the one half of §1.3 that
+        // 10.2 explicitly leaves standing: labels below the horizontal midline still
+        // read upside-down, and that is correct. §60.18: neither of them ever moves
+        // (no pop), so neither carries a translate any more.
         for (int i = 0; i < Slots; i++)
         {
             double mid = SlotMid(i);
 
             var at = Pt(mid, MarkR);
-            _markT[i] = new TranslateTransform();
-            var g = new Canvas
-            {
-                Width = MarkBox, Height = MarkBox, IsHitTestVisible = false,
-                RenderTransform = _markT[i]
-            };
+            var g = new Canvas { Width = MarkBox, Height = MarkBox, IsHitTestVisible = false };
             Canvas.SetLeft(g, at.X - MarkBox / 2);
             Canvas.SetTop(g, at.Y - MarkBox / 2);
             _mark[i] = g;
             _wheel.Children.Add(g);
 
             var lp = Pt(mid, LabelR);
-            // Rotate FIRST, then translate: a TransformGroup applies its children
-            // in order, so the translate lands in the parent's (screen) space and
-            // can be a plain radial offset rather than a rotated one.
-            _labelT[i] = new TranslateTransform();
-            var lg = new TransformGroup();
-            lg.Children.Add(new RotateTransform { Angle = mid });
-            lg.Children.Add(_labelT[i]);
             var t = new TextBlock
             {
                 Width = LabelW,
@@ -2157,7 +1660,7 @@ public sealed class ToolWheel
                 TextWrapping = TextWrapping.NoWrap,
                 IsHitTestVisible = false,
                 RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = lg
+                RenderTransform = new RotateTransform { Angle = mid }
             };
             Canvas.SetLeft(t, lp.X - LabelW / 2);
             Canvas.SetTop(t, lp.Y - LabelLine / 2);
@@ -2197,9 +1700,12 @@ public sealed class ToolWheel
         Canvas.SetTop(_dot, Half - DotR);
         _wheel.Children.Add(_dot);
 
-        // 10.2 item 5: INSIDE the wheel, on the disc's bottom arc.
-        Put(_undoArt, -SatX, SatY, SatSize);
-        Put(_redoArt, +SatX, SatY, SatSize);
+        // §60.18 (D3): undo and redo on the OUTER band, left side - the middle of the
+        // band, undo above redo. They stand on the page, outside the face.
+        var undoAt = Polar(UndoMid, SatR);
+        var redoAt = Polar(RedoMid, SatR);
+        Put(_undoArt, undoAt.X, undoAt.Y, SatSize);
+        Put(_redoArt, redoAt.X, redoAt.Y, SatSize);
 
         void Put(Canvas c, double dx, double dy, double box)
         {
@@ -2246,7 +1752,7 @@ public sealed class ToolWheel
         {
             Prop.Size => 0,          // top,   QuadSmooth 315 .. QuadSize 45
             Prop.Opacity => 90,      // right, QuadSize 45 .. QuadOpacity 135
-            _ => 270,                // left,  QuadUndo 225 .. QuadSmooth 315
+            _ => 270,                // left,  QuadHub 225 .. QuadSmooth 315
         }, SectionR);
 
     /// <summary>16.5 and 16.4, as one placement pass: where stability and
@@ -2276,24 +1782,6 @@ public sealed class ToolWheel
         var c = SectionMid(p);
         PlaceBox(glyph, c.X, c.Y, SetBox);
         PlaceValue(value, c.X, c.Y);
-    }
-
-    private static Brush ShadowBrush()
-    {
-        // Rebuilt every paint, never mutated: WinUI caches GradientStop changes
-        // and a live brush whose stops moved simply does not repaint.
-        var b = new RadialGradientBrush { Center = new Point(0.5, 0.5), RadiusX = 0.5, RadiusY = 0.5 };
-        double solid = RingOut / (RingOut + 14);
-        // §34: the alpha is PagePlate.ShadowAlpha, not a literal, because a
-        // TOOL SEAT STANDS ON THIS. Wherever §7 takes the ring's fill away the
-        // seat's backdrop is this wash over the page, and PagePlate.Seat floors
-        // against it - so the number the dial paints and the number the floor is
-        // measured against have to be one number.
-        var wash = Color.FromArgb(PagePlate.ShadowAlpha, 0, 0, 0);
-        b.GradientStops.Add(new GradientStop { Offset = 0, Color = wash });
-        b.GradientStops.Add(new GradientStop { Offset = solid * 0.98, Color = wash });
-        b.GradientStops.Add(new GradientStop { Offset = 1, Color = Color.FromArgb(0, 0, 0, 0) });
-        return b;
     }
 
     private static Color Mix(Color a, Color b, double t)
@@ -2437,7 +1925,7 @@ public sealed class ToolWheel
     private Color? SlotColour(string id)
     {
         if (PenOf(id) is not { } pen) return null;
-        try { return ColorUtil.Parse(pen.Color); } catch { return null; }
+        return SafeInk(pen.Color);
     }
 
     /// <summary>The top-bar element a slot supersedes, or null.</summary>
@@ -2479,11 +1967,9 @@ public sealed class ToolWheel
         if (r <= DotR) return (Zone.Dot, -1);
         if (r < DiscR)
         {
-            // 11.22 item 1: four EQUAL QUADRANTS, the bottom one halved between
-            // redo (leading) and undo (trailing). Undo and redo are therefore
-            // still inside the circle, as 11.2 item 10 requires, without being
-            // the two loose squares that used to overlap their neighbours and
-            // spill 4 DIP past the disc edge.
+            // 11.22 item 1: four EQUAL QUADRANTS. §60.18 takes undo and redo off the
+            // disc, so the bottom one is an inert HUB: it claims the press (nothing
+            // under the dial's middle may be inked through) and does nothing.
             //
             // The reference measures from the RIGHT HORIZON, anticlockwise, and
             // screen y points down - so the angle is atan2(-dy, dx), not the
@@ -2492,18 +1978,29 @@ public sealed class ToolWheel
             if (q < 45 || q >= 315) return (Zone.Opacity, -1);
             if (q < 135) return (Zone.Size, -1);
             if (q < 225) return (Zone.Smooth, -1);
-            if (q < 270) return (Zone.Undo, -1);
-            return (Zone.Redo, -1);
+            return (Zone.Hub, -1);
         }
 
         int slot = (int)Math.Round(Norm360(b - Sector0) / Span) % Slots;
         if (r <= RingOut + 2) return (Zone.Sector, slot);
-        // Beyond the ring only the POPPED sector is there to be pressed; the rest
-        // of that band is 17.17's GRIP - see the Zone.Grip case in OnPressed for
-        // why the rim is what moves the dial.
-        if (r <= PopOut + 2) return slot == _active ? (Zone.Sector, slot) : (Zone.Grip, -1);
+        // Beyond the ring is the RIM, 18.6 DIP deep. §60.18: undo and redo are two
+        // pressable spans of it on the left (SatHalf degrees either side of
+        // UndoMid / RedoMid), and the rest of the rim is 17.17's GRIP - see the
+        // Zone.Grip case in OnPressed for why the rim is what moves the dial. Nothing
+        // pops out any more, so no slice has a rim of its own.
+        if (r <= PopOut + 2)
+        {
+            if (Within(b, UndoMid, SatHalf)) return (Zone.Undo, -1);
+            if (Within(b, RedoMid, SatHalf)) return (Zone.Redo, -1);
+            return (Zone.Grip, -1);
+        }
         return (Zone.None, -1);
     }
+
+    /// <summary>Whether bearing <paramref name="b"/> is within <paramref name="half"/>
+    /// degrees of <paramref name="mid"/>, across the 0/360 seam.</summary>
+    private static bool Within(double b, double mid, double half) =>
+        Math.Abs(Norm360(b - mid + 180) - 180) <= half;
 
     /// <summary>11.22 item 3. Attached once, to the XamlRoot's content, so a
     /// press anywhere in the window is seen whether or not something nearer the
@@ -2603,7 +2100,7 @@ public sealed class ToolWheel
         //
         // It is 18.6 DIP deep (RingOut 98 to PopOut 116.6, plus the 2 DIP of
         // slop Aim already allows either side), 20.5 in touch mode, and BROKEN
-        // for the 36 degrees the popped sector occupies. That is a small target
+        // for the two 20 degree spans undo and redo hold (§60.18). That is a small target
         // and it is worth saying so plainly rather than discovering it - but the
         // landing is a SNAP, so unlike a free drag it needs no precision at all
         // once it has started: the grab is the only accurate part of the gesture.
@@ -3521,55 +3018,15 @@ public sealed class ToolWheel
     // binds to, so the two surfaces can never drift again.
     // ===================================================================
 
-    /// <summary>60.15 (U1): the pen's own colour IS in the pen icon, always (the
-    /// pen-icon ruling of 2026-09-21, 9267a9e, never shipped on this branch). Where
-    /// that colour is under 3:1 on the disc it stands on, <see cref="DialRing.PenGlyph"/>
-    /// returns a white-or-black outline too, drawn half in and half out of the
-    /// silhouette's edge, behind the fill. 1.2 grid units thick - roughly 1.1 DIP
-    /// at <see cref="MarkBox"/> - thin rather than bold: a ring that guarantees the
-    /// silhouette reads, not a border competing with the fill.</summary>
-    private const double OutlineThickness = 1.2;
-
-    /// <summary>§24: WHAT COLOUR A CELL'S PLATE IS - and it is the page's.
-    ///
-    /// <para>"make the radial dial button backgrounds the current theme colour.
-    /// just not make it transparent." Every plate takes the grey, PENS INCLUDED,
-    /// and never transparent - so this no longer depends on which cell is asking
-    /// and takes no id. It is <see cref="PagePlate"/>'s shared formula at its
-    /// <see cref="PagePlate.Tint"/> endpoint, the same expression
-    /// <c>ChromeBars.GroundBrush</c> evaluates at <c>Full</c> for §17.2's corner
-    /// plates. One formula, two surfaces, nothing to drift.</para>
-    ///
-    /// <para><b>THIS SUPERSEDES §17.19'S PEN-COLOURED PLATE</b>, which the fourth
-    /// screen run called the best-looking of the new work. What replaced it and
-    /// why is recorded in §24 rather than edited into agreement here. The pen's
-    /// colour comes OFF the plate and survives on §1.5's inner arc.</para>
-    ///
-    /// <para>What §17.19 got right, and this keeps: THE PAGE, NOT THE THEME, AND
-    /// THEY ARE NOT THE SAME THING. <c>MainWindow.ResolveGround</c> returns the
-    /// paper only when <c>ThemeSource == "Page"</c>, and that field defaults to
-    /// <c>"Manual"</c> - so <see cref="PageTheme.Ground"/> is a fixed shell
-    /// colour on a default install and knows nothing about the paper. Reading it
-    /// here would give every paper the same plate, which is exactly how §17.2's
-    /// "background that mimics the page colour" came to be measured
-    /// byte-identical on six papers.</para></summary>
-    private Color PlateFor() => PagePlate.Of(PageGround, PagePlate.Tint);
-
-    // 60.15: SeatFor() is gone. A disc is the page's EXACT colour (DialRing.Fill),
-    // opaque, with the grain over it; §29's and §34's seat tones, and the floor
-    // that moved them off the ring, belonged to the page-coloured ring and went
-    // with it.
-
     /// <summary>The live page's ground - the paper the user is drawing on.
     ///
-    /// <para>Deliberately not <see cref="PageTheme.Ground"/>; see
-    /// <see cref="PlateFor"/> for why those two disagree by default. The judgment
-    /// made on it lives in <see cref="PagePlate.BaseIsDark"/> and is
-    /// gamma-correct: <c>ColorUtil.IsDark</c> averages raw bytes and puts Brown
-    /// Paper on the wrong side, and Brown Paper is one of the three grounds §7
-    /// names as dark. <c>MainWindow.PushGround</c> refreshes the dial so a paper
-    /// change repaints these even when the shell's own ground did not
-    /// move.</para></summary>
+    /// <para>Deliberately not <see cref="PageTheme.Ground"/>: that is the SHELL's
+    /// ground, which under the default <c>ThemeSource = "Manual"</c> is one fixed
+    /// colour that knows nothing about the paper. The dial is the PAGE's colour on
+    /// every paper (§60.18) and the theme colours the top bar only. The judgment made
+    /// on it lives in <see cref="PagePlate.BaseIsDark"/> and is gamma-correct.
+    /// <c>MainWindow.PushGround</c> refreshes the dial so a paper change repaints it
+    /// even when the shell's own ground did not move.</para></summary>
     private Color PageGround
     {
         get
@@ -3585,64 +3042,38 @@ public sealed class ToolWheel
         catch { return Colors.Gray; }
     }
 
-    /// <summary>17.19: "the mark on the plate is white or black, whichever
-    /// contrasts better with the plate it is drawn on."
-    ///
-    /// <para>WCAG relative-luminance contrast, not a luminance threshold. The two
-    /// agree almost everywhere, but the ratio is the thing the 3:1 floor for
-    /// non-text marks is stated in, so measuring it here means the choice and the
-    /// acceptance test are computed from one expression. Ties go to black, which
-    /// only happens at the exact crossover.</para>
-    ///
-    /// <para><b>THE FLOOR IS PROVABLE, and 17.19 asked for it.</b> The section
-    /// warns that a mid-luminance pen contrasts poorly with both white and black
-    /// and asks for the worst case with a number. Taking the better of the two is
-    /// worst exactly where the curves cross: <c>1.05/(Y+0.05) = (Y+0.05)/0.05</c>,
-    /// i.e. Y = √0.0525 − 0.05 = 0.17913, where both give <b>4.583:1</b>. That is
-    /// the minimum over the WHOLE sRGB gamut, not just the shipped pens — no
-    /// colour a user can pick does worse — and it clears the 3:1 floor for
-    /// non-text marks by half as much again. The shipped pens run 4.979:1 (Red
-    /// fountain #D32F2F, the nearest to mid) to 18.434:1 (Ink #141413).</para></summary>
-    private static Color BestInk(Color plate) =>
-        Contrast(Colors.White, plate) > Contrast(Colors.Black, plate) ? Colors.White : Colors.Black;
-
-    /// <summary>WCAG 2.x contrast ratio, 1..21. <see cref="PageTheme.Luminance"/>
-    /// is the gamma-correct relative luminance the whole shell decides light from
-    /// dark on, so this cannot disagree with <c>IsDark</c>.</summary>
-    private static double Contrast(Color a, Color b)
-    {
-        double la = PageTheme.Luminance(a), lb = PageTheme.Luminance(b);
-        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
-    }
-
-    /// <summary>§1.3's stroke silhouette for a sector, in 17.19's white-or-black
-    /// rather than "the tool's own colour": the tool's own colour is the PLATE
-    /// now, and a mark in it would be a hole.</summary>
-    private FrameworkElement? SlotArt(string id, Color fg, Color? outline = null)
+    /// <summary>§1.3's mark for a slot. A pen is its PREVIEW (§60.18, D1): the stroke
+    /// that pen leaves - a hand-authored silhouette of its mark (tapered for a nib,
+    /// chisel for a marker, grainy for a pencil, even and round-ended for a ballpoint)
+    /// - painted in <paramref name="fg"/>, the pen's own colour, with no outline and no
+    /// seat under it, at <paramref name="previewScale"/> of the mark box (the pen's
+    /// size). The richer dabs of the reference wait for the icon overhaul (D5).</summary>
+    private FrameworkElement? SlotArt(string id, Color fg, double previewScale = 1)
     {
         // 11.2 item 11's unassigned cell.
         if (id.Length == 0)
             return Icons.Mark(Icons.Plus, fg, MarkBox * 0.62, stroked: true, thickness: 2.2);
-        if (PenOf(id) is { } pen) return PenStrokeMark(pen, fg, outline);
+        if (PenOf(id) is { } pen) return PenStrokeMark(pen, fg, previewScale);
         if (id.StartsWith(KindTool, StringComparison.Ordinal))
             return Icons.Mark(Icons.Tool(id[KindTool.Length..]), fg, MarkBox);
         if (id.StartsWith(KindCmd, StringComparison.Ordinal)) return CmdArt(id[KindCmd.Length..], fg, MarkBox);
         return null;
     }
 
-    /// <summary>A pen sector shows THE STROKE THAT PEN LEAVES - a hand-authored
-    /// silhouette of its mark (tapered for a nib, chisel for a marker, grainy for
-    /// a pencil, even and round-ended for a ballpoint). Not the pen-body chip,
-    /// and not a live render.
-    ///
-    /// <para>17.19: painted in <paramref name="fg"/>, full stop. There is no
-    /// contrast test left to get wrong here - the caller resolved white or black
-    /// against the plate this mark is standing on, and the plate is the pen's own
-    /// colour, so the old "keep the ink unless it collapses into the seat" branch
-    /// would collapse on every single cell.</para></summary>
-    private static FrameworkElement? PenStrokeMark(PenPreset p, Color fg, Color? outline = null)
+    /// <summary>A pen's preview: its silhouette in <paramref name="fg"/>, scaled about
+    /// the middle of the mark box. Painted in <paramref name="fg"/>, full stop - the
+    /// caller resolved it (the pen's own colour, or black or white on the lit slice),
+    /// and there is no contrast test and no outline to get wrong here.</summary>
+    private static FrameworkElement? PenStrokeMark(PenPreset p, Color fg, double previewScale)
     {
-        try { return Icons.Mark(Icons.PenStroke(p.Pen), fg, MarkBox, outline: outline, outlineThickness: OutlineThickness); }
+        try
+        {
+            double size = MarkBox * previewScale;
+            var mark = Icons.Mark(Icons.PenStroke(p.Pen), fg, size);
+            Canvas.SetLeft(mark, (MarkBox - size) / 2);
+            Canvas.SetTop(mark, (MarkBox - size) / 2);
+            return mark;
+        }
         catch { return null; }
     }
 
