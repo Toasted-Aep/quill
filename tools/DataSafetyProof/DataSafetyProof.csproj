@@ -108,6 +108,29 @@
            recguardoff     - round 4 item 4 (K59): Cleanup clears the recorder's fields whichever recording it was started for
            announcedalways - round 4 item 2: Announced is written when false (a library with an unannounced record is no longer free of the flag)
            keptnullwritten - round 4 item 2: an untouched library gains a KeptOffTakes key (no longer byte-identical)
+         NoteModels.cs, DataSafety.cs, LibraryStore.cs, round 5 of the follow-up (OWNER RULINGS 2026-11-04, the round-4 review's majors K61 and K62)
+           extgone         - round 5 item 4: the base class no longer collects unknown fields ([JsonExtensionData] removed): every unknown field is dropped on load
+           extrootgone     - round 5 item 4: Library no longer keeps unknown fields (the root of library.json)
+           extpagegone     - round 5 item 4: NotePage no longer keeps unknown fields
+           extnotebookgone - round 5 item 4: Notebook no longer keeps unknown fields
+           extkeptgone     - round 5 item 4: KeptOffTake no longer keeps unknown fields
+           extnoclone      - round 5 item 4: a duplicated stroke drops the unknown fields of the original
+           extnoshape      - round 5 item 4: a duplicated shape drops the unknown fields of the original
+           extnotext       - round 5 item 4: a duplicated text box drops the unknown fields of the original
+           extshare        - round 5 item 4: a copy shares the original's dictionary of unknown fields instead of copying it
+           k61early        - round 5 item 1 (K61): the take is marked said even when the dialog did not open
+           k61throwmarks   - round 5 item 1 (K61): a dialog that throws counts as shown
+           k61noretry      - round 5 item 1 (K61): a dialog that could not open is never tried again
+           pruneunreach    - round 5 item 3 (S_exists_catch_false): a record whose folder cannot be seen is dropped as if the file were gone
+           resolvenopath   - round 5 item 6 (S_resolve_nopath): the recorded full path is never used, only the file name under this library's audio folder
+           listfirst       - round 5 item 5 (K72): the several-takes notice lists only the first page
+           listnofile      - round 5 item 5 (K72): the several-takes notice lists the pages but not the files
+           decidemany      - round 5 item 2 (K62): a take can be decided by more than one path
+           settleforget    - round 5 item 2 (K62): settling an OLDER take forgets the current (newer) one
+           settlenodecide  - round 5 item 2 (K62): Settle does not decide the take (a second path can decide it again)
+           forgetnodecide  - round 5 item 2 (K62): a left take is forgotten but not marked decided (a late stop could decide it again)
+           finishfailedcur - round 5 item 2 (K62): a take that is no longer current takes the recorder's flag (the newer take's) as its own
+           adoptnoext      - round 5 item 4: AdoptInPlace does not carry the unknown fields onto the window's live library
          AudioRecorder.cs, fix round
            hascontent_big  - item 3: HasAudioContent needs more than 1,000,000 bytes (the reviewer's X_hascontent_1mb)
            hascontent_ge   - item 3: an empty placeholder counts as content
@@ -158,11 +181,11 @@
     <AudioMut>$(MSBuildProjectDirectory)\obj\mutant\AudioRecorder.cs</AudioMut>
     <NoteSrc>..\..\src\Quill\Models\NoteModels.cs</NoteSrc>
     <NoteMut>$(MSBuildProjectDirectory)\obj\mutant\NoteModels.cs</NoteMut>
-    <NoteMutated Condition="'$(Control)' == 'announcedalways' Or '$(Control)' == 'keptnullwritten'">true</NoteMutated>
+    <NoteMutated Condition="'$(Control)' == 'announcedalways' Or '$(Control)' == 'keptnullwritten' Or '$(Control)' == 'extgone' Or '$(Control)' == 'extrootgone' Or '$(Control)' == 'extpagegone' Or '$(Control)' == 'extnotebookgone' Or '$(Control)' == 'extkeptgone' Or '$(Control)' == 'extnoclone' Or '$(Control)' == 'extnoshape' Or '$(Control)' == 'extnotext' Or '$(Control)' == 'extshare'">true</NoteMutated>
     <AudioMutated Condition="'$(Control)' == 'recmarkstopped' Or '$(Control)' == 'hascontent_big' Or '$(Control)' == 'hascontent_ge' Or '$(Control)' == 'hascontent_missing' Or '$(Control)' == 'recfinishedlate' Or '$(Control)' == 'recstillrec' Or '$(Control)' == 'recgenrelease' Or '$(Control)' == 'recpublishdone' Or '$(Control)' == 'recpublishfinal' Or '$(Control)' == 'recnogen' Or '$(Control)' == 'recguardoff'">true</AudioMutated>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
-    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind' Or '$(Control)' == 'adoptnote' Or '$(Control)' == 'corruptoverwrite' Or '$(Control)' == 'corruptname' Or '$(Control)' == 'corruptdedupe' Or '$(Control)' == 'corruptmsg' Or '$(Control)' == 'corruptarg' Or '$(Control)' == 'corruptreset'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'norecordcall' Or '$(Control)' == 'keepnoop' Or '$(Control)' == 'announceignored' Or '$(Control)' == 'marknoop' Or '$(Control)' == 'nochanged' Or '$(Control)' == 'notedupe' Or '$(Control)' == 'noprune' Or '$(Control)' == 'keepnoreplace' Or '$(Control)' == 'preparelinked' Or '$(Control)' == 'prepareempty' Or '$(Control)' == 'noticemute' Or '$(Control)' == 'noticenowarn' Or '$(Control)' == 'commitnokeep' Or '$(Control)' == 'commitkeepall' Or '$(Control)' == 'commitkeepempty' Or '$(Control)' == 'scanrecords' Or '$(Control)' == 'loadnoprune' Or '$(Control)' == 'changedignored' Or '$(Control)' == 'statusunattached'">true</SafetyMutated>
+    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind' Or '$(Control)' == 'adoptnote' Or '$(Control)' == 'corruptoverwrite' Or '$(Control)' == 'corruptname' Or '$(Control)' == 'corruptdedupe' Or '$(Control)' == 'corruptmsg' Or '$(Control)' == 'corruptarg' Or '$(Control)' == 'corruptreset' Or '$(Control)' == 'adoptnoext'">true</StoreMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'norecordcall' Or '$(Control)' == 'keepnoop' Or '$(Control)' == 'announceignored' Or '$(Control)' == 'marknoop' Or '$(Control)' == 'nochanged' Or '$(Control)' == 'notedupe' Or '$(Control)' == 'noprune' Or '$(Control)' == 'keepnoreplace' Or '$(Control)' == 'preparelinked' Or '$(Control)' == 'prepareempty' Or '$(Control)' == 'noticemute' Or '$(Control)' == 'noticenowarn' Or '$(Control)' == 'commitnokeep' Or '$(Control)' == 'commitkeepall' Or '$(Control)' == 'commitkeepempty' Or '$(Control)' == 'scanrecords' Or '$(Control)' == 'loadnoprune' Or '$(Control)' == 'changedignored' Or '$(Control)' == 'statusunattached' Or '$(Control)' == 'k61early' Or '$(Control)' == 'k61throwmarks' Or '$(Control)' == 'k61noretry' Or '$(Control)' == 'pruneunreach' Or '$(Control)' == 'resolvenopath' Or '$(Control)' == 'listfirst' Or '$(Control)' == 'listnofile' Or '$(Control)' == 'decidemany' Or '$(Control)' == 'settleforget' Or '$(Control)' == 'settlenodecide' Or '$(Control)' == 'forgetnodecide' Or '$(Control)' == 'finishfailedcur'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -523,6 +546,73 @@
     <MutateFile Condition="'$(Control)' == 'keptnullwritten'" Source="$(NoteSrc)" Dest="$(NoteMut)"
                 Find="    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]&#10;    public List&lt;KeptOffTake&gt;? KeptOffTakes { get; set; }"
                 Replace="    public List&lt;KeptOffTake&gt;? KeptOffTakes { get; set; }" />
+    <!-- round 5 (owner rulings 2026-11-04) -->
+    <MutateFile Condition="'$(Control)' == 'extgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="    [JsonExtensionData]&#10;    public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }"
+                Replace="    public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }" />
+    <MutateFile Condition="'$(Control)' == 'extrootgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="public class Library : KeepsUnknownFields"
+                Replace="public class Library" />
+    <MutateFile Condition="'$(Control)' == 'extpagegone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="public class NotePage : KeepsUnknownFields"
+                Replace="public class NotePage" />
+    <MutateFile Condition="'$(Control)' == 'extnotebookgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="public class Notebook : KeepsUnknownFields"
+                Replace="public class Notebook" />
+    <MutateFile Condition="'$(Control)' == 'extkeptgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="public class KeptOffTake : KeepsUnknownFields"
+                Replace="public class KeptOffTake" />
+    <MutateFile Condition="'$(Control)' == 'extnoclone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="        PressureCurve = PressureCurve != null ? new List&lt;float&gt;(PressureCurve) : null,&#10;        ExtensionData = CopyExtensionData()&#10;    };"
+                Replace="        PressureCurve = PressureCurve != null ? new List&lt;float&gt;(PressureCurve) : null&#10;    };" />
+    <MutateFile Condition="'$(Control)' == 'extnoshape'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="        MergeColSpan = MergeColSpan, MergeRowSpan = MergeRowSpan, HeaderRow = HeaderRow,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,&#10;        ExtensionData = CopyExtensionData()"
+                Replace="        MergeColSpan = MergeColSpan, MergeRowSpan = MergeRowSpan, HeaderRow = HeaderRow,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks" />
+    <MutateFile Condition="'$(Control)' == 'extnotext'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="        CellColSpan = CellColSpan, CellRowSpan = CellRowSpan,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,&#10;        ExtensionData = CopyExtensionData()"
+                Replace="        CellColSpan = CellColSpan, CellRowSpan = CellRowSpan,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks" />
+    <MutateFile Condition="'$(Control)' == 'extshare'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="ExtensionData == null ? null : new Dictionary&lt;string, JsonElement&gt;(ExtensionData);"
+                Replace="ExtensionData;" />
+    <MutateFile Condition="'$(Control)' == 'k61early'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            if (shown)&#10;            {&#10;                MarkShown(lib, plan);"
+                Replace="            if (shown || plan.Entries.Count &gt; 0)&#10;            {&#10;                MarkShown(lib, plan);" />
+    <MutateFile Condition="'$(Control)' == 'k61throwmarks'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { shown = await show(plan.Text); } catch { shown = false; }"
+                Replace="try { shown = await show(plan.Text); } catch { shown = true; }" />
+    <MutateFile Condition="'$(Control)' == 'k61noretry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="again = waitToRetry != null &amp;&amp; await waitToRetry();"
+                Replace="again = waitToRetry != null &amp;&amp; await waitToRetry() &amp;&amp; plan.Entries.Count &lt; 0;" />
+    <MutateFile Condition="'$(Control)' == 'pruneunreach'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        return FolderThere(t.File);"
+                Replace="        return FolderThere(t.File) || t.File.Length &gt;= 0;" />
+    <MutateFile Condition="'$(Control)' == 'resolvenopath'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        if (Exists(t.File)) return t.File;"
+                Replace="        if (Exists(t.File) &amp;&amp; t.File.Length &lt; 0) return t.File;" />
+    <MutateFile Condition="'$(Control)' == 'listfirst'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="string.Join(&quot;\n&quot;, names.Select((n, i) =&gt; $&quot;Page \&quot;{n}\&quot;: {files[i]}&quot;));"
+                Replace="string.Join(&quot;\n&quot;, names.Take(1).Select((n, i) =&gt; $&quot;Page \&quot;{n}\&quot;: {files[i]}&quot;));" />
+    <MutateFile Condition="'$(Control)' == 'listnofile'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="$&quot;Page \&quot;{n}\&quot;: {files[i]}&quot;"
+                Replace="$&quot;Page \&quot;{n}\&quot; {i * 0}&quot;" />
+    <MutateFile Condition="'$(Control)' == 'decidemany'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="System.Threading.Interlocked.Exchange(ref _decided, 1) == 0;"
+                Replace="System.Threading.Interlocked.Exchange(ref _decided, 1) &gt;= 0;" />
+    <MutateFile Condition="'$(Control)' == 'settleforget'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        if (ReferenceEquals(Current, take)) Current = null;"
+                Replace="        Current = null;" />
+    <MutateFile Condition="'$(Control)' == 'settlenodecide'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        if (take == null || !take.TryDecide()) return null;"
+                Replace="        if (take == null) return null;" />
+    <MutateFile Condition="'$(Control)' == 'forgetnodecide'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        Current = null;&#10;        take?.TryDecide();"
+                Replace="        Current = null;&#10;        _ = take;" />
+    <MutateFile Condition="'$(Control)' == 'finishfailedcur'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="=&gt; !IsCurrent(take) || !recorderFinalised;"
+                Replace="=&gt; !recorderFinalised;" />
+    <MutateFile Condition="'$(Control)' == 'adoptnoext'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (p.CanRead &amp;&amp; p.CanWrite) p.SetValue(target, p.GetValue(src));"
+                Replace="if (p.CanRead &amp;&amp; p.CanWrite &amp;&amp; p.Name != &quot;ExtensionData&quot;) p.SetValue(target, p.GetValue(src));" />
   </Target>
 
 </Project>
