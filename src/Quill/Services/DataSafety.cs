@@ -494,6 +494,65 @@ public static class TakeCommit
     }
 }
 
+/// <summary>Round 5 (review major K62; orchestrator, no choice): ONE recording take, with the page, the file and the start tick it
+/// was recorded with, fixed when it began, and a flag that says whether it has been DECIDED yet (linked, kept off or discarded).
+/// A take is decided exactly once, by whichever path gets there first (a Stop, a page switch, a close, a session end);
+/// <see cref="TryDecide"/> is true for that one caller only. The object itself is the recording's generation: a newer take is a
+/// different object.</summary>
+public sealed class RecordingTake
+{
+    private int _decided;
+    public RecordingTake(NotePage page, string path, long startTicks) { Page = page; Path = path; StartTicks = startTicks; }
+    public NotePage Page { get; }
+    public string Path { get; }
+    public long StartTicks { get; }
+    public bool Decided => System.Threading.Volatile.Read(ref _decided) != 0;
+    /// <summary>True exactly once, for the caller that decides this take; false for every later caller.</summary>
+    public bool TryDecide() => System.Threading.Interlocked.Exchange(ref _decided, 1) == 0;
+}
+
+/// <summary>Round 5 (review major K62): the window's "take being captured". Before this, a Stop that returned late (the stop hung in
+/// FinishAsync, a session end in a process that survived kept the take off, the user recorded a NEW take, and then the old Stop
+/// came back) read <c>_recordingPage</c> / <c>_recordingPath</c> AFTER its await, so it classified, linked and forgot the NEWER take
+/// with the old stop's verdict. Now every stop takes the <see cref="RecordingTake"/> at the click (<see cref="Current"/>, before
+/// it awaits anything) and settles THAT take with <see cref="Settle"/>: a take that was already decided is left alone, and the book
+/// forgets the take only while it is still the current one, so a newer take is never nulled. The recorder's own flag
+/// (<c>TakeFinalised</c>) belongs to the CURRENT recording only, so <see cref="FinishFailedFor"/> counts the finish of a take that
+/// is no longer the current one as failed (the safe direction: the file stays, the page keeps its good recording, the take is
+/// announced once).</summary>
+public sealed class TakeBook
+{
+    /// <summary>The take being captured, or null.</summary>
+    public RecordingTake? Current { get; private set; }
+
+    /// <summary>A new recording started: a new take, and the current one from now on. An earlier take that is still undecided stays
+    /// undecided: its own stop settles it.</summary>
+    public RecordingTake Begin(NotePage page, string path, long startTicks) => Current = new RecordingTake(page, path, startTicks);
+
+    public bool IsCurrent(RecordingTake? take) => take != null && ReferenceEquals(Current, take);
+
+    /// <summary>The caller that decides <paramref name="take"/>: returns it when this is the first to decide it, otherwise null (it
+    /// was decided already, or there is no take). The book forgets it only while it is still the current take.</summary>
+    public RecordingTake? Settle(RecordingTake? take)
+    {
+        if (take == null || !take.TryDecide()) return null;
+        if (ReferenceEquals(Current, take)) Current = null;
+        return take;
+    }
+
+    /// <summary>A take that is left (RecordingShutdown's Leave): decided, and forgotten.</summary>
+    public void Forget()
+    {
+        var take = Current;
+        Current = null;
+        take?.TryDecide();
+    }
+
+    /// <summary>Whether the finish of <paramref name="take"/> counts as failed, given the recorder's flag: the flag is this take's only
+    /// while it is the current one.</summary>
+    public bool FinishFailedFor(RecordingTake? take, bool recorderFinalised) => !IsCurrent(take) || !recorderFinalised;
+}
+
 /// <summary>Finding 8: a save that <c>File.Replace</c> could not land is PARKED
 /// as <c>library.pending.json</c> (a flushed, complete copy). Nothing used to
 /// read it back, and the next good save deleted it.
@@ -779,6 +838,14 @@ public static class AudioTakeAdoption
 /// seconds, it is shown the way the backup notice is, as a dialog the user dismisses (<see cref="AnnounceAsync"/>, wired in
 /// MainWindow.BeginLibraryLoadAsync).</para>
 ///
+/// <para><b>OWNER RULINGS 2026-11-04 (round 5).</b> (1) The notice counts as SAID only once its dialog has actually appeared
+/// (<see cref="AnnounceAsync"/> marks it only after <c>show</c> reports that the dialog opened and was dismissed). If it cannot open
+/// (another ContentDialog is open: About, Insert Table, a rename, within the first second), Quill tries again until it can, so it
+/// appears as soon as that dialog closes, in the same session; a fading status line is not "said". If the app closes first, the take
+/// stays unsaid and the next launch shows it. (2) A record is NEVER dropped before it has been said: <see cref="Prune"/> drops an
+/// entry only when the folder it was kept in can be seen AND the file is really gone; an unreachable drive or old storage folder keeps
+/// the record. (4) With several kept-off takes the ONE notice lists every page with its recording's file name.</para>
+///
 /// <para>The record is also the dedupe table for <see cref="AudioTakeAdoption"/>'s scan, which still finds a take a KILLED process left
 /// beside a recording and notes it with <see cref="Note"/>: whether it was said is the entry, not the scan. An entry whose file is gone
 /// is pruned at load (<see cref="Prune"/>); a reused file name is a NEW take (<see cref="Keep"/> replaces the entry, unannounced).</para></summary>
@@ -799,10 +866,22 @@ public static class KeptOffNotice
         try { return System.IO.Path.GetFileName(path ?? "") ?? ""; } catch { return ""; }
     }
 
-    private static bool Exists(string? path)
+    /// <summary>File.Exists NEVER throws: it answers false for a missing file, a missing folder and an unreachable drive alike, so a
+    /// false here means "not found", never "gone". (The round-4 version wrapped it in a try/catch that returned true, "cannot tell:
+    /// assume it is there"; that catch could never run, and a take on an unplugged drive was forgotten before it was said.)</summary>
+    private static bool Exists(string? path) => !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+
+    /// <summary>True when the folder that holds <paramref name="path"/> can be seen. Directory.Exists never throws either, so this
+    /// tests the folder itself: an unplugged drive, an offline share and a storage folder that has been moved all answer false, and
+    /// for them "the file is not there" proves nothing.</summary>
+    private static bool FolderThere(string? path)
     {
-        try { return !string.IsNullOrWhiteSpace(path) && File.Exists(path); }
-        catch { return true; }   // cannot tell: assume it is there, never forget a take
+        try
+        {
+            var dir = System.IO.Path.GetDirectoryName(path ?? "");
+            return !string.IsNullOrEmpty(dir) && Directory.Exists(dir);
+        }
+        catch { return false; }
     }
 
     private static bool HasContent(string path)
@@ -851,15 +930,25 @@ public static class KeptOffNotice
         return Exists(candidate) ? candidate : null;
     }
 
-    /// <summary>Drops entries whose file can no longer be found (neither at its recorded path nor under this library's audio folder
-    /// by name), and turns an empty list back into null so the library is byte-identical to one that never had any. Returns true when
-    /// something changed. Nothing on disk is touched.</summary>
+    /// <summary>OWNER RULING 2026-11-04: an entry is GONE only when its file is found neither at its recorded path nor under this
+    /// library's audio folder by name AND the folder it was kept in can be seen. A file that cannot be found in a folder that cannot be
+    /// seen (an unplugged drive, an old storage folder that moved, an offline share) is not gone, so its record stays and the take is
+    /// said when the folder is back. An entry with no path at all can never be said and is dropped.</summary>
+    private static bool IsGone(KeptOffTake? t, string audioDir)
+    {
+        if (t == null || string.IsNullOrWhiteSpace(t.File)) return true;
+        if (Resolve(t, audioDir) != null) return false;
+        return FolderThere(t.File);
+    }
+
+    /// <summary>Drops entries that are GONE (<see cref="IsGone"/>), said or not, and turns an empty list back into null so the library
+    /// is byte-identical to one that never had any. Returns true when something changed. Nothing on disk is touched.</summary>
     public static bool Prune(Library? lib, string audioDir)
     {
         var list = lib?.KeptOffTakes;
         if (lib == null || list == null) return false;
         int before = list.Count;
-        list.RemoveAll(t => t == null || Resolve(t, audioDir) == null);
+        list.RemoveAll(t => IsGone(t, audioDir));
         if (list.Count == before) return false;
         if (list.Count == 0) lib.KeptOffTakes = null;
         return true;
@@ -895,11 +984,13 @@ public static class KeptOffNotice
             entries.Add(t); names.Add(page.Name); files.Add(NameOf(file));
         }
         if (entries.Count == 0) return null;
+        // OWNER RULING 2026-11-04: with several takes the ONE notice lists every page with its recording's file name (the dialog scrolls)
         string text = entries.Count == 1
             ? $"A newer recording for \"{names[0]}\" was kept off the page. It may be unfinished, so the page keeps the recording it already had. " +
               $"The newer file, {files[0]}, is still in the audio folder, and nothing was deleted. Quill tells you this only once."
-            : $"{entries.Count} newer recordings were kept off their pages (for example for \"{names[0]}\"). They may be unfinished, so the pages keep the recordings " +
-              "they already had. The newer files are still in the audio folder, and nothing was deleted. Quill tells you this only once.";
+            : $"{entries.Count} newer recordings were kept off their pages. They may be unfinished, so the pages keep the recordings " +
+              "they already had. The newer files are still in the audio folder, and nothing was deleted. Quill tells you this only once.\n\n" +
+              string.Join("\n", names.Select((n, i) => $"Page \"{n}\": {files[i]}"));
         return new Plan { Text = text, Entries = entries };
     }
 
@@ -909,19 +1000,35 @@ public static class KeptOffNotice
         foreach (var t in plan.Entries) t.Announced = true;
     }
 
-    /// <summary>The whole decision: says what is due ONCE and marks it said. <paramref name="show"/> displays the words (the window's
-    /// dialog; it may throw, and the take is still marked, because the window's own fallback has put the first line in the status);
-    /// <paramref name="changed"/> is told the model changed (the window schedules the save). Returns whether anything was shown.
-    /// A second call, in this process or after a reload of the saved library, shows nothing for the same take.</summary>
-    public static async Task<bool> AnnounceAsync(Library? lib, string audioDir, Func<string, Task> show, Action? changed)
+    /// <summary>The whole decision: says what is due ONCE and marks it said, <b>only after the dialog has actually appeared</b> (OWNER
+    /// RULING 2026-11-04; review major K61). <paramref name="show"/> opens the window's dialog and returns true once it has been shown
+    /// and dismissed; false (or an exception) means it could not open, for instance because another ContentDialog was open, and
+    /// NOTHING is marked: a fading status line is not "said". Then <paramref name="waitToRetry"/> is awaited and the dialog is tried
+    /// again (a second look at what is due, so a take kept off meanwhile joins the same dialog) for as long as it returns true; the
+    /// window waits a second and stops when it is closing. With no <paramref name="waitToRetry"/>, or once it returns false, the take
+    /// stays unsaid and the next launch shows it. <paramref name="changed"/> is told the model changed (the window schedules the save).
+    /// Returns whether the dialog was shown. A second call, in this process or after a reload of the saved library, shows nothing
+    /// for the same take.</summary>
+    public static async Task<bool> AnnounceAsync(Library? lib, string audioDir, Func<string, Task<bool>> show, Action? changed,
+                                                 Func<Task<bool>>? waitToRetry = null)
     {
         if (lib == null) return false;
-        Plan? plan;
-        try { plan = Prepare(lib, audioDir); } catch { return false; }
-        if (plan == null) return false;
-        try { await show(plan.Text); } catch { }
-        MarkShown(lib, plan);
-        try { changed?.Invoke(); } catch { }
-        return true;
+        while (true)
+        {
+            Plan? plan;
+            try { plan = Prepare(lib, audioDir); } catch { return false; }
+            if (plan == null) return false;
+            bool shown;
+            try { shown = await show(plan.Text); } catch { shown = false; }
+            if (shown)
+            {
+                MarkShown(lib, plan);
+                try { changed?.Invoke(); } catch { }
+                return true;
+            }
+            bool again;
+            try { again = waitToRetry != null && await waitToRetry(); } catch { again = false; }
+            if (!again) return false;
+        }
     }
 }
