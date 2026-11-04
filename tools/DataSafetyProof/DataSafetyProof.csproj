@@ -551,17 +551,17 @@
                 Find="    [JsonExtensionData]&#10;    public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }"
                 Replace="    public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }" />
     <MutateFile Condition="'$(Control)' == 'extrootgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
-                Find="public class Library : KeepsUnknownFields"
-                Replace="public class Library" />
+                Find="public class Library : KeepsUnknownFields&#10;{"
+                Replace="public class Library : KeepsUnknownFields&#10;{&#10;    [JsonIgnore] public new Dictionary&lt;string, JsonElement&gt;? ExtensionData { get =&gt; null; set { } }" />
     <MutateFile Condition="'$(Control)' == 'extpagegone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
-                Find="public class NotePage : KeepsUnknownFields"
-                Replace="public class NotePage" />
+                Find="public class NotePage : KeepsUnknownFields&#10;{"
+                Replace="public class NotePage : KeepsUnknownFields&#10;{&#10;    [JsonIgnore] public new Dictionary&lt;string, JsonElement&gt;? ExtensionData { get =&gt; null; set { } }" />
     <MutateFile Condition="'$(Control)' == 'extnotebookgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
-                Find="public class Notebook : KeepsUnknownFields"
-                Replace="public class Notebook" />
+                Find="public class Notebook : KeepsUnknownFields&#10;{"
+                Replace="public class Notebook : KeepsUnknownFields&#10;{&#10;    [JsonIgnore] public new Dictionary&lt;string, JsonElement&gt;? ExtensionData { get =&gt; null; set { } }" />
     <MutateFile Condition="'$(Control)' == 'extkeptgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
-                Find="public class KeptOffTake : KeepsUnknownFields"
-                Replace="public class KeptOffTake" />
+                Find="public class KeptOffTake : KeepsUnknownFields&#10;{"
+                Replace="public class KeptOffTake : KeepsUnknownFields&#10;{&#10;    [JsonIgnore] public new Dictionary&lt;string, JsonElement&gt;? ExtensionData { get =&gt; null; set { } }" />
     <MutateFile Condition="'$(Control)' == 'extnoclone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
                 Find="        PressureCurve = PressureCurve != null ? new List&lt;float&gt;(PressureCurve) : null,&#10;        ExtensionData = CopyExtensionData()&#10;    };"
                 Replace="        PressureCurve = PressureCurve != null ? new List&lt;float&gt;(PressureCurve) : null&#10;    };" />

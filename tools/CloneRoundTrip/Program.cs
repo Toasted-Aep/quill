@@ -94,7 +94,8 @@ var srcStroke = new PenStroke
     Pen = PenType.Crayon, Color = "#B4530A", Size = 7.25f, Sens = 0.625f, Opacity = 0.4f,
     Points = { new StrokePoint(10, 20, 0.3f), new StrokePoint(40, 55, 0.9f) },
     Locked = true, LayerKey = 5, CreatedTicks = 638000000000000001,
-    PressureCurve = new List<float> { 0.25f, 0.4f, 0.5f, 0.6f, 0.75f, 0.8f }
+    PressureCurve = new List<float> { 0.25f, 0.4f, 0.5f, 0.6f, 0.75f, 0.8f },
+    ExtensionData = Future("stroke")
 };
 var srcShape = new ShapeElement
 {
@@ -107,7 +108,8 @@ var srcShape = new ShapeElement
     TColW = new List<double> { 120, 220 }, TRowH = new List<double> { 40, 50, 90 },
     FillColor = "#FFF1D0", BorderColor = "#8A3B00", BorderWidth = 2.5f,
     MergeColSpan = 2, MergeRowSpan = 3, HeaderRow = true,
-    Locked = true, LayerKey = 7, CreatedTicks = 638000000000000002
+    Locked = true, LayerKey = 7, CreatedTicks = 638000000000000002,
+    ExtensionData = Future("shape")
 };
 var srcText = new TextElement
 {
@@ -116,7 +118,8 @@ var srcText = new TextElement
     TableId = Guid.Parse("0000aaaa-0000-0000-0000-00000000ab01"), TableRow = 2, TableCol = 1,
     FillColor = "#E8F0FF", BorderColor = "#123456", BorderWidth = 1.75f,
     CellColSpan = 2, CellRowSpan = 3,
-    Locked = true, LayerKey = 9, CreatedTicks = 638000000000000003
+    Locked = true, LayerKey = 9, CreatedTicks = 638000000000000003,
+    ExtensionData = Future("text")
 };
 
 Check("the PenStroke fixture leaves no field at its default", NoDefaults(srcStroke, "Id"),
@@ -142,6 +145,17 @@ Check("ShapeElement.Clone carries EVERY field but the Id",
       Same(srcShape, clonedShape, out string hd, "Id"), hd);
 Check("TextElement.Clone carries EVERY field but the Id",
       Same(srcText, clonedText, out string td, "Id"), td);
+
+// Round 5 (OWNER RULING 2026-11-04): a field a later build added is an "unknown field" kept in ExtensionData; a copy carries it like
+// every other field but the Id (the completeness checks above include it, by reflection), and the copy's dictionary is its own.
+Check("a copy's unknown-field dictionary is its own, not shared with the original, and holds the same members",
+      srcStroke.ExtensionData != null && clonedStroke.ExtensionData != null && !ReferenceEquals(clonedStroke.ExtensionData, srcStroke.ExtensionData) &&
+      !ReferenceEquals(clonedShape.ExtensionData, srcShape.ExtensionData) && !ReferenceEquals(clonedText.ExtensionData, srcText.ExtensionData) &&
+      clonedStroke.ExtensionData.ContainsKey("Future_stroke") && clonedShape.ExtensionData!.ContainsKey("Future_shape") && clonedText.ExtensionData!.ContainsKey("Future_text"));
+clonedStroke.ExtensionData!["Future_stroke"] = JsonDocument.Parse("{\"changed\":true}").RootElement.Clone();
+Check("...proved by writing to the copy's dictionary and finding the original's untouched",
+      srcStroke.ExtensionData!["Future_stroke"].GetRawText() == "{\"a\":1}");
+clonedStroke.ExtensionData["Future_stroke"] = srcStroke.ExtensionData["Future_stroke"];
 
 Check("...and the Id is a NEW one on each - that is what makes it a copy rather "
       + "than a second reference",
@@ -448,6 +462,10 @@ static PropertyInfo[] Fields(Type t, params string[] except)
 // Values compared as JSON, so a List<double> compares by its contents and a
 // float? by its presence, without a per-type branch here.
 static string Val(object? o) => JsonSerializer.Serialize(o);
+
+// an "unknown field" as a later build would have written it (Round 5)
+static Dictionary<string, JsonElement> Future(string name) =>
+    new() { ["Future_" + name] = JsonDocument.Parse("{\"a\":1}").RootElement.Clone() };
 
 /// <summary>Every field of <paramref name="a"/> equals the same field of
 /// <paramref name="b"/>. Names the ones that do not.</summary>

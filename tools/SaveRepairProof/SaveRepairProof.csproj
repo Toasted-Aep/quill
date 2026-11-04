@@ -30,6 +30,8 @@
          repair    - PageSizes.Repair: repairs nothing
          finite    - PageSizes.Repair resets finite sizes over the 1,000,000 new-input
                      limit again (the round-1 behaviour on load)
+         extgone   - round 5: the base class no longer collects unknown fields, so a field this build
+                     does not know is dropped by the repair path's save (section 9b)
 
        Measured failing-check counts for each are recorded in docs/TODO.md 9.H1.
   -->
@@ -50,7 +52,7 @@
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <ModelsMut>$(MSBuildProjectDirectory)\obj\mutant\NoteModels.cs</ModelsMut>
     <StoreMutated Condition="'$(Control)' == 'silent' Or '$(Control)' == 'surface' Or '$(Control)' == 'structs' Or '$(Control)' == 'ownwrite'">true</StoreMutated>
-    <ModelsMutated Condition="'$(Control)' == 'parse' Or '$(Control)' == 'apply' Or '$(Control)' == 'repair' Or '$(Control)' == 'finite'">true</ModelsMutated>
+    <ModelsMutated Condition="'$(Control)' == 'parse' Or '$(Control)' == 'apply' Or '$(Control)' == 'repair' Or '$(Control)' == 'finite' Or '$(Control)' == 'extgone'">true</ModelsMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -102,6 +104,9 @@
                 Find="if (!IsStorableDimension(w) || !IsStorableDimension(h)) return false;" Replace=";" />
     <MutateFile Condition="'$(Control)' == 'repair'" Source="$(ModelsSrc)" Dest="$(ModelsMut)"
                 Find="if (bad)" Replace="if (bad &amp;&amp; !bad)" />
+    <MutateFile Condition="'$(Control)' == 'extgone'" Source="$(ModelsSrc)" Dest="$(ModelsMut)"
+                Find="    [JsonExtensionData]&#10;    public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }"
+                Replace="    public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }" />
     <MutateFile Condition="'$(Control)' == 'finite'" Source="$(ModelsSrc)" Dest="$(ModelsMut)"
                 Find="bool bad = !double.IsFinite(page.PageWidth) || !double.IsFinite(page.PageHeight);"
                 Replace="bool bad = !IsStorableDimension(page.PageWidth) || !IsStorableDimension(page.PageHeight);" />

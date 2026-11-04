@@ -3096,7 +3096,7 @@ Run("pins", () =>
           Count(safety, "Safe(markRecorderStopped);") == 1 && Count(safety, "if (verdict.Action == ShutdownTakeAction.Leave) Safe(forgetTake);") == 1 &&
           Count(safety, "if (finishFailed)") == 1 && Count(safety, "failure != null || !finalised, takeName") == 1);
     Check("pin round 3 (item 3): the tick a take is saved with is assigned in exactly one place from the recorder's own start tick, is the one CommitRecordedTake reads and the live ink sync is handed (AudioRecord_Click is also pinned whole)",
-          Count(main, "var started = _takes.Begin(_curPage, filePath, _audioRecorder.RecordingStartTicks);") == 1 && Count(main, "_takes.Begin(") == 1 &&
+          Count(main, "var started = _takes.Begin(recPage, filePath, _audioRecorder.RecordingStartTicks);") == 1 && Count(main, "_takes.Begin(") == 1 && Count(main, "var recPage = _curPage;") == 1 && Count(main, "NextTakePath(dir, recPage.Id)") == 1 &&
           Count(main, "long ticks = settled.StartTicks;") == 1 && Count(main, "Surface.RecordingStartTicks = started.StartTicks;") == 1);
     // ROUND 5 (OWNER RULINGS 2026-11-04). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
     Check("pin round 5 (K61): the window's dialog reports whether it OPENED (true only after ShowAsync returned, false on any failure), the kept-off notice is retried by a wait that stops when the window closes, and the backup notice alone keeps the status-line fallback",

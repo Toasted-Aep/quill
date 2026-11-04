@@ -643,6 +643,38 @@ Run(() =>
 });
 
 // ---------------------------------------------------------------------------
+// 9b. ROUND 5 (OWNER RULING 2026-11-04): fields library.json holds that this build does not know survive the repair paths too.
+//     A float NaN in a stroke point makes the first serialise FAIL; Save then repairs the whole model (RepairEverything walks every
+//     object, the new extension-data dictionaries included) and serialises again. The unknown fields must still be in the file.
+// ---------------------------------------------------------------------------
+Run(() =>
+{
+    var fut = OneNotebook("Future", new NotePage { Name = "p" });
+    fut.Notebooks[0].Sections[0].Pages[0].Strokes.Add(new PenStroke { Points = { new StrokePoint(1, 2, 0.5f), new StrokePoint(3, 4, 0.5f) } });
+    var node = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(fut))!.AsObject();
+    var pgNode = node["Notebooks"]![0]!["Sections"]![0]!["Pages"]![0]!.AsObject();
+    node["Future_root"] = 7; pgNode["Future_page"] = "x"; pgNode["Strokes"]![0]!.AsObject()["Future_stroke"] = true;
+    foreach (var stale in new[] { file + ".bak", file + ".corrupt", file + ".tmp" }) if (File.Exists(stale)) File.Delete(stale);
+    File.WriteAllText(file, node.ToJsonString());
+    var back0 = LibraryStore.Load();
+    Check("future fields + repair: the library with unknown fields loads, and keeps them in memory",
+          !LibraryStore.LoadFailed && back0.ExtensionData != null && back0.ExtensionData.ContainsKey("Future_root"), LibraryStore.LoadError ?? "no error");
+    back0.Notebooks[0].Sections[0].Pages[0].Strokes[0].Points[0].Pressure = float.NaN;
+    LibraryStore.Save(back0);
+    LibraryStore.Flush();
+    string text = File.ReadAllText(file);
+    bool parses = true; try { System.Text.Json.Nodes.JsonNode.Parse(text); } catch { parses = false; }
+    Check("future fields + repair: a NaN made the first serialise fail and the whole-model repair ran (the file is valid, the number repaired)",
+          parses && LibraryStore.WriteError == null && !text.Contains("NaN") && crashLog().Contains("Pressure"), crashLog().Trim().Split('\n').LastOrDefault()?.Trim() ?? "empty");
+    Check("future fields + repair: ...and the unknown fields at the root, the page and the stroke are still in the saved file",
+          text.Contains("\"Future_root\":7") && text.Contains("\"Future_page\":\"x\"") && text.Contains("\"Future_stroke\":true"));
+    var back1 = LibraryStore.Load();
+    Check("future fields + repair: ...and load back (nothing was lost on the way)",
+          !LibraryStore.LoadFailed && back1.ExtensionData!.ContainsKey("Future_root") && back1.Notebooks[0].Sections[0].Pages[0].ExtensionData!.ContainsKey("Future_page") &&
+          back1.Notebooks[0].Sections[0].Pages[0].Strokes[0].ExtensionData!.ContainsKey("Future_stroke"));
+});
+
+// ---------------------------------------------------------------------------
 // 10. SOURCE PINS. These do NOT prove the wiring - the screen check does - they
 //     only stop a refactor quietly putting the old calls back.
 // ---------------------------------------------------------------------------

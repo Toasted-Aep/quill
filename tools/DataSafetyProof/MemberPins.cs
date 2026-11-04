@@ -246,7 +246,10 @@ internal static class MemberPins
             // existing recording is never opened for writing (#audio-safety).
             var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
             Directory.CreateDirectory(dir);
-            var filePath = Quill.Services.AudioRecorder.NextTakePath(dir, _curPage.Id);
+            // round 5 (K62): the page is taken NOW, with the file name; starting takes a moment, and a page switch inside it
+            // must not link this take to the page that has become current by then
+            var recPage = _curPage;
+            var filePath = Quill.Services.AudioRecorder.NextTakePath(dir, recPage.Id);
 
             try
             {
@@ -259,7 +262,7 @@ internal static class MemberPins
                 // at the recording the user already has. Round 5 (K62): the take is
                 // its own object (page, file, start tick), so a stop that returns
                 // late decides the take it was asked to stop, never a newer one.
-                var started = _takes.Begin(_curPage, filePath, _audioRecorder.RecordingStartTicks);
+                var started = _takes.Begin(recPage, filePath, _audioRecorder.RecordingStartTicks);
                 // live ink/audio sync only — this field is not persisted
                 Surface.RecordingStartTicks = started.StartTicks;
 
