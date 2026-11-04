@@ -74,6 +74,15 @@
 //                   (4) a stop worker that outlives MarkStoppedAtShutdown releases only ITS OWN recording's capture and publishes into its
 //                   own recording's state only (K59).
 //
+//   ROUND 5 OF THE FOLLOW-UP (OWNER RULINGS 2026-11-04, and the round-4 review's two majors): (1) the kept-off notice counts as said
+//                   ONLY once its dialog has actually appeared, and is retried until it can open (K61). (2) each Stop decides only ITS OWN
+//                   take: the take is captured at the click (RecordingTake, TakeBook), so a Stop that returns late can neither classify,
+//                   link nor forget a newer take (K62). (3) an unsaid record is never dropped: pruned only when its folder can be seen and
+//                   the file is really gone (S_exists_catch_false); (6) a take recorded outside this library's audio folder is found by its
+//                   recorded path (S_resolve_nopath). (4) library.json keeps every field it does not recognise (KeepsUnknownFields); an
+//                   untouched library stays byte-identical; StrokePoint is parked with numbers. (5) the one notice for several takes lists
+//                   every page with its file (K72). (7) k6 can no longer fail in the repeated DST hour.
+//
 // NEGATIVE CONTROLS (see the .csproj): -p:Control=<name> compiles a mutated copy of
 // the shipping file with one fix switched off; each must compile and turn red the
 // checks it names.
@@ -1319,7 +1328,10 @@ Run("k6 a folder that holds only snapshots", () =>
     string bdir = Path.Combine(data, "backups");
     Directory.CreateDirectory(bdir);
     WriteSettings(anchor, data);
-    var t0 = DateTime.UtcNow.AddDays(-10);
+    // round 5 (review minor): fixed UTC instants, not UtcNow - 10 days. On 2026-11-03 between 15:00 and 16:00 local that instant fell in the
+    // repeated DST hour of 2026-10-25 and this check failed on unmodified code. The newest is compared as the LOCAL label SnapshotsIn
+    // reports (it returns f.LastWriteTime), so no conversion back to UTC (ambiguous in that hour) is involved.
+    var t0 = new DateTime(2026, 6, 15, 10, 0, 0, DateTimeKind.Utc);
     for (int i = 0; i < 12; i++)
     {
         string f = Path.Combine(bdir, $"library-20260101-{i:D2}0000.json");
@@ -1328,7 +1340,23 @@ Run("k6 a folder that holds only snapshots", () =>
     }
     Check("k6: HasLibraryIn still says no (a snapshot is never opened by itself, so it must not skip the confirmation)", !LibraryStore.HasLibraryIn(data));
     int n = LibraryStore.SnapshotsIn(data, out var newest);
-    Check("k6: SnapshotsIn counts the 12 and finds the newest", n == 12 && Math.Abs((newest.ToUniversalTime() - t0.AddHours(11)).TotalSeconds) < 5, n + " / " + newest);
+    Check("k6: SnapshotsIn counts the 12 and finds the newest", n == 12 && Math.Abs((newest - t0.AddHours(11).ToLocalTime()).TotalSeconds) < 5, n + " / " + newest);
+    // the instants that failed (2026-10-24 14:44 UTC + 0..11 h ends at 2026-10-25 01:44 UTC, inside the repeated hour of the DST end in Europe),
+    // injected: the check must hold whatever the clock was when the harness ran
+    var tDst = new DateTime(2026, 10, 24, 14, 44, 0, DateTimeKind.Utc);
+    string dstRoot = Path.Combine(root, "k6dst"); string dstB = Path.Combine(dstRoot, "backups"); Directory.CreateDirectory(dstB);
+    for (int i = 0; i < 12; i++)
+    {
+        string f = Path.Combine(dstB, $"library-20261024-{i:D2}0000.json");
+        WriteLib(f, Lib("DST" + i));
+        File.SetLastWriteTimeUtc(f, tDst.AddHours(i));
+    }
+    int nDst = LibraryStore.SnapshotsIn(dstRoot, out var newestDst);
+    var expectDst = Enumerable.Range(0, 12).Max(i => tDst.AddHours(i).ToLocalTime());
+    double oldWayDiff = Math.Abs((newestDst.ToUniversalTime() - tDst.AddHours(11)).TotalSeconds);
+    Check("k6 (round 5): ...with the clock instants that failed (2026-10-24 14:44 UTC, then hourly to 2026-10-25 01:44 UTC) the count is 12 and the newest is the newest local label",
+          nDst == 12 && Math.Abs((newestDst - expectDst).TotalSeconds) < 5, nDst + " / " + newestDst + " expected " + expectDst);
+    Note("k6 round 5", $"on these instants the OLD comparison (newest.ToUniversalTime() against t0 + 11 h) is off by {oldWayDiff:F0} s on this machine's time zone ({TimeZoneInfo.Local.Id})");
     Directory.CreateDirectory(Path.Combine(root, "z", "backups"));
     File.WriteAllText(Path.Combine(root, "z", "backups", "library-20260101-000000.json"), "");
     Check("k6: an empty file in backups is not counted as a saved copy", LibraryStore.SnapshotsIn(Path.Combine(root, "z"), out _) == 0);
@@ -2401,7 +2429,7 @@ Run("follow-up item 1 (fix round): WM_ENDSESSION / close during a recording - th
     var kbRecord = kb.disk.KeptOffTakes;
     Check("K36b2 (round 4): the library SAVED at the session end carries the durable record of the kept-off take - the right page, the take's file, not yet announced",
           kbRecord != null && kbRecord.Count == 1 && kbRecord[0].PageId == kbp.Id && kbRecord[0].File == kb.take && !kbRecord[0].Announced, kbRecord == null ? "(none)" : kbRecord.Count + " entries");
-    bool saidLaunch = KeptOffNotice.AnnounceAsync(kb.relaunched, kbAudio, t => { shownLaunch.Add(t); return Task.CompletedTask; }, () => changedLaunch++).GetAwaiter().GetResult();
+    bool saidLaunch = KeptOffNotice.AnnounceAsync(kb.relaunched, kbAudio, t => { shownLaunch.Add(t); return Task.FromResult(true); }, () => changedLaunch++).GetAwaiter().GetResult();
     Check("K36b2 (next launch): the notice is SHOWN, once: it names the page, says the newer recording may be unfinished, that the page keeps the recording it already had and that it is said only once; the library is told it changed",
           saidLaunch && shownLaunch.Count == 1 && changedLaunch == 1 && shownLaunch[0].Contains("\"Edited in this session\"") && shownLaunch[0].Contains("newer recording") && shownLaunch[0].Contains("unfinished")
           && shownLaunch[0].Contains("keeps the recording it already had") && shownLaunch[0].Contains("only once") && !shownLaunch[0].Contains("Recovered") && !shownLaunch[0].Contains("Re-linked"), string.Join(" | ", shownLaunch));
@@ -2511,7 +2539,7 @@ Run("follow-up item 1 (fix round): WM_ENDSESSION / close during a recording - th
     List<string> NextLaunch(Library? relaunched, string audioDir, out int changedCalls)
     {
         var shown = new List<string>(); int ch = 0;
-        KeptOffNotice.AnnounceAsync(relaunched, audioDir, t => { shown.Add(t); return Task.CompletedTask; }, () => ch++).GetAwaiter().GetResult();
+        KeptOffNotice.AnnounceAsync(relaunched, audioDir, t => { shown.Add(t); return Task.FromResult(true); }, () => ch++).GetAwaiter().GetResult();
         changedCalls = ch;
         return shown;
     }
@@ -2691,7 +2719,7 @@ Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONC
           !jsonPlain.Contains("KeptOff") && plain.KeptOffTakes == null);
     var round = Lib("ONCE", pg);
     string jsonRoundBefore = JsonSerializer.Serialize(round);
-    bool wrote = KeptOffNotice.Keep(round, pg.Id, Path.Combine(root, "nowhere", "gone.m4a"));
+    bool wrote = KeptOffNotice.Keep(round, pg.Id, Path.Combine(audio, "gone.m4a"));   // round 5: the folder is there, the file is not - really gone
     string jsonWith = JsonSerializer.Serialize(round);
     bool pruned = KeptOffNotice.Prune(round, audio);
     Check("round 4: ...a record is written with its page and file but WITHOUT an Announced key (written only when true)",
@@ -2708,7 +2736,7 @@ Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONC
     Check("round 4: launch 1 loads the record and the scan changes nothing (the page links take3, the kept-off take is the plain name: the old rule saw nothing)",
           !LibraryStore.LoadFailed && l1.KeptOffTakes?.Count == 1 && !LibraryStore.PendingImportSave && LibraryStore.RecoveredTakes != null && LibraryStore.RecoveredTakes.Unattached.Count == 0);
     var shown = new List<string>(); int changed = 0;
-    bool said1 = KeptOffNotice.AnnounceAsync(l1, audio, t => { shown.Add(t); return Task.CompletedTask; }, () => changed++).GetAwaiter().GetResult();
+    bool said1 = KeptOffNotice.AnnounceAsync(l1, audio, t => { shown.Add(t); return Task.FromResult(true); }, () => changed++).GetAwaiter().GetResult();
     Check("round 4: ...and it is SHOWN once, naming the page; Announced is now true and the window is told to save",
           said1 && shown.Count == 1 && changed == 1 && shown[0].Contains("\"Lecture\"") && l1.KeptOffTakes![0].Announced, string.Join(" | ", shown));
     LibraryStore.EnableSaving(); LibraryStore.Save(l1); LibraryStore.Flush();
@@ -2723,7 +2751,7 @@ Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONC
         ResetStore(anchor);
         var ln = LibraryStore.Load();
         var shownN = new List<string>(); int changedN = 0;
-        bool saidN = KeptOffNotice.AnnounceAsync(ln, audio, t => { shownN.Add(t); return Task.CompletedTask; }, () => changedN++).GetAwaiter().GetResult();
+        bool saidN = KeptOffNotice.AnnounceAsync(ln, audio, t => { shownN.Add(t); return Task.FromResult(true); }, () => changedN++).GetAwaiter().GetResult();
         Check($"round 4: launch {launch}: the same take is NOT announced again (the flag was persisted), the window is not told to save, Load saved nothing, and the take is still on disk, 10 bytes",
               !saidN && shownN.Count == 0 && changedN == 0 && !LibraryStore.PendingImportSave && File.ReadAllBytes(libPath).SequenceEqual(bytesAfter1) && File.Exists(t1) && new FileInfo(t1).Length == 10 && File.Exists(good), string.Join(" | ", shownN));
     }
@@ -2735,7 +2763,7 @@ Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONC
     LibraryStore.EnableSaving(); LibraryStore.Save(l4); LibraryStore.Flush();
     ResetStore(anchor); var l5 = LibraryStore.Load();
     var shown5 = new List<string>();
-    KeptOffNotice.AnnounceAsync(l5, audio, t => { shown5.Add(t); return Task.CompletedTask; }, null).GetAwaiter().GetResult();
+    KeptOffNotice.AnnounceAsync(l5, audio, t => { shown5.Add(t); return Task.FromResult(true); }, null).GetAwaiter().GetResult();
     Check("round 4: a SECOND take kept off the same page later is announced at the next launch, once - one recording (the first stays said), naming the newer file",
           shown5.Count == 1 && shown5[0].Contains("-take2.m4a") && !shown5[0].Contains("recordings were") && l5.KeptOffTakes!.Count == 2 && l5.KeptOffTakes.All(x => x.Announced));
     LibraryStore.EnableSaving(); LibraryStore.Save(l5); LibraryStore.Flush();
@@ -2749,7 +2777,7 @@ Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONC
     KeptOffNotice.Keep(l6, pg.Id, t2);
     Check("round 4: ...the same file name kept off again is a NEW take: its entry replaces the old one and is not announced yet", l6.KeptOffTakes!.Count == 2 && l6.KeptOffTakes.Count(x => x.File == t2) == 1 && !l6.KeptOffTakes.First(x => x.File == t2).Announced);
     var shown6 = new List<string>();
-    KeptOffNotice.AnnounceAsync(l6, audio, t => { shown6.Add(t); return Task.CompletedTask; }, null).GetAwaiter().GetResult();
+    KeptOffNotice.AnnounceAsync(l6, audio, t => { shown6.Add(t); return Task.FromResult(true); }, null).GetAwaiter().GetResult();
     Check("round 4: ...and it is announced", shown6.Count == 1 && shown6[0].Contains("-take2.m4a"));
     KeptOffNotice.Keep(l6, pg.Id, t2);
     Check("round 4: a take kept off AGAIN under a name that was already announced replaces that entry (one entry for the name) and is announced again",
@@ -2779,18 +2807,18 @@ Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONC
     string ma = Path.Combine(audio, $"{pa.Id}.m4a"), mb = Path.Combine(audio, $"{pb.Id}.m4a"); File.WriteAllBytes(ma, new byte[3]); File.WriteAllBytes(mb, new byte[3]);
     KeptOffNotice.Keep(lm, pa.Id, ma); KeptOffNotice.Keep(lm, pb.Id, mb);
     var shownM = new List<string>();
-    KeptOffNotice.AnnounceAsync(lm, audio, t => { shownM.Add(t); return Task.CompletedTask; }, null).GetAwaiter().GetResult();
+    KeptOffNotice.AnnounceAsync(lm, audio, t => { shownM.Add(t); return Task.FromResult(true); }, null).GetAwaiter().GetResult();
     Check("round 4: two kept-off takes at once are announced in ONE message that counts them and names the first page; both are marked",
           shownM.Count == 1 && shownM[0].Contains("2 newer recordings") && shownM[0].Contains("\"A\"") && lm.KeptOffTakes!.All(x => x.Announced));
 
-    // ---- a dialog that throws: the take is still marked, and nothing escapes
+    // ---- a dialog that throws: nothing escapes (round 5 / K61: and the take is NOT marked said - a fading status line is not "said"; the retry is checked in the round 5 section)
     var pd = new NotePage { Name = "D" }; var ld = Lib("D", pd);
     string dd = Path.Combine(audio, $"{pd.Id}.m4a"); File.WriteAllBytes(dd, new byte[3]);
     KeptOffNotice.Keep(ld, pd.Id, dd);
     int changedD = 0;
     bool saidD = KeptOffNotice.AnnounceAsync(ld, audio, t => throw new InvalidOperationException("dialog failed"), () => changedD++).GetAwaiter().GetResult();
-    Check("round 4: a dialog that throws cannot escape; the take is still marked said (the window's own fallback put its first line in the status) and the window is told to save",
-          saidD && changedD == 1 && ld.KeptOffTakes![0].Announced);
+    Check("round 4 (re-aimed in round 5, K61): a dialog that throws cannot escape; the take is NOT marked said (OWNER RULING 2026-11-04: said only once the dialog has appeared) and the window is not told to save",
+          !saidD && changedD == 0 && !ld.KeptOffTakes![0].Announced);
 
     // ---- a take a KILLED process left beside a recording (no record was ever written): the scan notes it, it is said once
     var (root2, anchor2, data2) = Case("r4-orphan");
@@ -2803,14 +2831,14 @@ Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONC
     ResetStore(anchor2);
     var o1 = LibraryStore.Load();
     var shownO1 = new List<string>();
-    KeptOffNotice.AnnounceAsync(o1, audio2, t => { shownO1.Add(t); return Task.CompletedTask; }, null).GetAwaiter().GetResult();
+    KeptOffNotice.AnnounceAsync(o1, audio2, t => { shownO1.Add(t); return Task.FromResult(true); }, null).GetAwaiter().GetResult();
     Check("round 4: a newer take a killed process left beside the page's recording is noted by the scan (the load tells the window to save) and announced once",
           LibraryStore.RecoveredTakes!.Unattached.Count == 1 && LibraryStore.RecoveredTakes.RecordsChanged && LibraryStore.PendingImportSave && shownO1.Count == 1 && shownO1[0].Contains("\"Killed\""));
     LibraryStore.EnableSaving(); LibraryStore.Save(o1); LibraryStore.Flush();
     ResetStore(anchor2);
     var o2 = LibraryStore.Load();
     var shownO2 = new List<string>();
-    KeptOffNotice.AnnounceAsync(o2, audio2, t => { shownO2.Add(t); return Task.CompletedTask; }, null).GetAwaiter().GetResult();
+    KeptOffNotice.AnnounceAsync(o2, audio2, t => { shownO2.Add(t); return Task.FromResult(true); }, null).GetAwaiter().GetResult();
     Check("round 4: ...the next launch's scan still SEES the take (Unattached) but it is not announced again and nothing is noted again; the file stays",
           LibraryStore.RecoveredTakes!.Unattached.Count == 1 && !LibraryStore.RecoveredTakes.RecordsChanged && !LibraryStore.PendingImportSave && shownO2.Count == 0 && File.Exists(oo) && new FileInfo(oo).Length == 44);
 
@@ -2833,7 +2861,7 @@ Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONC
     ResetStore(anchor3);
     var s2 = LibraryStore.Load();
     var shownS = new List<string>();
-    KeptOffNotice.AnnounceAsync(s2, audio3, t => { shownS.Add(t); return Task.CompletedTask; }, null).GetAwaiter().GetResult();
+    KeptOffNotice.AnnounceAsync(s2, audio3, t => { shownS.Add(t); return Task.FromResult(true); }, null).GetAwaiter().GetResult();
     Check("round 4 (K50 end to end): a take kept off by an ordinary Stop is in the saved library, the page keeps its recording and tick, and the next launch announces it once",
           sdone.Kind == TakeCommitKind.KeptOff && s2.Notebooks[0].Sections[0].Pages[0].AudioFile == sg && s2.Notebooks[0].Sections[0].Pages[0].AudioStartTicks == 9 && shownS.Count == 1 && File.Exists(st) && new FileInfo(st).Length == 10, string.Join(" | ", shownS));
 });
@@ -2970,6 +2998,8 @@ Run("pins", () =>
     string hook = Src("src", "Quill", "Helpers", "SessionEndHook.cs");
     string store = Src("src", "Quill", "Services", "LibraryStore.cs");
     string safety = Src("src", "Quill", "Services", "DataSafety.cs");
+    string models = Src("src", "Quill", "Models", "NoteModels.cs");
+    string layerModels = Src("src", "Quill", "Models", "LayerModels.cs");
 
     // finding 10
     Check("pin f10: ScheduleSave asks AutosavePolicy.NextDelay and keeps the oldest pending change",
@@ -3040,34 +3070,60 @@ Run("pins", () =>
     // fix round (item 3): the four call sites of the commit. Each is the ONLY one of its kind, so a flipped flag or a lost call changes the count.
     int Count(string hay, string needle) { int n = 0; for (int i = hay.IndexOf(needle, StringComparison.Ordinal); i >= 0; i = hay.IndexOf(needle, i + 1, StringComparison.Ordinal)) n++; return n; }
     Check("pin fix round (round 4): the Stop button and the page switch commit with atSessionEnd: false and finishFailed: !TakeFinalised (each exactly once), the shutdown path with atSessionEnd: true (exactly once; RecordingShutdown has already decided), and nothing else calls CommitRecordedTake",
-          Count(main, "CommitRecordedTake(duration, atSessionEnd: false, finishFailed: !_audioRecorder.TakeFinalised);") == 1 &&
-          Count(main, "CommitRecordedTake(switchDuration, atSessionEnd: false, finishFailed: !_audioRecorder.TakeFinalised);") == 1 &&
-          Count(main, "CommitRecordedTake(verdict.Duration, atSessionEnd: true, finishFailed: false);") == 1 && Count(main, "CommitRecordedTake(") == 4 /* 3 calls + the declaration */ &&
-          Count(main, "finishFailed: !_audioRecorder.TakeFinalised") == 2,
+          Count(main, "CommitRecordedTake(take, duration, atSessionEnd: false, finishFailed: _takes.FinishFailedFor(take, _audioRecorder.TakeFinalised));") == 1 &&
+          Count(main, "CommitRecordedTake(take, switchDuration, atSessionEnd: false, finishFailed: _takes.FinishFailedFor(take, _audioRecorder.TakeFinalised));") == 1 &&
+          Count(main, "CommitRecordedTake(take, verdict.Duration, atSessionEnd: true, finishFailed: false);") == 1 && Count(main, "CommitRecordedTake(") == 4 /* 3 calls + the declaration */ &&
+          Count(main, "_takes.FinishFailedFor(take, _audioRecorder.TakeFinalised)") == 2,
           Count(main, "CommitRecordedTake(") + " mentions");
     Check("pin round 4 (owner rulings 2026-10-29): a take is written into the library when it is kept off - in exactly two places (a KeptOff commit, and RecordingShutdown's keptOff callback), both through KeepTakeOffPage, which calls KeptOffNotice.Keep once and schedules the save; the launch says it through KeptOffNotice.AnnounceAsync, once, with ScheduleSave as the 'changed' call",
-          Count(main, "KeepTakeOffPage(") == 3 /* 2 calls + the declaration */ && Count(main, "KeepTakeOffPage(page, path);") == 1 && Count(main, "keptOff: () => KeepTakeOffPage(_recordingPage, _recordingPath));") == 1 &&
+          Count(main, "KeepTakeOffPage(") == 3 /* 2 calls + the declaration */ && Count(main, "KeepTakeOffPage(page, path);") == 1 && Count(main, "keptOff: () => KeepTakeOffPage(take?.Page, take?.Path));") == 1 &&
           Count(main, "KeptOffNotice.Keep(") == 1 && Count(main, "if (KeptOffNotice.Keep(_library, page.Id, path)) ScheduleSave();") == 1 &&
-          Count(main, "KeptOffNotice.AnnounceAsync(") == 1 && Count(main, "text => ShowNoticeDialogAsync(KeptOffNotice.Title, text), ScheduleSave);") == 1 &&
+          Count(main, "KeptOffNotice.AnnounceAsync(") == 1 && Count(main, "text => TryShowNoticeDialogAsync(KeptOffNotice.Title, text), ScheduleSave, WaitBeforeNoticeRetryAsync);") == 1 &&
           Count(main, "ShowLoadNoticesAsync(") == 2 /* 1 call + the declaration */ && Count(main, "TakeCommitKind.KeptOff") == 1);
     Check("pin round 4: the decision code calls the record writer exactly where the rulings put it (RecordingShutdown.Judge once, before the take is forgotten; TakeCommit.Apply keeps a KeptOff take off only for a failed finish onto a page with a good recording; the scan notes once; Load prunes once)",
           Count(safety, "if (keptOff != null) Safe(keptOff);") == 1 &&
           Count(safety, "if (finishFailed && !string.IsNullOrWhiteSpace(previous) && previous != path && hasContent(previous))") == 1 &&
           Count(safety, "KeptOffNotice.Note(lib, page.Id, newer.Path)") == 1 && Count(safety, "KeptOffNotice.Prune(lib, audioDir)") == 1 &&
           Count(safety, "MarkShown(lib, plan);") == 1 && Count(safety, "foreach (var t in plan.Entries) t.Announced = true;") == 1 &&
-          Count(safety, "if (t == null || t.Announced) continue;") == 1 && Count(safety, "list.RemoveAll(t => t == null || Resolve(t, audioDir) == null);") == 1 &&
+          Count(safety, "if (t == null || t.Announced) continue;") == 1 && Count(safety, "list.RemoveAll(t => IsGone(t, audioDir));") == 1 &&
           Count(safety, "if (list.Count == 0) lib.KeptOffTakes = null;") == 1);
     Check("pin fix round: HasAudioContent is declared once in the window (a one-line forward to AudioRecorder.HasAudioContent, pinned whole) and TakeCommit is handed it by name in the only place the window calls TakeCommit.Apply",
           Count(main, "bool HasAudioContent(") == 1 && Count(main, "TakeCommit.Apply(") == 1 && main.Contains("TakeCommit.Apply(page, path, ticks, HasAudioContent,") &&
-          Count(main, "takeHasContent: () => _recordingPath != null && HasAudioContent(_recordingPath),") == 1);
+          Count(main, "takeHasContent: () => take != null && HasAudioContent(take.Path),") == 1);
     Check("pin round 3 (owner ruling 2026-10-25, item 1 and K38): the shutdown commit hands RecordingShutdown.Run the page's existing recording, the recorder's own MarkStoppedAtShutdown and the forget of a left take, each exactly once, and nothing else in the window marks the recorder stopped; the decision calls each exactly once",
-          Count(main, "pageRecording: () => _recordingPage?.AudioFile is { } earlier") == 1 && Count(main, "markRecorderStopped: () => _audioRecorder.MarkStoppedAtShutdown(),") == 1 &&
-          Count(main, "forgetTake: () => { _recordingPage = null; _recordingPath = null; },") == 1 && Count(main, "MarkStoppedAtShutdown(") == 1 &&
+          Count(main, "pageRecording: () => take?.Page.AudioFile is { } earlier") == 1 && Count(main, "markRecorderStopped: () => _audioRecorder.MarkStoppedAtShutdown(),") == 1 &&
+          Count(main, "forgetTake: () => _takes.Settle(take),") == 1 && Count(main, "MarkStoppedAtShutdown(") == 1 &&
           Count(safety, "Safe(markRecorderStopped);") == 1 && Count(safety, "if (verdict.Action == ShutdownTakeAction.Leave) Safe(forgetTake);") == 1 &&
           Count(safety, "if (finishFailed)") == 1 && Count(safety, "failure != null || !finalised, takeName") == 1);
     Check("pin round 3 (item 3): the tick a take is saved with is assigned in exactly one place from the recorder's own start tick, is the one CommitRecordedTake reads and the live ink sync is handed (AudioRecord_Click is also pinned whole)",
-          Count(main, "_recordingStartTicks = _audioRecorder.RecordingStartTicks;") == 1 && Count(main, "_recordingStartTicks =") == 1 &&
-          Count(main, "long ticks = _recordingStartTicks;") == 1 && Count(main, "Surface.RecordingStartTicks = _recordingStartTicks;") == 1);
+          Count(main, "var started = _takes.Begin(_curPage, filePath, _audioRecorder.RecordingStartTicks);") == 1 && Count(main, "_takes.Begin(") == 1 &&
+          Count(main, "long ticks = settled.StartTicks;") == 1 && Count(main, "Surface.RecordingStartTicks = started.StartTicks;") == 1);
+    // ROUND 5 (OWNER RULINGS 2026-11-04). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
+    Check("pin round 5 (K61): the window's dialog reports whether it OPENED (true only after ShowAsync returned, false on any failure), the kept-off notice is retried by a wait that stops when the window closes, and the backup notice alone keeps the status-line fallback",
+          Count(main, "private async Task<bool> TryShowNoticeDialogAsync(string title, string notice)") == 1 && Count(main, "TryShowNoticeDialogAsync(") == 3 /* declaration + backup notice + kept-off notice */ &&
+          Count(main, "await dlg.ShowAsync();\n            return true;") == 1 && Count(main, "catch { return false; }") == 1 &&
+          Count(main, "if (!await TryShowNoticeDialogAsync(title, notice)) { try { ShowStatus(notice.Split('\\n')[0]); } catch { } }") == 1 &&
+          Count(main, "private async Task<bool> WaitBeforeNoticeRetryAsync()") == 1 && Count(main, "WaitBeforeNoticeRetryAsync") == 2 /* declaration + the one use */ &&
+          Count(main, "_windowClosing = true;") == 1 && Count(main, "if (_windowClosing) return false;") == 1 && Count(main, "return !_windowClosing;") == 1);
+    Check("pin round 5 (K61): the notice is marked said in exactly one place, after the dialog reported that it opened; a failed or thrown dialog marks nothing",
+          Count(safety, "MarkShown(lib, plan);") == 1 && safety.Contains("if (shown)\n            {\n                MarkShown(lib, plan);\n                try { changed?.Invoke(); } catch { }\n                return true;\n            }") &&
+          Count(safety, "try { shown = await show(plan.Text); } catch { shown = false; }") == 1 && Count(safety, "try { again = waitToRetry != null && await waitToRetry(); } catch { again = false; }") == 1);
+    Check("pin round 5 (K62): the window holds the take being captured only in the TakeBook; each stop takes it BEFORE it awaits (the Stop click, the page switch, the shutdown), settles that take only, and the late click does not run the page-switch stop when a newer take records",
+          Count(main, "_recordingPage") == 0 && Count(main, "_recordingPath") == 0 && Count(main, "_recordingStartTicks") == 0 &&
+          Count(main, "private readonly TakeBook _takes = new();") == 1 && Count(main, "var take = _takes.Current;") == 3 && Count(main, "_takes.Settle(") == 2 &&
+          Count(main, "var settled = _takes.Settle(take);\n        if (settled == null) return;") == 1 &&
+          Count(main, "if (!_audioRecorder.IsRecording) SyncAudioPlaybackStateForCurrentPage();") == 1 && Count(main, "SyncAudioPlaybackStateForCurrentPage();") == 2 /* the click's guarded call + 1 other */);
+    Check("pin round 5 (K62): a take is decided once (an Interlocked exchange), the book forgets a take only while it is current, and a take that is no longer current counts its finish as failed",
+          Count(safety, "System.Threading.Interlocked.Exchange(ref _decided, 1) == 0") == 1 && Count(safety, "if (take == null || !take.TryDecide()) return null;") == 1 &&
+          Count(safety, "if (ReferenceEquals(Current, take)) Current = null;") == 1 && Count(safety, "public bool FinishFailedFor(RecordingTake? take, bool recorderFinalised) => !IsCurrent(take) || !recorderFinalised;") == 1);
+    Check("pin round 5 (items 3 and 6): a record is gone only when it is found nowhere AND the folder it was kept in can be seen; File.Exists / Directory.Exists are never wrapped in a catch that claims 'cannot tell'",
+          Count(safety, "private static bool Exists(string? path) => !string.IsNullOrWhiteSpace(path) && File.Exists(path);") == 1 && Count(safety, "return FolderThere(t.File);") == 1 &&
+          Count(safety, "return !string.IsNullOrEmpty(dir) && Directory.Exists(dir);") == 1 && Count(safety, "if (Resolve(t, audioDir) != null) return false;") == 1 &&
+          Count(safety, "if (Exists(t.File)) return t.File;") == 1 && !safety.Contains("catch { return true; }   // cannot tell"));
+    Check("pin round 5 (item 4): every class serialised into library.json (and trash.json) keeps unknown fields through the one base class; StrokePoint and CanvasPoint are deliberately not among them",
+          Count(models, "[JsonExtensionData]") == 1 && Count(models, "public Dictionary<string, JsonElement>? ExtensionData { get; set; }") == 1 && Count(models, " : KeepsUnknownFields") == 18 &&
+          Count(layerModels, "public class Layer : Quill.Models.KeepsUnknownFields") == 1 && Count(models, "ExtensionData = CopyExtensionData()") == 3 &&
+          Count(models, "public class StrokePoint\n") == 1 && Count(models, "public struct CanvasPoint") == 1);
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
           store.Contains("AudioTakeAdoption.Adopt(lib, Path.Combine(Dir, \"audio\"))") && store.Contains("if (!seeded)"));
     string adoptCode = safety.Substring(safety.IndexOf("public static class AudioTakeAdoption", StringComparison.Ordinal));
@@ -3128,6 +3184,369 @@ Run("pins", () =>
     Check("pin f17 (round 4): the window shows the backup notice in a dialog, first, and then the one-time notice for a kept-off take (two dialogs cannot be open at once)",
           main.Contains("_ = ShowLoadNoticesAsync(LibraryStore.LoadNotice);") && main.Contains("if (backupNotice != null) await ShowLoadNoticeAsync(backupNotice);") &&
           main.Contains("private async Task ShowLoadNoticeAsync(string notice) => await ShowNoticeDialogAsync(\"Quill opened a backup copy\", notice);"));
+});
+
+// ---------------------------------------------------------------------------
+// ROUND 5 OF THE FOLLOW-UP (OWNER RULINGS 2026-11-04 and the round-4 review). Every section runs the REAL KeptOffNotice, TakeBook,
+// TakeCommit, RecordingShutdown, LibraryStore and AudioRecorder; only what Windows does (the dialog, the three platform calls of a
+// stop) is faked. The window's own wiring of them is pinned (whole-member pins, text pins) and gated by the screen run.
+// ---------------------------------------------------------------------------
+Run("round 5 item 1 (review major K61; OWNER RULING 2026-11-04): the kept-off notice is marked said ONLY once its dialog has appeared, and is retried until it can open", () =>
+{
+    var (root, anchor, data) = Case("r5-k61");
+    string audio = Path.Combine(data, "audio"); Directory.CreateDirectory(audio); WriteSettings(anchor, data);
+    (Library lib, NotePage pg, string take) One(string name)
+    {
+        var p = new NotePage { Name = name };
+        var l = Lib("K61-" + name, p);
+        string t = Path.Combine(audio, $"{p.Id}-take2.m4a"); File.WriteAllBytes(t, new byte[10]);
+        KeptOffNotice.Keep(l, p.Id, t);
+        return (l, p, t);
+    }
+
+    // a: the dialog cannot open once (another ContentDialog is open), then can: shown on the retry, marked only then, saved once
+    var a = One("a");
+    int triesA = 0, waitsA = 0, changedA = 0; var textsA = new List<string>(); bool markedWhileShowing = true;
+    bool saidA = KeptOffNotice.AnnounceAsync(a.lib, audio,
+        t => { triesA++; textsA.Add(t); if (triesA == 2) markedWhileShowing = a.lib.KeptOffTakes![0].Announced; return Task.FromResult(triesA >= 2); },
+        () => changedA++, () => { waitsA++; return Task.FromResult(true); }).GetAwaiter().GetResult();
+    Check("K61: a dialog that cannot open is retried: it is shown on the second try, the take is marked said then and not before, and the window is told to save once",
+          saidA && triesA == 2 && waitsA == 1 && changedA == 1 && a.lib.KeptOffTakes![0].Announced && !markedWhileShowing && textsA[0] == textsA[1],
+          $"said={saidA} tries={triesA} waits={waitsA} changed={changedA} markedWhileShowing={markedWhileShowing}");
+    int again = 0;
+    bool saidA2 = KeptOffNotice.AnnounceAsync(a.lib, audio, t => { again++; return Task.FromResult(true); }, null).GetAwaiter().GetResult();
+    Check("K61: ...and once shown it is never shown again", !saidA2 && again == 0);
+
+    // b: it never opens and the window closes: NOTHING is marked, the take is still due, and the next launch (the saved library, read back) shows it
+    var b = One("b");
+    int triesB = 0, changedB = 0;
+    bool saidB = KeptOffNotice.AnnounceAsync(b.lib, audio, t => { triesB++; return Task.FromResult(false); }, () => changedB++, () => Task.FromResult(false)).GetAwaiter().GetResult();
+    Check("K61: a dialog that never opened is NOT marked said (the window was closing): not shown, not saved, still due",
+          !saidB && triesB == 1 && changedB == 0 && !b.lib.KeptOffTakes![0].Announced && KeptOffNotice.Prepare(b.lib, audio) != null);
+    var b2 = JsonSerializer.Deserialize<Library>(JsonSerializer.Serialize(b.lib))!;
+    var shownB2 = new List<string>();
+    bool saidB2 = KeptOffNotice.AnnounceAsync(b2, audio, t => { shownB2.Add(t); return Task.FromResult(true); }, null).GetAwaiter().GetResult();
+    Check("K61: ...and the next launch (the library read back from disk) shows it and marks it", saidB2 && shownB2.Count == 1 && b2.KeptOffTakes![0].Announced);
+
+    // c: a dialog that throws is the same as one that could not open (the round-4 code marked it said, after a fading status line)
+    var c = One("c");
+    int triesC = 0, changedC = 0;
+    bool saidC = KeptOffNotice.AnnounceAsync(c.lib, audio, t => { triesC++; throw new InvalidOperationException("only one ContentDialog can be open"); }, () => changedC++, () => Task.FromResult(false)).GetAwaiter().GetResult();
+    Check("K61: a dialog that THROWS (another ContentDialog is open) is not marked said either, and nothing escapes", !saidC && triesC == 1 && changedC == 0 && !c.lib.KeptOffTakes![0].Announced);
+
+    // d: no waiting function at all: one try, nothing marked
+    var d = One("d");
+    bool saidD = KeptOffNotice.AnnounceAsync(d.lib, audio, t => Task.FromResult(false), null).GetAwaiter().GetResult();
+    Check("K61: with no retry given, a dialog that could not open leaves the take unsaid", !saidD && !d.lib.KeptOffTakes![0].Announced);
+
+    // e: a take kept off while the dialog is waiting to open joins the same dialog
+    var e = One("e");
+    int triesE = 0; var textsE = new List<string>();
+    string e2 = Path.Combine(audio, $"{e.pg.Id}-take3.m4a"); File.WriteAllBytes(e2, new byte[7]);
+    KeptOffNotice.AnnounceAsync(e.lib, audio, t => { triesE++; textsE.Add(t); return Task.FromResult(triesE >= 2); }, null,
+        () => { KeptOffNotice.Keep(e.lib, e.pg.Id, e2); return Task.FromResult(true); }).GetAwaiter().GetResult();
+    Check("K61: a take kept off during the wait is looked up again and joins the one dialog (both marked, the words name both files)",
+          triesE == 2 && textsE[1].Contains("2 newer recordings") && textsE[1].Contains("take2.m4a") && textsE[1].Contains("take3.m4a") && e.lib.KeptOffTakes!.All(x => x.Announced), textsE.Count > 1 ? textsE[1] : "");
+
+    // f: the wait is the caller's: five tries, four waits
+    var f = One("f");
+    int triesF = 0, waitsF = 0;
+    bool saidF = KeptOffNotice.AnnounceAsync(f.lib, audio, t => Task.FromResult(++triesF >= 5), null, () => { waitsF++; return Task.FromResult(true); }).GetAwaiter().GetResult();
+    Check("K61: it keeps trying for as long as the window waits (five tries, four waits) and stops when shown", saidF && triesF == 5 && waitsF == 4);
+
+    // g: a waiting function that throws ends the loop, unsaid, and nothing escapes
+    var g = One("g");
+    bool saidG = KeptOffNotice.AnnounceAsync(g.lib, audio, t => Task.FromResult(false), null, () => throw new InvalidOperationException("window gone")).GetAwaiter().GetResult();
+    Check("K61: a waiting function that throws ends the attempt, unsaid, and cannot escape", !saidG && !g.lib.KeptOffTakes![0].Announced);
+});
+
+Run("round 5 item 2 (review major K62; orchestrator, no choice): each Stop decides only ITS OWN take - TakeBook / RecordingTake, then the late-returning Stop driven through the real recorder", () =>
+{
+    var (root, anchor, data) = Case("r5-k62");
+    Directory.CreateDirectory(data);
+    Func<string, bool> real = AudioRecorder.HasAudioContent;
+    void Del(string p) { if (File.Exists(p)) File.Delete(p); }
+
+    // ---- the book on its own
+    var pa = new NotePage { Name = "a" }; var pb = new NotePage { Name = "b" };
+    var book = new TakeBook();
+    var t1 = book.Begin(pa, "a.m4a", 11); var t2 = book.Begin(pb, "b.m4a", 22);
+    Check("TakeBook: Begin makes the new take the current one and keeps the page, file and tick it was given", ReferenceEquals(book.Current, t2) && t2.Page == pb && t2.Path == "b.m4a" && t2.StartTicks == 22 && !t2.Decided);
+    Check("TakeBook: the first take is not current any more, so its finish is counted as failed whatever the recorder's flag says; the current one follows the flag",
+          book.FinishFailedFor(t1, true) && book.FinishFailedFor(t1, false) && !book.FinishFailedFor(t2, true) && book.FinishFailedFor(t2, false) && book.FinishFailedFor(null, true));
+    var s1 = book.Settle(t1);
+    Check("TakeBook: settling an OLDER take hands it back to its own caller and does NOT forget or decide the current one",
+          ReferenceEquals(s1, t1) && t1.Decided && ReferenceEquals(book.Current, t2) && !t2.Decided);
+    Check("TakeBook: a take is decided exactly once - a second Settle of the same take returns nothing", book.Settle(t1) == null);
+    Check("TakeBook: settling the current take forgets it; settling nothing returns nothing", ReferenceEquals(book.Settle(t2), t2) && book.Current == null && book.Settle(null) == null && book.Settle(t2) == null);
+    var t3 = book.Begin(pa, "c.m4a", 33);
+    book.Forget();
+    Check("TakeBook: Forget (a take that is left) decides and clears the current take, so a later Settle of it returns nothing", book.Current == null && t3.Decided && book.Settle(t3) == null);
+    book.Forget();
+    Check("TakeBook: Forget with nothing current is harmless", book.Current == null);
+    var t4 = book.Begin(pa, "d.m4a", 44); int winners = 0;
+    Parallel.For(0, 64, _ => { if (book.Settle(t4) != null) Interlocked.Increment(ref winners); });
+    Check("TakeBook: 64 racing deciders of one take - exactly one wins", winners == 1, winners + " winners");
+
+    // ---- the late Stop, through the real AudioRecorder, TakeCommit, RecordingShutdown and KeptOffNotice
+    string earlier1 = Path.Combine(data, "earlier1.m4a"), earlier2 = Path.Combine(data, "earlier2.m4a");
+    File.WriteAllBytes(earlier1, new byte[2222]); File.WriteAllBytes(earlier2, new byte[2222]);
+    var p1 = new NotePage { Name = "one", AudioFile = earlier1, AudioStartTicks = 777 };
+    var p2 = new NotePage { Name = "two", AudioFile = earlier2, AudioStartTicks = 888 };
+    var lib = Lib("K62", p1, p2);
+    var bk = new TakeBook();
+    string tk1 = Path.Combine(data, "take1.m4a"), tk2 = Path.Combine(data, "take2.m4a");
+    File.WriteAllBytes(tk1, Array.Empty<byte>()); File.WriteAllBytes(tk2, new byte[100]);   // take 2 already holds some audio, like the reviewer's
+    // MainWindow.CommitRecordedTake: settle the captured take, decide it, write the record when it is kept off
+    TakeCommitKind Commit(RecordingTake? take, bool atSessionEnd, bool finishFailed)
+    {
+        var settled = bk.Settle(take);
+        if (settled == null) return TakeCommitKind.NoTake;
+        var done = TakeCommit.Apply(settled.Page, settled.Path, settled.StartTicks, real, Del, atSessionEnd, finishFailed);
+        if (done.Kind == TakeCommitKind.KeptOff) KeptOffNotice.Keep(lib, settled.Page.Id, settled.Path);
+        return done.Kind;
+    }
+    var rig1 = new RecorderRig(tk1, Step.Ok, Step.Hang, Step.Ok, 5000);          // take 1: the user's Stop hangs in FinishAsync (F2)
+    var rec = rig1.Recorder;
+    var take1 = bk.Begin(p1, tk1, rec.RecordingStartTicks);
+    var clickKinds = new List<TakeCommitKind>(); bool newerRecordingAfterClick = false;
+    var click = Task.Run(async () =>
+    {
+        var take = bk.Current;                                                      // AudioRecord_Click, Stop branch: taken at the click
+        await rec.StopRecordingAsync();
+        clickKinds.Add(Commit(take, false, bk.FinishFailedFor(take, rec.TakeFinalised)));
+        newerRecordingAfterClick = rec.IsRecording;                                 // the window runs SyncAudioPlaybackStateForCurrentPage only if this is false
+    });
+    bool hung = rig1.FinishStarted.Wait(10000);
+    var cur = bk.Current; var notes = new List<string>();                           // the session end in a process that survives (CommitRecordingForShutdown)
+    var verdict = RecordingShutdown.Run(rec.IsRecording, cur != null, Path.GetFileName(cur?.Path), rec.ElapsedTime,
+        () => Task.Run(() => rec.StopRecordingAsync()), () => rec.TakeFinalised, () => cur != null && real(cur.Path), () => rec.IsRecording, () => rec.LastStopProblem,
+        () => cur?.Page.AudioFile is { } er && !string.IsNullOrWhiteSpace(er) && er != cur.Path && real(er) ? Path.GetFileName(er) : null,
+        () => rec.MarkStoppedAtShutdown(), () => bk.Settle(cur), 400, notes.Add, () => KeptOffNotice.Keep(lib, cur!.Page.Id, cur.Path));
+    Check("K62 setup: the Stop hangs in FinishAsync, the session end keeps the page's good recording, records take 1 as kept off and settles it",
+          hung && verdict.Action == ShutdownTakeAction.Leave && take1.Decided && bk.Current == null && p1.AudioFile == earlier1 && lib.KeptOffTakes?.Count == 1 && lib.KeptOffTakes[0].File == tk1);
+    // the user records take 2 on page two (which has a good recording)
+    int s2 = 0, f2 = 0, r2 = 0;
+    rec.AttachStepsForTest(async () => { Interlocked.Increment(ref s2); await Task.Yield(); },
+                           async () => { Interlocked.Increment(ref f2); await Task.Yield(); File.WriteAllBytes(tk2, new byte[7777]); },
+                           () => Interlocked.Increment(ref r2), TimeSpan.FromSeconds(1));
+    var take2 = bk.Begin(p2, tk2, rec.RecordingStartTicks);
+    rig1.Free();                                                                    // ...and now the old Stop comes back
+    bool clickDone = click.Wait(10000); Thread.Sleep(200);
+    Check("K62: the old Stop's late return decides NOTHING: no classification, no link, no record, and take 2 is still the current take",
+          clickDone && clickKinds.Count == 1 && clickKinds[0] == TakeCommitKind.NoTake && ReferenceEquals(bk.Current, take2) && !take2.Decided &&
+          p2.AudioFile == earlier2 && p2.AudioStartTicks == 888 && lib.KeptOffTakes!.Count == 1 && lib.KeptOffTakes[0].PageId == p1.Id,
+          $"click {string.Join(",", clickKinds)}; page two -> {Path.GetFileName(p2.AudioFile)}; records {lib.KeptOffTakes?.Count}");
+    Check("K62b: ...take 2 is still recording after it (the window does not stop it: the late click skips the page-switch stop when a newer take records), and the old worker released and stopped nothing of it",
+          newerRecordingAfterClick && rec.IsRecording && s2 == 0 && f2 == 0 && r2 == 0);
+    // the user stops take 2: it finishes normally, so it REPLACES the link (a finished take replaces), through the same code
+    var takeNow = bk.Current;
+    rec.StopRecordingAsync().GetAwaiter().GetResult();
+    var kind2 = Commit(takeNow, false, bk.FinishFailedFor(takeNow, rec.TakeFinalised));
+    Check("K62: take 2's own Stop then finishes it and links it to page two with its own tick (a finished take still replaces); the old file stays; take 1 is the only record",
+          kind2 == TakeCommitKind.Committed && p2.AudioFile == tk2 && p2.AudioStartTicks == take2.StartTicks && new FileInfo(earlier2).Length == 2222 && new FileInfo(tk2).Length == 7777 &&
+          lib.KeptOffTakes!.Count == 1 && s2 == 1 && f2 == 1 && r2 == 1 && !rec.IsRecording && bk.Current == null);
+
+    // ---- the counterfactual: the round-4 window decided whatever was CURRENT after the await, with the recorder's flag
+    var ghost = new NotePage { Name = "ghost", AudioFile = earlier2, AudioStartTicks = 888 };
+    var oldWay = TakeCommit.Apply(ghost, tk2, 1, real, Del, false, finishFailed: true);
+    Check("K62 (counterfactual): a late result applied to the CURRENT take with a failed finish classifies a finished, good take 2 as kept off - the failure this section proves cannot happen now",
+          oldWay.Kind == TakeCommitKind.KeptOff && ghost.AudioFile == earlier2);
+
+    // ---- an older take that is still undecided when a newer one starts is decided by its OWN stop, and the newer one is left alone
+    var bk2 = new TakeBook();
+    var pu = new NotePage { Name = "u" }; var pv = new NotePage { Name = "v" };
+    string tu = Path.Combine(data, "tu.m4a"), tv = Path.Combine(data, "tv.m4a"); File.WriteAllBytes(tu, new byte[40]); File.WriteAllBytes(tv, new byte[40]);
+    var tU = bk2.Begin(pu, tu, 5); var tV = bk2.Begin(pv, tv, 6);
+    var sU = bk2.Settle(tU);
+    var rU = TakeCommit.Apply(sU!.Page, sU.Path, sU.StartTicks, real, Del, false, bk2.FinishFailedFor(tU, true));
+    Check("K62: an older take that nobody else decided is committed by its own stop with its OWN page and tick, while the newer take stays current and undecided",
+          rU.Kind == TakeCommitKind.Committed && pu.AudioFile == tu && pu.AudioStartTicks == 5 && ReferenceEquals(bk2.Current, tV) && !tV.Decided && pv.AudioFile == null);
+});
+
+Run("round 5 items 3 and 6 (OWNER RULING 2026-11-04; review minors S_exists_catch_false and S_resolve_nopath): a record is never dropped before it has been said - only a reachable folder with the file really gone drops it; a take recorded outside this library's audio folder is found by its recorded path", () =>
+{
+    var (root, anchor, data) = Case("r5-prune");
+    string audio = Path.Combine(data, "audio"); Directory.CreateDirectory(audio); WriteSettings(anchor, data);
+    var pg = new NotePage { Name = "Lecture" };
+    var lib = Lib("PR", pg);
+    string untouched = JsonSerializer.Serialize(lib);
+
+    // reachable folder, file gone: dropped (said or not), and the list goes back to null
+    string there = Path.Combine(audio, $"{pg.Id}-take2.m4a"); File.WriteAllBytes(there, new byte[9]);
+    KeptOffNotice.Keep(lib, pg.Id, there);
+    File.Delete(there);
+    bool pr1 = KeptOffNotice.Prune(lib, audio);
+    Check("prune: a folder that can be seen and a file that is really gone - the unsaid record is dropped, and the library is byte-identical to one that never had any",
+          pr1 && lib.KeptOffTakes == null && JsonSerializer.Serialize(lib) == untouched);
+
+    // unreachable folder: kept, unsaid or said
+    string gone = Path.Combine(root, "unplugged", "audio", $"{pg.Id}-take2.m4a");           // the folder does not exist at all (an old storage folder)
+    string? freeDrive = "ZYXWVUTSRQPONMLKJIHGFED".Select(ch => ch + @":\").FirstOrDefault(r => !Directory.Exists(r));
+    KeptOffNotice.Keep(lib, pg.Id, gone);
+    if (freeDrive != null) KeptOffNotice.Keep(lib, pg.Id, Path.Combine(freeDrive, "audio", "offline-take.m4a"));   // a drive letter nothing is mounted on
+    int expect = freeDrive != null ? 2 : 1;
+    bool pr2 = KeptOffNotice.Prune(lib, audio);
+    Check("prune (S_exists_catch_false): the folder (an old storage folder / an unplugged drive) cannot be seen - the UNSAID record stays, nothing is dropped",
+          !pr2 && lib.KeptOffTakes != null && lib.KeptOffTakes.Count == expect && lib.KeptOffTakes.All(x => !x.Announced), $"records {lib.KeptOffTakes?.Count} of {expect}, drive {freeDrive}");
+    Check("prune: ...and it is not due now (there is nothing to show yet), without throwing", KeptOffNotice.Prepare(lib, audio) == null);
+    foreach (var x in lib.KeptOffTakes!) x.Announced = true;
+    Check("prune: ...a record that WAS said stays too while its folder cannot be seen (a rescan must not announce it again when the drive returns)", !KeptOffNotice.Prune(lib, audio) && lib.KeptOffTakes.Count == expect);
+    foreach (var x in lib.KeptOffTakes) x.Announced = false;
+    // the drive returns: the folder and the file appear, and the take is said
+    Directory.CreateDirectory(Path.GetDirectoryName(gone)!); File.WriteAllBytes(gone, new byte[12]);
+    var due = KeptOffNotice.Prepare(lib, audio);
+    Check("prune: ...when the folder is back with the file in it the take is due and is said once", due != null && due.Entries.Count == 1 && due.Text.Contains(Path.GetFileName(gone)));
+    File.Delete(gone);
+    bool pr3 = KeptOffNotice.Prune(lib, audio);
+    Check("prune: ...and with the folder back and the file really gone the entry is dropped; only the entry whose drive still cannot be seen is left",
+          pr3 && lib.KeptOffTakes!.Count == expect - 1);
+
+    // an entry with no path at all can never be said
+    var junk = Lib("JUNK", pg); junk.KeptOffTakes = new List<KeptOffTake> { new KeptOffTake { PageId = pg.Id, File = "" } };
+    Check("prune: an entry with no path can never be said and is dropped", KeptOffNotice.Prune(junk, audio) && junk.KeptOffTakes == null);
+
+    // item 6: the take lives OUTSIDE this library's audio folder (a changed storage folder): the recorded full path finds it
+    string other = Path.Combine(root, "old-storage", "audio"); Directory.CreateDirectory(other);
+    string outside = Path.Combine(other, $"{pg.Id}-take2.m4a"); File.WriteAllBytes(outside, new byte[21]);
+    var lo = Lib("OUT", pg); KeptOffNotice.Keep(lo, pg.Id, outside);
+    var po = KeptOffNotice.Prepare(lo, audio);
+    Check("S_resolve_nopath: a take recorded in ANOTHER folder (not this library's audio folder) is found by its recorded full path: due, named, and not pruned",
+          po != null && po.Entries.Count == 1 && po.Text.Contains(Path.GetFileName(outside)) && !KeptOffNotice.Prune(lo, audio) && lo.KeptOffTakes!.Count == 1 && !File.Exists(Path.Combine(audio, Path.GetFileName(outside))));
+    // ...and the by-name fallback: the recorded folder is gone but the same file name is in this library's audio folder
+    string moved = Path.Combine(audio, $"{pg.Id}-take5.m4a"); File.WriteAllBytes(moved, new byte[8]);
+    var lm = Lib("MOVED", pg); KeptOffNotice.Keep(lm, pg.Id, Path.Combine(root, "vanished", $"{pg.Id}-take5.m4a"));
+    var pm = KeptOffNotice.Prepare(lm, audio);
+    Check("resolve: the recorded folder is gone but this library's audio folder holds the same file name - found there", pm != null && pm.Entries.Count == 1 && !KeptOffNotice.Prune(lm, audio));
+});
+
+Run("round 5 item 5 (OWNER RULING 2026-11-04; review K72): with several kept-off takes the ONE notice lists every page with its recording's file name; one take keeps its wording", () =>
+{
+    var (root, anchor, data) = Case("r5-list");
+    string audio = Path.Combine(data, "audio"); Directory.CreateDirectory(audio); WriteSettings(anchor, data);
+    var many = new NotePage { Name = "many" };
+    var l25 = Lib("K72", many);
+    var files = new List<string>();
+    for (int i = 0; i < 25; i++) { string f = Path.Combine(audio, $"{many.Id}-take{i + 2}.m4a"); File.WriteAllBytes(f, new byte[10 + i]); KeptOffNotice.Keep(l25, many.Id, f); files.Add(Path.GetFileName(f)); }
+    var plan = KeptOffNotice.Prepare(l25, audio);
+    Check("K72: 25 takes on one page - the text names the page and ALL 25 files", plan != null && plan.Entries.Count == 25 && files.All(n => plan.Text.Contains(n)) && plan.Text.Contains("25 newer recordings") && plan.Text.Contains("\"many\""),
+          plan == null ? "no plan" : plan.Text.Length + " chars");
+    var shown = new List<string>();
+    KeptOffNotice.AnnounceAsync(l25, audio, t => { shown.Add(t); return Task.FromResult(true); }, null).GetAwaiter().GetResult();
+    Check("K72: ...in ONE dialog, and all 25 are marked said", shown.Count == 1 && l25.KeptOffTakes!.All(x => x.Announced));
+
+    var pages = new[] { new NotePage { Name = "Algebra" }, new NotePage { Name = "Biology" }, new NotePage { Name = "Chemistry" } };
+    var l3 = Lib("K72b", pages); var expected = new List<(string page, string file)>();
+    foreach (var p in pages) for (int i = 0; i < 2; i++) { string f = Path.Combine(audio, $"{p.Id}-take{i + 2}.m4a"); File.WriteAllBytes(f, new byte[5]); KeptOffNotice.Keep(l3, p.Id, f); expected.Add((p.Name, Path.GetFileName(f))); }
+    var plan3 = KeptOffNotice.Prepare(l3, audio);
+    Check("K72: three pages with two takes each - every line pairs the page with ITS file (6 lines, one per take)",
+          plan3 != null && plan3.Text.Contains("6 newer recordings") && expected.All(x => plan3.Text.Contains($"\"{x.page}\": {x.file}")) && plan3.Text.Split('\n').Count(ln => ln.StartsWith("Page \"")) == 6,
+          plan3?.Text.Replace("\n", " | ") ?? "");
+    var one = Lib("ONE", new NotePage { Name = "Solo" }); var solo = one.Notebooks[0].Sections[0].Pages[0];
+    string sf = Path.Combine(audio, $"{solo.Id}-take2.m4a"); File.WriteAllBytes(sf, new byte[5]); KeptOffNotice.Keep(one, solo.Id, sf);
+    var plan1 = KeptOffNotice.Prepare(one, audio);
+    Check("K72: ONE take keeps today's words exactly (no list)",
+          plan1 != null && plan1.Text == $"A newer recording for \"Solo\" was kept off the page. It may be unfinished, so the page keeps the recording it already had. The newer file, {Path.GetFileName(sf)}, is still in the audio folder, and nothing was deleted. Quill tells you this only once.");
+});
+
+Run("round 5 item 4 (OWNER RULING 2026-11-04): library.json keeps every field it does not recognise (KeepsUnknownFields); an untouched library stays byte-identical", () =>
+{
+    var (root, anchor, data) = Case("r5-future");
+    Directory.CreateDirectory(data); WriteSettings(anchor, data);
+    // one of everything that is serialised into library.json
+    var stroke = new PenStroke { Points = { new StrokePoint(1, 2, 0.5f), new StrokePoint(3, 4, 0.6f) } };
+    var page = new NotePage { Name = "P" };
+    page.Strokes.Add(stroke); page.Shapes.Add(new ShapeElement()); page.Texts.Add(new TextElement()); page.Comments.Add(new PageComment { Text = "c" });
+    page.Layers = new List<Layer> { new Layer { Key = 1, Name = "L1" } };
+    page.RefFrame = new ViewFrame(0, 0, 800, 600); page.Perspective = new PerspectiveDef { HorizonY = 10 };
+    var lib0 = Lib("FUT", page);
+    lib0.Pens.Add(new PenPreset { Name = "pen", PressureResponse = new PressureCurve2() });
+    lib0.Palettes.Add(new ColorPalette()); lib0.KeyOverrides.Add(new KeyOverride { CommandId = "Undo" }); lib0.Recents.Add(new RecentPage { PageId = page.Id });
+    KeptOffNotice.Keep(lib0, page.Id, Path.Combine(root, "x", "k.m4a"));
+    string plainJson = JsonSerializer.Serialize(lib0);
+    var reread = JsonSerializer.Deserialize<Library>(plainJson)!;
+    Check("future fields: a library with NO unknown fields serialises to the same bytes after a read and a write (byte-identical), and the property that keeps them never appears in the file",
+          JsonSerializer.Serialize(reread) == plainJson && !plainJson.Contains("ExtensionData") && reread.ExtensionData == null && reread.Notebooks[0].ExtensionData == null && reread.Notebooks[0].Sections[0].Pages[0].Strokes[0].ExtensionData == null);
+
+    // inject a "future" member at every level an older build must keep
+    var root0 = System.Text.Json.Nodes.JsonNode.Parse(plainJson)!.AsObject();
+    var nb = root0["Notebooks"]![0]!.AsObject(); var sec = nb["Sections"]![0]!.AsObject(); var pg = sec["Pages"]![0]!.AsObject();
+    var levels = new (string name, System.Text.Json.Nodes.JsonObject at)[]
+    {
+        ("root", root0), ("notebook", nb), ("section", sec), ("page", pg),
+        ("stroke", pg["Strokes"]![0]!.AsObject()), ("shape", pg["Shapes"]![0]!.AsObject()), ("text", pg["Texts"]![0]!.AsObject()), ("comment", pg["Comments"]![0]!.AsObject()),
+        ("layer", pg["Layers"]![0]!.AsObject()), ("frame", pg["RefFrame"]!.AsObject()), ("perspective", pg["Perspective"]!.AsObject()),
+        ("pen", root0["Pens"]![0]!.AsObject()), ("curve", root0["Pens"]![0]!["PressureResponse"]!.AsObject()), ("palette", root0["Palettes"]![0]!.AsObject()),
+        ("key", root0["KeyOverrides"]![0]!.AsObject()), ("recent", root0["Recents"]![0]!.AsObject()), ("keptoff", root0["KeptOffTakes"]![0]!.AsObject()),
+    };
+    const string FutureRaw = "{\"n\":1.23456789012345678901,\"list\":[1,2,3],\"s\":\"\\u00e4\",\"nested\":{\"b\":true}}";
+    foreach (var (name, at) in levels) at["Future_" + name] = System.Text.Json.Nodes.JsonNode.Parse(FutureRaw);
+    string libPath = Path.Combine(data, "library.json");
+    File.WriteAllText(libPath, root0.ToJsonString());
+    ResetStore(anchor);
+    var loaded = LibraryStore.Load();
+    Check("future fields: the library with unknown fields loads", !LibraryStore.LoadFailed && loaded.Notebooks.Count == 1, LibraryStore.LoadError ?? "");
+    LibraryStore.EnableSaving();
+    LibraryStore.Save(loaded); LibraryStore.Flush();
+    var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(libPath))!.AsObject();
+    var snb = saved["Notebooks"]![0]!.AsObject(); var ssec = snb["Sections"]![0]!.AsObject(); var spg = ssec["Pages"]![0]!.AsObject();
+    var foundAt = new Dictionary<string, System.Text.Json.Nodes.JsonObject>
+    {
+        ["root"] = saved, ["notebook"] = snb, ["section"] = ssec, ["page"] = spg,
+        ["stroke"] = spg["Strokes"]![0]!.AsObject(), ["shape"] = spg["Shapes"]![0]!.AsObject(), ["text"] = spg["Texts"]![0]!.AsObject(), ["comment"] = spg["Comments"]![0]!.AsObject(),
+        ["layer"] = spg["Layers"]![0]!.AsObject(), ["frame"] = spg["RefFrame"]!.AsObject(), ["perspective"] = spg["Perspective"]!.AsObject(),
+        ["pen"] = saved["Pens"]![0]!.AsObject(), ["curve"] = saved["Pens"]![0]!["PressureResponse"]!.AsObject(), ["palette"] = saved["Palettes"]![0]!.AsObject(),
+        ["key"] = saved["KeyOverrides"]![0]!.AsObject(), ["recent"] = saved["Recents"]![0]!.AsObject(), ["keptoff"] = saved["KeptOffTakes"]![0]!.AsObject(),
+    };
+    var lost = new List<string>();
+    foreach (var (name, at) in levels)
+    {
+        string was = at["Future_" + name]!.ToJsonString();
+        string now = foundAt[name]["Future_" + name]?.ToJsonString() ?? "(missing)";
+        if (was != now) lost.Add(name + ": " + now);
+    }
+    Check("future fields: after load and SAVE an unknown field at the root, a notebook, a section, a page, a stroke, a shape, a text element, a comment, a layer, a view frame, a perspective, a pen, its pressure curve, a palette, a key override, a recent page and a kept-off record is written back unchanged (even a 21-digit number)",
+          lost.Count == 0, string.Join("; ", lost));
+    Check("future fields: ...and every KNOWN field is still where it was (the stroke's points, the page's name, the layer)",
+          spg["Name"]!.GetValue<string>() == "P" && spg["Strokes"]![0]!["Points"]!.AsArray().Count == 2 && spg["Layers"]![0]!["Name"]!.GetValue<string>() == "L1");
+    Check("future fields: ...the unknown fields are written once, flat (never wrapped in an ExtensionData member)", !File.ReadAllText(libPath).Contains("ExtensionData"));
+
+    // the second save is stable
+    string bytes1 = File.ReadAllText(libPath);
+    ResetStore(anchor); var again = LibraryStore.Load(); LibraryStore.EnableSaving(); LibraryStore.Save(again); LibraryStore.Flush();
+    Check("future fields: load and save again - the file does not change (byte-identical)", File.ReadAllText(libPath) == bytes1);
+
+    // AdoptInPlace (the window's own library object)
+    var target = new Library(); LibraryStore.AdoptInPlace(target, again);
+    Check("future fields: AdoptInPlace carries the root's unknown fields onto the window's live library object", target.ExtensionData != null && target.ExtensionData.ContainsKey("Future_root") && target.ExtensionData["Future_root"].GetRawText() == again.ExtensionData!["Future_root"].GetRawText());
+    string settingsText = File.Exists(Path.Combine(anchor, "settings.json")) ? File.ReadAllText(Path.Combine(anchor, "settings.json")) : "";
+    string settingsMirror = Directory.GetFiles(root, "settings*.json", SearchOption.AllDirectories).Select(File.ReadAllText).Aggregate("", (a2, b2) => a2 + b2);
+    Check("future fields: the settings mirror (settings.json) never carries the root's unknown fields", !settingsMirror.Contains("Future_root") && !settingsMirror.Contains("ExtensionData"));
+
+    // Merge (import of a notebook): the notebook is cloned through JSON, so its unknown fields (and its pages') come along; the other library's own root fields do not
+    var dest = new Library();
+    int added = LibraryStore.Merge(dest, again);
+    var mnb = dest.Notebooks[0];
+    Check("future fields: Merge copies a notebook WITH its unknown fields and those of its sections, pages and strokes; the source library's own root fields are deliberately not merged",
+          added == 1 && mnb.ExtensionData != null && mnb.ExtensionData.ContainsKey("Future_notebook") && mnb.Sections[0].ExtensionData!.ContainsKey("Future_section") &&
+          mnb.Sections[0].Pages[0].ExtensionData!.ContainsKey("Future_page") && mnb.Sections[0].Pages[0].Strokes[0].ExtensionData!.ContainsKey("Future_stroke") && dest.ExtensionData == null);
+
+    // clone / duplicate and the op-log (sync) round trip carry them too
+    var s0 = again.Notebooks[0].Sections[0].Pages[0].Strokes[0];
+    var c0 = s0.CloneWithPoints(s0.Points.Select(p => new StrokePoint(p.X, p.Y, p.Pressure)).ToList());
+    var sh0 = again.Notebooks[0].Sections[0].Pages[0].Shapes[0].Clone(); var tx0 = again.Notebooks[0].Sections[0].Pages[0].Texts[0].CloneAsFreeBox();
+    Check("future fields: a duplicated stroke, shape and text box carry their unknown fields (a COPY of the dictionary, never the same one)",
+          c0.ExtensionData != null && c0.ExtensionData.ContainsKey("Future_stroke") && !ReferenceEquals(c0.ExtensionData, s0.ExtensionData) &&
+          sh0.ExtensionData != null && sh0.ExtensionData.ContainsKey("Future_shape") && tx0.ExtensionData != null && tx0.ExtensionData.ContainsKey("Future_text"));
+    var syncStroke = JsonSerializer.Deserialize<PenStroke>(JsonSerializer.Serialize(s0))!;
+    var syncPage = JsonSerializer.Deserialize<NotePage>(JsonSerializer.Serialize(again.Notebooks[0].Sections[0].Pages[0]))!;
+    Check("future fields: the op-log (sync) round trip of a stroke and of a page keeps them (SyncLog serialises and reads these classes whole)",
+          syncStroke.ExtensionData != null && syncStroke.ExtensionData.ContainsKey("Future_stroke") && syncPage.ExtensionData != null && syncPage.ExtensionData.ContainsKey("Future_page") &&
+          syncPage.Strokes[0].ExtensionData!.ContainsKey("Future_stroke"));
+    // StrokePoint is deliberately NOT in the list
+    var pt = JsonSerializer.Deserialize<StrokePoint>("{\"X\":1,\"Y\":2,\"Pressure\":0.5,\"Tilt\":9}")!;
+    Check("future fields (PARKED, with the numbers in 62.18): a StrokePoint has no field for them - 1.3 million points would cost 8 bytes each (10 of 61 MB, 16 percent of the model)",
+          typeof(StrokePoint).BaseType == typeof(object) && !JsonSerializer.Serialize(pt).Contains("Tilt"));
 });
 
 // ---------------------------------------------------------------------------
