@@ -128,9 +128,29 @@
            decidemany      - round 5 item 2 (K62): a take can be decided by more than one path
            settleforget    - round 5 item 2 (K62): settling an OLDER take forgets the current (newer) one
            settlenodecide  - round 5 item 2 (K62): Settle does not decide the take (a second path can decide it again)
-           forgetnodecide  - round 5 item 2 (K62): a left take is forgotten but not marked decided (a late stop could decide it again)
            finishfailedcur - round 5 item 2 (K62): a take that is no longer current takes the recorder's flag (the newer take's) as its own
            adoptnoext      - round 5 item 4: AdoptInPlace does not carry the unknown fields onto the window's live library
+         DataSafety.cs, round 6 of the follow-up (review major K74, owner answers 2026-11-08, review minors; forgetnodecide is retired with the dead TakeBook.Forget)
+           tailrunning     - round 6 item 1 (K74): a stop's tail ignores that the recorder is running (a newer take's button, dot and ink tick are switched off)
+           tailstart       - round 6 item 1 (K74): a stop's tail ignores a Record press that is still starting
+           tailcurrent     - round 6 item 1 (K74): a stop's tail ignores that a NEWER take is the book's current one
+           tailnull        - round 6 item 1 (K74): a stop with nothing newer after it is refused its tail once its take is settled (the book is empty)
+           busybegins      - round 6 item 1 (K74): a Record press begins a take although the recorder said it was busy (the phantom take)
+           startflagnone   - round 6 item 1 (K74): a Record press that is starting is not counted (a late stop's tail runs over it)
+           startflagstuck  - round 6 item 1 (K74): the starting flag is never cleared (every later stop is refused its tail)
+           launchall       - round 6 item 2: the launch notice ignores the snapshot and lists every unsaid record (a take of this session joins it)
+           launchresnap    - round 6 item 2: the retry looks at the records again and takes a new snapshot each time (a take of this session joins the dialog)
+           launchnosnap    - round 6 item 2: with no snapshot handed in, the notice takes none and lists everything
+           launchsnapempty - round 6 item 2: the snapshot of the launch's records is empty (nothing from before the launch is told)
+           saidonshow      - round 6 item 3: the notice is marked said when its dialog OPENS, not when the user dismisses it (closing Quill with the notice up loses it)
+           goneexists      - round 6 item 4a: a path the system cannot look up (not readable, name too long) counts as confirmed missing
+           gonenostate     - round 6 item 4a: only a file that is PRESENT keeps its record - anything the system cannot tell about is dropped
+           gonenocand      - round 6 item 4a: the same-name lookup in the audio folder is not settled before a record is dropped
+           gonedirpresent  - round 6 item 4a: a folder where the file should be counts as the file (the record is never dropped)
+           foldernodir     - round 6 item 4c (review minor folder_nodir_seen): a path with no folder part counts as a folder that can be seen
+         AudioRecorder.cs, round 6
+           recbusyproceed  - round 6 item 1 (K74): StartRecordingAsync on a recorder that is recording does not stop at the guard (it would reset the running recording's state)
+           recbusytrue     - round 6 item 1 (K74): StartRecordingAsync answers TRUE while the recorder is busy (the window would begin a phantom take)
          AudioRecorder.cs, fix round
            hascontent_big  - item 3: HasAudioContent needs more than 1,000,000 bytes (the reviewer's X_hascontent_1mb)
            hascontent_ge   - item 3: an empty placeholder counts as content
@@ -182,10 +202,10 @@
     <NoteSrc>..\..\src\Quill\Models\NoteModels.cs</NoteSrc>
     <NoteMut>$(MSBuildProjectDirectory)\obj\mutant\NoteModels.cs</NoteMut>
     <NoteMutated Condition="'$(Control)' == 'announcedalways' Or '$(Control)' == 'keptnullwritten' Or '$(Control)' == 'extgone' Or '$(Control)' == 'extrootgone' Or '$(Control)' == 'extpagegone' Or '$(Control)' == 'extnotebookgone' Or '$(Control)' == 'extkeptgone' Or '$(Control)' == 'extnoclone' Or '$(Control)' == 'extnoshape' Or '$(Control)' == 'extnotext' Or '$(Control)' == 'extshare'">true</NoteMutated>
-    <AudioMutated Condition="'$(Control)' == 'recmarkstopped' Or '$(Control)' == 'hascontent_big' Or '$(Control)' == 'hascontent_ge' Or '$(Control)' == 'hascontent_missing' Or '$(Control)' == 'recfinishedlate' Or '$(Control)' == 'recstillrec' Or '$(Control)' == 'recgenrelease' Or '$(Control)' == 'recpublishdone' Or '$(Control)' == 'recpublishfinal' Or '$(Control)' == 'recnogen' Or '$(Control)' == 'recguardoff'">true</AudioMutated>
+    <AudioMutated Condition="'$(Control)' == 'recmarkstopped' Or '$(Control)' == 'hascontent_big' Or '$(Control)' == 'hascontent_ge' Or '$(Control)' == 'hascontent_missing' Or '$(Control)' == 'recfinishedlate' Or '$(Control)' == 'recstillrec' Or '$(Control)' == 'recgenrelease' Or '$(Control)' == 'recpublishdone' Or '$(Control)' == 'recpublishfinal' Or '$(Control)' == 'recnogen' Or '$(Control)' == 'recguardoff' Or '$(Control)' == 'recbusyproceed' Or '$(Control)' == 'recbusytrue'">true</AudioMutated>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind' Or '$(Control)' == 'adoptnote' Or '$(Control)' == 'corruptoverwrite' Or '$(Control)' == 'corruptname' Or '$(Control)' == 'corruptdedupe' Or '$(Control)' == 'corruptmsg' Or '$(Control)' == 'corruptarg' Or '$(Control)' == 'corruptreset' Or '$(Control)' == 'adoptnoext'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'norecordcall' Or '$(Control)' == 'keepnoop' Or '$(Control)' == 'announceignored' Or '$(Control)' == 'marknoop' Or '$(Control)' == 'nochanged' Or '$(Control)' == 'notedupe' Or '$(Control)' == 'noprune' Or '$(Control)' == 'keepnoreplace' Or '$(Control)' == 'preparelinked' Or '$(Control)' == 'prepareempty' Or '$(Control)' == 'noticemute' Or '$(Control)' == 'noticenowarn' Or '$(Control)' == 'commitnokeep' Or '$(Control)' == 'commitkeepall' Or '$(Control)' == 'commitkeepempty' Or '$(Control)' == 'scanrecords' Or '$(Control)' == 'loadnoprune' Or '$(Control)' == 'changedignored' Or '$(Control)' == 'statusunattached' Or '$(Control)' == 'k61early' Or '$(Control)' == 'k61throwmarks' Or '$(Control)' == 'k61noretry' Or '$(Control)' == 'pruneunreach' Or '$(Control)' == 'resolvenopath' Or '$(Control)' == 'listfirst' Or '$(Control)' == 'listnofile' Or '$(Control)' == 'decidemany' Or '$(Control)' == 'settleforget' Or '$(Control)' == 'settlenodecide' Or '$(Control)' == 'forgetnodecide' Or '$(Control)' == 'finishfailedcur'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'norecordcall' Or '$(Control)' == 'keepnoop' Or '$(Control)' == 'announceignored' Or '$(Control)' == 'marknoop' Or '$(Control)' == 'nochanged' Or '$(Control)' == 'notedupe' Or '$(Control)' == 'noprune' Or '$(Control)' == 'keepnoreplace' Or '$(Control)' == 'preparelinked' Or '$(Control)' == 'prepareempty' Or '$(Control)' == 'noticemute' Or '$(Control)' == 'noticenowarn' Or '$(Control)' == 'commitnokeep' Or '$(Control)' == 'commitkeepall' Or '$(Control)' == 'commitkeepempty' Or '$(Control)' == 'scanrecords' Or '$(Control)' == 'loadnoprune' Or '$(Control)' == 'changedignored' Or '$(Control)' == 'statusunattached' Or '$(Control)' == 'k61early' Or '$(Control)' == 'k61throwmarks' Or '$(Control)' == 'k61noretry' Or '$(Control)' == 'pruneunreach' Or '$(Control)' == 'resolvenopath' Or '$(Control)' == 'listfirst' Or '$(Control)' == 'listnofile' Or '$(Control)' == 'decidemany' Or '$(Control)' == 'settleforget' Or '$(Control)' == 'settlenodecide' Or '$(Control)' == 'finishfailedcur' Or '$(Control)' == 'tailrunning' Or '$(Control)' == 'tailstart' Or '$(Control)' == 'tailcurrent' Or '$(Control)' == 'tailnull' Or '$(Control)' == 'busybegins' Or '$(Control)' == 'startflagnone' Or '$(Control)' == 'startflagstuck' Or '$(Control)' == 'launchall' Or '$(Control)' == 'launchresnap' Or '$(Control)' == 'launchnosnap' Or '$(Control)' == 'launchsnapempty' Or '$(Control)' == 'saidonshow' Or '$(Control)' == 'goneexists' Or '$(Control)' == 'gonenostate' Or '$(Control)' == 'gonenocand' Or '$(Control)' == 'gonedirpresent' Or '$(Control)' == 'foldernodir'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -584,8 +604,8 @@
                 Find="again = waitToRetry != null &amp;&amp; await waitToRetry();"
                 Replace="again = waitToRetry != null &amp;&amp; await waitToRetry() &amp;&amp; plan.Entries.Count &lt; 0;" />
     <MutateFile Condition="'$(Control)' == 'pruneunreach'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="        return FolderThere(t.File);"
-                Replace="        return FolderThere(t.File) || t.File.Length &gt;= 0;" />
+                Find="        if (!FolderThere(t.File)) return false;"
+                Replace="        if (!FolderThere(t.File) &amp;&amp; t.File.Length &lt; 0) return false;" />
     <MutateFile Condition="'$(Control)' == 'resolvenopath'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="        if (Exists(t.File)) return t.File;"
                 Replace="        if (Exists(t.File) &amp;&amp; t.File.Length &lt; 0) return t.File;" />
@@ -604,15 +624,69 @@
     <MutateFile Condition="'$(Control)' == 'settlenodecide'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="        if (take == null || !take.TryDecide()) return null;"
                 Replace="        if (take == null) return null;" />
-    <MutateFile Condition="'$(Control)' == 'forgetnodecide'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="        Current = null;&#10;        take?.TryDecide();"
-                Replace="        Current = null;&#10;        _ = take;" />
     <MutateFile Condition="'$(Control)' == 'finishfailedcur'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="=&gt; !IsCurrent(take) || !recorderFinalised;"
                 Replace="=&gt; !recorderFinalised;" />
     <MutateFile Condition="'$(Control)' == 'adoptnoext'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="if (p.CanRead &amp;&amp; p.CanWrite) p.SetValue(target, p.GetValue(src));"
                 Replace="if (p.CanRead &amp;&amp; p.CanWrite &amp;&amp; p.Name != &quot;ExtensionData&quot;) p.SetValue(target, p.GetValue(src));" />
+    <MutateFile Condition="'$(Control)' == 'tailrunning'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        !recorderRunning &amp;&amp; !StartInFlight &amp;&amp; (Current == null || ReferenceEquals(Current, stopped));"
+                Replace="        !StartInFlight &amp;&amp; (Current == null || ReferenceEquals(Current, stopped));" />
+    <MutateFile Condition="'$(Control)' == 'tailstart'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        !recorderRunning &amp;&amp; !StartInFlight &amp;&amp; (Current == null || ReferenceEquals(Current, stopped));"
+                Replace="        !recorderRunning &amp;&amp; (Current == null || ReferenceEquals(Current, stopped));" />
+    <MutateFile Condition="'$(Control)' == 'tailcurrent'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        !recorderRunning &amp;&amp; !StartInFlight &amp;&amp; (Current == null || ReferenceEquals(Current, stopped));"
+                Replace="        !recorderRunning &amp;&amp; !StartInFlight;" />
+    <MutateFile Condition="'$(Control)' == 'tailnull'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        !recorderRunning &amp;&amp; !StartInFlight &amp;&amp; (Current == null || ReferenceEquals(Current, stopped));"
+                Replace="        !recorderRunning &amp;&amp; !StartInFlight &amp;&amp; ReferenceEquals(Current, stopped);" />
+    <MutateFile Condition="'$(Control)' == 'busybegins'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            if (!await start()) return null;"
+                Replace="            _ = await start();" />
+    <MutateFile Condition="'$(Control)' == 'startflagnone'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        System.Threading.Interlocked.Increment(ref _startsInFlight);"
+                Replace="        System.Threading.Interlocked.Add(ref _startsInFlight, 0);" />
+    <MutateFile Condition="'$(Control)' == 'startflagstuck'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        finally { System.Threading.Interlocked.Decrement(ref _startsInFlight); }"
+                Replace="        finally { System.Threading.Interlocked.Add(ref _startsInFlight, 0); }" />
+    <MutateFile Condition="'$(Control)' == 'launchall'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            if (launchTakes != null &amp;&amp; !launchTakes.Contains(t)) continue;"
+                Replace="            if (launchTakes != null &amp;&amp; launchTakes.Count &lt; 0) continue;" />
+    <MutateFile Condition="'$(Control)' == 'launchresnap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            try { plan = Prepare(lib, audioDir, launchTakes); } catch { return false; }"
+                Replace="            try { plan = Prepare(lib, audioDir, TakesAtLaunch(lib)); } catch { return false; }" />
+    <MutateFile Condition="'$(Control)' == 'launchnosnap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        launchTakes ??= TakesAtLaunch(lib);"
+                Replace="        _ = launchTakes;" />
+    <MutateFile Condition="'$(Control)' == 'launchsnapempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="new HashSet&lt;KeptOffTake&gt;(lib.KeptOffTakes.Where(t =&gt; t != null));"
+                Replace="new HashSet&lt;KeptOffTake&gt;(lib.KeptOffTakes.Where(t =&gt; t == null));" />
+    <MutateFile Condition="'$(Control)' == 'saidonshow'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            try { shown = await show(plan.Text); } catch { shown = false; }"
+                Replace="            MarkShown(lib, plan);&#10;            try { shown = await show(plan.Text); } catch { shown = false; }" />
+    <MutateFile Condition="'$(Control)' == 'goneexists'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        catch { return FileState.Unknown; }"
+                Replace="        catch { return FileState.Missing; }" />
+    <MutateFile Condition="'$(Control)' == 'gonenostate'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        if (StateOf(t.File) != FileState.Missing) return false;"
+                Replace="        if (StateOf(t.File) == FileState.Present) return false;" />
+    <MutateFile Condition="'$(Control)' == 'gonenocand'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        return StateOf(candidate) == FileState.Missing;"
+                Replace="        return true;" />
+    <MutateFile Condition="'$(Control)' == 'gonedirpresent'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            return (File.GetAttributes(path) &amp; FileAttributes.Directory) != 0 ? FileState.Missing : FileState.Present;"
+                Replace="            File.GetAttributes(path);&#10;            return FileState.Present;" />
+    <MutateFile Condition="'$(Control)' == 'foldernodir'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            return !string.IsNullOrEmpty(dir) &amp;&amp; Directory.Exists(dir);"
+                Replace="            return string.IsNullOrEmpty(dir) || Directory.Exists(dir);" />
+    <MutateFile Condition="'$(Control)' == 'recbusyproceed'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="        if (_isRecording) return false;"
+                Replace="        if (_isRecording &amp;&amp; _timer == null &amp;&amp; false) return false;" />
+    <MutateFile Condition="'$(Control)' == 'recbusytrue'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="        if (_isRecording) return false;"
+                Replace="        if (_isRecording) return true;" />
   </Target>
 
 </Project>

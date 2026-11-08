@@ -21,6 +21,11 @@
 // Round 5 (owner rulings 2026-11-04, K61 and K62): the window no longer keeps _recordingPage / _recordingPath / _recordingStartTicks (the
 // round-3 note above names the tick's old field); the take is a RecordingTake held by a TakeBook, taken at the click. TryShowNoticeDialogAsync,
 // WaitBeforeNoticeRetryAsync and the page-switch stop (SyncAudioPlaybackStateForCurrentPage) are pinned too.
+//
+// Round 6 (review major K74, owner answers 2026-11-08): the three stops' UI tails ask TakeBook.StopTailMayRun before they run (AudioRecord_Click,
+// SyncAudioPlaybackStateForCurrentPage, CommitRecordingForShutdown), the Start branch begins its take through TakeBook.BeginRecordingAsync and
+// does nothing when the recorder is busy (AudioRecord_Click, AudioRecorder.StartRecordingAsync now answers true or false), and ShowLoadNoticesAsync
+// takes the launch's snapshot of kept-off takes before its first await. Those members' pins are regenerated.
 namespace Quill.Tools;
 
 internal static class MemberPins
@@ -235,7 +240,7 @@ internal static class MemberPins
         await RetryLoadAsync();
     }
 """),
-        new Pin("MainWindow.AudioRecord_Click (the Start branch keeps the recorder's start tick; the Stop branch commits with atSessionEnd: false)", "src/Quill/MainWindow.xaml.cs", "private async void AudioRecord_Click(object sender, RoutedEventArgs e)", """
+        new Pin("MainWindow.AudioRecord_Click (the Start branch keeps the recorder's start tick and begins a take only when the recorder started; the Stop branch commits with atSessionEnd: false, behind the tail guard)", "src/Quill/MainWindow.xaml.cs", "private async void AudioRecord_Click(object sender, RoutedEventArgs e)", """
     private async void AudioRecord_Click(object sender, RoutedEventArgs e)
     {
         if (_curPage == null) return;
@@ -256,13 +261,21 @@ internal static class MemberPins
                 // Stop active player
                 _audioPlayer.Pause();
 
-                await _audioRecorder.StartRecordingAsync(filePath);
                 // Remember what is being recorded, but do NOT repoint the page at
                 // it yet: until the take is finalised the page must keep pointing
                 // at the recording the user already has. Round 5 (K62): the take is
                 // its own object (page, file, start tick), so a stop that returns
                 // late decides the take it was asked to stop, never a newer one.
-                var started = _takes.Begin(recPage, filePath, _audioRecorder.RecordingStartTicks);
+                // Round 6 (K74): the take begins only if the recorder really started.
+                var started = await _takes.BeginRecordingAsync(recPage, filePath,
+                    () => _audioRecorder.StartRecordingAsync(filePath), () => _audioRecorder.RecordingStartTicks);
+                if (started == null)
+                {
+                    // the recorder is still busy with a stop that has not finished: nothing was started and the book was not touched
+                    AudioRecordBtn.IsChecked = false;
+                    ShowStatus(TakeBook.RecorderBusyStatus);
+                    return;
+                }
                 // live ink/audio sync only — this field is not persisted
                 Surface.RecordingStartTicks = started.StartTicks;
 
@@ -286,10 +299,12 @@ internal static class MemberPins
             try
             {
                 var duration = await _audioRecorder.StopRecordingAsync();
-                RecordDot.Fill = new SolidColorBrush(Colors.Red);
+                // round 6 (K74): one guard for the dot and the page-switch call, asked before the commit settles the take: a newer take
+                // that is recording or starting now is not this click's to stop, and its dot and ink sync are not this click's to change
+                bool tail = _takes.StopTailMayRun(take, _audioRecorder.IsRecording);
+                if (tail) RecordDot.Fill = new SolidColorBrush(Colors.Red);
                 CommitRecordedTake(take, duration, atSessionEnd: false, finishFailed: _takes.FinishFailedFor(take, _audioRecorder.TakeFinalised));
-                // a newer take that is recording now is not this click's to stop (the page-switch stop in here would stop it)
-                if (!_audioRecorder.IsRecording) SyncAudioPlaybackStateForCurrentPage();
+                if (tail) SyncAudioPlaybackStateForCurrentPage();
             }
             catch (Exception ex)
             {
@@ -302,10 +317,12 @@ internal static class MemberPins
     private void CommitRecordingForShutdown(int timeoutMs)
     {
         bool resetUi = false;
+        RecordingTake? shutdownTake = null;
         try
         {
             // round 5 (K62): the take this shutdown decides is taken NOW
             var take = _takes.Current;
+            shutdownTake = take;
             var verdict = RecordingShutdown.Run(
                 recorderRunning: _audioRecorder.IsRecording,
                 takePending: take != null,
@@ -330,7 +347,8 @@ internal static class MemberPins
         {
             try { LibraryStore.LogNote($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
         }
-        if (resetUi) ResetRecorderUi();
+        // round 6 (K74): the same guard as every stop's tail: a newer take that is recording or starting keeps its button, dot and tick
+        if (resetUi && _takes.StopTailMayRun(shutdownTake, _audioRecorder.IsRecording)) ResetRecorderUi();
     }
 """),
         new Pin("MainWindow.ResetRecorderUi", "src/Quill/MainWindow.xaml.cs", "private void ResetRecorderUi()", """
@@ -391,10 +409,12 @@ internal static class MemberPins
     {
         try
         {
+            // round 6 (OWNER ANSWER 2026-11-08): the takes of THIS launch, taken before the first await, so nothing recorded later joins it
+            var atLaunch = KeptOffNotice.TakesAtLaunch(_library);
             if (backupNotice != null) await ShowLoadNoticeAsync(backupNotice);
             await Task.Delay(900);   // let the startup veil finish fading
             await KeptOffNotice.AnnounceAsync(_library, System.IO.Path.Combine(LibraryStore.Dir, "audio"),
-                text => TryShowNoticeDialogAsync(KeptOffNotice.Title, text), ScheduleSave, WaitBeforeNoticeRetryAsync);
+                text => TryShowNoticeDialogAsync(KeptOffNotice.Title, text), ScheduleSave, WaitBeforeNoticeRetryAsync, atLaunch);
         }
         catch { }
     }
@@ -448,9 +468,13 @@ internal static class MemberPins
             // round 5 (K62): this stop decides the take that was being captured NOW, not whatever is current when it returns
             var take = _takes.Current;
             var switchDuration = await _audioRecorder.StopRecordingAsync();
+            // round 6 (K74): asked BEFORE the commit settles the take. A stop that returns late, when a newer take is recording or
+            // starting, runs none of the rest (the button, the red dot, the live ink tick and the player belong to that newer take)
+            bool tail = _takes.StopTailMayRun(take, _audioRecorder.IsRecording);
             // commit against the page the take was RECORDED on: this runs after
             // SwitchToPage has already moved _curPage to the new page
             CommitRecordedTake(take, switchDuration, atSessionEnd: false, finishFailed: _takes.FinishFailedFor(take, _audioRecorder.TakeFinalised));
+            if (!tail) return;
             AudioRecordBtn.IsChecked = false;
             RecordDot.Fill = new SolidColorBrush(Colors.Red);
         }
@@ -559,10 +583,10 @@ internal static class MemberPins
         return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
     }
 """),
-        new Pin("AudioRecorder.StartRecordingAsync (binds the real platform calls the stop runs; the harness fakes them)", "src/Quill/Services/AudioRecorder.cs", "public async Task StartRecordingAsync(string filePath)", """
-    public async Task StartRecordingAsync(string filePath)
+        new Pin("AudioRecorder.StartRecordingAsync (binds the real platform calls the stop runs; the harness fakes them; round 6: false and nothing done while busy)", "src/Quill/Services/AudioRecorder.cs", "public async Task<bool> StartRecordingAsync(string filePath)", """
+    public async Task<bool> StartRecordingAsync(string filePath)
     {
-        if (_isRecording) return;
+        if (_isRecording) return false;
         _generation = new object();
         TakeFinalised = false;
         LastStopProblem = null;
@@ -640,6 +664,7 @@ internal static class MemberPins
             try { Cleanup(); } catch { }
             throw;
         }
+        return true;
     }
 """),
         new Pin("AudioRecorder.StopRecordingAsync", "src/Quill/Services/AudioRecorder.cs", "public async Task<TimeSpan> StopRecordingAsync()", """
