@@ -72,9 +72,12 @@ public class AudioRecorder : IDisposable
         return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
     }
 
-    public async Task StartRecordingAsync(string filePath)
+    /// <summary>Starts a recording to <paramref name="filePath"/>. Round 6 (review major K74): returns TRUE when it started and FALSE when
+    /// the recorder is still busy (a recording, or a stop that has not finished): then it did NOTHING (no file, no state), so the caller must
+    /// not begin a take. It used to return silently, and the window began a phantom take for a file that never got a recording.</summary>
+    public async Task<bool> StartRecordingAsync(string filePath)
     {
-        if (_isRecording) return;
+        if (_isRecording) return false;
         _generation = new object();
         TakeFinalised = false;
         LastStopProblem = null;
@@ -152,6 +155,7 @@ public class AudioRecorder : IDisposable
             try { Cleanup(); } catch { }
             throw;
         }
+        return true;
     }
 
     private void OnTimerTick(object? state)

@@ -519,7 +519,14 @@ public sealed class RecordingTake
 /// forgets the take only while it is still the current one, so a newer take is never nulled. The recorder's own flag
 /// (<c>TakeFinalised</c>) belongs to the CURRENT recording only, so <see cref="FinishFailedFor"/> counts the finish of a take that
 /// is no longer the current one as failed (the safe direction: the file stays, the page keeps its good recording, the take is
-/// announced once).</summary>
+/// announced once).
+///
+/// <para><b>Round 6 (review major K74; orchestrator, no choice).</b> The Stop click had the guard, the page-switch stop did not: a
+/// page-switch stop that returned late ran its UI tail (button off, red dot, live ink tick cleared) over a newer take that was
+/// recording, and the next press then began a phantom take (the recorder returns silently while it is busy). Now every stop asks
+/// <see cref="StopTailMayRun"/> before it touches the UI, and a Record press begins a take only when the recorder says it started
+/// (<see cref="BeginRecordingAsync"/>). A late stop still decides its OWN take (<see cref="Settle"/>, once) and nothing of a newer one.
+/// (<c>Forget</c> is gone: the window always settled the specific take, so it was dead code.)</para></summary>
 public sealed class TakeBook
 {
     /// <summary>The take being captured, or null.</summary>
@@ -540,13 +547,39 @@ public sealed class TakeBook
         return take;
     }
 
-    /// <summary>A take that is left (RecordingShutdown's Leave): decided, and forgotten.</summary>
-    public void Forget()
+    private int _startsInFlight;
+
+    /// <summary>Round 6 (review major K74): true while a Record press is starting a recording (it awaits the recorder). The take that is
+    /// about to begin has no <see cref="Current"/> yet, so a late stop's tail must hold off then too.</summary>
+    public bool StartInFlight => System.Threading.Volatile.Read(ref _startsInFlight) > 0;
+
+    /// <summary>What the window says when the Record button is pressed while the recorder is still busy with a stop.</summary>
+    public const string RecorderBusyStatus = "The last recording is still being finished. Try again in a moment.";
+
+    /// <summary>Round 6 (review major K74): the Record press. Starts the recording through <paramref name="start"/> (the recorder's
+    /// StartRecordingAsync: true when it started, false when it is still busy and did NOTHING) and only then begins the take.
+    /// Returns the new take, or null when the recorder was busy: then the book is not touched at all (before this, a phantom take
+    /// was begun for a file that never got a recording, and the press after it stopped the real recorder and discarded the phantom).
+    /// <see cref="StartInFlight"/> holds while it awaits. An exception from <paramref name="start"/> reaches the caller, with the
+    /// flag cleared.</summary>
+    public async Task<RecordingTake?> BeginRecordingAsync(NotePage page, string path, Func<Task<bool>> start, Func<long> startTicks)
     {
-        var take = Current;
-        Current = null;
-        take?.TryDecide();
+        System.Threading.Interlocked.Increment(ref _startsInFlight);
+        try
+        {
+            if (!await start()) return null;
+            return Begin(page, path, startTicks());
+        }
+        finally { System.Threading.Interlocked.Decrement(ref _startsInFlight); }
     }
+
+    /// <summary>Round 6 (review major K74; orchestrator, no choice): whether the UI tail of a stop that has just returned (the Record
+    /// button off, the red dot, the live ink tick, the page-switch player reset) may run. It may not when a newer recording is running
+    /// (<paramref name="recorderRunning"/>), is starting (<see cref="StartInFlight"/>) or is the book's current take: that tail would
+    /// switch off the button, the dot and the ink sync of a take that is recording. Ask it right after the stop returns, before the commit
+    /// settles the take; <paramref name="stopped"/> is the take the stop was asked to end, captured at the click.</summary>
+    public bool StopTailMayRun(RecordingTake? stopped, bool recorderRunning) =>
+        !recorderRunning && !StartInFlight && (Current == null || ReferenceEquals(Current, stopped));
 
     /// <summary>Whether the finish of <paramref name="take"/> counts as failed, given the recorder's flag: the flag is this take's only
     /// while it is the current one.</summary>
@@ -846,6 +879,13 @@ public static class AudioTakeAdoption
 /// entry only when the folder it was kept in can be seen AND the file is really gone; an unreachable drive or old storage folder keeps
 /// the record. (4) With several kept-off takes the ONE notice lists every page with its recording's file name.</para>
 ///
+/// <para><b>OWNER RULINGS 2026-11-08 (round 6, answers to the round-5 review).</b> (1) A take kept off DURING a session is told at the
+/// NEXT launch only: the launch notice, retry loop included, lists only the records that existed at launch (<see cref="TakesAtLaunch"/>)
+/// and never absorbs or marks said a take of this session. (2) "Said" means DISMISSED: closing Quill while the notice is on screen
+/// leaves it unsaid and it is shown again at the next launch. (3) Orchestrator, from the review: <see cref="Prune"/> drops an unsaid
+/// record only when the file is CONFIRMED missing (the owner's "really gone"): a file the user cannot read, or a path that is too long,
+/// in a folder that can be seen keeps its record.</para>
+///
 /// <para>The record is also the dedupe table for <see cref="AudioTakeAdoption"/>'s scan, which still finds a take a KILLED process left
 /// beside a recording and notes it with <see cref="Note"/>: whether it was said is the entry, not the scan. An entry whose file is gone
 /// is pruned at load (<see cref="Prune"/>); a reused file name is a NEW take (<see cref="Keep"/> replaces the entry, unannounced).</para></summary>
@@ -930,15 +970,39 @@ public static class KeptOffNotice
         return Exists(candidate) ? candidate : null;
     }
 
-    /// <summary>OWNER RULING 2026-11-04: an entry is GONE only when its file is found neither at its recorded path nor under this
-    /// library's audio folder by name AND the folder it was kept in can be seen. A file that cannot be found in a folder that cannot be
-    /// seen (an unplugged drive, an old storage folder that moved, an offline share) is not gone, so its record stays and the take is
-    /// said when the folder is back. An entry with no path at all can never be said and is dropped.</summary>
+    /// <summary>What a look at a path could tell (round 6, review minor IsGone): <see cref="Missing"/> only when the system itself says
+    /// "no such file" (or the path is a folder); <see cref="Unknown"/> for everything else, such as a file the user may not read or a path
+    /// that is too long, where File.Exists also answers false although the file is there.</summary>
+    private enum FileState { Present, Missing, Unknown }
+
+    private static FileState StateOf(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return FileState.Missing;
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.Directory) != 0 ? FileState.Missing : FileState.Present;
+        }
+        catch (FileNotFoundException) { return FileState.Missing; }
+        catch (DirectoryNotFoundException) { return FileState.Missing; }
+        catch { return FileState.Unknown; }
+    }
+
+    /// <summary>OWNER RULING 2026-11-04 (and "really gone", round 6): an entry is GONE only when its file is CONFIRMED missing at its
+    /// recorded path AND under this library's audio folder by name, AND the folder it was kept in can be seen. A file that cannot be
+    /// found in a folder that cannot be seen (an unplugged drive, an old storage folder that moved, an offline share), or that the system
+    /// cannot tell about (not readable, a path that is too long), is not gone, so its record stays and the take is said when it can be.
+    /// An entry with no path at all can never be said and is dropped.</summary>
     private static bool IsGone(KeptOffTake? t, string audioDir)
     {
         if (t == null || string.IsNullOrWhiteSpace(t.File)) return true;
         if (Resolve(t, audioDir) != null) return false;
-        return FolderThere(t.File);
+        if (!FolderThere(t.File)) return false;
+        if (StateOf(t.File) != FileState.Missing) return false;
+        var name = NameOf(t.File);
+        if (name.Length == 0) return true;
+        string candidate;
+        try { candidate = System.IO.Path.Combine(audioDir ?? "", name); } catch { return false; }
+        return StateOf(candidate) == FileState.Missing;
     }
 
     /// <summary>Drops entries that are GONE (<see cref="IsGone"/>), said or not, and turns an empty list back into null so the library
@@ -963,10 +1027,17 @@ public static class KeptOffNotice
         return null;
     }
 
+    /// <summary>OWNER ANSWER 2026-11-08 (round 6): the records that exist NOW, by reference. The launch takes this snapshot once, before
+    /// the session can add any, and hands it to <see cref="AnnounceAsync"/>: the launch notice (and its retry loop) lists only these. A
+    /// take kept off later in the session is not among them, so it is neither listed nor marked said; it is told at the NEXT launch.</summary>
+    public static HashSet<KeptOffTake> TakesAtLaunch(Library? lib) =>
+        lib?.KeptOffTakes == null ? new HashSet<KeptOffTake>() : new HashSet<KeptOffTake>(lib.KeptOffTakes.Where(t => t != null));
+
     /// <summary>What is due to be said NOW: every entry not yet announced whose file is still there with content, whose page still
-    /// exists, and that the page does not link (a take the page links is not kept off anything). Null when there is nothing. Writes
-    /// nothing.</summary>
-    public static Plan? Prepare(Library? lib, string audioDir)
+    /// exists, and that the page does not link (a take the page links is not kept off anything). With <paramref name="launchTakes"/>
+    /// only those records (round 6, OWNER ANSWER 2026-11-08: a take kept off during this session is told at the next launch only).
+    /// Null when there is nothing. Writes nothing.</summary>
+    public static Plan? Prepare(Library? lib, string audioDir, HashSet<KeptOffTake>? launchTakes = null)
     {
         var list = lib?.KeptOffTakes;
         if (lib == null || list == null) return null;
@@ -976,6 +1047,7 @@ public static class KeptOffNotice
         foreach (var t in list)
         {
             if (t == null || t.Announced) continue;
+            if (launchTakes != null && !launchTakes.Contains(t)) continue;
             var file = Resolve(t, audioDir);
             if (file == null || !HasContent(file)) continue;
             var page = FindPage(lib, t.PageId);
@@ -1004,19 +1076,27 @@ public static class KeptOffNotice
     /// RULING 2026-11-04; review major K61). <paramref name="show"/> opens the window's dialog and returns true once it has been shown
     /// and dismissed; false (or an exception) means it could not open, for instance because another ContentDialog was open, and
     /// NOTHING is marked: a fading status line is not "said". Then <paramref name="waitToRetry"/> is awaited and the dialog is tried
-    /// again (a second look at what is due, so a take kept off meanwhile joins the same dialog) for as long as it returns true; the
+    /// again (a second look at what is due) for as long as it returns true; the
     /// window waits a second and stops when it is closing. With no <paramref name="waitToRetry"/>, or once it returns false, the take
     /// stays unsaid and the next launch shows it. <paramref name="changed"/> is told the model changed (the window schedules the save).
     /// Returns whether the dialog was shown. A second call, in this process or after a reload of the saved library, shows nothing
-    /// for the same take.</summary>
+    /// for the same take.
+    ///
+    /// <para><b>OWNER ANSWERS 2026-11-08 (round 6).</b> (1) A take kept off DURING this session is told at the NEXT launch only (the
+    /// 2026-10-29 ruling stands): the notice and its retry loop list only <paramref name="launchTakes"/>, the records that existed at
+    /// launch (the window takes the snapshot itself, before anything can be recorded; without one the snapshot is taken here, once, at
+    /// the first look). A session's take is never listed and never marked said (before this the retry looked again and let it join).
+    /// (2) "Said" means DISMISSED: <c>show</c> returns only after the user closed the dialog, and nothing is marked before that, so
+    /// closing Quill while the notice is on screen leaves it unsaid and it is shown again at the next launch.</para></summary>
     public static async Task<bool> AnnounceAsync(Library? lib, string audioDir, Func<string, Task<bool>> show, Action? changed,
-                                                 Func<Task<bool>>? waitToRetry = null)
+                                                 Func<Task<bool>>? waitToRetry = null, HashSet<KeptOffTake>? launchTakes = null)
     {
         if (lib == null) return false;
+        launchTakes ??= TakesAtLaunch(lib);
         while (true)
         {
             Plan? plan;
-            try { plan = Prepare(lib, audioDir); } catch { return false; }
+            try { plan = Prepare(lib, audioDir, launchTakes); } catch { return false; }
             if (plan == null) return false;
             bool shown;
             try { shown = await show(plan.Text); } catch { shown = false; }
