@@ -52,6 +52,27 @@ void EvalFail(string? expr, bool deg, string? expectedErrorSubstring = null)
           threw ? $"THREW {err}" : ok ? $"unexpectedly returned {got}" : $"err=\"{err}\"");
 }
 
+void EvalXFail(string expr, bool deg, double x, string? expectedErrorSubstring = null)
+{
+    bool threw = false;
+    bool ok = false;
+    double got = 0;
+    string err = "";
+    try
+    {
+        ok = CalcEngine.TryEvaluate(expr, deg, x, out got, out err);
+    }
+    catch (Exception ex)
+    {
+        threw = true;
+        err = ex.GetType().Name + ": " + ex.Message;
+    }
+    bool pass = !threw && !ok && (expectedErrorSubstring == null || err.Contains(expectedErrorSubstring, StringComparison.Ordinal));
+    Check($"CalcEngine(\"{expr}\", x={x.ToString(CultureInfo.InvariantCulture)}) fails cleanly{(expectedErrorSubstring != null ? $" with \"{expectedErrorSubstring}\"" : "")}",
+          pass,
+          threw ? $"THREW {err}" : ok ? $"unexpectedly returned {got}" : $"err=\"{err}\"");
+}
+
 void ProgEq(string expr, int numBase, long expected, string prefix = "")
 {
     bool ok = ProgCalc.TryEvaluate(expr, numBase, out long got, out string err);
@@ -179,6 +200,111 @@ EvalXEq("2sin(x)", true, 30, 1);
 EvalXEq("2sin(x)", false, Math.PI / 6, 1);
 EvalXEq("2x", true, 6.5, 13);
 EvalXEq("2x(x + 1)", true, 3, 24);
+
+// 3b. Implicit multiplication with numbers after non-numbers (owner ruling 2026-11-08)
+// Core expressions from ruling
+EvalEq("(2)3", true, 6);
+EvalEq("(2+1)3", true, 9);
+EvalEq("pi2", true, 2 * Math.PI);
+EvalXEq("x2", true, 4, 8);
+EvalEq("2pi3", true, 6 * Math.PI);
+EvalEq("e2", true, 2 * Math.E);
+EvalXEq("x 2", true, 4, 8);
+EvalXEq("x  2", true, 4, 8);
+
+// Boundary checks: brackets followed by numbers
+EvalEq("(2) 3", true, 6);
+EvalEq("(2+1) 3", true, 9);
+EvalEq("(2)(3)4", true, 24);
+EvalEq("(2)(3) 4", true, 24);
+EvalEq("(2)3(4)", true, 24);
+EvalEq("(2) 3 (4)", true, 24);
+EvalEq("(2)1.5", true, 3);
+EvalEq("(2) 1.5", true, 3);
+EvalEq("(2).5", true, 1);
+EvalEq("(2) .5", true, 1);
+EvalEq("(2)3^2", true, 18);
+EvalEq("(2+1)3^2", true, 27);
+EvalEq("(2)3(3 + 1)", true, 24);
+EvalEq("(2)3pi", true, 6 * Math.PI);
+EvalXEq("(2)3x", true, 4, 24);
+EvalEq("(2)3e", true, 6 * Math.E);
+EvalEq("(1 + 2)3 + 4", true, 13);
+EvalEq("(2)3 * 4", true, 24);
+EvalEq("24 / (2)3", true, 36);
+EvalEq("(2)3 mod 5", true, 1);
+
+// Boundary checks: constants and Unicode pi followed by numbers
+EvalEq("pi 2", true, 2 * Math.PI);
+EvalEq("2 pi 3", true, 6 * Math.PI);
+EvalEq("2pi 3", true, 6 * Math.PI);
+EvalEq("2 pi3", true, 6 * Math.PI);
+EvalEq("pi.5", true, 0.5 * Math.PI);
+EvalEq("pi .5", true, 0.5 * Math.PI);
+EvalEq("pi2^3", true, 8 * Math.PI);
+EvalEq("2pi3^2", true, 18 * Math.PI);
+EvalEq("π2", true, 2 * Math.PI);
+EvalEq("π 2", true, 2 * Math.PI);
+EvalEq("2π3", true, 6 * Math.PI);
+EvalEq("2π 3", true, 6 * Math.PI);
+EvalEq("2 π 3", true, 6 * Math.PI);
+
+// Boundary checks: constant e and E
+EvalEq("e 2", true, 2 * Math.E);
+EvalEq("2 e 3", true, 6 * Math.E);
+EvalEq("2e 3", true, 6 * Math.E);
+EvalEq("E2", true, 2 * Math.E);
+EvalEq("E 2", true, 2 * Math.E);
+EvalEq("e2^3", true, 8 * Math.E);
+
+// Boundary checks: variable x followed by numbers
+EvalXEq("2x3", true, 4, 24);
+EvalXEq("2 x 3", true, 4, 24);
+EvalXEq("x.5", true, 4, 2);
+EvalXEq("x .5", true, 4, 2);
+EvalXEq("x2^3", true, 4, 32);
+
+// Boundary checks: function calls and postfix followed by numbers
+EvalEq("sin(30)2", true, 1);
+EvalEq("sin(30) 2", true, 1);
+EvalEq("cos(60)4", true, 2);
+EvalEq("3!2", true, 12);
+EvalEq("3! 2", true, 12);
+EvalEq("(3)!2", true, 12);
+EvalEq("1.5(2)", true, 3);
+EvalEq("(2)! .5", true, 1);
+EvalEq("2! .5", true, 1);
+EvalEq("2!.5", true, 1);
+EvalEq("sin(30).25", true, 0.125);
+EvalEq("sin(30) .25", true, 0.125);
+EvalEq("2^3! 2", true, 128);
+EvalEq("2^3!2", true, 128);
+
+// Boundary checks: roots and powers followed by numbers/brackets
+EvalEq("√(9) .5", true, 1.5);
+EvalEq("√(9) 2", true, 6);
+EvalEq("(2^3) 2", true, 16);
+EvalEq("(2^3) .5", true, 4);
+EvalEq("2^(3) 2", true, 16);
+EvalEq("2^(3) .5", true, 4);
+EvalXEq("x^(2) 3", true, 4, 48);
+
+// Boundary checks: constant e followed by fractional decimals
+EvalEq("e.5", true, 0.5 * Math.E);
+EvalEq("e .5", true, 0.5 * Math.E);
+EvalEq("E.5", true, 0.5 * Math.E);
+EvalEq("E .5", true, 0.5 * Math.E);
+
+// Boundary checks: space-separated numbers that must fail cleanly
+EvalFail("2 .5", true, "Unexpected input");
+EvalFail("2. 5", true, "Unexpected input");
+EvalFail("1 .5", true, "Unexpected input");
+EvalFail("2^3 2", true, "Unexpected input");
+EvalFail("2^3 .5", true, "Unexpected input");
+EvalFail("√9 .5", true, "Unexpected input");
+EvalFail("√9 2", true, "Unexpected input");
+EvalXFail("x^2 3", true, 4, "Unexpected input");
+EvalXFail("(x)^2 3", true, 4, "Unexpected input");
 
 // Scientific notation literals vs Euler's constant e
 EvalEq("1e5", true, 100000);

@@ -92,6 +92,13 @@ public static class CalcEngine
         return v;
     }
 
+    private static bool PrevWasNumber()
+    {
+        int k = _i - 1;
+        while (k >= 0 && char.IsWhiteSpace(_s[k])) k--;
+        return k >= 0 && (char.IsDigit(_s[k]) || _s[k] == '.');
+    }
+
     private static double ParseTerm()
     {
         double v = ParseFactor();
@@ -101,9 +108,10 @@ public static class CalcEngine
             if (c == '*') { _i++; v *= ParseFactor(); }
             else if (c == '/') { _i++; v /= ParseFactor(); }
             else if (Match("mod")) { v %= ParseFactor(); }
-            else if (c == '(' || char.IsLetter(c) || c == '√' || c == '∛')
+            else if (c == '(' || char.IsLetter(c) || c == '√' || c == '∛' ||
+                     ((char.IsDigit(c) || c == '.') && !PrevWasNumber()))
             {
-                // implicit multiplication: 2pi, 2(3+1), 2sin(x), 2√9
+                // implicit multiplication: 2pi, 2(3+1), 2sin(x), 2√9, (2)3, pi2, x2, 2pi3, e2
                 v *= ParseFactor();
             }
             else break;
