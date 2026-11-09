@@ -14230,85 +14230,85 @@ because the wiring cannot be run from a console):
 
 |---|---|---|---|
 
-| *`tailrunning`* | *DataSafety.cs* | *round 6 item 1 (K74): a stop's tail ignores that the recorder is running (a newer take's button, dot and ink tick are switched off)* | *TBD* |
+| *`tailrunning`* | *DataSafety.cs* | *round 6 item 1 (K74): a stop's tail ignores that the recorder is running (a newer take's button, dot and ink tick are switched off)* | *1* |
 
-| *`tailstart`* | *DataSafety.cs* | *round 6 item 1 (K74): a stop's tail ignores a Record press that is still starting* | *TBD* |
+| *`tailstart`* | *DataSafety.cs* | *round 6 item 1 (K74): a stop's tail ignores a Record press that is still starting* | *1* |
 
-| *`tailcurrent`* | *DataSafety.cs* | *round 6 item 1 (K74): a stop's tail ignores that a NEWER take is the book's current one* | *TBD* |
+| *`tailcurrent`* | *DataSafety.cs* | *round 6 item 1 (K74): a stop's tail ignores that a NEWER take is the book's current one* | *1* |
 
-| *`tailnull`* | *DataSafety.cs* | *round 6 item 1 (K74): a stop with nothing newer after it is refused its tail once its take is settled (the book is empty)* | *TBD* |
+| *`tailnull`* | *DataSafety.cs* | *round 6 item 1 (K74): a stop with nothing newer after it is refused its tail once its take is settled (the book is empty)* | *2* |
 
-| *`busybegins`* | *DataSafety.cs* | *round 6 item 1 (K74): a Record press begins a take although the recorder said it was busy (the phantom take)* | *TBD* |
+| *`busybegins`* | *DataSafety.cs* | *round 6 item 1 (K74): a Record press begins a take although the recorder said it was busy (the phantom take)* | *5* |
 
-| *`startflagnone`* | *DataSafety.cs* | *round 6 item 1 (K74): a Record press that is starting is not counted (a late stop's tail runs over it)* | *TBD* |
+| *`startflagnone`* | *DataSafety.cs* | *round 6 item 1 (K74): a Record press that is starting is not counted (a late stop's tail runs over it)* | *1* |
 
-| *`startflagstuck`* | *DataSafety.cs* | *round 6 item 1 (K74): the starting flag is never cleared (every later stop is refused its tail)* | *TBD* |
+| *`startflagstuck`* | *DataSafety.cs* | *round 6 item 1 (K74): the starting flag is never cleared (every later stop is refused its tail)* | *5* |
 
-| *`launchall`* | *DataSafety.cs* | *round 6 item 2: the launch notice ignores the snapshot and lists every unsaid record (a take of this session joins it)* | *TBD* |
+| *`launchall`* | *DataSafety.cs* | *round 6 item 2: the launch notice ignores the snapshot and lists every unsaid record (a take of this session joins it)* | *7* |
 
-| *`launchresnap`* | *DataSafety.cs* | *round 6 item 2: the retry looks at the records again and takes a new snapshot each time (a take of this session joins the dialog)* | *TBD* |
+| *`launchresnap`* | *DataSafety.cs* | *round 6 item 2: the retry looks at the records again and takes a new snapshot each time (a take of this session joins the dialog)* | *6* |
 
-| *`launchnosnap`* | *DataSafety.cs* | *round 6 item 2: with no snapshot handed in, the notice takes none and lists everything* | *TBD* |
+| *`launchnosnap`* | *DataSafety.cs* | *round 6 item 2: with no snapshot handed in, the notice takes none and lists everything* | *2* |
 
-| *`launchsnapempty`* | *DataSafety.cs* | *round 6 item 2: the snapshot of the launch's records is empty (nothing from before the launch is told)* | *TBD* |
+| *`launchsnapempty`* | *DataSafety.cs* | *round 6 item 2: the snapshot of the launch's records is empty (nothing from before the launch is told)* | *20* |
 
-| *`saidonshow`* | *DataSafety.cs* | *round 6 item 3: the notice is marked said when its dialog OPENS, not when the user dismisses it (closing Quill with the notice up loses it)* | *TBD* |
+| *`saidonshow`* | *DataSafety.cs* | *round 6 item 3: the notice is marked said when its dialog OPENS, not when the user dismisses it (closing Quill with the notice up loses it)* | *14* |
 
-| *`goneexists`* | *DataSafety.cs* | *round 6 item 4a: a path the system cannot look up (not readable, name too long) counts as confirmed missing* | *TBD* |
+| *`goneexists`* | *DataSafety.cs* | *round 6 item 4a: a path the system cannot look up (not readable, name too long) counts as confirmed missing* | *7* |
 
-| *`gonenostate`* | *DataSafety.cs* | *round 6 item 4a: only a file that is PRESENT keeps its record - anything the system cannot tell about is dropped* | *TBD* |
+| *`gonenostate`* | *DataSafety.cs* | *round 6 item 4a: only a file that is PRESENT keeps its record - anything the system cannot tell about is dropped* | *3* |
 
-| *`gonenocand`* | *DataSafety.cs* | *round 6 item 4a: the same-name lookup in the audio folder is not settled before a record is dropped* | *TBD* |
+| *`gonenocand`* | *DataSafety.cs* | *round 6 item 4a: the same-name lookup in the audio folder is not settled before a record is dropped* | *2* |
 
-| *`gonedirpresent`* | *DataSafety.cs* | *round 6 item 4a: a folder where the file should be counts as the file (the record is never dropped)* | *TBD* |
+| *`gonedirpresent`* | *DataSafety.cs* | *round 6 item 4a: a folder where the file should be counts as the file (the record is never dropped)* | *1* |
 
-| *`foldernodir`* | *DataSafety.cs* | *round 6 item 4c (review minor folder_nodir_seen): a path with no folder part counts as a folder that can be seen* | *TBD* |
+| *`foldernodir`* | *DataSafety.cs* | *round 6 item 4c (review minor folder_nodir_seen): a path with no folder part counts as a folder that can be seen* | *1* |
 
-| *`recbusyproceed`* | *AudioRecorder.cs* | *round 6 item 1 (K74): StartRecordingAsync on a recorder that is recording does not stop at the guard (it would reset the running recording's state)* | *TBD* |
+| *`recbusyproceed`* | *AudioRecorder.cs* | *round 6 item 1 (K74): StartRecordingAsync on a recorder that is recording does not stop at the guard (it would reset the running recording's state)* | *4* |
 
-| *`recbusytrue`* | *AudioRecorder.cs* | *round 6 item 1 (K74): StartRecordingAsync answers TRUE while the recorder is busy (the window would begin a phantom take)* | *TBD* |
+| *`recbusytrue`* | *AudioRecorder.cs* | *round 6 item 1 (K74): StartRecordingAsync answers TRUE while the recorder is busy (the window would begin a phantom take)* | *3* |
 
-*Round 6 of the follow-up, wiring mutants (18 new, 1 retired, `k62_forget_wrong`, because the method it changed is gone; the re-aimed ones are the mutants whose text round 6 moved; 83 - 1 + 18 = 100; a disposable copy of the tree under `%TEMP%` each, deleted afterwards; the APP built for each; the harness went red; every mutant a one-token or one-lambda change).* **Honest about what they prove:** 6 of the 6 wiring mutants are red ONLY by a text or member pin (a check that the source text still reads as written, which catches deletion, gross edits and some added calls), and 0 are red by a behaviour check too (). Of this round's 18 new ones 0 are pin-only (none) and 0 are caught by behaviour (none): every wiring change in `MainWindow` of this round (who asks the book, who passes the snapshot, what the busy press does) is caught only by a text pin, because `MainWindow` cannot be compiled into the harness; **the owner's screen run is the wiring gate**, and K74 itself is not reachable by hand (62.8, step 20 and the note after it).
+*Round 6 of the follow-up, wiring mutants (18 new, 1 retired, `k62_forget_wrong`, because the method it changed is gone; the re-aimed ones are the mutants whose text round 6 moved; 83 - 1 + 18 = 100; a disposable copy of the tree under `%TEMP%` each, deleted afterwards; the APP built for each; the harness went red; every mutant a one-token or one-lambda change).* **Honest about what they prove:** 92 of the 100 wiring mutants are red ONLY by a text or member pin (a check that the source text still reads as written, which catches deletion, gross edits and some added calls), and 8 are red by a behaviour check too (`hascontent_rec_big`, `k74_recorder_busy_true`, `mark_rec_noop`, `nexttake_reuse`, `rec_finalised_true`, `rec_nodispose`, `stop_cleanup_current`, `stop_late_publish`). Of this round's 18 new ones 17 are pin-only (`k74_switch_tail_unguarded`, `k74_switch_tail_inverted`, `k74_switch_tail_true`, `k74_switch_tail_norecorder`, `k74_click_dot_unguarded`, `k74_click_tail_true`, `k74_click_tail_norecorder`, `k74_shutdown_reset_unguarded`, `k74_shutdown_take_null`, `k74_busy_ignored`, `k74_busy_keeps_checked`, `k74_busy_nostatus`, `k74_start_recorder_skipped`, `k74_recorder_ok_false`, `launch_snapshot_none`, `launch_snapshot_unused`, `launch_snapshot_late`) and 1 are caught by behaviour (`k74_recorder_busy_true`): every wiring change in `MainWindow` of this round (who asks the book, who passes the snapshot, what the busy press does) is caught only by a text pin, because `MainWindow` cannot be compiled into the harness; **the owner's screen run is the wiring gate**, and K74 itself is not reachable by hand (62.8, step 20 and the note after it).
 
 | mutant | the wiring changed | what went red |
 
 |---|---|---|
 
-| *`k74_switch_tail_unguarded`* | *the page-switch stop runs its tail (button off, red dot, live ink tick, player) whatever the book says* | *TBD* |
+| *`k74_switch_tail_unguarded`* | *the page-switch stop runs its tail (button off, red dot, live ink tick, player) whatever the book says* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_switch_tail_inverted`* | *the page-switch stop runs its tail only when it must NOT* | *TBD* |
+| *`k74_switch_tail_inverted`* | *the page-switch stop runs its tail only when it must NOT* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_switch_tail_true`* | *the page-switch stop's tail question is answered true without asking the book* | *TBD* |
+| *`k74_switch_tail_true`* | *the page-switch stop's tail question is answered true without asking the book* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_switch_tail_norecorder`* | *the page-switch stop asks the book without telling it whether the recorder runs* | *TBD* |
+| *`k74_switch_tail_norecorder`* | *the page-switch stop asks the book without telling it whether the recorder runs* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_click_dot_unguarded`* | *the Stop click paints the red dot over a newer take* | *TBD* |
+| *`k74_click_dot_unguarded`* | *the Stop click paints the red dot over a newer take* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_click_tail_true`* | *the Stop click's tail question is answered true without asking the book* | *TBD* |
+| *`k74_click_tail_true`* | *the Stop click's tail question is answered true without asking the book* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_click_tail_norecorder`* | *the Stop click asks the book without telling it whether the recorder runs* | *TBD* |
+| *`k74_click_tail_norecorder`* | *the Stop click asks the book without telling it whether the recorder runs* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_shutdown_reset_unguarded`* | *the session end resets the Record button, dot and tick without asking the book* | *TBD* |
+| *`k74_shutdown_reset_unguarded`* | *the session end resets the Record button, dot and tick without asking the book* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_shutdown_take_null`* | *the session end asks the book about no take at all* | *TBD* |
+| *`k74_shutdown_take_null`* | *the session end asks the book about no take at all* | *1 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_busy_ignored`* | *the window ignores that the recorder was busy (no status, no unchecking)* | *TBD* |
+| *`k74_busy_ignored`* | *the window ignores that the recorder was busy (no status, no unchecking)* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_busy_keeps_checked`* | *a busy recorder leaves the Record button checked* | *TBD* |
+| *`k74_busy_keeps_checked`* | *a busy recorder leaves the Record button checked* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_busy_nostatus`* | *a busy recorder is not made visible (no status line)* | *TBD* |
+| *`k74_busy_nostatus`* | *a busy recorder is not made visible (no status line)* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_start_recorder_skipped`* | *the take begins without asking the recorder to start* | *TBD* |
+| *`k74_start_recorder_skipped`* | *the take begins without asking the recorder to start* | *3 failing checks; red ONLY by a text or member pin* |
 
-| *`k74_recorder_busy_true`* | *the recorder answers TRUE while busy (a phantom take is begun)* | *TBD* |
+| *`k74_recorder_busy_true`* | *the recorder answers TRUE while busy (a phantom take is begun)* | *5 failing checks (a behaviour check too)* |
 
-| *`k74_recorder_ok_false`* | *the recorder answers FALSE after a successful start (no take is ever begun)* | *TBD* |
+| *`k74_recorder_ok_false`* | *the recorder answers FALSE after a successful start (no take is ever begun)* | *1 failing checks; red ONLY by a text or member pin* |
 
-| *`launch_snapshot_none`* | *the window takes no launch snapshot (every unsaid record is the launch's)* | *TBD* |
+| *`launch_snapshot_none`* | *the window takes no launch snapshot (every unsaid record is the launch's)* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`launch_snapshot_unused`* | *the window takes the snapshot but does not hand it to the notice* | *TBD* |
+| *`launch_snapshot_unused`* | *the window takes the snapshot but does not hand it to the notice* | *2 failing checks; red ONLY by a text or member pin* |
 
-| *`launch_snapshot_late`* | *the window takes the snapshot after its first await (after the backup notice and the 900 ms wait)* | *TBD* |
+| *`launch_snapshot_late`* | *the window takes the snapshot after its first await (after the backup notice and the 900 ms wait)* | *2 failing checks; red ONLY by a text or member pin* |
 
 ### 62.6 Regression gate
 
@@ -14352,7 +14352,7 @@ files and `%LOCALAPPDATA%\Quill\paint` were not touched (the harness checks `syn
 
 *Round 5 of the follow-up (2026-11-04): the same gate again, from fresh output, on the code and harness of `e3701fa` (the commits after it change documents only; the controls and the wiring mutants ran on `e3701fa`, the 13 harnesses on `e0de003`, which differs from it only in the mutation text of the control `noprune`). The branch started at `b59022f`; `git log` showed no WIP commit after it, so there was nothing from an earlier attempt to diff (62.18). The app 0 warnings 0 errors (`--no-incremental`); all 124 DataSafetyProof controls (the 102 earlier ones and 22 new) and all 9 SaveRepairProof controls, each compiled 0 warnings 0 errors and went red, in one disposable copy under `%TEMP%`; the 83 wiring mutants (the 66 earlier ones, 16 of them re-aimed, and 17 new) in a second disposable copy, run at the same time: the app built with 0 errors for each and every one went red; then the 13 harnesses built fresh with `--no-incremental` and run from that output, DataSafetyProof last from a clean `bin`/`obj` (660 PASS, 0 FAIL, exit 0). PASS lines of the others: CloneRoundTrip 39, ExportRotRoundTrip 37, HandleProof 1, LayerRoundTrip 231, PanelProof 6, PaperProof 5, SaveRepairProof 179, SeatProof 2, TextColourRoundTrip 74, TextRotRoundTrip 25, TrimEngineProof 20, VeilRoundTrip 29 (each exit 0, 0 FAIL lines). A build failure exits non-zero exactly like a failing check, so a control counts as RED only when it compiled with 0 warnings and 0 errors AND failed at least one check; anything else would have failed the gate. The control `noprune` (round 4) did not compile in the first controls run because round 5 changed the prune line it mutates (NOT-A-CONTROL, build error, so it counted as a failure of that run); it was re-aimed at `list.RemoveAll(t => IsGone(t, audioDir))` in `e0de003` and run again on that commit: 0 warnings 0 errors, 5 checks red. `commitkeepall` was re-run on the same commit (18 red; the first run straddled a night of Windows standby). The first positives run showed TrimEngineProof check 8b failing (`Quill not built`): that check compares `WinUIEdit.dll` with the app's own build output, and the gate's copy for the positives had no app built in it (an earlier gate left one there). The gate was changed to build the app in that tree first and the positives were run again from fresh output, all 13 green. The reviewer's `skh10` (K1-K72) was copied, re-mirrored from the round-5 code and run as `skh11` (K1-K73): 136 HOLD, 0 BREAK; the same K1-K72 plus a K73 for the unreachable folder, run against `b59022f`, gave 131 HOLD and 3 BREAK (K61, K62, K73), which reproduces the review. The two surviving mutants of the review (`S_exists_catch_false`, `S_resolve_nopath`) were re-applied to `b59022f`'s DataSafetyProof and again survived (602 PASS, 0 FAIL each); against this code they go red (`pruneunreach`, `resolvenopath`). Owner files: `deviceid.txt` (12 B, SHA-256 prefix a69724e3cc5bbeda24fb) and `synccursors.json` (47 B, f54b9ba957a88c2c7864) keep their size, SHA-256 prefix AND last-write time (2026-11-02 19:25:01) before and after every phase; the snapshot of both library.json files (size and last-write only, never opened), `synccursors.json.bak` and the whole `%LOCALAPPDATA%\Quill` tree is IDENTICAL before and after the gate. Disk stayed above 20 GB; the disposable copies were deleted (logs kept, `scratchpad\dsAfu5\g5_*`); no `Quill.exe` was launched, no screen, mouse or keyboard automation; neither `library.json` nor anything under `%LOCALAPPDATA%\Quill` was touched.*
 
-*Round 6 of the follow-up (2026-11-08 to 2026-11-10): the same gate again, from fresh output, on the code and harness of `1a4591a` (the commits after it change documents only). The branch started at `dc1ab3f`; `git log` showed TWO WIP commits after it (`c953fa9`, the code of this round, and `1a4591a`, its harness): an earlier attempt of this round that was cut off before the documents and the gate. The worktree was clean (no fault left mid-mutation); both commits were diffed and read in full against the brief, the window's wiring read again, and kept unchanged (62.19). That attempt's gate chain was found still running after the machine had slept; it was kept and ran to its end on `1a4591a`, so the controls and the wiring mutants below ran on `1a4591a`; every phase's log was read here, not trusted. The app 0 warnings 0 errors (`--no-incremental`); all 19 DataSafetyProof controls (the 124 of round 5, 1 retired, 19 new; 19 compiled 0 warnings 0 errors and went red) and the 9 SaveRepairProof controls (TBD of 9 red); the 6 wiring mutants (83 earlier, 1 retired, 18 new; 6 red; 6 of them red ONLY by a text or member pin) in a second disposable copy, run at the same time; then the 13 harnesses built fresh with `--no-incremental` and run from that output, DataSafetyProof last from a clean `bin`/`obj` (696 PASS, 0 FAIL, exit 0). TBD A build failure exits non-zero exactly like a failing check, so a control counts as RED only when it compiled with 0 warnings and 0 errors AND failed at least one check; anything else would have failed the gate. The reviewer's `skh11r` (K1-K74) was copied and re-mirrored for the round-6 code (K74 a and b now HOLD, a new K74d for the refused Record press; K74c still holds): TBD; against `dc1ab3f` (the reviewer's own logs `sk_dsAfu9\skh11r_run3.txt`): 137 HOLD, 2 BREAK (K74 a, b). Owner files: `deviceid.txt` and `synccursors.json` TBD Disk stayed above 20 GB; the disposable copies were deleted (logs kept, `scratchpad\dsAfu6\g6_*`); no `Quill.exe` was launched, no screen, mouse or keyboard automation; neither `library.json` nor anything under `%LOCALAPPDATA%\Quill` was touched.*
+*Round 6 of the follow-up (2026-11-08 to 2026-11-09): the same gate again, from fresh output, on the code and harness of `1a4591a` (the commits after it change documents only). The branch started at `dc1ab3f`; `git log` showed TWO WIP commits after it (`c953fa9`, the code of this round, and `1a4591a`, its harness): an earlier attempt of this round that was cut off before the documents and the gate. The worktree was clean (no fault left mid-mutation); both commits were diffed and read in full against the brief, the window's wiring read again, and kept unchanged (62.19). That attempt's gate chain was found still running after the machine had slept; it was kept and ran to its end on `1a4591a`, so the controls and the wiring mutants below ran on `1a4591a`; every phase's log was read here, not trusted. The app 0 warnings 0 errors (`--no-incremental`); all 142 DataSafetyProof controls (the 124 of round 5, 1 retired, 19 new; 142 compiled 0 warnings 0 errors and went red) and the 9 SaveRepairProof controls (9 of 9 red); the 100 wiring mutants (83 earlier, 1 retired, 18 new; 100 red; 92 of them red ONLY by a text or member pin) in a second disposable copy, run at the same time; then the 13 harnesses built fresh with `--no-incremental` and run from that output, DataSafetyProof last from a clean `bin`/`obj` (696 PASS, 0 FAIL, exit 0). PASS lines of the others: CloneRoundTrip 39, ExportRotRoundTrip 37, HandleProof 1, LayerRoundTrip 231, PanelProof 6, PaperProof 5, SaveRepairProof 179, SeatProof 2, TextColourRoundTrip 74 (120 CS0436 warnings from its own Shim.cs, as recorded in 58.12.7), TextRotRoundTrip 25, TrimEngineProof 20, VeilRoundTrip 29 (each exit 0, 0 FAIL lines). A build failure exits non-zero exactly like a failing check, so a control counts as RED only when it compiled with 0 warnings and 0 errors AND failed at least one check; anything else would have failed the gate. **One wiring mutant did not compile in the chain's run** (`k61_noretry_window`: NOT-A-CONTROL, app build 2 errors, so the chain ended with `bad=1`): its mutation text removed the wait argument and left the new `atLaunch` argument in the wait's place, a fault of the mutation script and not of the code (it was written before the snapshot argument existed). It was changed to a named argument (`launchTakes: atLaunch`) and run again alone, in a fresh copy: the app built 0 warnings 0 errors and the harness went red (3 checks, pins only), so all 100 are red. The 13 harnesses were then run AGAIN from a fresh copy with a fresh app build, last (so they are the last thing run, after that re-run): the same numbers, DataSafetyProof 696 PASS, 0 FAIL, exit 0. The reviewer's `skh11r` (K1-K74) was copied and re-mirrored for the round-6 code (K74 a and b now HOLD, a new K74d for the refused Record press; K74c still holds): 140 HOLD, 0 BREAK (K1-K74; K74 a, b, c and d all HOLD) from a fresh build against this code; against `dc1ab3f` (the reviewer's own logs `sk_dsAfu9\skh11r_run3.txt`): 137 HOLD, 2 BREAK (K74 a, b). Owner files: `deviceid.txt` and `synccursors.json` (`deviceid.txt` 12 B, SHA-256 a69724e3cc5bbeda24fb3cc986f9bb8fb12c4b01429a5888db1f5ee416bebd16; `synccursors.json` 47 B, SHA-256 f54b9ba957a88c2c7864b88bfe408e6a29b69172f2aab42d311f551b28251a4c) keep their size, SHA-256 AND last-write time (2026-11-02 19:25:01) before and after every phase of the gate; the snapshot of both `library.json` files (size and last-write only, never opened), `synccursors.json.bak` and the whole `%LOCALAPPDATA%\Quill` tree is IDENTICAL before and after the gate (the guard of `dsAfu4\guard.py`, one snapshot before the chain, compared with a snapshot after the chain and again after the final positives run). Disk stayed above 15 GB; the disposable copies were deleted (logs kept, `scratchpad\dsAfu6\g6_*`); no `Quill.exe` was launched, no screen, mouse or keyboard automation; neither `library.json` nor anything under `%LOCALAPPDATA%\Quill` was touched.*
 
 ### 62.7 NOT ESTABLISHED (needs Windows, a window, or a microphone)
 
@@ -14685,7 +14685,7 @@ The independent review of round 5 (Opus; three attempts were cut off by usage li
 
 **What this round did not change, and why.** No decision beyond the two answers and K74. The recorder's stop, the scan by file name, the veil, the read path, the settings and the notice's words were not touched. Nothing is offered to the user beyond the words (open, use as the recording, delete): still parked (62.9, 2 and 18).
 
-**Honest limits.** The harness proves the book's decision (the truth table of the tail question), the Record press (a busy recorder begins nothing), K74 through the real recorder, the launch-takes-only rule, that "said" is set only by the dismissal, and the confirmed-missing rule against real access-denied files. It does not prove the window's wiring: the three call sites of the tail question, the `atLaunch` snapshot before the first await, the busy press's status and unchecking are held by whole-member and text pins and mutants, **6 of the 6 wiring mutants are red only by such a pin, and every one of this round's 18 new ones is too** unless 62.5 names it as caught by behaviour; pins catch deletion, gross edits and some added calls. **The SCREEN RUN is the wiring gate**: step 20 (n), (p), (q) and step 21. K74 and the session take (o) are NOT reachable by hand; they are headless only. Edges, stated rather than hidden: (a) a stop that hangs for ever keeps the recorder "busy", so every Record press says it is still being finished; closing Quill ends it (the session end stops the recorder with a bound); (b) a take kept off after the launch is told at the next launch, so a user who never relaunches is never told: the owner's ruling; (c) a record on a folder that never comes back stays in `library.json` (about 150 bytes) until the file or the page is removed.
+**Honest limits.** The harness proves the book's decision (the truth table of the tail question), the Record press (a busy recorder begins nothing), K74 through the real recorder, the launch-takes-only rule, that "said" is set only by the dismissal, and the confirmed-missing rule against real access-denied files. It does not prove the window's wiring: the three call sites of the tail question, the `atLaunch` snapshot before the first await, the busy press's status and unchecking are held by whole-member and text pins and mutants, **92 of the 100 wiring mutants are red only by such a pin, and so are 17 of this round's 18 new ones** (the other, `k74_recorder_busy_true`, changes the answer `AudioRecorder` gives while it is busy, which the harness drives through the real recorder, and is caught by behaviour; `k74_recorder_ok_false`, which makes a SUCCESSFUL start answer false, is pin-only, because a successful start runs the platform's own capture, which only Windows can do); pins catch deletion, gross edits and some added calls. **The SCREEN RUN is the wiring gate**: step 20 (n), (p), (q) and step 21. K74 and the session take (o) are NOT reachable by hand; they are headless only. Edges, stated rather than hidden: (a) a stop that hangs for ever keeps the recorder "busy", so every Record press says it is still being finished; closing Quill ends it (the session end stops the recorder with a bound); (b) a take kept off after the launch is told at the next launch, so a user who never relaunches is never told: the owner's ruling; (c) a record on a folder that never comes back stays in `library.json` (about 150 bytes) until the file or the page is removed.
 
 **Owner files.** Neither `library.json` (`Documents\Quill`, `%LOCALAPPDATA%\LectureInk`) nor anything under `%LOCALAPPDATA%\Quill` (paint above all) was opened by this work; every file test ran under a `%TEMP%` folder it made and removed (the access-denied rules the harness sets are on files under that folder and are removed in a `finally`). The size, SHA-256 and last-write time of `deviceid.txt` and `synccursors.json` are in 62.6. Disposable copies were deleted (logs kept). `Quill.exe` was never launched; no screen, mouse or keyboard automation.
 
