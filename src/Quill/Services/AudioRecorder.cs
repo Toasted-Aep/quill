@@ -11,11 +11,11 @@ public class AudioRecorder : IDisposable
 {
     private MediaCapture? _mediaCapture;
     private LowLagMediaRecording? _mediaRecording;
+    // Round 8 (OWNER RULING 2026-11-10): this class is the DEVICE the take state machine (TakeMachine) drives. _isRecording is the device's own
+    // private fact ("a capture is live and must be released"); nothing outside this class decides by it, and the machine never reads it: the
+    // machine's phase is the only answer to "is something starting, recording or stopping". The round-7 busy flag (_starting) is gone: the
+    // machine refuses a second start, and stops a take once and only once.
     private bool _isRecording;
-    // Round 7 (review major K75, orchestrator, no choice): true from the moment a start BEGINS until it has ended (started or failed).
-    // _isRecording turns true only at the END of a start (after InitializeAsync, Prepare and StartAsync, hundreds of milliseconds), so a
-    // second Record press inside that time found the recorder idle and began a second start on the same fields and the same file.
-    private bool _starting;
     private System.Threading.Timer? _timer;
     private DateTime _startTime;
 
@@ -33,11 +33,18 @@ public class AudioRecorder : IDisposable
     // "finished" in the new take's state.
     private object? _generation;
 
-    public bool IsRecording => _isRecording;
+    // Round 8 (OWNER RULING 2026-11-10 item 3): the generation of the recording whose microphone loss is reported; set when a start has
+    // ended, cleared when that recording's capture is released. A capture that fails or hits its limit raises DeviceLost for it once.
+    private object? _liveGeneration;
 
-    /// <summary>Round 7 (K75): a start is in progress (the recorder is not recording yet, and another start must not begin).</summary>
-    public bool IsStarting => _starting;
+    /// <summary>The device's own fact that a capture is live (the harness and <see cref="ElapsedTime"/> read it; no decision of the app does).</summary>
+    public bool IsRecording => _isRecording;
     public long RecordingStartTicks { get; private set; }
+
+    /// <summary>Round 8 (OWNER RULING 2026-11-10 item 3): the microphone was lost while a take recorded (MediaCapture.Failed, or
+    /// RecordLimitationExceeded). Raised on whatever thread the platform uses, for the live recording only, never after its capture was
+    /// released. The machine stops the take at that moment.</summary>
+    public event Action<string>? DeviceLost;
 
     /// <summary>True once the last stop finished the take's file (StopAsync and FinishAsync both completed), even if
     /// releasing the capture afterwards threw or never returned: it is set BEFORE the release starts. It words the crash.log
@@ -79,24 +86,12 @@ public class AudioRecorder : IDisposable
         return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
     }
 
-    /// <summary>Starts a recording to <paramref name="filePath"/>. Round 6 (review major K74): returns TRUE when it started and FALSE when
-    /// the recorder is still busy (a recording, or a stop that has not finished): then it did NOTHING (no file, no state), so the caller must
-    /// not begin a take. It used to return silently, and the window began a phantom take for a file that never got a recording.
-    /// <b>Round 7 (review major K75):</b> the recorder is busy from the moment a start BEGINS, not only once it is recording: a second
-    /// start while one is in progress answers false and does nothing (two starts on one recorder share the capture and the file).</summary>
-    public Task<bool> StartRecordingAsync(string filePath) => StartGuardedAsync(() => StartCoreAsync(filePath));
+    /// <summary>Starts a recording to <paramref name="filePath"/>. Round 8: the machine (TakeMachine) is the only caller and begins at most one
+    /// start at a time, so this has no busy guard of its own (the round-6 and round-7 guards moved there). It throws when the start cannot
+    /// happen; its platform awaits do not return to the caller's thread, so a window that is closing can still wait for it within a bound.</summary>
+    public Task StartRecordingAsync(string filePath) => StartCoreAsync(filePath);
 
-    /// <summary>The busy guard of a start (round 7, K75), with the start itself handed in. <see cref="StartRecordingAsync"/> hands in the
-    /// real platform start; tools/DataSafetyProof hands in a start it can hold open, so the harness drives THIS guard.</summary>
-    internal async Task<bool> StartGuardedAsync(Func<Task<bool>> start)
-    {
-        if (_isRecording || _starting) return false;
-        _starting = true;
-        try { return await start(); }
-        finally { _starting = false; }
-    }
-
-    private async Task<bool> StartCoreAsync(string filePath)
+    private async Task StartCoreAsync(string filePath)
     {
         _generation = new object();
         TakeFinalised = false;
@@ -139,7 +134,7 @@ public class AudioRecorder : IDisposable
 
         try
         {
-            await _mediaCapture.InitializeAsync(settings);
+            await _mediaCapture.InitializeAsync(settings).AsTask().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -149,33 +144,44 @@ public class AudioRecorder : IDisposable
         }
         var capture = _mediaCapture;
         _releaseCapture = capture.Dispose;
+        var generation = _generation;
+        capture.Failed += (_, e) => RaiseDeviceLost(generation, e.Message);
+        capture.RecordLimitationExceeded += _ => RaiseDeviceLost(generation, "the recording limit was exceeded");
 
         // Windows has no MP3 *encoder* for MediaCapture — recording to MP3
         // throws at runtime on most machines. AAC in an .m4a container is the
         // supported, efficient choice (#55).
         var profile = MediaEncodingProfile.CreateM4a(AudioEncodingQuality.Medium);
-        var file = await StorageFile.GetFileFromPathAsync(filePath);
 
+        // Round 8 (audit F9): the file lookup is inside the try, so a lookup that throws (the file removed or locked since the placeholder was
+        // made, the folder gone) releases the capture that was initialised above instead of leaving the microphone held.
         try
         {
-            var recording = await _mediaCapture.PrepareLowLagRecordToStorageFileAsync(profile, file);
+            var file = await StorageFile.GetFileFromPathAsync(filePath).AsTask().ConfigureAwait(false);
+            var recording = await _mediaCapture.PrepareLowLagRecordToStorageFileAsync(profile, file).AsTask().ConfigureAwait(false);
             _mediaRecording = recording;
             _stopStep = async () => await recording.StopAsync();
             _finishStep = async () => await recording.FinishAsync();
-            await recording.StartAsync();
-            
+            await recording.StartAsync().AsTask().ConfigureAwait(false);
+
             _isRecording = true;
             _startTime = DateTime.UtcNow;
             RecordingStartTicks = DateTime.UtcNow.Ticks;
 
             _timer = new System.Threading.Timer(OnTimerTick, null, 1000, 1000);
+            System.Threading.Volatile.Write(ref _liveGeneration, generation);
         }
         catch (Exception)
         {
             try { Cleanup(); } catch { }
             throw;
         }
-        return true;
+    }
+
+    private void RaiseDeviceLost(object? generation, string detail)
+    {
+        if (!ReferenceEquals(System.Threading.Volatile.Read(ref _liveGeneration), generation)) return;
+        try { DeviceLost?.Invoke(detail); } catch { }
     }
 
     private void OnTimerTick(object? state)
@@ -183,9 +189,13 @@ public class AudioRecorder : IDisposable
         ElapsedChanged?.Invoke(ElapsedTime);
     }
 
-    public async Task<TimeSpan> StopRecordingAsync()
+    public async Task<TimeSpan> StopRecordingAsync() => (await StopForTakeAsync()).Duration;
+
+    /// <summary>The platform stop of the current recording, with its OWN report (round 8, audit F13: a take's problem is the take's, never the
+    /// recorder's mutable flag that a newer recording has since reset). The machine calls it once per take. Never throws.</summary>
+    internal async Task<(TimeSpan Duration, RecorderStopReport Report)> StopForTakeAsync()
     {
-        if (!_isRecording) return TimeSpan.Zero;
+        if (!_isRecording) return (TimeSpan.Zero, new RecorderStopReport(false, "there was no live recording to stop"));
 
         var duration = ElapsedTime;
 
@@ -204,7 +214,7 @@ public class AudioRecorder : IDisposable
             TakeFinalised = report.Finalised;
             LastStopProblem = report.Problem;
         }
-        return duration;
+        return (duration, report);
     }
 
     /// <summary>Round 3 (fix-round reviewer, minor 1, K38): after a shutdown stop was ATTEMPTED, whatever its outcome, the
@@ -215,6 +225,7 @@ public class AudioRecorder : IDisposable
     public void MarkStoppedAtShutdown()
     {
         _isRecording = false;   // the recorder counts as stopped
+        System.Threading.Volatile.Write(ref _liveGeneration, null);
         var timer = _timer;
         _timer = null;
         try { timer?.Dispose(); } catch { }
@@ -234,7 +245,12 @@ public class AudioRecorder : IDisposable
         RecordingStartTicks = _startTime.Ticks;
         _generation = new object();
         _isRecording = true;
+        System.Threading.Volatile.Write(ref _liveGeneration, _generation);
     }
+
+    /// <summary>Test seam for tools/DataSafetyProof: the platform reports the microphone lost for the current recording (what MediaCapture.Failed
+    /// does), through the same guard the real event goes through.</summary>
+    internal void RaiseDeviceLostForTest(string detail) => RaiseDeviceLost(System.Threading.Volatile.Read(ref _liveGeneration), detail);
 
     /// <summary>Releases the timer and the capture. The fields are cleared FIRST, so even if a dispose throws the recorder
     /// is stopped and clean; the capture is disposed even if the timer's dispose threw; the first exception is
@@ -246,6 +262,7 @@ public class AudioRecorder : IDisposable
         if (ReferenceEquals(_generation, generation))
         {
             _isRecording = false;
+            System.Threading.Volatile.Write(ref _liveGeneration, null);
             _timer = null;
             _mediaRecording = null;
             _mediaCapture = null;

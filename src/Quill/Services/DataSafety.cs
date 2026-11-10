@@ -494,127 +494,462 @@ public static class TakeCommit
     }
 }
 
+/// <summary>Round 8 (OWNER RULING 2026-11-10: replace the flags with ONE per-take state machine). The phases of ONE take. <see cref="Idle"/>
+/// is "no take" (the machine's phase when nothing is starting, recording or stopping); <see cref="Decided"/> is the take's last
+/// phase (linked, kept off, discarded, or its start failed).</summary>
+public enum TakePhase { Idle, Starting, Recording, Stopping, Decided }
+
+/// <summary>Why a take was asked to stop. Only the FIRST request of a take counts (it words the status line); every later request,
+/// from any entry point, joins the same stop.</summary>
+public enum StopReason { Button, PageSwitch, PageDelete, WindowClose, SessionEnd, MicLost }
+
+/// <summary>How a take was decided. <see cref="Left"/> is a take a shutdown did not commit and whose file was kept.</summary>
+public enum TakeOutcome { Pending, Committed, KeptOff, Discarded, StartFailed, Left }
+
+/// <summary>What the platform stop of a take reported: its length and its OWN report (never the recorder's mutable flags).</summary>
+public readonly record struct PlatformStopResult(TimeSpan Duration, RecorderStopReport Report);
+
+/// <summary>Round 8: everything the user sees of the recorder, as ONE value. The window's Render(view) writes the Record button, the red dot,
+/// the live ink tick, the timer, the status line and the dial's record cell from it and from nothing else; no continuation sets those
+/// directly. <see cref="ButtonOn"/> is true while the take starts (and no stop was asked) or records; <see cref="DotRecording"/> while the
+/// device runs (recording or stopping); <see cref="LiveTicks"/> is the take's start tick while the device runs; <see cref="Status"/> is the
+/// last line the machine said and <see cref="StatusSerial"/> counts the lines, so the window shows each exactly once.</summary>
+public readonly record struct TakeView(TakePhase Phase, bool ButtonOn, bool DotRecording, long? LiveTicks, TimeSpan Elapsed, string? Status, int StatusSerial)
+{
+    /// <summary>The tick the canvas syncs ink by: the live take's while one runs, else the page's recording (playback), else none. A playback
+    /// continuation that finishes late can therefore never overwrite a newer take's tick (audit F8).</summary>
+    public long? SurfaceTicks(long? playbackTicks) => LiveTicks ?? playbackTicks;
+}
+
+/// <summary>Round 8: what the window gives the machine. Everything defaults to a harmless no-op so tools/DataSafetyProof supplies only what it
+/// observes. <see cref="Render"/>, <see cref="KeepOff"/>, <see cref="Changed"/>, <see cref="Note"/> and <see cref="Decided"/> are called while
+/// the machine holds its lock and must not call back into it.</summary>
+public sealed class TakeHost
+{
+    /// <summary>The file a new take on a page records to (the window creates the audio folder here: a folder that cannot be created is a
+    /// failed start with a status line, audit F6).</summary>
+    public Func<NotePage, string> PathFor { get; init; } = _ => throw new InvalidOperationException("no PathFor");
+    /// <summary>The platform start. Null: the recorder's real start. tools/DataSafetyProof hands in a start it can hold open.</summary>
+    public Func<string, Task>? StartDevice { get; init; }
+    public Action<TakeView> Render { get; init; } = _ => { };
+    public Func<string, bool> HasContent { get; init; } = AudioRecorder.HasAudioContent;
+    public Action<string> DeleteFile { get; init; } = p => { if (File.Exists(p)) File.Delete(p); };
+    /// <summary>The durable record of a take kept off its page (KeptOffNotice.Keep and the save).</summary>
+    public Action<NotePage, string> KeepOff { get; init; } = (_, _) => { };
+    /// <summary>The model changed (the window schedules the save).</summary>
+    public Action Changed { get; init; } = () => { };
+    public Action<string> Note { get; init; } = _ => { };
+    /// <summary>Runs an action on the UI thread (the microphone-lost event arrives on another thread).</summary>
+    public Action<Action> Post { get; init; } = a => a();
+    /// <summary>Runs the platform stop off the UI thread (audit F12: the release no longer runs on it).</summary>
+    public Func<Func<Task<PlatformStopResult>>, Task<PlatformStopResult>> RunOffUi { get; init; } = f => Task.Run(f);
+    /// <summary>A take was decided by an ordinary stop (not at a shutdown).</summary>
+    public Action<RecordingTake> Decided { get; init; } = _ => { };
+}
+
 /// <summary>Round 5 (review major K62; orchestrator, no choice): ONE recording take, with the page, the file and the start tick it
 /// was recorded with, fixed when it began, and a flag that says whether it has been DECIDED yet (linked, kept off or discarded).
 /// A take is decided exactly once, by whichever path gets there first (a Stop, a page switch, a close, a session end);
 /// <see cref="TryDecide"/> is true for that one caller only. The object itself is the recording's generation: a newer take is a
-/// different object.</summary>
+/// different object. <b>Round 8:</b> the take also carries its PHASE and its single <see cref="Decision"/> task; the machine
+/// (<see cref="TakeMachine"/>) is the only writer.</summary>
 public sealed class RecordingTake
 {
     private int _decided;
+    private int _phase = (int)TakePhase.Starting;
+    internal int StartHandled;
+    internal int KeptOffRecorded;
+    internal DateTime StartedUtc;
+    internal TimeSpan Frozen;
+    internal Task? DeviceStart;
+    internal Task<PlatformStopResult>? PlatformStop;
+    internal readonly TaskCompletionSource DecisionSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public RecordingTake(NotePage page, string path, long startTicks) { Page = page; Path = path; StartTicks = startTicks; }
     public NotePage Page { get; }
     public string Path { get; }
-    public long StartTicks { get; }
+    /// <summary>The recorder's start tick: set when the start has ended (0 before).</summary>
+    public long StartTicks { get; internal set; }
     public bool Decided => System.Threading.Volatile.Read(ref _decided) != 0;
     /// <summary>True exactly once, for the caller that decides this take; false for every later caller.</summary>
     public bool TryDecide() => System.Threading.Interlocked.Exchange(ref _decided, 1) == 0;
+
+    public TakePhase Phase { get => (TakePhase)System.Threading.Volatile.Read(ref _phase); internal set => System.Threading.Volatile.Write(ref _phase, (int)value); }
+    /// <summary>The reason of the FIRST stop request; null while none was made.</summary>
+    public StopReason? Reason { get; internal set; }
+    public bool StopRequested => Reason != null;
+    /// <summary>True from the moment the platform start has ended until the take is decided (the device runs, or is being stopped).</summary>
+    public bool DeviceRunning { get; internal set; }
+    /// <summary>The file already held audio when the take began (then a failed start never deletes it).</summary>
+    public bool OccupiedBefore { get; internal set; }
+    public TakeOutcome Outcome { get; internal set; }
+    /// <summary>Completes when the take is decided; the SAME task for every stop request, whoever makes it.</summary>
+    public Task Decision => DecisionSource.Task;
 }
 
-/// <summary>Round 5 (review major K62): the window's "take being captured". Before this, a Stop that returned late (the stop hung in
-/// FinishAsync, a session end in a process that survived kept the take off, the user recorded a NEW take, and then the old Stop
-/// came back) read <c>_recordingPage</c> / <c>_recordingPath</c> AFTER its await, so it classified, linked and forgot the NEWER take
-/// with the old stop's verdict. Now every stop takes the <see cref="RecordingTake"/> at the click (<see cref="Current"/>, before
-/// it awaits anything) and settles THAT take with <see cref="Settle"/>: a take that was already decided is left alone, and the book
-/// forgets the take only while it is still the current one, so a newer take is never nulled. The recorder's own flag
-/// (<c>TakeFinalised</c>) belongs to the CURRENT recording only, so <see cref="FinishFailedFor"/> counts the finish of a take that
-/// is no longer the current one as failed (the safe direction: the file stays, the page keeps its good recording, the take is
-/// announced once).
+/// <summary>Round 8 (OWNER RULING 2026-11-10): the ONE owner of "is something starting, recording or stopping". Seven rounds each found one more
+/// timing gap because that question had two owners (the take book and the recorder), neither knew a take was STARTING or STOPPING, every entry
+/// point inferred the phase from the recorder's IsRecording (false while starting, true while stopping), and the UI was written by whichever
+/// continuation finished last. Now there is ONE take at a time, with a phase, and:
 ///
-/// <para><b>Round 6 (review major K74; orchestrator, no choice).</b> The Stop click had the guard, the page-switch stop did not: a
-/// page-switch stop that returned late ran its UI tail (button off, red dot, live ink tick cleared) over a newer take that was
-/// recording, and the next press then began a phantom take (the recorder returns silently while it is busy). Now every stop asks
-/// <see cref="StopTailMayRun"/> before it touches the UI, and a Record press begins a take only when the recorder says it started
-/// (<see cref="BeginRecordingAsync"/>). A late stop still decides its OWN take (<see cref="Settle"/>, once) and nothing of a newer one.
-/// (<c>Forget</c> is gone: the window always settled the specific take, so it was dead code.)</para></summary>
-public sealed class TakeBook
+/// <para><b>Phases.</b> Idle (no take) -> Starting (the platform start is in flight) -> Recording -> Stopping (the platform stop is in flight)
+/// -> Decided (the take is linked to its page, kept off it, discarded, or its start failed; the machine is Idle again). A request to stop
+/// made while Starting is remembered, and the take stops the moment it has started (OWNER RULING 2026-11-10: STOP WINS).</para>
+///
+/// <para><b>One idempotent stop.</b> <see cref="RequestStop"/> may be called by any entry point in any phase: the Record/Stop button, a page
+/// switch, deleting a page, the window closing, a Windows session end, the microphone being lost. The FIRST request starts the take's single
+/// stop-and-decide; every later request gets the SAME <see cref="RecordingTake.Decision"/> task and runs no second platform stop, no second
+/// Cleanup and no second decision. A take is decided exactly once (<see cref="RecordingTake.TryDecide"/>), with the page, the file and the
+/// tick it began with. The shutdown paths (<see cref="StopForShutdown"/>) wait, within their bounds, on the same platform stop.</para>
+///
+/// <para><b>One start at a time.</b> A Record press while a take is Starting, Recording (that press is a stop) or Stopping begins nothing:
+/// while a stop is requested it says <see cref="BusyStatus"/>, so two takes never share a file.</para>
+///
+/// <para><b>One Render.</b> Every transition calls <see cref="TakeHost.Render"/> with a <see cref="TakeView"/>; nothing else writes the
+/// Record button, the dot, the live ink tick, the timer or the status line. The recorder (<see cref="AudioRecorder"/>) is the device this
+/// machine drives; its own flags are the device's private business and nothing here decides by them.</para>
+///
+/// <para>Thread rules: every state change is under one lock; the machine's own continuations run on the caller's context (the window's UI
+/// thread); the platform start and stop run off it, so a blocked UI thread (a close) can still wait on them within a bound.</para></summary>
+public sealed class TakeMachine
 {
-    /// <summary>The take being captured, or null.</summary>
-    public RecordingTake? Current { get; private set; }
+    /// <summary>What the window says when a Record press arrives while a stop is already requested or running. One wording for a start
+    /// being stopped and for a stop in flight (a different one for the starting case is PARKED for the owner).</summary>
+    public const string BusyStatus = "The last recording is still being finished. Try again in a moment.";
 
-    /// <summary>A new recording started: a new take, and the current one from now on. An earlier take that is still undecided stays
-    /// undecided: its own stop settles it.</summary>
-    public RecordingTake Begin(NotePage page, string path, long startTicks) => Current = new RecordingTake(page, path, startTicks);
+    /// <summary>PARKED FOR THE OWNER (OWNER RULING 2026-11-10 item 3 fixes the behaviour, the wording is a default): the microphone was lost.</summary>
+    public const string MicLostKept = "The microphone was lost. The recording was stopped and kept.";
+    public const string MicLostEmpty = "The microphone was lost. Nothing was captured.";
+    public const string MicLostKeptOff = "The microphone was lost, and the recording could not be finished, so this page keeps the recording it already had. The new take is still in the audio folder; Quill tells you about it once, the next time it starts.";
+    public const string KeptOffStatus = "The recording could not be finished, so this page keeps the recording it already had. The new take is still in the audio folder; Quill tells you about it once, the next time it starts.";
 
-    public bool IsCurrent(RecordingTake? take) => take != null && ReferenceEquals(Current, take);
+    private readonly object _lock = new();
+    private readonly AudioRecorder _device;
+    private readonly TakeHost _host;
+    private RecordingTake? _current;
+    private RecordingTake? _last;
+    private string? _status;
+    private int _statusSerial;
 
-    /// <summary>The caller that decides <paramref name="take"/>: returns it when this is the first to decide it, otherwise null (it
-    /// was decided already, or there is no take). The book forgets it only while it is still the current take.</summary>
-    public RecordingTake? Settle(RecordingTake? take)
+    public TakeMachine(AudioRecorder device, TakeHost host)
     {
-        if (take == null || !take.TryDecide()) return null;
-        if (ReferenceEquals(Current, take)) Current = null;
-        return take;
+        _device = device;
+        _host = host;
+        _device.DeviceLost += OnDeviceLost;
     }
 
-    private int _startsInFlight;
+    /// <summary>The take that is starting, recording or stopping, or null (Idle).</summary>
+    public RecordingTake? Current { get { lock (_lock) return _current; } }
 
-    /// <summary>Round 6 (review major K74): true while a Record press is starting a recording (it awaits the recorder). The take that is
-    /// about to begin has no <see cref="Current"/> yet, so a late stop's tail must hold off then too.</summary>
-    public bool StartInFlight => System.Threading.Volatile.Read(ref _startsInFlight) > 0;
+    /// <summary>The take decided last (kept for the harness and the window's logs).</summary>
+    public RecordingTake? Last { get { lock (_lock) return _last; } }
 
-    /// <summary>What the window says when the Record button is pressed while the recorder is still busy: with a stop that has not
-    /// finished, or (round 7, K75) with a start that has not finished. One wording for both (a different one for the starting case is
-    /// PARKED for the owner).</summary>
-    public const string RecorderBusyStatus = "The last recording is still being finished. Try again in a moment.";
+    public TakePhase Phase { get { lock (_lock) return _current?.Phase ?? TakePhase.Idle; } }
 
-    private int _stopWished;
+    public TakeView View { get { lock (_lock) return BuildView(); } }
 
-    /// <summary>Round 7 (review major K75, OWNER RULING 2026-11-10 "stop wins"): the Stop press arrived while a start is still in flight
-    /// (the microphone is warming up and there is no take to stop yet). Returns true when it was noted: the window then does nothing
-    /// else for this press, and stops the take the moment the start has ended (<see cref="ConsumeStopWish"/>), so the second or so it
-    /// caught is settled like any short recording. Returns false when no start is in flight (the Stop press stops the current take).</summary>
-    public bool WishStopWhileStarting()
+    /// <summary>Renders the current state now (the window calls it when something Render shows changed without a transition).</summary>
+    public void Refresh() { lock (_lock) RenderLocked(); }
+
+    /// <summary>One tick of the recorder's timer: the elapsed time is rendered while a take records, never otherwise.</summary>
+    public void OnTick() { lock (_lock) { if (_current?.Phase == TakePhase.Recording) RenderLocked(); } }
+
+    // ---- the entry points ------------------------------------------------------------------------------------------------
+
+    /// <summary>The Record button and the dial's record cell. Idle: begins a take on <paramref name="page"/> (null page: nothing begins and
+    /// the button is rendered off, audit F7). Starting or Recording: this press is a STOP (stop wins). A stop already requested or in flight:
+    /// begins nothing and says <see cref="BusyStatus"/>. The task ends when the start has ended (a begin) or the take is decided (a stop).</summary>
+    public Task Press(NotePage? page)
     {
-        if (!StartInFlight) return false;
-        System.Threading.Volatile.Write(ref _stopWished, 1);
-        return true;
+        lock (_lock)
+        {
+            var t = _current;
+            if (t == null)
+            {
+                if (page == null) { RenderLocked(); return Task.CompletedTask; }
+                return BeginLocked(page);
+            }
+            if (t.StopRequested || t.Phase == TakePhase.Stopping)
+            {
+                Say(BusyStatus);
+                RenderLocked();
+                return Task.CompletedTask;
+            }
+            RequestStopLocked(t, StopReason.Button);
+            return t.Decision;
+        }
     }
 
-    /// <summary>Round 7 (K75): true exactly once after <see cref="WishStopWhileStarting"/> noted a Stop press, for whoever asks first
-    /// (the Start branch once its start has ended, or a Stop click that finds the take first); false otherwise. A start that fails or
-    /// is refused clears the wish, so it never stops a later take.</summary>
-    public bool ConsumeStopWish() => System.Threading.Interlocked.Exchange(ref _stopWished, 0) != 0;
-
-    /// <summary>Round 6 (review major K74): the Record press. Starts the recording through <paramref name="start"/> (the recorder's
-    /// StartRecordingAsync: true when it started, false when it is still busy and did NOTHING) and only then begins the take.
-    /// Returns the new take, or null when the recorder was busy: then the book is not touched at all (before this, a phantom take
-    /// was begun for a file that never got a recording, and the press after it stopped the real recorder and discarded the phantom).
-    /// <see cref="StartInFlight"/> holds while it awaits. An exception from <paramref name="start"/> reaches the caller, with the
-    /// flag cleared.
-    ///
-    /// <para><b>Round 7 (review major K75; orchestrator, no choice):</b> only ONE start is ever in flight. A press that arrives while
-    /// another press is still starting begins NOTHING: it returns null without calling <paramref name="start"/> and without touching the
-    /// book or the flag (before this, the second start began on the same recorder and the same 0-byte placeholder file, and the first
-    /// take was replaced as the current one and never decided).</para></summary>
-    public async Task<RecordingTake?> BeginRecordingAsync(NotePage page, string path, Func<Task<bool>> start, Func<long> startTicks)
+    /// <summary>The ONE stop. Null when no take is starting, recording or stopping. Otherwise the take's single stop-and-decide task: the first
+    /// request starts it (Recording) or notes it (Starting: the take stops the moment it has started); every later request, in any phase, is
+    /// answered with the same task and does nothing else.</summary>
+    public Task? RequestStop(StopReason reason)
     {
-        if (System.Threading.Interlocked.CompareExchange(ref _startsInFlight, 1, 0) != 0) return null;
-        System.Threading.Volatile.Write(ref _stopWished, 0);
-        RecordingTake? begun = null;
+        lock (_lock)
+        {
+            var t = _current;
+            if (t == null) return null;
+            RequestStopLocked(t, reason);
+            return t.Decision;
+        }
+    }
+
+    /// <summary>The window closes or the Windows session ends: the take is decided before the process goes, within <paramref name="timeoutMs"/>
+    /// in all, on the SAME platform stop as every other request (never a second one). A start still in flight is waited for, then stopped
+    /// (stop wins); what cannot be finished in time is decided from its file (<see cref="RecordingShutdown"/>) or, if the start itself has not
+    /// ended, recorded as kept off for the next launch. Blocks the calling (UI) thread for at most the bound. Never throws.</summary>
+    public ShutdownTakeVerdict StopForShutdown(StopReason reason, int timeoutMs)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        RecordingTake? t;
+        lock (_lock)
+        {
+            t = _current;
+            if (t == null) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, false);
+            RequestStopLocked(t, reason);
+        }
         try
         {
-            if (!await start()) return null;
-            return begun = Begin(page, path, startTicks());
+            if (t.Phase == TakePhase.Starting)
+            {
+                bool ended;
+                try { ended = t.DeviceStart!.Wait(Math.Max(0, timeoutMs)); } catch { ended = true; }
+                if (!ended) return AbandonStart(t);
+                lock (_lock) OnStartedLocked(t, FailureOf(t.DeviceStart!));
+                if (t.Outcome == TakeOutcome.StartFailed) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);
+            }
+            lock (_lock) { if (t.PlatformStop == null && !t.Decided) BeginPlatformStopLocked(t); }
+            int left = Math.Max(0, timeoutMs - (int)sw.ElapsedMilliseconds);
+            var verdict = RecordingShutdown.Run(
+                recorderRunning: t.DeviceRunning,
+                takePending: true,
+                takeName: System.IO.Path.GetFileName(t.Path),
+                elapsedBeforeStop: t.Phase == TakePhase.Stopping ? t.Frozen : DateTime.UtcNow - t.StartedUtc,
+                startStop: () => t.PlatformStop is { } shared ? Unwrap(shared) : Task.FromResult(TimeSpan.Zero),
+                takeFinalised: () => _device.TakeFinalised,
+                takeHasContent: () => _host.HasContent(t.Path),
+                stillRecording: () => false,
+                stopProblem: () => _device.LastStopProblem,
+                pageRecording: () => t.Page.AudioFile is { } earlier && !string.IsNullOrWhiteSpace(earlier) && earlier != t.Path && _host.HasContent(earlier)
+                    ? System.IO.Path.GetFileName(earlier) : null,
+                markRecorderStopped: () => _device.MarkStoppedAtShutdown(),
+                forgetTake: () => { lock (_lock) DecideLeftLocked(t); },
+                timeoutMs: left,
+                note: _host.Note,
+                keptOff: () => { lock (_lock) { t.KeptOffRecorded = 1; _host.KeepOff(t.Page, t.Path); } });
+            if (verdict.Action == ShutdownTakeAction.Commit) lock (_lock) DecideLocked(t, verdict.Duration, finishFailed: false, problem: null, atSessionEnd: true);
+            return verdict;
         }
-        finally
+        catch (Exception ex)
         {
-            if (begun == null) System.Threading.Volatile.Write(ref _stopWished, 0);
-            System.Threading.Interlocked.Decrement(ref _startsInFlight);
+            try { _host.Note($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+            return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);
         }
     }
 
-    /// <summary>Round 6 (review major K74; orchestrator, no choice): whether the UI tail of a stop that has just returned (the Record
-    /// button off, the red dot, the live ink tick, the page-switch player reset) may run. It may not when a newer recording is running
-    /// (<paramref name="recorderRunning"/>), is starting (<see cref="StartInFlight"/>) or is the book's current take: that tail would
-    /// switch off the button, the dot and the ink sync of a take that is recording. Ask it right after the stop returns, before the commit
-    /// settles the take; <paramref name="stopped"/> is the take the stop was asked to end, captured at the click.</summary>
-    public bool StopTailMayRun(RecordingTake? stopped, bool recorderRunning) =>
-        !recorderRunning && !StartInFlight && (Current == null || ReferenceEquals(Current, stopped));
+    // ---- the machine ------------------------------------------------------------------------------------------------------
 
-    /// <summary>Whether the finish of <paramref name="take"/> counts as failed, given the recorder's flag: the flag is this take's only
-    /// while it is the current one.</summary>
-    public bool FinishFailedFor(RecordingTake? take, bool recorderFinalised) => !IsCurrent(take) || !recorderFinalised;
+    private Task BeginLocked(NotePage page)
+    {
+        string path;
+        try { path = _host.PathFor(page); }
+        catch (Exception ex)
+        {
+            Say($"Failed to start recording: {ex.Message}");
+            RenderLocked();
+            return Task.CompletedTask;
+        }
+        var t = new RecordingTake(page, path, 0) { OccupiedBefore = SafeHasContent(path) };
+        _current = t;
+        RenderLocked();
+        try { t.DeviceStart = (_host.StartDevice ?? (p => _device.StartRecordingAsync(p)))(path); }
+        catch (Exception ex) { t.DeviceStart = Task.FromException(ex); }
+        return StartFlowAsync(t);
+    }
+
+    private async Task StartFlowAsync(RecordingTake t)
+    {
+        Exception? failure = null;
+        try { await t.DeviceStart!; } catch (Exception ex) { failure = ex; }
+        lock (_lock) OnStartedLocked(t, failure);
+    }
+
+    private static Exception? FailureOf(Task done) =>
+        done.IsFaulted ? done.Exception!.GetBaseException() : done.IsCanceled ? new OperationCanceledException() : null;
+
+    /// <summary>The platform start has ended (<paramref name="failure"/> null: it started). Handled once, by whoever gets here first (the
+    /// start's own continuation, or a shutdown that waited for it).</summary>
+    private void OnStartedLocked(RecordingTake t, Exception? failure)
+    {
+        if (System.Threading.Interlocked.Exchange(ref t.StartHandled, 1) != 0) return;
+        if (t.Decided) return;   // a shutdown gave up on this start
+        if (failure != null)
+        {
+            t.TryDecide();
+            t.Outcome = TakeOutcome.StartFailed;
+            t.Phase = TakePhase.Decided;
+            if (ReferenceEquals(_current, t)) _current = null;
+            _last = t;
+            // audit F11 (Argon): a start that failed leaves no half-written file behind, unless the file held audio before this take began
+            if (!t.OccupiedBefore) { try { _host.DeleteFile(t.Path); } catch { } }
+            Say($"Failed to start recording: {failure.Message}");
+            RenderLocked();
+            t.DecisionSource.TrySetResult();
+            return;
+        }
+        t.StartTicks = _device.RecordingStartTicks;
+        t.StartedUtc = DateTime.UtcNow;
+        t.DeviceRunning = true;
+        t.Phase = TakePhase.Recording;
+        if (t.StopRequested) { BeginPlatformStopLocked(t); return; }   // STOP WINS: the second it caught is settled like any short recording
+        Say(t.Page.AudioFile != null && t.Path != t.Page.AudioFile
+            ? "Recording a new take… the existing recording is kept."
+            : "Recording started…");
+        RenderLocked();
+    }
+
+    private void RequestStopLocked(RecordingTake t, StopReason reason)
+    {
+        if (t.StopRequested) return;   // a later request joins the first one's stop
+        t.Reason = reason;
+        if (t.Phase == TakePhase.Recording) BeginPlatformStopLocked(t);
+        else RenderLocked();           // Starting: remembered; the take stops the moment it has started
+    }
+
+    private void BeginPlatformStopLocked(RecordingTake t)
+    {
+        t.Phase = TakePhase.Stopping;
+        t.Frozen = DateTime.UtcNow - t.StartedUtc;
+        RenderLocked();
+        try
+        {
+            t.PlatformStop = _host.RunOffUi(async () =>
+            {
+                var (duration, report) = await _device.StopForTakeAsync();
+                return new PlatformStopResult(duration, report);
+            });
+        }
+        catch (Exception ex)
+        {
+            t.PlatformStop = Task.FromResult(new PlatformStopResult(TimeSpan.Zero, new RecorderStopReport(false, $"starting the stop threw: {ex.GetType().Name}: {ex.Message}")));
+        }
+        _ = FinishStopAsync(t);
+    }
+
+    private async Task FinishStopAsync(RecordingTake t)
+    {
+        PlatformStopResult result;
+        try { result = await t.PlatformStop!; }
+        catch (Exception ex) { result = new PlatformStopResult(TimeSpan.Zero, new RecorderStopReport(false, $"stopping the recording threw: {ex.GetType().Name}: {ex.Message}")); }
+        lock (_lock) DecideLocked(t, result.Duration, finishFailed: !result.Report.Finalised, problem: result.Report.Problem, atSessionEnd: false);
+    }
+
+    private static async Task<TimeSpan> Unwrap(Task<PlatformStopResult> shared) => (await shared.ConfigureAwait(false)).Duration;
+
+    /// <summary>The take's one decision: link it, keep it off its page, or discard it (<see cref="TakeCommit.Apply"/>), say so, render, and
+    /// complete <see cref="RecordingTake.Decision"/>. The first caller wins; any later one finds the take decided and does nothing.</summary>
+    private void DecideLocked(RecordingTake t, TimeSpan duration, bool finishFailed, string? problem, bool atSessionEnd)
+    {
+        if (!t.TryDecide()) return;
+        TakeCommitResult done;
+        try
+        {
+            done = TakeCommit.Apply(t.Page, t.Path, t.StartTicks, _host.HasContent, _host.DeleteFile, atSessionEnd, finishFailed);
+        }
+        catch (Exception ex)
+        {
+            done = new TakeCommitResult(TakeCommitKind.NoTake, false, null, false);
+            Say($"Error saving recording: {ex.Message}");
+        }
+        bool mic = t.Reason == StopReason.MicLost;
+        string? words = null;
+        switch (done.Kind)
+        {
+            case TakeCommitKind.KeptOff:
+                t.Outcome = TakeOutcome.KeptOff;
+                t.KeptOffRecorded = 1;
+                try { _host.KeepOff(t.Page, t.Path); } catch { }
+                try { _host.Note(TakeCommit.KeptOffLine(System.IO.Path.GetFileName(t.Path) ?? "", System.IO.Path.GetFileName(done.Previous) ?? "", problem)); } catch { }
+                words = mic ? MicLostKeptOff : KeptOffStatus;
+                break;
+            case TakeCommitKind.Discarded:
+                t.Outcome = TakeOutcome.Discarded;
+                words = mic ? MicLostEmpty : done.HadRecording ? "Nothing was captured — the existing recording is unchanged." : "Nothing was captured.";
+                break;
+            case TakeCommitKind.Committed:
+                t.Outcome = TakeOutcome.Committed;
+                try { _host.Changed(); } catch { }
+                words = mic ? MicLostKept
+                    : done.Replaced
+                        ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(done.Previous)}."
+                        : $"Recording saved ({duration.TotalSeconds:F0}s).";
+                break;
+        }
+        FinishLocked(t, words);
+        if (!atSessionEnd) { try { _host.Decided(t); } catch { } }
+    }
+
+    /// <summary>A shutdown left the take: nothing is committed and its file stays (kept off for the next launch when the verdict said so).</summary>
+    private void DecideLeftLocked(RecordingTake t)
+    {
+        if (!t.TryDecide()) return;
+        t.Outcome = t.KeptOffRecorded != 0 ? TakeOutcome.KeptOff : TakeOutcome.Left;
+        FinishLocked(t, null);
+    }
+
+    /// <summary>A start that had not ended within the shutdown's bound: the take is decided as kept off, for the next launch to tell (its file
+    /// may hold audio by then; the next launch's scan and notice look at the file).</summary>
+    private ShutdownTakeVerdict AbandonStart(RecordingTake t)
+    {
+        lock (_lock)
+        {
+            if (!t.TryDecide()) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);
+            t.KeptOffRecorded = 1;
+            t.Outcome = TakeOutcome.KeptOff;
+            try { _host.KeepOff(t.Page, t.Path); } catch { }
+            try { _host.Note($"audio: the recording was still starting at shutdown; {System.IO.Path.GetFileName(t.Path)} is recorded as kept off, so the next launch looks at it"); } catch { }
+            FinishLocked(t, null);
+            return new ShutdownTakeVerdict(ShutdownTakeAction.Leave, TimeSpan.Zero, true);
+        }
+    }
+
+    private void FinishLocked(RecordingTake t, string? words)
+    {
+        t.DeviceRunning = false;
+        t.Phase = TakePhase.Decided;
+        if (ReferenceEquals(_current, t)) _current = null;
+        _last = t;
+        if (words != null) Say(words);
+        RenderLocked();
+        t.DecisionSource.TrySetResult();
+    }
+
+    /// <summary>The microphone was lost (the recorder raised it, on any thread): the take stops at that moment, what was caught stays on the
+    /// page, and the status line says so (OWNER RULING 2026-11-10 item 3; the wording is PARKED).</summary>
+    private void OnDeviceLost(string detail)
+    {
+        try { _host.Note("audio: the microphone was lost: " + detail); } catch { }
+        try
+        {
+            _host.Post(() => { lock (_lock) { var t = _current; if (t != null) RequestStopLocked(t, StopReason.MicLost); } });
+        }
+        catch { }
+    }
+
+    private void Say(string words) { _status = words; _statusSerial++; }
+
+    private void RenderLocked() { try { _host.Render(BuildView()); } catch { } }
+
+    private bool SafeHasContent(string path) { try { return _host.HasContent(path); } catch { return true; } }
+
+    private TakeView BuildView()
+    {
+        var t = _current;
+        if (t == null) return new TakeView(TakePhase.Idle, false, false, null, TimeSpan.Zero, _status, _statusSerial);
+        bool on = t.Phase == TakePhase.Recording || (t.Phase == TakePhase.Starting && !t.StopRequested);
+        TimeSpan elapsed = t.Phase == TakePhase.Recording ? DateTime.UtcNow - t.StartedUtc : t.Phase == TakePhase.Stopping ? t.Frozen : TimeSpan.Zero;
+        return new TakeView(t.Phase, on, t.DeviceRunning, t.DeviceRunning ? t.StartTicks : null, elapsed, _status, _statusSerial);
+    }
 }
 
 /// <summary>Finding 8: a save that <c>File.Replace</c> could not land is PARKED
@@ -1070,16 +1405,35 @@ public static class KeptOffNotice
     public static HashSet<KeptOffTake> TakesAtLaunch(Library? lib) =>
         lib?.KeptOffTakes == null ? new HashSet<KeptOffTake>() : new HashSet<KeptOffTake>(lib.KeptOffTakes.Where(t => t != null));
 
-    /// <summary>What is due to be said NOW: every entry not yet announced whose file is still there with content, whose page still
-    /// exists, and that the page does not link (a take the page links is not kept off anything). With <paramref name="launchTakes"/>
-    /// only those records (round 6, OWNER ANSWER 2026-11-08: a take kept off during this session is told at the next launch only).
-    /// Null when there is nothing. Writes nothing.</summary>
-    public static Plan? Prepare(Library? lib, string audioDir, HashSet<KeptOffTake>? launchTakes = null)
+    /// <summary>Round 8 (audit F4b; ORCHESTRATOR DEFAULT 2026-11-10, the exact words are PARKED for the owner): finds the page of a record in the
+    /// trash (a page, or a page inside a trashed section or notebook). Null when it is not there.</summary>
+    private static NotePage? FindPageInTrash(IEnumerable<TrashEntry>? trashed, Guid id)
+    {
+        if (trashed == null) return null;
+        foreach (var e in trashed)
+        {
+            if (e == null) continue;
+            if (e.Page != null && e.Page.Id == id) return e.Page;
+            foreach (var sec in e.Section != null ? new[] { e.Section } : e.Notebook?.Sections?.ToArray() ?? Array.Empty<Section>())
+                foreach (var page in sec?.Pages ?? new List<NotePage>())
+                    if (page != null && page.Id == id) return page;
+        }
+        return null;
+    }
+
+    /// <summary>What is due to be said NOW: every entry not yet announced whose file is still there with content and that the page does not
+    /// link (a take the page links is not kept off anything). With <paramref name="launchTakes"/> only those records (round 6, OWNER ANSWER
+    /// 2026-11-08: a take kept off during this session is told at the next launch only). <b>Round 8 (audit F4b; ORCHESTRATOR DEFAULT, the
+    /// owner may overrule it, the words are PARKED):</b> a record whose page is in the trash (<paramref name="trashed"/>) or gone is STILL told:
+    /// it names the page and says it is in the trash, or says the page no longer exists, and names the file (before this it was skipped for
+    /// ever while its file stayed). Null when there is nothing. Writes nothing.</summary>
+    public static Plan? Prepare(Library? lib, string audioDir, HashSet<KeptOffTake>? launchTakes = null, IEnumerable<TrashEntry>? trashed = null)
     {
         var list = lib?.KeptOffTakes;
         if (lib == null || list == null) return null;
         var entries = new List<KeptOffTake>();
-        var names = new List<string>();
+        var names = new List<string?>();      // null: the page no longer exists
+        var inTrash = new List<bool>();
         var files = new List<string>();
         foreach (var t in list)
         {
@@ -1088,18 +1442,31 @@ public static class KeptOffNotice
             var file = Resolve(t, audioDir);
             if (file == null || !HasContent(file)) continue;
             var page = FindPage(lib, t.PageId);
-            if (page == null) continue;
-            if (string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;
-            entries.Add(t); names.Add(page.Name); files.Add(NameOf(file));
+            bool trashedPage = false;
+            if (page == null) { page = FindPageInTrash(trashed, t.PageId); trashedPage = page != null; }
+            if (page != null && string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;
+            entries.Add(t); names.Add(page?.Name); inTrash.Add(trashedPage); files.Add(NameOf(file));
         }
         if (entries.Count == 0) return null;
         // OWNER RULING 2026-11-04: with several takes the ONE notice lists every page with its recording's file name (the dialog scrolls)
-        string text = entries.Count == 1
-            ? $"A newer recording for \"{names[0]}\" was kept off the page. It may be unfinished, so the page keeps the recording it already had. " +
-              $"The newer file, {files[0]}, is still in the audio folder, and nothing was deleted. Quill tells you this only once."
-            : $"{entries.Count} newer recordings were kept off their pages. They may be unfinished, so the pages keep the recordings " +
-              "they already had. The newer files are still in the audio folder, and nothing was deleted. Quill tells you this only once.\n\n" +
-              string.Join("\n", names.Select((n, i) => $"Page \"{n}\": {files[i]}"));
+        string text;
+        if (entries.Count == 1)
+        {
+            string subject = names[0] == null ? "a page that no longer exists"
+                : inTrash[0] ? $"\"{names[0]}\" (a page that is now in the trash)" : $"\"{names[0]}\"";
+            text = names[0] == null
+                ? $"A newer recording was kept off {subject}. It may be unfinished. " +
+                  $"The newer file, {files[0]}, is still in the audio folder, and nothing was deleted. Quill tells you this only once."
+                : $"A newer recording for {subject} was kept off the page. It may be unfinished, so the page keeps the recording it already had. " +
+                  $"The newer file, {files[0]}, is still in the audio folder, and nothing was deleted. Quill tells you this only once.";
+        }
+        else
+        {
+            text = $"{entries.Count} newer recordings were kept off their pages. They may be unfinished, so the pages keep the recordings " +
+                   "they already had. The newer files are still in the audio folder, and nothing was deleted. Quill tells you this only once.\n\n" +
+                   string.Join("\n", names.Select((n, i) => n == null ? $"A page that no longer exists: {files[i]}"
+                       : inTrash[i] ? $"Page \"{n}\" (in the trash): {files[i]}" : $"Page \"{n}\": {files[i]}"));
+        }
         return new Plan { Text = text, Entries = entries };
     }
 
@@ -1126,14 +1493,15 @@ public static class KeptOffNotice
     /// (2) "Said" means DISMISSED: <c>show</c> returns only after the user closed the dialog, and nothing is marked before that, so
     /// closing Quill while the notice is on screen leaves it unsaid and it is shown again at the next launch.</para></summary>
     public static async Task<bool> AnnounceAsync(Library? lib, string audioDir, Func<string, Task<bool>> show, Action? changed,
-                                                 Func<Task<bool>>? waitToRetry = null, HashSet<KeptOffTake>? launchTakes = null)
+                                                 Func<Task<bool>>? waitToRetry = null, HashSet<KeptOffTake>? launchTakes = null,
+                                                 Func<IEnumerable<TrashEntry>>? trashed = null)
     {
         if (lib == null) return false;
         launchTakes ??= TakesAtLaunch(lib);
         while (true)
         {
             Plan? plan;
-            try { plan = Prepare(lib, audioDir, launchTakes); } catch { return false; }
+            try { plan = Prepare(lib, audioDir, launchTakes, trashed?.Invoke()); } catch { return false; }
             if (plan == null) return false;
             bool shown;
             try { shown = await show(plan.Text); } catch { shown = false; }
