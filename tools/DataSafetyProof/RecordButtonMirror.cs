@@ -163,3 +163,20 @@ internal sealed class RecordButtonMirror
     /// exactly while something records.</summary>
     public bool Truthful => Toggle == Rec.IsRecording && (Dot == "DarkRed") == Rec.IsRecording;
 }
+
+/// <summary>Round 7: waits for a task for at most 10 seconds and throws TimeoutException when it has not completed, otherwise gives its result
+/// (or rethrows its exception, type kept). The harness sections wait through this, so a hang is a red section, never a stuck run.</summary>
+internal static class TaskSync
+{
+    public static void Sync(this Task t)
+    {
+        if (!((IAsyncResult)t).AsyncWaitHandle.WaitOne(10000)) throw new TimeoutException("a task that must complete did not complete in 10 seconds (hang)");
+        t.GetAwaiter().GetResult();
+    }
+
+    public static T Sync<T>(this Task<T> t)
+    {
+        if (!((IAsyncResult)t).AsyncWaitHandle.WaitOne(10000)) throw new TimeoutException("a task that must complete did not complete in 10 seconds (hang)");
+        return t.GetAwaiter().GetResult();
+    }
+}
