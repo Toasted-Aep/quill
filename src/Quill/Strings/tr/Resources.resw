@@ -184,6 +184,12 @@
   <data name="Theme.System" xml:space="preserve">
     <value>Windows'u izle</value>
   </data>
+  <data name="Theme.Page" xml:space="preserve">
+    <value>Sayfa arka planını izle</value>
+  </data>
+  <data name="Settings.Theme.PageDesc" xml:space="preserve">
+    <value>Bulunduğunuz sayfa uygulamanın tüm görünümünü belirler: Koyu veya Blueprint bir sayfa Quill'i koyu moda, beyaz veya Lightweight bir sayfa açık moda geçirir.</value>
+  </data>
   <data name="Settings.Oled" xml:space="preserve">
     <value>Saf siyah koyu tema (OLED)</value>
   </data>
@@ -201,6 +207,66 @@
   </data>
   <data name="Settings.PenRepair.BridgeDesc" xml:space="preserve">
     <value>Kalem çizgi ortasında anlık olarak temasını kaybettiğinde aynı çizgiyi sürdürür.</value>
+  </data>
+  <data name="Settings.RadialDial.Header" xml:space="preserve">
+    <value>Dairesel araç kadranı</value>
+  </data>
+  <data name="Settings.RadialDial.Desc" xml:space="preserve">
+    <value>Kalem satırını Concepts tarzı bir kadranla değiştirin: kenarda on araç yuvası, yaylarda boyut / opaklık / yumuşaklık, ortada renk. Açmak için tuvale — veya kadran düğmesine — basılı tutun.</value>
+  </data>
+  <data name="Wheel.Chip.Tip" xml:space="preserve">
+    <value>Araç kadranı — basılı tutun, ardından bir yuvaya kaydırın</value>
+  </data>
+  <data name="Wheel.Auto" xml:space="preserve">
+    <value>otomatik</value>
+  </data>
+  <data name="Wheel.Assign.Header" xml:space="preserve">
+    <value>{0}. yuvada ne yer alsın?</value>
+  </data>
+  <data name="Wheel.Assign.Empty" xml:space="preserve">
+    <value>Bu yuvayı boş bırak</value>
+  </data>
+  <data name="Wheel.Tool.Eraser" xml:space="preserve">
+    <value>Silgi</value>
+  </data>
+  <data name="Wheel.Tool.Select" xml:space="preserve">
+    <value>Kement seçimi</value>
+  </data>
+  <data name="Wheel.Tool.Text" xml:space="preserve">
+    <value>Metin</value>
+  </data>
+  <data name="Wheel.Tool.FreeSpace" xml:space="preserve">
+    <value>Boş alan ekle</value>
+  </data>
+  <data name="Wheel.Tool.Eyedropper" xml:space="preserve">
+    <value>Damlalık</value>
+  </data>
+  <data name="Wheel.Tool.Ruler" xml:space="preserve">
+    <value>Cetvel</value>
+  </data>
+  <data name="Wheel.Tool.Mix" xml:space="preserve">
+    <value>Karıştır</value>
+  </data>
+  <data name="Wheel.Cmd.Undo" xml:space="preserve">
+    <value>Geri al</value>
+  </data>
+  <data name="Wheel.Cmd.Redo" xml:space="preserve">
+    <value>Yinele</value>
+  </data>
+  <data name="Wheel.Cmd.MouseMode" xml:space="preserve">
+    <value>Fare modu</value>
+  </data>
+  <data name="Wheel.Mouse.Auto" xml:space="preserve">
+    <value>Normal fare</value>
+  </data>
+  <data name="Wheel.Mouse.Grab" xml:space="preserve">
+    <value>Tut - kaydırmak için sürükleyin</value>
+  </data>
+  <data name="Wheel.Mouse.Select" xml:space="preserve">
+    <value>Seç - kement için sürükleyin</value>
+  </data>
+  <data name="Wheel.Mouse.Move" xml:space="preserve">
+    <value>Taşı - çizgileri sürükleyin</value>
   </data>
   <data name="Settings.MotionBlur.Header" xml:space="preserve">
     <value>Hareket bulanıklığı</value>
@@ -367,6 +433,42 @@
   <data name="Status.LanguageChanged" xml:space="preserve">
     <value>Quill artık {0} dilinde.</value>
   </data>
+  <data name="Wheel.Tool.Fill" xml:space="preserve">
+    <value>Doldur</value>
+  </data>
+  <data name="Wheel.Tool.Pen" xml:space="preserve">
+    <value>Kalem</value>
+  </data>
+  <data name="Wheel.Sel.Freeform" xml:space="preserve">
+    <value>Serbest kement</value>
+  </data>
+  <data name="Wheel.Sel.Square" xml:space="preserve">
+    <value>Kare kement</value>
+  </data>
+  <data name="Wheel.Sel.Partial" xml:space="preserve">
+    <value>Kısmi seçim</value>
+  </data>
+  <data name="Wheel.Sel.Complete" xml:space="preserve">
+    <value>Tam seçim</value>
+  </data>
+  <data name="Wheel.Sel.Layer" xml:space="preserve">
+    <value>Etkin katman</value>
+  </data>
+  <data name="Wheel.Erase.Nudge" xml:space="preserve">
+    <value>Ötele</value>
+  </data>
+  <data name="Wheel.Erase.Slice" xml:space="preserve">
+    <value>Dilimle</value>
+  </data>
+  <data name="Wheel.Erase.Hard" xml:space="preserve">
+    <value>Sert maske</value>
+  </data>
+  <data name="Wheel.Erase.Soft" xml:space="preserve">
+    <value>Yumuşak maske</value>
+  </data>
+  <data name="Wheel.Erase.Object" xml:space="preserve">
+    <value>Tüm çizgi</value>
+  </data>
   <data name="Wheel.Cmd.Comment" xml:space="preserve">
     <value>Yorum iğnesi</value>
   </data>
@@ -376,7 +478,28 @@
   <data name="Wheel.Cmd.Shape" xml:space="preserve">
     <value>Şekil ekle</value>
   </data>
+  <data name="Wheel.Cmd.Dictate" xml:space="preserve">
+    <value>Dikte</value>
+  </data>
+  <data name="Wheel.Cmd.Record" xml:space="preserve">
+    <value>Ses kaydet</value>
+  </data>
   <data name="Wheel.Cmd.History" xml:space="preserve">
     <value>Düzenleme geçmişi</value>
+  </data>
+  <data name="Wheel.Set.Size" xml:space="preserve">
+    <value>Boyut</value>
+  </data>
+  <data name="Wheel.Set.Opacity" xml:space="preserve">
+    <value>Opaklık</value>
+  </data>
+  <data name="Wheel.Set.Smoothness" xml:space="preserve">
+    <value>Düzgünlük</value>
+  </data>
+  <data name="Picker.MixLabel" xml:space="preserve">
+    <value>KARIŞIM</value>
+  </data>
+  <data name="Picker.MixTip" xml:space="preserve">
+    <value>Seçtiğiniz sonraki rengi boya gibi geçerli renkle karıştırın</value>
   </data>
 </root>

@@ -35,6 +35,8 @@ Check("Loc.Languages has no duplicate tags or display names",
 // and exact key sets per language.
 var rawEntriesByLang = new Dictionary<string, List<(string Key, string? Value)>>(StringComparer.OrdinalIgnoreCase);
 var rawMapByLang = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+var rawCommentsByLang = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+var rawXmlSpaceByLang = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
 foreach (var (tag, name) in Loc.Languages)
 {
@@ -43,6 +45,8 @@ foreach (var (tag, name) in Loc.Languages)
     Check($"Embedded resource stream '{resName}' ({name}) exists", s != null);
     var entries = new List<(string Key, string? Value)>();
     var map = new Dictionary<string, string>(StringComparer.Ordinal);
+    var comments = new Dictionary<string, string>(StringComparer.Ordinal);
+    bool allPreserveSpace = true;
     if (s != null)
     {
         var doc = XDocument.Load(s);
@@ -50,12 +54,18 @@ foreach (var (tag, name) in Loc.Languages)
         {
             string key = (string?)d.Attribute("name") ?? "";
             string? val = (string?)d.Element("value");
+            string? comm = (string?)d.Element("comment");
+            if ((string?)d.Attribute(XNamespace.Xml + "space") != "preserve")
+                allPreserveSpace = false;
             entries.Add((key, val));
             map[key] = val ?? "";
+            if (comm != null) comments[key] = comm;
         }
     }
     rawEntriesByLang[tag] = entries;
     rawMapByLang[tag] = map;
+    rawCommentsByLang[tag] = comments;
+    rawXmlSpaceByLang[tag] = allPreserveSpace;
 }
 
 // ---------------------------------------------------------------------------
@@ -75,6 +85,9 @@ foreach (var (tag, _) in Loc.Languages)
     Check($"[{tag}] .resw has 0 duplicate keys",
           dupes.Count == 0,
           dupes.Count == 0 ? $"unique={entries.Count}" : "duplicates: " + string.Join(", ", dupes));
+    Check($"[{tag}] All {entries.Count} <data> elements specify xml:space=\"preserve\"",
+          rawXmlSpaceByLang[tag],
+          rawXmlSpaceByLang[tag] ? "all entries preserve whitespace" : "missing xml:space=\"preserve\"");
 }
 
 // ---------------------------------------------------------------------------
@@ -145,30 +158,61 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 107 keys",
-      trMap.Count == 107 && itMap.Count == 107 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 148 keys",
+      trMap.Count == 148 && itMap.Count == 148 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
+Check("All 148 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 148 && trMap.Count == 148 && missingInTr.Count == 0,
+      $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
+Check("All 148 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 148 && itMap.Count == 148 && missingInIt.Count == 0,
+      $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
-// SUSPECT: en-US/Resources.resw has 148 keys while tr/Resources.resw and
-// it/Resources.resw have 107 keys (41 newer keys — Theme.Page, Settings.Theme.PageDesc,
-// Settings.RadialDial.*, Wheel.*, Picker.* — are absent from tr and it .resw files
-// and rely on Loc.T's English _fallback).
-Check("SUSPECT: tr/Resources.resw and it/Resources.resw are missing 41 of the 148 en-US keys (falling back to en-US via Loc.T)",
-      enMap.Count == 148 && missingInTr.Count == 41 && missingInIt.Count == 41 &&
-      missingInTr.SequenceEqual(missingInIt, StringComparer.Ordinal),
-      $"en-US={enMap.Count}, tr={trMap.Count} (missing {missingInTr.Count}), it={itMap.Count} (missing {missingInIt.Count})");
+Check("tr/Resources.resw keys follow the exact same ordering as en-US",
+      rawEntriesByLang["tr"].Select(e => e.Key).SequenceEqual(enMap.Keys),
+      "tr keys match en-US order");
+Check("it/Resources.resw keys follow the exact same ordering as en-US",
+      rawEntriesByLang["it"].Select(e => e.Key).SequenceEqual(enMap.Keys),
+      "it keys match en-US order");
+
+var enComments = rawCommentsByLang["en-US"];
+var trComments = rawCommentsByLang["tr"];
+var itComments = rawCommentsByLang["it"];
+Check("Any comment elements in en-US/Resources.resw are preserved in tr/Resources.resw",
+      enComments.All(kv => trComments.TryGetValue(kv.Key, out var c) && c == kv.Value),
+      $"en-US comments={enComments.Count}, tr comments={trComments.Count}");
+Check("Any comment elements in en-US/Resources.resw are preserved in it/Resources.resw",
+      enComments.All(kv => itComments.TryGetValue(kv.Key, out var c) && c == kv.Value),
+      $"en-US comments={enComments.Count}, it comments={itComments.Count}");
+
+// Names and symbols exempt from English identity check:
+// Glow.Aurora: proper name of atmospheric glow effect (universal)
+// Tool.ZoomBtn: "Zoom" is standard technical loanword in Italian
+var allowedSameInTr = new HashSet<string>(StringComparer.Ordinal) { "Glow.Aurora" };
+var trSameAsEn = trMap.Where(kv => kv.Value == enMap[kv.Key] && !allowedSameInTr.Contains(kv.Key))
+                      .Select(kv => kv.Key).ToList();
+Check("No tr/Resources.resw value equals English unless whitelisted name/symbol (Glow.Aurora)",
+      trSameAsEn.Count == 0,
+      trSameAsEn.Count == 0 ? "0 unexempt identical values" : "identical: " + string.Join(", ", trSameAsEn));
+
+var allowedSameInIt = new HashSet<string>(StringComparer.Ordinal) { "Glow.Aurora", "Tool.ZoomBtn" };
+var itSameAsEn = itMap.Where(kv => kv.Value == enMap[kv.Key] && !allowedSameInIt.Contains(kv.Key))
+                      .Select(kv => kv.Key).ToList();
+Check("No it/Resources.resw value equals English unless whitelisted name/symbol (Glow.Aurora, Tool.ZoomBtn)",
+      itSameAsEn.Count == 0,
+      itSameAsEn.Count == 0 ? "0 unexempt identical values" : "identical: " + string.Join(", ", itSameAsEn));
 
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (148), tr (107), and it (107)",
+Check("Loc._tables loaded en-US (148), tr (148), and it (148)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == enMap.Count &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == trMap.Count &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == itMap.Count,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 148 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 148 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 148,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -283,16 +327,44 @@ foreach (var (tag, _) in Loc.Languages)
           $"got=\"{Loc.T(unknownFmtKey, "A", 42)}\"");
 }
 
-// Missing key in tr and it falls back to English (_fallback)
+// Missing key in active language falls back to English (_fallback)
+if (internalTables != null)
+{
+    Loc.SetLanguage("tr");
+    try
+    {
+        internalTables["en-US"]["Fallback.Proof.MissingKey"] = "Fallback en-US Text";
+        Check("[tr] Key present in en-US but absent in active language falls back to en-US value",
+              Loc.T("Fallback.Proof.MissingKey") == "Fallback en-US Text",
+              $"got=\"{Loc.T("Fallback.Proof.MissingKey")}\"");
+
+        Loc.SetLanguage("it");
+        Check("[it] Key present in en-US but absent in active language falls back to en-US value",
+              Loc.T("Fallback.Proof.MissingKey") == "Fallback en-US Text",
+              $"got=\"{Loc.T("Fallback.Proof.MissingKey")}\"");
+    }
+    finally
+    {
+        internalTables["en-US"].Remove("Fallback.Proof.MissingKey");
+    }
+}
+
+// Verify that previously missing keys resolve to their respective translations in tr and it
 Loc.SetLanguage("tr");
-Check("[tr] Key present in en-US but absent in tr ('Theme.Page') falls back to English value",
-      Loc.T("Theme.Page") == "Follow page background",
+Check("[tr] Translated key 'Theme.Page' resolves to Turkish value",
+      Loc.T("Theme.Page") == trMap["Theme.Page"] && Loc.T("Theme.Page") != enMap["Theme.Page"],
       $"got=\"{Loc.T("Theme.Page")}\"");
+Check("[tr] Translated key 'Wheel.Cmd.Undo' resolves to 'Geri al'",
+      Loc.T("Wheel.Cmd.Undo") == "Geri al",
+      $"got=\"{Loc.T("Wheel.Cmd.Undo")}\"");
 
 Loc.SetLanguage("it");
-Check("[it] Key present in en-US but absent in it ('Theme.Page') falls back to English value",
-      Loc.T("Theme.Page") == "Follow page background",
+Check("[it] Translated key 'Theme.Page' resolves to Italian value",
+      Loc.T("Theme.Page") == itMap["Theme.Page"] && Loc.T("Theme.Page") != enMap["Theme.Page"],
       $"got=\"{Loc.T("Theme.Page")}\"");
+Check("[it] Translated key 'Wheel.Cmd.Undo' resolves to 'Annulla'",
+      Loc.T("Wheel.Cmd.Undo") == "Annulla",
+      $"got=\"{Loc.T("Wheel.Cmd.Undo")}\"");
 
 // Empty value in _active falls back to _fallback (en-US), and empty in both falls back to key
 if (internalTables != null)
