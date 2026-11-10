@@ -212,7 +212,7 @@
     <value>Dairesel araç kadranı</value>
   </data>
   <data name="Settings.RadialDial.Desc" xml:space="preserve">
-    <value>Kalem satırını Concepts tarzı bir kadranla değiştirin: kenarda on araç yuvası, yaylarda boyut / opaklık / yumuşaklık, ortada renk. Açmak için tuvale — veya kadran düğmesine — basılı tutun.</value>
+    <value>Kalem satırını Concepts tarzı bir kadranla değiştirin: kenarda on araç yuvası, yaylarda boyut / opaklık / düzgünlük, ortada renk. Açmak için tuvale — veya kadran düğmesine — basılı tutun.</value>
   </data>
   <data name="Wheel.Chip.Tip" xml:space="preserve">
     <value>Araç kadranı — basılı tutun, ardından bir yuvaya kaydırın</value>
@@ -251,7 +251,7 @@
     <value>Geri al</value>
   </data>
   <data name="Wheel.Cmd.Redo" xml:space="preserve">
-    <value>Yinele</value>
+    <value>İleri al</value>
   </data>
   <data name="Wheel.Cmd.MouseMode" xml:space="preserve">
     <value>Fare modu</value>
@@ -260,13 +260,13 @@
     <value>Normal fare</value>
   </data>
   <data name="Wheel.Mouse.Grab" xml:space="preserve">
-    <value>Tut - kaydırmak için sürükleyin</value>
+    <value>Tut — kaydırmak için sürükleyin</value>
   </data>
   <data name="Wheel.Mouse.Select" xml:space="preserve">
-    <value>Seç - kement için sürükleyin</value>
+    <value>Seç — kementle seçmek için sürükleyin</value>
   </data>
   <data name="Wheel.Mouse.Move" xml:space="preserve">
-    <value>Taşı - çizgileri sürükleyin</value>
+    <value>Taşı — çizgileri sürükleyin</value>
   </data>
   <data name="Settings.MotionBlur.Header" xml:space="preserve">
     <value>Hareket bulanıklığı</value>
@@ -443,7 +443,7 @@
     <value>Serbest kement</value>
   </data>
   <data name="Wheel.Sel.Square" xml:space="preserve">
-    <value>Kare kement</value>
+    <value>Dikdörtgen kement</value>
   </data>
   <data name="Wheel.Sel.Partial" xml:space="preserve">
     <value>Kısmi seçim</value>
@@ -455,10 +455,10 @@
     <value>Etkin katman</value>
   </data>
   <data name="Wheel.Erase.Nudge" xml:space="preserve">
-    <value>Ötele</value>
+    <value>İt</value>
   </data>
   <data name="Wheel.Erase.Slice" xml:space="preserve">
-    <value>Dilimle</value>
+    <value>Böl</value>
   </data>
   <data name="Wheel.Erase.Hard" xml:space="preserve">
     <value>Sert maske</value>
@@ -467,7 +467,7 @@
     <value>Yumuşak maske</value>
   </data>
   <data name="Wheel.Erase.Object" xml:space="preserve">
-    <value>Tüm çizgi</value>
+    <value>Tam çizgi</value>
   </data>
   <data name="Wheel.Cmd.Comment" xml:space="preserve">
     <value>Yorum iğnesi</value>
@@ -500,6 +500,6 @@
     <value>KARIŞIM</value>
   </data>
   <data name="Picker.MixTip" xml:space="preserve">
-    <value>Seçtiğiniz sonraki rengi boya gibi geçerli renkle karıştırın</value>
+    <value>Seçeceğiniz sonraki rengi, geçerli renkle boya gibi karıştırın</value>
   </data>
 </root>

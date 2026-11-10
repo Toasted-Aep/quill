@@ -205,6 +205,42 @@ Check("No it/Resources.resw value equals English unless whitelisted name/symbol 
       itSameAsEn.Count == 0,
       itSameAsEn.Count == 0 ? "0 unexempt identical values" : "identical: " + string.Join(", ", itSameAsEn));
 
+// ---------------------------------------------------------------------------
+// 4b. Owner Turkish wording decisions (2026-11-10) and dash consistency
+// ---------------------------------------------------------------------------
+var expectedOwnerTr = new Dictionary<string, string>(StringComparer.Ordinal)
+{
+    ["Settings.RadialDial.Desc"] = "Kalem satırını Concepts tarzı bir kadranla değiştirin: kenarda on araç yuvası, yaylarda boyut / opaklık / düzgünlük, ortada renk. Açmak için tuvale — veya kadran düğmesine — basılı tutun.",
+    ["Wheel.Cmd.Redo"] = "İleri al",
+    ["Wheel.Mouse.Grab"] = "Tut — kaydırmak için sürükleyin",
+    ["Wheel.Mouse.Select"] = "Seç — kementle seçmek için sürükleyin",
+    ["Wheel.Mouse.Move"] = "Taşı — çizgileri sürükleyin",
+    ["Wheel.Sel.Square"] = "Dikdörtgen kement",
+    ["Wheel.Erase.Nudge"] = "İt",
+    ["Wheel.Erase.Slice"] = "Böl",
+    ["Wheel.Erase.Object"] = "Tam çizgi",
+    ["Picker.MixTip"] = "Seçeceğiniz sonraki rengi, geçerli renkle boya gibi karıştırın"
+};
+
+var ownerMismatches = expectedOwnerTr
+    .Where(kv => !trMap.TryGetValue(kv.Key, out var actual) || actual != kv.Value)
+    .Select(kv => $"{kv.Key} (expected: \"{kv.Value}\", got: \"{trMap.GetValueOrDefault(kv.Key)}\")")
+    .ToList();
+
+Check("[tr] 10 owner wording decisions (2026-11-10) are pinned exactly",
+      ownerMismatches.Count == 0,
+      ownerMismatches.Count == 0 ? "all 10 owner decisions match" : "mismatches: " + string.Join("; ", ownerMismatches));
+
+var dashKeys = new[] { "Wheel.Mouse.Grab", "Wheel.Mouse.Select", "Wheel.Mouse.Move", "Wheel.Chip.Tip" };
+var dashChars = dashKeys.Select(k => (Key: k, Dash: trMap.TryGetValue(k, out var v) ? v.FirstOrDefault(c => char.GetUnicodeCategory(c) == UnicodeCategory.DashPunctuation) : '\0')).ToList();
+bool dashOk = dashChars.All(d => d.Dash != '\0') && dashChars.Select(d => d.Dash).Distinct().Count() == 1;
+
+Check("[tr] Wheel.Mouse.Grab / Select / Move and Wheel.Chip.Tip all use the same dash character",
+      dashOk,
+      dashOk
+          ? $"all 4 keys use dash U+{(int)dashChars[0].Dash:X4} ('{dashChars[0].Dash}')"
+          : "dash mismatch: " + string.Join(", ", dashChars.Select(d => $"{d.Key}=U+{(int)d.Dash:X4}")));
+
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
@@ -357,6 +393,9 @@ Check("[tr] Translated key 'Theme.Page' resolves to Turkish value",
 Check("[tr] Translated key 'Wheel.Cmd.Undo' resolves to 'Geri al'",
       Loc.T("Wheel.Cmd.Undo") == "Geri al",
       $"got=\"{Loc.T("Wheel.Cmd.Undo")}\"");
+Check("[tr] Translated key 'Wheel.Cmd.Redo' resolves to 'İleri al'",
+      Loc.T("Wheel.Cmd.Redo") == "İleri al",
+      $"got=\"{Loc.T("Wheel.Cmd.Redo")}\"");
 
 Loc.SetLanguage("it");
 Check("[it] Translated key 'Theme.Page' resolves to Italian value",
