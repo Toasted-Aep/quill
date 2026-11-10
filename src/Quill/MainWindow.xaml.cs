@@ -691,7 +691,10 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Opens the notice dialog and returns true once it has appeared and been dismissed; false (never an exception) when it
-    /// could not open, for instance because another ContentDialog is open. Round 5: the caller decides what "could not open" means.</summary>
+    /// could not open, for instance because another ContentDialog is open. Round 5: the caller decides what "could not open" means.
+    /// <b>Round 7 (review minor m2):</b> a dialog that ShowAsync ended because the WINDOW CLOSED was not dismissed by the user: it returns
+    /// false then (<c>_windowClosing</c>, set first thing in the Closed handler), so the notice is not marked said and is shown again at
+    /// the next launch.</summary>
     private async Task<bool> TryShowNoticeDialogAsync(string title, string notice)
     {
         try
@@ -709,7 +712,7 @@ public sealed partial class MainWindow : Window
                 XamlRoot = RootGrid.XamlRoot,
             };
             await dlg.ShowAsync();
-            return true;
+            return !_windowClosing;
         }
         catch { return false; }
     }
@@ -12815,9 +12818,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     () => _audioRecorder.StartRecordingAsync(filePath), () => _audioRecorder.RecordingStartTicks);
                 if (started == null)
                 {
-                    // the recorder is still busy with a stop that has not finished: nothing was started and the book was not touched
+                    // the recorder is still busy (a stop that has not finished, or round 7 a start that has not finished): nothing was
+                    // started and the book was not touched
                     AudioRecordBtn.IsChecked = false;
                     ShowStatus(TakeBook.RecorderBusyStatus);
+                    return;
+                }
+                // Round 7 (K75, OWNER RULING 2026-11-10: stop wins): the Stop press that came while this start was in flight had no take
+                // to stop; it was noted, and the take it meant is stopped now that it has started. The button is already off (that press
+                // unchecked it), the dot stays red, and the second or so it caught is settled like any short recording.
+                if (_takes.ConsumeStopWish())
+                {
+                    await StopAndCommitAsync(started);
                     return;
                 }
                 // live ink/audio sync only — this field is not persisted
@@ -12837,23 +12849,33 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         else
         {
-            // Stop recording. Round 5 (K62): the take this click stops is taken NOW, before anything is awaited; the stop may come
-            // back late, after a session end settled the take and the user recorded a newer one, and it must decide only its own.
-            var take = _takes.Current;
-            try
-            {
-                var duration = await _audioRecorder.StopRecordingAsync();
-                // round 6 (K74): one guard for the dot and the page-switch call, asked before the commit settles the take: a newer take
-                // that is recording or starting now is not this click's to stop, and its dot and ink sync are not this click's to change
-                bool tail = _takes.StopTailMayRun(take, _audioRecorder.IsRecording);
-                if (tail) RecordDot.Fill = new SolidColorBrush(Colors.Red);
-                CommitRecordedTake(take, duration, atSessionEnd: false, finishFailed: _takes.FinishFailedFor(take, _audioRecorder.TakeFinalised));
-                if (tail) SyncAudioPlaybackStateForCurrentPage();
-            }
-            catch (Exception ex)
-            {
-                ShowStatus($"Error saving recording: {ex.Message}");
-            }
+            // Stop recording. Round 7 (K75, OWNER RULING 2026-11-10: stop wins): a Stop pressed while a start is still in flight has no
+            // take to stop yet; it is noted and the take is stopped the moment it has started (the Start branch). Otherwise the take
+            // this click stops is taken NOW (round 5, K62), before anything is awaited.
+            if (_takes.WishStopWhileStarting()) return;
+            _takes.ConsumeStopWish();
+            await StopAndCommitAsync(_takes.Current);
+        }
+    }
+
+    /// <summary>The Stop of the Record button, for the Stop click and (round 7, K75) for a Stop that was pressed while the start was still
+    /// in flight. Round 5 (K62): <paramref name="take"/> is the take being stopped, captured before anything is awaited; the stop may come
+    /// back late, after a session end settled the take and the user recorded a newer one, and it must decide only its own. Never throws.</summary>
+    private async Task StopAndCommitAsync(RecordingTake? take)
+    {
+        try
+        {
+            var duration = await _audioRecorder.StopRecordingAsync();
+            // round 6 (K74): one guard for the dot and the page-switch call, asked before the commit settles the take: a newer take
+            // that is recording or starting now is not this click's to stop, and its dot and ink sync are not this click's to change
+            bool tail = _takes.StopTailMayRun(take, _audioRecorder.IsRecording);
+            if (tail) RecordDot.Fill = new SolidColorBrush(Colors.Red);
+            CommitRecordedTake(take, duration, atSessionEnd: false, finishFailed: _takes.FinishFailedFor(take, _audioRecorder.TakeFinalised));
+            if (tail) SyncAudioPlaybackStateForCurrentPage();
+        }
+        catch (Exception ex)
+        {
+            ShowStatus($"Error saving recording: {ex.Message}");
         }
     }
 

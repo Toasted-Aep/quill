@@ -12,6 +12,10 @@ public class AudioRecorder : IDisposable
     private MediaCapture? _mediaCapture;
     private LowLagMediaRecording? _mediaRecording;
     private bool _isRecording;
+    // Round 7 (review major K75, orchestrator, no choice): true from the moment a start BEGINS until it has ended (started or failed).
+    // _isRecording turns true only at the END of a start (after InitializeAsync, Prepare and StartAsync, hundreds of milliseconds), so a
+    // second Record press inside that time found the recorder idle and began a second start on the same fields and the same file.
+    private bool _starting;
     private System.Threading.Timer? _timer;
     private DateTime _startTime;
 
@@ -30,6 +34,9 @@ public class AudioRecorder : IDisposable
     private object? _generation;
 
     public bool IsRecording => _isRecording;
+
+    /// <summary>Round 7 (K75): a start is in progress (the recorder is not recording yet, and another start must not begin).</summary>
+    public bool IsStarting => _starting;
     public long RecordingStartTicks { get; private set; }
 
     /// <summary>True once the last stop finished the take's file (StopAsync and FinishAsync both completed), even if
@@ -74,10 +81,23 @@ public class AudioRecorder : IDisposable
 
     /// <summary>Starts a recording to <paramref name="filePath"/>. Round 6 (review major K74): returns TRUE when it started and FALSE when
     /// the recorder is still busy (a recording, or a stop that has not finished): then it did NOTHING (no file, no state), so the caller must
-    /// not begin a take. It used to return silently, and the window began a phantom take for a file that never got a recording.</summary>
-    public async Task<bool> StartRecordingAsync(string filePath)
+    /// not begin a take. It used to return silently, and the window began a phantom take for a file that never got a recording.
+    /// <b>Round 7 (review major K75):</b> the recorder is busy from the moment a start BEGINS, not only once it is recording: a second
+    /// start while one is in progress answers false and does nothing (two starts on one recorder share the capture and the file).</summary>
+    public Task<bool> StartRecordingAsync(string filePath) => StartGuardedAsync(() => StartCoreAsync(filePath));
+
+    /// <summary>The busy guard of a start (round 7, K75), with the start itself handed in. <see cref="StartRecordingAsync"/> hands in the
+    /// real platform start; tools/DataSafetyProof hands in a start it can hold open, so the harness drives THIS guard.</summary>
+    internal async Task<bool> StartGuardedAsync(Func<Task<bool>> start)
     {
-        if (_isRecording) return false;
+        if (_isRecording || _starting) return false;
+        _starting = true;
+        try { return await start(); }
+        finally { _starting = false; }
+    }
+
+    private async Task<bool> StartCoreAsync(string filePath)
+    {
         _generation = new object();
         TakeFinalised = false;
         LastStopProblem = null;

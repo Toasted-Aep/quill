@@ -553,24 +553,55 @@ public sealed class TakeBook
     /// about to begin has no <see cref="Current"/> yet, so a late stop's tail must hold off then too.</summary>
     public bool StartInFlight => System.Threading.Volatile.Read(ref _startsInFlight) > 0;
 
-    /// <summary>What the window says when the Record button is pressed while the recorder is still busy with a stop.</summary>
+    /// <summary>What the window says when the Record button is pressed while the recorder is still busy: with a stop that has not
+    /// finished, or (round 7, K75) with a start that has not finished. One wording for both (a different one for the starting case is
+    /// PARKED for the owner).</summary>
     public const string RecorderBusyStatus = "The last recording is still being finished. Try again in a moment.";
+
+    private int _stopWished;
+
+    /// <summary>Round 7 (review major K75, OWNER RULING 2026-11-10 "stop wins"): the Stop press arrived while a start is still in flight
+    /// (the microphone is warming up and there is no take to stop yet). Returns true when it was noted: the window then does nothing
+    /// else for this press, and stops the take the moment the start has ended (<see cref="ConsumeStopWish"/>), so the second or so it
+    /// caught is settled like any short recording. Returns false when no start is in flight (the Stop press stops the current take).</summary>
+    public bool WishStopWhileStarting()
+    {
+        if (!StartInFlight) return false;
+        System.Threading.Volatile.Write(ref _stopWished, 1);
+        return true;
+    }
+
+    /// <summary>Round 7 (K75): true exactly once after <see cref="WishStopWhileStarting"/> noted a Stop press, for whoever asks first
+    /// (the Start branch once its start has ended, or a Stop click that finds the take first); false otherwise. A start that fails or
+    /// is refused clears the wish, so it never stops a later take.</summary>
+    public bool ConsumeStopWish() => System.Threading.Interlocked.Exchange(ref _stopWished, 0) != 0;
 
     /// <summary>Round 6 (review major K74): the Record press. Starts the recording through <paramref name="start"/> (the recorder's
     /// StartRecordingAsync: true when it started, false when it is still busy and did NOTHING) and only then begins the take.
     /// Returns the new take, or null when the recorder was busy: then the book is not touched at all (before this, a phantom take
     /// was begun for a file that never got a recording, and the press after it stopped the real recorder and discarded the phantom).
     /// <see cref="StartInFlight"/> holds while it awaits. An exception from <paramref name="start"/> reaches the caller, with the
-    /// flag cleared.</summary>
+    /// flag cleared.
+    ///
+    /// <para><b>Round 7 (review major K75; orchestrator, no choice):</b> only ONE start is ever in flight. A press that arrives while
+    /// another press is still starting begins NOTHING: it returns null without calling <paramref name="start"/> and without touching the
+    /// book or the flag (before this, the second start began on the same recorder and the same 0-byte placeholder file, and the first
+    /// take was replaced as the current one and never decided).</para></summary>
     public async Task<RecordingTake?> BeginRecordingAsync(NotePage page, string path, Func<Task<bool>> start, Func<long> startTicks)
     {
-        System.Threading.Interlocked.Increment(ref _startsInFlight);
+        if (System.Threading.Interlocked.CompareExchange(ref _startsInFlight, 1, 0) != 0) return null;
+        System.Threading.Volatile.Write(ref _stopWished, 0);
+        RecordingTake? begun = null;
         try
         {
             if (!await start()) return null;
-            return Begin(page, path, startTicks());
+            return begun = Begin(page, path, startTicks());
         }
-        finally { System.Threading.Interlocked.Decrement(ref _startsInFlight); }
+        finally
+        {
+            if (begun == null) System.Threading.Volatile.Write(ref _stopWished, 0);
+            System.Threading.Interlocked.Decrement(ref _startsInFlight);
+        }
     }
 
     /// <summary>Round 6 (review major K74; orchestrator, no choice): whether the UI tail of a stop that has just returned (the Record
@@ -960,13 +991,19 @@ public static class KeptOffNotice
         return Keep(lib, pageId, path);
     }
 
+    /// <summary>Round 7 (review minor m4): the one place a file name is put under the audio folder. Path.Combine on this runtime never throws
+    /// for a non-null pair (measured: NUL, pipes and wildcards all combine), so the two catches below could not be reached by any input and
+    /// the mutant that made the one in <see cref="IsGone"/> drop a record stayed unseen. tools/DataSafetyProof swaps in a combiner that
+    /// throws, to prove a record that cannot be judged is KEPT. Nothing in the app assigns it.</summary>
+    internal static Func<string, string, string> CombineForTest = System.IO.Path.Combine;
+
     private static string? Resolve(KeptOffTake t, string audioDir)
     {
         if (Exists(t.File)) return t.File;
         var name = NameOf(t.File);
         if (name.Length == 0) return null;
         string candidate;
-        try { candidate = System.IO.Path.Combine(audioDir ?? "", name); } catch { return null; }
+        try { candidate = CombineForTest(audioDir ?? "", name); } catch { return null; }
         return Exists(candidate) ? candidate : null;
     }
 
@@ -1001,7 +1038,7 @@ public static class KeptOffNotice
         var name = NameOf(t.File);
         if (name.Length == 0) return true;
         string candidate;
-        try { candidate = System.IO.Path.Combine(audioDir ?? "", name); } catch { return false; }
+        try { candidate = CombineForTest(audioDir ?? "", name); } catch { return false; }
         return StateOf(candidate) == FileState.Missing;
     }
 
