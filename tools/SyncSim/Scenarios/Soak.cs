@@ -24,7 +24,9 @@ internal static class Soak
 {
     internal sealed class Summary
     {
-        public int Seeds, Violating, Exceptions, Transient;
+        public int Seeds, Violating, Exceptions, Transient, Retries, MaxRetriesPerSeed;
+        public bool SeedFailedTwice;
+        public string FirstRetryFailure = "";
         public readonly SortedDictionary<string, int> ByCheck = new(StringComparer.Ordinal);
         public readonly List<string> Digests = new();
         public string FirstViolation = "", FirstException = "", FirstTransient = "";
@@ -36,18 +38,37 @@ internal static class Soak
         for (int seed = from; seed < from + count; seed++)
         {
             s.Seeds++;
+            int attemptsForSeed = 0;
             try
             {
                 (Result r, string digest) one;
-                try { one = OneSeed(full, seed); }
-                catch (IOException ex)
+                attemptsForSeed = 1;
+                try
+                {
+                    one = OneSeed(full, seed, attempt: 1);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     // A file lock from outside the harness (a scanner, an indexer, another
                     // build on this PC) is not a result about the sync code. Retry the seed
-                    // once, and say so; a second failure is a real exception.
+                    // once in a fresh directory with an attempt suffix (-r2), and print it.
                     s.Transient++;
-                    if (s.FirstTransient.Length == 0) s.FirstTransient = $"seed {seed}: {ex.GetType().Name}: {ex.Message}";
-                    one = OneSeed(full, seed);
+                    s.Retries++;
+                    s.MaxRetriesPerSeed = Math.Max(s.MaxRetriesPerSeed, 1);
+                    Console.WriteLine($"    [retry] soak{(full ? "F" : "S")}{seed} hit {ex.GetType().Name}: {ex.Message} -> retrying in fresh directory attempt 2...");
+                    if (s.FirstTransient.Length == 0) s.FirstTransient = $"seed {seed} (attempt 1): {ex.GetType().Name}: {ex.Message}";
+                    attemptsForSeed = 2;
+                    try
+                    {
+                        one = OneSeed(full, seed, attempt: 2);
+                    }
+                    catch (Exception ex2)
+                    {
+                        s.SeedFailedTwice = true;
+                        s.FirstRetryFailure = $"seed {seed} failed twice: attempt 1 ({ex.GetType().Name}), attempt 2 ({ex2.GetType().Name}: {ex2.Message})";
+                        Console.WriteLine($"    [retry-fail] soak{(full ? "F" : "S")}{seed} failed twice: {ex2.GetType().Name}: {ex2.Message}");
+                        throw;
+                    }
                 }
                 var (r, digest) = one;
                 s.Digests.Add(digest);
@@ -61,6 +82,7 @@ internal static class Soak
             catch (Exception ex)
             {
                 s.Exceptions++;
+                if (attemptsForSeed > 1) s.SeedFailedTwice = true;
                 if (s.FirstException.Length == 0) s.FirstException = $"seed {seed}: {ex.GetType().Name}: {ex.Message} @ {ex.StackTrace?.Split('\n').FirstOrDefault()?.Trim()}";
             }
         }
@@ -69,14 +91,16 @@ internal static class Soak
 
     private static T Pick<T>(Random r, IList<T> xs) => xs[r.Next(xs.Count)];
 
-    public static (Result, string) OneSeed(bool full, int seed)
+    public static (Result, string) OneSeed(bool full, int seed, int attempt = 1)
     {
         var rng = new Random(seed * 7919 + (full ? 1 : 0));
         var profile = (CloudProfile)(seed % 4);
         int devices = full && seed % 3 == 0 ? 3 : 2;
-        var c = new Ctx($"soak{(full ? "F" : "S")}{seed}", seed, profile, devices);
+        string dirName = $"soak{(full ? "F" : "S")}{seed}" + (attempt > 1 ? $"-r{attempt}" : "");
+        Ctx? c = null;
         try
         {
+            c = new Ctx(dirName, seed, profile, devices);
             var own = c.W.Devices.ToDictionary(d => d.Name, _ => new List<(string Kind, Guid Id)>());
             var ownPages = c.W.Devices.ToDictionary(d => d.Name, _ => new List<Guid>());
             int n = 0;
@@ -89,7 +113,13 @@ internal static class Soak
             {
                 var d = Pick(rng, c.W.Devices);
                 if (!d.Running) { d.Boot(); }
+
                 int a = rng.Next(100);
+                if (full && a < 30)
+                {
+                    FullAction(c, d, rng, own, ownPages, ref n, New);
+                    continue;
+                }
                 if (a < 20)
                 {
                     var p = AnyPage(d); if (p == null) continue;
@@ -154,7 +184,8 @@ internal static class Soak
         }
         finally
         {
-            Guard.RemoveTree(c.W.Dir);
+            if (c != null) Guard.RemoveTree(c.W.Dir);
+            else Guard.RemoveTree(Path.Combine(Guard.Root, dirName));
         }
     }
 
@@ -210,11 +241,12 @@ internal static class Soak
         else if (k < 90) { d.Merge(); }                                            // with whatever is unsaved
         else if (k < 96)
         {
-            if (File.Exists(d.OplogPath) && new FileInfo(d.OplogPath).Length > 200)
+            var p = Guard.P(d.OplogPath);
+            if (Guard.Exists(p) && new FileInfo(p).Length > 200)
             {
                 d.Save();
-                long l1 = new FileInfo(d.OplogPath).Length;
-                Tests.Tear(d.OplogPath, Math.Max(0, l1 - 150), l1, zero: rng.Next(2) == 0);
+                long l1 = new FileInfo(p).Length;
+                Tests.Tear(p, Math.Max(0, l1 - 150), l1, zero: rng.Next(2) == 0);
             }
             d.Restart();
         }

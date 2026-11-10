@@ -78,6 +78,8 @@ internal static class Guard
 
     public static string ReadText(string path) => Encoding.UTF8.GetString(Read(path));
 
+    public static string[] ReadLines(string path) => File.ReadAllLines(P(path));
+
     public static void Write(string path, byte[] data)
     {
         var p = P(path);
@@ -86,6 +88,13 @@ internal static class Guard
     }
 
     public static void WriteText(string path, string text) => Write(path, new UTF8Encoding(false).GetBytes(text));
+
+    public static void WriteLines(string path, IEnumerable<string> lines)
+    {
+        var p = P(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+        File.WriteAllLines(p, lines, new UTF8Encoding(false));
+    }
 
     public static bool Exists(string path) => File.Exists(P(path));
 
@@ -105,7 +114,16 @@ internal static class Guard
         if (!Directory.Exists(p)) return;
         if (p.Equals(Root, Ic) && !File.Exists(Path.Combine(Root, Marker)))
             throw new InvalidOperationException("SyncSim will not remove a folder it did not make: " + p);
-        Directory.Delete(p, true);
+        for (int i = 0; i < 5; i++)
+        {
+            try
+            {
+                Directory.Delete(p, true);
+                return;
+            }
+            catch (IOException) when (i < 4) { Thread.Sleep(15); }
+            catch (UnauthorizedAccessException) when (i < 4) { Thread.Sleep(15); }
+        }
     }
 
     public static void Cleanup()

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Quill.Models;
 using SyncSim.Sim;
 
@@ -93,11 +94,15 @@ internal static class Tests
     public static Result BL06_CleanRestartResendsNothing()
     {
         var c = new Ctx("BL06");
+        c.A.SetStatic("ConflictWarning", "devA");
+        bool bSeen = c.Bd.GetStatic("ConflictWarning") != null;
         c.A.Draw(c.Page(c.A, c.P1), Id(c, "e1"), 5, 5);
         c.A.Save();
         c.W.Quiesce();
         long lines = c.Lines(c.A.OplogPath);
         c.A.Restart();
+        bool aSeen = c.A.GetStatic("ConflictWarning") != null;
+        c.R.Check("statics", !bSeen && !aSeen, "static properties on LibraryStore leaked across devices or survived crash");
         c.Finish();
         c.R.Check("resent", c.Lines(c.A.OplogPath) == lines, $"the oplog went from {lines} to {c.Lines(c.A.OplogPath)} lines across a clean restart");
         c.R.Check("lost", c.Bd.FindStroke(Id(c, "e1")) != null);
@@ -147,7 +152,7 @@ internal static class Tests
     // AT-01b, legacy variant: an element op sits in the log before the op of its page
     // (compaction keeps the latest op per key in counter order, and a page renamed after
     // its stroke was drawn then sorts after it): a fresh reader drops the element.
-    public static Result AT01b_ElementBeforeItsPage()
+    public static Result AT01b_CompactedElementBeforePage()
     {
         var c = new Ctx("AT01b");
         var b = c.Bd;
@@ -158,7 +163,33 @@ internal static class Tests
         c.A.RenamePage(pg, "Renamed");
         c.A.Draw(c.Page(c.A, c.P3), Id(c, "filler"), 0, 0, points: 60000);   // pushes the log past the 2 MB compaction threshold
         c.A.Save();
-        c.R.Check("compacted", File.ReadAllText(c.A.OplogPath, System.Text.Encoding.UTF8).StartsWith("{\"K\":\"_h\""), "the scenario's log was never compacted, so it tests nothing");
+        c.R.Check("compacted", Guard.ReadText(c.A.OplogPath).StartsWith("{\"K\":\"_h\""), "the scenario's log was never compacted, so it tests nothing");
+        b.Online = true;
+        c.Finish();
+        return c.R;
+    }
+    public static Result AT01b_ElementBeforeItsPage() => AT01b_CompactedElementBeforePage();
+
+    // AT-01c (M01): DeleteBeforeCreate: a parentless tombstone arrives before its page.
+    // In legacy sync, an element delete carries Parent = Guid.Empty. When B receives the tombstone before
+    // the page is known, Apply drops it; when the page and element arrive later, the element is resurrected.
+    public static Result AT01c_ParentlessTombstoneBeforePage()
+    {
+        var c = new Ctx("AT01c");
+        var b = c.Bd;
+        b.Online = false;
+        var pg = c.A.AddPage(c.A.SecById(c.S1)!, Id(c, "pnew"), "PNew");
+        var st = c.A.Draw(pg, Id(c, "s1"), 20, 20);
+        c.A.Save();
+        c.A.EraseStroke(pg, st);
+        c.A.Save();
+        var aLog = Guard.P(c.A.OplogPath);
+        var lines = Guard.ReadLines(aLog);
+        var delOp = Regex.Replace(lines[2], @"""N"":\d+", "\"N\":1");
+        var pgOp = Regex.Replace(lines[0], @"""N"":\d+", "\"N\":2");
+        var stOp = Regex.Replace(lines[1], @"""N"":\d+", "\"N\":3");
+        var reordered = new[] { delOp, pgOp, stOp };
+        Guard.WriteLines(aLog, reordered);
         b.Online = true;
         c.Finish();
         return c.R;
@@ -369,13 +400,13 @@ internal static class Tests
     {
         var c = new Ctx("AT08cp2");
         var e = Id(c, "e1");
-        var lib0 = File.ReadAllBytes(c.A.LibraryPath);
+        var lib0 = Guard.Read(c.A.LibraryPath);
         var bak = c.A.LibraryPath + ".bak";
-        var bak0 = File.Exists(bak) ? File.ReadAllBytes(bak) : null;
+        var bak0 = Guard.Exists(bak) ? Guard.Read(bak) : null;
         c.A.Draw(c.Page(c.A, c.P1), e, 5, 5);
         c.A.Save();
-        File.WriteAllBytes(c.A.LibraryPath, lib0);
-        if (bak0 != null) File.WriteAllBytes(bak, bak0); else Guard.Delete(bak);
+        Guard.Write(c.A.LibraryPath, lib0);
+        if (bak0 != null) Guard.Write(bak, bak0); else Guard.Delete(bak);
         c.A.Crash(); c.A.Boot();
         c.Finish(acked: false);
         return c.R;
@@ -403,9 +434,9 @@ internal static class Tests
         var p = Guard.P(path);
         if (zero)
         {
-            var b = File.ReadAllBytes(p);
+            var b = Guard.Read(p);
             for (long i = l0; i < l1; i++) b[i] = 0;
-            File.WriteAllBytes(p, b);
+            Guard.Write(p, b);
         }
         else
         {
@@ -423,10 +454,10 @@ internal static class Tests
         var c = new Ctx("AT08cp4");
         c.A.Draw(c.Page(c.A, c.P1), Id(c, "a1"), 5, 5); c.A.Save();
         c.W.Quiesce();
-        var cur0 = File.ReadAllBytes(c.A.CursorsPath);
+        var cur0 = Guard.Read(c.A.CursorsPath);
         c.A.Draw(c.Page(c.A, c.P1), Id(c, "a2"), 50, 50); c.A.Save();
         c.Deliver(c.A, c.Bd); c.Bd.Merge(); c.Bd.DebounceFire();
-        File.WriteAllBytes(c.A.CursorsPath, cur0);
+        Guard.Write(c.A.CursorsPath, cur0);
         Guard.Delete(c.A.CursorsPath + ".bak");
         c.A.Crash(); c.A.Boot();
         c.A.Draw(c.Page(c.A, c.P1), Id(c, "a3"), 90, 90); c.A.Save();
@@ -453,9 +484,9 @@ internal static class Tests
         var pg = c.Page(c.A, c.P1);
         c.A.Draw(pg, Id(c, "e0"), 5, 5); c.A.Save();
         c.W.Quiesce();
-        long l0 = new FileInfo(c.A.OplogPath).Length;
+        long l0 = new FileInfo(Guard.P(c.A.OplogPath)).Length;
         c.A.Draw(pg, Id(c, "e1"), 50, 50); c.A.Save();
-        long l1 = new FileInfo(c.A.OplogPath).Length;
+        long l1 = new FileInfo(Guard.P(c.A.OplogPath)).Length;
         Tear(c.A.OplogPath, l0, l1, zero: false);
         c.Deliver(c.A, c.Bd); c.Bd.Merge();                   // a peer reads the torn file
         c.A.Crash(); c.A.Boot();
@@ -479,7 +510,7 @@ internal static class Tests
         var st = c.A.Draw(pg, e, 100, 100); c.A.Save();
         c.A.EraseStroke(pg, st); c.A.Save();
         c.W.Quiesce();
-        var name = c.W.Cloud.AddConflictCopy($"oplog.{c.A.DeviceId}.jsonl", File.ReadAllBytes(c.A.OplogPath), "PC-X");
+        var name = c.W.Cloud.AddConflictCopy($"oplog.{c.A.DeviceId}.jsonl", Guard.Read(c.A.OplogPath), "PC-X");
         c.R.Note("conflict copy: " + name);
         c.Finish(acked: false);
         c.R.Check("resurrect", c.A.FindStroke(e) == null, "A's own erased stroke came back on A through the copy of its log");
@@ -554,9 +585,9 @@ internal static class Tests
         var c = new Ctx("AT20a");
         var pg = c.Page(c.A, c.P1);
         for (int i = 1; i <= 3; i++) { c.A.Draw(pg, Id(c, "e" + i), 10 * i, 10); c.A.Save(); }
-        var lines = File.ReadAllLines(c.A.OplogPath);
+        var lines = Guard.ReadLines(c.A.OplogPath);
         lines[1] = new string('x', lines[1].Length);
-        File.WriteAllText(c.A.OplogPath, string.Join("\r\n", lines) + "\r\n");
+        Guard.WriteText(c.A.OplogPath, string.Join("\r\n", lines) + "\r\n");
         c.Deliver(c.A, c.Bd);
         c.Bd.Merge();
         c.R.Check("readable", c.Bd.FindStroke(Id(c, "e1")) != null && c.Bd.FindStroke(Id(c, "e3")) != null, "a complete line next to a garbled one was not read");
@@ -572,8 +603,8 @@ internal static class Tests
         var pg = c.Page(c.A, c.P1);
         for (int i = 1; i <= 6; i++) { c.A.Draw(pg, Id(c, "e" + i), 10 * i, 10); c.A.Save(); }
         c.W.Quiesce();
-        var lines = File.ReadAllLines(c.A.OplogPath);
-        File.WriteAllText(c.A.OplogPath, string.Join("\r\n", lines.Take(3)) + "\r\n");   // the client delivers an older version
+        var lines = Guard.ReadLines(c.A.OplogPath);
+        Guard.WriteText(c.A.OplogPath, string.Join("\r\n", lines.Take(3)) + "\r\n");   // the client delivers an older version
         for (int i = 7; i <= 8; i++) { c.A.Draw(pg, Id(c, "e" + i), 10 * i, 10); c.A.Save(); }
         c.Finish();
         return c.R;

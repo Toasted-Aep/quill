@@ -14,7 +14,7 @@ It compiles:
 | File | What it is |
 | --- | --- |
 | `Sim/Guard.cs` | The safety rule. The harness touches only a fresh folder under `%TEMP%\quill-syncsim` and throws on any path outside it, and on any path under the owner's folders. |
-| `Sim/World.cs` | The world: virtual clock, scheduler, action log, quiescence. All ids come from the seed. |
+| `Sim/World.cs` | The world: virtual clock, scheduler, action log, quiescence. All ids come from the seed. The `Scheduler` event queue provides delay modeling for stage 2; stage 0 drives actions directly. |
 | `Sim/SimCloud.cs` | The sync-client model: whole-file versions, conflict copies in four profiles (OneDrive, Dropbox, Syncthing, Google Drive), deletes, growing-prefix delivery for Dropbox and Syncthing. |
 | `Sim/LegacyStatics.cs` | The legacy code is two static classes, one device per process. This swaps every static field per device, so several devices run in one process. A crash or reinstall gives a device pristine statics. |
 | `Sim/LegacyDevice.cs` | A device running the frozen code, with a stand-in for what `MainWindow` does around it (`BeginLibraryLoadAsync`, `SaveNow`, `RunForeignMerge`), and the user actions. |
@@ -34,6 +34,7 @@ Every row of `Scenarios/Table.cs` has an expected outcome. The harness prints:
 - `FAIL`: anything else, in either direction. A known defect that gets fixed prints `FAIL ... got PASS (a known defect did not show)` until its row is flipped in the table. A known defect that starts breaking differently prints `FAIL` too.
 
 The process exits 0 only when every row matches. The bare word FAIL is never printed for an expected failure.
+Summary line format: `results: <P> PASS, <X> XFAIL, 0 unexpected`. Gate scripts must check exit code 0 (`$LASTEXITCODE -eq 0`) or match whole-word `^FAIL\b`, never a substring match on `FAIL` (which matches `XFAIL`).
 
 Check ids: `conv` devices do not end byte-identical; `lost` an acknowledged edit is missing; `resurrect` erased data is alive; `detached` the open page left the tree; `trash`, `undo`, `move`, `d3paper`, `remotetext`, `phantom`, `readable` are scenario-specific.
 
@@ -47,6 +48,7 @@ Reference column: A = `docs/design/data-safety-audit.md` finding, S = `docs/desi
 | BL-01 .. BL-08 | baselines: add, container delete, rename and new containers, settled world, disjoint edits, clean restart, three devices, trash and restore | PASS | | |
 | AT-01 | A erases S, B ends without S | XFAIL | conv, resurrect | A6, S problems 1-2 |
 | AT-01b | element op read before its page's op, after compaction | XFAIL | conv, lost | S D5 |
+| AT-01c | DeleteBeforeCreate: a parentless tombstone arrives before its page (M01) | XFAIL | conv, resurrect | S 14.3, M01 |
 | AT-02a | partial erase, no double ink | XFAIL | conv, resurrect | A6 |
 | AT-02b | partial erase vs offline move | XFAIL | resurrect | A6 |
 | AT-02c | erase and undo vs offline move | XFAIL | conv, lost | S problem 5 |
@@ -80,7 +82,9 @@ Reference column: A = `docs/design/data-safety-audit.md` finding, S = `docs/desi
 
 ### The soak
 
-`SyncSim --soak N` runs N seeds of each soak (default 150, about 25 s each, under 2 minutes in total). A seed fixes the cloud profile, the number of devices and the whole schedule.
+`SyncSim --soak N` runs N seeds of each soak (default 150; `--soak 0` skips all soak rows to run only the deterministic suite). A seed fixes the cloud profile, the number of devices and the whole schedule.
+
+- FULL soak exercises its broken actions on ~30% of steps (>99.7% of seeds execute at least one broken action). A seed that hits an `IOException` is retried once in a fresh folder (`-r2`); retries are counted, printed, and a seed failing twice or needing multiple retries fails SOAK-SAFE.
 
 - SAFE: new elements, edits to a device's own elements, new pages and renames of its own pages, saves, merges after a save, whole-file deliveries, clean restarts, two devices. Today's build must satisfy the oracle on every seed; this half shows the simulator does not cry wolf. 600 seeds ran clean in 103 s.
 - FULL: also erases and partial erases, edits to other devices' elements, page deletes and moves, unflushed typing, merges over unsaved edits, torn and zero-filled tails, three devices. Some seeds must break, none may throw. 600 seeds: 251 violating (conv 220, lost 80, resurrect 183), 0 exceptions, 93 s.

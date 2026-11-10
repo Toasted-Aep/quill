@@ -116,13 +116,22 @@ internal static class Oracle
 
     /// <summary>The generic acknowledged-edit rules, by acknowledgement order: the last
     /// acknowledged action on a key decides. A delete means absent on every running
-    /// device; an add or edit means present on every running device. With
-    /// <paramref name="compareJson"/> an acknowledged element must also read exactly as
-    /// the last acknowledged version (only meaningful where one device owns the element).</summary>
-    public static void Acknowledged(Result r, World w, IEnumerable<LegacyDevice> devs, bool compareJson = false)
+    /// device; an add or edit means present on every running device, and that the value
+    /// (the element's properties or container's name) took effect everywhere.
+    /// Failures are recorded under "lost" (missing or wrong value) and "resurrect" (alive after delete).</summary>
+    public static void Acknowledged(Result r, World w, IEnumerable<LegacyDevice> devs, bool compareJson = true)
     {
         var run = devs.Where(d => d.Running).ToList();
-        var lost = new List<string>(); var res = new List<string>(); var stale = new List<string>();
+        var lost = new List<string>(); var res = new List<string>();
+
+        // Gate: if actions were saved on a running device, they must be acknowledged.
+        // A broken Acknowledge (e.g. argon-M4-world-ack) leaves actions unacknowledged after Save.
+        foreach (var a in w.Acts)
+        {
+            if (a.Saved && !a.Acked)
+                lost.Add($"{a.Key} on {a.Dev} was saved but never acknowledged");
+        }
+
         foreach (var g in w.Acts.Where(a => a.Acked).GroupBy(a => a.Key))
         {
             var last = g.OrderBy(a => a.AckSeq).ThenBy(a => a.Seq).Last();
@@ -131,16 +140,52 @@ internal static class Oracle
                 bool present = Present(d, g.Key);
                 if (last.Kind == "del" && present) res.Add($"{g.Key} on {d.Name}");
                 else if (last.Kind != "del" && !present) lost.Add($"{g.Key} on {d.Name}");
-                else if (compareJson && last.Kind != "del" && last.Json != null && present && g.Key[..2] is "st" or "sh" or "tx" or "cm")
+                else if (compareJson && last.Kind != "del" && last.Json != null && present)
                 {
+                    var prefix = g.Key.Split(':')[0];
                     var id = Guid.Parse(g.Key[(g.Key.IndexOf(':') + 1)..]);
-                    object? o = g.Key[..2] switch { "st" => d.FindStroke(id), "sh" => d.FindShape(id), "tx" => d.FindText(id), _ => d.FindComment(id) };
-                    if (o != null && J(o) != last.Json) stale.Add($"{g.Key} on {d.Name}");
+                    if (prefix is "st" or "sh" or "tx" or "cm")
+                    {
+                        object? o = prefix switch
+                        {
+                            "st" => d.FindStroke(id),
+                            "sh" => d.FindShape(id),
+                            "tx" => d.FindText(id),
+                            _ => d.FindComment(id),
+                        };
+                        if (o != null && J(o) != last.Json) lost.Add($"{g.Key} on {d.Name}");
+                    }
+                    else if (prefix == "pg")
+                    {
+                        var pg = d.PageById(id);
+                        if (pg != null && last.Json.StartsWith("name="))
+                        {
+                            var expected = last.Json["name=".Length..];
+                            if (pg.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{pg.Name}')");
+                        }
+                    }
+                    else if (prefix == "sec")
+                    {
+                        var sec = d.SecById(id);
+                        if (sec != null && last.Json.StartsWith("name="))
+                        {
+                            var expected = last.Json["name=".Length..];
+                            if (sec.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{sec.Name}')");
+                        }
+                    }
+                    else if (prefix == "nb")
+                    {
+                        var nb = d.NbById(id);
+                        if (nb != null && last.Json.StartsWith("name="))
+                        {
+                            var expected = last.Json["name=".Length..];
+                            if (nb.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{nb.Name}')");
+                        }
+                    }
                 }
             }
         }
-        r.Check("lost", lost.Count == 0, lost.Count == 0 ? "" : $"{lost.Count} acknowledged edit(s) missing, e.g. {string.Join(", ", lost.Take(3))}");
+        r.Check("lost", lost.Count == 0, lost.Count == 0 ? "" : $"{lost.Count} acknowledged edit(s) missing or wrong, e.g. {string.Join(", ", lost.Take(3))}");
         r.Check("resurrect", res.Count == 0, res.Count == 0 ? "" : $"{res.Count} item(s) alive after their last acknowledged delete, e.g. {string.Join(", ", res.Take(3))}");
-        if (compareJson) r.Check("stale", stale.Count == 0, stale.Count == 0 ? "" : $"{stale.Count} element(s) not at their last acknowledged version, e.g. {string.Join(", ", stale.Take(3))}");
     }
 }

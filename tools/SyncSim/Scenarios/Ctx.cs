@@ -88,7 +88,7 @@ internal sealed class Ctx
     /// <summary>Settle the world, then the generic oracle. <paramref name="acked"/> adds the
     /// by-acknowledgement-order rules; scenarios about concurrent edits leave it off,
     /// because "the later acknowledgement wins" is not a rule the legacy build has.</summary>
-    public Result Finish(bool acked = true, bool integrity = true, bool compareJson = false)
+    public Result Finish(bool acked = true, bool integrity = true, bool compareJson = true)
     {
         bool settled = W.Quiesce();
         R.Check("noquiesce", settled, "the world never settled in 8 rounds");
@@ -98,5 +98,5 @@ internal sealed class Ctx
         return R;
     }
 
-    public long Lines(string path) => File.Exists(path) ? File.ReadAllLines(path).Length : 0;
+    public long Lines(string path) => Guard.Exists(path) ? Guard.ReadLines(path).Length : 0;
 }

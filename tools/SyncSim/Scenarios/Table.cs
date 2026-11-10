@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using SyncSim.Sim;
 
 namespace SyncSim.Scenarios;
@@ -46,8 +47,10 @@ internal static class Table
 
         // ---- the design's acceptance tests, legacy variants ----
         new("AT-01", "ElementDeletePropagates: A erases S, B ends without S", Tests.AT01_ElementDeletePropagates, X("conv", "resurrect"), F6),
-        new("AT-01b", "DeleteBeforeCreate: an element op is read before its page's op (compacted log)", Tests.AT01b_ElementBeforeItsPage, X("conv", "lost"),
+        new("AT-01b", "CompactedElementBeforePage: an element op is read before its page's op (compacted log)", Tests.AT01b_CompactedElementBeforePage, X("conv", "lost"),
             "design s2 D5: compaction keeps the latest op per key in counter order, so an element can precede its page; Apply drops it and the cursor passes it"),
+        new("AT-01c", "DeleteBeforeCreate: a parentless tombstone arrives before its page (M01)", Tests.AT01c_ParentlessTombstoneBeforePage, X("conv", "resurrect"),
+            "sync-v2.md s14.3, M01: parentless tombstone arrives before its page; Apply drops it, subsequent page creation resurrects the element"),
         new("AT-02a", "PartialEraseNoDoubleInk: B ends with F1 and F2 and without S", Tests.AT02a_PartialEraseNoDoubleInk, X("conv", "resurrect"), F6),
         new("AT-02b", "PartialErase, move variant: B moves S offline, S stays erased", Tests.AT02b_EraseVersusOfflineMove, X("resurrect"),
             F6 + "; and B's upsert of S re-creates it on A"),
@@ -115,10 +118,19 @@ internal static class Table
 
     private static Result SoakRow(bool full)
     {
+        int count = full ? FullSeeds : SafeSeeds;
+        if (count == 0)
+        {
+            var skipRes = new Result();
+            skipRes.Note($"{(full ? "FULL" : "SAFE")} soak: skipped (--soak 0)");
+            if (full) skipRes.Check("soak", false, "skipped (--soak 0)");
+            return skipRes;
+        }
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var s = Soak.Run(full, full ? 5000 : 1000, full ? FullSeeds : SafeSeeds);
+        var s = Soak.Run(full, full ? 5000 : 1000, count);
         var r = new Result();
         r.Check("exception", s.Exceptions == 0, s.FirstException);
+        r.Check("retry", !s.SeedFailedTwice && s.MaxRetriesPerSeed <= 1, $"soak retry limit exceeded: {s.FirstRetryFailure}");
         r.Check("soak", s.Violating == 0, s.FirstViolation);
         if (s.Transient > 0) r.Note($"{s.Transient} seed(s) hit a transient file error and were retried once ({s.FirstTransient})");
         r.Note($"{(full ? "FULL" : "SAFE")} soak: {s.Seeds} seeds, {s.Violating} violating, {s.Exceptions} exceptions, {sw.Elapsed.TotalSeconds:0.0}s; by check: " +
@@ -129,6 +141,11 @@ internal static class Table
     private static Result SoakDeterminism()
     {
         var r = new Result();
+        if (SafeSeeds == 0 && FullSeeds == 0)
+        {
+            r.Note("soak determinism: skipped (--soak 0)");
+            return r;
+        }
         var a = Soak.Run(true, 7000, 6); var b = Soak.Run(true, 7000, 6);
         var c1 = Soak.Run(false, 7100, 6); var c2 = Soak.Run(false, 7100, 6);
         r.Check("determinism", a.Digests.SequenceEqual(b.Digests) && c1.Digests.SequenceEqual(c2.Digests) && a.Exceptions == 0 && c1.Exceptions == 0,
@@ -148,7 +165,12 @@ internal static class Table
             var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length != 2 || parts[0].Length != 64) continue;
             var f = Path.Combine(dir, parts[1]);
-            var h = File.Exists(f) ? Guard.Sha(File.ReadAllBytes(f)) : "missing";
+            string h = "missing";
+            if (File.Exists(f))
+            {
+                var text = File.ReadAllText(f, Encoding.UTF8).Replace("\r\n", "\n").Replace("\n", "\r\n");
+                h = Guard.Sha(Encoding.UTF8.GetBytes(text));
+            }
             r.Check("frozen", string.Equals(h, parts[0], StringComparison.OrdinalIgnoreCase), $"{parts[1]} no longer matches its recorded hash");
         }
         return r;

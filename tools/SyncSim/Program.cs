@@ -11,7 +11,8 @@ using SyncSim.Sim;
 //   SyncSim -v              print the checks behind every row
 //
 // Exit code 0 only when every row's result matches the table. PASS and XFAIL are matches;
-// anything else prints FAIL. See docs/design/syncsim-stage0.md.
+// anything else prints FAIL. Gate scripts must check exit code 0 or regex ^FAIL\b (never
+// a substring match on FAIL, which matches XFAIL). See docs/design/syncsim-stage0.md.
 
 var argv = args.ToList();
 string? only = null; bool verbose = false, list = false;
@@ -27,6 +28,10 @@ var control = typeof(Table).Assembly.GetCustomAttributes<AssemblyMetadataAttribu
 if (control.Length > 0) Console.WriteLine($"** NEGATIVE-CONTROL BUILD '{control}': the frozen legacy code is mutated in one place; the table below is the UNMUTATED expectation **");
 
 var rows = Table.Rows.Where(r => only == null || r.Id.StartsWith(only, StringComparison.OrdinalIgnoreCase)).ToList();
+if (Table.SafeSeeds == 0 && Table.FullSeeds == 0 && only == null)
+{
+    rows = rows.Where(r => !r.Id.StartsWith("SOAK")).ToList();
+}
 if (list)
 {
     foreach (var r in rows) Console.WriteLine($"{(r.Xfail == null ? "PASS " : "XFAIL")}  {r.Id,-10} {r.Title}{(r.Xfail != null ? "  [" + string.Join(",", r.Xfail) + "]" : "")}");

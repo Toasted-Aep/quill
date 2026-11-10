@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Quill.Models;
 using Quill.Services;
@@ -118,6 +119,8 @@ internal sealed class LegacyDevice
         Lg.LibraryStore.Save(Lib);
         Lg.LibraryStore.Flush();
         SavePending = false;
+        foreach (var a in W.Acts)
+            if (!a.Acked && a.Dev == Name) a.Saved = true;
         W.Acknowledge(this);
     }
 
@@ -318,7 +321,7 @@ internal sealed class LegacyDevice
         var nb = NotebookOfSection(sec.Id)!;
         bool ok = Lg.LibraryStore.DeletePage(Lib, nb, sec, page);
         Lg.LibraryStore.Flush();
-        if (ok) { W.Record(this, "del", "pg:" + page.Id, null); SavePending = false; W.Acknowledge(this); }
+        if (ok) { var a = W.Record(this, "del", "pg:" + page.Id, null); a.Saved = true; SavePending = false; W.Acknowledge(this); }
         return ok;
     }
 
@@ -328,7 +331,7 @@ internal sealed class LegacyDevice
         var nb = NotebookOfSection(sec.Id)!;
         bool ok = Lg.LibraryStore.DeleteSection(Lib, nb, sec);
         Lg.LibraryStore.Flush();
-        if (ok) { W.Record(this, "del", "sec:" + sec.Id, null); SavePending = false; W.Acknowledge(this); }
+        if (ok) { var a = W.Record(this, "del", "sec:" + sec.Id, null); a.Saved = true; SavePending = false; W.Acknowledge(this); }
         return ok;
     }
 
@@ -337,7 +340,7 @@ internal sealed class LegacyDevice
         Enter();
         bool ok = Lg.LibraryStore.DeleteNotebook(Lib, nb);
         Lg.LibraryStore.Flush();
-        if (ok) { W.Record(this, "del", "nb:" + nb.Id, null); SavePending = false; W.Acknowledge(this); }
+        if (ok) { var a = W.Record(this, "del", "nb:" + nb.Id, null); a.Saved = true; SavePending = false; W.Acknowledge(this); }
         return ok;
     }
 
@@ -347,7 +350,7 @@ internal sealed class LegacyDevice
         var e = TrashEntryFor(containerId);
         if (e == null) return false;
         bool ok = Lg.LibraryStore.Restore(Lib, e.Id);
-        if (ok) { W.Record(this, "add", (e.Kind == TrashItemKind.Page ? "pg:" : e.Kind == TrashItemKind.Section ? "sec:" : "nb:") + containerId, "restore"); SavePending = false; W.Acknowledge(this); }
+        if (ok) { var a = W.Record(this, "add", (e.Kind == TrashItemKind.Page ? "pg:" : e.Kind == TrashItemKind.Section ? "sec:" : "nb:") + containerId, "restore"); a.Saved = true; SavePending = false; W.Acknowledge(this); }
         return ok;
     }
 
@@ -356,4 +359,20 @@ internal sealed class LegacyDevice
     /// <summary>Holds a file open with no sharing, as a sync client or scanner does.</summary>
     public FileStream Hold(string path) =>
         new(Guard.P(path), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+    public void SetStatic(string name, object? value)
+    {
+        Enter();
+        var p = typeof(Lg.LibraryStore).GetProperty(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        if (p != null) p.SetValue(null, value);
+        else typeof(Lg.LibraryStore).GetField(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.SetValue(null, value);
+    }
+
+    public object? GetStatic(string name)
+    {
+        Enter();
+        var p = typeof(Lg.LibraryStore).GetProperty(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        if (p != null) return p.GetValue(null);
+        return typeof(Lg.LibraryStore).GetField(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(null);
+    }
 }

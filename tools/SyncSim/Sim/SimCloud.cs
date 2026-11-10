@@ -126,7 +126,7 @@ internal sealed class SimCloud
         {
             var path = Path.Combine(Guard.P(d.Dir), name);
             byte[] data;
-            try { data = Guard.Read(path); } catch (IOException) { continue; }   // held open: next pass
+            try { data = Guard.Read(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }   // held open: next pass
             var hash = Guard.Sha(data);
             bs.TryGetValue(name, out var b);
             if (b != null && b.Hash == hash) continue;
@@ -194,7 +194,7 @@ internal sealed class SimCloud
             else
             {
                 byte[] local;
-                try { local = Guard.Read(path); } catch (IOException) { continue; }
+                try { local = Guard.Read(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
                 var localHash = Guard.Sha(local);
                 if (localHash == cloudHash) { bs[name] = new Base { Ver = cf.Ver, Hash = cloudHash }; continue; }
                 if (b == null)
@@ -229,9 +229,9 @@ internal sealed class SimCloud
                 var tmp = path + ".dl.tmp";
                 Guard.Write(tmp, data);
                 File.Move(tmp, path, true);
+                File.SetLastWriteTimeUtc(path, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(_w.Now));
             }
-            catch (IOException) { continue; }
-            File.SetLastWriteTimeUtc(path, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(_w.Now));
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
             bs[name] = new Base { Ver = cf.Ver, Hash = partial ? "partial:" + cf.Ver : cloudHash };
             changed = true;
         }
@@ -247,7 +247,7 @@ internal sealed class SimCloud
                     if (bh == Guard.Sha(Guard.Read(path)) || bh == "stale" || bh.StartsWith("partial:"))
                     { File.Delete(path); changed = true; }
                 }
-                catch (IOException) { continue; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
             }
             bs.Remove(name);
         }

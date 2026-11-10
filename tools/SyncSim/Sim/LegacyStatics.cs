@@ -42,7 +42,7 @@ internal static class LegacyStatics
         foreach (var t in types) RuntimeHelpers.RunClassConstructor(t.TypeHandle);
         return types
             .SelectMany(t => t.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            .Where(f => !f.IsLiteral && !f.Name.StartsWith("<"))
+            .Where(f => !f.IsLiteral && (!f.Name.StartsWith("<") || f.Name.EndsWith(">k__BackingField")))
             .ToArray();
     }
 
