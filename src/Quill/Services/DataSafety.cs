@@ -623,7 +623,11 @@ public sealed class TakeMachine
     public const string MicLostKeptOff = "The microphone was lost, and the recording could not be finished, so this page keeps the recording it already had. The new take is still in the audio folder; Quill tells you about it once, the next time it starts.";
     public const string KeptOffStatus = "The recording could not be finished, so this page keeps the recording it already had. The new take is still in the audio folder; Quill tells you about it once, the next time it starts.";
 
+    /// <summary>PARKED FOR THE OWNER (the wording is a default): a Record press while an export is walking through the pages begins nothing.</summary>
+    public const string ExportBusyStatus = "A page export is running. Press Record again when it has finished.";
+
     private readonly object _lock = new();
+    private int _visitScopes;
     private readonly AudioRecorder _device;
     private readonly TakeHost _host;
     private RecordingTake? _current;
@@ -667,6 +671,7 @@ public sealed class TakeMachine
             if (t == null)
             {
                 if (page == null) { RenderLocked(); return Task.CompletedTask; }
+                if (_visitScopes > 0) { Say(ExportBusyStatus); RenderLocked(); return Task.CompletedTask; }   // the page on screen is only visited, never recorded on
                 return BeginLocked(page);
             }
             if (t.StopRequested || t.Phase == TakePhase.Stopping)
@@ -676,6 +681,48 @@ public sealed class TakeMachine
                 return Task.CompletedTask;
             }
             RequestStopLocked(t, StopReason.Button);
+            return t.Decision;
+        }
+    }
+
+    /// <summary>OWNER RULING 2026-11-11 - AN EXPORT DOES NOT TOUCH A RECORDING. The export loops (PDF, SVG, HTML, PNGs, Markdown) walk the live
+    /// surface through pages and back in a <c>finally</c>; that is a programmatic VISIT, not the user leaving the page. While a scope returned
+    /// here is held, <see cref="PageVisit"/> requests no stop, so a take that is starting, recording or stopping goes on, untouched, on its own
+    /// page, and a Record press begins nothing (<see cref="ExportBusyStatus"/>). Dispose the scope AFTER the visit back to the page the user
+    /// was on. Scopes nest.</summary>
+    public IDisposable BeginProgrammaticVisits()
+    {
+        lock (_lock) _visitScopes++;
+        return new VisitScope(this);
+    }
+
+    /// <summary>True while a programmatic-visit scope is held (the window's page-switch tail leaves the player and the recorder's UI alone).</summary>
+    public bool ProgrammaticVisit { get { lock (_lock) return _visitScopes > 0; } }
+
+    private sealed class VisitScope : IDisposable
+    {
+        private TakeMachine? _owner;
+        public VisitScope(TakeMachine owner) { _owner = owner; }
+        public void Dispose()
+        {
+            var owner = System.Threading.Interlocked.Exchange(ref _owner, null);
+            if (owner == null) return;
+            lock (owner._lock) { if (owner._visitScopes > 0) owner._visitScopes--; }
+        }
+    }
+
+    /// <summary>The page on screen changed. A USER page switch (a tree click, the gallery, a search hit, a link, the command list, a new page,
+    /// the page after a delete) ends the take: it is the ONE stop, <see cref="RequestStop"/> with <see cref="StopReason.PageSwitch"/>, so two
+    /// quick switches, a switch during a Stop or during a start run no second platform stop. A PROGRAMMATIC visit (the export loops hold a
+    /// <see cref="BeginProgrammaticVisits"/> scope) requests nothing. Null when nothing stops: no take, or a visit.</summary>
+    public Task? PageVisit()
+    {
+        lock (_lock)
+        {
+            if (_visitScopes > 0) return null;
+            var t = _current;
+            if (t == null) return null;
+            RequestStopLocked(t, StopReason.PageSwitch);
             return t.Decision;
         }
     }
@@ -718,7 +765,11 @@ public sealed class TakeMachine
                 lock (_lock) OnStartedLocked(t, FailureOf(t.DeviceStart!));
                 if (t.Outcome == TakeOutcome.StartFailed) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);
             }
-            lock (_lock) { if (t.PlatformStop == null && !t.Decided) BeginPlatformStopLocked(t); }
+            lock (_lock)
+            {
+                if (t.Decided) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);   // decided on its own meanwhile: nothing to judge twice
+                if (t.PlatformStop == null) BeginPlatformStopLocked(t);
+            }
             int left = Math.Max(0, timeoutMs - (int)sw.ElapsedMilliseconds);
             var verdict = RecordingShutdown.Run(
                 recorderRunning: t.DeviceRunning,
@@ -791,7 +842,7 @@ public sealed class TakeMachine
             if (ReferenceEquals(_current, t)) _current = null;
             _last = t;
             // audit F11 (Argon): a start that failed leaves no half-written file behind, unless the file held audio before this take began
-            if (!t.OccupiedBefore) { try { _host.DeleteFile(t.Path); } catch { } }
+            if (!t.OccupiedBefore) DiscardFailedStartFile(t.Path);
             Say($"Failed to start recording: {failure.Message}");
             RenderLocked();
             t.DecisionSource.TrySetResult();
@@ -806,6 +857,18 @@ public sealed class TakeMachine
             ? "Recording a new take… the existing recording is kept."
             : "Recording started…");
         RenderLocked();
+    }
+
+    /// <summary>Second audit F11: a start that threw after the platform had written the container header leaves a file with bytes in it and no
+    /// take, which the next launch would adopt or announce. The file did NOT hold audio before this take began (<see cref="RecordingTake.OccupiedBefore"/>
+    /// is false, the caller checked), so it is removed; when it cannot be removed it is emptied. Never touches a file that held audio.</summary>
+    private void DiscardFailedStartFile(string path)
+    {
+        try { _host.DeleteFile(path); } catch { }
+        if (SafeHasContent(path))
+        {
+            try { File.WriteAllBytes(path, Array.Empty<byte>()); } catch { }
+        }
     }
 
     private void RequestStopLocked(RecordingTake t, StopReason reason)

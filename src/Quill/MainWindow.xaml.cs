@@ -10378,6 +10378,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         Surface.FlushTexts();
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
         _suppressPageFade = true;
         try
         {
@@ -10429,6 +10430,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var md = new System.Text.StringBuilder();
         md.AppendLine($"# {title}");
         int n = 0;
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
         _suppressPageFade = true;
         try
         {
@@ -10504,6 +10506,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         Surface.FlushTexts();
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
         _suppressPageFade = true;
         try
         {
@@ -12714,12 +12717,15 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void SyncAudioPlaybackStateForCurrentPage()
     {
         int epoch = ++_audioSyncEpoch;
-        var stop = _rec.RequestStop(StopReason.PageSwitch);
+        // OWNER RULING 2026-11-11: a USER page switch asks the machine's one stop; an export's programmatic visit (the loops hold a
+        // BeginProgrammaticVisits scope) asks nothing, and while a take is live the player and the recorder's UI are left exactly as they are
+        var stop = _rec.PageVisit();
         if (stop != null)
         {
             await stop;
             if (epoch != _audioSyncEpoch) return;
         }
+        if (_rec.ProgrammaticVisit && _rec.Phase != TakePhase.Idle) return;
         _audioPlayer.Pause();
         _audioPlayer.Close();
 
