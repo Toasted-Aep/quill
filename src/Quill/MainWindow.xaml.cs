@@ -12822,21 +12822,24 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     /// <summary>Round 8: the machine and what it needs from the window. The audio folder is created inside PathFor (a folder that cannot be
     /// created is a failed start with a status line, audit F6); the take's page is taken at the press, with its file (K62).</summary>
-    private TakeMachine CreateTakeMachine() => new TakeMachine(_audioRecorder, new TakeHost
+    private TakeMachine CreateTakeMachine()
     {
-        PathFor = page =>
+        return new TakeMachine(_audioRecorder, new TakeHost
         {
-            var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
-            Directory.CreateDirectory(dir);
-            return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id);
-        },
-        Render = view => UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess, () => RenderRecorder(view), call => DispatcherQueue.TryEnqueue(() => call())),
-        KeepOff = KeepTakeOffPage,
-        Changed = ScheduleSave,
-        Note = LibraryStore.LogNote,
-        Post = call => DispatcherQueue.TryEnqueue(() => call()),
-        Decided = AfterTakeDecided,
-    });
+            PathFor = page =>
+            {
+                var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
+                Directory.CreateDirectory(dir);
+                return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id);
+            },
+            Render = view => UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess, () => RenderRecorder(view), call => DispatcherQueue.TryEnqueue(() => call())),
+            KeepOff = KeepTakeOffPage,
+            Changed = ScheduleSave,
+            Note = LibraryStore.LogNote,
+            Post = call => DispatcherQueue.TryEnqueue(() => call()),
+            Decided = AfterTakeDecided,
+        });
+    }
 
     private TakePhase _renderedPhase = TakePhase.Idle;
     private bool _renderedOn;
@@ -12879,17 +12882,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// time: nothing is then moved (ORCHESTRATOR DEFAULT; a page must never be trashed with its take still on the way).</summary>
     private async Task<bool> StopRecordingBeforeDeleteAsync(Func<NotePage, bool> within)
     {
-        var take = _rec.Current;
-        if (take == null || !within(take.Page)) return true;
-        var stop = _rec.RequestStop(StopReason.PageDelete);
-        if (stop == null) return true;
-        var first = await Task.WhenAny(stop, Task.Delay(8000));
-        if (ReferenceEquals(first, stop)) return true;
+        if (await _rec.StopForDeleteAsync(within, 8000)) return true;
         ShowStatus("The recording on this page is still being stopped, so nothing was moved to the trash. Try again in a moment.");
         return false;
     }
-
-    private static bool HasAudioContent(string path) => Quill.Services.AudioRecorder.HasAudioContent(path);
 
     /// <summary>Finding 11 (orchestrator default 2): closing the window while a recording was running lost it, because the page was linked
     /// to its take only on Stop or on a page switch and nothing ever stopped the recorder at close. Stops the take and commits it to its

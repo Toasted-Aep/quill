@@ -583,6 +583,10 @@ public sealed class RecordingTake
     /// <summary>The file already held audio when the take began (then a failed start never deletes it).</summary>
     public bool OccupiedBefore { get; internal set; }
     public TakeOutcome Outcome { get; internal set; }
+    /// <summary>How many times this take's decision reached <see cref="TakeCommit.Apply"/> (the harness asserts: at most once, whoever asks).</summary>
+    public int Applications { get => System.Threading.Volatile.Read(ref _applications); }
+    private int _applications;
+    internal void CountApplication() => System.Threading.Interlocked.Increment(ref _applications);
     /// <summary>Completes when the take is decided; the SAME task for every stop request, whoever makes it.</summary>
     public Task Decision => DecisionSource.Task;
 }
@@ -709,6 +713,21 @@ public sealed class TakeMachine
             if (owner == null) return;
             lock (owner._lock) { if (owner._visitScopes > 0) owner._visitScopes--; }
         }
+    }
+
+    /// <summary>OWNER RULING 2026-11-10 item 1: deleting or trashing a page, its section or its notebook WHILE it records. When the take belongs to
+    /// a page <paramref name="within"/> says is about to be moved, the take is stopped through the ONE stop (<see cref="StopReason.PageDelete"/>)
+    /// and waited for, so it is decided (linked to its page, kept off, or discarded) BEFORE the page is serialised into the trash and restoring
+    /// the page brings the recording back. True when the caller may go on (no such take, or it was decided); false when the decision did not
+    /// come within <paramref name="timeoutMs"/> (nothing must then be moved: ORCHESTRATOR DEFAULT).</summary>
+    public async Task<bool> StopForDeleteAsync(Func<NotePage, bool> within, int timeoutMs)
+    {
+        var take = Current;
+        if (take == null || !within(take.Page)) return true;
+        var stop = RequestStop(StopReason.PageDelete);
+        if (stop == null) return true;
+        var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));
+        return ReferenceEquals(first, stop);
     }
 
     /// <summary>The page on screen changed. A USER page switch (a tree click, the gallery, a search hit, a link, the command list, a new page,
@@ -917,6 +936,7 @@ public sealed class TakeMachine
         TakeCommitResult done;
         try
         {
+            t.CountApplication();
             done = TakeCommit.Apply(t.Page, t.Path, t.StartTicks, _host.HasContent, _host.DeleteFile, atSessionEnd, finishFailed);
         }
         catch (Exception ex)

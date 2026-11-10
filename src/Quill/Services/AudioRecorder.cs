@@ -250,7 +250,13 @@ public class AudioRecorder : IDisposable
 
     /// <summary>Test seam for tools/DataSafetyProof: the platform reports the microphone lost for the current recording (what MediaCapture.Failed
     /// does), through the same guard the real event goes through.</summary>
-    internal void RaiseDeviceLostForTest(string detail) => RaiseDeviceLost(System.Threading.Volatile.Read(ref _liveGeneration), detail);
+    internal void RaiseDeviceLostForTest(string detail) { var live = System.Threading.Volatile.Read(ref _liveGeneration); if (live != null) RaiseDeviceLost(live, detail); }
+
+    /// <summary>Test seam: the generation of the recording that is live now (what a MediaCapture event captured when it was subscribed), or null.</summary>
+    internal object? LiveGenerationForTest => System.Threading.Volatile.Read(ref _liveGeneration);
+
+    /// <summary>Test seam: an event of a capture that is NOT the live recording (an older one, or one that never went live): it must be ignored.</summary>
+    internal void RaiseDeviceLostForTest(object generation, string detail) => RaiseDeviceLost(generation, detail);
 
     /// <summary>Releases the timer and the capture. The fields are cleared FIRST, so even if a dispose throws the recorder
     /// is stopped and clean; the capture is disposed even if the timer's dispose threw; the first exception is

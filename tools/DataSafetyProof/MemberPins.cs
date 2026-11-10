@@ -31,6 +31,14 @@
 // is noted by the book and the take is stopped the moment it has started; the Stop branch is StopAndCommitAsync, pinned too), AudioRecorder
 // (StartRecordingAsync goes through StartGuardedAsync, busy from the moment a start begins; the real start is StartCoreAsync) and
 // TryShowNoticeDialogAsync (a dialog the window's closing ended is not dismissed). Those members' pins are regenerated.
+//
+// Round 8 (OWNER RULING 2026-11-10: ONE per-take state machine; OWNER RULING 2026-11-11: an export does not touch a recording): the window's recording code
+// is one handler (AudioRecord_Click), the machine's host (CreateTakeMachine), the one Render (RenderRecorder), the decided-take tail (AfterTakeDecided),
+// the delete's stop (StopRecordingBeforeDeleteAsync), the shutdown's stop (CommitRecordingForShutdown) and the page-switch tail (SyncAudioPlaybackStateForCurrentPage),
+// and the three export loops that hold the programmatic-visit scope; AudioRecorder is the device wrapper (StartRecordingAsync, StartCoreAsync, RaiseDeviceLost,
+// StopForTakeAsync) and AudioPlayer.OpenAsync takes an epoch. CommitRecordedTake, StopAndCommitAsync, ResetRecorderUi, StartGuardedAsync and the window's
+// HasAudioContent are gone with the flags they served; their pins go with them. The state machine itself (TakeMachine) is compiled into the harness and
+// driven by behaviour (the transition table and the negative controls), so it is not pinned by text here.
 namespace Quill.Tools;
 
 internal static class MemberPins
@@ -76,7 +84,7 @@ internal static class MemberPins
         try { ReportStorageProblems(); } catch { }
     }
 """),
-        new Pin("MainWindow.OnSessionEndMessage (WM_QUERYENDSESSION / WM_ENDSESSION)", "src/Quill/MainWindow.xaml.cs", "private void OnSessionEndMessage(uint message, long wParam)", """
+        new Pin("MainWindow.OnSessionEndMessage (WM_QUERYENDSESSION / WM_ENDSESSION; round 8: the closing flag is set before the session end's commit)", "src/Quill/MainWindow.xaml.cs", "private void OnSessionEndMessage(uint message, long wParam)", """
     private void OnSessionEndMessage(uint message, long wParam)
     {
         try
@@ -95,8 +103,9 @@ internal static class MemberPins
                     // still unsaved (the commit itself is one such change).
                     // Follow-up (screen step 9): SessionEnd.Finish runs the save and the
                     // flush whether or not the recording step threw.
+                    _windowClosing = true;   // round 8 (Argon F12): a notice dialog the session end tears down is not dismissed
                     SessionEnd.Finish(
-                        () => CommitRecordingForShutdown(2000),
+                        () => CommitRecordingForShutdown(StopReason.SessionEnd, 2000),
                         () => _pendingSinceTs != null,
                         () => SaveNow(),
                         LibraryStore.Flush);
@@ -124,7 +133,7 @@ internal static class MemberPins
         {
             _windowClosing = true;
             CaptureWindowPlacement();
-            CommitRecordingForShutdown(4000);
+            CommitRecordingForShutdown(StopReason.WindowClose, 4000);
             SaveNow(releasing: true);
             Surface.FlushPaint();
             LibraryStore.Flush();
@@ -245,178 +254,78 @@ internal static class MemberPins
         await RetryLoadAsync();
     }
 """),
-        new Pin("MainWindow.AudioRecord_Click (the Start branch keeps the recorder's start tick and begins a take only when the recorder started; the Stop branch commits with atSessionEnd: false, behind the tail guard)", "src/Quill/MainWindow.xaml.cs", "private async void AudioRecord_Click(object sender, RoutedEventArgs e)", """
+        new Pin("MainWindow.AudioRecord_Click (round 8: ONE handler for the button, the dial and the dropdown; the toggle's own state is ignored; the machine decides what a press means)", "src/Quill/MainWindow.xaml.cs", "private async void AudioRecord_Click(object sender, RoutedEventArgs e)", """
     private async void AudioRecord_Click(object sender, RoutedEventArgs e)
     {
-        if (_curPage == null) return;
-
-        if (AudioRecordBtn.IsChecked == true)
+        if (_rec.Phase == TakePhase.Idle) _audioPlayer.Pause();
+        try { await _rec.Press(_curPage); }
+        catch (Exception ex) { ShowStatus($"Failed to start recording: {ex.Message}"); _rec.Refresh(); }
+    }
+"""),
+        new Pin("MainWindow.CreateTakeMachine (round 8: what the window gives the machine - the audio folder is created in PathFor, the one Render, the host callbacks)", "src/Quill/MainWindow.xaml.cs", "private TakeMachine CreateTakeMachine()", """
+    private TakeMachine CreateTakeMachine()
+    {
+        return new TakeMachine(_audioRecorder, new TakeHost
         {
-            // Start recording. A new take ALWAYS goes to a new file — the page's
-            // existing recording is never opened for writing (#audio-safety).
-            var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
-            Directory.CreateDirectory(dir);
-            // round 5 (K62): the page is taken NOW, with the file name; starting takes a moment, and a page switch inside it
-            // must not link this take to the page that has become current by then
-            var recPage = _curPage;
-            var filePath = Quill.Services.AudioRecorder.NextTakePath(dir, recPage.Id);
-
-            try
+            PathFor = page =>
             {
-                // Stop active player
-                _audioPlayer.Pause();
-
-                // Remember what is being recorded, but do NOT repoint the page at
-                // it yet: until the take is finalised the page must keep pointing
-                // at the recording the user already has. Round 5 (K62): the take is
-                // its own object (page, file, start tick), so a stop that returns
-                // late decides the take it was asked to stop, never a newer one.
-                // Round 6 (K74): the take begins only if the recorder really started.
-                var started = await _takes.BeginRecordingAsync(recPage, filePath,
-                    () => _audioRecorder.StartRecordingAsync(filePath), () => _audioRecorder.RecordingStartTicks);
-                if (started == null)
-                {
-                    // the recorder is still busy (a stop that has not finished, or round 7 a start that has not finished): nothing was
-                    // started and the book was not touched
-                    AudioRecordBtn.IsChecked = false;
-                    ShowStatus(TakeBook.RecorderBusyStatus);
-                    return;
-                }
-                // Round 7 (K75, OWNER RULING 2026-11-10: stop wins): the Stop press that came while this start was in flight had no take
-                // to stop; it was noted, and the take it meant is stopped now that it has started. The button is already off (that press
-                // unchecked it), the dot stays red, and the second or so it caught is settled like any short recording.
-                if (_takes.ConsumeStopWish())
-                {
-                    await StopAndCommitAsync(started);
-                    return;
-                }
-                // live ink/audio sync only — this field is not persisted
-                Surface.RecordingStartTicks = started.StartTicks;
-
-                // Glow red dot animation
-                RecordDot.Fill = new SolidColorBrush(Colors.DarkRed);
-                ShowStatus(started.Page.AudioFile != null && started.Path != started.Page.AudioFile
-                    ? "Recording a new take… the existing recording is kept."
-                    : "Recording started…");
-            }
-            catch (Exception ex)
+                var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
+                Directory.CreateDirectory(dir);
+                return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id);
+            },
+            Render = view => UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess, () => RenderRecorder(view), call => DispatcherQueue.TryEnqueue(() => call())),
+            KeepOff = KeepTakeOffPage,
+            Changed = ScheduleSave,
+            Note = LibraryStore.LogNote,
+            Post = call => DispatcherQueue.TryEnqueue(() => call()),
+            Decided = AfterTakeDecided,
+        });
+    }
+"""),
+        new Pin("MainWindow.RenderRecorder (round 8: the ONE place the recorder's UI is written)", "src/Quill/MainWindow.xaml.cs", "private void RenderRecorder(TakeView view)", """
+    private void RenderRecorder(TakeView view)
+    {
+        try
+        {
+            AudioRecordBtn.IsChecked = view.ButtonOn;
+            RecordDot.Fill = new SolidColorBrush(view.DotRecording ? Colors.DarkRed : Colors.Red);
+            Surface.RecordingStartTicks = view.SurfaceTicks(_playbackTicks);
+            if (view.Phase != TakePhase.Idle || _renderedPhase != TakePhase.Idle) AudioTimeText.Text = view.Elapsed.ToString(@"m\:ss");
+            if (view.StatusSerial != _renderedStatus)
             {
-                AudioRecordBtn.IsChecked = false;
-                ShowStatus($"Failed to start recording: {ex.Message}");
+                _renderedStatus = view.StatusSerial;
+                if (view.Status != null) ShowStatus(view.Status);
             }
-        }
-        else
-        {
-            // Stop recording. Round 7 (K75, OWNER RULING 2026-11-10: stop wins): a Stop pressed while a start is still in flight has no
-            // take to stop yet; it is noted and the take is stopped the moment it has started (the Start branch). Otherwise the take
-            // this click stops is taken NOW (round 5, K62), before anything is awaited.
-            if (_takes.WishStopWhileStarting()) return;
-            _takes.ConsumeStopWish();
-            await StopAndCommitAsync(_takes.Current);
-        }
-    }
-"""),
-        new Pin("MainWindow.StopAndCommitAsync (round 7, K75: the Stop of the Record button, for the click and for a Stop pressed while the start was in flight)", "src/Quill/MainWindow.xaml.cs", "private async Task StopAndCommitAsync(RecordingTake? take)", """
-    private async Task StopAndCommitAsync(RecordingTake? take)
-    {
-        try
-        {
-            var duration = await _audioRecorder.StopRecordingAsync();
-            // round 6 (K74): one guard for the dot and the page-switch call, asked before the commit settles the take: a newer take
-            // that is recording or starting now is not this click's to stop, and its dot and ink sync are not this click's to change
-            bool tail = _takes.StopTailMayRun(take, _audioRecorder.IsRecording);
-            if (tail) RecordDot.Fill = new SolidColorBrush(Colors.Red);
-            CommitRecordedTake(take, duration, atSessionEnd: false, finishFailed: _takes.FinishFailedFor(take, _audioRecorder.TakeFinalised));
-            if (tail) SyncAudioPlaybackStateForCurrentPage();
-        }
-        catch (Exception ex)
-        {
-            ShowStatus($"Error saving recording: {ex.Message}");
-        }
-    }
-"""),
-        new Pin("MainWindow.CommitRecordingForShutdown", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordingForShutdown(int timeoutMs)", """
-    private void CommitRecordingForShutdown(int timeoutMs)
-    {
-        bool resetUi = false;
-        RecordingTake? shutdownTake = null;
-        try
-        {
-            // round 5 (K62): the take this shutdown decides is taken NOW
-            var take = _takes.Current;
-            shutdownTake = take;
-            var verdict = RecordingShutdown.Run(
-                recorderRunning: _audioRecorder.IsRecording,
-                takePending: take != null,
-                takeName: System.IO.Path.GetFileName(take?.Path),
-                elapsedBeforeStop: _audioRecorder.ElapsedTime,
-                startStop: () => Task.Run(() => _audioRecorder.StopRecordingAsync()),
-                takeFinalised: () => _audioRecorder.TakeFinalised,
-                takeHasContent: () => take != null && HasAudioContent(take.Path),
-                stillRecording: () => _audioRecorder.IsRecording,
-                stopProblem: () => _audioRecorder.LastStopProblem,
-                pageRecording: () => take?.Page.AudioFile is { } earlier && !string.IsNullOrWhiteSpace(earlier) && earlier != take.Path && HasAudioContent(earlier)
-                    ? System.IO.Path.GetFileName(earlier) : null,
-                markRecorderStopped: () => _audioRecorder.MarkStoppedAtShutdown(),
-                forgetTake: () => _takes.Settle(take),
-                timeoutMs: timeoutMs,
-                note: LibraryStore.LogNote,
-                keptOff: () => KeepTakeOffPage(take?.Page, take?.Path));
-            resetUi = verdict.ResetRecorderUi;
-            if (verdict.Action == ShutdownTakeAction.Commit) CommitRecordedTake(take, verdict.Duration, atSessionEnd: true, finishFailed: false);
-        }
-        catch (Exception ex)
-        {
-            try { LibraryStore.LogNote($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
-        }
-        // round 6 (K74): the same guard as every stop's tail: a newer take that is recording or starting keeps its button, dot and tick
-        if (resetUi && _takes.StopTailMayRun(shutdownTake, _audioRecorder.IsRecording)) ResetRecorderUi();
-    }
-"""),
-        new Pin("MainWindow.ResetRecorderUi", "src/Quill/MainWindow.xaml.cs", "private void ResetRecorderUi()", """
-    private void ResetRecorderUi()
-    {
-        try
-        {
-            AudioRecordBtn.IsChecked = false;
-            RecordDot.Fill = new SolidColorBrush(Colors.Red);
-            AudioTimeText.Text = "0:00";
-            Surface.RecordingStartTicks = null;
+            if (view.ButtonOn != _renderedOn) { _renderedOn = view.ButtonOn; ToolUiChanged?.Invoke(); }
+            _renderedPhase = view.Phase;
         }
         catch { }
     }
 """),
-        new Pin("MainWindow.CommitRecordedTake (round 4: finishFailed keeps a failed take off a page that has a good recording; round 5: it settles the take it is handed, once)", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordedTake(RecordingTake? take, TimeSpan duration, bool atSessionEnd, bool finishFailed)", """
-    private void CommitRecordedTake(RecordingTake? take, TimeSpan duration, bool atSessionEnd, bool finishFailed)
+        new Pin("MainWindow.AfterTakeDecided (round 8: a take decided by the button or the lost microphone reopens the page's player)", "src/Quill/MainWindow.xaml.cs", "private void AfterTakeDecided(RecordingTake take)", """
+    private void AfterTakeDecided(RecordingTake take)
     {
-        // round 5 (K62): only the first path to reach a take decides it, and the book forgets it only while it is still the current
-        // one: a stop that returns late can neither decide a newer take nor null it
-        var settled = _takes.Settle(take);
-        if (settled == null) return;
-        var page = settled.Page;
-        var path = settled.Path;
-        long ticks = settled.StartTicks;
-        var done = TakeCommit.Apply(page, path, ticks, HasAudioContent,
-            empty => { if (System.IO.File.Exists(empty)) System.IO.File.Delete(empty); }, atSessionEnd, finishFailed);
-        if (done.Kind == TakeCommitKind.KeptOff)
+        if (_windowClosing) return;
+        if (take.Reason is StopReason.Button or StopReason.MicLost && ReferenceEquals(take.Page, _curPage))
+            SyncAudioPlaybackStateForCurrentPage();
+    }
+"""),
+        new Pin("MainWindow.StopRecordingBeforeDeleteAsync (round 8, OWNER RULING 2026-11-10 item 1: the machine's delete stop, then the caller may move the page)", "src/Quill/MainWindow.xaml.cs", "private async Task<bool> StopRecordingBeforeDeleteAsync(Func<NotePage, bool> within)", """
+    private async Task<bool> StopRecordingBeforeDeleteAsync(Func<NotePage, bool> within)
+    {
+        if (await _rec.StopForDeleteAsync(within, 8000)) return true;
+        ShowStatus("The recording on this page is still being stopped, so nothing was moved to the trash. Try again in a moment.");
+        return false;
+    }
+"""),
+        new Pin("MainWindow.CommitRecordingForShutdown (round 8: the machine's shutdown stop)", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordingForShutdown(StopReason reason, int timeoutMs)", """
+    private void CommitRecordingForShutdown(StopReason reason, int timeoutMs)
+    {
+        try { _rec.StopForShutdown(reason, timeoutMs); }
+        catch (Exception ex)
         {
-            KeepTakeOffPage(page, path);
-            try { LibraryStore.LogNote(TakeCommit.KeptOffLine(System.IO.Path.GetFileName(path) ?? "", System.IO.Path.GetFileName(done.Previous) ?? "", _audioRecorder.LastStopProblem)); } catch { }
-            ShowStatus("The recording could not be finished, so this page keeps the recording it already had. The new take is still in the audio folder; Quill tells you about it once, the next time it starts.");
-            return;
+            try { LibraryStore.LogNote($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
         }
-        if (done.Kind == TakeCommitKind.Discarded)
-        {
-            ShowStatus(done.HadRecording
-                ? "Nothing was captured — the existing recording is unchanged."
-                : "Nothing was captured.");
-            return;
-        }
-        if (done.Kind != TakeCommitKind.Committed) return;
-        ScheduleSave();
-        ShowStatus(done.Replaced
-            ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(done.Previous)}."
-            : $"Recording saved ({duration.TotalSeconds:F0}s).");
     }
 """),
         new Pin("MainWindow.KeepTakeOffPage (round 4: the durable record of a take kept off a page)", "src/Quill/MainWindow.xaml.cs", "private void KeepTakeOffPage(NotePage? page, string? path)", """
@@ -426,7 +335,7 @@ internal static class MemberPins
         if (KeptOffNotice.Keep(_library, page.Id, path)) ScheduleSave();
     }
 """),
-        new Pin("MainWindow.ShowLoadNoticesAsync (round 4: the backup notice, then the one-time notice for a take kept off a page)", "src/Quill/MainWindow.xaml.cs", "private async Task ShowLoadNoticesAsync(string? backupNotice)", """
+        new Pin("MainWindow.ShowLoadNoticesAsync (round 4: the backup notice, then the one-time notice for a take kept off a page; round 8: saved at dismissal, the trash handed in)", "src/Quill/MainWindow.xaml.cs", "private async Task ShowLoadNoticesAsync(string? backupNotice)", """
     private async Task ShowLoadNoticesAsync(string? backupNotice)
     {
         try
@@ -436,7 +345,8 @@ internal static class MemberPins
             if (backupNotice != null) await ShowLoadNoticeAsync(backupNotice);
             await Task.Delay(900);   // let the startup veil finish fading
             await KeptOffNotice.AnnounceAsync(_library, System.IO.Path.Combine(LibraryStore.Dir, "audio"),
-                text => TryShowNoticeDialogAsync(KeptOffNotice.Title, text), ScheduleSave, WaitBeforeNoticeRetryAsync, atLaunch);
+                text => TryShowNoticeDialogAsync(KeptOffNotice.Title, text), () => { ScheduleSave(); SaveNow(); }, WaitBeforeNoticeRetryAsync, atLaunch,
+                () => LibraryStore.Trash.Items.ToList());
         }
         catch { }
     }
@@ -482,52 +392,52 @@ internal static class MemberPins
         return !_windowClosing;
     }
 """),
-        new Pin("MainWindow.SyncAudioPlaybackStateForCurrentPage (round 5, K62: the page-switch stop settles the take it captured)", "src/Quill/MainWindow.xaml.cs", "private async void SyncAudioPlaybackStateForCurrentPage()", """
+        new Pin("MainWindow.SyncAudioPlaybackStateForCurrentPage (round 8: a USER switch asks the machine's one stop, an export's visit asks nothing; every await is followed by the epoch check)", "src/Quill/MainWindow.xaml.cs", "private async void SyncAudioPlaybackStateForCurrentPage()", """
     private async void SyncAudioPlaybackStateForCurrentPage()
     {
-        if (_audioRecorder.IsRecording)
+        int epoch = ++_audioSyncEpoch;
+        // OWNER RULING 2026-11-11: a USER page switch asks the machine's one stop; an export's programmatic visit (the loops hold a
+        // BeginProgrammaticVisits scope) asks nothing, and while a take is live the player and the recorder's UI are left exactly as they are
+        var stop = _rec.PageVisit();
+        if (stop != null)
         {
-            // round 5 (K62): this stop decides the take that was being captured NOW, not whatever is current when it returns
-            var take = _takes.Current;
-            var switchDuration = await _audioRecorder.StopRecordingAsync();
-            // round 6 (K74): asked BEFORE the commit settles the take. A stop that returns late, when a newer take is recording or
-            // starting, runs none of the rest (the button, the red dot, the live ink tick and the player belong to that newer take)
-            bool tail = _takes.StopTailMayRun(take, _audioRecorder.IsRecording);
-            // commit against the page the take was RECORDED on: this runs after
-            // SwitchToPage has already moved _curPage to the new page
-            CommitRecordedTake(take, switchDuration, atSessionEnd: false, finishFailed: _takes.FinishFailedFor(take, _audioRecorder.TakeFinalised));
-            if (!tail) return;
-            AudioRecordBtn.IsChecked = false;
-            RecordDot.Fill = new SolidColorBrush(Colors.Red);
+            await stop;
+            if (epoch != _audioSyncEpoch) return;
         }
+        if (_rec.ProgrammaticVisit && _rec.Phase != TakePhase.Idle) return;
         _audioPlayer.Pause();
         _audioPlayer.Close();
 
         Surface.AudioPlayheadPosition = null;
-        Surface.RecordingStartTicks = null;
+        _playbackTicks = null;
+        _rec.Refresh();
 
         if (_curPage != null && !string.IsNullOrEmpty(_curPage.AudioFile) && System.IO.File.Exists(_curPage.AudioFile))
         {
             try
             {
                 await _audioPlayer.OpenAsync(_curPage.AudioFile);
+                if (epoch != _audioSyncEpoch) return;
                 AudioPlayBtn.IsEnabled = true;
                 AudioSlider.IsEnabled = true;
                 AudioSpeedBtn.IsEnabled = true;
                 AudioSaveBtn.IsEnabled = true;
-                AudioTimeText.Text = "0:00";
+                if (_rec.Phase == TakePhase.Idle) AudioTimeText.Text = "0:00";
                 // 0 = the start tick is unknown (a take re-attached at load, finding
                 // 11): no ink sync, which is NOT the same as ink synced to tick zero
                 // (every stroke would read as "in the future" and be hidden on playback).
-                Surface.RecordingStartTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;
+                _playbackTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;
+                _rec.Refresh();
             }
+            catch (OperationCanceledException) { return; }
             catch
             {
+                if (epoch != _audioSyncEpoch) return;
                 AudioPlayBtn.IsEnabled = false;
                 AudioSlider.IsEnabled = false;
                 AudioSpeedBtn.IsEnabled = false;
                 AudioSaveBtn.IsEnabled = false;
-                AudioTimeText.Text = "0:00";
+                if (_rec.Phase == TakePhase.Idle) AudioTimeText.Text = "0:00";
             }
         }
         else
@@ -536,15 +446,122 @@ internal static class MemberPins
             AudioSlider.IsEnabled = false;
             AudioSpeedBtn.IsEnabled = false;
             AudioSaveBtn.IsEnabled = false;
-            AudioTimeText.Text = "0:00";
+            if (_rec.Phase == TakePhase.Idle) AudioTimeText.Text = "0:00";
         }
         AudioPlayIcon.Glyph = "\uE768"; // Play icon
         AudioSlider.Value = 0;
         AudioSpeedBtn.Content = "1.0x";
     }
 """),
-        new Pin("MainWindow.HasAudioContent (the one predicate behind every commit path)", "src/Quill/MainWindow.xaml.cs", "private static bool HasAudioContent(string path) => Quill.Services.AudioRecorder.HasAudioContent(path);", """
-    private static bool HasAudioContent(string path) => Quill.Services.AudioRecorder.HasAudioContent(path);
+        new Pin("MainWindow.ExportSectionPngs_Click (round 8, OWNER RULING 2026-11-11: holds the programmatic-visit scope until after its visit back)", "src/Quill/MainWindow.xaml.cs", "private async void ExportSectionPngs_Click(object sender, RoutedEventArgs e)", """
+    private async void ExportSectionPngs_Click(object sender, RoutedEventArgs e)
+    {
+        if (_curSec == null || _curNb == null || _curPage == null) return;
+        var folder = await PickFolderAsync();
+        if (folder == null) return;
+        Surface.FlushTexts();
+        var keep = (_curNb, _curSec, _curPage);
+        int n = 0;
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
+        _suppressPageFade = true;
+        try
+        {
+            var pages = _curSec.Pages.ToList();
+            foreach (var pg in pages)
+            {
+                var (nb, sec) = FindContext(pg);
+                if (nb == null || sec == null) continue;
+                SwitchToPage(nb, sec, pg);
+                ShowStatus($"Exporting image {n + 1} of {pages.Count}…");
+                var cap = await CapturePageAsync();
+                if (cap == null) continue;
+                await SavePngAsync(System.IO.Path.Combine(folder, $"{++n:00} - {Sanitize(pg.Name)}.png"),
+                    cap.Value.Pixels, cap.Value.Width, cap.Value.Height);
+            }
+        }
+        finally
+        {
+            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            _suppressPageFade = false;
+        }
+        ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
+    }
+"""),
+        new Pin("MainWindow.ExportMarkdownAsync (round 8, OWNER RULING 2026-11-11: holds the programmatic-visit scope until after its visit back)", "src/Quill/MainWindow.xaml.cs", "private async Task ExportMarkdownAsync(string title, IReadOnlyList<Section> sections)", """
+    private async Task ExportMarkdownAsync(string title, IReadOnlyList<Section> sections)
+    {
+        if (_curNb == null || _curSec == null || _curPage == null) return;
+        var folder = await PickFolderAsync();
+        if (folder == null) return;
+        Surface.FlushTexts();
+        var keep = (_curNb, _curSec, _curPage);
+        var nbDir = System.IO.Path.Combine(folder, Sanitize(title));
+        var imgDir = System.IO.Path.Combine(nbDir, "images");
+        Directory.CreateDirectory(imgDir);
+        var md = new System.Text.StringBuilder();
+        md.AppendLine($"# {title}");
+        int n = 0;
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
+        _suppressPageFade = true;
+        try
+        {
+            foreach (var sec in sections)
+            {
+                md.AppendLine().AppendLine($"## {sec.Name}");
+                foreach (var pg in sec.Pages)
+                {
+                    SwitchToPage(_curNb, sec, pg);
+                    ShowStatus($"Exporting page {++n}…");
+                    var cap = await CapturePageAsync();
+                    string img = $"images/{n:00}-{Sanitize(pg.Name)}.png";
+                    if (cap != null)
+                        await SavePngAsync(System.IO.Path.Combine(imgDir, $"{n:00}-{Sanitize(pg.Name)}.png"),
+                            cap.Value.Pixels, cap.Value.Width, cap.Value.Height);
+                    md.AppendLine().AppendLine($"### {pg.Name}");
+                    md.AppendLine($"![{pg.Name}]({img})");
+                    var texts = string.Join("\n\n",
+                        pg.Texts.Select(t => RtfToText(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
+                    if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
+                    if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
+                }
+            }
+            File.WriteAllText(System.IO.Path.Combine(nbDir, $"{Sanitize(title)}.md"), md.ToString());
+        }
+        finally
+        {
+            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            _suppressPageFade = false;
+        }
+        ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
+    }
+"""),
+        new Pin("MainWindow.CollectVectorPagesAsync (round 8, OWNER RULING 2026-11-11: holds the programmatic-visit scope until after its visit back; PDF, SVG and HTML)", "src/Quill/MainWindow.xaml.cs", "private async Task<List<PdfVectorPage>> CollectVectorPagesAsync(List<NotePage> pages)", """
+    private async Task<List<PdfVectorPage>> CollectVectorPagesAsync(List<NotePage> pages)
+    {
+        Surface.FlushTexts();
+        var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
+        var vpages = new List<PdfVectorPage>();
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
+        _suppressPageFade = true;
+        try
+        {
+            foreach (var pg in pages)
+            {
+                var (nb, sec) = FindContext(pg);
+                if (nb == null || sec == null) continue;
+                SwitchToPage(nb, sec, pg);
+                ShowStatus($"Exporting page {vpages.Count + 1} of {pages.Count}…");
+                var vp = await Surface.BuildVectorPageAsync(28);
+                if (vp != null) vpages.Add(vp);
+            }
+        }
+        finally
+        {
+            SwitchToPage(keepNb, keepSec, keepPage);
+            _suppressPageFade = false;
+        }
+        return vpages;
+    }
 """),
         new Pin("SessionEndHook constructor", "src/Quill/Helpers/SessionEndHook.cs", "public SessionEndHook(IntPtr hwnd, Action<uint, long> onMessage)", """
     public SessionEndHook(IntPtr hwnd, Action<uint, long> onMessage)
@@ -605,20 +622,11 @@ internal static class MemberPins
         return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
     }
 """),
-        new Pin("AudioRecorder.StartRecordingAsync (round 7, K75: the real start goes through the busy guard)", "src/Quill/Services/AudioRecorder.cs", "public Task<bool> StartRecordingAsync(string filePath) => StartGuardedAsync(() => StartCoreAsync(filePath));", """
-    public Task<bool> StartRecordingAsync(string filePath) => StartGuardedAsync(() => StartCoreAsync(filePath));
+        new Pin("AudioRecorder.StartRecordingAsync (round 8: the machine is the only caller and the only guard)", "src/Quill/Services/AudioRecorder.cs", "public Task StartRecordingAsync(string filePath) => StartCoreAsync(filePath);", """
+    public Task StartRecordingAsync(string filePath) => StartCoreAsync(filePath);
 """),
-        new Pin("AudioRecorder.StartGuardedAsync (round 7, K75: busy from the moment a start BEGINS; the flag is cleared when it ends)", "src/Quill/Services/AudioRecorder.cs", "internal async Task<bool> StartGuardedAsync(Func<Task<bool>> start)", """
-    internal async Task<bool> StartGuardedAsync(Func<Task<bool>> start)
-    {
-        if (_isRecording || _starting) return false;
-        _starting = true;
-        try { return await start(); }
-        finally { _starting = false; }
-    }
-"""),
-        new Pin("AudioRecorder.StartCoreAsync (binds the real platform calls the stop runs; the harness fakes them)", "src/Quill/Services/AudioRecorder.cs", "private async Task<bool> StartCoreAsync(string filePath)", """
-    private async Task<bool> StartCoreAsync(string filePath)
+        new Pin("AudioRecorder.StartCoreAsync (binds the real platform calls the stop runs; the harness fakes them; round 8: the file lookup is inside the try that releases the capture, F9)", "src/Quill/Services/AudioRecorder.cs", "private async Task StartCoreAsync(string filePath)", """
+    private async Task StartCoreAsync(string filePath)
     {
         _generation = new object();
         TakeFinalised = false;
@@ -661,7 +669,7 @@ internal static class MemberPins
 
         try
         {
-            await _mediaCapture.InitializeAsync(settings);
+            await _mediaCapture.InitializeAsync(settings).AsTask().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -671,39 +679,54 @@ internal static class MemberPins
         }
         var capture = _mediaCapture;
         _releaseCapture = capture.Dispose;
+        var generation = _generation;
+        capture.Failed += (_, e) => RaiseDeviceLost(generation, e.Message);
+        capture.RecordLimitationExceeded += _ => RaiseDeviceLost(generation, "the recording limit was exceeded");
 
         // Windows has no MP3 *encoder* for MediaCapture — recording to MP3
         // throws at runtime on most machines. AAC in an .m4a container is the
         // supported, efficient choice (#55).
         var profile = MediaEncodingProfile.CreateM4a(AudioEncodingQuality.Medium);
-        var file = await StorageFile.GetFileFromPathAsync(filePath);
 
+        // Round 8 (audit F9): the file lookup is inside the try, so a lookup that throws (the file removed or locked since the placeholder was
+        // made, the folder gone) releases the capture that was initialised above instead of leaving the microphone held.
         try
         {
-            var recording = await _mediaCapture.PrepareLowLagRecordToStorageFileAsync(profile, file);
+            var file = await StorageFile.GetFileFromPathAsync(filePath).AsTask().ConfigureAwait(false);
+            var recording = await _mediaCapture.PrepareLowLagRecordToStorageFileAsync(profile, file).AsTask().ConfigureAwait(false);
             _mediaRecording = recording;
             _stopStep = async () => await recording.StopAsync();
             _finishStep = async () => await recording.FinishAsync();
-            await recording.StartAsync();
-            
+            await recording.StartAsync().AsTask().ConfigureAwait(false);
+
             _isRecording = true;
             _startTime = DateTime.UtcNow;
             RecordingStartTicks = DateTime.UtcNow.Ticks;
 
             _timer = new System.Threading.Timer(OnTimerTick, null, 1000, 1000);
+            System.Threading.Volatile.Write(ref _liveGeneration, generation);
         }
         catch (Exception)
         {
             try { Cleanup(); } catch { }
             throw;
         }
-        return true;
     }
 """),
-        new Pin("AudioRecorder.StopRecordingAsync", "src/Quill/Services/AudioRecorder.cs", "public async Task<TimeSpan> StopRecordingAsync()", """
-    public async Task<TimeSpan> StopRecordingAsync()
+        new Pin("AudioRecorder.RaiseDeviceLost (round 8, OWNER RULING 2026-11-10 item 2: only the live recording's capture raises it)", "src/Quill/Services/AudioRecorder.cs", "private void RaiseDeviceLost(object? generation, string detail)", """
+    private void RaiseDeviceLost(object? generation, string detail)
     {
-        if (!_isRecording) return TimeSpan.Zero;
+        if (!ReferenceEquals(System.Threading.Volatile.Read(ref _liveGeneration), generation)) return;
+        try { DeviceLost?.Invoke(detail); } catch { }
+    }
+"""),
+        new Pin("AudioRecorder.StopRecordingAsync", "src/Quill/Services/AudioRecorder.cs", "public async Task<TimeSpan> StopRecordingAsync() => (await StopForTakeAsync()).Duration;", """
+    public async Task<TimeSpan> StopRecordingAsync() => (await StopForTakeAsync()).Duration;
+"""),
+        new Pin("AudioRecorder.StopForTakeAsync (round 8: the platform stop of the take, with its OWN report)", "src/Quill/Services/AudioRecorder.cs", "internal async Task<(TimeSpan Duration, RecorderStopReport Report)> StopForTakeAsync()", """
+    internal async Task<(TimeSpan Duration, RecorderStopReport Report)> StopForTakeAsync()
+    {
+        if (!_isRecording) return (TimeSpan.Zero, new RecorderStopReport(false, "there was no live recording to stop"));
 
         var duration = ElapsedTime;
 
@@ -722,13 +745,14 @@ internal static class MemberPins
             TakeFinalised = report.Finalised;
             LastStopProblem = report.Problem;
         }
-        return duration;
+        return (duration, report);
     }
 """),
         new Pin("AudioRecorder.MarkStoppedAtShutdown (a stop was attempted: the recorder counts as stopped)", "src/Quill/Services/AudioRecorder.cs", "public void MarkStoppedAtShutdown()", """
     public void MarkStoppedAtShutdown()
     {
         _isRecording = false;   // the recorder counts as stopped
+        System.Threading.Volatile.Write(ref _liveGeneration, null);
         var timer = _timer;
         _timer = null;
         try { timer?.Dispose(); } catch { }
@@ -740,6 +764,7 @@ internal static class MemberPins
         if (ReferenceEquals(_generation, generation))
         {
             _isRecording = false;
+            System.Threading.Volatile.Write(ref _liveGeneration, null);
             _timer = null;
             _mediaRecording = null;
             _mediaCapture = null;
@@ -758,6 +783,23 @@ internal static class MemberPins
     public void Dispose()
     {
         try { Cleanup(); } catch { }
+    }
+"""),
+        new Pin("AudioPlayer.OpenAsync (round 8, F8: an older open that finds a newer one throws instead of touching the player)", "src/Quill/Services/AudioPlayer.cs", "public async Task OpenAsync(string filePath)", """
+    public async Task OpenAsync(string filePath)
+    {
+        Close();
+        int epoch = ++_openEpoch;
+
+        var player = new MediaPlayer();
+        _mediaPlayer = player;
+        player.MediaEnded += OnMediaEnded;
+
+        var file = await StorageFile.GetFileFromPathAsync(filePath);
+        if (epoch != _openEpoch || !ReferenceEquals(_mediaPlayer, player)) throw new OperationCanceledException();
+        player.Source = MediaSource.CreateFromStorageFile(file);
+
+        _timer = new System.Threading.Timer(OnTimerTick, null, 100, 100);
     }
 """),
     };
