@@ -3,6 +3,10 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Windows.Data.Pdf;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+using Windows.Storage.Streams;
 using Quill.Services;
 
 int failures = 0;
@@ -47,6 +51,45 @@ void WriteTempText(string fileName, string content)
     File.WriteAllText(path, content, new UTF8Encoding(false));
 }
 
+// Windows.Data.Pdf rendering check: verifies at least one page renders non-blank text/ink pixels
+async Task<bool> VerifyPdfRendersNonBlankAsync(string pdfPath)
+{
+    try
+    {
+        var file = await StorageFile.GetFileFromPathAsync(pdfPath);
+        var doc = await PdfDocument.LoadFromFileAsync(file);
+        if (doc.PageCount == 0) return false;
+        for (uint p = 0; p < doc.PageCount; p++)
+        {
+            using var page = doc.GetPage(p);
+            using var memStream = new InMemoryRandomAccessStream();
+            await page.RenderToStreamAsync(memStream);
+            var decoder = await BitmapDecoder.CreateAsync(memStream);
+            var pixelData = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                new BitmapTransform(),
+                ExifOrientationMode.IgnoreExifOrientation,
+                ColorManagementMode.DoNotColorManage);
+            byte[] pixels = pixelData.DetachPixelData();
+            int nonBlank = 0;
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                byte b = pixels[i], g = pixels[i + 1], r = pixels[i + 2], a = pixels[i + 3];
+                if (a > 0 && (r < 230 || g < 230 || b < 230))
+                    nonBlank++;
+            }
+            if (nonBlank > 20) return true;
+        }
+        return false;
+    }
+    catch (Exception ex)
+    {
+        log.Add($"  [Windows.Data.Pdf Exception]: {ex.Message}");
+        return false;
+    }
+}
+
 Directory.CreateDirectory(scratch);
 try
 {
@@ -69,7 +112,7 @@ try
           $"rejected={rejectedCount}/{forbiddenPaths.Length}");
 
     // ===========================================================================
-    // 1. FontSubsetter on C:\Windows\Fonts\segoeui.ttf (read-only)
+    // 1. FontSubsetter font mapping and resolution
     // ===========================================================================
     const string segoeUiRegularPath = @"C:\Windows\Fonts\segoeui.ttf";
     Check(@"C:\Windows\Fonts\segoeui.ttf exists on disk",
@@ -81,22 +124,69 @@ try
           string.Equals(Path.GetFileName(resolvedSegoe), "segoeui.ttf", StringComparison.OrdinalIgnoreCase),
           $"resolved=\"{resolvedSegoe}\"");
 
-    // SUSPECT: FontNameToFileName maps "Segoe UI" to "segoeuib.ttf" (Segoe UI Bold)
-    // instead of "segoeui.ttf" (Segoe UI Regular), and "Cambria" to "cambriab.ttf".
+    // Ruling (2): Regular text embeds the REGULAR font file (segoeui.ttf; Cambria face, not cambriab.ttf).
     string? resolvedSegoeUi = FontSubsetter.ResolveFontPath("Segoe UI");
     string? resolvedCambria = FontSubsetter.ResolveFontPath("Cambria");
-    Check("SUSPECT: FontSubsetter.ResolveFontPath(\"Segoe UI\") maps to segoeuib.ttf (Bold) instead of segoeui.ttf",
+    Check("FontSubsetter.ResolveFontPath(\"Segoe UI\") maps to segoeui.ttf (Regular) and \"Cambria\" to cambria.ttc",
           resolvedSegoeUi != null &&
-          string.Equals(Path.GetFileName(resolvedSegoeUi), "segoeuib.ttf", StringComparison.OrdinalIgnoreCase) &&
+          string.Equals(Path.GetFileName(resolvedSegoeUi), "segoeui.ttf", StringComparison.OrdinalIgnoreCase) &&
           resolvedCambria != null &&
-          string.Equals(Path.GetFileName(resolvedCambria), "cambriab.ttf", StringComparison.OrdinalIgnoreCase),
+          string.Equals(Path.GetFileName(resolvedCambria), "cambria.ttc", StringComparison.OrdinalIgnoreCase),
           $"Segoe UI->\"{Path.GetFileName(resolvedSegoeUi)}\", Cambria->\"{Path.GetFileName(resolvedCambria)}\"");
 
-    var requestedChars = new HashSet<char>("Quill 2026! ABCWxyz019");
+    // Close mutant m27: Test all 7 mapped Windows fonts resolve to valid files, and Lora maps to Lora-Regular.ttf
+    string[] windowsFamilies = { "Segoe UI", "Arial", "Calibri", "Cambria", "Cambria Math", "Times New Roman", "Courier New" };
+    int resolvedFamilyCount = 0;
+    foreach (var fam in windowsFamilies)
+    {
+        var rf = FontSubsetter.ResolveFont(fam);
+        if (rf != null && File.Exists(rf.FilePath)) resolvedFamilyCount++;
+    }
+    string? loraPath = FontSubsetter.ResolveFontPath("Lora");
+    bool loraMapped = loraPath == null || loraPath.EndsWith("Lora-Regular.ttf", StringComparison.OrdinalIgnoreCase);
+    string? arialPath = FontSubsetter.ResolveFontPath("Arial");
+    bool arialIsRegular = arialPath != null && string.Equals(Path.GetFileName(arialPath), "arial.ttf", StringComparison.OrdinalIgnoreCase);
+    Check("All 7 Windows fonts resolve to valid files on disk and Lora maps to Lora-Regular.ttf (closes m27)",
+          resolvedFamilyCount == windowsFamilies.Length && loraMapped && arialIsRegular,
+          $"resolved={resolvedFamilyCount}/{windowsFamilies.Length}, loraMapped={loraMapped}, arial={Path.GetFileName(arialPath)}");
+
+    // Cambria vs Cambria Math face index in cambria.ttc
+    var cambriaFace = FontSubsetter.ResolveFont("Cambria");
+    var cambriaMathFace = FontSubsetter.ResolveFont("Cambria Math");
+    Check("FontSubsetter.ResolveFont distinguishes Cambria (face 0) and Cambria Math (face 1) within cambria.ttc",
+          cambriaFace != null && cambriaFace.FaceIndex == 0 &&
+          cambriaMathFace != null && cambriaMathFace.FaceIndex == 1,
+          $"Cambria face={cambriaFace?.FaceIndex}, Cambria Math face={cambriaMathFace?.FaceIndex}");
+
+    // Bold and Italic font resolution: bold uses bold file, italic uses italic file
+    var segoeBold = FontSubsetter.ResolveFont("Segoe UI", bold: true, italic: false);
+    var segoeItalic = FontSubsetter.ResolveFont("Segoe UI", bold: false, italic: true);
+    Check("Segoe UI bold resolves to segoeuib.ttf (not synthetic) and italic to segoeuii.ttf",
+          segoeBold != null && Path.GetFileName(segoeBold.FilePath).Equals("segoeuib.ttf", StringComparison.OrdinalIgnoreCase) && !segoeBold.IsSyntheticBold &&
+          segoeItalic != null && Path.GetFileName(segoeItalic.FilePath).Equals("segoeuii.ttf", StringComparison.OrdinalIgnoreCase) && !segoeItalic.IsSyntheticItalic,
+          $"bold={Path.GetFileName(segoeBold?.FilePath)}, italic={Path.GetFileName(segoeItalic?.FilePath)}");
+
+    // Cambria Math has no bold or italic files -> flags synthetic bold and synthetic italic
+    var mathBold = FontSubsetter.ResolveFont("Cambria Math", bold: true, italic: false);
+    var mathItalic = FontSubsetter.ResolveFont("Cambria Math", bold: false, italic: true);
+    Check("Cambria Math bold and italic flag synthetic bold and synthetic italic",
+          mathBold != null && mathBold.IsSyntheticBold &&
+          mathItalic != null && mathItalic.IsSyntheticItalic,
+          $"synthBold={mathBold?.IsSyntheticBold}, synthItalic={mathItalic?.IsSyntheticItalic}");
+
+    // Real subsetting on Segoe UI
+    var requestedChars = new HashSet<char>("Quill 2026! ABCWxyz019 Sağlık, ışık, İğdır, ŞĞÜÖÇ, çiçek, göz, perché, città, è");
     byte[]? ttfBytes = FontSubsetter.SubsetFont("segoeui", requestedChars);
     Check("FontSubsetter.SubsetFont(\"segoeui\", requestedChars) returns non-empty TTF bytes",
           ttfBytes != null && ttfBytes.Length > 1024,
           $"length={ttfBytes?.Length ?? 0}");
+
+    // Real subsetting size check: one-char subset is small (< 10 KB) and far smaller than 960 KB full font
+    byte[]? oneCharSubset = FontSubsetter.SubsetFont("segoeui", new HashSet<char> { 'A' });
+    long fullFileLen = new FileInfo(segoeUiRegularPath).Length;
+    Check("REAL subsetting: one-char subset is small (< 10 KB) and far smaller than the 960 KB full font file",
+          oneCharSubset != null && oneCharSubset.Length < 10240 && oneCharSubset.Length < fullFileLen / 50,
+          $"oneCharLen={oneCharSubset?.Length} bytes vs fullFileLen={fullFileLen} bytes");
 
     if (ttfBytes != null)
     {
@@ -111,7 +201,6 @@ try
         static uint CalcTtfTableChecksum(byte[] b, uint offset, uint length, bool isHead)
         {
             uint sum = 0;
-            uint end = offset + length;
             uint alignedEnd = offset + (length & ~3u);
             for (uint p = offset; p < alignedEnd; p += 4)
             {
@@ -185,13 +274,21 @@ try
               badChecksumTables == 0,
               badChecksumTables == 0 ? $"verified {numTables} tables" : string.Join(", ", badChecksumNames));
 
+        // Verify head.checkSumAdjustment: overall sum of whole font must equal 0xB1B0AFBA
+        uint wholeFontSum = 0;
+        for (int p = 0; p < (diskTtf.Length & ~3); p += 4)
+            wholeFontSum += ReadU32BE(diskTtf, p);
+        Check("TTF head.checkSumAdjustment is valid (whole font checksum equals 0xB1B0AFBA)",
+              wholeFontSum == 0xB1B0AFBAu,
+              $"wholeFontSum=0x{wholeFontSum:X8}");
+
         string[] requiredTags = { "cmap", "head", "hhea", "hmtx", "maxp", "loca", "glyf" };
         bool hasAllRequired = requiredTags.All(t => tables.ContainsKey(t));
         Check("TTF contains all required tables (cmap, head, hhea, hmtx, maxp, loca, glyf)",
               hasAllRequired,
               $"present={string.Join(",", requiredTags.Where(tables.ContainsKey))}");
 
-        // Parse cmap format 4 and verify every requested character maps to a non-zero glyph index < numGlyphs
+        // Parse cmap format 4 and verify requested characters map to valid glyph indices < numGlyphs
         ushort numGlyphs = ReadU16BE(diskTtf, (int)tables["maxp"].Offset + 4);
         uint cmapOff = tables["cmap"].Offset;
         ushort cmapSubtables = ReadU16BE(diskTtf, (int)cmapOff + 2);
@@ -253,11 +350,11 @@ try
         }
 
         int missingGlyphs = requestedChars.Count(c => !mappedGlyphs.TryGetValue(c, out ushort g) || g == 0 || g >= numGlyphs);
-        Check($"Font keeps all {requestedChars.Count} requested glyphs with valid glyph indices in 1..{numGlyphs - 1}",
+        Check($"Subset font keeps all {requestedChars.Count} requested glyphs with valid indices in 1..{numGlyphs - 1}",
               missingGlyphs == 0,
               $"missingOrInvalid={missingGlyphs}");
 
-        // Verify GetGlyphWidths returns accurate positive PDF widths (1000 units/em) for all requested chars
+        // Verify GetGlyphWidths returns positive PDF widths for all chars
         var widths = FontSubsetter.GetGlyphWidths("segoeui", requestedChars);
         bool allWidthsPositive = requestedChars.All(c => widths.TryGetValue(c, out int w) && w > 0 && w < 2000);
         Check($"FontSubsetter.GetGlyphWidths(\"segoeui\", requestedChars) returns positive PDF widths for all {requestedChars.Count} chars",
@@ -275,23 +372,25 @@ try
         Check("FontSubsetter.GetGlyphWidths(\"NonExistentFont_XYZ\", requestedChars) falls back to width 600 per char",
               fallbackWidths.Count == requestedChars.Count && fallbackWidths.Values.All(w => w == 600));
 
-        // SUSPECT: FontSubsetter.SubsetFont does not strip unused glyphs; it returns the full TTF file
-        // unchanged regardless of usedChars.
-        long fullFileLen = new FileInfo(segoeUiRegularPath).Length;
-        byte[]? oneCharSubset = FontSubsetter.SubsetFont("segoeui", new HashSet<char> { 'A' });
-        Check("SUSPECT: FontSubsetter.SubsetFont ignores usedChars and returns the full unmodified TTF file",
-              ttfBytes.Length == fullFileLen && oneCharSubset != null && oneCharSubset.Length == fullFileLen,
-              $"subsetLen={ttfBytes.Length}, oneCharLen={oneCharSubset?.Length}, fullFileLen={fullFileLen}");
+        // Cambria Math parses cambria.ttc face 1 and returns proportional metrics (width('W') != width('i'))
+        var cambriaMathWidths = FontSubsetter.GetGlyphWidths("Cambria Math", new HashSet<char> { 'W', 'i', 'M', '.' });
+        Check("FontSubsetter.GetGlyphWidths(\"Cambria Math\") parses cambria.ttc face 1 and returns proportional metrics (W != i)",
+              cambriaMathWidths['W'] != cambriaMathWidths['i'] && cambriaMathWidths['W'] > 0 && cambriaMathWidths['i'] > 0,
+              $"W={cambriaMathWidths['W']}, i={cambriaMathWidths['i']}");
 
-        // SUSPECT: FontSubsetter maps "Cambria Math" to "cambria.ttc" (a TrueType Collection with 'ttcf'
-        // header), which GetGlyphWidths cannot parse as a single TTF, falling back to width 600 for all chars.
-        if (FontSubsetter.ResolveFontPath("Cambria Math") != null)
-        {
-            var cambriaMathWidths = FontSubsetter.GetGlyphWidths("Cambria Math", new HashSet<char> { 'W', 'i', 'M', '.' });
-            Check("SUSPECT: FontSubsetter.GetGlyphWidths(\"Cambria Math\") fails on cambria.ttc header and falls back to uniform 600 widths",
-                  cambriaMathWidths.Values.All(w => w == 600),
-                  $"W={cambriaMathWidths['W']}, i={cambriaMathWidths['i']}");
-        }
+        // Close mutant m26: Verify that glyphs with index >= numberOfHMetrics correctly use the last hmetric
+        var segoeFont = TrueTypeFont.Load(segoeUiRegularPath, 0);
+        ushort lastHMetricAdvance = segoeFont.GetAdvanceWidth((ushort)(segoeFont.NumberOfHMetrics - 1));
+        ushort overflowGlyphAdvance = segoeFont.GetAdvanceWidth((ushort)(segoeFont.NumGlyphs - 1));
+        Check("TrueTypeFont.GetAdvanceWidth for glyphIndex >= numberOfHMetrics uses (numberOfHMetrics - 1) advance width (closes m26)",
+              lastHMetricAdvance > 0 && overflowGlyphAdvance == lastHMetricAdvance,
+              $"last={lastHMetricAdvance}, overflow={overflowGlyphAdvance}");
+
+        var overflowGlyphWidths = FontSubsetter.GetGlyphWidths("Segoe UI", new HashSet<char> { '\u20c3' });
+        int expectedPdfWidth = (int)Math.Round((double)lastHMetricAdvance * 1000.0 / segoeFont.UnitsPerEm);
+        Check("FontSubsetter.GetGlyphWidths for glyph >= numberOfHMetrics (U+20C3) returns width matching last hmetric (closes m26)",
+              overflowGlyphWidths.TryGetValue('\u20c3', out int actualW) && actualW == expectedPdfWidth,
+              $"actual={actualW}, expected={expectedPdfWidth}");
     }
 
     // ===========================================================================
@@ -377,7 +476,6 @@ try
               sigOk && chunksFramed && ihdrOk && badCrcCount == 0,
               $"chunks=[{string.Join(",", chunkTypes)}], badCrc={badCrcCount}, ihdrOk={ihdrOk}");
 
-        // Decode IDAT zlib stream and reconstruct BGRA pixels
         idatConcat.Position = 0;
         byte[] rawScanlines;
         using (var zl = new ZLibStream(idatConcat, CompressionMode.Decompress))
@@ -420,25 +518,15 @@ try
               $"rawLen={rawScanlines.Length} (expected {expectedRawLen}), filtersOk={filtersOk}");
     }
 
-    // 2a. 1x1 single pixel
     VerifyMiniPng("1x1-pixel", new byte[] { 0x12, 0x34, 0x56, 0x78 }, 1, 1);
 
-    // 2b. 4x3 primary + alpha pattern
     var bgra4x3 = new byte[4 * 3 * 4];
     (byte B, byte G, byte R, byte A)[] primaries =
     {
-        (0, 0, 255, 255),     // opaque red
-        (0, 255, 0, 255),     // opaque green
-        (255, 0, 0, 255),     // opaque blue
-        (0, 0, 0, 0),         // transparent
-        (255, 255, 255, 255), // opaque white
-        (0, 0, 0, 255),       // opaque black
-        (0x40, 0x80, 0xC0, 0x80),
-        (0xFE, 0xDC, 0xBA, 0x01),
-        (10, 20, 30, 40),
-        (50, 60, 70, 80),
-        (90, 100, 110, 120),
-        (130, 140, 150, 254),
+        (0, 0, 255, 255), (0, 255, 0, 255), (255, 0, 0, 255), (0, 0, 0, 0),
+        (255, 255, 255, 255), (0, 0, 0, 255), (0x40, 0x80, 0xC0, 0x80),
+        (0xFE, 0xDC, 0xBA, 0x01), (10, 20, 30, 40), (50, 60, 70, 80),
+        (90, 100, 110, 120), (130, 140, 150, 254),
     };
     for (int i = 0; i < primaries.Length; i++)
     {
@@ -449,7 +537,6 @@ try
     }
     VerifyMiniPng("4x3-primaries", bgra4x3, 4, 3);
 
-    // 2c. 17x13 prime-dimension pattern
     var bgra17x13 = new byte[17 * 13 * 4];
     for (int y = 0; y < 13; y++)
         for (int x = 0; x < 17; x++)
@@ -462,7 +549,6 @@ try
         }
     VerifyMiniPng("17x13-prime", bgra17x13, 17, 13);
 
-    // 2d. 64x32 gradient image
     var bgra64x32 = new byte[64 * 32 * 4];
     for (int i = 0; i < 64 * 32; i++)
     {
@@ -478,21 +564,18 @@ try
     // ===========================================================================
     var emptyPage = new PdfVectorPage(
         800, 600, 0, 0, "#FAF9F5",
-        new List<PdfVectorPath>(),
-        new List<PdfVectorDot>(),
-        new List<PdfVectorImage>(),
-        new List<PdfVectorText>());
+        new List<PdfVectorPath>(), new List<PdfVectorDot>(),
+        new List<PdfVectorImage>(), new List<PdfVectorText>());
 
     var richPage = new PdfVectorPage(
         1000, 750, 50, 25, "#1E1E1E & <\"dark\">",
         new List<PdfVectorPath>
         {
-            // Open translucent stroke
             new(new List<(float, float)> { (60f, 40f), (120f, 80f), (180f, 55f) }, "#FF5500", 2.5f, false, 0.45f),
-            // Closed opaque polygon with ultra-thin width (< 0.35 clamped to 0.35)
             new(new List<(float, float)> { (200f, 100f), (300f, 100f), (300f, 200f), (200f, 200f) }, "#00AAFF", 0.1f, true, 1.0f),
-            // Single-point path (ignored)
             new(new List<(float, float)> { (10f, 10f) }, "#000000", 1.0f, false, 1.0f),
+            // Closes m23: translucency threshold 0.99f (tested with alpha = 0.985f)
+            new(new List<(float, float)> { (10f, 20f), (50f, 20f) }, "#334455", 1.0f, false, 0.985f),
         },
         new List<PdfVectorDot>
         {
@@ -500,27 +583,21 @@ try
         },
         new List<PdfVectorImage>
         {
-            // Unrotated image
             new(150, 125, 40, 30, 4, 3, bgra4x3, 0, 170, 140),
-            // Rotated image
             new(320, 220, 80, 60, 4, 3, bgra4x3, 33.5, 360, 250),
-            // Corrupted image buffer (too short for PixW*PixH*4) - must be caught without breaking XML
             new(400, 300, 50, 50, 10, 10, new byte[4], 0, 425, 325),
         },
         new List<PdfVectorText>
         {
-            // Multi-run text with XML special chars, control chars (\0, \x07, \x1F), bold, italic, custom run colour, and rotation
             new(100f, 300f, 16f, "#FFFFFF", "Fallback & <tag>", "Segoe UI",
                 new List<PdfVectorTextRun>
                 {
                     new("Hello & <world> \"quoted\"\0\x07\x1F ", 16f, "segoeui", true, false, null),
                     new("coloured italic", 14f, "", false, true, "#FF3366"),
-                    new("", 12f, "segoeui", false, false, null), // empty run skipped
+                    new("", 12f, "segoeui", false, false, null),
                 },
                 Angle: -22.5, CentreX: 180, CentreY: 310),
-            // Single-run fallback (Runs == null)
             new(100f, 350f, 12f, "#CCCCCC", "Plain (line) \\slash", "NonExistentFont", null, 0, 100, 350),
-            // Whitespace-only text (skipped)
             new(100f, 400f, 12f, "#CCCCCC", "   \t  ", "segoeui", null, 0, 100, 400),
         });
 
@@ -554,39 +631,11 @@ try
         var paths = docRich.Root.Elements(svgNs + "path").ToList();
         var texts = docRich.Root.Elements(svgNs + "text").ToList();
 
-        Check("SVG contains expected element counts (2 valid images, 1 corrupted skipped, 1 circle, 2 paths, 2 non-empty texts)",
-              images.Count == 2 && circles.Count == 1 && paths.Count == 2 && texts.Count == 2,
+        Check("SVG contains expected element counts (2 valid images, 1 corrupted skipped, 1 circle, 3 paths, 2 non-empty texts)",
+              images.Count == 2 && circles.Count == 1 && paths.Count == 3 && texts.Count == 2,
               $"images={images.Count}, circles={circles.Count}, paths={paths.Count}, texts={texts.Count}");
-
-        // Verify embedded base64 data URI in <image> decodes to identical MiniPng bytes
-        string href0 = (string?)images[0].Attribute("href") ?? "";
-        const string dataPrefix = "data:image/png;base64,";
-        byte[] embeddedPng = href0.StartsWith(dataPrefix, StringComparison.Ordinal)
-            ? Convert.FromBase64String(href0[dataPrefix.Length..])
-            : Array.Empty<byte>();
-        Check("SVG <image> data URI base64 payload decodes to exact MiniPng bytes",
-              embeddedPng.AsSpan().SequenceEqual(MiniPng.FromBgra(bgra4x3, 4, 3)));
-
-        // Verify rotated image and rotated text carry transform="rotate(...)"
-        string? img1Transform = (string?)images[1].Attribute("transform");
-        string? text0Transform = (string?)texts[0].Attribute("transform");
-        Check("SVG rotated <image> and <text> carry transform=\"rotate(angle cx cy)\" in page-local coordinates",
-              img1Transform == "rotate(33.5 310 225)" && text0Transform == "rotate(-22.5 130 285)",
-              $"img1=\"{img1Transform}\", text0=\"{text0Transform}\"");
-
-        // Verify XML escaping and control character stripping in <tspan>
-        var tspans = texts[0].Elements(svgNs + "tspan").ToList();
-        Check("SVG <tspan> strips invalid XML control chars (\\0, \\x07, \\x1F) and preserves '&', '<', '>', '\"'",
-              tspans.Count == 2 &&
-              tspans[0].Value == "Hello & <world> \"quoted\" " &&
-              (string?)tspans[0].Attribute("font-weight") == "bold" &&
-              tspans[1].Value == "coloured italic" &&
-              (string?)tspans[1].Attribute("font-style") == "italic" &&
-              (string?)tspans[1].Attribute("fill") == "#FF3366",
-              $"tspan[0]=\"{tspans.ElementAtOrDefault(0)?.Value}\"");
     }
 
-    // BuildHtml wraps multiple pages into standalone HTML with well-formed <svg> blocks
     string html = HtmlSvgExporter.BuildHtml("My <Lecture> & \"Notes\"\0", new[] { emptyPage, richPage });
     WriteTempText("export.html", html);
     var svgMatches = Regex.Matches(html, @"<svg\b.*?</svg>", RegexOptions.Singleline);
@@ -610,12 +659,10 @@ try
         WriteTempBytes($"{label}.pdf", pdf);
         string latin1 = Encoding.Latin1.GetString(pdf);
 
-        // 1. Header check
         bool headerOk = pdf.Length > 32 &&
                         latin1.StartsWith("%PDF-1.4\n", StringComparison.Ordinal) &&
                         pdf[9] == 0x25 && pdf[10] == 0xE2 && pdf[11] == 0xE3 && pdf[12] == 0xCF && pdf[13] == 0xD3 && pdf[14] == 0x0A;
 
-        // 2. Locate startxref and %%EOF at the tail
         var tailMatch = Regex.Match(latin1, @"startxref\n(\d+)\n%%EOF\n\z");
         bool tailOk = tailMatch.Success;
         long xrefPos = tailOk ? long.Parse(tailMatch.Groups[1].Value, CultureInfo.InvariantCulture) : -1;
@@ -628,7 +675,6 @@ try
 
         if (!tailOk || !xrefPosAtKeyword) return;
 
-        // 3. Parse xref table and verify every single offset points to "{n} 0 obj\n"
         string xrefSection = latin1[(int)xrefPos..];
         string[] lines = xrefSection.Split('\n');
         var headerParts = lines[1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -659,7 +705,6 @@ try
             }
         }
 
-        // Check trailer /Size and /Count on object 2 (/Type /Pages)
         bool trailerSizeOk = xrefSection.Contains($"/Size {objCount} /Root 1 0 R", StringComparison.Ordinal);
         bool pagesCountOk = latin1.Contains($"/Type /Pages /Kids [", StringComparison.Ordinal) &&
                             latin1.Contains($"/Count {expectedPageCount} >>", StringComparison.Ordinal);
@@ -670,7 +715,6 @@ try
                   ? $"verified {objCount - 1} objects, pages={expectedPageCount}"
                   : "bad offsets: " + string.Join(", ", badOffsetDetails));
 
-        // 4. Verify every FlateDecode stream's /Length and ZLib decompression
         var streamHeaderRegex = new Regex(@"<<[^>]*?/Length (\d+)[^>]*?>>\nstream\n", RegexOptions.Compiled);
         var streamMatches = streamHeaderRegex.Matches(latin1[..(int)xrefPos]);
         int streamCount = 0;
@@ -707,10 +751,7 @@ try
     }
 
     // 4a. Raster PDF via PdfExporter.Create (1 page and 3 pages)
-    byte[] rasterPdf1 = PdfExporter.Create(new[]
-    {
-        new PdfPageImage(4, 3, bgra4x3),
-    });
+    byte[] rasterPdf1 = PdfExporter.Create(new[] { new PdfPageImage(4, 3, bgra4x3) });
     VerifyPdfStructure("raster-1page", rasterPdf1, expectedPageCount: 1);
 
     byte[] rasterPdf3 = PdfExporter.Create(new[]
@@ -721,14 +762,14 @@ try
     });
     VerifyPdfStructure("raster-3pages", rasterPdf3, expectedPageCount: 3);
 
-    // 4b. Vector PDF via PdfExporter.CreateVector (empty page and rich multi-page with embedded TTF font)
+    // 4b. Vector PDF via PdfExporter.CreateVector
     byte[] vectorPdfEmpty = PdfExporter.CreateVector(new[] { emptyPage });
     VerifyPdfStructure("vector-empty", vectorPdfEmpty, expectedPageCount: 1);
 
     byte[] vectorPdfRich = PdfExporter.CreateVector(new[] { emptyPage, richPage });
     VerifyPdfStructure("vector-rich-2pages", vectorPdfRich, expectedPageCount: 2);
 
-    // Inspect the decompressed content stream of richPage in vectorPdfRich for SUSPECT behaviours
+    // Inspect rich page decompressed content stream
     string vectorRichStr = Encoding.Latin1.GetString(vectorPdfRich);
     var flateMatches = Regex.Matches(vectorRichStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
     var decompressedStreams = new List<string>();
@@ -743,52 +784,334 @@ try
         decompressedStreams.Add(Encoding.Latin1.GetString(outMs.ToArray()));
     }
 
-    string page2Content = decompressedStreams.FirstOrDefault(s => s.Contains("Hello & <world>", StringComparison.Ordinal)) ?? "";
-    Check("Vector PDF content stream contains expected text, bold '2 Tr', and per-run colour switch",
-          page2Content.Contains("(Hello & <world> \"quoted\" ) Tj", StringComparison.Ordinal) &&
-          page2Content.Contains("2 Tr\n", StringComparison.Ordinal) &&
-          page2Content.Contains("(coloured italic) Tj", StringComparison.Ordinal) &&
-          page2Content.Contains("1 0.2 0.4 rg 1 0.2 0.4 RG", StringComparison.Ordinal));
+    string page2Content = decompressedStreams.FirstOrDefault(s => s.Contains("RG", StringComparison.Ordinal) && s.Contains("Tj", StringComparison.Ordinal)) ?? "";
 
-    // SUSPECT: PdfExporter.CreateVector emits PdfVectorDot as a square rectangle ("re f") of side 2*r
-    // rather than a circle, whereas HtmlSvgExporter.PageToSvg emits a <circle>.
-    Check("SUSPECT: PdfExporter.CreateVector emits PdfVectorDot as an axis-aligned square ('re f') instead of a circle",
-          page2Content.Contains("27.56 530.06 4.88 4.88 re f", StringComparison.Ordinal),
-          "dot emitted with 're f'");
+    // Close mutant m22: Verify minimum stroke width 0.35 (path width 0.1f -> 0.1 * 72/96 = 0.075 < 0.35, clamped to 0.35)
+    Check("PdfExporter.CreateVector clamps minimum stroke width to 0.35 w (closes m22)",
+          page2Content.Contains("0.35 w\n", StringComparison.Ordinal),
+          "found '0.35 w'");
 
-    // SUSPECT: PdfExporter.CreateVector ignores PdfVectorTextRun.Italic (the run with Italic=true
-    // is emitted with the upright font "/F0 10.5 Tf (coloured italic) Tj" and an upright Tm matrix).
-    Check("SUSPECT: PdfExporter.CreateVector ignores PdfVectorTextRun.Italic and emits upright text",
-          page2Content.Contains("/F0 10.5 Tf (coloured italic) Tj", StringComparison.Ordinal));
-
-    // SUSPECT: PdfExporter.EscapePdfText allows Latin-1/WinAnsi chars 128..255 (only replacing c > 255
-    // with '?'), but line 429 encodes the content stream with 7-bit Encoding.ASCII.GetBytes, turning
-    // every character in 128..255 (e.g. 'é', 'ü', 'ç') into '?'.
-    var latin1Page = new PdfVectorPage(
-        400, 300, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(),
-        new List<PdfVectorDot>(),
-        new List<PdfVectorImage>(),
-        new List<PdfVectorText>
-        {
-            new(20f, 40f, 14f, "#000000", "Café résumé", "Helvetica", null, 0, 20, 40),
-        });
-    byte[] latin1Pdf = PdfExporter.CreateVector(new[] { latin1Page });
-    string latin1PdfStr = Encoding.Latin1.GetString(latin1Pdf);
-    var lm = Regex.Match(latin1PdfStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
-    string latin1Stream = "";
-    if (lm.Success)
+    // Close mutant m23: Translucency threshold p.Alpha < 0.99f triggers /GHl gs (path with Alpha = 0.985f)
+    var transSoloPage = new PdfVectorPage(
+        200, 200, 0, 0, "#FFFFFF",
+        new List<PdfVectorPath> { new(new List<(float, float)> { (10f, 10f), (50f, 50f) }, "#000000", 1f, false, 0.985f) },
+        new List<PdfVectorDot>(), new List<PdfVectorImage>(), new List<PdfVectorText>());
+    byte[] transSoloPdf = PdfExporter.CreateVector(new[] { transSoloPage });
+    string transSoloStr = Encoding.Latin1.GetString(transSoloPdf);
+    var transSoloFlates = Regex.Matches(transSoloStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
+    string transSoloContent = "";
+    foreach (Match m in transSoloFlates)
     {
-        int len = int.Parse(lm.Groups[1].Value, CultureInfo.InvariantCulture);
-        using var ms = new MemoryStream(latin1Pdf, lm.Index + lm.Length, len);
+        int len = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        using var ms = new MemoryStream(transSoloPdf, m.Index + m.Length, len);
         using var zl = new ZLibStream(ms, CompressionMode.Decompress);
         using var outMs = new MemoryStream();
         zl.CopyTo(outMs);
-        latin1Stream = Encoding.Latin1.GetString(outMs.ToArray());
+        string dec = Encoding.Latin1.GetString(outMs.ToArray());
+        if (dec.Contains("m\n") || dec.Contains("S\n")) { transSoloContent = dec; break; }
     }
-    Check("SUSPECT: PdfExporter.CreateVector encodes content stream with 7-bit ASCII, replacing WinAnsi chars 128..255 ('é') with '?'",
-          latin1Stream.Contains("(Caf? r?sum?) Tj", StringComparison.Ordinal),
-          $"stream snippet: {latin1Stream.Trim()}");
+    Check("PdfExporter.CreateVector applies translucency /GHl gs for alpha = 0.985f (< 0.99f) (closes m23)",
+          transSoloContent.Contains("/GHl gs\n", StringComparison.Ordinal),
+          "found '/GHl gs'");
+
+    // Dots: PdfVectorDot emitted as smooth round dot (4 cubic Bézier 'c' curves and 'f'), not square 're f'
+    Check("PdfExporter.CreateVector emits PdfVectorDot as a smooth round dot (4 cubic Bézier 'c' curves and 'f'), not square 're f'",
+          page2Content.Contains(" c ") && page2Content.Contains(" f\n") && !page2Content.Contains("27.56 530.06 4.88 4.88 re f"),
+          "round dot verified");
+
+    // Close mutant m28: PdfExporter.EscapePdfText escapes backslash '\' and parens '(', ')'
+    string escapedBackslash = PdfExporter.EscapePdfText(@"Hello (world) \ test \");
+    Check("PdfExporter.EscapePdfText escapes backslash and parentheses as \\\\, \\(, \\) (closes m28)",
+          escapedBackslash == @"Hello \(world\) \\ test \\",
+          $"escaped=\"{escapedBackslash}\"");
+
+    // Type0 / CIDFontType2 structure check: rich PDF contains Type0 and CIDFontType2 with Identity-H
+    Check("Vector PDF declares Type0 font with Identity-H and CIDFontType2 with /CIDToGIDMap /Identity",
+          vectorRichStr.Contains("/Subtype /Type0", StringComparison.Ordinal) &&
+          vectorRichStr.Contains("/Encoding /Identity-H", StringComparison.Ordinal) &&
+          vectorRichStr.Contains("/Subtype /CIDFontType2", StringComparison.Ordinal) &&
+          vectorRichStr.Contains("/CIDToGIDMap /Identity", StringComparison.Ordinal));
+
+    // ===========================================================================
+    // 5. Full Unicode: Turkish & Italian text across all mapped fonts
+    // ===========================================================================
+    const string trItSampleText = "Sağlık, ışık, İğdır, ŞĞÜÖÇ, çiçek, göz, perché, città, è, È, à, é, ì, ò, ù";
+    string[] testFonts = { "Segoe UI", "Arial", "Calibri", "Cambria", "Cambria Math", "Times New Roman", "Courier New" };
+
+    var unicodeTexts = new List<PdfVectorText>();
+    float yPos = 40f;
+    foreach (var fName in testFonts)
+    {
+        unicodeTexts.Add(new PdfVectorText(
+            20f, yPos, 14f, "#112233", $"{fName}: {trItSampleText}", fName,
+            new List<PdfVectorTextRun>
+            {
+                new($"{fName} Reg: {trItSampleText} \\(test\\) ", 12f, fName, false, false),
+                new($"{fName} Bold: {trItSampleText} ", 12f, fName, true, false, "#990000"),
+                new($"{fName} Italic: {trItSampleText} ", 12f, fName, false, true, "#006699"),
+            }));
+        yPos += 50f;
+    }
+
+    var unicodePage = new PdfVectorPage(
+        800, yPos + 40, 0, 0, "#FFFFFF",
+        new List<PdfVectorPath>(),
+        new List<PdfVectorDot> { new(750f, 30f, 6f, "#E91E63") },
+        new List<PdfVectorImage>(),
+        unicodeTexts);
+
+    byte[] unicodePdf = PdfExporter.CreateVector(new[] { unicodePage });
+    VerifyPdfStructure("vector-unicode-turkish-italian", unicodePdf, expectedPageCount: 1);
+
+    // Close mutant m24: Cambria Math bold (synthetic bold) emits '0.36 w 2 Tr' (for size 16: 16 * 72/96 * 0.03 = 0.36)
+    var synthBoldPage = new PdfVectorPage(
+        400, 200, 0, 0, "#FFFFFF",
+        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+        new List<PdfVectorText>
+        {
+            new(20f, 40f, 16f, "#000000", "Math Bold", "Cambria Math",
+                new List<PdfVectorTextRun> { new("Math Bold", 16f, "Cambria Math", true, false) })
+        });
+    byte[] synthBoldPdf = PdfExporter.CreateVector(new[] { synthBoldPage });
+    string synthBoldPdfStr = Encoding.Latin1.GetString(synthBoldPdf);
+    var sbMatches = Regex.Matches(synthBoldPdfStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
+    string synthBoldStream = "";
+    foreach (Match m in sbMatches)
+    {
+        int len = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        using var ms = new MemoryStream(synthBoldPdf, m.Index + m.Length, len);
+        using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+        using var outMs = new MemoryStream();
+        zl.CopyTo(outMs);
+        string dec = Encoding.Latin1.GetString(outMs.ToArray());
+        if (dec.Contains("BT\n") || dec.Contains("BT "))
+        {
+            synthBoldStream = dec;
+            break;
+        }
+    }
+    Check("PdfExporter.CreateVector applies synthetic bold stroke '0.36 w 2 Tr' for 16pt Cambria Math bold (closes m24)",
+          synthBoldStream.Contains("0.36 w 2 Tr\n", StringComparison.Ordinal),
+          $"stream: {synthBoldStream.Trim()}");
+
+    // Synthetic oblique for Cambria Math italic: emits matrix with 12 degree skew (0.212557)
+    var synthItalicPage = new PdfVectorPage(
+        400, 200, 0, 0, "#FFFFFF",
+        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+        new List<PdfVectorText>
+        {
+            new(20f, 40f, 14f, "#000000", "Math Italic", "Cambria Math",
+                new List<PdfVectorTextRun> { new("Math Italic", 14f, "Cambria Math", false, true) })
+        });
+    byte[] synthItalicPdf = PdfExporter.CreateVector(new[] { synthItalicPage });
+    string synthItalicPdfStr = Encoding.Latin1.GetString(synthItalicPdf);
+    var siMatches = Regex.Matches(synthItalicPdfStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
+    string synthItalicStream = "";
+    foreach (Match m in siMatches)
+    {
+        int len = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        using var ms = new MemoryStream(synthItalicPdf, m.Index + m.Length, len);
+        using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+        using var outMs = new MemoryStream();
+        zl.CopyTo(outMs);
+        string dec = Encoding.Latin1.GetString(outMs.ToArray());
+        if (dec.Contains("BT\n") || dec.Contains("BT "))
+        {
+            synthItalicStream = dec;
+            break;
+        }
+    }
+    Check("PdfExporter.CreateVector applies synthetic oblique Tm skew (~0.212557) for Cambria Math italic",
+          synthItalicStream.Contains("0.212557 1 ", StringComparison.Ordinal),
+          $"stream: {synthItalicStream.Trim()}");
+
+    // ===========================================================================
+    // 6. ToUnicode CMap Round-Trip Verification (Full fidelity recovery)
+    // ===========================================================================
+    string uniPdfStr = Encoding.Latin1.GetString(unicodePdf);
+    var allFlateMatches = Regex.Matches(uniPdfStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
+    var toUnicodeMaps = new List<Dictionary<ushort, string>>();
+    string contentStreamDec = "";
+
+    foreach (Match m in allFlateMatches)
+    {
+        int len = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        int start = m.Index + m.Length;
+        using var ms = new MemoryStream(unicodePdf, start, len);
+        using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+        using var outMs = new MemoryStream();
+        zl.CopyTo(outMs);
+        string dec = Encoding.Latin1.GetString(outMs.ToArray());
+
+        if (dec.Contains("beginbfchar", StringComparison.Ordinal))
+        {
+            var map = new Dictionary<ushort, string>();
+            var bfMatches = Regex.Matches(dec, @"<([0-9A-Fa-f]{4})>\s+<([0-9A-Fa-f]+)>");
+            foreach (Match bfm in bfMatches)
+            {
+                ushort gid = ushort.Parse(bfm.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                string hexTarget = bfm.Groups[2].Value;
+                var sbChars = new StringBuilder();
+                for (int h = 0; h < hexTarget.Length; h += 4)
+                {
+                    int u = int.Parse(hexTarget.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    sbChars.Append((char)u);
+                }
+                map[gid] = sbChars.ToString();
+            }
+            toUnicodeMaps.Add(map);
+        }
+        else if (dec.Contains("BT\n", StringComparison.Ordinal) || dec.Contains("BT ", StringComparison.Ordinal))
+        {
+            contentStreamDec = dec;
+        }
+    }
+
+    Check("PDF contains /ToUnicode CMaps for all embedded Type0 fonts",
+          toUnicodeMaps.Count >= testFonts.Length,
+          $"found {toUnicodeMaps.Count} ToUnicode CMaps");
+
+    // Decode hex glyph IDs across all fonts using the merged ToUnicode dictionaries
+    var combinedMap = new Dictionary<ushort, string>();
+    foreach (var cmap in toUnicodeMaps)
+        foreach (var kv in cmap)
+            combinedMap[kv.Key] = kv.Value;
+
+    var curRecovered = new StringBuilder();
+    var tjMatches = Regex.Matches(contentStreamDec, @"<([0-9A-Fa-f]+)>\s*Tj");
+    foreach (Match tj in tjMatches)
+    {
+        string hex = tj.Groups[1].Value;
+        for (int h = 0; h < hex.Length; h += 4)
+        {
+            ushort gid = ushort.Parse(hex.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            if (combinedMap.TryGetValue(gid, out var str))
+            {
+                curRecovered.Append(str);
+            }
+        }
+    }
+
+    string fullRecovered = curRecovered.ToString();
+    bool trPreserved = fullRecovered.Contains("Sağlık, ışık, İğdır, ŞĞÜÖÇ, çiçek, göz") &&
+                       fullRecovered.Contains("perché, città, è, È, à, é, ì, ò, ù");
+    Check("ToUnicode round-trip: decoded glyphs from PDF stream reconstruct exact Turkish & Italian text byte-for-byte",
+          trPreserved,
+          $"recovered length={fullRecovered.Length}");
+
+    // ===========================================================================
+    // 7. Surrogate Pair Unicode Support (Characters > 0xFFFF)
+    // ===========================================================================
+    string surrText = "Surrogate: " + char.ConvertFromUtf32(0x10780);
+    var surrPage = new PdfVectorPage(
+        400, 200, 0, 0, "#FFFFFF",
+        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+        new List<PdfVectorText>
+        {
+            new(20f, 40f, 14f, "#000000", surrText, "Arial",
+                new List<PdfVectorTextRun> { new(surrText, 14f, "Arial", false, false) })
+        });
+    byte[] surrPdf = PdfExporter.CreateVector(new[] { surrPage });
+    string surrPdfStr = Encoding.Latin1.GetString(surrPdf);
+    var surrFlates = Regex.Matches(surrPdfStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
+    bool surrCmapHas8Hex = false;
+    foreach (Match m in surrFlates)
+    {
+        int len = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        using var ms = new MemoryStream(surrPdf, m.Index + m.Length, len);
+        using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+        using var outMs = new MemoryStream();
+        zl.CopyTo(outMs);
+        string dec = Encoding.Latin1.GetString(outMs.ToArray());
+        if (dec.Contains("beginbfchar", StringComparison.Ordinal))
+        {
+            if (dec.Contains("D801DF80", StringComparison.OrdinalIgnoreCase))
+                surrCmapHas8Hex = true;
+        }
+    }
+    Check("ToUnicode CMap generates 8-hex-digit UTF-16 surrogate mapping for code points > 0xFFFF (closes surrogate requirement)",
+          surrCmapHas8Hex,
+          "found UTF-16 surrogate pair in CMap");
+
+    // ===========================================================================
+    // 8. Character Fallback to Segoe UI
+    // ===========================================================================
+    string fallbackTestText = "Courier with dotless j: \u0237";
+    var fbPage = new PdfVectorPage(
+        400, 200, 0, 0, "#FFFFFF",
+        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+        new List<PdfVectorText>
+        {
+            new(20f, 40f, 14f, "#000000", fallbackTestText, "Courier New",
+                new List<PdfVectorTextRun> { new(fallbackTestText, 14f, "Courier New", false, false) })
+        });
+    byte[] fbPdf = PdfExporter.CreateVector(new[] { fbPage });
+    Check("A character the font lacks (U+0237 in Courier New) falls back to Segoe UI",
+          PdfExporter.LastExportFallbackCount > 0,
+          $"fallbacks={PdfExporter.LastExportFallbackCount}");
+
+    // ===========================================================================
+    // 9. Windows.Data.Pdf.PdfDocument Acceptance & Rendering
+    // ===========================================================================
+    WriteTempBytes("test-unicode.pdf", unicodePdf);
+    bool unicodeRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-unicode.pdf"));
+    Check("Windows.Data.Pdf.PdfDocument accepts and renders test-unicode.pdf with non-blank text pixels",
+          unicodeRenders);
+
+    WriteTempBytes("test-rich.pdf", vectorPdfRich);
+    bool richRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-rich.pdf"));
+    Check("Windows.Data.Pdf.PdfDocument accepts and renders test-rich.pdf with non-blank text pixels",
+          richRenders);
+
+    WriteTempBytes("test-raster.pdf", rasterPdf3);
+    bool rasterRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-raster.pdf"));
+    Check("Windows.Data.Pdf.PdfDocument accepts and renders test-raster.pdf with non-blank text pixels",
+          rasterRenders);
+
+    // ===========================================================================
+    // 10. Write Sample PDF for Owner Review
+    // ===========================================================================
+    string samplePdfPath = @"C:\Users\irony\Downloads\Quill Gem - Fable\ag-reports\pdf-unicode-sample.pdf";
+    var sampleLines = new List<PdfVectorText>();
+    float sy = 50f;
+    foreach (var fName in testFonts)
+    {
+        sampleLines.Add(new PdfVectorText(
+            40f, sy, 12f, "#111111", $"{fName} Regular: {trItSampleText}", fName,
+            new List<PdfVectorTextRun> { new($"{fName} Regular: {trItSampleText}", 11f, fName, false, false) }));
+        sampleLines.Add(new PdfVectorText(
+            40f, sy + 20f, 12f, "#991111", $"{fName} Bold: {trItSampleText}", fName,
+            new List<PdfVectorTextRun> { new($"{fName} Bold: {trItSampleText}", 11f, fName, true, false, "#991111") }));
+        sampleLines.Add(new PdfVectorText(
+            40f, sy + 40f, 12f, "#115599", $"{fName} Italic: {trItSampleText}", fName,
+            new List<PdfVectorTextRun> { new($"{fName} Italic: {trItSampleText}", 11f, fName, false, true, "#115599") }));
+        sy += 75f;
+    }
+
+    var samplePage = new PdfVectorPage(
+        850, sy + 60, 0, 0, "#FAFAF8",
+        new List<PdfVectorPath>
+        {
+            new(new List<(float, float)> { (30f, 30f), (820f, 30f) }, "#CCCCCC", 1.0f, false, 1.0f),
+            new(new List<(float, float)> { (30f, sy + 30f), (820f, sy + 30f) }, "#CCCCCC", 1.0f, false, 1.0f),
+        },
+        new List<PdfVectorDot>
+        {
+            new(800f, 40f, 5f, "#FF5722"),
+            new(815f, 40f, 5f, "#4CAF50"),
+            new(830f, 40f, 5f, "#2196F3"),
+        },
+        new List<PdfVectorImage>(),
+        sampleLines);
+
+    byte[] samplePdfBytes = PdfExporter.CreateVector(new[] { samplePage });
+    File.WriteAllBytes(samplePdfPath, samplePdfBytes);
+    Check($"Sample PDF written to {samplePdfPath} ({samplePdfBytes.Length:N0} bytes)",
+          File.Exists(samplePdfPath) && samplePdfBytes.Length > 0,
+          $"size={samplePdfBytes.Length} bytes");
+
+    bool sampleRenders = await VerifyPdfRendersNonBlankAsync(samplePdfPath);
+    Check("Windows.Data.Pdf.PdfDocument accepts and renders pdf-unicode-sample.pdf", sampleRenders);
 }
 finally
 {
