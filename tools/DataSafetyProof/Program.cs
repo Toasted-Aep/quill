@@ -91,6 +91,14 @@
 //                   CONFIRMED missing (a file the user cannot read, or a path the system rejects, keeps it); a record with no folder part stays;
 //                   TakeBook.Forget (dead code) is gone.
 //
+//   ROUND 7 OF THE FOLLOW-UP (review major K75, OWNER RULING 2026-11-10 "stop wins", the round-6 review's minors m1-m4): (1) only ONE start is ever in
+//                   flight: a Record press while an earlier start is still in flight begins nothing (TakeBook.BeginRecordingAsync refuses, and
+//                   AudioRecorder is busy from the moment a start begins), so two takes are never begun for one file (K75 case B). (2) a Stop pressed
+//                   while the recording is still starting is noted by the book and stops it the moment it has started; the second it caught is settled
+//                   like any short recording, and the button, the dot and the recorder never disagree (K75 case A; RecordButtonMirror repeats the
+//                   window's two branches). (3) the busy press after a quick Stop and Record is a real, correct case (m1); a dialog ended by the window's
+//                   closing is not dismissed (m2, pin only); a record with an empty file name and a combiner that throws are gated (m4).
+//
 // NEGATIVE CONTROLS (see the .csproj): -p:Control=<name> compiles a mutated copy of
 // the shipping file with one fix switched off; each must compile and turn red the
 // checks it names.
@@ -3110,16 +3118,16 @@ Run("pins", () =>
     // ROUND 5 (OWNER RULINGS 2026-11-04). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
     Check("pin round 5 (K61): the window's dialog reports whether it OPENED (true only after ShowAsync returned, false on any failure), the kept-off notice is retried by a wait that stops when the window closes, and the backup notice alone keeps the status-line fallback",
           Count(main, "private async Task<bool> TryShowNoticeDialogAsync(string title, string notice)") == 1 && Count(main, "TryShowNoticeDialogAsync(") == 3 /* declaration + backup notice + kept-off notice */ &&
-          Count(main, "await dlg.ShowAsync();\n            return true;") == 1 && Count(main, "catch { return false; }") == 1 &&
+          Count(main, "await dlg.ShowAsync();\n            return !_windowClosing;") == 1 && Count(main, "catch { return false; }") == 1 &&
           Count(main, "if (!await TryShowNoticeDialogAsync(title, notice)) { try { ShowStatus(notice.Split('\\n')[0]); } catch { } }") == 1 &&
           Count(main, "private async Task<bool> WaitBeforeNoticeRetryAsync()") == 1 && Count(main, "WaitBeforeNoticeRetryAsync") == 2 /* declaration + the one use */ &&
-          Count(main, "_windowClosing = true;") == 1 && Count(main, "if (_windowClosing) return false;") == 1 && Count(main, "return !_windowClosing;") == 1);
+          Count(main, "_windowClosing = true;") == 1 && Count(main, "if (_windowClosing) return false;") == 1 && Count(main, "return !_windowClosing;") == 2 /* the wait + (round 7) the dialog */);
     Check("pin round 5 (K61): the notice is marked said in exactly one place, after the dialog reported that it opened; a failed or thrown dialog marks nothing",
           Count(safety, "MarkShown(lib, plan);") == 1 && safety.Contains("if (shown)\n            {\n                MarkShown(lib, plan);\n                try { changed?.Invoke(); } catch { }\n                return true;\n            }") &&
           Count(safety, "try { shown = await show(plan.Text); } catch { shown = false; }") == 1 && Count(safety, "try { again = waitToRetry != null && await waitToRetry(); } catch { again = false; }") == 1);
     Check("pin round 5 (K62): the window holds the take being captured only in the TakeBook; each stop takes it BEFORE it awaits (the Stop click, the page switch, the shutdown), settles that take only, and the late click does not run the page-switch stop when a newer take records",
           Count(main, "_recordingPage") == 0 && Count(main, "_recordingPath") == 0 && Count(main, "_recordingStartTicks") == 0 &&
-          Count(main, "private readonly TakeBook _takes = new();") == 1 && Count(main, "var take = _takes.Current;") == 3 && Count(main, "_takes.Settle(") == 2 &&
+          Count(main, "private readonly TakeBook _takes = new();") == 1 && Count(main, "var take = _takes.Current;") == 2 /* the page switch, the shutdown */ && Count(main, "await StopAndCommitAsync(_takes.Current);") == 1 /* round 7: the Stop click hands the helper the current take at the click */ && Count(main, "_takes.Settle(") == 2 &&
           Count(main, "var settled = _takes.Settle(take);\n        if (settled == null) return;") == 1 &&
           Count(main, "if (tail) SyncAudioPlaybackStateForCurrentPage();") == 1 && Count(main, "SyncAudioPlaybackStateForCurrentPage();") == 2 /* the click's guarded call + 1 other */);
     // ROUND 6 (review major K74). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
@@ -3133,10 +3141,32 @@ Run("pins", () =>
           Count(main, "StartRecordingAsync(") == 1 && Count(main, "AudioRecordBtn.IsChecked = false;") == 4);
     Check("pin round 6 (K74): the take book answers the tail question with all three terms (the recorder idle, no start in flight, the current take absent or the stopped one), the Record press begins a take only after the recorder's answer, and the flag is cleared in a finally; the recorder answers false and does nothing when busy",
           Count(safety, "!recorderRunning && !StartInFlight && (Current == null || ReferenceEquals(Current, stopped));") == 1 &&
-          Count(safety, "if (!await start()) return null;\n            return Begin(page, path, startTicks());") == 1 &&
-          Count(safety, "System.Threading.Interlocked.Increment(ref _startsInFlight);") == 1 && Count(safety, "finally { System.Threading.Interlocked.Decrement(ref _startsInFlight); }") == 1 &&
+          Count(safety, "if (!await start()) return null;\n            return begun = Begin(page, path, startTicks());") == 1 &&
+          Count(safety, "System.Threading.Interlocked.Decrement(ref _startsInFlight);") == 1 &&
           Count(safety, "public void Forget()") == 0 &&
-          Count(audioRec, "if (_isRecording) return false;") == 1 && Count(audioRec, "public async Task<bool> StartRecordingAsync(string filePath)") == 1);
+          Count(audioRec, "if (_isRecording || _starting) return false;") == 1 && Count(audioRec, "public Task<bool> StartRecordingAsync(string filePath) => StartGuardedAsync(() => StartCoreAsync(filePath));") == 1);
+    // ROUND 7 (review major K75, OWNER RULING 2026-11-10, review minors m2 and m4). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
+    Check("pin round 7 (K75; OWNER RULING 2026-11-10 stop wins): the Stop branch asks the book FIRST whether a start is in flight (and then notes nothing but returns), the ordinary Stop and the Start branch's stop-wins path are one helper (StopAndCommitAsync), and the stop-wins path runs BEFORE the live ink tick and the dark-red dot are set, so the button and the dot never say 'recording' for a take that is stopped at once; the window stops the recorder in exactly three places",
+          Count(main, "if (_takes.WishStopWhileStarting()) return;\n            _takes.ConsumeStopWish();\n            await StopAndCommitAsync(_takes.Current);") == 1 &&
+          Count(main, "if (_takes.ConsumeStopWish())\n                {\n                    await StopAndCommitAsync(started);\n                    return;\n                }") == 1 &&
+          Count(main, "StopAndCommitAsync(") == 3 /* 2 calls + the declaration */ && Count(main, "_takes.WishStopWhileStarting()") == 1 && Count(main, "_takes.ConsumeStopWish()") == 2 &&
+          Count(main, "RecordDot.Fill = new SolidColorBrush(Colors.DarkRed);") == 1 && Count(main, "Surface.RecordingStartTicks = started.StartTicks;") == 1 &&
+          main.IndexOf("if (_takes.ConsumeStopWish())\n", StringComparison.Ordinal) < main.IndexOf("Surface.RecordingStartTicks = started.StartTicks;", StringComparison.Ordinal) &&
+          main.IndexOf("Surface.RecordingStartTicks = started.StartTicks;", StringComparison.Ordinal) < main.IndexOf("RecordDot.Fill = new SolidColorBrush(Colors.DarkRed);", StringComparison.Ordinal) &&
+          Count(main, "_audioRecorder.StopRecordingAsync()") == 3);
+    Check("pin round 7 (K75 case B): the book lets only ONE start be in flight (a CompareExchange claim that returns null before the start is called or the book is touched), clears a noted wish when a start begins and when it fails, notes a Stop press only while a start is in flight and hands a wish out once; the recorder is busy from the moment a start begins and clears that in a finally",
+          Count(safety, "if (System.Threading.Interlocked.CompareExchange(ref _startsInFlight, 1, 0) != 0) return null;\n        System.Threading.Volatile.Write(ref _stopWished, 0);") == 1 &&
+          Count(safety, "if (begun == null) System.Threading.Volatile.Write(ref _stopWished, 0);") == 1 &&
+          Count(safety, "if (!StartInFlight) return false;\n        System.Threading.Volatile.Write(ref _stopWished, 1);\n        return true;") == 1 &&
+          Count(safety, "public bool ConsumeStopWish() => System.Threading.Interlocked.Exchange(ref _stopWished, 0) != 0;") == 1 &&
+          Count(audioRec, "if (_isRecording || _starting) return false;\n        _starting = true;\n        try { return await start(); }\n        finally { _starting = false; }") == 1 &&
+          Count(audioRec, "StartGuardedAsync(") == 2 /* the call + the declaration */ && Count(audioRec, "StartCoreAsync(") == 2 /* the call + the declaration */);
+    Check("pin round 7 (review minor m2; PIN-ONLY, the owner's screen step 4 / 20(n) gates the ordering): a dialog that ShowAsync ended because the window CLOSED is not dismissed - TryShowNoticeDialogAsync answers !_windowClosing after ShowAsync, and _windowClosing is set first thing in the Closed handler, before the recording commit and the save",
+          Count(main, "await dlg.ShowAsync();\n            return !_windowClosing;") == 1 && Count(main, "private bool _windowClosing;") == 1 &&
+          Count(main, "_windowClosing = true;\n            CaptureWindowPlacement();\n            CommitRecordingForShutdown(4000);") == 1);
+    Check("pin round 7 (review minor m4): the one place a file name goes under the audio folder is the seam KeptOffNotice.CombineForTest (Resolve and IsGone, once each), it is Path.Combine by default, and the app never assigns it",
+          Count(safety, "CombineForTest(audioDir ?? \"\", name)") == 2 && Count(safety, "internal static Func<string, string, string> CombineForTest = System.IO.Path.Combine;") == 1 &&
+          Count(safety, "CombineForTest") == 3 /* the declaration + its two uses */ && Count(main, "CombineForTest") == 0);
     Check("pin round 6 (OWNER ANSWERS 2026-11-08): the window hands the notice the takes of THIS launch, taken before its first await, and the notice lists only them (items 2 and 3: 'said' is set in the one place, after the dialog was dismissed)",
           Count(main, "var atLaunch = KeptOffNotice.TakesAtLaunch(_library);") == 1 && Count(main, "KeptOffNotice.TakesAtLaunch(") == 1 &&
           main.IndexOf("var atLaunch = KeptOffNotice.TakesAtLaunch(_library);", StringComparison.Ordinal) < main.IndexOf("if (backupNotice != null) await ShowLoadNoticeAsync(backupNotice);", StringComparison.Ordinal) &&
@@ -3814,10 +3844,10 @@ Run("round 6 item 4 (review minors): a record is dropped only when its file is C
     string longName = Path.Combine(audio, new string('x', 300) + ".m4a");
     var libL = Lib("LONG", pg); KeptOffNotice.Keep(libL, pg.Id, longName);
     bool existsLong = File.Exists(longName);
-    Check("round 6 item 4a: a path the system cannot look up (a 300-character file name in a folder that can be seen) keeps its unsaid record", !existsLong && !KeptOffNotice.Prune(libL, audio) && libL.KeptOffTakes!.Count == 1);
+    Check("round 6 item 4a (round 7, m3: this is the case the FILE-STATE test decides - StateOf's Unknown branch): a path the system cannot look up (a 300-character file name in a folder that can be seen) keeps its unsaid record", !existsLong && !KeptOffNotice.Prune(libL, audio) && libL.KeptOffTakes!.Count == 1);
     string hugePath = Path.Combine(audio, new string('y', 40000) + ".m4a");
     var libH = Lib("HUGE", pg); KeptOffNotice.Keep(libH, pg.Id, hugePath);
-    Check("round 6 item 4a: ...and so does a path longer than the system allows at all", !File.Exists(hugePath) && !KeptOffNotice.Prune(libH, audio) && libH.KeptOffTakes!.Count == 1);
+    Check("round 6 item 4a (round 7, m3: here the FOLDER test cannot place the path at all - GetDirectoryName throws - so FolderThere decides, not StateOf): ...and so does a path longer than the system allows at all", !File.Exists(hugePath) && !KeptOffNotice.Prune(libH, audio) && libH.KeptOffTakes!.Count == 1);
 
     // (c) the audio folder cannot be read: the same-name lookup there cannot say 'missing' either
     string lockedAudio = Path.Combine(root, "locked-audio"); Directory.CreateDirectory(lockedAudio);
@@ -3842,12 +3872,219 @@ Run("round 6 item 4 (review minors): a record is dropped only when its file is C
     var libD = Lib("DIR", pg); KeptOffNotice.Keep(libD, pg.Id, dirAsFile);
     Check("round 6 item 4a: a record that points at a FOLDER (no file) is gone, as before", KeptOffNotice.Prune(libD, audio) && libD.KeptOffTakes == null);
 
+    // round 7 (review minor m4, the surviving mutant gone_noname_kept): a record whose path has no file name at all (a folder written with a trailing
+    // separator, in a folder that can be seen) can never be said: it is dropped, not kept for ever. Keep refuses to write one, so the record is made by hand.
+    var libE = Lib("EMPTYNAME", pg);
+    libE.KeptOffTakes = new List<KeptOffTake> { new KeptOffTake { PageId = pg.Id, File = audio + Path.DirectorySeparatorChar, Announced = false } };
+    Check("round 7 m4 (gone_noname_kept): a record with an EMPTY file name (the path ends in a separator, its folder can be seen) can never be said and is dropped",
+          KeptOffNotice.Prune(libE, audio) && libE.KeptOffTakes == null);
+
+    // round 7 (review minor m4, the surviving mutant gone_combine_true): Path.Combine does not throw on this runtime (measured with NUL, pipes and wildcards),
+    // so the catch around it could not be reached by any input; the combiner is a seam (KeptOffNotice.CombineForTest) and a combiner that throws is the case
+    // 'the same-name lookup cannot even be put together': the record cannot be judged and is KEPT. With the real combiner the same record is dropped.
+    string visibleDir = Path.Combine(data, "visible"); Directory.CreateDirectory(visibleDir);
+    var libC = Lib("COMBINE", pg); KeptOffNotice.Keep(libC, pg.Id, Path.Combine(visibleDir, Name(7)));
+    var realCombine = KeptOffNotice.CombineForTest; bool prunedThrow;
+    try { KeptOffNotice.CombineForTest = (_, _) => throw new ArgumentException("cannot combine"); prunedThrow = KeptOffNotice.Prune(libC, audio); }
+    finally { KeptOffNotice.CombineForTest = realCombine; }
+    bool keptThrow = libC.KeptOffTakes != null && libC.KeptOffTakes.Count == 1 && !libC.KeptOffTakes[0].Announced;
+    Check("round 7 m4 (gone_combine_true): when the same-name lookup cannot be put together (the combiner throws) the record cannot be judged and is KEPT", !prunedThrow && keptThrow);
+    Check("round 7 m4: ...and with the real combiner the same record, its file CONFIRMED missing, is dropped (the seam is restored)",
+          ReferenceEquals(KeptOffNotice.CombineForTest, realCombine) && KeptOffNotice.Prune(libC, audio) && libC.KeptOffTakes == null);
+
     // item 4c (review minor folder_nodir_seen): a record whose path has no folder part cannot be looked up in any folder - it is kept, not 'gone'
     var libN = Lib("NODIR", pg); string bare = "kept-bare-name-" + pg.Id.ToString("N") + ".m4a";
     KeptOffNotice.Keep(libN, pg.Id, bare);
     bool prunedBare = KeptOffNotice.Prune(libN, audio);
     Check("round 6 item 4c: a record whose path has no folder part (its folder cannot be seen) stays - it is not dropped as 'gone' - and it is not due either",
           !File.Exists(bare) && !prunedBare && libN.KeptOffTakes!.Count == 1 && KeptOffNotice.Prepare(libN, audio) == null);
+});
+
+// ---------------------------------------------------------------------------
+// ROUND 7 OF THE FOLLOW-UP (review major K75, OWNER RULING 2026-11-10 "stop wins", the round-6 review's minors m1 and m2). Every section runs the REAL
+// TakeBook, AudioRecorder, TakeCommit, KeptOffNotice and RecorderStop through RecordButtonMirror (the Record button's two branches, repeated
+// statement for statement); only what Windows does (the platform start, held open here, the three platform calls of a stop, the UI) is faked.
+// The window's own wiring is pinned (whole-member pins, text pins) and gated by the owner's screen run.
+// ---------------------------------------------------------------------------
+Run("round 7 item 1 (review major K75 case B; orchestrator, no choice): a Record press while an earlier start is still in flight begins NOTHING - one start, one take, one file", () =>
+{
+    var (root, anchor, data) = Case("r7-k75b");
+    string audio = Path.Combine(data, "audio"); Directory.CreateDirectory(audio);
+    var pg = new NotePage { Name = "Lecture" };
+    var w = new RecordButtonMirror(Lib("K75B", pg));
+    w.Gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var press1 = w.ClickAsync(pg, audio);        // Record: the platform start is held open (the microphone is warming up)
+    string first = w.Offered[0];
+    Check("K75 B setup: press 1 is starting - the book and the recorder both know it, nothing records yet, the button is down, and the placeholder is the 0-byte file NextTakePath would hand out again",
+          w.Takes.StartInFlight && w.Rec.IsStarting && !w.Rec.IsRecording && w.Toggle && w.Takes.Current == null && !press1.IsCompleted && File.Exists(first) && new FileInfo(first).Length == 0 &&
+          AudioRecorder.NextTakePath(audio, pg.Id) == first, $"in flight {w.Takes.StartInFlight}, starting {w.Rec.IsStarting}");
+    var press2 = w.ClickAsync(pg, audio);        // Stop (noted: stop wins)
+    var press3 = w.ClickAsync(pg, audio);        // Record again, while the first start is still in flight
+    var press4 = w.ClickAsync(pg, audio);        // and again
+    Check("K75 B: presses 3 and 4 (Record while the first start is in flight) are refused AT ONCE: the platform was asked to start once only, no take was begun, the button is up and the window says the recorder is busy",
+          press2.IsCompleted && press3.IsCompleted && press4.IsCompleted && w.PlatformStarts == 1 && !w.Toggle && w.Takes.Current == null && w.Takes.StartInFlight &&
+          w.Statuses.Count(s => s == TakeBook.RecorderBusyStatus) == 2 && w.Statuses.Count == 2, $"platform starts {w.PlatformStarts}, statuses [{string.Join(" | ", w.Statuses)}]");
+    Check("K75 B: ...NextTakePath offered the SAME placeholder file to every press (it is still 0 bytes), and only the first press may use it: there is no second take for it",
+          w.Offered.Count == 3 && w.Offered.All(o => o == first) && w.Takes.Current == null);
+    w.Gate.SetResult(true);
+    press1.GetAwaiter().GetResult();
+    Check("K75 B: the first start ends and ITS take is the only take: it is stopped at once (the Stop that was noted wins), settled once, linked to the page - never two takes for one file, the first never left undecided",
+          w.Commits.Count == 1 && w.Commits[0] == TakeCommitKind.Committed && w.PlatformStarts == 1 && w.StopCalls == 1 && w.FinishCalls == 1 && w.ReleaseCalls == 1 && pg.AudioFile == first &&
+          Directory.GetFiles(audio).Length == 1 && w.Takes.Current == null && !w.Rec.IsRecording && !w.Rec.IsStarting && !w.Takes.StartInFlight && w.Truthful,
+          $"commits [{string.Join(",", w.Commits)}], files {Directory.GetFiles(audio).Length}");
+
+    // ---- the book on its own (the probe's scenario B, with the real book)
+    var bk = new TakeBook(); var gA = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); int startsB = 0;
+    var b1 = bk.BeginRecordingAsync(pg, "c.m4a", () => { startsB++; return gA.Task; }, () => 1);
+    var b2 = bk.BeginRecordingAsync(pg, "c.m4a", () => { startsB++; return gA.Task; }, () => 2);   // the same path: the first file is still 0 bytes
+    Check("K75 B book: a press while another press is still starting is REFUSED by the book - it returns null at once, never calls the start, and the first start is untouched",
+          b2.IsCompleted && b2.Result == null && startsB == 1 && bk.StartInFlight && bk.Current == null && !b1.IsCompleted);
+    gA.SetResult(true);
+    var r1 = b1.GetAwaiter().GetResult();
+    Check("K75 B book: ...the first start then begins ITS take, the current one, never replaced and still undecided, with the tick it was given; the flag is cleared",
+          r1 != null && ReferenceEquals(bk.Current, r1) && !r1.Decided && r1.StartTicks == 1 && !bk.StartInFlight && startsB == 1);
+    var r3 = bk.BeginRecordingAsync(pg, "d.m4a", () => Task.FromResult(true), () => 3).GetAwaiter().GetResult();
+    Check("K75 B book: once the start has ended the next press is not refused by the book (it begins a take; the recorder alone says whether it is busy)",
+          r3 != null && ReferenceEquals(bk.Current, r3) && !bk.StartInFlight);
+    var bf = new TakeBook(); bool threwB = false;
+    try { bf.BeginRecordingAsync(pg, "e.m4a", () => throw new InvalidOperationException("no microphone"), () => 1).GetAwaiter().GetResult(); } catch (InvalidOperationException) { threwB = true; }
+    Check("K75 B book: a start that throws clears the in-flight flag, so the next press is not refused for ever",
+          threwB && !bf.StartInFlight && bf.BeginRecordingAsync(pg, "f.m4a", () => Task.FromResult(true), () => 4).GetAwaiter().GetResult() is { } afterThrow && afterThrow.StartTicks == 4);
+
+    // ---- the recorder on its own: busy from the moment a start BEGINS
+    var rc = new AudioRecorder(); var gR = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); int core2 = 0;
+    var s1t = rc.StartGuardedAsync(async () => { await gR.Task; rc.AttachStepsForTest(() => Task.CompletedTask, () => Task.CompletedTask, () => { }, TimeSpan.Zero); return true; });
+    bool during = rc.IsStarting && !rc.IsRecording;
+    bool second = rc.StartGuardedAsync(() => { core2++; return Task.FromResult(true); }).GetAwaiter().GetResult();
+    string tkR = Path.Combine(data, "rec.m4a");
+    bool viaReal = rc.StartRecordingAsync(tkR).GetAwaiter().GetResult();
+    Check("K75 B recorder: the recorder is busy from the moment a start BEGINS (IsStarting although it is not recording yet): a second start - guarded, or through the real StartRecordingAsync - answers false, runs nothing and creates no file",
+          during && !second && core2 == 0 && !viaReal && !File.Exists(tkR) && rc.IsStarting, $"during {during}, second {second}, via real {viaReal}");
+    gR.SetResult(true);
+    bool firstOk = s1t.GetAwaiter().GetResult();
+    bool whileRecording = rc.StartGuardedAsync(() => { core2++; return Task.FromResult(true); }).GetAwaiter().GetResult();
+    Check("K75 B recorder: ...the first start ends as recording and the starting flag is cleared; a start while it records answers false as before (K74)",
+          firstOk && rc.IsRecording && !rc.IsStarting && !whileRecording && core2 == 0);
+    var rf = new AudioRecorder(); bool thrownR = false; int ran = 0;
+    try { rf.StartGuardedAsync(() => throw new InvalidOperationException("no microphone")).GetAwaiter().GetResult(); } catch (InvalidOperationException) { thrownR = true; }
+    bool stuck = rf.IsStarting;
+    bool answeredFalse = rf.StartGuardedAsync(() => Task.FromResult(false)).GetAwaiter().GetResult();
+    bool stuck2 = rf.IsStarting;
+    bool ok2 = rf.StartGuardedAsync(() => { ran++; return Task.FromResult(true); }).GetAwaiter().GetResult();
+    Check("K75 B recorder: a start that throws, and one that answers false, each clear the starting flag, so the next start is not refused for ever",
+          thrownR && !stuck && !answeredFalse && !stuck2 && ok2 && ran == 1 && !rf.IsStarting);
+
+    // ---- the counterfactual: without the refusal the second press begins a second take on the same file and the first is replaced, never decided
+    var bx = new TakeBook(); var tA = bx.Begin(pg, "c.m4a", 1); var tB = bx.Begin(pg, "c.m4a", 2);
+    Check("K75 B (counterfactual): two takes begun for one file REPLACE the first as the current one and leave it undecided - the failure this section proves cannot happen now",
+          ReferenceEquals(bx.Current, tB) && !tA.Decided && tA.Path == tB.Path);
+});
+
+Run("round 7 item 2 (OWNER RULING 2026-11-10, K75 case A): STOP WINS - a Stop pressed while the recording is still starting stops it the moment it has started; the second it caught is settled like any short recording", () =>
+{
+    var (root, anchor, data) = Case("r7-k75a");
+    string audio = Path.Combine(data, "audio"); Directory.CreateDirectory(audio);
+    var pg = new NotePage { Name = "Lecture" };
+    var w = new RecordButtonMirror(Lib("K75A", pg));
+    w.Gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var press1 = w.ClickAsync(pg, audio);        // Record
+    var press2 = w.ClickAsync(pg, audio);        // Stop, while the microphone is still warming up
+    Check("K75 A1: the Stop press during an in-flight start has no take and no recording to stop - it is NOTED, nothing is stopped, the button is up, the dot is not dark red, and nothing is said or thrown away",
+          press2.IsCompleted && w.Takes.Current == null && w.Takes.StartInFlight && !w.Rec.IsRecording && w.Rec.IsStarting && w.StopCalls == 0 && !w.Toggle && w.Dot == "Red" &&
+          w.Dots.Count == 0 && w.Statuses.Count == 0 && w.Commits.Count == 0, $"stop calls {w.StopCalls}, dot {w.Dot}, statuses {w.Statuses.Count}");
+    w.Gate.SetResult(true);
+    press1.GetAwaiter().GetResult();
+    string path1 = w.Offered[0];
+    Check("K75 A2: the start completes and the take is stopped AT ONCE (stopped, finished and released once each): nothing records, the button is up, the dot never turned dark red, the book is empty and the recorder is free",
+          !w.Rec.IsRecording && !w.Rec.IsStarting && w.StopCalls == 1 && w.FinishCalls == 1 && w.ReleaseCalls == 1 && w.Takes.Current == null && !w.Takes.StartInFlight &&
+          !w.Toggle && w.Dot == "Red" && !w.Dots.Contains("DarkRed") && w.SurfaceTicks == null && w.Truthful, $"dots [{string.Join(",", w.Dots)}]");
+    Check("K75 A3: the second it caught is settled like any short recording: kept, linked to its page with its start tick, said once - nothing thrown away",
+          w.Commits.SequenceEqual(new[] { TakeCommitKind.Committed }) && pg.AudioFile == path1 && pg.AudioStartTicks != 0 && new FileInfo(path1).Length == 500 &&
+          w.Statuses.SequenceEqual(new[] { "Recording saved" }), $"statuses [{string.Join(" | ", w.Statuses)}]");
+    w.Gate = null;
+    w.ClickAsync(pg, audio).GetAwaiter().GetResult();   // Record again
+    Check("K75 A4: no later Record press is refused because of that take: the next press begins a new take on a new file, and the button, the dot and the recorder agree (recording)",
+          !w.Statuses.Contains(TakeBook.RecorderBusyStatus) && w.Rec.IsRecording && w.Toggle && w.Dot == "DarkRed" && w.Takes.Current != null && w.Takes.Current.Path != path1 && w.Truthful &&
+          !w.Takes.ConsumeStopWish(), $"statuses [{string.Join(" | ", w.Statuses)}]");
+    string path2 = w.Takes.Current!.Path;
+    w.ClickAsync(pg, audio).GetAwaiter().GetResult();   // Stop click: the ordinary stop
+    Check("K75 A5: ...and the ordinary Stop click then stops it and links it as the page's recording (the first take stays on disk); the button, the dot and the recorder agree (stopped)",
+          !w.Rec.IsRecording && !w.Toggle && w.Dot == "Red" && pg.AudioFile == path2 && w.Takes.Current == null && w.Truthful && w.Commits.Last() == TakeCommitKind.Committed && File.Exists(path1) && w.StopCalls == 2);
+
+    // ---- the ordinary keep rules still apply to that take: the page already has a good recording and the finish fails
+    string good = Path.Combine(data, "good.m4a"); File.WriteAllBytes(good, new byte[2222]);
+    var pg2 = new NotePage { Name = "Other", AudioFile = good, AudioStartTicks = 777 };
+    var w2 = new RecordButtonMirror(Lib("K75A2", pg2)); w2.Gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); w2.FinishThrows = true;
+    var q1 = w2.ClickAsync(pg2, audio); w2.ClickAsync(pg2, audio); w2.Gate.SetResult(true); q1.GetAwaiter().GetResult();
+    Check("K75 A6: the ordinary keep-off rule still applies to that take: its finish failed and the page already has a good recording, so the page keeps it, the new file stays on disk and it is recorded as kept off for the next launch",
+          w2.Commits.SequenceEqual(new[] { TakeCommitKind.KeptOff }) && pg2.AudioFile == good && pg2.AudioStartTicks == 777 && File.Exists(w2.Offered[0]) && w2.Lib.KeptOffTakes?.Count == 1 &&
+          w2.Lib.KeptOffTakes[0].File == w2.Offered[0] && w2.Takes.Current == null && !w2.Toggle && !w2.Rec.IsRecording && w2.Truthful);
+    // ---- ...and a take that caught nothing is "nothing captured", as for any stop
+    var pg3 = new NotePage { Name = "Empty" };
+    var w3 = new RecordButtonMirror(Lib("K75A3", pg3)); w3.Gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); w3.FinishBytes = 0;
+    var q3 = w3.ClickAsync(pg3, audio); w3.ClickAsync(pg3, audio); w3.Gate.SetResult(true); q3.GetAwaiter().GetResult();
+    Check("K75 A7: a take that caught nothing is 'nothing captured' as for any stop: discarded, the empty placeholder removed, the page links nothing, and the button, dot and recorder say stopped",
+          w3.Commits.SequenceEqual(new[] { TakeCommitKind.Discarded }) && string.IsNullOrEmpty(pg3.AudioFile) && !File.Exists(w3.Offered[0]) && w3.Statuses.SequenceEqual(new[] { "Nothing was captured" }) && w3.Truthful);
+
+    // ---- a start that FAILS or answers busy after the Stop was noted: the wish is gone, nothing stops a later take
+    var pg4 = new NotePage { Name = "Fails" };
+    var w4 = new RecordButtonMirror(Lib("K75A4", pg4)); w4.Gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var f1 = w4.ClickAsync(pg4, audio); w4.ClickAsync(pg4, audio);
+    w4.Gate.SetException(new InvalidOperationException("no microphone")); f1.GetAwaiter().GetResult();
+    Check("K75 A8: a start that FAILS after the Stop was noted: the failure is said, the wish is gone (it can never stop a later take), the book and the recorder are free, the button is up",
+          w4.Statuses.Count == 1 && w4.Statuses[0].StartsWith("Failed to start recording") && !w4.Takes.StartInFlight && !w4.Rec.IsStarting && !w4.Takes.ConsumeStopWish() && !w4.Toggle && w4.Takes.Current == null);
+    w4.Gate = null; w4.ClickAsync(pg4, audio).GetAwaiter().GetResult();
+    Check("K75 A9: ...so the next Record press records and KEEPS recording (no stray stop), and the button, dot and recorder agree",
+          w4.Rec.IsRecording && w4.Toggle && w4.StopCalls == 0 && w4.Truthful && w4.Takes.Current != null);
+    w4.ClickAsync(pg4, audio).GetAwaiter().GetResult();
+    var pg5 = new NotePage { Name = "Busy" };
+    var w5 = new RecordButtonMirror(Lib("K75A5", pg5)); w5.Gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var g1 = w5.ClickAsync(pg5, audio); w5.ClickAsync(pg5, audio); w5.Gate.SetResult(false); g1.GetAwaiter().GetResult();
+    Check("K75 A10: a start that answers FALSE (the recorder was busy) after the Stop was noted: the busy words, no take, the wish is gone, the button is up",
+          w5.Statuses.SequenceEqual(new[] { TakeBook.RecorderBusyStatus }) && w5.Takes.Current == null && !w5.Takes.StartInFlight && !w5.Takes.ConsumeStopWish() && !w5.Toggle && w5.Commits.Count == 0);
+    w5.Gate = null; w5.ClickAsync(pg5, audio).GetAwaiter().GetResult();
+    Check("K75 A11: ...and the next Record press records and keeps recording", w5.Rec.IsRecording && w5.Toggle && w5.StopCalls == 0 && w5.Truthful);
+    w5.ClickAsync(pg5, audio).GetAwaiter().GetResult();
+
+    // ---- the wish on the book: noted only while a start is in flight, handed out once, cleared by a failed start and by the next start
+    var bq = new TakeBook(); var gq = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    bool noWish = !bq.WishStopWhileStarting() && !bq.ConsumeStopWish();
+    var pq = bq.BeginRecordingAsync(pg, "q.m4a", () => gq.Task, () => 1);
+    bool noted = bq.WishStopWhileStarting();
+    gq.SetResult(true); pq.GetAwaiter().GetResult();
+    Check("K75 book: the Stop press is noted ONLY while a start is in flight (with none it is an ordinary Stop and nothing is noted), and a noted wish is handed out exactly once",
+          noWish && noted && bq.ConsumeStopWish() && !bq.ConsumeStopWish());
+    var bs = new TakeBook(); var gs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var ps = bs.BeginRecordingAsync(pg, "s.m4a", () => gs.Task, () => 1); bs.WishStopWhileStarting(); gs.SetException(new InvalidOperationException("x"));
+    try { ps.GetAwaiter().GetResult(); } catch (InvalidOperationException) { }
+    Check("K75 book: a start that fails clears the noted wish at once (it never stops a later take)", !bs.ConsumeStopWish());
+    var bn = new TakeBook(); var gn = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var pn = bn.BeginRecordingAsync(pg, "n.m4a", () => gn.Task, () => 1); bn.WishStopWhileStarting(); gn.SetResult(true); pn.GetAwaiter().GetResult();   // nobody consumes it
+    var pn2 = bn.BeginRecordingAsync(pg, "n2.m4a", () => Task.FromResult(true), () => 2).GetAwaiter().GetResult();
+    Check("K75 book: a wish that nobody consumed does not survive into the next start (it is cleared when a start begins)", pn2 != null && !bn.ConsumeStopWish());
+    var br = new TakeBook(); var gr = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var pr = br.BeginRecordingAsync(pg, "r.m4a", () => gr.Task, () => 1); br.WishStopWhileStarting();
+    var refused = br.BeginRecordingAsync(pg, "r.m4a", () => gr.Task, () => 2).GetAwaiter().GetResult();   // a refused press must not wipe the wish
+    gr.SetResult(true); pr.GetAwaiter().GetResult();
+    Check("K75 book: a refused press changes nothing - the wish noted before it is still there when the first start ends", refused == null && br.ConsumeStopWish());
+
+    // ---- m1 (review minor): Stop, then Record before the stop has finished IS reachable by hand: the busy words, the earlier take settles when its stop ends, a press after that begins
+    var pg6 = new NotePage { Name = "Quick" };
+    var w6 = new RecordButtonMirror(Lib("K75M1", pg6));
+    w6.ClickAsync(pg6, audio).GetAwaiter().GetResult();                               // Record, no wait: recording
+    string path6 = w6.Takes.Current!.Path;
+    w6.FinishGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var stop6 = w6.ClickAsync(pg6, audio);                                            // Stop: the finish takes a moment
+    var rec6 = w6.ClickAsync(pg6, audio);                                             // Record before the stop has finished
+    Check("K75 m1: Record pressed before the Stop has finished (reachable by hand): the press is refused with the busy words and pops back up, nothing is begun, and the take that is being stopped is still the current one",
+          rec6.IsCompleted && !stop6.IsCompleted && !w6.Toggle && w6.Statuses.Contains(TakeBook.RecorderBusyStatus) && w6.Takes.Current != null && w6.Takes.Current.Path == path6 && !w6.Takes.Current.Decided);
+    w6.FinishGate.SetResult(); stop6.GetAwaiter().GetResult();
+    Check("K75 m1: ...the Stop then settles its own take (linked to the page) and a Record press after that is not refused: that message after a quick Stop and Record is not a failure",
+          pg6.AudioFile == path6 && w6.Takes.Current == null && !w6.Rec.IsRecording && w6.Dot == "Red" && w6.Truthful);
+    w6.FinishGate = null; w6.ClickAsync(pg6, audio).GetAwaiter().GetResult();
+    Check("K75 m1: ...a later press records", w6.Rec.IsRecording && w6.Toggle && w6.Dot == "DarkRed" && w6.Truthful && w6.Statuses.Count(s => s == TakeBook.RecorderBusyStatus) == 1);
+    w6.SyncAudioPlaybackStateForCurrentPageAsync().GetAwaiter().GetResult();
+    Check("K75 A12: a page switch settles a take the same way (the Stop paths agree): stopped, linked, button and dot down", !w6.Rec.IsRecording && !w6.Toggle && w6.Dot == "Red" && pg6.AudioFile != path6 && w6.Takes.Current == null && w6.Truthful);
 });
 
 // ---------------------------------------------------------------------------
