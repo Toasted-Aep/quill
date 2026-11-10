@@ -218,7 +218,7 @@
     <value>Quadrante strumenti — tieni premuto e scorri su uno slot</value>
   </data>
   <data name="Wheel.Auto" xml:space="preserve">
-    <value>automatico</value>
+    <value>auto</value>
   </data>
   <data name="Wheel.Assign.Header" xml:space="preserve">
     <value>Cosa inserire nello slot {0}?</value>
@@ -251,7 +251,7 @@
     <value>Annulla</value>
   </data>
   <data name="Wheel.Cmd.Redo" xml:space="preserve">
-    <value>Ripeti</value>
+    <value>Ripristina</value>
   </data>
   <data name="Wheel.Cmd.MouseMode" xml:space="preserve">
     <value>Modalità mouse</value>
@@ -263,7 +263,7 @@
     <value>Afferra - trascina per scorrere</value>
   </data>
   <data name="Wheel.Mouse.Select" xml:space="preserve">
-    <value>Seleziona - trascina per il lazo</value>
+    <value>Seleziona - trascina con il lazo</value>
   </data>
   <data name="Wheel.Mouse.Move" xml:space="preserve">
     <value>Sposta - trascina i tratti</value>
@@ -455,10 +455,10 @@
     <value>Livello attivo</value>
   </data>
   <data name="Wheel.Erase.Nudge" xml:space="preserve">
-    <value>Sposta</value>
+    <value>Spingi</value>
   </data>
   <data name="Wheel.Erase.Slice" xml:space="preserve">
-    <value>Taglia</value>
+    <value>Dividi</value>
   </data>
   <data name="Wheel.Erase.Hard" xml:space="preserve">
     <value>Maschera dura</value>
