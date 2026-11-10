@@ -40,12 +40,14 @@ public static class FontSubsetter
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["Segoe UI"] = ("segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"),
+            ["segoeui"] = ("segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"),
             ["Arial"] = ("arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"),
             ["Calibri"] = ("calibri.ttf", "calibrib.ttf", "calibrii.ttf", "calibriz.ttf"),
             ["Cambria"] = ("cambria.ttc", "cambriab.ttf", "cambriai.ttf", "cambriaz.ttf"),
             ["Cambria Math"] = ("cambria.ttc", null, null, null),
             ["Times New Roman"] = ("times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf"),
             ["Courier New"] = ("cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf"),
+            ["Consolas"] = ("consola.ttf", "consolab.ttf", "consolai.ttf", "consolaz.ttf"),
             ["Lora"] = ("Lora-Regular.ttf", "Lora-Bold.ttf", "Lora-Italic.ttf", "Lora-BoldItalic.ttf"),
         };
 
@@ -58,7 +60,9 @@ public static class FontSubsetter
         ["Cambria"] = "cambria.ttc",
         ["Times New Roman"] = "times.ttf",
         ["Courier New"] = "cour.ttf",
-        ["Segoe UI"] = "segoeui.ttf"
+        ["Consolas"] = "consola.ttf",
+        ["Segoe UI"] = "segoeui.ttf",
+        ["segoeui"] = "segoeui.ttf"
     };
 
     public static string? ResolveFontPath(string fontFamily) =>
@@ -328,8 +332,8 @@ internal class TrueTypeFont
 
     private readonly byte[] _rawFontData;
     private readonly Dictionary<string, (uint Offset, uint Length)> _tables = new(StringComparer.Ordinal);
-    private readonly (ushort Advance, short Lsb)[] _hmetrics;
-    private readonly uint[] _glyphOffsets;
+    private (ushort Advance, short Lsb)[] _hmetrics;
+    private uint[] _glyphOffsets;
     private readonly List<(int Start, int End, ushort Delta, ushort RangeOff, long Addr)> _cmapFmt4 = new();
     private readonly List<(uint Start, uint End, uint StartGid)> _cmapFmt12 = new();
 
@@ -407,23 +411,26 @@ internal class TrueTypeFont
             ushort lastAdvance = 0;
             for (int i = 0; i < NumGlyphs; i++)
             {
-                if (i < NumberOfHMetrics)
+                if (i < NumberOfHMetrics && hOff + i * 4 + 4 <= _rawFontData.Length)
                 {
                     ushort adv = ReadU16(_rawFontData, hOff + i * 4);
                     short lsb = ReadI16(_rawFontData, hOff + i * 4 + 2);
                     lastAdvance = adv;
                     hmetricsList[i] = (adv, lsb);
                 }
-                else
+                else if (hOff + NumberOfHMetrics * 4 + (i - NumberOfHMetrics) * 2 + 2 <= _rawFontData.Length)
                 {
                     // Fallback to (numberOfHMetrics - 1)
                     short lsb = ReadI16(_rawFontData, hOff + NumberOfHMetrics * 4 + (i - NumberOfHMetrics) * 2);
                     hmetricsList[i] = (lastAdvance, lsb);
                 }
+                else
+                {
+                    hmetricsList[i] = (lastAdvance, 0);
+                }
             }
         }
-        typeof(TrueTypeFont).GetField("_hmetrics", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-            .SetValue(this, hmetricsList);
+        _hmetrics = hmetricsList;
 
         // loca
         var glyphOffsetsList = new uint[NumGlyphs + 1];
@@ -432,14 +439,13 @@ internal class TrueTypeFont
             int lOff = (int)locaRec.Offset;
             for (int i = 0; i <= NumGlyphs; i++)
             {
-                if (IndexToLocFormat == 0)
+                if (IndexToLocFormat == 0 && lOff + i * 2 + 2 <= _rawFontData.Length)
                     glyphOffsetsList[i] = (uint)(ReadU16(_rawFontData, lOff + i * 2) * 2);
-                else
+                else if (IndexToLocFormat != 0 && lOff + i * 4 + 4 <= _rawFontData.Length)
                     glyphOffsetsList[i] = ReadU32(_rawFontData, lOff + i * 4);
             }
         }
-        typeof(TrueTypeFont).GetField("_glyphOffsets", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-            .SetValue(this, glyphOffsetsList);
+        _glyphOffsets = glyphOffsetsList;
 
         // cmap
         if (_tables.TryGetValue("cmap", out var cmapRec))
@@ -568,6 +574,17 @@ internal class TrueTypeFont
             }
         }
 
+        // Check Format 12 if Format 4 did not match or for code points > 0xFFFF
+        if (_cmapFmt12.Count > 0)
+        {
+            uint cp = (uint)codePoint;
+            foreach (var g in _cmapFmt12)
+            {
+                if (cp >= g.Start && cp <= g.End)
+                    return (ushort)(g.StartGid + (cp - g.Start));
+            }
+        }
+
         return 0;
     }
 
@@ -604,6 +621,7 @@ internal class TrueTypeFont
         if (nextOff <= off) return components; // empty
 
         int gStart = (int)(glyfRec.Offset + off);
+        if (gStart + 2 > _rawFontData.Length) return components;
         short numContours = ReadI16(_rawFontData, gStart);
         if (numContours >= 0) return components; // simple
 
@@ -898,7 +916,10 @@ internal class TrueTypeFont
             ushort oldGid = cpToOldGid[cp];
             ushort newGid = oldToNew[oldGid];
             info.CodePointToGid[cp] = newGid;
-            info.GidToUnicodeHex[newGid] = ToUtf16Hex(cp);
+            if (oldGid != 0)
+            {
+                info.GidToUnicodeHex[newGid] = ToUtf16Hex(cp);
+            }
         }
 
         return info;

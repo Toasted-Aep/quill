@@ -134,8 +134,8 @@ try
           string.Equals(Path.GetFileName(resolvedCambria), "cambria.ttc", StringComparison.OrdinalIgnoreCase),
           $"Segoe UI->\"{Path.GetFileName(resolvedSegoeUi)}\", Cambria->\"{Path.GetFileName(resolvedCambria)}\"");
 
-    // Close mutant m27: Test all 7 mapped Windows fonts resolve to valid files, and Lora maps to Lora-Regular.ttf
-    string[] windowsFamilies = { "Segoe UI", "Arial", "Calibri", "Cambria", "Cambria Math", "Times New Roman", "Courier New" };
+    // Close mutant m27: Test all 8 mapped Windows fonts resolve to valid files, and Lora maps to Lora-Regular.ttf
+    string[] windowsFamilies = { "Segoe UI", "Arial", "Calibri", "Cambria", "Cambria Math", "Times New Roman", "Courier New", "Consolas" };
     int resolvedFamilyCount = 0;
     foreach (var fam in windowsFamilies)
     {
@@ -146,9 +146,17 @@ try
     bool loraMapped = loraPath == null || loraPath.EndsWith("Lora-Regular.ttf", StringComparison.OrdinalIgnoreCase);
     string? arialPath = FontSubsetter.ResolveFontPath("Arial");
     bool arialIsRegular = arialPath != null && string.Equals(Path.GetFileName(arialPath), "arial.ttf", StringComparison.OrdinalIgnoreCase);
-    Check("All 7 Windows fonts resolve to valid files on disk and Lora maps to Lora-Regular.ttf (closes m27)",
+    Check("All 8 Windows fonts resolve to valid files on disk and Lora maps to Lora-Regular.ttf (closes m27)",
           resolvedFamilyCount == windowsFamilies.Length && loraMapped && arialIsRegular,
           $"resolved={resolvedFamilyCount}/{windowsFamilies.Length}, loraMapped={loraMapped}, arial={Path.GetFileName(arialPath)}");
+
+    var consolasReg = FontSubsetter.ResolveFont("Consolas");
+    var consolasBold = FontSubsetter.ResolveFont("Consolas", bold: true);
+    var consolasItalic = FontSubsetter.ResolveFont("Consolas", italic: true);
+    Check("Consolas resolves to consola.ttf, bold to consolab.ttf, and italic to consolai.ttf",
+          consolasReg != null && Path.GetFileName(consolasReg.FilePath).Equals("consola.ttf", StringComparison.OrdinalIgnoreCase) &&
+          consolasBold != null && Path.GetFileName(consolasBold.FilePath).Equals("consolab.ttf", StringComparison.OrdinalIgnoreCase) &&
+          consolasItalic != null && Path.GetFileName(consolasItalic.FilePath).Equals("consolai.ttf", StringComparison.OrdinalIgnoreCase));
 
     // Cambria vs Cambria Math face index in cambria.ttc
     var cambriaFace = FontSubsetter.ResolveFont("Cambria");
@@ -836,7 +844,7 @@ try
     // 5. Full Unicode: Turkish & Italian text across all mapped fonts
     // ===========================================================================
     const string trItSampleText = "Sağlık, ışık, İğdır, ŞĞÜÖÇ, çiçek, göz, perché, città, è, È, à, é, ì, ò, ù";
-    string[] testFonts = { "Segoe UI", "Arial", "Calibri", "Cambria", "Cambria Math", "Times New Roman", "Courier New" };
+    string[] testFonts = { "Segoe UI", "Arial", "Calibri", "Cambria", "Cambria Math", "Times New Roman", "Courier New", "Consolas" };
 
     var unicodeTexts = new List<PdfVectorText>();
     float yPos = 40f;
@@ -925,6 +933,68 @@ try
           synthItalicStream.Contains("0.212557 1 ", StringComparison.Ordinal),
           $"stream: {synthItalicStream.Trim()}");
 
+    // Rotated synthetic oblique text matrix and midline advance verification:
+    // Angle = 30 deg: cos(30) ~ 0.866025, -sin(30) = -0.5, sin(30) = 0.5, slant = 0.212557
+    // Correct S*R matrix: a = cosR (~0.866025), b = -sinR (-0.5), c = sinR + slant*cosR (~0.684080), d = cosR - slant*sinR (~0.759747)
+    var rotObliquePage = new PdfVectorPage(
+        500, 300, 0, 0, "#FFFFFF",
+        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+        new List<PdfVectorText>
+        {
+            new(30f, 60f, 16f, "#000000", "Rotated", "Cambria Math",
+                new List<PdfVectorTextRun>
+                {
+                    new("Upright ", 16f, "Cambria Math", false, false),
+                    new("Slanted", 16f, "Cambria Math", false, true)
+                },
+                Angle: 30, CentreX: 250, CentreY: 150)
+        });
+    byte[] rotObliquePdf = PdfExporter.CreateVector(new[] { rotObliquePage });
+    string rotObliquePdfStr = Encoding.Latin1.GetString(rotObliquePdf);
+    var rotFlates = Regex.Matches(rotObliquePdfStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
+    string rotObliqueStream = "";
+    foreach (Match m in rotFlates)
+    {
+        int len = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        using var ms = new MemoryStream(rotObliquePdf, m.Index + m.Length, len);
+        using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+        using var outMs = new MemoryStream();
+        zl.CopyTo(outMs);
+        string dec = Encoding.Latin1.GetString(outMs.ToArray());
+        if (dec.Contains("BT\n") || dec.Contains("BT "))
+        {
+            rotObliqueStream = dec;
+            break;
+        }
+    }
+    // Verify a = 0.866025 and d = 0.759747 (not a = 0.759747 and d = 0.866025)
+    var tmMatches = Regex.Matches(rotObliqueStream, @"([0-9\.\-]+)\s+([0-9\.\-]+)\s+([0-9\.\-]+)\s+([0-9\.\-]+)\s+([0-9\.\-]+)\s+([0-9\.\-]+)\s+Tm");
+    bool rotObliqueMatrixOk = false;
+    bool rotObliqueYAdvanceOk = false;
+    if (tmMatches.Count >= 2)
+    {
+        double tm1Y = double.Parse(tmMatches[0].Groups[6].Value, CultureInfo.InvariantCulture);
+        double tm2A = double.Parse(tmMatches[1].Groups[1].Value, CultureInfo.InvariantCulture);
+        double tm2B = double.Parse(tmMatches[1].Groups[2].Value, CultureInfo.InvariantCulture);
+        double tm2C = double.Parse(tmMatches[1].Groups[3].Value, CultureInfo.InvariantCulture);
+        double tm2D = double.Parse(tmMatches[1].Groups[4].Value, CultureInfo.InvariantCulture);
+        double tm2Y = double.Parse(tmMatches[1].Groups[6].Value, CultureInfo.InvariantCulture);
+
+        // a must be cos(30) ~ 0.866025, d must be cos(30)-slant*sin(30) ~ 0.759747
+        rotObliqueMatrixOk = Math.Abs(tm2A - 0.866025) < 0.001 &&
+                             Math.Abs(tm2B - (-0.5)) < 0.001 &&
+                             Math.Abs(tm2C - 0.68408) < 0.001 &&
+                             Math.Abs(tm2D - 0.759747) < 0.001;
+
+        // In PDF coordinates (y up), advancing along a 30 deg clockwise baseline moves Y down (tm2Y < tm1Y)
+        rotObliqueYAdvanceOk = tm2Y < tm1Y;
+    }
+    Check("Rotated synthetic oblique emits correct S*R text matrix (a=cosR, b=-sinR, c=sinR+slant*cosR, d=cosR-slant*sinR)",
+          rotObliqueMatrixOk,
+          $"matrix matches={tmMatches.Count}");
+    Check("Rotated multi-run baseline advance subtracts Y-displacement in PDF coordinates (curYPt = startYPt - cumWidthPt * sinR)",
+          rotObliqueYAdvanceOk);
+
     // ===========================================================================
     // 6. ToUnicode CMap Round-Trip Verification (Full fidelity recovery)
     // ===========================================================================
@@ -946,18 +1016,22 @@ try
         if (dec.Contains("beginbfchar", StringComparison.Ordinal))
         {
             var map = new Dictionary<ushort, string>();
-            var bfMatches = Regex.Matches(dec, @"<([0-9A-Fa-f]{4})>\s+<([0-9A-Fa-f]+)>");
-            foreach (Match bfm in bfMatches)
+            var bfSectionMatches = Regex.Matches(dec, @"\d+\s+beginbfchar\n(.*?)\nendbfchar", RegexOptions.Singleline);
+            foreach (Match bsm in bfSectionMatches)
             {
-                ushort gid = ushort.Parse(bfm.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                string hexTarget = bfm.Groups[2].Value;
-                var sbChars = new StringBuilder();
-                for (int h = 0; h < hexTarget.Length; h += 4)
+                var bfMatches = Regex.Matches(bsm.Groups[1].Value, @"<([0-9A-Fa-f]{4})>\s+<([0-9A-Fa-f]+)>");
+                foreach (Match bfm in bfMatches)
                 {
-                    int u = int.Parse(hexTarget.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                    sbChars.Append((char)u);
+                    ushort gid = ushort.Parse(bfm.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    string hexTarget = bfm.Groups[2].Value;
+                    var sbChars = new StringBuilder();
+                    for (int h = 0; h < hexTarget.Length; h += 4)
+                    {
+                        int u = int.Parse(hexTarget.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                        sbChars.Append((char)u);
+                    }
+                    map[gid] = sbChars.ToString();
                 }
-                map[gid] = sbChars.ToString();
             }
             toUnicodeMaps.Add(map);
         }
@@ -1049,6 +1123,30 @@ try
     Check("A character the font lacks (U+0237 in Courier New) falls back to Segoe UI",
           PdfExporter.LastExportFallbackCount > 0,
           $"fallbacks={PdfExporter.LastExportFallbackCount}");
+
+    // Verify .notdef (GID 0) is never mapped in any /ToUnicode CMap per Adobe Tech Note #5411
+    bool cmapMapsGidZero = false;
+    foreach (var cmap in toUnicodeMaps)
+    {
+        if (cmap.ContainsKey(0)) cmapMapsGidZero = true;
+    }
+    Check(".notdef (GID 0) is not mapped in /ToUnicode CMaps per Adobe Tech Note #5411",
+          !cmapMapsGidZero);
+
+    // Lone surrogate robustness check: malformed UTF-16 in text run does not crash PdfExporter
+    var loneSurrPage = new PdfVectorPage(
+        200, 100, 0, 0, "#FFFFFF",
+        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+        new List<PdfVectorText>
+        {
+            new(10f, 20f, 12f, "#000000", "Lone surrogate: \uD800 end", "Segoe UI")
+        });
+    byte[]? loneSurrPdf = null;
+    bool loneSurrThrew = false;
+    try { loneSurrPdf = PdfExporter.CreateVector(new[] { loneSurrPage }); }
+    catch { loneSurrThrew = true; }
+    Check("Lone surrogate characters in text run do not crash PdfExporter with ArgumentException",
+          !loneSurrThrew && loneSurrPdf != null && loneSurrPdf.Length > 0);
 
     // ===========================================================================
     // 9. Windows.Data.Pdf.PdfDocument Acceptance & Rendering

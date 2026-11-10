@@ -190,8 +190,16 @@ public static class PdfExporter
 
                     for (int ci = 0; ci < r.Text.Length; ci++)
                     {
-                        int cp = char.ConvertToUtf32(r.Text, ci);
-                        if (char.IsSurrogatePair(r.Text, ci)) ci++;
+                        int cp;
+                        if (char.IsSurrogatePair(r.Text, ci))
+                        {
+                            cp = char.ConvertToUtf32(r.Text, ci);
+                            ci++;
+                        }
+                        else
+                        {
+                            cp = r.Text[ci];
+                        }
 
                         ResolvedFont target = resolved;
                         if (ttf != null && ttf.GetGlyphId(cp) == 0)
@@ -475,11 +483,11 @@ public static class PdfExporter
                         }
                         else
                         {
-                            // Slant combined with rotation: R * S
-                            double a = cosR - slant * sinR;
+                            // Slant combined with rotation: S * R
+                            double a = cosR;
                             double b = -sinR;
                             double c = sinR + slant * cosR;
-                            double d = cosR;
+                            double d = cosR - slant * sinR;
                             sb.Append($"{NumM(a)} {NumM(b)} {NumM(c)} {NumM(d)} {Num(xPt)} {Num(yPt)} Tm\n");
                         }
                     }
@@ -514,8 +522,16 @@ public static class PdfExporter
 
                     for (int ci = 0; ci < r.Text.Length; ci++)
                     {
-                        int cp = char.ConvertToUtf32(r.Text, ci);
-                        if (char.IsSurrogatePair(r.Text, ci)) ci++;
+                        int cp;
+                        if (char.IsSurrogatePair(r.Text, ci))
+                        {
+                            cp = char.ConvertToUtf32(r.Text, ci);
+                            ci++;
+                        }
+                        else
+                        {
+                            cp = r.Text[ci];
+                        }
 
                         ResolvedFont target = resolved ?? new ResolvedFont("", 0, "Helvetica", "Helvetica", false, false);
                         if (ttf != null && ttf.GetGlyphId(cp) == 0)
@@ -547,7 +563,7 @@ public static class PdfExporter
                         {
                             // Matrix switch mid-line
                             double curXPt = startXPt + cumWidthPt * cosR;
-                            double curYPt = startYPt + cumWidthPt * sinR;
+                            double curYPt = startYPt - cumWidthPt * sinR;
                             SetTm(curXPt, curYPt, needSynthItalic);
                             curOblique = needSynthItalic;
                         }
