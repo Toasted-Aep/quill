@@ -99,6 +99,15 @@
 //                   window's two branches). (3) the busy press after a quick Stop and Record is a real, correct case (m1); a dialog ended by the window's
 //                   closing is not dismissed (m2, pin only); a record with an empty file name and a combiner that throws are gated (m4).
 //
+//   ROUND 8 OF THE FOLLOW-UP (OWNER RULING 2026-11-10: replace the flags with ONE per-take state machine; OWNER RULING 2026-11-11: an export does not touch a
+//                   recording; the two audits of 2026-11-10): TakeBook, the stop wish and the recorder's busy flags are GONE. The ONE owner of a take is
+//                   TakeMachine (Starting, Recording, Stopping, Decided), with ONE idempotent stop (RequestStop: the button, a page switch, a delete,
+//                   the close, the session end, the lost microphone all join the same platform stop), stop wins during a start, one start at a time, one
+//                   Render(view) for the button, the dot, the live tick, the timer, the status and the dial, and programmatic page visits (the export
+//                   loops) that never stop a take. MachineRig / MachineChecks / MachineFindings drive the REAL machine and the REAL recorder: the
+//                   TABLE-DRIVEN transition test (5 phases x 16 events), each audit finding's own check, the race test, the export checks, the trash
+//                   round trip through the real LibraryStore. RecordButtonMirror (round 7) is retired: the machine is what it mirrored.
+//
 // NEGATIVE CONTROLS (see the .csproj): -p:Control=<name> compiles a mutated copy of
 // the shipping file with one fix switched off; each must compile and turn red the
 // checks it names.
@@ -3092,7 +3101,8 @@ Run("pins", () =>
           Count(main, "CommitRecordedTake") == 0 && Count(main, "TakeCommit.Apply(") == 0 && Count(main, "HasAudioContent") == 0 && Count(main, "_takes") == 0 && Count(main, "TakeBook") == 0 &&
           Count(safety, "done = TakeCommit.Apply(t.Page, t.Path, t.StartTicks, _host.HasContent, _host.DeleteFile, atSessionEnd, finishFailed);") == 1 &&
           Count(safety, "DecideLocked(t, result.Duration, finishFailed: !result.Report.Finalised, problem: result.Report.Problem, atSessionEnd: false);") == 1 &&
-          Count(safety, "DecideLocked(t, verdict.Duration, finishFailed: false, problem: null, atSessionEnd: true);") == 1 && Count(safety, "DecideLocked(") == 3 /* 2 calls + the declaration */ &&
+          Count(safety, "DecideLocked(t, verdict.Duration, finishFailed: false, problem: null, atSessionEnd: true);") == 1 && Count(safety, "DecideLocked(") == 4 /* 3 calls (the stop's tail, the shutdown's commit, a shutdown that threw) + the declaration */ &&
+          Count(safety, "if (t.ShutdownOwned != 0) return;   // a close or a session end decides this take, once, on this same stop") == 1 && Count(safety, "t.ShutdownOwned = 1;") == 1 &&
           Count(safety, "TakeCommit.Apply(") == 1);
     Check("pin round 4 (re-aimed in round 8): a take is written into the library when it is kept off - in exactly three places in the machine (a KeptOff decision, the shutdown's keptOff callback, a start abandoned at a shutdown), all through the host's KeepOff, which is the window's KeepTakeOffPage: KeptOffNotice.Keep once and the save scheduled; the launch says it through KeptOffNotice.AnnounceAsync, once, with a SAVE at the dismissal and the trash handed in",
           Count(main, "KeepTakeOffPage(") == 1 /* the declaration: the host wiring is a method group */ && Count(main, "KeepOff = KeepTakeOffPage,") == 1 &&

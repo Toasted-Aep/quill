@@ -68,6 +68,31 @@ internal static partial class MachineChecks
         check("F1 (I3): a Record press while the stop is held begins no take, so no second take can be given the first take's still-empty file",
               r3.StartCalls == 1 && offered == t3.Path && r3.M.Current == t3 && r3.M.Phase == TakePhase.Stopping);
         r3.FreeAll(); t3.Decision.Sync(); r3.WaitWorkers();
+
+        // (d) a close or a session end that arrives while the stop is running OWNS the decision: it is made once, with ONE crash.log line, and an empty
+        //     placeholder is never deleted at a shutdown (the skeptic's K36 and K47, found when the stop's own tail raced the shutdown's)
+        int badLines = 0, badFile = 0, badOutcome = 0; string firstBad = "";
+        for (int i = 0; i < 25; i++)
+        {
+            bool withAudio = i % 2 == 0;
+            var rd = new MachineRig(Path.Combine(scratch, "f1d" + i)) { FinishGate = Gate(), FinishThrows = true, FinishBytes = withAudio ? 500 : 0 };
+            rd.GiveGoodRecording(rd.PageA);
+            rd.M.Press(rd.PageA).Sync(); rd.WaitPhase(TakePhase.Recording);
+            var td = rd.M.Current!;
+            rd.M.Press(rd.PageA);
+            if (!MachineRig.Until(() => Volatile.Read(ref rd.FinishCalls) == 1)) throw new TimeoutException("finish d");
+            var closeD = Task.Run(() => rd.M.StopForShutdown(StopReason.SessionEnd, 5000));
+            Thread.Sleep(30);
+            rd.FinishGate!.TrySetResult();
+            closeD.Sync(); rd.WaitWorkers();
+            int lines; lock (rd.Notes) lines = rd.Notes.Count(n => n.Contains(Path.GetFileName(td.Path), StringComparison.Ordinal));
+            if (lines != 1) { badLines++; if (firstBad == "") firstBad = $"iteration {i}: {lines} crash.log lines"; }
+            if (!File.Exists(td.Path) || rd.Deleted.Count != 0) { badFile++; if (firstBad == "") firstBad = $"iteration {i}: the placeholder was deleted"; }
+            if (td.Outcome != (withAudio ? TakeOutcome.KeptOff : TakeOutcome.Left) || rd.KeptOff.Count != (withAudio ? 1 : 0) || td.Applications != 0) { badOutcome++; if (firstBad == "") firstBad = $"iteration {i}: {td.Outcome}, kept {rd.KeptOff.Count}, applied {td.Applications}"; }
+            try { Directory.Delete(rd.Dir, true); } catch { }
+        }
+        check("F1 (close racing the stop's own completion, 25 runs, with and without audio): the shutdown owns the decision - ONE crash.log line, no empty placeholder deleted at a session end, the take kept off or left exactly as RecordingShutdown judged it, never also decided by the stop's own tail",
+              badLines == 0 && badFile == 0 && badOutcome == 0, firstBad);
     }
 
     /// <summary>The machine under concurrency: stop requests from every entry point at once still make ONE platform stop and ONE decision.</summary>
@@ -141,6 +166,10 @@ internal static partial class MachineChecks
         var g1 = rd.Rec.LiveGenerationForTest!;
         rd.M.Press(rd.PageA).Sync();
         rd.M.Current?.Decision.Sync();
+        int notesReleased = rd.NoteCount;
+        rd.Rec.RaiseDeviceLostForTest(g1, "the first take's capture, after it was released");
+        check("mic lost: an event of a capture that has been RELEASED raises nothing (no log line, no stop): the recorder forgets the live capture when it releases it",
+              rd.NoteCount == notesReleased && rd.M.Phase == TakePhase.Idle);
         rd.M.Press(rd.PageA).Sync(); rd.WaitPhase(TakePhase.Recording);
         var t2 = rd.M.Current!;
         rd.Rec.RaiseDeviceLostForTest(g1, "the first take's capture, long released");

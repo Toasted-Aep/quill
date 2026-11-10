@@ -559,6 +559,9 @@ public sealed class RecordingTake
     private int _phase = (int)TakePhase.Starting;
     internal int StartHandled;
     internal int KeptOffRecorded;
+    /// <summary>Set when a window close or a session end has taken the decision of this take (<see cref="TakeMachine.StopForShutdown"/>): the stop's own
+    /// tail then decides nothing, so one decision, one crash.log line and, at a shutdown, no empty placeholder deleted (skeptic re-mirror, K36 / K47).</summary>
+    internal int ShutdownOwned;
     internal DateTime StartedUtc;
     internal TimeSpan Frozen;
     internal Task? DeviceStart;
@@ -773,6 +776,7 @@ public sealed class TakeMachine
             t = _current;
             if (t == null) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, false);
             RequestStopLocked(t, reason);
+            t.ShutdownOwned = 1;
         }
         try
         {
@@ -813,6 +817,7 @@ public sealed class TakeMachine
         catch (Exception ex)
         {
             try { _host.Note($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
+            try { lock (_lock) { t.ShutdownOwned = 0; if (!t.Decided && t.Phase != TakePhase.Starting) DecideLocked(t, t.Frozen, finishFailed: true, problem: ex.Message, atSessionEnd: true); } } catch { }
             return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);
         }
     }
@@ -923,7 +928,11 @@ public sealed class TakeMachine
         PlatformStopResult result;
         try { result = await t.PlatformStop!; }
         catch (Exception ex) { result = new PlatformStopResult(TimeSpan.Zero, new RecorderStopReport(false, $"stopping the recording threw: {ex.GetType().Name}: {ex.Message}")); }
-        lock (_lock) DecideLocked(t, result.Duration, finishFailed: !result.Report.Finalised, problem: result.Report.Problem, atSessionEnd: false);
+        lock (_lock)
+        {
+            if (t.ShutdownOwned != 0) return;   // a close or a session end decides this take, once, on this same stop
+            DecideLocked(t, result.Duration, finishFailed: !result.Report.Finalised, problem: result.Report.Problem, atSessionEnd: false);
+        }
     }
 
     private static async Task<TimeSpan> Unwrap(Task<PlatformStopResult> shared) => (await shared.ConfigureAwait(false)).Duration;

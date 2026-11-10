@@ -126,18 +126,8 @@
            listfirst       - round 5 item 5 (K72): the several-takes notice lists only the first page
            listnofile      - round 5 item 5 (K72): the several-takes notice lists the pages but not the files
            decidemany      - round 5 item 2 (K62): a take can be decided by more than one path
-           settleforget    - round 5 item 2 (K62): settling an OLDER take forgets the current (newer) one
-           settlenodecide  - round 5 item 2 (K62): Settle does not decide the take (a second path can decide it again)
-           finishfailedcur - round 5 item 2 (K62): a take that is no longer current takes the recorder's flag (the newer take's) as its own
            adoptnoext      - round 5 item 4: AdoptInPlace does not carry the unknown fields onto the window's live library
          DataSafety.cs, round 6 of the follow-up (review major K74, owner answers 2026-11-08, review minors; forgetnodecide is retired with the dead TakeBook.Forget)
-           tailrunning     - round 6 item 1 (K74): a stop's tail ignores that the recorder is running (a newer take's button, dot and ink tick are switched off)
-           tailstart       - round 6 item 1 (K74): a stop's tail ignores a Record press that is still starting
-           tailcurrent     - round 6 item 1 (K74): a stop's tail ignores that a NEWER take is the book's current one
-           tailnull        - round 6 item 1 (K74): a stop with nothing newer after it is refused its tail once its take is settled (the book is empty)
-           busybegins      - round 6 item 1 (K74): a Record press begins a take although the recorder said it was busy (the phantom take)
-           startflagnone   - round 6 item 1 (K74): a Record press that is starting is not counted (a late stop's tail runs over it)
-           startflagstuck  - round 6 item 1 (K74): the starting flag is never cleared (every later stop is refused its tail)
            launchall       - round 6 item 2: the launch notice ignores the snapshot and lists every unsaid record (a take of this session joins it)
            launchresnap    - round 6 item 2: the retry looks at the records again and takes a new snapshot each time (a take of this session joins the dialog)
            launchnosnap    - round 6 item 2: with no snapshot handed in, the notice takes none and lists everything
@@ -150,22 +140,9 @@
            foldernodir     - round 6 item 4c (review minor folder_nodir_seen): a path with no folder part counts as a folder that can be seen
          DataSafety.cs, AudioRecorder.cs, round 7 of the follow-up (review major K75, OWNER RULING 2026-11-10 "stop wins", review minor m4; startflagnone, startflagstuck,
          recbusyproceed and recbusytrue are re-aimed at the round-7 text)
-           beginrefuse     - round 7 item 1 (K75 case B): the book lets a second start begin while one is in flight (two takes for one file)
-           wishnoflight    - round 7 item 2 (K75 case A): a Stop press is noted although no start is in flight (the ordinary Stop is swallowed)
-           wishnotnoted    - round 7 item 2 (K75 case A): a Stop press during a start is not noted (the take then records with the button up)
-           wishnoconsume   - round 7 item 2 (K75 case A): the noted Stop is never handed to the Start branch (the take is never stopped)
-           wishkeep        - round 7 item 2 (K75 case A): a noted Stop is handed out more than once (it stops a later take too)
-           wishstale       - round 7 item 2 (K75 case A): a start that fails or is refused leaves the noted Stop behind (it stops a later take)
-           wishnoreset     - round 7 item 2 (K75 case A): a noted Stop nobody consumed survives into the next start
-           wishrefusewipes - round 7 item 2 (K75 cases A and B): a refused press wipes the Stop noted before it (the first take then records with the button up)
            gonenoname      - round 7 minor m4: a record with an empty file name is kept for ever instead of dropped (the reviewer's gone_noname_kept)
            gonecombine     - round 7 minor m4: a record whose same-name lookup cannot be put together is DROPPED (the reviewer's gone_combine_true)
-           recstartingproceed - round 7 item 1 (K75 case B): the recorder is busy only once it is recording, not from the moment a start begins
-           recstartingstuck   - round 7 item 1 (K75 case B): the starting flag is never cleared (every later start is refused)
-           recstartingnotset  - round 7 item 1 (K75 case B): the starting flag is never set
          AudioRecorder.cs, round 6
-           recbusyproceed  - round 6 item 1 (K74): StartRecordingAsync on a recorder that is recording does not stop at the guard (it would reset the running recording's state)
-           recbusytrue     - round 6 item 1 (K74): StartRecordingAsync answers TRUE while the recorder is busy (the window would begin a phantom take)
          AudioRecorder.cs, fix round
            hascontent_big  - item 3: HasAudioContent needs more than 1,000,000 bytes (the reviewer's X_hascontent_1mb)
            hascontent_ge   - item 3: an empty placeholder counts as content
@@ -191,6 +168,53 @@
            veilhint      - round 3 (minor 4): the unreadable-copy hint is shown for a readable copy
            announcemute  - round 3 (minor 4): the Re-linked / Recovered status is never shown (the reviewer's mutant)
            adoptempty    - finding 11: a zero-length placeholder is adopted
+
+         DataSafety.cs, AudioRecorder.cs, round 8 of the follow-up (OWNER RULING 2026-11-10: ONE per-take state machine; OWNER RULING 2026-11-11: an export does not touch a recording).
+         The round 5-7 controls of the retired TakeBook, wish flag and busy flags (settleforget, settlenodecide, finishfailedcur, tailrunning, tailstart, tailcurrent, tailnull,
+         busybegins, startflagnone, startflagstuck, recbusyproceed, recbusytrue, beginrefuse, wishnoflight, wishnotnoted, wishnoconsume, wishkeep, wishstale, wishnoreset,
+         wishrefusewipes, recstartingproceed, recstartingstuck, recstartingnotset) are RETIRED with the code they changed; preparelinked, listfirst, launchresnap and recstillrec are
+         re-aimed at the round-8 text. The new ones mutate TakeMachine / RecordingTake / TakeView / KeptOffNotice (DataSafety.cs) and AudioRecorder.cs:
+           m8stopagain     - the first stop request no longer joins the later ones: a later request in the Stopping phase starts a SECOND platform stop (audit F1, the blocker)
+           m8firstwins     - a later stop request overwrites the first one's reason and renders again
+           m8beginonce     - the shutdown starts the platform stop without asking whether the take is already stopping (a second stop under a close)
+           m8decidemany    - the take's decision is not guarded: a late stop decides it again (K62)
+           m8stopwins      - a stop requested during a start is forgotten when the start ends (the take records on, OWNER RULING 2026-11-10)
+           m8pressbusy     - a Record press while a stop is requested or running is not refused
+           m8nobusysay     - ...and says nothing
+           m8pressnostop   - a press on a take that is starting or recording does not ask for its stop
+           m8pagevisit     - a USER page switch asks for no stop
+           m8scopeoff      - an export's page visits are treated as user page switches (they stop the recording, OWNER RULING 2026-11-11)
+           m8exportpress   - a Record press during an export begins a take on the page the export is visiting
+           m8scopenoinc    - an export scope holds nothing
+           m8scopedouble   - a scope disposed twice releases an outer one too
+           m8deletenostop  - deleting a page that records does not stop the take first (audit F4a)
+           m8deletenowait  - ...and does not wait for the decision (or its bound)
+           m8abandonwait   - a close does not wait for a start, then gives up on it at the bound
+           m8abandonkeep   - a start abandoned at a shutdown is not recorded as kept off for the next launch
+           m8startedonce   - a start that ended is handled twice (the shutdown's wait and the start's own continuation both stop the take)
+           m8failedfile    - a failed start leaves its header-only file (second audit F11)
+           m8occupied      - a failed start deletes a file that held audio before it began
+           m8truncate      - a failed start whose file cannot be deleted is not emptied
+           m8startclear    - a failed start leaves the machine in the take's phase
+           m8micstop       - the microphone lost does not stop the take (audit F5, OWNER RULING 2026-11-10 item 2)
+           m8micinline     - the lost-microphone stop runs on the platform's thread instead of being posted to the UI
+           m8renderstop    - the Stopping transition renders nothing
+           m8tickalways    - a timer tick renders whatever the phase (the stale tick of the second audit's F8)
+           m8btnstarting   - the Record button says on for a take whose stop was requested during its start
+           m8viewtick      - the view carries no live ink tick
+           m8surface       - the page's playback tick wins over a live take's (second audit F6)
+           m8finishfailed  - the stop's finish failure is not passed to the decision (a failed take replaces the page's good recording)
+           m8keptoffrecord - a take kept off at a stop is not written for the next launch
+           m8shutdowncontent - the shutdown does not look at the file: a take with no audio is committed
+           m8forget        - a take the shutdown leaves is never decided (the machine stays in Stopping)
+           m8offui         - the platform stop runs on the thread that asked for it, the UI thread (audit F12)
+           m8trashfind     - the launch notice does not look in the trash for a kept-off take's page (audit F4b)
+           m8gonetold      - the launch notice skips a kept-off take whose page is gone
+           m8applytick     - a committed take loses its start tick (the ink no longer follows the audio)
+           m8shutdownowns  - the stop's own tail decides a take a close owns (two crash.log lines, an empty placeholder deleted at a session end; skeptic K36, K47)
+           m8shutdownset   - a close does not take the decision of the take it stops
+           m8devlost       - an event of an older or never-live capture stops the live take (AudioRecorder.cs)
+           m8livegen       - the recorder keeps a released capture as the live one (an event of a released capture raises)
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
@@ -220,7 +244,7 @@
     <AudioMutated Condition="'$(Control)' == 'recmarkstopped' Or '$(Control)' == 'hascontent_big' Or '$(Control)' == 'hascontent_ge' Or '$(Control)' == 'hascontent_missing' Or '$(Control)' == 'recfinishedlate' Or '$(Control)' == 'recgenrelease' Or '$(Control)' == 'recpublishdone' Or '$(Control)' == 'recpublishfinal' Or '$(Control)' == 'recnogen' Or '$(Control)' == 'recguardoff' Or '$(Control)' == 'recstillrec' Or '$(Control)' == 'm8devlost' Or '$(Control)' == 'm8livegen'">true</AudioMutated>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind' Or '$(Control)' == 'adoptnote' Or '$(Control)' == 'corruptoverwrite' Or '$(Control)' == 'corruptname' Or '$(Control)' == 'corruptdedupe' Or '$(Control)' == 'corruptmsg' Or '$(Control)' == 'corruptarg' Or '$(Control)' == 'corruptreset' Or '$(Control)' == 'adoptnoext'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'norecordcall' Or '$(Control)' == 'keepnoop' Or '$(Control)' == 'announceignored' Or '$(Control)' == 'marknoop' Or '$(Control)' == 'nochanged' Or '$(Control)' == 'notedupe' Or '$(Control)' == 'noprune' Or '$(Control)' == 'keepnoreplace' Or '$(Control)' == 'prepareempty' Or '$(Control)' == 'noticemute' Or '$(Control)' == 'noticenowarn' Or '$(Control)' == 'commitnokeep' Or '$(Control)' == 'commitkeepall' Or '$(Control)' == 'commitkeepempty' Or '$(Control)' == 'scanrecords' Or '$(Control)' == 'loadnoprune' Or '$(Control)' == 'changedignored' Or '$(Control)' == 'statusunattached' Or '$(Control)' == 'k61early' Or '$(Control)' == 'k61throwmarks' Or '$(Control)' == 'k61noretry' Or '$(Control)' == 'pruneunreach' Or '$(Control)' == 'resolvenopath' Or '$(Control)' == 'listnofile' Or '$(Control)' == 'decidemany' Or '$(Control)' == 'launchall' Or '$(Control)' == 'launchnosnap' Or '$(Control)' == 'launchsnapempty' Or '$(Control)' == 'saidonshow' Or '$(Control)' == 'goneexists' Or '$(Control)' == 'gonenostate' Or '$(Control)' == 'gonenocand' Or '$(Control)' == 'gonedirpresent' Or '$(Control)' == 'foldernodir' Or '$(Control)' == 'gonenoname' Or '$(Control)' == 'gonecombine' Or '$(Control)' == 'preparelinked' Or '$(Control)' == 'listfirst' Or '$(Control)' == 'launchresnap' Or '$(Control)' == 'm8stopagain' Or '$(Control)' == 'm8firstwins' Or '$(Control)' == 'm8beginonce' Or '$(Control)' == 'm8decidemany' Or '$(Control)' == 'm8stopwins' Or '$(Control)' == 'm8pressbusy' Or '$(Control)' == 'm8nobusysay' Or '$(Control)' == 'm8pressnostop' Or '$(Control)' == 'm8pagevisit' Or '$(Control)' == 'm8scopeoff' Or '$(Control)' == 'm8exportpress' Or '$(Control)' == 'm8scopenoinc' Or '$(Control)' == 'm8scopedouble' Or '$(Control)' == 'm8deletenostop' Or '$(Control)' == 'm8deletenowait' Or '$(Control)' == 'm8abandonwait' Or '$(Control)' == 'm8abandonkeep' Or '$(Control)' == 'm8startedonce' Or '$(Control)' == 'm8failedfile' Or '$(Control)' == 'm8occupied' Or '$(Control)' == 'm8truncate' Or '$(Control)' == 'm8startclear' Or '$(Control)' == 'm8micstop' Or '$(Control)' == 'm8micinline' Or '$(Control)' == 'm8renderstop' Or '$(Control)' == 'm8tickalways' Or '$(Control)' == 'm8btnstarting' Or '$(Control)' == 'm8viewtick' Or '$(Control)' == 'm8surface' Or '$(Control)' == 'm8finishfailed' Or '$(Control)' == 'm8keptoffrecord' Or '$(Control)' == 'm8shutdowncontent' Or '$(Control)' == 'm8forget' Or '$(Control)' == 'm8offui' Or '$(Control)' == 'm8trashfind' Or '$(Control)' == 'm8gonetold' Or '$(Control)' == 'm8applytick'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'norecordcall' Or '$(Control)' == 'keepnoop' Or '$(Control)' == 'announceignored' Or '$(Control)' == 'marknoop' Or '$(Control)' == 'nochanged' Or '$(Control)' == 'notedupe' Or '$(Control)' == 'noprune' Or '$(Control)' == 'keepnoreplace' Or '$(Control)' == 'prepareempty' Or '$(Control)' == 'noticemute' Or '$(Control)' == 'noticenowarn' Or '$(Control)' == 'commitnokeep' Or '$(Control)' == 'commitkeepall' Or '$(Control)' == 'commitkeepempty' Or '$(Control)' == 'scanrecords' Or '$(Control)' == 'loadnoprune' Or '$(Control)' == 'changedignored' Or '$(Control)' == 'statusunattached' Or '$(Control)' == 'k61early' Or '$(Control)' == 'k61throwmarks' Or '$(Control)' == 'k61noretry' Or '$(Control)' == 'pruneunreach' Or '$(Control)' == 'resolvenopath' Or '$(Control)' == 'listnofile' Or '$(Control)' == 'decidemany' Or '$(Control)' == 'launchall' Or '$(Control)' == 'launchnosnap' Or '$(Control)' == 'launchsnapempty' Or '$(Control)' == 'saidonshow' Or '$(Control)' == 'goneexists' Or '$(Control)' == 'gonenostate' Or '$(Control)' == 'gonenocand' Or '$(Control)' == 'gonedirpresent' Or '$(Control)' == 'foldernodir' Or '$(Control)' == 'gonenoname' Or '$(Control)' == 'gonecombine' Or '$(Control)' == 'preparelinked' Or '$(Control)' == 'listfirst' Or '$(Control)' == 'launchresnap' Or '$(Control)' == 'm8stopagain' Or '$(Control)' == 'm8firstwins' Or '$(Control)' == 'm8beginonce' Or '$(Control)' == 'm8decidemany' Or '$(Control)' == 'm8stopwins' Or '$(Control)' == 'm8pressbusy' Or '$(Control)' == 'm8nobusysay' Or '$(Control)' == 'm8pressnostop' Or '$(Control)' == 'm8pagevisit' Or '$(Control)' == 'm8scopeoff' Or '$(Control)' == 'm8exportpress' Or '$(Control)' == 'm8scopenoinc' Or '$(Control)' == 'm8scopedouble' Or '$(Control)' == 'm8deletenostop' Or '$(Control)' == 'm8deletenowait' Or '$(Control)' == 'm8abandonwait' Or '$(Control)' == 'm8abandonkeep' Or '$(Control)' == 'm8startedonce' Or '$(Control)' == 'm8failedfile' Or '$(Control)' == 'm8occupied' Or '$(Control)' == 'm8truncate' Or '$(Control)' == 'm8startclear' Or '$(Control)' == 'm8micstop' Or '$(Control)' == 'm8micinline' Or '$(Control)' == 'm8renderstop' Or '$(Control)' == 'm8tickalways' Or '$(Control)' == 'm8btnstarting' Or '$(Control)' == 'm8viewtick' Or '$(Control)' == 'm8surface' Or '$(Control)' == 'm8finishfailed' Or '$(Control)' == 'm8keptoffrecord' Or '$(Control)' == 'm8shutdowncontent' Or '$(Control)' == 'm8forget' Or '$(Control)' == 'm8offui' Or '$(Control)' == 'm8trashfind' Or '$(Control)' == 'm8gonetold' Or '$(Control)' == 'm8applytick' Or '$(Control)' == 'm8shutdownowns' Or '$(Control)' == 'm8shutdownset'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -794,6 +818,12 @@
     <MutateFile Condition="'$(Control)' == 'm8livegen'" Source="$(AudioSrc)" Dest="$(AudioMut)"
                 Find="            System.Threading.Volatile.Write(ref _liveGeneration, null);&#10;            _timer = null;"
                 Replace="            _timer = null;" />
+    <MutateFile Condition="'$(Control)' == 'm8shutdownowns'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (t.ShutdownOwned != 0) return;   // a close or a session end decides this take, once, on this same stop"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'm8shutdownset'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            t.ShutdownOwned = 1;&#10;"
+                Replace="&#10;" />
   </Target>
 
 </Project>
