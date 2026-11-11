@@ -3022,7 +3022,8 @@ Run("pins", () =>
     string xaml = Src("src", "Quill", "MainWindow.xaml");
     string hook = Src("src", "Quill", "Helpers", "SessionEndHook.cs");
     string store = Src("src", "Quill", "Services", "LibraryStore.cs");
-    string safety = Src("src", "Quill", "Services", "DataSafety.cs");
+    // round 8: the state machine lives in TakeMachine.cs, apart from DataSafety.cs (the other harnesses link DataSafety.cs and have no recorder); the pins read both, the machine first
+    string safety = Src("src", "Quill", "Services", "TakeMachine.cs") + "\n" + Src("src", "Quill", "Services", "DataSafety.cs");
     string models = Src("src", "Quill", "Models", "NoteModels.cs");
     string layerModels = Src("src", "Quill", "Models", "LayerModels.cs");
     string audioRec = Src("src", "Quill", "Services", "AudioRecorder.cs");

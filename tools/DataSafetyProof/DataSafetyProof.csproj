@@ -234,6 +234,8 @@
     <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
+    <MachineSrc>..\..\src\Quill\Services\TakeMachine.cs</MachineSrc>
+    <MachineMut>$(MSBuildProjectDirectory)\obj\mutant\TakeMachine.cs</MachineMut>
     <HookSrc>..\..\src\Quill\Helpers\SessionEndHook.cs</HookSrc>
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <AudioSrc>..\..\src\Quill\Services\AudioRecorder.cs</AudioSrc>
@@ -244,7 +246,8 @@
     <AudioMutated Condition="'$(Control)' == 'recmarkstopped' Or '$(Control)' == 'hascontent_big' Or '$(Control)' == 'hascontent_ge' Or '$(Control)' == 'hascontent_missing' Or '$(Control)' == 'recfinishedlate' Or '$(Control)' == 'recgenrelease' Or '$(Control)' == 'recpublishdone' Or '$(Control)' == 'recpublishfinal' Or '$(Control)' == 'recnogen' Or '$(Control)' == 'recguardoff' Or '$(Control)' == 'recstillrec' Or '$(Control)' == 'm8devlost' Or '$(Control)' == 'm8livegen'">true</AudioMutated>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind' Or '$(Control)' == 'adoptnote' Or '$(Control)' == 'corruptoverwrite' Or '$(Control)' == 'corruptname' Or '$(Control)' == 'corruptdedupe' Or '$(Control)' == 'corruptmsg' Or '$(Control)' == 'corruptarg' Or '$(Control)' == 'corruptreset' Or '$(Control)' == 'adoptnoext'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'norecordcall' Or '$(Control)' == 'keepnoop' Or '$(Control)' == 'announceignored' Or '$(Control)' == 'marknoop' Or '$(Control)' == 'nochanged' Or '$(Control)' == 'notedupe' Or '$(Control)' == 'noprune' Or '$(Control)' == 'keepnoreplace' Or '$(Control)' == 'prepareempty' Or '$(Control)' == 'noticemute' Or '$(Control)' == 'noticenowarn' Or '$(Control)' == 'commitnokeep' Or '$(Control)' == 'commitkeepall' Or '$(Control)' == 'commitkeepempty' Or '$(Control)' == 'scanrecords' Or '$(Control)' == 'loadnoprune' Or '$(Control)' == 'changedignored' Or '$(Control)' == 'statusunattached' Or '$(Control)' == 'k61early' Or '$(Control)' == 'k61throwmarks' Or '$(Control)' == 'k61noretry' Or '$(Control)' == 'pruneunreach' Or '$(Control)' == 'resolvenopath' Or '$(Control)' == 'listnofile' Or '$(Control)' == 'decidemany' Or '$(Control)' == 'launchall' Or '$(Control)' == 'launchnosnap' Or '$(Control)' == 'launchsnapempty' Or '$(Control)' == 'saidonshow' Or '$(Control)' == 'goneexists' Or '$(Control)' == 'gonenostate' Or '$(Control)' == 'gonenocand' Or '$(Control)' == 'gonedirpresent' Or '$(Control)' == 'foldernodir' Or '$(Control)' == 'gonenoname' Or '$(Control)' == 'gonecombine' Or '$(Control)' == 'preparelinked' Or '$(Control)' == 'listfirst' Or '$(Control)' == 'launchresnap' Or '$(Control)' == 'm8stopagain' Or '$(Control)' == 'm8firstwins' Or '$(Control)' == 'm8beginonce' Or '$(Control)' == 'm8decidemany' Or '$(Control)' == 'm8stopwins' Or '$(Control)' == 'm8pressbusy' Or '$(Control)' == 'm8nobusysay' Or '$(Control)' == 'm8pressnostop' Or '$(Control)' == 'm8pagevisit' Or '$(Control)' == 'm8scopeoff' Or '$(Control)' == 'm8exportpress' Or '$(Control)' == 'm8scopenoinc' Or '$(Control)' == 'm8scopedouble' Or '$(Control)' == 'm8deletenostop' Or '$(Control)' == 'm8deletenowait' Or '$(Control)' == 'm8abandonwait' Or '$(Control)' == 'm8abandonkeep' Or '$(Control)' == 'm8startedonce' Or '$(Control)' == 'm8failedfile' Or '$(Control)' == 'm8occupied' Or '$(Control)' == 'm8truncate' Or '$(Control)' == 'm8startclear' Or '$(Control)' == 'm8micstop' Or '$(Control)' == 'm8micinline' Or '$(Control)' == 'm8renderstop' Or '$(Control)' == 'm8tickalways' Or '$(Control)' == 'm8btnstarting' Or '$(Control)' == 'm8viewtick' Or '$(Control)' == 'm8surface' Or '$(Control)' == 'm8finishfailed' Or '$(Control)' == 'm8keptoffrecord' Or '$(Control)' == 'm8shutdowncontent' Or '$(Control)' == 'm8forget' Or '$(Control)' == 'm8offui' Or '$(Control)' == 'm8trashfind' Or '$(Control)' == 'm8gonetold' Or '$(Control)' == 'm8applytick' Or '$(Control)' == 'm8shutdownowns' Or '$(Control)' == 'm8shutdownset'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'veilsafety' Or '$(Control)' == 'titleswap' Or '$(Control)' == 'hintswap' Or '$(Control)' == 'hintclaim' Or '$(Control)' == 'endsave' Or '$(Control)' == 'endflush' Or '$(Control)' == 'releaseunguarded' Or '$(Control)' == 'finishunguarded' Or '$(Control)' == 'uiresetgone' Or '$(Control)' == 'takeempty' Or '$(Control)' == 'taketicks' Or '$(Control)' == 'problemleave' Or '$(Control)' == 'contentignored' Or '$(Control)' == 'leaveall' Or '$(Control)' == 'sessiondelete' Or '$(Control)' == 'nodiscard' Or '$(Control)' == 'finishedlate' Or '$(Control)' == 'nonote' Or '$(Control)' == 'keepoldoff' Or '$(Control)' == 'keepoldalways' Or '$(Control)' == 'finishfailedinv' Or '$(Control)' == 'nokeepnote' Or '$(Control)' == 'nomarkstopped' Or '$(Control)' == 'noforget' Or '$(Control)' == 'norecordcall' Or '$(Control)' == 'keepnoop' Or '$(Control)' == 'announceignored' Or '$(Control)' == 'marknoop' Or '$(Control)' == 'nochanged' Or '$(Control)' == 'notedupe' Or '$(Control)' == 'noprune' Or '$(Control)' == 'keepnoreplace' Or '$(Control)' == 'prepareempty' Or '$(Control)' == 'noticemute' Or '$(Control)' == 'noticenowarn' Or '$(Control)' == 'commitnokeep' Or '$(Control)' == 'commitkeepall' Or '$(Control)' == 'commitkeepempty' Or '$(Control)' == 'scanrecords' Or '$(Control)' == 'loadnoprune' Or '$(Control)' == 'changedignored' Or '$(Control)' == 'statusunattached' Or '$(Control)' == 'k61early' Or '$(Control)' == 'k61throwmarks' Or '$(Control)' == 'k61noretry' Or '$(Control)' == 'pruneunreach' Or '$(Control)' == 'resolvenopath' Or '$(Control)' == 'listnofile' Or '$(Control)' == 'launchall' Or '$(Control)' == 'launchnosnap' Or '$(Control)' == 'launchsnapempty' Or '$(Control)' == 'saidonshow' Or '$(Control)' == 'goneexists' Or '$(Control)' == 'gonenostate' Or '$(Control)' == 'gonenocand' Or '$(Control)' == 'gonedirpresent' Or '$(Control)' == 'foldernodir' Or '$(Control)' == 'gonenoname' Or '$(Control)' == 'gonecombine' Or '$(Control)' == 'preparelinked' Or '$(Control)' == 'listfirst' Or '$(Control)' == 'launchresnap' Or '$(Control)' == 'm8trashfind' Or '$(Control)' == 'm8gonetold'">true</SafetyMutated>
+    <MachineMutated Condition="'$(Control)' == 'decidemany' Or '$(Control)' == 'm8stopagain' Or '$(Control)' == 'm8firstwins' Or '$(Control)' == 'm8beginonce' Or '$(Control)' == 'm8decidemany' Or '$(Control)' == 'm8stopwins' Or '$(Control)' == 'm8pressbusy' Or '$(Control)' == 'm8nobusysay' Or '$(Control)' == 'm8pressnostop' Or '$(Control)' == 'm8pagevisit' Or '$(Control)' == 'm8scopeoff' Or '$(Control)' == 'm8exportpress' Or '$(Control)' == 'm8scopenoinc' Or '$(Control)' == 'm8scopedouble' Or '$(Control)' == 'm8deletenostop' Or '$(Control)' == 'm8deletenowait' Or '$(Control)' == 'm8abandonwait' Or '$(Control)' == 'm8abandonkeep' Or '$(Control)' == 'm8startedonce' Or '$(Control)' == 'm8failedfile' Or '$(Control)' == 'm8occupied' Or '$(Control)' == 'm8truncate' Or '$(Control)' == 'm8startclear' Or '$(Control)' == 'm8micstop' Or '$(Control)' == 'm8micinline' Or '$(Control)' == 'm8renderstop' Or '$(Control)' == 'm8tickalways' Or '$(Control)' == 'm8btnstarting' Or '$(Control)' == 'm8viewtick' Or '$(Control)' == 'm8surface' Or '$(Control)' == 'm8finishfailed' Or '$(Control)' == 'm8keptoffrecord' Or '$(Control)' == 'm8shutdowncontent' Or '$(Control)' == 'm8forget' Or '$(Control)' == 'm8offui' Or '$(Control)' == 'm8applytick' Or '$(Control)' == 'm8shutdownowns' Or '$(Control)' == 'm8shutdownset'">true</MachineMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -265,6 +268,8 @@
     <Compile Include="$(SafetySrc)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' != 'true'" />
     <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
     <Compile Include="$(SafetyMut)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' == 'true'" />
+    <Compile Include="$(MachineSrc)" Link="TakeMachine.cs" Condition="'$(MachineMutated)' != 'true'" />
+    <Compile Include="$(MachineMut)" Link="TakeMachine.cs" Condition="'$(MachineMutated)' == 'true'" />
     <!-- Fix round (item 3): the REAL AudioRecorder is compiled in, so the harness drives its stop (through the test seam)
          and its HasAudioContent, the only test between a finished take and File.Delete. -->
     <Compile Include="$(AudioSrc)" Link="AudioRecorder.cs" Condition="'$(AudioMutated)' != 'true'" />
@@ -648,7 +653,7 @@
     <MutateFile Condition="'$(Control)' == 'listnofile'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="$&quot;Page \&quot;{n}\&quot;: {files[i]}&quot;"
                 Replace="$&quot;Page \&quot;{n}\&quot; {i * 0}&quot;" />
-    <MutateFile Condition="'$(Control)' == 'decidemany'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'decidemany'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="System.Threading.Interlocked.Exchange(ref _decided, 1) == 0;"
                 Replace="System.Threading.Interlocked.Exchange(ref _decided, 1) &gt;= 0;" />
     <MutateFile Condition="'$(Control)' == 'adoptnoext'" Source="$(StoreSrc)" Dest="$(StoreMut)"
@@ -701,106 +706,106 @@
     <MutateFile Condition="'$(Control)' == 'recstillrec'" Source="$(AudioSrc)" Dest="$(AudioMut)"
                 Find="            _isRecording = false;&#10;            System.Threading.Volatile.Write(ref _liveGeneration, null);&#10;            _timer = null;"
                 Replace="            _isRecording = true;&#10;            System.Threading.Volatile.Write(ref _liveGeneration, null);&#10;            _timer = null;" />
-    <MutateFile Condition="'$(Control)' == 'm8stopagain'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8stopagain'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="        if (t.StopRequested) return;   // a later request joins the first one's stop&#10;        t.Reason = reason;&#10;        if (t.Phase == TakePhase.Recording) BeginPlatformStopLocked(t);"
                 Replace="        t.Reason ??= reason;&#10;        if (t.Phase == TakePhase.Recording || t.Phase == TakePhase.Stopping) BeginPlatformStopLocked(t);" />
-    <MutateFile Condition="'$(Control)' == 'm8firstwins'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8firstwins'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (t.StopRequested) return;   // a later request joins the first one's stop"
                 Replace=";" />
-    <MutateFile Condition="'$(Control)' == 'm8beginonce'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8beginonce'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (t.PlatformStop == null) BeginPlatformStopLocked(t);"
                 Replace="BeginPlatformStopLocked(t);" />
-    <MutateFile Condition="'$(Control)' == 'm8decidemany'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8decidemany'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="    private void DecideLocked(RecordingTake t, TimeSpan duration, bool finishFailed, string? problem, bool atSessionEnd)&#10;    {&#10;        if (!t.TryDecide()) return;"
                 Replace="    private void DecideLocked(RecordingTake t, TimeSpan duration, bool finishFailed, string? problem, bool atSessionEnd)&#10;    {&#10;        t.TryDecide();" />
-    <MutateFile Condition="'$(Control)' == 'm8stopwins'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8stopwins'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (t.StopRequested) { BeginPlatformStopLocked(t); return; }   // STOP WINS"
                 Replace="if (t.StopRequested &amp;&amp; false) { BeginPlatformStopLocked(t); return; }   // STOP WINS" />
-    <MutateFile Condition="'$(Control)' == 'm8pressbusy'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8pressbusy'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (t.StopRequested || t.Phase == TakePhase.Stopping)&#10;            {&#10;                Say(BusyStatus);"
                 Replace="if ((t.StopRequested || t.Phase == TakePhase.Stopping) &amp;&amp; false)&#10;            {&#10;                Say(BusyStatus);" />
-    <MutateFile Condition="'$(Control)' == 'm8nobusysay'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8nobusysay'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="Say(BusyStatus);"
                 Replace=";" />
-    <MutateFile Condition="'$(Control)' == 'm8pressnostop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8pressnostop'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="            RequestStopLocked(t, StopReason.Button);&#10;            return t.Decision;"
                 Replace="            return t.Decision;" />
-    <MutateFile Condition="'$(Control)' == 'm8pagevisit'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8pagevisit'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="            if (t == null) return null;&#10;            RequestStopLocked(t, StopReason.PageSwitch);"
                 Replace="            if (t == null) return null;" />
-    <MutateFile Condition="'$(Control)' == 'm8scopeoff'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8scopeoff'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (_visitScopes &gt; 0) return null;"
                 Replace="if (_visitScopes &gt; 0 &amp;&amp; false) return null;" />
-    <MutateFile Condition="'$(Control)' == 'm8exportpress'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8exportpress'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (_visitScopes &gt; 0) { Say(ExportBusyStatus); RenderLocked(); return Task.CompletedTask; }"
                 Replace="if (_visitScopes &gt; 0 &amp;&amp; false) { Say(ExportBusyStatus); RenderLocked(); return Task.CompletedTask; }" />
-    <MutateFile Condition="'$(Control)' == 'm8scopenoinc'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8scopenoinc'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="lock (_lock) _visitScopes++;"
                 Replace="lock (_lock) { }" />
-    <MutateFile Condition="'$(Control)' == 'm8scopedouble'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8scopedouble'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="var owner = System.Threading.Interlocked.Exchange(ref _owner, null);"
                 Replace="var owner = _owner;" />
-    <MutateFile Condition="'$(Control)' == 'm8deletenostop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8deletenostop'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (take == null || !within(take.Page)) return true;"
                 Replace="if (take == null || !within(take.Page) || true) return true;" />
-    <MutateFile Condition="'$(Control)' == 'm8deletenowait'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8deletenowait'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="return ReferenceEquals(first, stop);"
                 Replace="return true;" />
-    <MutateFile Condition="'$(Control)' == 'm8abandonwait'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8abandonwait'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (!ended) return AbandonStart(t);"
                 Replace="if (!ended) { }" />
-    <MutateFile Condition="'$(Control)' == 'm8abandonkeep'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8abandonkeep'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="            t.KeptOffRecorded = 1;&#10;            t.Outcome = TakeOutcome.KeptOff;&#10;            try { _host.KeepOff(t.Page, t.Path); } catch { }"
                 Replace="            t.KeptOffRecorded = 1;&#10;            t.Outcome = TakeOutcome.KeptOff;" />
-    <MutateFile Condition="'$(Control)' == 'm8startedonce'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8startedonce'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (System.Threading.Interlocked.Exchange(ref t.StartHandled, 1) != 0) return;"
                 Replace=";" />
-    <MutateFile Condition="'$(Control)' == 'm8failedfile'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8failedfile'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (!t.OccupiedBefore) DiscardFailedStartFile(t.Path);"
                 Replace=";" />
-    <MutateFile Condition="'$(Control)' == 'm8occupied'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8occupied'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (!t.OccupiedBefore) DiscardFailedStartFile(t.Path);"
                 Replace="DiscardFailedStartFile(t.Path);" />
-    <MutateFile Condition="'$(Control)' == 'm8truncate'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8truncate'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="        if (SafeHasContent(path))&#10;        {&#10;            try { File.WriteAllBytes(path, Array.Empty&lt;byte&gt;()); } catch { }"
                 Replace="        if (false &amp;&amp; SafeHasContent(path))&#10;        {&#10;            try { File.WriteAllBytes(path, Array.Empty&lt;byte&gt;()); } catch { }" />
-    <MutateFile Condition="'$(Control)' == 'm8startclear'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8startclear'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="            t.Phase = TakePhase.Decided;&#10;            if (ReferenceEquals(_current, t)) _current = null;&#10;            _last = t;"
                 Replace="            t.Phase = TakePhase.Decided;&#10;            _last = t;" />
-    <MutateFile Condition="'$(Control)' == 'm8micstop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8micstop'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (t != null) RequestStopLocked(t, StopReason.MicLost);"
                 Replace="if (t != null) { }" />
-    <MutateFile Condition="'$(Control)' == 'm8micinline'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8micinline'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="_host.Post(() =&gt; { lock (_lock) { var t = _current; if (t != null) RequestStopLocked(t, StopReason.MicLost); } });"
                 Replace="{ lock (_lock) { var t = _current; if (t != null) RequestStopLocked(t, StopReason.MicLost); } }" />
-    <MutateFile Condition="'$(Control)' == 'm8renderstop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8renderstop'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="        t.Frozen = DateTime.UtcNow - t.StartedUtc;&#10;        RenderLocked();"
                 Replace="        t.Frozen = DateTime.UtcNow - t.StartedUtc;" />
-    <MutateFile Condition="'$(Control)' == 'm8tickalways'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8tickalways'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (_current?.Phase == TakePhase.Recording) RenderLocked();"
                 Replace="RenderLocked();" />
-    <MutateFile Condition="'$(Control)' == 'm8btnstarting'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8btnstarting'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="bool on = t.Phase == TakePhase.Recording || (t.Phase == TakePhase.Starting &amp;&amp; !t.StopRequested);"
                 Replace="bool on = t.Phase == TakePhase.Recording || t.Phase == TakePhase.Starting;" />
-    <MutateFile Condition="'$(Control)' == 'm8viewtick'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8viewtick'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="t.DeviceRunning ? t.StartTicks : null, elapsed"
                 Replace="null, elapsed" />
-    <MutateFile Condition="'$(Control)' == 'm8surface'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8surface'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="public long? SurfaceTicks(long? playbackTicks) =&gt; LiveTicks ?? playbackTicks;"
                 Replace="public long? SurfaceTicks(long? playbackTicks) =&gt; playbackTicks ?? LiveTicks;" />
-    <MutateFile Condition="'$(Control)' == 'm8finishfailed'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8finishfailed'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="DecideLocked(t, result.Duration, finishFailed: !result.Report.Finalised,"
                 Replace="DecideLocked(t, result.Duration, finishFailed: false," />
-    <MutateFile Condition="'$(Control)' == 'm8keptoffrecord'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8keptoffrecord'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="                t.KeptOffRecorded = 1;&#10;                try { _host.KeepOff(t.Page, t.Path); } catch { }&#10;                try { _host.Note(TakeCommit.KeptOffLine("
                 Replace="                t.KeptOffRecorded = 1;&#10;                try { _host.Note(TakeCommit.KeptOffLine(" />
-    <MutateFile Condition="'$(Control)' == 'm8shutdowncontent'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8shutdowncontent'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="takeHasContent: () =&gt; _host.HasContent(t.Path),"
                 Replace="takeHasContent: () =&gt; true," />
-    <MutateFile Condition="'$(Control)' == 'm8forget'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8forget'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="forgetTake: () =&gt; { lock (_lock) DecideLeftLocked(t); },"
                 Replace="forgetTake: () =&gt; { }," />
-    <MutateFile Condition="'$(Control)' == 'm8offui'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8offui'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="RunOffUi { get; init; } = f =&gt; Task.Run(f);"
                 Replace="RunOffUi { get; init; } = f =&gt; f();" />
     <MutateFile Condition="'$(Control)' == 'm8trashfind'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
@@ -809,7 +814,7 @@
     <MutateFile Condition="'$(Control)' == 'm8gonetold'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (page != null &amp;&amp; string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;"
                 Replace="if (page == null || string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;" />
-    <MutateFile Condition="'$(Control)' == 'm8applytick'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8applytick'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="done = TakeCommit.Apply(t.Page, t.Path, t.StartTicks,"
                 Replace="done = TakeCommit.Apply(t.Page, t.Path, 0," />
     <MutateFile Condition="'$(Control)' == 'm8devlost'" Source="$(AudioSrc)" Dest="$(AudioMut)"
@@ -818,10 +823,10 @@
     <MutateFile Condition="'$(Control)' == 'm8livegen'" Source="$(AudioSrc)" Dest="$(AudioMut)"
                 Find="            System.Threading.Volatile.Write(ref _liveGeneration, null);&#10;            _timer = null;"
                 Replace="            _timer = null;" />
-    <MutateFile Condition="'$(Control)' == 'm8shutdownowns'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8shutdownowns'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (t.ShutdownOwned != 0) return;   // a close or a session end decides this take, once, on this same stop"
                 Replace=";" />
-    <MutateFile Condition="'$(Control)' == 'm8shutdownset'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+    <MutateFile Condition="'$(Control)' == 'm8shutdownset'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="            t.ShutdownOwned = 1;&#10;"
                 Replace="&#10;" />
   </Target>
