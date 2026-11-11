@@ -91,6 +91,7 @@ internal sealed class LegacyDevice
         Box.Clear();
         Lib = new Library();
         CurPage = null;
+        W.Acts.RemoveAll(a => a.Dev == Name && !a.Acked);
     }
 
     public void Restart() { Crash(); Boot(); }
@@ -119,8 +120,6 @@ internal sealed class LegacyDevice
         Lg.LibraryStore.Save(Lib);
         Lg.LibraryStore.Flush();
         SavePending = false;
-        foreach (var a in W.Acts)
-            if (!a.Acked && a.Dev == Name) a.Saved = true;
         W.Acknowledge(this);
     }
 
@@ -278,6 +277,24 @@ internal sealed class LegacyDevice
         W.Record(this, "edit", "pg:" + page.Id, "name=" + name);
     }
 
+    public void RenameSection(Section sec, string name)
+    {
+        sec.Name = name; SavePending = true;
+        W.Record(this, "edit", "sec:" + sec.Id, "name=" + name);
+    }
+
+    public void RenameNotebook(Notebook nb, string name)
+    {
+        nb.Name = name; SavePending = true;
+        W.Record(this, "edit", "nb:" + nb.Id, "name=" + name);
+    }
+
+    public void EditComment(PageComment comment, string text)
+    {
+        comment.Text = text; SavePending = true;
+        W.Record(this, "edit", "cm:" + comment.Id, J(comment));
+    }
+
     public NotePage AddPage(Section sec, Guid id, string name)
     {
         var p = new NotePage { Id = id, Name = name, CreatedTicks = W.NextTicks() };
@@ -321,7 +338,7 @@ internal sealed class LegacyDevice
         var nb = NotebookOfSection(sec.Id)!;
         bool ok = Lg.LibraryStore.DeletePage(Lib, nb, sec, page);
         Lg.LibraryStore.Flush();
-        if (ok) { var a = W.Record(this, "del", "pg:" + page.Id, null); a.Saved = true; SavePending = false; W.Acknowledge(this); }
+        if (ok) { W.Record(this, "del", "pg:" + page.Id, null); SavePending = false; W.Acknowledge(this); }
         return ok;
     }
 
@@ -331,7 +348,7 @@ internal sealed class LegacyDevice
         var nb = NotebookOfSection(sec.Id)!;
         bool ok = Lg.LibraryStore.DeleteSection(Lib, nb, sec);
         Lg.LibraryStore.Flush();
-        if (ok) { var a = W.Record(this, "del", "sec:" + sec.Id, null); a.Saved = true; SavePending = false; W.Acknowledge(this); }
+        if (ok) { W.Record(this, "del", "sec:" + sec.Id, null); SavePending = false; W.Acknowledge(this); }
         return ok;
     }
 
@@ -340,7 +357,7 @@ internal sealed class LegacyDevice
         Enter();
         bool ok = Lg.LibraryStore.DeleteNotebook(Lib, nb);
         Lg.LibraryStore.Flush();
-        if (ok) { var a = W.Record(this, "del", "nb:" + nb.Id, null); a.Saved = true; SavePending = false; W.Acknowledge(this); }
+        if (ok) { W.Record(this, "del", "nb:" + nb.Id, null); SavePending = false; W.Acknowledge(this); }
         return ok;
     }
 
@@ -350,7 +367,7 @@ internal sealed class LegacyDevice
         var e = TrashEntryFor(containerId);
         if (e == null) return false;
         bool ok = Lg.LibraryStore.Restore(Lib, e.Id);
-        if (ok) { var a = W.Record(this, "add", (e.Kind == TrashItemKind.Page ? "pg:" : e.Kind == TrashItemKind.Section ? "sec:" : "nb:") + containerId, "restore"); a.Saved = true; SavePending = false; W.Acknowledge(this); }
+        if (ok) { W.Record(this, "add", (e.Kind == TrashItemKind.Page ? "pg:" : e.Kind == TrashItemKind.Section ? "sec:" : "nb:") + containerId, "restore"); SavePending = false; W.Acknowledge(this); }
         return ok;
     }
 

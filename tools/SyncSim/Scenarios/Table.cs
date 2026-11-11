@@ -116,6 +116,13 @@ internal static class Table
     public static int SafeSeeds = 150, FullSeeds = 150;
     public static string SoakNote = "";
 
+    public static readonly string[] RequiredFullActions =
+    [
+        "comment", "delpage", "draw", "edit", "erase", "merge",
+        "move", "movepage", "page", "perase", "rename", "restart",
+        "save", "shape", "sync", "tear", "text", "unflushed"
+    ];
+
     private static Result SoakRow(bool full)
     {
         int count = full ? FullSeeds : SafeSeeds;
@@ -130,10 +137,20 @@ internal static class Table
         var s = Soak.Run(full, full ? 5000 : 1000, count);
         var r = new Result();
         r.Check("exception", s.Exceptions == 0, s.FirstException);
-        r.Check("retry", !s.SeedFailedTwice && s.MaxRetriesPerSeed <= 1, $"soak retry limit exceeded: {s.FirstRetryFailure}");
+        bool retryOk = !s.SeedFailedTwice && s.MaxRetriesPerSeed <= 1 && !(s.Retries >= 3 && s.Retries > count * 0.02);
+        r.Check("retry", retryOk,
+            s.SeedFailedTwice ? $"at least one seed failed twice on transient file errors: {s.FirstRetryFailure}" :
+            s.MaxRetriesPerSeed > 1 ? "a seed retried more than once" :
+            s.Retries >= 3 && s.Retries > count * 0.02 ? $"{s.Retries} seeds retried (aggregate cap: >2% and >=3 of {count} seeds)" : "");
         r.Check("soak", s.Violating == 0, s.FirstViolation);
+        if (full)
+        {
+            var missing = RequiredFullActions.Where(k => !s.ActionCounts.TryGetValue(k, out var c) || c == 0).ToList();
+            r.Check("actions", missing.Count == 0, missing.Count == 0 ? "" : $"actions never executed: {string.Join(", ", missing)}");
+            r.Note($"actions: {string.Join(", ", s.ActionCounts.Select(kv => $"{kv.Key}={kv.Value}"))}");
+        }
         if (s.Transient > 0) r.Note($"{s.Transient} seed(s) hit a transient file error and were retried once ({s.FirstTransient})");
-        r.Note($"{(full ? "FULL" : "SAFE")} soak: {s.Seeds} seeds, {s.Violating} violating, {s.Exceptions} exceptions, {sw.Elapsed.TotalSeconds:0.0}s; by check: " +
+        r.Note($"{(full ? "FULL" : "SAFE")} soak: {s.Seeds} seeds, {s.Violating} violating, {s.Exceptions} exceptions, {s.Retries} retries, {sw.Elapsed.TotalSeconds:0.0}s; by check: " +
                (s.ByCheck.Count == 0 ? "none" : string.Join(", ", s.ByCheck.Select(kv => $"{kv.Key}={kv.Value}"))));
         return r;
     }

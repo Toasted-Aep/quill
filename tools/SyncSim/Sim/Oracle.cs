@@ -124,19 +124,18 @@ internal static class Oracle
         var run = devs.Where(d => d.Running).ToList();
         var lost = new List<string>(); var res = new List<string>();
 
-        // Gate: if actions were saved on a running device, they must be acknowledged.
-        // A broken Acknowledge (e.g. argon-M4-world-ack) leaves actions unacknowledged after Save.
-        foreach (var a in w.Acts)
+        foreach (var g in w.Acts.GroupBy(a => a.Key))
         {
-            if (a.Saved && !a.Acked)
-                lost.Add($"{a.Key} on {a.Dev} was saved but never acknowledged");
-        }
-
-        foreach (var g in w.Acts.Where(a => a.Acked).GroupBy(a => a.Key))
-        {
-            var last = g.OrderBy(a => a.AckSeq).ThenBy(a => a.Seq).Last();
+            var acts = g.ToList();
+            var last = acts.OrderBy(a => a.AckSeq).ThenBy(a => a.Seq).Last();
             foreach (var d in run)
             {
+                if (run.Any(x => x.Name == last.Dev) && !last.Acked)
+                {
+                    lost.Add($"{g.Key} on {last.Dev} was never acknowledged");
+                    break;
+                }
+
                 bool present = Present(d, g.Key);
                 if (last.Kind == "del" && present) res.Add($"{g.Key} on {d.Name}");
                 else if (last.Kind != "del" && !present) lost.Add($"{g.Key} on {d.Name}");
@@ -158,28 +157,49 @@ internal static class Oracle
                     else if (prefix == "pg")
                     {
                         var pg = d.PageById(id);
-                        if (pg != null && last.Json.StartsWith("name="))
+                        if (pg != null)
                         {
-                            var expected = last.Json["name=".Length..];
-                            if (pg.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{pg.Name}')");
+                            if (last.Json.StartsWith("name="))
+                            {
+                                var expected = last.Json["name=".Length..];
+                                if (pg.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{pg.Name}')");
+                            }
+                            else if (last.Json.StartsWith("{") && JsonSerializer.Deserialize<NotePage>(last.Json) is { } exp)
+                            {
+                                if (pg.Name != exp.Name) lost.Add($"{g.Key} on {d.Name} (expected '{exp.Name}', got '{pg.Name}')");
+                            }
                         }
                     }
                     else if (prefix == "sec")
                     {
                         var sec = d.SecById(id);
-                        if (sec != null && last.Json.StartsWith("name="))
+                        if (sec != null)
                         {
-                            var expected = last.Json["name=".Length..];
-                            if (sec.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{sec.Name}')");
+                            if (last.Json.StartsWith("name="))
+                            {
+                                var expected = last.Json["name=".Length..];
+                                if (sec.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{sec.Name}')");
+                            }
+                            else if (last.Json.StartsWith("{") && JsonSerializer.Deserialize<Section>(last.Json) is { } exp)
+                            {
+                                if (sec.Name != exp.Name) lost.Add($"{g.Key} on {d.Name} (expected '{exp.Name}', got '{sec.Name}')");
+                            }
                         }
                     }
                     else if (prefix == "nb")
                     {
                         var nb = d.NbById(id);
-                        if (nb != null && last.Json.StartsWith("name="))
+                        if (nb != null)
                         {
-                            var expected = last.Json["name=".Length..];
-                            if (nb.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{nb.Name}')");
+                            if (last.Json.StartsWith("name="))
+                            {
+                                var expected = last.Json["name=".Length..];
+                                if (nb.Name != expected) lost.Add($"{g.Key} on {d.Name} (expected '{expected}', got '{nb.Name}')");
+                            }
+                            else if (last.Json.StartsWith("{") && JsonSerializer.Deserialize<Notebook>(last.Json) is { } exp)
+                            {
+                                if (nb.Name != exp.Name) lost.Add($"{g.Key} on {d.Name} (expected '{exp.Name}', got '{nb.Name}')");
+                            }
                         }
                     }
                 }

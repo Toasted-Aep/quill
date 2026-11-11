@@ -16,7 +16,6 @@ internal sealed class Act
     public string Kind = "";      // add | edit | del
     public string Key = "";       // st:<id>, sh:<id>, tx:<id>, cm:<id>, pg:<id>
     public string? Json;          // the element as it should look after the action (add, edit)
-    public bool Saved;
     public bool Acked;
     public int AckSeq;
     public override string ToString() => $"#{Seq} {Dev} {Kind} {Key}{(Acked ? $" (acked #{AckSeq})" : "")}";

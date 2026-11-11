@@ -24,10 +24,12 @@ internal static class Tests
     {
         var c = new Ctx("BL01");
         var e = Id(c, "e1");
-        c.A.Draw(c.Page(c.A, c.P1), e, 100, 100);
+        var st = c.A.Draw(c.Page(c.A, c.P1), e, 100, 100);
+        c.A.MoveStroke(c.Page(c.A, c.P1), st, 10, 0);
         c.A.Save();
         c.Finish();
-        c.R.Check("lost", c.Bd.FindStroke(e) != null, "B never got A's new stroke");
+        var bStroke = c.Bd.FindStroke(e);
+        c.R.Check("lost", bStroke != null && bStroke.Points[0].X == 110, "B never got A's moved stroke");
         return c.R;
     }
 
@@ -49,18 +51,22 @@ internal static class Tests
         var c = new Ctx("BL03");
         var a = c.A;
         a.RenamePage(c.Page(a, c.P1), "P1 renamed");
+        a.RenameSection(a.SecById(c.S1)!, "S1 renamed");
         var p5 = a.AddPage(a.SecById(c.S1)!, Id(c, "p5"), "P5");
         a.Draw(p5, Id(c, "e5"), 10, 10);
         var s4 = a.AddSection(a.NbById(c.N1)!, Id(c, "s4"), "S4");
         a.AddPage(s4, Id(c, "p6"), "P6");
         var n3 = a.AddNotebook(Id(c, "n3"), "Notebook 3");
+        a.RenameNotebook(n3, "N3 renamed");
         var s5 = a.AddSection(n3, Id(c, "s5"), "S5");
         a.AddPage(s5, Id(c, "p7"), "P7");
         a.Save();
         c.Finish();
         var b = c.Bd;
-        c.R.Check("lost", b.PageById(c.P1)!.Name == "P1 renamed" && b.PageById(Id(c, "p5")) != null && b.FindStroke(Id(c, "e5")) != null
-            && b.SecById(Id(c, "s4")) != null && b.PageById(Id(c, "p6")) != null && b.NbById(Id(c, "n3")) != null && b.PageById(Id(c, "p7")) != null,
+        c.R.Check("lost", b.PageById(c.P1)!.Name == "P1 renamed" && b.SecById(c.S1)!.Name == "S1 renamed"
+            && b.PageById(Id(c, "p5")) != null && b.FindStroke(Id(c, "e5")) != null
+            && b.SecById(Id(c, "s4")) != null && b.PageById(Id(c, "p6")) != null
+            && b.NbById(Id(c, "n3")) != null && b.NbById(Id(c, "n3"))!.Name == "N3 renamed" && b.PageById(Id(c, "p7")) != null,
             "a rename or a new notebook, section or page did not reach B");
         return c.R;
     }
@@ -84,10 +90,16 @@ internal static class Tests
     {
         var c = new Ctx("BL05");
         c.A.Draw(c.Page(c.A, c.P1), Id(c, "ea"), 100, 100);
+        c.A.MoveStroke(c.Page(c.A, c.P1), c.A.FindStroke(c.St1)!, 15, 0);
         c.Bd.AddShape(c.Page(c.Bd, c.P2), Id(c, "hb"), 7, 7);
+        c.Bd.RecolourShape(c.Bd.FindShape(c.Sh1)!, "#ff0000");
         c.A.Save(); c.Bd.Save();
         c.Finish();
-        c.R.Check("lost", c.Bd.FindStroke(Id(c, "ea")) != null && c.A.FindShape(Id(c, "hb")) != null, "an edit made on the other device is missing");
+        var bSt1 = c.Bd.FindStroke(c.St1);
+        var aSh1 = c.A.FindShape(c.Sh1);
+        c.R.Check("lost", c.Bd.FindStroke(Id(c, "ea")) != null && c.A.FindShape(Id(c, "hb")) != null
+            && bSt1 != null && bSt1.Points[0].X == 25 && aSh1 != null && aSh1.Color == "#ff0000",
+            "an edit made on the other device is missing or wrong");
         return c.R;
     }
 
