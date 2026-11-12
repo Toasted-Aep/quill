@@ -483,8 +483,9 @@ public class NotePage
     // and an existing page (whose JSON has no such key) keeps today's look.
     public double GridOpacity { get; set; } = 1;
     // Isometric / Triangle grids only: axis tilt in degrees off horizontal.
-    // 30 is the isometric standard and is ignored by every other grid kind.
-    public double GridAngle { get; set; } = 30;
+    // Zero means unset and resolves to GridSpec.DefaultAngle(kind) (30 for
+    // isometric, 60 for triangle); any saved positive angle is kept as-is.
+    public double GridAngle { get; set; }
     // ---- CONCEPTS-REF 12: the grid editor's own settings ------------------
     // Every one of these is WhenWritingDefault AND zero-means-unset (zero is not
     // a legal value for any of them), so a page written before 12 existed costs

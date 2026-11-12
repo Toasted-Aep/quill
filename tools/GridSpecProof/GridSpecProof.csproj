@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>GridSpecProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GridSpecSrc Condition="'$(GridSpecSrc)' == ''">..\..\src\Quill\Services\GridSpec.cs</GridSpecSrc>
+    <GridLatticeSrc Condition="'$(GridLatticeSrc)' == ''">..\..\src\Quill\Services\GridLattice.cs</GridLatticeSrc>
+    <NoteModelsSrc Condition="'$(NoteModelsSrc)' == ''">..\..\src\Quill\Models\NoteModels.cs</NoteModelsSrc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="$(NoteModelsSrc)" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="$(GridSpecSrc)" Link="GridSpec.cs" />
+    <Compile Include="$(GridLatticeSrc)" Link="GridLattice.cs" />
+  </ItemGroup>
+
+</Project>

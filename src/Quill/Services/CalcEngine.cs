@@ -36,7 +36,7 @@ public static class CalcEngine
         try
         {
             _s = expr.Replace("×", "*").Replace("÷", "/").Replace("−", "-")
-                     .Replace("π", "pi").Replace("√", "sqrt").Replace("∛", "cbrt");
+                     .Replace("π", "pi");
             _i = 0;
             _deg = degrees;
             double v = ParseExpr();
@@ -92,6 +92,13 @@ public static class CalcEngine
         return v;
     }
 
+    private static bool PrevWasNumber()
+    {
+        int k = _i - 1;
+        while (k >= 0 && char.IsWhiteSpace(_s[k])) k--;
+        return k >= 0 && (char.IsDigit(_s[k]) || _s[k] == '.');
+    }
+
     private static double ParseTerm()
     {
         double v = ParseFactor();
@@ -101,9 +108,10 @@ public static class CalcEngine
             if (c == '*') { _i++; v *= ParseFactor(); }
             else if (c == '/') { _i++; v /= ParseFactor(); }
             else if (Match("mod")) { v %= ParseFactor(); }
-            else if (c == '(' || char.IsLetter(c) || char.IsDigit(c) || c == '.')
+            else if (c == '(' || char.IsLetter(c) || c == '√' || c == '∛' ||
+                     ((char.IsDigit(c) || c == '.') && !PrevWasNumber()))
             {
-                // implicit multiplication: 2pi, 2(3+1), 2sin(x)
+                // implicit multiplication: 2pi, 2(3+1), 2sin(x), 2√9, (2)3, pi2, x2, 2pi3, e2
                 v *= ParseFactor();
             }
             else break;
@@ -171,13 +179,40 @@ public static class CalcEngine
         {
             _i++;
             double v = ParseExpr();
-            if (Peek() == ')') _i++;
+            char close = Peek();
+            if (close == '\0') throw new Exception("Missing )");
+            if (close != ')') throw new Exception("Unexpected input");
+            _i++;
             return v;
+        }
+        if (c == '√' || c == '∛')
+        {
+            _i++;
+            char next = Peek();
+            if (next != '(' && !char.IsDigit(next) && next != '.' && next != '√' && next != '∛')
+                throw new Exception(next == '\0' ? "Unexpected end" : $"Unexpected '{next}'");
+            double a = ParsePrimary();
+            return c == '√' ? Math.Sqrt(a) : Math.Cbrt(a);
         }
         if (char.IsDigit(c) || c == '.')
         {
             int start = _i;
-            while (_i < _s.Length && (char.IsDigit(_s[_i]) || _s[_i] == '.')) _i++;
+            bool hasDigit = false;
+            while (_i < _s.Length && (char.IsDigit(_s[_i]) || _s[_i] == '.'))
+            {
+                if (char.IsDigit(_s[_i])) hasDigit = true;
+                _i++;
+            }
+            if (hasDigit && _i < _s.Length && (_s[_i] == 'e' || _s[_i] == 'E'))
+            {
+                int exp = _i + 1;
+                if (exp < _s.Length && (_s[exp] == '+' || _s[exp] == '-')) exp++;
+                if (exp < _s.Length && char.IsDigit(_s[exp]))
+                {
+                    _i = exp;
+                    while (_i < _s.Length && char.IsDigit(_s[_i])) _i++;
+                }
+            }
             return double.Parse(_s[start.._i], CultureInfo.InvariantCulture);
         }
         if (Match("pi")) return Math.PI;
@@ -191,7 +226,10 @@ public static class CalcEngine
                 {
                     _i++;
                     double a = ParseExpr();
-                    if (Peek() == ')') _i++;
+                    char close = Peek();
+                    if (close == '\0') throw new Exception("Missing )");
+                    if (close != ')') throw new Exception("Unexpected input");
+                    _i++;
                     return ApplyFunc(f, a);
                 }
                 _i = save;
@@ -396,6 +434,7 @@ public static class ProgCalc
         if (MatchSym("~")) return ~ParseUnary();
         if (MatchWord("not")) return ~ParseUnary();
         if (MatchSym("-") || MatchSym("−")) return -ParseUnary();
+        if (MatchSym("+")) return ParseUnary();
         return ParsePrimary();
     }
 
@@ -408,7 +447,9 @@ public static class ProgCalc
             _i++;
             long v = ParseOr();
             SkipWs();
-            if (_i < _s.Length && _s[_i] == ')') _i++;
+            if (_i >= _s.Length) throw new Exception("Missing )");
+            if (_s[_i] != ')') throw new Exception("Unexpected input");
+            _i++;
             return v;
         }
         int start = _i;

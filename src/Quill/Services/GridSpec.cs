@@ -91,8 +91,13 @@ public sealed class GridSpec
     public double Opacity { get; set; } = 1;
     /// <summary>null = Automatic (§12.2: "adapts to your background color").</summary>
     public string? Colour { get; set; }
-    /// <summary>Isometric axis tilt.</summary>
-    public double Angle { get; set; } = 30;
+    private double? _angle;
+    /// <summary>Isometric / triangle axis tilt.</summary>
+    public double Angle
+    {
+        get => _angle ?? DefaultAngle(Kind);
+        set => _angle = value;
+    }
     /// <summary>Vanishing lines per point (§12.3's Density caption).</summary>
     public int Density { get; set; } = 24;
     /// <summary>false = Landscape. Only ever read by a kind whose page carries
@@ -136,7 +141,7 @@ public sealed class GridSpec
     /// so "unset" and "default" are the same answer and no migration is needed.</summary>
     public static GridSpec FromPage(NotePage? p, GridKind kind)
     {
-        var s = new GridSpec { Kind = kind };
+        var s = new GridSpec { Kind = kind, Angle = DefaultAngle(kind) };
         if (p == null) return s;
         s.Preset = string.IsNullOrEmpty(p.GridPreset) ? "Custom" : p.GridPreset!;
         s.Spacing = p.GridSpacing > 0 ? p.GridSpacing : 32;
