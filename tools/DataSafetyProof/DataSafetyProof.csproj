@@ -759,7 +759,7 @@
                 Replace="            t.KeptOffRecorded = 1;&#10;            t.Outcome = TakeOutcome.KeptOff;" />
     <MutateFile Condition="'$(Control)' == 'm8startedonce'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (System.Threading.Interlocked.Exchange(ref t.StartHandled, 1) != 0) return;"
-                Replace=";" />
+                Replace="System.Threading.Interlocked.Exchange(ref t.StartHandled, 1);" />
     <MutateFile Condition="'$(Control)' == 'm8failedfile'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (!t.OccupiedBefore) DiscardFailedStartFile(t.Path);"
                 Replace=";" />
@@ -819,7 +819,7 @@
                 Replace="done = TakeCommit.Apply(t.Page, t.Path, 0," />
     <MutateFile Condition="'$(Control)' == 'm8devlost'" Source="$(AudioSrc)" Dest="$(AudioMut)"
                 Find="if (!ReferenceEquals(System.Threading.Volatile.Read(ref _liveGeneration), generation)) return;"
-                Replace="if (false) return;" />
+                Replace="if (System.Environment.ProcessId &lt; 0) return;" />
     <MutateFile Condition="'$(Control)' == 'm8livegen'" Source="$(AudioSrc)" Dest="$(AudioMut)"
                 Find="            System.Threading.Volatile.Write(ref _liveGeneration, null);&#10;            _timer = null;"
                 Replace="            _timer = null;" />
