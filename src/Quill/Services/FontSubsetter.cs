@@ -25,6 +25,9 @@ public class FontSubsetInfo
     public short CapHeight { get; set; } = 800;
     public int[] FontBBox { get; set; } = { -1000, -1000, 2000, 2000 };
     public short ItalicAngle { get; set; } = 0;
+    public bool IsFixedPitch { get; set; }
+    public bool IsItalic { get; set; }
+    public bool IsSymbolic { get; set; }
     public bool IsSyntheticBold { get; set; }
     public bool IsSyntheticItalic { get; set; }
     public Dictionary<int, ushort> CodePointToGid { get; set; } = new();
@@ -298,11 +301,15 @@ public static class FontSubsetter
         return widths;
     }
 
-    public static FontSubsetInfo? CreateSubset(ResolvedFont resolved, IEnumerable<int> codePoints)
+    public static FontSubsetInfo? CreateSubset(ResolvedFont resolved, IEnumerable<int> codePoints) =>
+        CreateSubset(resolved, codePoints, null);
+
+    internal static FontSubsetInfo? CreateSubset(ResolvedFont resolved, IEnumerable<int> codePoints, TrueTypeFont? preloadedTtf)
     {
         try
         {
-            var ttf = TrueTypeFont.Load(resolved.FilePath, resolved.FaceIndex);
+            var ttf = preloadedTtf ?? TrueTypeFont.Load(resolved.FilePath, resolved.FaceIndex);
+            if (!ttf.HasTrueTypeOutlines) return null;
             return ttf.BuildSubset(resolved, codePoints);
         }
         catch
@@ -314,6 +321,7 @@ public static class FontSubsetter
 
 internal class TrueTypeFont
 {
+    public uint SfntVersion { get; private set; } = 0x00010000;
     public ushort UnitsPerEm { get; private set; } = 2048;
     public short XMin { get; private set; } = -1000;
     public short YMin { get; private set; } = -1000;
@@ -329,6 +337,16 @@ internal class TrueTypeFont
     public string FamilyName { get; private set; } = "";
     public short CapHeight { get; private set; } = 800;
     public short ItalicAngle { get; private set; } = 0;
+    public bool IsFixedPitch { get; private set; }
+    public bool IsItalic { get; private set; }
+    public bool IsSymbolic { get; private set; }
+
+    public bool HasTrueTypeOutlines =>
+        SfntVersion != 0x4F54544Fu && // not 'OTTO' (CFF OpenType)
+        _tables.ContainsKey("glyf") &&
+        _tables.ContainsKey("loca") &&
+        !_tables.ContainsKey("CFF ") &&
+        !_tables.ContainsKey("CFF2");
 
     private readonly byte[] _rawFontData;
     private readonly Dictionary<string, (uint Offset, uint Length)> _tables = new(StringComparer.Ordinal);
@@ -354,28 +372,34 @@ internal class TrueTypeFont
 
     private void Parse(int faceIndex)
     {
+        if (_rawFontData.Length < 12) return;
         uint fontStart = 0;
         string sig = ReadTag(_rawFontData, 0);
         if (sig == "ttcf")
         {
             uint numFonts = ReadU32(_rawFontData, 8);
-            if (faceIndex >= numFonts) faceIndex = 0;
+            if (faceIndex < 0 || faceIndex >= numFonts) faceIndex = 0;
+            if (12 + faceIndex * 4 + 4 > _rawFontData.Length) return;
             fontStart = ReadU32(_rawFontData, (int)(12 + faceIndex * 4));
         }
+        if ((long)fontStart + 12 > _rawFontData.Length) return;
 
+        SfntVersion = ReadU32(_rawFontData, (int)fontStart);
         ushort numTables = ReadU16(_rawFontData, (int)fontStart + 4);
         int tableDir = (int)fontStart + 12;
         for (int i = 0; i < numTables; i++)
         {
             int off = tableDir + i * 16;
+            if (off + 16 > _rawFontData.Length) break;
             string tag = ReadTag(_rawFontData, off);
             uint tOff = ReadU32(_rawFontData, off + 8);
             uint tLen = ReadU32(_rawFontData, off + 12);
             _tables[tag] = (tOff, tLen);
         }
 
+        ushort macStyle = 0;
         // head
-        if (_tables.TryGetValue("head", out var headRec))
+        if (_tables.TryGetValue("head", out var headRec) && (long)headRec.Offset + 54 <= _rawFontData.Length)
         {
             int h = (int)headRec.Offset;
             UnitsPerEm = ReadU16(_rawFontData, h + 18);
@@ -384,11 +408,12 @@ internal class TrueTypeFont
             YMin = ReadI16(_rawFontData, h + 38);
             XMax = ReadI16(_rawFontData, h + 40);
             YMax = ReadI16(_rawFontData, h + 42);
+            macStyle = ReadU16(_rawFontData, h + 44);
             IndexToLocFormat = ReadI16(_rawFontData, h + 50);
         }
 
         // hhea
-        if (_tables.TryGetValue("hhea", out var hheaRec))
+        if (_tables.TryGetValue("hhea", out var hheaRec) && (long)hheaRec.Offset + 36 <= _rawFontData.Length)
         {
             int hh = (int)hheaRec.Offset;
             Ascender = ReadI16(_rawFontData, hh + 4);
@@ -398,7 +423,7 @@ internal class TrueTypeFont
         }
 
         // maxp
-        if (_tables.TryGetValue("maxp", out var maxpRec))
+        if (_tables.TryGetValue("maxp", out var maxpRec) && (long)maxpRec.Offset + 6 <= _rawFontData.Length)
         {
             NumGlyphs = ReadU16(_rawFontData, (int)maxpRec.Offset + 4);
         }
@@ -448,41 +473,51 @@ internal class TrueTypeFont
         _glyphOffsets = glyphOffsetsList;
 
         // cmap
-        if (_tables.TryGetValue("cmap", out var cmapRec))
+        bool hasUnicodeCmap = false;
+        bool hasSymbolCmap = false;
+        if (_tables.TryGetValue("cmap", out var cmapRec) && (long)cmapRec.Offset + 4 <= _rawFontData.Length)
         {
             int cOff = (int)cmapRec.Offset;
             ushort subTables = ReadU16(_rawFontData, cOff + 2);
             for (int i = 0; i < subTables; i++)
             {
+                if (cOff + 4 + i * 8 + 8 > _rawFontData.Length) break;
                 ushort plat = ReadU16(_rawFontData, cOff + 4 + i * 8);
                 ushort enc = ReadU16(_rawFontData, cOff + 6 + i * 8);
                 uint subOff = ReadU32(_rawFontData, cOff + 8 + i * 8);
                 int sPos = (int)(cOff + subOff);
+                if (sPos + 2 > _rawFontData.Length) continue;
                 ushort fmt = ReadU16(_rawFontData, sPos);
 
-                if (fmt == 4 && (plat == 0 || (plat == 3 && enc == 1)) && _cmapFmt4.Count == 0)
+                if (plat == 3 && enc == 0) hasSymbolCmap = true;
+                if (plat == 0 || (plat == 3 && (enc == 1 || enc == 10))) hasUnicodeCmap = true;
+
+                if (fmt == 4 && (plat == 0 || (plat == 3 && enc == 1)) && _cmapFmt4.Count == 0 && sPos + 14 <= _rawFontData.Length)
                 {
                     ushort segCount = (ushort)(ReadU16(_rawFontData, sPos + 6) / 2);
                     int endCountPos = sPos + 14;
                     int startCountPos = endCountPos + segCount * 2 + 2;
                     int idDeltaPos = startCountPos + segCount * 2;
                     int idRangeOffsetPos = idDeltaPos + segCount * 2;
-
-                    for (int s = 0; s < segCount; s++)
+                    if (idRangeOffsetPos + segCount * 2 <= _rawFontData.Length)
                     {
-                        ushort endC = ReadU16(_rawFontData, endCountPos + s * 2);
-                        ushort startC = ReadU16(_rawFontData, startCountPos + s * 2);
-                        short delta = (short)ReadU16(_rawFontData, idDeltaPos + s * 2);
-                        ushort rangeOff = ReadU16(_rawFontData, idRangeOffsetPos + s * 2);
-                        long addr = idRangeOffsetPos + s * 2;
-                        _cmapFmt4.Add((startC, endC, (ushort)delta, rangeOff, addr));
+                        for (int s = 0; s < segCount; s++)
+                        {
+                            ushort endC = ReadU16(_rawFontData, endCountPos + s * 2);
+                            ushort startC = ReadU16(_rawFontData, startCountPos + s * 2);
+                            short delta = (short)ReadU16(_rawFontData, idDeltaPos + s * 2);
+                            ushort rangeOff = ReadU16(_rawFontData, idRangeOffsetPos + s * 2);
+                            long addr = idRangeOffsetPos + s * 2;
+                            _cmapFmt4.Add((startC, endC, (ushort)delta, rangeOff, addr));
+                        }
                     }
                 }
-                else if (fmt == 12 && (plat == 0 || (plat == 3 && enc == 10)) && _cmapFmt12.Count == 0)
+                else if (fmt == 12 && (plat == 0 || (plat == 3 && enc == 10)) && _cmapFmt12.Count == 0 && sPos + 16 <= _rawFontData.Length)
                 {
                     uint nGroups = ReadU32(_rawFontData, sPos + 12);
                     for (int g = 0; g < nGroups; g++)
                     {
+                        if (sPos + 16 + g * 12 + 12 > _rawFontData.Length) break;
                         uint sC = ReadU32(_rawFontData, sPos + 16 + g * 12);
                         uint eC = ReadU32(_rawFontData, sPos + 20 + g * 12);
                         uint sG = ReadU32(_rawFontData, sPos + 24 + g * 12);
@@ -491,9 +526,10 @@ internal class TrueTypeFont
                 }
             }
         }
+        IsSymbolic = hasSymbolCmap && !hasUnicodeCmap;
 
         // name
-        if (_tables.TryGetValue("name", out var nameRec))
+        if (_tables.TryGetValue("name", out var nameRec) && (long)nameRec.Offset + 6 <= _rawFontData.Length)
         {
             int nOff = (int)nameRec.Offset;
             ushort count = ReadU16(_rawFontData, nOff + 2);
@@ -502,38 +538,49 @@ internal class TrueTypeFont
             for (int r = 0; r < count; r++)
             {
                 int recPos = nOff + 6 + r * 12;
+                if (recPos + 12 > _rawFontData.Length) break;
                 ushort plat = ReadU16(_rawFontData, recPos);
                 ushort enc = ReadU16(_rawFontData, recPos + 2);
                 ushort nameId = ReadU16(_rawFontData, recPos + 6);
                 ushort len = ReadU16(_rawFontData, recPos + 8);
                 ushort off = ReadU16(_rawFontData, recPos + 10);
 
-                if (nameId is 1 or 6)
+                if (nameId is 1 or 6 && (long)storage + off + len <= _rawFontData.Length)
                 {
                     byte[] raw = new byte[len];
                     Array.Copy(_rawFontData, storage + off, raw, 0, len);
                     string val = (plat == 3 || plat == 0)
                         ? Encoding.BigEndianUnicode.GetString(raw)
                         : Encoding.Latin1.GetString(raw);
+                    string trimmed = val.Trim();
 
-                    if (nameId == 6 && string.IsNullOrEmpty(PostScriptName)) PostScriptName = val.Trim();
-                    if (nameId == 1 && string.IsNullOrEmpty(FamilyName)) FamilyName = val.Trim();
+                    if (nameId == 6 && !string.IsNullOrEmpty(trimmed) && (plat == 3 || string.IsNullOrEmpty(PostScriptName)))
+                        PostScriptName = trimmed;
+                    if (nameId == 1 && !string.IsNullOrEmpty(trimmed) && (plat == 3 || string.IsNullOrEmpty(FamilyName)))
+                        FamilyName = trimmed;
                 }
             }
         }
 
         // OS/2
-        if (_tables.TryGetValue("OS/2", out var os2Rec) && os2Rec.Length >= 90)
+        ushort fsSelection = 0;
+        if (_tables.TryGetValue("OS/2", out var os2Rec) && (long)os2Rec.Offset + 64 <= _rawFontData.Length)
         {
-            CapHeight = ReadI16(_rawFontData, (int)os2Rec.Offset + 88);
+            fsSelection = ReadU16(_rawFontData, (int)os2Rec.Offset + 62);
+            if (os2Rec.Length >= 90 && (long)os2Rec.Offset + 90 <= _rawFontData.Length)
+                CapHeight = ReadI16(_rawFontData, (int)os2Rec.Offset + 88);
         }
 
         // post
-        if (_tables.TryGetValue("post", out var postRec) && postRec.Length >= 8)
+        if (_tables.TryGetValue("post", out var postRec) && (long)postRec.Offset + 8 <= _rawFontData.Length)
         {
             short mantissa = ReadI16(_rawFontData, (int)postRec.Offset + 4);
             ItalicAngle = mantissa;
+            if (postRec.Length >= 16 && (long)postRec.Offset + 16 <= _rawFontData.Length)
+                IsFixedPitch = ReadU32(_rawFontData, (int)postRec.Offset + 12) != 0;
         }
+
+        IsItalic = ItalicAngle != 0 || (macStyle & 2) != 0 || (fsSelection & 1) != 0;
 
         if (string.IsNullOrEmpty(PostScriptName)) PostScriptName = FamilyName.Replace(" ", "");
         if (string.IsNullOrEmpty(PostScriptName)) PostScriptName = "CustomFont";
@@ -650,19 +697,38 @@ internal class TrueTypeFont
         return components;
     }
 
-    public FontSubsetInfo BuildSubset(ResolvedFont resolved, IEnumerable<int> requestedCodePoints)
+    public FontSubsetInfo? BuildSubset(ResolvedFont resolved, IEnumerable<int> requestedCodePoints)
     {
-        // 1. Gather all required glyph IDs (0 is always included)
-        var usedCodePoints = new List<int>();
-        var requiredGids = new HashSet<ushort> { 0 };
-        var cpToOldGid = new Dictionary<int, ushort>();
+        if (!HasTrueTypeOutlines) return null;
 
+        // 1. Gather distinct valid Unicode code points and required source glyph IDs (0 is always included)
+        var distinctCodePoints = new List<int>();
+        var seenCps = new HashSet<int>();
         foreach (var cp in requestedCodePoints)
         {
+            if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) continue;
+            if (seenCps.Add(cp)) distinctCodePoints.Add(cp);
+        }
+        distinctCodePoints.Sort();
+
+        var requiredGids = new HashSet<ushort> { 0 };
+        var cpToOldGid = new Dictionary<int, ushort>();
+        var cpsByOldGid = new Dictionary<ushort, List<int>>();
+
+        foreach (var cp in distinctCodePoints)
+        {
             ushort gid = GetGlyphId(cp);
-            usedCodePoints.Add(cp);
             cpToOldGid[cp] = gid;
             requiredGids.Add(gid);
+            if (gid != 0)
+            {
+                if (!cpsByOldGid.TryGetValue(gid, out var list))
+                {
+                    list = new List<int>();
+                    cpsByOldGid[gid] = list;
+                }
+                list.Add(cp);
+            }
         }
 
         // 2. Closure over composite components
@@ -679,15 +745,34 @@ internal class TrueTypeFont
             }
         }
 
-        // 3. Renumber glyphs: 0 stays 0, remainder sorted
-        var oldToNew = new Dictionary<ushort, ushort>();
+        // 3. Renumber glyphs: 0 stays 0. Each non-zero code point gets its own subset GID
+        //    (duplicating the outline when multiple code points share one source glyph, e.g. U+0020 and U+00A0),
+        //    so ToUnicode never collides on shared spaces.
+        var oldToNew = new Dictionary<ushort, ushort> { [0] = 0 };
         var newToOld = new List<ushort> { 0 };
-        oldToNew[0] = 0;
+        var cpToNewGid = new Dictionary<int, ushort>();
+
+        foreach (var cp in distinctCodePoints)
+        {
+            if (cpToOldGid[cp] == 0) cpToNewGid[cp] = 0;
+        }
 
         foreach (var oldGid in requiredGids.Where(g => g != 0).OrderBy(g => g))
         {
-            oldToNew[oldGid] = (ushort)newToOld.Count;
+            ushort canonicalGid = (ushort)newToOld.Count;
+            oldToNew[oldGid] = canonicalGid;
             newToOld.Add(oldGid);
+
+            if (cpsByOldGid.TryGetValue(oldGid, out var cps))
+            {
+                cpToNewGid[cps[0]] = canonicalGid;
+                for (int k = 1; k < cps.Count; k++)
+                {
+                    ushort extraGid = (ushort)newToOld.Count;
+                    newToOld.Add(oldGid);
+                    cpToNewGid[cps[k]] = extraGid;
+                }
+            }
         }
 
         ushort subsetGlyphCount = (ushort)newToOld.Count;
@@ -805,7 +890,7 @@ internal class TrueTypeFont
         WriteI16(headTableBytes, 50, 1); // indexToLocFormat = 1 (32-bit offsets)
 
         // 9. Build cmap table (Format 4 Unicode BMP + optional Format 12)
-        byte[] cmapTableBytes = BuildCmapTable(usedCodePoints, cpToOldGid, oldToNew);
+        byte[] cmapTableBytes = BuildCmapTable(distinctCodePoints, cpToNewGid);
 
         // 10. Assemble font tables in alphabetical order
         var finalTables = new (string Tag, byte[] Data)[]
@@ -887,8 +972,8 @@ internal class TrueTypeFont
         var info = new FontSubsetInfo
         {
             FontBytes = completeFont,
-            PostScriptName = resolved.PostScriptName,
-            FamilyName = resolved.FamilyName,
+            PostScriptName = !string.IsNullOrEmpty(PostScriptName) ? PostScriptName : resolved.PostScriptName,
+            FamilyName = !string.IsNullOrEmpty(FamilyName) ? FamilyName : resolved.FamilyName,
             UnitsPerEm = UnitsPerEm,
             Ascent = (short)Math.Round((double)Ascender * 1000 / UnitsPerEm),
             Descent = (short)Math.Round((double)Descender * 1000 / UnitsPerEm),
@@ -901,6 +986,9 @@ internal class TrueTypeFont
                 (int)Math.Round((double)YMax * 1000 / UnitsPerEm)
             },
             ItalicAngle = ItalicAngle,
+            IsFixedPitch = IsFixedPitch,
+            IsItalic = IsItalic,
+            IsSymbolic = IsSymbolic,
             IsSyntheticBold = resolved.IsSyntheticBold,
             IsSyntheticItalic = resolved.IsSyntheticItalic
         };
@@ -911,10 +999,10 @@ internal class TrueTypeFont
             info.GidToWidth[(ushort)i] = GetPdfWidth(oldGid);
         }
 
-        foreach (var cp in usedCodePoints)
+        foreach (var cp in distinctCodePoints)
         {
             ushort oldGid = cpToOldGid[cp];
-            ushort newGid = oldToNew[oldGid];
+            ushort newGid = cpToNewGid[cp];
             info.CodePointToGid[cp] = newGid;
             if (oldGid != 0)
             {
@@ -937,16 +1025,14 @@ internal class TrueTypeFont
 
     private static byte[] BuildCmapTable(
         IEnumerable<int> codePoints,
-        Dictionary<int, ushort> cpToOldGid,
-        Dictionary<ushort, ushort> oldToNew)
+        Dictionary<int, ushort> cpToNewGid)
     {
         var bmpChars = new List<(ushort Code, ushort Gid)>();
         var suppChars = new List<(uint Code, ushort Gid)>();
 
         foreach (var cp in codePoints.Distinct().OrderBy(c => c))
         {
-            ushort oldGid = cpToOldGid[cp];
-            ushort newGid = oldToNew[oldGid];
+            ushort newGid = cpToNewGid[cp];
             if (cp <= 0xFFFF)
                 bmpChars.Add(((ushort)cp, newGid));
             else
