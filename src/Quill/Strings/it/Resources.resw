@@ -184,6 +184,12 @@
   <data name="Theme.System" xml:space="preserve">
     <value>Segui Windows</value>
   </data>
+  <data name="Theme.Page" xml:space="preserve">
+    <value>Segui sfondo pagina</value>
+  </data>
+  <data name="Settings.Theme.PageDesc" xml:space="preserve">
+    <value>La pagina aperta decide l'aspetto dell'intera app: una pagina scura o Blueprint imposta Quill in modalità scura, una bianca o Lightweight in modalità chiara.</value>
+  </data>
   <data name="Settings.Oled" xml:space="preserve">
     <value>Tema scuro nero puro (OLED)</value>
   </data>
@@ -201,6 +207,66 @@
   </data>
   <data name="Settings.PenRepair.BridgeDesc" xml:space="preserve">
     <value>Prosegue lo stesso tratto quando la penna perde contatto per un istante.</value>
+  </data>
+  <data name="Settings.RadialDial.Header" xml:space="preserve">
+    <value>Quadrante strumenti radiale</value>
+  </data>
+  <data name="Settings.RadialDial.Desc" xml:space="preserve">
+    <value>Sostituisci la riga delle penne con un quadrante stile Concepts: dieci slot strumenti sul bordo, dimensione / opacità / fluidità sugli archi, colore al centro. Tieni premuta l'area di disegno — o il pulsante del quadrante — per richiamarlo.</value>
+  </data>
+  <data name="Wheel.Chip.Tip" xml:space="preserve">
+    <value>Quadrante strumenti — tieni premuto e scorri su uno slot</value>
+  </data>
+  <data name="Wheel.Auto" xml:space="preserve">
+    <value>auto</value>
+  </data>
+  <data name="Wheel.Assign.Header" xml:space="preserve">
+    <value>Cosa inserire nello slot {0}?</value>
+  </data>
+  <data name="Wheel.Assign.Empty" xml:space="preserve">
+    <value>Lascia vuoto questo slot</value>
+  </data>
+  <data name="Wheel.Tool.Eraser" xml:space="preserve">
+    <value>Gomma</value>
+  </data>
+  <data name="Wheel.Tool.Select" xml:space="preserve">
+    <value>Selezione lazo</value>
+  </data>
+  <data name="Wheel.Tool.Text" xml:space="preserve">
+    <value>Testo</value>
+  </data>
+  <data name="Wheel.Tool.FreeSpace" xml:space="preserve">
+    <value>Inserisci spazio libero</value>
+  </data>
+  <data name="Wheel.Tool.Eyedropper" xml:space="preserve">
+    <value>Contagocce</value>
+  </data>
+  <data name="Wheel.Tool.Ruler" xml:space="preserve">
+    <value>Righello</value>
+  </data>
+  <data name="Wheel.Tool.Mix" xml:space="preserve">
+    <value>Miscela</value>
+  </data>
+  <data name="Wheel.Cmd.Undo" xml:space="preserve">
+    <value>Annulla</value>
+  </data>
+  <data name="Wheel.Cmd.Redo" xml:space="preserve">
+    <value>Ripristina</value>
+  </data>
+  <data name="Wheel.Cmd.MouseMode" xml:space="preserve">
+    <value>Modalità mouse</value>
+  </data>
+  <data name="Wheel.Mouse.Auto" xml:space="preserve">
+    <value>Mouse normale</value>
+  </data>
+  <data name="Wheel.Mouse.Grab" xml:space="preserve">
+    <value>Afferra - trascina per scorrere</value>
+  </data>
+  <data name="Wheel.Mouse.Select" xml:space="preserve">
+    <value>Seleziona - trascina con il lazo</value>
+  </data>
+  <data name="Wheel.Mouse.Move" xml:space="preserve">
+    <value>Sposta - trascina i tratti</value>
   </data>
   <data name="Settings.MotionBlur.Header" xml:space="preserve">
     <value>Sfocatura di movimento</value>
@@ -367,6 +433,42 @@
   <data name="Status.LanguageChanged" xml:space="preserve">
     <value>Quill è ora in {0}.</value>
   </data>
+  <data name="Wheel.Tool.Fill" xml:space="preserve">
+    <value>Riempi</value>
+  </data>
+  <data name="Wheel.Tool.Pen" xml:space="preserve">
+    <value>Penna</value>
+  </data>
+  <data name="Wheel.Sel.Freeform" xml:space="preserve">
+    <value>Lazo a mano libera</value>
+  </data>
+  <data name="Wheel.Sel.Square" xml:space="preserve">
+    <value>Lazo quadrato</value>
+  </data>
+  <data name="Wheel.Sel.Partial" xml:space="preserve">
+    <value>Selezione parziale</value>
+  </data>
+  <data name="Wheel.Sel.Complete" xml:space="preserve">
+    <value>Selezione completa</value>
+  </data>
+  <data name="Wheel.Sel.Layer" xml:space="preserve">
+    <value>Livello attivo</value>
+  </data>
+  <data name="Wheel.Erase.Nudge" xml:space="preserve">
+    <value>Spingi</value>
+  </data>
+  <data name="Wheel.Erase.Slice" xml:space="preserve">
+    <value>Dividi</value>
+  </data>
+  <data name="Wheel.Erase.Hard" xml:space="preserve">
+    <value>Maschera dura</value>
+  </data>
+  <data name="Wheel.Erase.Soft" xml:space="preserve">
+    <value>Maschera morbida</value>
+  </data>
+  <data name="Wheel.Erase.Object" xml:space="preserve">
+    <value>Tratto intero</value>
+  </data>
   <data name="Wheel.Cmd.Comment" xml:space="preserve">
     <value>Segnaposto commento</value>
   </data>
@@ -376,7 +478,28 @@
   <data name="Wheel.Cmd.Shape" xml:space="preserve">
     <value>Inserisci forma</value>
   </data>
+  <data name="Wheel.Cmd.Dictate" xml:space="preserve">
+    <value>Dettatura</value>
+  </data>
+  <data name="Wheel.Cmd.Record" xml:space="preserve">
+    <value>Registra audio</value>
+  </data>
   <data name="Wheel.Cmd.History" xml:space="preserve">
     <value>Cronologia modifiche</value>
+  </data>
+  <data name="Wheel.Set.Size" xml:space="preserve">
+    <value>Dimensione</value>
+  </data>
+  <data name="Wheel.Set.Opacity" xml:space="preserve">
+    <value>Opacità</value>
+  </data>
+  <data name="Wheel.Set.Smoothness" xml:space="preserve">
+    <value>Fluidità</value>
+  </data>
+  <data name="Picker.MixLabel" xml:space="preserve">
+    <value>MISCELA</value>
+  </data>
+  <data name="Picker.MixTip" xml:space="preserve">
+    <value>Miscela il prossimo colore scelto con quello attuale, come pittura</value>
   </data>
 </root>
