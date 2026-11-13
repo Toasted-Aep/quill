@@ -59,7 +59,8 @@ public static class DialRing
 
     /// <summary>A ground whose L* is under this takes no grain: the dial is then the
     /// page's exact colour in every pixel. 5 L* is where the eye stops telling a
-    /// ground from black (#0F0E10 is 4.4; #000000 is 0). Parked as a question.</summary>
+    /// ground from black (#0F0E10 is 4.1 L*, as DialProof measures it; #000000 is
+    /// 0). An orchestrator default the owner may overrule (stage 1 fix round).</summary>
     public const double GrainFlatBelow = 5.0;
 
     /// <summary>The least L* the ring's hover wash must lift or sink it. Main's own
@@ -100,6 +101,42 @@ public static class DialRing
     /// <summary>Undo / redo on the outer ring when that action is not available: the
     /// same icon at this opacity. Literal 0.35 (it was 30% inside the disc).</summary>
     public const double UnavailableOpacity = 0.35;
+
+    // ---------------------------------------------------------------------
+    // Undo and redo on the outer band (stage 1 fix round, owner answer 2026-11-02)
+    // ---------------------------------------------------------------------
+
+    /// <summary>The touch target undo and redo grow to along the band, in DIP ("about 44 DIP"; the
+    /// icon stays 18 DIP, the PRESS SPAN grows). At the band's middle radius a span of this chord is
+    /// <c>2 asin(TouchTarget / 2 / r)</c> degrees; <c>ToolWheel.SatHalf</c> is half of that.</summary>
+    public const double TouchTarget = 44.0;
+
+    /// <summary>Which of undo, redo, or neither a bearing on the band presses.</summary>
+    public enum SatZone { None, Undo, Redo }
+
+    /// <summary>A bearing on the dial's LEFT, as it stands when the dial is docked on the right: the
+    /// mirror image about the vertical axis (bearings run clockwise from twelve o'clock, so
+    /// <c>b -> 360 - b</c>). Undo stays the upper of the pair and redo the lower.</summary>
+    public static double SatBearing(double leftBearing, bool onRight) =>
+        onRight ? (360.0 - leftBearing) % 360.0 : leftBearing;
+
+    /// <summary>The dock puts undo and redo on the dial's right when the dial sits in the right column
+    /// (<c>col</c> is the dock's column, -1 left, 0 centre, 1 right); every other dock leaves them on the left.</summary>
+    public static bool SatOnRight(int col) => col > 0;
+
+    private static bool Within(double b, double mid, double half) =>
+        Math.Abs((((b - mid + 180.0) % 360.0) + 360.0) % 360.0 - 180.0) <= half;
+
+    /// <summary>What a press at bearing <paramref name="b"/> on the outer band hits: undo within
+    /// <paramref name="half"/> degrees of its bearing, redo within <paramref name="half"/> of its own, else
+    /// neither (the rest of the band is the drag grip). <paramref name="undoLeft"/> and <paramref name="redoLeft"/>
+    /// are the bearings on the left-hand dock; <paramref name="onRight"/> mirrors both.</summary>
+    public static SatZone SatHit(double b, double undoLeft, double redoLeft, double half, bool onRight)
+    {
+        if (Within(b, SatBearing(undoLeft, onRight), half)) return SatZone.Undo;
+        if (Within(b, SatBearing(redoLeft, onRight), half)) return SatZone.Redo;
+        return SatZone.None;
+    }
 
     /// <summary>A pen preview's smallest size, as a share of the mark box: the size
     /// of a 1 px pen. The 24 px pen fills the box.</summary>
@@ -286,6 +323,19 @@ public static class DialRing
         return PageTheme.LegibleOn(PageInk(ground), TextFloor, flat, peak);
     }
 
+    /// <summary>The opacity a slot's MARK is drawn at (stage 1 fix round, review major 1).
+    /// An EMPTY cell shows its + at <paramref name="plus"/> (<see cref="PlusOpacity"/>) -
+    /// whether or not anything is "available" in it, which an empty id never is; a
+    /// live pen or tool is fully opaque; an unavailable one is not drawn. The old line,
+    /// <c>live ? (empty ? plus : 1) : 0</c>, gave an empty cell opacity 0 (an empty id
+    /// is never "live"), so the + had been invisible since e123f40.</summary>
+    public static double MarkOpacity(bool empty, bool live, double plus) => empty ? plus : live ? 1 : 0;
+
+    /// <summary>Whether the hover wash lies over a slice: the pointer is on it, it is
+    /// not the lit one, and it can be pressed - a live pen or tool, or an EMPTY cell (a
+    /// tap on a + opens the assign list, so it answers the pointer like any other).</summary>
+    public static bool HoverWash(bool hovered, bool lit, bool live, bool empty) => hovered && !lit && (live || empty);
+
     /// <summary>The empty cell's + (the glyph ink) as an opacity: 45% - it has
     /// always read as "not assigned yet" - wherever that already stands
     /// <see cref="GlyphFloor"/> off the face at both ends of the grain, otherwise
@@ -346,7 +396,9 @@ public static class DialRing
     public static Color PreviewInk(Color pen, bool selected) =>
         selected ? BestInk(pen) : Color.FromArgb(255, pen.R, pen.G, pen.B);
 
-    /// <summary>The size feel of a pen's preview: its mark's share of the mark box,
+    /// <summary>The size feel of a pen's SILHOUETTE preview - the fallback drawn only when the pen's own
+    /// engine cannot render the mark offscreen (<see cref="DialPenPreview"/> is the real preview): its mark's
+    /// share of the mark box,
     /// <see cref="PreviewScaleMin"/> for a 1 px pen up to 1 for a 24 px one, by the
     /// square root of the size so that the small pens still read as different sizes.</summary>
     public static double PreviewScale(double penSize) =>
@@ -385,8 +437,18 @@ public static class DialRing
     }
 
     /// <summary>Everything the dial needs for ONE page colour.</summary>
+    /// <remarks>Stage 1 fix round (review minor 4, owner ruling "the dial follows the page
+    /// exactly"): the last four colours were the app theme's - PageTheme.SurfaceAlt for
+    /// the centre dot of a colourless tool, PageTheme.Accent for its hover ring, the
+    /// tool-options strip's OnSurface / Surface / Outline and the scrub hoop's OnSurface.
+    /// They are now fields of the PAGE'S look: <see cref="ToolDot"/> is the colourless
+    /// tool's light-up step (the same colour its slice lights in, 15 L* off the face),
+    /// <see cref="DotHover"/> the dial's text ink, and the strip and the hoop are the
+    /// face, the ink and the outer hairline, each already held to its floor.</remarks>
     public readonly record struct RingLook(Color Face, bool Grain, int PeakAlpha, Color Ink, Color GlyphInk,
-                                           double PlusOpacity, Color Hover, Color Separator, Color Edge);
+                                           double PlusOpacity, Color Hover, Color Separator, Color Edge,
+                                           Color ToolDot, Color DotHover, Color OptionsPlate, Color OptionsInk,
+                                           Color OptionsEdge, Color HoopInk);
 
     private static readonly System.Collections.Generic.Dictionary<uint, RingLook> RingCache = new();
 
@@ -398,15 +460,24 @@ public static class DialRing
         lock (RingCache)
         {
             if (RingCache.TryGetValue(key, out var hit)) return hit;
-            var back = Face(ground);
-            var ink = Ink(ground);
-            var look = new RingLook(back, HasGrain(ground), GrainPeakAlpha(ground), ink, GlyphInk(ground),
-                                    PlusOpacity(ground), HoverOf(back, ink),
-                                    Hairline(back, ink, SeparatorAlpha0, SeparatorFloor),
-                                    Hairline(back, ink, EdgeAlpha0, EdgeFloor));
+            var look = RingUncached(ground);
             if (RingCache.Count > 256) RingCache.Clear();     // a colour picker drags through thousands
             RingCache[key] = look;
             return look;
         }
+    }
+
+    /// <summary>The look for a page colour, computed afresh (no cache). It reads the PAGE
+    /// and nothing else - not the app theme - which DialProof proves by asking for it
+    /// again after every change of the shell's grounds.</summary>
+    public static RingLook RingUncached(Color ground)
+    {
+        var back = Face(ground);
+        var ink = Ink(ground);
+        var edge = Hairline(back, ink, EdgeAlpha0, EdgeFloor);
+        return new RingLook(back, HasGrain(ground), GrainPeakAlpha(ground), ink, GlyphInk(ground),
+                            PlusOpacity(ground), HoverOf(back, ink),
+                            Hairline(back, ink, SeparatorAlpha0, SeparatorFloor), edge,
+                            ToolLight(ground), ink, back, ink, edge, ink);
     }
 }

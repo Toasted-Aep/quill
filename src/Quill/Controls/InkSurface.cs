@@ -7302,8 +7302,12 @@ public sealed class InkSurface : UserControl
     /// built to show a pen setting, not an element off the page, so it carries
     /// LayerKey 0 by construction - and looking that up would blank the dial's
     /// preview whenever the base layer happened to be hidden.</para></summary>
+    /// <remarks>Stage 1 fix round: <paramref name="veil"/> is for a caller that keeps what it draws. The
+    /// default (true) is what every caller had; the dial's pen previews are baked ONCE into a cached
+    /// bitmap and pass false, or whatever page fade was running at that moment (16.7: an attachment is
+    /// selected and the page is going grey) would be frozen into the preview for good.</remarks>
     public void RenderStrokeTo(CanvasDrawingSession ds, ICanvasResourceCreator rc,
-        PenStroke s, Vector2 offset = default) => DrawStroke(ds, rc, s, offset, null, layerMul: 1f);
+        PenStroke s, Vector2 offset = default, bool veil = true) => DrawStroke(ds, rc, s, offset, null, veil: veil, layerMul: 1f);
 
     /// <summary>The widest this stroke will actually be drawn, in DIP.
     ///
