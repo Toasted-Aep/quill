@@ -12826,11 +12826,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     {
         return new TakeMachine(_audioRecorder, new TakeHost
         {
-            PathFor = page =>
+            PathFor = (page, inUse) =>
             {
                 var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
                 Directory.CreateDirectory(dir);
-                return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id);
+                return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);   // round 9: never a file an earlier take may still write to
             },
             Render = view => UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess, () => RenderRecorder(view), call => DispatcherQueue.TryEnqueue(() => call())),
             KeepOff = KeepTakeOffPage,

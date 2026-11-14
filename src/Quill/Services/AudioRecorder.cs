@@ -7,6 +7,15 @@ using Windows.Storage;
 
 namespace Quill.Services;
 
+/// <summary>Round 9 (round 8 review m4, probe P4): a start that was REFUSED because the file it was given already holds a recording. It is
+/// thrown by the start's own look at the file (once when the start begins and once more just before the platform is handed the file), so
+/// the take state machine can tell "this file holds somebody's audio" from "this start left a half-written file": a start refused for this
+/// reason never deletes or empties the file, whatever the file looked like when the take began.</summary>
+public sealed class TakeFileOccupiedException : InvalidOperationException
+{
+    public TakeFileOccupiedException() : base("A recording already exists at this path. Record to a new file instead.") { }
+}
+
 public class AudioRecorder : IDisposable
 {
     private MediaCapture? _mediaCapture;
@@ -86,6 +95,21 @@ public class AudioRecorder : IDisposable
         return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
     }
 
+    /// <summary>Round 9 (round 8 review m4, probe P5): the same names in the same order, but a name is also passed over while
+    /// <paramref name="inUse"/> says another take of this process may still write to it (a take whose platform stop has not returned
+    /// leaves a 0-byte file that looks free). The take state machine hands in its own list.</summary>
+    public static string NextTakePath(string dir, Guid pageId, Func<string, bool> inUse)
+    {
+        var first = Path.Combine(dir, $"{pageId}.m4a");
+        if (!HasAudioContent(first) && !inUse(first)) return first;
+        for (int i = 2; i < 1000; i++)
+        {
+            var p = Path.Combine(dir, $"{pageId}-take{i}.m4a");
+            if (!HasAudioContent(p) && !inUse(p)) return p;
+        }
+        return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
+    }
+
     /// <summary>Starts a recording to <paramref name="filePath"/>. Round 8: the machine (TakeMachine) is the only caller and begins at most one
     /// start at a time, so this has no busy guard of its own (the round-6 and round-7 guards moved there). It throws when the start cannot
     /// happen; its platform awaits do not return to the caller's thread, so a window that is closing can still wait for it within a bound.</summary>
@@ -117,8 +141,7 @@ public class AudioRecorder : IDisposable
             try { existing = new FileInfo(filePath).Length; }
             catch { existing = -1; }   // cannot tell: assume occupied
             if (existing != 0)
-                throw new InvalidOperationException(
-                    "A recording already exists at this path. Record to a new file instead.");
+                throw new TakeFileOccupiedException();
         }
         else
         {
@@ -152,6 +175,14 @@ public class AudioRecorder : IDisposable
         // throws at runtime on most machines. AAC in an .m4a container is the
         // supported, efficient choice (#55).
         var profile = MediaEncodingProfile.CreateM4a(AudioEncodingQuality.Medium);
+
+        // Round 9 (round 8 review m4, probe P4): opening the microphone can take seconds. The start looks at the file ONCE MORE before the
+        // platform is handed it: a file that has got content meanwhile is somebody's audio, so the start is refused and nothing is written.
+        if (HasAudioContent(filePath))
+        {
+            try { Cleanup(); } catch { }
+            throw new TakeFileOccupiedException();
+        }
 
         // Round 8 (audit F9): the file lookup is inside the try, so a lookup that throws (the file removed or locked since the placeholder was
         // made, the folder gone) releases the capture that was initialised above instead of leaving the microphone held.

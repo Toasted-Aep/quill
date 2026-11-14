@@ -24,6 +24,11 @@ public enum StopReason { Button, PageSwitch, PageDelete, WindowClose, SessionEnd
 /// <summary>How a take was decided. <see cref="Left"/> is a take a shutdown did not commit and whose file was kept.</summary>
 public enum TakeOutcome { Pending, Committed, KeptOff, Discarded, StartFailed, Left }
 
+/// <summary>Round 9: how a delete that went down the one road ended (<see cref="TakeMachine.RunDeleteAsync"/>). <see cref="Deleted"/>: the
+/// delete callback ran and said yes. <see cref="DeleteRefused"/>: it ran and said no (the store could not move the item). <see cref="StopUndecided"/>:
+/// a take on an affected page was not decided within the bound, so the delete callback was NEVER called and nothing was moved.</summary>
+public enum DeleteRun { Deleted, DeleteRefused, StopUndecided }
+
 /// <summary>What the platform stop of a take reported: its length and its OWN report (never the recorder's mutable flags).</summary>
 public readonly record struct PlatformStopResult(TimeSpan Duration, RecorderStopReport Report);
 
@@ -45,8 +50,9 @@ public readonly record struct TakeView(TakePhase Phase, bool ButtonOn, bool DotR
 public sealed class TakeHost
 {
     /// <summary>The file a new take on a page records to (the window creates the audio folder here: a folder that cannot be created is a
-    /// failed start with a status line, audit F6).</summary>
-    public Func<NotePage, string> PathFor { get; init; } = _ => throw new InvalidOperationException("no PathFor");
+    /// failed start with a status line, audit F6). Round 9 (review m4, probe P5): the second argument says whether a file may still be
+    /// written to by an earlier take of this process; the host passes such a file over (<see cref="AudioRecorder.NextTakePath(string, Guid, Func{string, bool})"/>).</summary>
+    public Func<NotePage, Func<string, bool>, string> PathFor { get; init; } = (_, _) => throw new InvalidOperationException("no PathFor");
     /// <summary>The platform start. Null: the recorder's real start. tools/DataSafetyProof hands in a start it can hold open.</summary>
     public Func<string, Task>? StartDevice { get; init; }
     public Action<TakeView> Render { get; init; } = _ => { };
@@ -151,8 +157,21 @@ public sealed class TakeMachine
     /// <summary>PARKED FOR THE OWNER (the wording is a default): a Record press while an export is walking through the pages begins nothing.</summary>
     public const string ExportBusyStatus = "A page export is running. Press Record again when it has finished.";
 
+    /// <summary>Round 9: the one wording of "an earlier take's device job is not over" for the two new refusals (a start that a shutdown gave up
+    /// on and that has not been released yet; a file an earlier take may still write to). It is <see cref="BusyStatus"/>, on purpose.</summary>
+    private const string StillFinishing = BusyStatus;
+
     private readonly object _lock = new();
     private int _visitScopes;
+    // Round 9 (round 8 review M1, m1): the deletes that are under way. Each entry says which pages its delete moves to the trash; while it is
+    // here a Record press on such a page begins nothing (RunDeleteAsync).
+    private readonly List<Func<NotePage, bool>> _deletes = new();
+    // Round 9 (review m3, probes P2, P2b): the take whose start a shutdown gave up on while the platform start was still in flight. Until that
+    // start has ended and its capture has been released, no new take begins (never a second capture beside an unreleased first).
+    private RecordingTake? _orphan;
+    // Round 9 (review m4, probe P5): the files a take of this process may still write to: from the moment the take begins until its start
+    // has failed, its platform stop has returned, or its late start has been released. A new take is never given one of them.
+    private readonly HashSet<string> _writing = new(StringComparer.OrdinalIgnoreCase);
     private readonly AudioRecorder _device;
     private readonly TakeHost _host;
     private RecordingTake? _current;
@@ -197,6 +216,8 @@ public sealed class TakeMachine
             {
                 if (page == null) { RenderLocked(); return Task.CompletedTask; }
                 if (_visitScopes > 0) { Say(ExportBusyStatus); RenderLocked(); return Task.CompletedTask; }   // the page on screen is only visited, never recorded on
+                if (DeletePendingLocked(page)) { RenderLocked(); return Task.CompletedTask; }   // round 9 (M1, m1): this page is on its way to the trash
+                if (_orphan != null) return RefuseBeginLocked();                              // round 9 (m3): an earlier start is not released yet
                 return BeginLocked(page);
             }
             if (t.StopRequested || t.Phase == TakePhase.Stopping)
@@ -250,6 +271,55 @@ public sealed class TakeMachine
         var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));
         return ReferenceEquals(first, stop);
     }
+
+    /// <summary>Round 9 (round 8 review M1 and m1; OWNER RULING 2026-11-10 item 1: stop, link, THEN trash) - THE ONE ROAD OF EVERY DELETE. The
+    /// window's six delete commands (tree and gallery; page, section, notebook) all come here and nowhere else; <paramref name="delete"/> is the
+    /// only place the page is moved to the trash. In this order: (a) the delete is recorded as PENDING for the pages <paramref name="within"/>
+    /// names, so from this moment a Record press on such a page begins nothing; (b) a take that is starting, recording or stopping on such a page
+    /// is stopped through the ONE stop (<see cref="StopReason.PageDelete"/>) and waited for, at most <paramref name="timeoutMs"/>, until it is
+    /// DECIDED (linked to its page, kept off, or discarded); (c) only then <paramref name="delete"/> runs (outside the lock, on the caller's
+    /// context) - when the take was not decided in time it is NEVER called and nothing is moved (ORCHESTRATOR DEFAULT, round 8); (d) the pending
+    /// entry is released, whatever happened. Restoring the page from the trash therefore brings the recording back, and no new take can begin
+    /// on a page between its stop and its move.</summary>
+    public async Task<DeleteRun> RunDeleteAsync(Func<NotePage, bool> within, int timeoutMs, Func<bool> delete)
+    {
+        lock (_lock) _deletes.Add(within);
+        try
+        {
+            Task? stop = null;
+            lock (_lock)
+            {
+                var t = _current;
+                if (t != null && within(t.Page)) { RequestStopLocked(t, StopReason.PageDelete); stop = t.Decision; }
+            }
+            if (stop != null)
+            {
+                var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));
+                if (!ReferenceEquals(first, stop)) return DeleteRun.StopUndecided;
+            }
+            return delete() ? DeleteRun.Deleted : DeleteRun.DeleteRefused;
+        }
+        finally { lock (_lock) _deletes.Remove(within); }
+    }
+
+    /// <summary>True while a delete that moves <paramref name="page"/> is under way (<see cref="RunDeleteAsync"/>). A test that throws counts as yes.</summary>
+    private bool DeletePendingLocked(NotePage page)
+    {
+        foreach (var within in _deletes)
+        {
+            try { if (within(page)) return true; } catch { return true; }
+        }
+        return false;
+    }
+
+    /// <summary>Round 9: true while a delete is under way (<see cref="RunDeleteAsync"/> has not returned).</summary>
+    public bool DeletePending { get { lock (_lock) return _deletes.Count > 0; } }
+
+    /// <summary>Round 9 (review m3): true while a start that a shutdown gave up on has not ended, or has ended and its capture is not released yet.</summary>
+    public bool LateStartPending { get { lock (_lock) return _orphan != null; } }
+
+    /// <summary>Round 9 (review m4, probe P5): true while a take of this process may still write to <paramref name="path"/>.</summary>
+    public bool MayStillWrite(string path) { lock (_lock) return _writing.Contains(path); }
 
     /// <summary>The page on screen changed. A USER page switch (a tree click, the gallery, a search hit, a link, the command list, a new page,
     /// the page after a delete) ends the take: it is the ONE stop, <see cref="RequestStop"/> with <see cref="StopReason.PageSwitch"/>, so two
@@ -345,15 +415,18 @@ public sealed class TakeMachine
     private Task BeginLocked(NotePage page)
     {
         string path;
-        try { path = _host.PathFor(page); }
+        try { path = _host.PathFor(page, p => _writing.Contains(p)); }
         catch (Exception ex)
         {
             Say($"Failed to start recording: {ex.Message}");
             RenderLocked();
             return Task.CompletedTask;
         }
+        // round 9 (review m4, probe P5): the host passes over a file an earlier take may still write to; one that hands it in anyway begins nothing
+        if (_writing.Contains(path)) return RefuseBeginLocked();
         var t = new RecordingTake(page, path, 0) { OccupiedBefore = SafeHasContent(path) };
         _current = t;
+        _writing.Add(path);
         RenderLocked();
         try { t.DeviceStart = (_host.StartDevice ?? (p => _device.StartRecordingAsync(p)))(path); }
         catch (Exception ex) { t.DeviceStart = Task.FromException(ex); }
@@ -375,7 +448,15 @@ public sealed class TakeMachine
     private void OnStartedLocked(RecordingTake t, Exception? failure)
     {
         if (System.Threading.Interlocked.Exchange(ref t.StartHandled, 1) != 0) return;
-        if (t.Decided) return;   // a shutdown gave up on this start
+        if (t.Decided)
+        {
+            // A shutdown gave up on this start (AbandonStart) and the process is still here. Round 9 (review m3, probes P2 and P2b): never a live
+            // device with an idle machine - a start that landed is stopped and released at once, off the UI thread; the take stays what it was
+            // decided as (kept off: its file, with whatever it caught, is the next launch's to tell), and until the release no new take begins.
+            if (failure == null) _ = ReleaseLateStartAsync(t, RunDeviceStop());
+            else EndDeviceJobLocked(t);
+            return;
+        }
         if (failure != null)
         {
             t.TryDecide();
@@ -383,8 +464,14 @@ public sealed class TakeMachine
             t.Phase = TakePhase.Decided;
             if (ReferenceEquals(_current, t)) _current = null;
             _last = t;
-            // audit F11 (Argon): a start that failed leaves no half-written file behind, unless the file held audio before this take began
-            if (!t.OccupiedBefore) DiscardFailedStartFile(t.Path);
+            // audit F11 (Argon): a start that failed leaves no half-written file behind, unless the file held audio before this take began.
+            // Round 9 (review m4, probe P4): ...or holds a recording NOW - a start that was refused because its own look at the file found
+            // content in it (TakeFileOccupiedException: somebody's audio got there after the take began) never deletes or empties that file.
+            if (failure is not TakeFileOccupiedException)
+            {
+                if (!t.OccupiedBefore) DiscardFailedStartFile(t.Path);
+            }
+            EndDeviceJobLocked(t);
             Say($"Failed to start recording: {failure.Message}");
             RenderLocked();
             t.DecisionSource.TrySetResult();
@@ -426,9 +513,17 @@ public sealed class TakeMachine
         t.Phase = TakePhase.Stopping;
         t.Frozen = DateTime.UtcNow - t.StartedUtc;
         RenderLocked();
+        t.PlatformStop = RunDeviceStop();
+        _ = FinishStopAsync(t);
+    }
+
+    /// <summary>The platform stop of whatever the device records now, off the UI thread (audit F12). Never throws: a stop that cannot even be
+    /// begun is a stop that did not finish the file.</summary>
+    private Task<PlatformStopResult> RunDeviceStop()
+    {
         try
         {
-            t.PlatformStop = _host.RunOffUi(async () =>
+            return _host.RunOffUi(async () =>
             {
                 var (duration, report) = await _device.StopForTakeAsync();
                 return new PlatformStopResult(duration, report);
@@ -436,9 +531,37 @@ public sealed class TakeMachine
         }
         catch (Exception ex)
         {
-            t.PlatformStop = Task.FromResult(new PlatformStopResult(TimeSpan.Zero, new RecorderStopReport(false, $"starting the stop threw: {ex.GetType().Name}: {ex.Message}")));
+            return Task.FromResult(new PlatformStopResult(TimeSpan.Zero, new RecorderStopReport(false, $"starting the stop threw: {ex.GetType().Name}: {ex.Message}")));
         }
-        _ = FinishStopAsync(t);
+    }
+
+    /// <summary>Round 9 (review m3): the device of a start that landed after a shutdown had given up on it has been stopped; its capture is
+    /// released, so a new take may begin again. Nothing is decided here: the take was decided (kept off) when the shutdown gave up.</summary>
+    private async Task ReleaseLateStartAsync(RecordingTake t, Task<PlatformStopResult> stop)
+    {
+        string? problem;
+        try { problem = (await stop.ConfigureAwait(false)).Report.Problem; }
+        catch (Exception ex) { problem = $"{ex.GetType().Name}: {ex.Message}"; }
+        lock (_lock)
+        {
+            EndDeviceJobLocked(t);
+            try { _host.Note($"audio: a recording whose start ended after the shutdown had given up on it was stopped and its microphone released; {System.IO.Path.GetFileName(t.Path)} stays recorded as kept off{(problem == null ? "" : " (" + problem + ")")}"); } catch { }
+        }
+    }
+
+    /// <summary>Round 9 (review m3, m4): the device has nothing more to do with this take - its start failed, its platform stop returned, or its
+    /// late start was released. Its file can no longer be written to by it, and it no longer holds back a new take.</summary>
+    private void EndDeviceJobLocked(RecordingTake t)
+    {
+        _writing.Remove(t.Path);
+        if (ReferenceEquals(_orphan, t)) _orphan = null;
+    }
+
+    private Task RefuseBeginLocked()
+    {
+        Say(StillFinishing);
+        RenderLocked();
+        return Task.CompletedTask;
     }
 
     private async Task FinishStopAsync(RecordingTake t)
@@ -448,6 +571,7 @@ public sealed class TakeMachine
         catch (Exception ex) { result = new PlatformStopResult(TimeSpan.Zero, new RecorderStopReport(false, $"stopping the recording threw: {ex.GetType().Name}: {ex.Message}")); }
         lock (_lock)
         {
+            EndDeviceJobLocked(t);              // round 9 (m4): the platform stop has returned, whoever decides the take
             if (t.ShutdownOwned != 0) return;   // a close or a session end decides this take, once, on this same stop
             DecideLocked(t, result.Duration, finishFailed: !result.Report.Finalised, problem: result.Report.Problem, atSessionEnd: false);
         }
@@ -514,6 +638,9 @@ public sealed class TakeMachine
         lock (_lock)
         {
             if (!t.TryDecide()) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);
+            // round 9 (review m3): the platform start is still in flight. If the process outlives this shutdown and the start lands, the device
+            // is stopped and released at once (OnStartedLocked); until then no new take begins.
+            if (System.Threading.Volatile.Read(ref t.StartHandled) == 0) _orphan = t;
             t.KeptOffRecorded = 1;
             t.Outcome = TakeOutcome.KeptOff;
             try { _host.KeepOff(t.Page, t.Path); } catch { }
@@ -539,9 +666,14 @@ public sealed class TakeMachine
     private void OnDeviceLost(string detail)
     {
         try { _host.Note("audio: the microphone was lost: " + detail); } catch { }
+        // Round 9 (review m2, probe P3): the stop is BOUND TO THE TAKE whose capture failed - the one take the device belongs to at this moment.
+        // The posted stop runs later, on the UI thread; by then that take may be decided and a newer one recording, which this must not touch.
+        RecordingTake? lost;
+        lock (_lock) lost = _current;
+        if (lost == null) return;
         try
         {
-            _host.Post(() => { lock (_lock) { var t = _current; if (t != null) RequestStopLocked(t, StopReason.MicLost); } });
+            _host.Post(() => { lock (_lock) { if (ReferenceEquals(_current, lost)) RequestStopLocked(lost, StopReason.MicLost); } });
         }
         catch { }
     }
