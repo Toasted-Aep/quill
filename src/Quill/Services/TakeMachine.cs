@@ -257,21 +257,6 @@ public sealed class TakeMachine
         }
     }
 
-    /// <summary>OWNER RULING 2026-11-10 item 1: deleting or trashing a page, its section or its notebook WHILE it records. When the take belongs to
-    /// a page <paramref name="within"/> says is about to be moved, the take is stopped through the ONE stop (<see cref="StopReason.PageDelete"/>)
-    /// and waited for, so it is decided (linked to its page, kept off, or discarded) BEFORE the page is serialised into the trash and restoring
-    /// the page brings the recording back. True when the caller may go on (no such take, or it was decided); false when the decision did not
-    /// come within <paramref name="timeoutMs"/> (nothing must then be moved: ORCHESTRATOR DEFAULT).</summary>
-    public async Task<bool> StopForDeleteAsync(Func<NotePage, bool> within, int timeoutMs)
-    {
-        var take = Current;
-        if (take == null || !within(take.Page)) return true;
-        var stop = RequestStop(StopReason.PageDelete);
-        if (stop == null) return true;
-        var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));
-        return ReferenceEquals(first, stop);
-    }
-
     /// <summary>Round 9 (round 8 review M1 and m1; OWNER RULING 2026-11-10 item 1: stop, link, THEN trash) - THE ONE ROAD OF EVERY DELETE. The
     /// window's six delete commands (tree and gallery; page, section, notebook) all come here and nowhere else; <paramref name="delete"/> is the
     /// only place the page is moved to the trash. In this order: (a) the delete is recorded as PENDING for the pages <paramref name="within"/>

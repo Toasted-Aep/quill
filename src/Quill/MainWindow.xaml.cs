@@ -4674,34 +4674,28 @@ public sealed partial class MainWindow : Window
         {
             case Notebook nb:
                 if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
-                if (!await StopRecordingBeforeDeleteAsync(p => nb.Sections.Any(s => s.Pages.Contains(p)))) return;
-                if (!LibraryStore.DeleteNotebook(_library, nb)) { ReportDeleteFailed(nb.Name); return; }
                 break;
             case Section sec:
             {
                 if (!await ConfirmAsync($"Move section “{sec.Name}” and all its pages to the trash?")) return;
-                if (!await StopRecordingBeforeDeleteAsync(p => sec.Pages.Contains(p))) return;
-                var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
-                if (owner != null && !LibraryStore.DeleteSection(_library, owner, sec))
-                { ReportDeleteFailed(sec.Name); return; }
                 break;
             }
             case NotePage pg:
             {
                 if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
-                if (!await StopRecordingBeforeDeleteAsync(p => ReferenceEquals(p, pg))) return;
-                var (nb2, sec2) = FindContext(pg);
-                if (nb2 != null && sec2 != null && !LibraryStore.DeletePage(_library, nb2, sec2, pg))
-                { ReportDeleteFailed(pg.Name); return; }
                 break;
             }
         }
 
-        _selNode = null;
-        BuildTree();
-        if (_curPage == null || FindContext(_curPage).Item1 == null)
-            OpenFirstPage();
-        ScheduleSave();
+        // Round 9 (round 8 review M1): the ONE road of every delete - stop and decide a recording on what is being moved, then move it
+        await DeleteThroughRecorderAsync(content, () =>
+        {
+            _selNode = null;
+            BuildTree();
+            if (_curPage == null || FindContext(_curPage).Item1 == null)
+                OpenFirstPage();
+            ScheduleSave();
+        });
     }
 
     // Order notebooks / sections / pages by creation date. Tag = "scope:dir",
@@ -5646,13 +5640,14 @@ public sealed partial class MainWindow : Window
         {
             if (!await EnsureUnlockedAsync(nb)) return;
             if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
-            if (!await StopRecordingBeforeDeleteAsync(p => nb.Sections.Any(s => s.Pages.Contains(p)))) return;
-            if (!LibraryStore.DeleteNotebook(_library, nb)) { ReportDeleteFailed(nb.Name); return; }
-            _selNode = null;
-            BuildTree();
-            if (_curPage == null || FindContext(_curPage).Item1 == null) OpenFirstPage();
-            ScheduleSave();
-            BuildGallery();
+            await DeleteThroughRecorderAsync(nb, () =>
+            {
+                _selNode = null;
+                BuildTree();
+                if (_curPage == null || FindContext(_curPage).Item1 == null) OpenFirstPage();
+                ScheduleSave();
+                BuildGallery();
+            });
         };
         fly.Items.Add(delItem);
 
@@ -5736,11 +5731,12 @@ public sealed partial class MainWindow : Window
             delSec.Click += async (_, _) =>
             {
                 if (!await ConfirmAsync($"Move section “{s0.Name}” and all its pages to the trash?")) return;
-                if (!await StopRecordingBeforeDeleteAsync(p => s0.Pages.Contains(p))) return;
-                if (!LibraryStore.DeleteSection(_library, nb, s0)) { ReportDeleteFailed(s0.Name); return; }
-                ScheduleSave(); BuildTree();
-                if (_curPage != null && FindContext(_curPage).Item1 == null) OpenFirstPage();
-                BuildGallery();
+                await DeleteThroughRecorderAsync(s0, () =>
+                {
+                    ScheduleSave(); BuildTree();
+                    if (_curPage != null && FindContext(_curPage).Item1 == null) OpenFirstPage();
+                    BuildGallery();
+                });
             };
             secFly.Items.Add(delSec);
             secCard.ContextFlyout = secFly;
@@ -5854,13 +5850,12 @@ public sealed partial class MainWindow : Window
         del.Click += async (_, _) =>
         {
             if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
-            if (!await StopRecordingBeforeDeleteAsync(p => ReferenceEquals(p, pg))) return;
-            var (delNb, _) = FindContext(pg);
-            if (delNb != null && !LibraryStore.DeletePage(_library, delNb, sec, pg))
-            { ReportDeleteFailed(pg.Name); return; }
-            ScheduleSave(); BuildTree();
-            if (ReferenceEquals(pg, _curPage)) OpenFirstPage();
-            BuildGallery();
+            await DeleteThroughRecorderAsync(pg, () =>
+            {
+                ScheduleSave(); BuildTree();
+                if (ReferenceEquals(pg, _curPage)) OpenFirstPage();
+                BuildGallery();
+            });
         };
         fly.Items.Add(del);
         chip.ContextFlyout = fly;
@@ -12876,15 +12871,57 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             SyncAudioPlaybackStateForCurrentPage();
     }
 
-    /// <summary>Round 8 (OWNER RULING 2026-11-10 item 1): moving a page, its section or its notebook to the trash while it is recording first
-    /// stops the take through the machine's one stop and waits (bounded) for it to be decided, so the take is linked to the page BEFORE the
-    /// page is serialised into the trash, and restoring the page brings the recording back (audit F4a). False when the stop did not end in
-    /// time: nothing is then moved (ORCHESTRATOR DEFAULT; a page must never be trashed with its take still on the way).</summary>
-    private async Task<bool> StopRecordingBeforeDeleteAsync(Func<NotePage, bool> within)
+    /// <summary>Round 9 (round 8 review M1 and m1; OWNER RULING 2026-11-10 item 1: stop, link, THEN trash) - THE ONE ROAD OF EVERY DELETE. The
+    /// six delete commands (the tree's Delete… on a page, a section or a notebook; the gallery's Delete page…, Delete section…, Delete
+    /// notebook…) all call this after their confirmation, and this is the ONLY code in the window that calls LibraryStore.DeletePage,
+    /// DeleteSection or DeleteNotebook. It hands the machine (<see cref="TakeMachine.RunDeleteAsync"/>) which pages are being moved and ONE
+    /// callback that moves the item and then runs the command's own tail (<paramref name="whenTrashed"/>: rebuild the tree and the gallery,
+    /// open another page when the one on screen is gone). The machine first stops and DECIDES a recording on any of those pages, so the take
+    /// is linked to its page before the page is serialised into the trash and restoring the page brings the recording back (audit F4a); it
+    /// holds the delete as pending from before the stop until the tail has run, so a Record press on a page that is on its way to the trash
+    /// begins nothing; and when the take is not decided in time it never calls the callback: nothing is moved (ORCHESTRATOR DEFAULT; a page
+    /// must never be trashed with its take still on the way).</summary>
+    private async Task DeleteThroughRecorderAsync(object item, Action whenTrashed)
     {
-        if (await _rec.StopForDeleteAsync(within, 8000)) return true;
-        ShowStatus("The recording on this page is still being stopped, so nothing was moved to the trash. Try again in a moment.");
-        return false;
+        Func<NotePage, bool> within;
+        Func<bool> move;
+        string name;
+        switch (item)
+        {
+            case Notebook nb:
+                name = nb.Name;
+                within = p => nb.Sections.Any(s => s.Pages.Contains(p));
+                move = () => LibraryStore.DeleteNotebook(_library, nb);
+                break;
+            case Section sec:
+                name = sec.Name;
+                within = p => sec.Pages.Contains(p);
+                move = () =>
+                {
+                    var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
+                    return owner == null || LibraryStore.DeleteSection(_library, owner, sec);
+                };
+                break;
+            case NotePage pg:
+                name = pg.Name;
+                within = p => ReferenceEquals(p, pg);
+                move = () =>
+                {
+                    var (owner, parent) = FindContext(pg);
+                    return owner == null || parent == null || LibraryStore.DeletePage(_library, owner, parent, pg);
+                };
+                break;
+            default:
+                return;
+        }
+        var run = await _rec.RunDeleteAsync(within, 8000, () =>
+        {
+            if (!move()) { ReportDeleteFailed(name); return false; }
+            whenTrashed();
+            return true;
+        });
+        if (run == DeleteRun.StopUndecided)
+            ShowStatus("The recording on this page is still being stopped, so nothing was moved to the trash. Try again in a moment.");
     }
 
     /// <summary>Finding 11 (orchestrator default 2): closing the window while a recording was running lost it, because the page was linked
