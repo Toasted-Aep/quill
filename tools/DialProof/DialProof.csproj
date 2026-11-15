@@ -62,6 +62,21 @@
          -p:Negative=OUTLINE (source text) a pen preview gets an outline
          -p:Negative=UNDO    undo moved off the left side of the outer band
 
+       Added by DIAL REVAMP STAGE 1 FIX ROUND (CONCEPTS-REF 60.19):
+         -p:Negative=EMPTYPLUS   empty slot's + drops back to opacity 0 (hidden in inactive state)
+         -p:Negative=EMPTYHOVER  empty slot receives no hover wash
+         -p:Negative=PENDISTINCT two PenTypes render identical previews at the same size & colour
+         -p:Negative=PENSIZE     pen preview size ignores pen.Size (fixed width)
+         -p:Negative=PENCOLOUR   pen preview ink ignores the pen's colour (hardcoded #000000)
+         -p:Negative=PENCACHE    pen preview cache key drops pen-edit fields (stale after edit)
+         -p:Negative=PERFRAME    pen preview cache re-bakes on every frame (per-frame render)
+         -p:Negative=SATTARGET   undo/redo touch target shrinks below 44 DIP
+         -p:Negative=SATMIRROR   undo/redo stays on the left when docked on the right column
+         -p:Negative=SATSWAP     undo/redo bearings or mirror state swapped (T17/T18)
+         -p:Negative=T08         PageGround fallback reads PageTheme.Ground (T08)
+         -p:Negative=T33         centre dot drops ActivePen colour for Pen tool (T33)
+         -p:Negative=T34         face / grain not centred on (Half, Half) (T34)
+
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/DialProof/DialProof.csproj -c Release [-p:Negative=X]
        and run bin/Release/net8.0/DialProof.exe. A build failure exits non-zero
@@ -88,6 +103,7 @@
     <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
     <Compile Include="..\..\src\Quill\Controls\PanelPlacement.cs" Link="PanelPlacement.cs" />
     <Compile Include="..\..\src\Quill\Controls\DialRing.cs" Link="DialRing.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialPenPreview.cs" Link="DialPenPreview.cs" />
     <Compile Include="..\..\src\Quill\Controls\DialSize.cs" Link="DialSize.cs" />
     <Compile Include="..\..\src\Quill\Controls\DialPinch.cs" Link="DialPinch.cs" />
     <Compile Include="..\..\src\Quill\Controls\DialReach.cs" Link="DialReach.cs" />
