@@ -12713,14 +12713,16 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     {
         int epoch = ++_audioSyncEpoch;
         // OWNER RULING 2026-11-11: a USER page switch asks the machine's one stop; an export's programmatic visit (the loops hold a
-        // BeginProgrammaticVisits scope) asks nothing, and while a take is live the player and the recorder's UI are left exactly as they are
-        var stop = _rec.PageVisit();
+        // BeginProgrammaticVisits scope) asks nothing, and while a take is live the player and the recorder's UI are left exactly as they are.
+        // Round 9 (review R1): a "switch" to the page the take is ON (gallery Continue, the page's own chip, a tree click on the current page,
+        // the command list's Open of the same page) is not leaving the page: the machine is told which page is shown and asks nothing.
+        var stop = _rec.PageVisit(_curPage);
         if (stop != null)
         {
             await stop;
             if (epoch != _audioSyncEpoch) return;
         }
-        if (_rec.ProgrammaticVisit && _rec.Phase != TakePhase.Idle) return;
+        if (_rec.VisitLeavesTake(_curPage)) return;
         _audioPlayer.Pause();
         _audioPlayer.Close();
 

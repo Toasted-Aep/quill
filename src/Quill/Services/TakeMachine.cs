@@ -309,16 +309,33 @@ public sealed class TakeMachine
     /// <summary>The page on screen changed. A USER page switch (a tree click, the gallery, a search hit, a link, the command list, a new page,
     /// the page after a delete) ends the take: it is the ONE stop, <see cref="RequestStop"/> with <see cref="StopReason.PageSwitch"/>, so two
     /// quick switches, a switch during a Stop or during a start run no second platform stop. A PROGRAMMATIC visit (the export loops hold a
-    /// <see cref="BeginProgrammaticVisits"/> scope) requests nothing. Null when nothing stops: no take, or a visit.</summary>
-    public Task? PageVisit()
+    /// <see cref="BeginProgrammaticVisits"/> scope) requests nothing. Null when nothing stops: no take, or a visit.
+    /// <para>Round 9 (round 8 review R1; OWNER RULING 2026-11-11: ONLY THE USER LEAVING THE PAGE STOPS A RECORDING): <paramref name="page"/> is
+    /// the page that is on screen now. A visit to the page the take is ON is not leaving it (the gallery's Continue after opening the gallery
+    /// mid-recording, the page's own chip, a tree click on the current page, the command list's Open of the same page, the gallery's export of
+    /// the recording page itself): it requests nothing, whatever the phase, and the take goes on.</para></summary>
+    public Task? PageVisit(NotePage? page)
     {
         lock (_lock)
         {
             if (_visitScopes > 0) return null;
             var t = _current;
             if (t == null) return null;
+            if (ReferenceEquals(t.Page, page)) return null;   // round 9 (R1): the user is still on the take's page
             RequestStopLocked(t, StopReason.PageSwitch);
             return t.Decision;
+        }
+    }
+
+    /// <summary>Round 9 (R1): true when a take is starting, recording or stopping AND the page shown now is one the take is not left by - an
+    /// export's programmatic visit, or the take's own page. The window's page-switch tail then leaves the player, the timer and the recorder's
+    /// UI exactly as they are (everything the recorder shows is written by Render alone).</summary>
+    public bool VisitLeavesTake(NotePage? page)
+    {
+        lock (_lock)
+        {
+            var t = _current;
+            return t != null && (_visitScopes > 0 || ReferenceEquals(t.Page, page));
         }
     }
 
