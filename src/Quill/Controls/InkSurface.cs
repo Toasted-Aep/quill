@@ -1090,10 +1090,12 @@ public sealed class InkSurface : UserControl
     public void FlushTexts(bool releasing)
     {
         if (_page == null) return;
-        foreach (var (id, ui) in _textUi)
+        var page = _page;
+        TextFlushSafety.FlushAll(_textUi, entry =>
         {
-            var model = _page.Texts.FirstOrDefault(t => t.Id == id);
-            if (model == null) continue;
+            var (id, ui) = entry;
+            var model = page.Texts.FirstOrDefault(t => t.Id == id);
+            if (model == null) return;
             bool reached = _textReached.ContainsKey(id);
             bool touched = _textTouched.Contains(id);
             _textReached.TryGetValue(id, out string? baseline);
@@ -1121,7 +1123,7 @@ public sealed class InkSurface : UserControl
                     GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
             }
             if (toStore != null) model.Rtf = toStore;
-        }
+        });
     }
 
     // =======================================================================

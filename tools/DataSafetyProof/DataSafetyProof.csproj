@@ -65,6 +65,14 @@
            insidetry     - audit 20.10: save is inside the try block (skipped when flush throws)
            logmissing    - audit 20.10: text flush exception is not logged
            rethrow       - audit 20.10: text flush exception rethrows before save
+           logthrows     - audit 20.10 fix B1: throwing logProblem is unguarded (skips save / escapes)
+           flushall_abort - audit 20.10 fix B2: FlushAll aborts on first throwing box
+           flushall_noagg - audit 20.10 fix B2: FlushAll swallows per-box exceptions silently
+           notice_repeat  - audit 20.10 fix B3: TextFlushNoticePolicy repeats notice on every save
+           notice_noreset - audit 20.10 fix B3: succeeding flush fails to clear page's notified state
+           notice_onclose - audit 20.10 fix B3: close/shutdown flag no longer suppresses UI notice
+           notice_bgthread- audit 20.10 fix B3: DispatchNotice runs ShowStatus on background thread
+           notice_postclose - audit 20.10 fix B3: queued notice fires even after window started closing
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
@@ -88,7 +96,7 @@
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow' Or '$(Control)' == 'logthrows' Or '$(Control)' == 'flushall_abort' Or '$(Control)' == 'flushall_noagg' Or '$(Control)' == 'notice_repeat' Or '$(Control)' == 'notice_noreset' Or '$(Control)' == 'notice_onclose' Or '$(Control)' == 'notice_bgthread' Or '$(Control)' == 'notice_postclose'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -253,17 +261,41 @@
                 Replace="if (!HasContent(f) &amp;&amp; false) continue;" />
     <!-- Audit item 20.10: text flush safety controls -->
     <MutateFile Condition="'$(Control)' == 'notry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex) { logProblem(ex); }"
-                Replace="flush();" />
+                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem(ex); } catch { }&#xD;&#xA;        }"
+                Replace="flush(); _ = flushOk;" />
     <MutateFile Condition="'$(Control)' == 'insidetry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex) { logProblem(ex); }&#xD;&#xA;        save();"
-                Replace="try { flush(); save(); }&#xD;&#xA;        catch (Exception ex) { logProblem(ex); }" />
+                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem(ex); } catch { }&#xD;&#xA;        }&#xD;&#xA;        save();"
+                Replace="try { flush(); save(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem(ex); } catch { }&#xD;&#xA;        }" />
     <MutateFile Condition="'$(Control)' == 'logmissing'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="catch (Exception ex) { logProblem(ex); }"
-                Replace="catch (Exception ex) { /* log missing */ }" />
+                Find="try { logProblem(ex); } catch { }"
+                Replace="/* log missing */ _ = ex;" />
     <MutateFile Condition="'$(Control)' == 'rethrow'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="catch (Exception ex) { logProblem(ex); }"
-                Replace="catch (Exception ex) { logProblem(ex); throw; }" />
+                Find="try { logProblem(ex); } catch { }"
+                Replace="try { logProblem(ex); } catch { } throw;" />
+    <MutateFile Condition="'$(Control)' == 'logthrows'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { logProblem(ex); } catch { }"
+                Replace="logProblem(ex);" />
+    <MutateFile Condition="'$(Control)' == 'flushall_abort'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try&#xD;&#xA;            {&#xD;&#xA;                flushOne(item);&#xD;&#xA;            }&#xD;&#xA;            catch (Exception ex)&#xD;&#xA;            {&#xD;&#xA;                failures ??= new List&lt;Exception&gt;();&#xD;&#xA;                failures.Add(ex);&#xD;&#xA;            }"
+                Replace="flushOne(item);" />
+    <MutateFile Condition="'$(Control)' == 'flushall_noagg'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (failures != null)&#xD;&#xA;            throw new AggregateException(&#xD;&#xA;                $&quot;{failures.Count} text box{(failures.Count == 1 ? &quot;&quot; : &quot;es&quot;)} failed to flush.&quot;,&#xD;&#xA;                failures);"
+                Replace="if (failures != null) _ = failures;" />
+    <MutateFile Condition="'$(Control)' == 'notice_repeat'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return _notifiedPages.Add(pageId);"
+                Replace="_notifiedPages.Add(pageId); return true;" />
+    <MutateFile Condition="'$(Control)' == 'notice_noreset'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_notifiedPages.Remove(pageId);"
+                Replace="_ = pageId;" />
+    <MutateFile Condition="'$(Control)' == 'notice_onclose'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!allowUiNotice || pageId == Guid.Empty) return false;"
+                Replace="if (pageId == Guid.Empty) return false;" />
+    <MutateFile Condition="'$(Control)' == 'notice_bgthread'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return UiThreadCall.Dispatch(&#xD;&#xA;            onOwnerThread,"
+                Replace="return UiThreadCall.Dispatch(&#xD;&#xA;            true," />
+    <MutateFile Condition="'$(Control)' == 'notice_postclose'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="() =&gt; { if (!isClosingOrEnding()) showStatus(); },"
+                Replace="showStatus," />
   </Target>
 
 </Project>

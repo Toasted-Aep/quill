@@ -109,6 +109,8 @@ public sealed partial class MainWindow : Window
     // waiting. ScheduleSave caps the debounce against it; SaveNow clears it.
     private long? _pendingSinceTs;
     private SessionEndHook? _sessionEnd;
+    private readonly TextFlushNoticePolicy _textFlushNotice = new();
+    private volatile bool _closingOrSessionEnd;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromSeconds(1.2) };
     private Button? _eraserChip;
@@ -356,9 +358,10 @@ public sealed partial class MainWindow : Window
         // seconds but can never stop the save that follows it.
         Closed += (_, _) =>
         {
+            _closingOrSessionEnd = true;
             CaptureWindowPlacement();
             CommitRecordingForShutdown(4000);
-            SaveNow(releasing: true);
+            SaveNow(releasing: true, allowNotice: false);
             Surface.FlushPaint();
             LibraryStore.Flush();
             try { LibraryStore.WriteInFlightChanged -= OnLibraryWriteInFlight; _sessionEnd?.Dispose(); } catch { }
@@ -2345,6 +2348,8 @@ public sealed partial class MainWindow : Window
     /// <see cref="SessionEnd.Decide"/>; this is the wiring.</summary>
     private void OnSessionEndMessage(uint message, long wParam)
     {
+        bool prevClosing = _closingOrSessionEnd;
+        _closingOrSessionEnd = true;
         try
         {
             switch (SessionEnd.Decide(message, wParam))
@@ -2352,7 +2357,7 @@ public sealed partial class MainWindow : Window
                 case SessionEndAction.SaveLibrary:
                     // WM_QUERYENDSESSION: the session may still be cancelled, so the
                     // recording is left running; the notes are written now.
-                    SaveNow();
+                    SaveNow(allowNotice: false);
                     LibraryStore.Flush();
                     break;
                 case SessionEndAction.EndSession:
@@ -2360,7 +2365,7 @@ public sealed partial class MainWindow : Window
                     // this returns. Finish a running recording, then save what is
                     // still unsaved (the commit itself is one such change).
                     CommitRecordingForShutdown(2000);
-                    if (_pendingSinceTs != null) SaveNow();
+                    if (_pendingSinceTs != null) SaveNow(allowNotice: false);
                     LibraryStore.Flush();
                     break;
             }
@@ -2368,6 +2373,10 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             LibraryStore.LogNote($"session end ({message:X}): the save failed: {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            _closingOrSessionEnd = prevClosing;
         }
     }
 
@@ -2393,23 +2402,35 @@ public sealed partial class MainWindow : Window
     /// text box is about to be torn down (a page switch, the window closing), so
     /// the flush may drop an EDITED box's trailing empty paragraphs. One flush,
     /// not a releasing flush followed by an ordinary one.</summary>
-    private void SaveNow(bool releasing = false)
+    private void SaveNow(bool releasing = false, bool allowNotice = true)
     {
         if (!_libraryReady) return;
         // Audit 20.10: if a text flush throws (e.g. disposed COM RichEdit pointer),
         // log it once to crash.log but STILL save the library so an exit or close
-        // never discards the user's unsaved notes. If the flush threw half-way,
-        // the save writes what the model holds.
+        // never discards the user's unsaved notes. If one box throws, the rest of the
+        // page still flushes; when saving outside close/shutdown, tell the user once per page.
+        var pageId = _curPage?.Id ?? Guid.Empty;
         TextFlushSafety.FlushAndSave(
             () => Surface.FlushTexts(releasing),
             () => LibraryStore.Save(_library),
-            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"));
+            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
+            ok => NotifyTextFlushOutcome(pageId, ok, allowNotice));
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
         // A save that had to repair the model, or could not serialise it, says so
         // here, on the UI thread, in the same breath - not up to 20 s later when
         // the sync timer polls, which a close would never reach. SaveNow also runs
         // while the window closes, when a status line may already be gone.
         try { ReportStorageProblems(); } catch { }
+    }
+
+    private void NotifyTextFlushOutcome(Guid pageId, bool flushSucceeded, bool allowNotice)
+    {
+        if (!_textFlushNotice.RecordOutcome(pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd)) return;
+        TextFlushNoticePolicy.DispatchNotice(
+            DispatcherQueue.HasThreadAccess,
+            () => _closingOrSessionEnd,
+            () => ShowStatus(Loc.T(TextFlushNoticePolicy.MessageKey)),
+            work => DispatcherQueue.TryEnqueue(() => work()));
     }
 
     /// <summary>A soft delete that could not be filed in the trash is ABORTED,
@@ -6401,13 +6422,17 @@ public sealed partial class MainWindow : Window
             var f = await PickFolderAsync();
             if (f == null) return;
             // Audit 20.10: if a text flush throws, log it and still save into the new folder.
-            // If the flush threw half-way, the save writes what the model holds.
+            // Healthy boxes still flush; notify once per page after the save when not closing.
+            var pageId = _curPage?.Id ?? Guid.Empty;
+            bool flushOk = true;
             TextFlushSafety.FlushAndSave(
                 () => Surface.FlushTexts(),
                 () => LibraryStore.SetDataFolder(f, _library),
-                ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed before changing storage folder: {ex.GetType().Name}: {ex.Message}"));
+                ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed before changing storage folder: {ex.GetType().Name}: {ex.Message}"),
+                ok => flushOk = ok);
             folderText.Text = LibraryStore.Dir;
             ShowStatus(Loc.T("Status.StorageUpdated"));
+            NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
         };
         panel.Children.Add(changeBtn);
 

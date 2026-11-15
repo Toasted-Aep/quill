@@ -482,13 +482,96 @@ public static class AudioTakeAdoption
 /// model holds. A save that itself throws keeps today's behaviour (propagates to the caller).</para></summary>
 public static class TextFlushSafety
 {
+    public const string FlushFailedNoticeKey = "Status.TextFlushFailed";
+
     /// <param name="flush">The text flush action (e.g. Surface.FlushTexts).</param>
     /// <param name="save">The save action (e.g. LibraryStore.Save).</param>
     /// <param name="logProblem">Logs an exception thrown by flush (e.g. to crash.log).</param>
-    public static void FlushAndSave(Action flush, Action save, Action<Exception> logProblem)
+    public static void FlushAndSave(Action flush, Action save, Action<Exception> logProblem) =>
+        FlushAndSave(flush, save, logProblem, null);
+
+    /// <summary>Runs <paramref name="flush"/>, logs any exception through <paramref name="logProblem"/>
+    /// without letting a logger throw skip <paramref name="save"/> or escape, runs <paramref name="save"/>,
+    /// and reports whether the flush succeeded via <paramref name="onFlushOutcome"/>.</summary>
+    public static void FlushAndSave(Action flush, Action save, Action<Exception> logProblem, Action<bool>? onFlushOutcome)
     {
+        bool flushOk = true;
         try { flush(); }
-        catch (Exception ex) { logProblem(ex); }
+        catch (Exception ex)
+        {
+            flushOk = false;
+            try { logProblem(ex); } catch { }
+        }
         save();
+        onFlushOutcome?.Invoke(flushOk);
+    }
+
+    /// <summary>Flushes every box in <paramref name="items"/> even if one or more throw.
+    /// Collects any per-box failures and throws one <see cref="AggregateException"/>
+    /// naming how many boxes failed after the loop completes.</summary>
+    public static void FlushAll<T>(IEnumerable<T> items, Action<T> flushOne)
+    {
+        List<Exception>? failures = null;
+        foreach (var item in items)
+        {
+            try
+            {
+                flushOne(item);
+            }
+            catch (Exception ex)
+            {
+                failures ??= new List<Exception>();
+                failures.Add(ex);
+            }
+        }
+        if (failures != null)
+            throw new AggregateException(
+                $"{failures.Count} text box{(failures.Count == 1 ? "" : "es")} failed to flush.",
+                failures);
+    }
+}
+
+/// <summary>Audit item 20.10: decides whether to announce a text flush failure
+/// via the status line. Announces at most once per page until a later flush
+/// of that page succeeds, never during close or shutdown, and never from a
+/// background thread (routes through <see cref="UiThreadCall.Dispatch"/>).</summary>
+public sealed class TextFlushNoticePolicy
+{
+    public const string MessageKey = TextFlushSafety.FlushFailedNoticeKey;
+
+    private readonly HashSet<Guid> _notifiedPages = new();
+    private readonly object _gate = new();
+
+    /// <summary>Records a page's flush outcome and returns true when one status notice
+    /// should be shown. A succeeding flush clears the page's notified state so a future
+    /// failure on that page notifies again. Closing/shutdown suppresses the UI notice
+    /// without blocking the succeeding reset.</summary>
+    public bool RecordOutcome(Guid pageId, bool flushSucceeded, bool allowUiNotice)
+    {
+        lock (_gate)
+        {
+            if (flushSucceeded)
+            {
+                _notifiedPages.Remove(pageId);
+                return false;
+            }
+            if (!allowUiNotice || pageId == Guid.Empty) return false;
+            return _notifiedPages.Add(pageId);
+        }
+    }
+
+    /// <summary>Routes the UI status notice through <see cref="UiThreadCall.Dispatch"/>
+    /// so it never touches XAML off the UI thread and skips if the window is closing
+    /// or shutting down by the time it executes.</summary>
+    public static UiRoute DispatchNotice(
+        bool onOwnerThread,
+        Func<bool> isClosingOrEnding,
+        Action showStatus,
+        Func<Action, bool> post)
+    {
+        return UiThreadCall.Dispatch(
+            onOwnerThread,
+            () => { if (!isClosingOrEnding()) showStatus(); },
+            post);
     }
 }

@@ -1677,16 +1677,16 @@ Run("pins", () =>
     int sc0 = main.IndexOf("case SessionEndAction.SaveLibrary:", StringComparison.Ordinal);
     int sc1 = sc0 < 0 ? -1 : main.IndexOf("break;", sc0, StringComparison.Ordinal);
     string saveCase = sc0 < 0 || sc1 < 0 ? "" : main.Substring(sc0, sc1 - sc0);
-    Check("pin f10: WM_QUERYENDSESSION saves and flushes, and does NOT stop a recording (the session may still be cancelled)",
-          saveCase.Contains("SaveNow();") && saveCase.Contains("LibraryStore.Flush();") && !saveCase.Contains("CommitRecordingForShutdown"), saveCase.Length + " chars");
+    Check("pin f10: WM_QUERYENDSESSION saves (with notice suppressed) and flushes, and does NOT stop a recording (the session may still be cancelled)",
+          saveCase.Contains("SaveNow(allowNotice: false);") && saveCase.Contains("LibraryStore.Flush();") && !saveCase.Contains("CommitRecordingForShutdown"), saveCase.Length + " chars");
     int ec0 = main.IndexOf("case SessionEndAction.EndSession:", StringComparison.Ordinal);
     int ec1 = ec0 < 0 ? -1 : main.IndexOf("break;", ec0, StringComparison.Ordinal);
     string endCase = ec0 < 0 || ec1 < 0 ? "" : main.Substring(ec0, ec1 - ec0);
     int ecCommit = endCase.IndexOf("CommitRecordingForShutdown(2000);", StringComparison.Ordinal);
-    int ecSave = endCase.IndexOf("SaveNow();", StringComparison.Ordinal);
+    int ecSave = endCase.IndexOf("SaveNow(allowNotice: false);", StringComparison.Ordinal);
     int ecFlush = endCase.IndexOf("LibraryStore.Flush();", StringComparison.Ordinal);
-    Check("pin f10 (W1): WM_ENDSESSION (session ending) finishes a running recording FIRST, then saves what is unsaved, then flushes",
-          ecCommit >= 0 && ecSave > ecCommit && ecFlush > ecSave && endCase.Contains("if (_pendingSinceTs != null) SaveNow();"),
+    Check("pin f10 (W1): WM_ENDSESSION (session ending) finishes a running recording FIRST, then saves what is unsaved (with notice suppressed), then flushes",
+          ecCommit >= 0 && ecSave > ecCommit && ecFlush > ecSave && endCase.Contains("if (_pendingSinceTs != null) SaveNow(allowNotice: false);"),
           $"commit {ecCommit}, save {ecSave}, flush {ecFlush}");
     Check("pin f10 (W1): ...the recording commit is bounded (2000 ms) and can never throw out of the message handler",
           main.Contains("private void CommitRecordingForShutdown(int timeoutMs)") && main.Contains("if (!stop.Wait(timeoutMs))") &&
@@ -1711,9 +1711,24 @@ Run("pins", () =>
 
     // finding 11
     int c = main.IndexOf("CommitRecordingForShutdown(4000);", StringComparison.Ordinal);
-    int s = main.IndexOf("SaveNow(releasing: true);", Math.Max(c, 0), StringComparison.Ordinal);
+    int s = main.IndexOf("SaveNow(releasing: true, allowNotice: false);", Math.Max(c, 0), StringComparison.Ordinal);
     Check("pin f11: the Closed handler commits the recording BEFORE the close save, in the same handler",
           c > 0 && s > c && !main.Substring(c, s - c).Contains("Closed +="), $"commit at {c}, save at {s}");
+
+    // audit 20.10 fix round (B2 / B3 pins & .resw key presence)
+    string ink = Src("src", "Quill", "Controls", "InkSurface.cs");
+    Check("pin 20.10 (B2): InkSurface.FlushTexts iterates every box via TextFlushSafety.FlushAll",
+          ink.Contains("TextFlushSafety.FlushAll(_textUi, entry =>"));
+    Check("pin 20.10 (B3): NotifyTextFlushOutcome gates UI notice with _closingOrSessionEnd and routes via TextFlushNoticePolicy.DispatchNotice",
+          main.Contains("if (!_textFlushNotice.RecordOutcome(pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd)) return;") &&
+          main.Contains("TextFlushNoticePolicy.DispatchNotice(") &&
+          main.Contains("() => ShowStatus(Loc.T(TextFlushNoticePolicy.MessageKey)),"));
+    foreach (var lang in new[] { "en-US", "tr", "it" })
+    {
+        string resw = Src("src", "Quill", "Strings", lang, "Resources.resw");
+        bool hasKey = resw.Contains("<data name=\"Status.TextFlushFailed\" xml:space=\"preserve\">");
+        Check($"pin 20.10 (B3): {lang} Resources.resw contains Status.TextFlushFailed", hasKey);
+    }
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
           main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
@@ -1853,6 +1868,99 @@ Run("text-flush-safety", () =>
     }
     Check("flush-save: flush throws and save throws logs flush problem", ReferenceEquals(loggedEx, flushBoom));
     Check("flush-save: flush throws and save throws propagates save exception", saveThrew);
+
+    // B1: logProblem itself throwing must NOT skip save and must NOT escape
+    saved = false;
+    bool loggerEscaped = false;
+    bool? loggerThrowOutcome = null;
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => throw flushBoom,
+            () => saved = true,
+            _ => throw new IOException("crash.log full"),
+            ok => loggerThrowOutcome = ok);
+    }
+    catch
+    {
+        loggerEscaped = true;
+    }
+    Check("flush-save (B1): throwing logProblem does not escape", !loggerEscaped);
+    Check("flush-save (B1): throwing logProblem STILL runs save", saved);
+    Check("flush-save (B1): throwing logProblem still reports flushOk == false", loggerThrowOutcome == false);
+
+    // B2: FlushAll keeps flushing every box on failure, keeps failing boxes' previous values, and throws AggregateException naming count
+    var rtfMap = new Dictionary<int, string> { [0] = "before-0", [1] = "before-1", [2] = "before-2", [3] = "before-3" };
+    AggregateException? agg = null;
+    try
+    {
+        TextFlushSafety.FlushAll(new[] { 0, 1, 2, 3 }, i =>
+        {
+            if (i == 0 || i == 2) throw new InvalidOperationException($"box-{i}-boom");
+            rtfMap[i] = $"after-{i}";
+        });
+    }
+    catch (AggregateException ex)
+    {
+        agg = ex;
+    }
+    Check("flush-all (B2): throwing boxes produce AggregateException", agg != null);
+    Check("flush-all (B2): AggregateException names how many boxes failed", agg?.Message.Contains("2 text boxes failed", StringComparison.Ordinal) == true);
+    Check("flush-all (B2): AggregateException collects all box exceptions", agg?.InnerExceptions.Count == 2);
+    Check("flush-all (B2): subsequent box after throwing box still flushes", rtfMap[1] == "after-1" && rtfMap[3] == "after-3");
+    Check("flush-all (B2): failing boxes keep their previous Rtf (never emptied)", rtfMap[0] == "before-0" && rtfMap[2] == "before-2");
+
+    AggregateException? cleanAgg = null;
+    var cleanMap = new Dictionary<int, string> { [0] = "a", [1] = "b" };
+    try
+    {
+        TextFlushSafety.FlushAll(new[] { 0, 1 }, i => cleanMap[i] = cleanMap[i] + "-ok");
+    }
+    catch (AggregateException ex) { cleanAgg = ex; }
+    Check("flush-all (B2): clean flush throws nothing and updates all boxes", cleanAgg == null && cleanMap[0] == "a-ok" && cleanMap[1] == "b-ok");
+
+    // B3: TextFlushNoticePolicy & DispatchNotice (once per page until flush succeeds, never on close/shutdown, never from background thread)
+    var notice = new TextFlushNoticePolicy();
+    var pA = Guid.NewGuid();
+    var pB = Guid.NewGuid();
+    Check("flush-notice (B3): first failure on page A notifies", notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): repeat failure on page A suppresses second notice", !notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): failure on page B notifies independently", notice.RecordOutcome(pB, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): clean flush on page A clears notified flag without notifying", !notice.RecordOutcome(pA, flushSucceeded: true, allowUiNotice: true));
+    Check("flush-notice (B3): failure on page A after succeeding flush notifies again", notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
+
+    var pClose = Guid.NewGuid();
+    Check("flush-notice (B3): closing/shutdown suppresses notice", !notice.RecordOutcome(pClose, flushSucceeded: false, allowUiNotice: false));
+    Check("flush-notice (B3): close suppression did not consume page's notice slot if session continues", notice.RecordOutcome(pClose, flushSucceeded: false, allowUiNotice: true));
+
+    int shownOnUi = 0;
+    bool closingFlag = false;
+    var routeUi = TextFlushNoticePolicy.DispatchNotice(
+        onOwnerThread: true,
+        () => closingFlag,
+        () => shownOnUi++,
+        _ => true);
+    Check("flush-notice (B3): DispatchNotice runs inline on UI thread when not closing", routeUi == UiRoute.RanHere && shownOnUi == 1);
+
+    Action? queuedNotice = null;
+    var routeBg = TextFlushNoticePolicy.DispatchNotice(
+        onOwnerThread: false,
+        () => closingFlag,
+        () => shownOnUi++,
+        work => { queuedNotice = work; return true; });
+    Check("flush-notice (B3): DispatchNotice off UI thread posts and does NOT invoke ShowStatus immediately", routeBg == UiRoute.Posted && shownOnUi == 1 && queuedNotice != null);
+    queuedNotice?.Invoke();
+    Check("flush-notice (B3): posted notice invokes ShowStatus on UI pump when still open", shownOnUi == 2);
+
+    closingFlag = true;
+    queuedNotice = null;
+    TextFlushNoticePolicy.DispatchNotice(
+        onOwnerThread: false,
+        () => closingFlag,
+        () => shownOnUi++,
+        work => { queuedNotice = work; return true; });
+    queuedNotice?.Invoke();
+    Check("flush-notice (B3): posted notice is skipped if window started closing before pump", shownOnUi == 2);
 });
 
 // ---------------------------------------------------------------------------

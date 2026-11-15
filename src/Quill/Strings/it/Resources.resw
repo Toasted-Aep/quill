@@ -76,6 +76,9 @@
   <data name="Status.StorageUpdated" xml:space="preserve">
     <value>Cartella di archivio aggiornata — i taccuini si sincronizzano da qui.</value>
   </data>
+  <data name="Status.TextFlushFailed" xml:space="preserve">
+    <value>Non è stato possibile salvare parte del testo in questa pagina. Tutto il resto è stato salvato.</value>
+  </data>
   <data name="Settings.Font.Header" xml:space="preserve">
     <value>Carattere e dimensione predefiniti</value>
   </data>
