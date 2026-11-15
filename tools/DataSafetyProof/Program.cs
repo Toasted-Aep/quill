@@ -108,6 +108,13 @@
 //                   TABLE-DRIVEN transition test (5 phases x 16 events), each audit finding's own check, the race test, the export checks, the trash
 //                   round trip through the real LibraryStore. RecordButtonMirror (round 7) is retired: the machine is what it mirrored.
 //
+//   ROUND 9 OF THE FOLLOW-UP (the round 8 review: M1, R1, m1-m6): every delete takes ONE road (MainWindow.DeleteThroughRecorderAsync ->
+//                   TakeMachine.RunDeleteAsync: pending, stop and decide, THEN the move, release; a STRUCTURE check fails if a LibraryStore.Delete*
+//                   call exists in the window outside the road); a visit to the page the take is ON never stops it (PageVisit carries the page;
+//                   the table has 17 events now); the microphone-lost stop is bound to its take; a start that lands after a shutdown gave up on
+//                   it is stopped and released; a new take never gets a file an earlier take may still write to and a start refused because its
+//                   file holds a recording deletes nothing; the shutdown's decided-on-its-own guard is driven by behaviour (MachineRound9.cs).
+//
 // NEGATIVE CONTROLS (see the .csproj): -p:Control=<name> compiles a mutated copy of
 // the shipping file with one fix switched off; each must compile and turn red the
 // checks it names.
