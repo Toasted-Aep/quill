@@ -19,8 +19,8 @@ internal static partial class MachineChecks
         var t = r.M.Current!;
         var stop = r.M.Press(r.PageA);                                   // the Stop press
         if (!MachineRig.Until(() => Volatile.Read(ref r.FinishCalls) == 1)) throw new TimeoutException("the finish did not begin");
-        var s2 = r.M.PageVisit();                                        // a page switch while it finishes
-        var s3 = r.M.PageVisit();                                        // a second quick page switch (or an export's repeated switches)
+        var s2 = r.M.PageVisit(r.PageB);                                        // a page switch while it finishes
+        var s3 = r.M.PageVisit(r.PageB);                                        // a second quick page switch (or an export's repeated switches)
         var s4 = r.M.RequestStop(StopReason.PageDelete);                 // the page deleted
         var again = r.M.Press(r.PageB);                                  // Record pressed while it finishes (the round-6 m5 case)
         int startsBefore = Volatile.Read(ref r.StartCalls);
@@ -108,8 +108,8 @@ internal static partial class MachineChecks
             if (i % 2 == 0) r.WaitPhase(TakePhase.Recording);
             var racers = new Action[]
             {
-                () => r.M.PageVisit(), () => r.M.RequestStop(StopReason.PageDelete), () => r.M.RequestStop(StopReason.Button),
-                () => r.M.StopForShutdown(StopReason.WindowClose, 5000), () => r.Rec.RaiseDeviceLostForTest("x"), () => r.M.PageVisit(),
+                () => r.M.PageVisit(r.PageB), () => r.M.RequestStop(StopReason.PageDelete), () => r.M.RequestStop(StopReason.Button),
+                () => r.M.StopForShutdown(StopReason.WindowClose, 5000), () => r.Rec.RaiseDeviceLostForTest("x"), () => r.M.PageVisit(r.PageB),
                 () => r.M.StopForShutdown(StopReason.SessionEnd, 5000), () => { if (r.StartGate != null && i % 4 == 1) r.FreeAll(); },
             };
             var free = i % 2 == 1 ? r.FreeAfter(30) : null;
@@ -225,7 +225,7 @@ internal static partial class MachineChecks
             // the export loop: a scope, N visits (the first and the last are the page the user was on), the visit back, the scope ends
             using (var scope = r.M.BeginProgrammaticVisits())
             {
-                foreach (var pg in pages) { if (r.M.PageVisit() != null) requests++; }
+                foreach (var pg in pages) { if (r.M.PageVisit(pg) != null) requests++; }
                 bool refused = true;
                 if (ph == "Idle") { r.M.Press(r.PageA); refused = r.M.Current == null && r.Ui.Status == TakeMachine.ExportBusyStatus; }
                 if (ph == "Idle") views0 = r.ViewCount;   // the refusal rendered its status line; nothing else may render
@@ -264,10 +264,10 @@ internal static partial class MachineChecks
         var outer = rn.M.BeginProgrammaticVisits();
         var inner = rn.M.BeginProgrammaticVisits();
         inner.Dispose(); inner.Dispose();
-        bool heldByOuter = rn.M.ProgrammaticVisit && rn.M.PageVisit() == null && tn.Reason == null;
+        bool heldByOuter = rn.M.ProgrammaticVisit && rn.M.PageVisit(rn.PageB) == null && tn.Reason == null;
         outer.Dispose();
         bool released = !rn.M.ProgrammaticVisit;
-        var userSwitch = rn.M.PageVisit();
+        var userSwitch = rn.M.PageVisit(rn.PageB);
         check("export scope: scopes nest, a scope disposed twice releases once (the outer one still holds), and after the last one a USER page switch is the one stop again",
               heldByOuter && released && userSwitch != null && tn.Reason == StopReason.PageSwitch);
         userSwitch!.Sync(); rn.WaitWorkers();
@@ -401,21 +401,6 @@ internal static partial class MachineChecks
         check("second audit F8: a tick renders the elapsed time while a take records and NEVER afterwards (a tick queued before the stop cannot put a stale time on screen)",
               ticksWhileRecording && rt.ViewCount == v1 && rt.Ui.Phase == TakePhase.Idle && rt.Ui.Elapsed == TimeSpan.Zero);
 
-        // stop-for-delete (the machine's half of OWNER RULING 2026-11-10 item 1)
-        var rd = new MachineRig(Path.Combine(scratch, "delete"));
-        rd.M.Press(rd.PageA).Sync(); rd.WaitPhase(TakePhase.Recording);
-        var td = rd.M.Current!;
-        bool other = rd.M.StopForDeleteAsync(p => ReferenceEquals(p, rd.PageB), 2000).Sync();
-        check("delete while recording: deleting ANOTHER page does not touch the take", other && td.Reason == null && rd.M.Phase == TakePhase.Recording && Volatile.Read(ref rd.StopCalls) == 0);
-        bool mine = rd.M.StopForDeleteAsync(p => ReferenceEquals(p, rd.PageA), 5000).Sync();
-        check("delete while recording: deleting the take's page (or its section or notebook) stops the take FIRST and returns only once it is decided and linked",
-              mine && td.Decided && td.Outcome == TakeOutcome.Committed && rd.PageA.AudioFile == td.Path && td.Reason == StopReason.PageDelete && td.Applications == 1);
-        bool none = rd.M.StopForDeleteAsync(p => true, 100).Sync();
-        check("delete with nothing recording goes straight on", none);
-        var rh = new MachineRig(Path.Combine(scratch, "delete-hung")) { StopGate = Gate() };
-        rh.M.Press(rh.PageA).Sync(); rh.WaitPhase(TakePhase.Recording);
-        bool timedOut = !rh.M.StopForDeleteAsync(p => true, 300).Sync();
-        check("delete while the stop hangs: the wait is bounded and says NO (the window then moves nothing to the trash)", timedOut && rh.M.Phase == TakePhase.Stopping);
-        rh.FreeAll(); rh.M.Current?.Decision.Sync(); rh.WaitWorkers();
+        // (round 9: the delete's stop is the one delete road now - MachineChecks.DeleteRoad in MachineRound9.cs)
     }
 }

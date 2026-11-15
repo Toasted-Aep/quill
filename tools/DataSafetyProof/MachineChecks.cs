@@ -14,13 +14,13 @@ internal static partial class MachineChecks
     public static readonly string[] Phases = { "Idle", "Starting", "Recording", "Stopping", "Decided" };
 
     /// <summary>The events of the audit's list that can be driven headless. Press = the Record/Stop button pressed once; Press3 = three presses in a row
-    /// (Record-Record-Record when idle); ExportPress = a Record press while an export holds the programmatic-visit scope; PageSwitch = a USER page switch;
+    /// (Record-Record-Record when idle); ExportPress = a Record press while an export holds the programmatic-visit scope; PageSwitch = a USER page switch to ANOTHER page; SamePageVisit = (round 9, review R1) a "switch" to the page the take is ON (gallery Continue, the page's own chip, a tree click on the current page);
     /// PageDelete = deleting or trashing the page (its stop); StopAgain = a second and a third stop request from other entry points; Close = the window
     /// closing, the step it waits for takes a moment; SessionEnd = the same for a Windows session end; CloseHung = a close whose bound runs out because
     /// the platform step never returns; MicLost = the microphone lost; ExportVisit = an export walking N pages (a scope, then page visits); StartFails =
     /// the platform start throws; StopFailsGood / StopFailsBare = the platform finish throws, on a page that already has a good recording / on a page that has none; StopThrows = the platform StopAsync itself throws (the finish is then never attempted); ReleaseThrows = disposing the capture throws after a good finish.</summary>
     public static readonly string[] Events =
-        { "Press", "Press3", "ExportPress", "PageSwitch", "PageDelete", "StopAgain", "Close", "SessionEnd", "CloseHung", "MicLost", "ExportVisit", "StartFails", "StopFailsGood", "StopFailsBare", "StopThrows", "ReleaseThrows" };
+        { "Press", "Press3", "ExportPress", "PageSwitch", "SamePageVisit", "PageDelete", "StopAgain", "Close", "SessionEnd", "CloseHung", "MicLost", "ExportVisit", "StartFails", "StopFailsGood", "StopFailsBare", "StopThrows", "ReleaseThrows" };
 
     private static string E(string next, string btnNext = "off", string busy = "no", string renders = "+", string final = "Idle", int stops = 1, int rel = 1,
                             string outc = "Committed", string link = "yes", string applied = "1", int kept = 0, string btn = "off", string dot = "off", int starts = 1,
@@ -52,8 +52,9 @@ internal static partial class MachineChecks
                     case "Press": case "ExportPress": case "PageSwitch": case "PageDelete": case "StopAgain": return (E("Starting", btnNext: "off"), null);
                     case "Press3": return (E("Starting", btnNext: "off", busy: "yes"), null);
                     case "Close": case "SessionEnd": return (E("Idle", btnNext: "off"), null);
-                    case "CloseHung": return (E("Idle", btnNext: "off", stops: 0, rel: 0, outc: "KeptOff", link: "no", applied: "0", kept: 1, file: "empty"), null);
-                    case "MicLost": case "ExportVisit": return (nothingHappens("Starting", "on", "empty"), null);
+                    // round 9 (review m3): when the row's gates open, the start that the close gave up on lands - the device is stopped and released at once (one stop, one release), the take stays kept off, its file holds what was caught
+                    case "CloseHung": return (E("Idle", btnNext: "off", outc: "KeptOff", link: "no", applied: "0", kept: 1), null);
+                    case "MicLost": case "ExportVisit": case "SamePageVisit": return (nothingHappens("Starting", "on", "empty"), null);
                     case "StartFails": return (E("Idle", btnNext: "off", stops: 0, rel: 0, outc: "StartFailed", link: "no", applied: "0", file: "gone"), null);
                     default: return (null, "the platform stop (and so its failure) cannot happen before the take is recording");
                 }
@@ -64,7 +65,7 @@ internal static partial class MachineChecks
                     case "Press3": return (E("Stopping", btnNext: "off", busy: "yes"), null);
                     case "Close": case "SessionEnd": return (E("Idle", btnNext: "off"), null);
                     case "CloseHung": return (E("Idle", btnNext: "off", outc: "Left", link: "no", applied: "0"), null);
-                    case "ExportVisit": return (nothingHappens("Recording", "on", "empty"), null);
+                    case "ExportVisit": case "SamePageVisit": return (nothingHappens("Recording", "on", "empty"), null);
                     case "StopFailsGood": return (E("Stopping", btnNext: "off", outc: "KeptOff", link: "no", applied: "1", kept: 1), null);
                     case "StopThrows": return (E("Stopping", btnNext: "off", outc: "Discarded", link: "no", applied: "1", file: "gone"), null);
                     default: return (null, "the start is over: it cannot fail now");
@@ -74,7 +75,7 @@ internal static partial class MachineChecks
                 {
                     case "Press": case "ExportPress": return (E("Stopping", btnNext: "off", busy: "yes"), null);
                     case "Press3": return (E("Stopping", btnNext: "off", busy: "yes"), null);
-                    case "PageSwitch": case "PageDelete": case "StopAgain": case "MicLost": case "ExportVisit": return (E("Stopping", btnNext: "off", renders: "0"), null);
+                    case "PageSwitch": case "SamePageVisit": case "PageDelete": case "StopAgain": case "MicLost": case "ExportVisit": return (E("Stopping", btnNext: "off", renders: "0"), null);
                     case "Close": case "SessionEnd": return (E("Idle", btnNext: "off"), null);
                     case "CloseHung": return (E("Idle", btnNext: "off", outc: "Left", link: "no", applied: "0"), null);
                     default: return (null, "the stop that is running already has its outcome set (the Recording row drives its failure)");
@@ -157,7 +158,8 @@ internal static partial class MachineChecks
                 case "Press": pending = r.M.Press(r.PageA); break;
                 case "Press3": for (int i = 0; i < 3; i++) pending = r.M.Press(r.PageA); break;
                 case "ExportPress": scope = r.M.BeginProgrammaticVisits(); pending = r.M.Press(r.PageA); break;
-                case "PageSwitch": pending = r.M.PageVisit(); break;
+                case "PageSwitch": pending = r.M.PageVisit(r.PageB); break;
+                case "SamePageVisit": pending = r.M.PageVisit(r.PageA); break;
                 case "PageDelete": pending = r.M.RequestStop(StopReason.PageDelete); break;
                 case "StopAgain":
                     pending = r.M.RequestStop(StopReason.Button);
@@ -179,7 +181,7 @@ internal static partial class MachineChecks
                 case "MicLost": r.Rec.RaiseDeviceLostForTest("the microphone was unplugged"); break;
                 case "ExportVisit":
                     scope = r.M.BeginProgrammaticVisits();
-                    for (int i = 0; i < 3; i++) pending = r.M.PageVisit();
+                    foreach (var visited in new[] { r.PageB, r.PageA, r.PageC }) pending = r.M.PageVisit(visited);
                     break;
                 case "StartFails":
                     r.StartFails = new InvalidOperationException("no microphone");

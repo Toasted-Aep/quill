@@ -51,6 +51,11 @@ internal sealed class MachineRig
     public readonly List<int> StopThreads = new();
     /// <summary>When set, the host's Post (the UI thread's queue) only queues; <see cref="DrainPosts"/> runs the queued actions.</summary>
     public bool PostToQueue;
+    /// <summary>Round 9: when set, the host's PathFor ignores the machine's in-use test (a host that hands in a file an earlier take may still write to).</summary>
+    public bool IgnoreInUse;
+    /// <summary>Round 9: called after every view the machine renders, on the machine's thread and inside its lock (the DecidedOnItsOwn check uses it
+    /// to hold open the moment between a shutdown's first step and its look at the phase). The window's Render never calls back into the machine.</summary>
+    public Action<TakeView>? OnRender;
     private readonly Queue<Action> _posts = new();
 
     public MachineRig(string dir, Library? lib = null)
@@ -69,13 +74,13 @@ internal sealed class MachineRig
         Lib = lib;
         M = new TakeMachine(Rec, new TakeHost
         {
-            PathFor = page =>
+            PathFor = (page, inUse) =>
             {
                 if (PathThrows != null) throw PathThrows;
-                return ForcedPath ?? AudioRecorder.NextTakePath(Dir, page.Id);
+                return ForcedPath ?? (IgnoreInUse ? AudioRecorder.NextTakePath(Dir, page.Id) : AudioRecorder.NextTakePath(Dir, page.Id, inUse));
             },
             StartDevice = StartDevice,
-            Render = v => { lock (Views) Views.Add(v); },
+            Render = v => { lock (Views) Views.Add(v); OnRender?.Invoke(v); },
             KeepOff = (p, path) => { lock (KeptOff) KeptOff.Add((p, path)); KeptOffNotice.Keep(Lib, p.Id, path); },
             Changed = () => Interlocked.Increment(ref ChangedCalls),
             Note = s => { lock (Notes) Notes.Add(s); },
@@ -110,9 +115,11 @@ internal sealed class MachineRig
     private async Task StartDevice(string path)
     {
         Interlocked.Increment(ref StartCalls);
-        if (File.Exists(path)) { if (new FileInfo(path).Length != 0) throw new InvalidOperationException("A recording already exists at this path. Record to a new file instead."); }
+        if (File.Exists(path)) { if (new FileInfo(path).Length != 0) throw new TakeFileOccupiedException(); }
         else File.WriteAllBytes(path, Array.Empty<byte>());
         if (StartGate != null) await StartGate.Task;
+        // round 9 (m4, probe P4): like the real start, the fake looks at the file once more after the microphone "opened", before it "hands the file to the platform"
+        if (AudioRecorder.HasAudioContent(path)) throw new TakeFileOccupiedException();
         if (StartFails != null)
         {
             if (HeaderBytesOnFail > 0) File.WriteAllBytes(path, new byte[HeaderBytesOnFail]);
@@ -204,7 +211,7 @@ internal sealed class MachineRig
     {
         FreeAll();
         Track();
-        if (!Until(() => { var p = M.Phase; return p == TakePhase.Idle || p == TakePhase.Recording; })) throw new TimeoutException("the machine did not settle: " + M.Phase);
+        if (!Until(() => { var p = M.Phase; return (p == TakePhase.Idle || p == TakePhase.Recording) && !M.LateStartPending; })) throw new TimeoutException("the machine did not settle: " + M.Phase);
         Track();
     }
 

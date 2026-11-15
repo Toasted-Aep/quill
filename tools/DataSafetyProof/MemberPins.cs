@@ -39,6 +39,11 @@
 // StopForTakeAsync) and AudioPlayer.OpenAsync takes an epoch. CommitRecordedTake, StopAndCommitAsync, ResetRecorderUi, StartGuardedAsync and the window's
 // HasAudioContent are gone with the flags they served; their pins go with them. The state machine itself (TakeMachine) is compiled into the harness and
 // driven by behaviour (the transition table and the negative controls), so it is not pinned by text here.
+//
+// Round 9 (the round 8 review: M1, R1, m1-m6): the six delete commands take ONE road (DeleteThroughRecorderAsync, the only caller of LibraryStore.Delete*;
+// the tree's DeleteItem_Click and the gallery's three delete commands are pinned with it; StopRecordingBeforeDeleteAsync is gone), the page-switch tail
+// tells the machine which page is shown (SyncAudioPlaybackStateForCurrentPage), CreateTakeMachine hands the machine's in-use test to the name picker
+// (AudioRecorder.NextTakePath, the in-use overload), and the real start looks at its file a second time (StartCoreAsync). Those pins are regenerated.
 namespace Quill.Tools;
 
 internal static class MemberPins
@@ -267,11 +272,11 @@ internal static class MemberPins
     {
         return new TakeMachine(_audioRecorder, new TakeHost
         {
-            PathFor = page =>
+            PathFor = (page, inUse) =>
             {
                 var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
                 Directory.CreateDirectory(dir);
-                return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id);
+                return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);   // round 9: never a file an earlier take may still write to
             },
             Render = view => UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess, () => RenderRecorder(view), call => DispatcherQueue.TryEnqueue(() => call())),
             KeepOff = KeepTakeOffPage,
@@ -310,13 +315,122 @@ internal static class MemberPins
             SyncAudioPlaybackStateForCurrentPage();
     }
 """),
-        new Pin("MainWindow.StopRecordingBeforeDeleteAsync (round 8, OWNER RULING 2026-11-10 item 1: the machine's delete stop, then the caller may move the page)", "src/Quill/MainWindow.xaml.cs", "private async Task<bool> StopRecordingBeforeDeleteAsync(Func<NotePage, bool> within)", """
-    private async Task<bool> StopRecordingBeforeDeleteAsync(Func<NotePage, bool> within)
+        new Pin("MainWindow.DeleteThroughRecorderAsync (round 9, review M1: THE ONE ROAD of every delete - the only caller of LibraryStore.Delete*, one callback to the machine: the move, then the command's tail)", "src/Quill/MainWindow.xaml.cs", "private async Task DeleteThroughRecorderAsync(object item, Action whenTrashed)", """
+    private async Task DeleteThroughRecorderAsync(object item, Action whenTrashed)
     {
-        if (await _rec.StopForDeleteAsync(within, 8000)) return true;
-        ShowStatus("The recording on this page is still being stopped, so nothing was moved to the trash. Try again in a moment.");
-        return false;
+        Func<NotePage, bool> within;
+        Func<bool> move;
+        string name;
+        switch (item)
+        {
+            case Notebook nb:
+                name = nb.Name;
+                within = p => nb.Sections.Any(s => s.Pages.Contains(p));
+                move = () => LibraryStore.DeleteNotebook(_library, nb);
+                break;
+            case Section sec:
+                name = sec.Name;
+                within = p => sec.Pages.Contains(p);
+                move = () =>
+                {
+                    var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
+                    return owner == null || LibraryStore.DeleteSection(_library, owner, sec);
+                };
+                break;
+            case NotePage pg:
+                name = pg.Name;
+                within = p => ReferenceEquals(p, pg);
+                move = () =>
+                {
+                    var (owner, parent) = FindContext(pg);
+                    return owner == null || parent == null || LibraryStore.DeletePage(_library, owner, parent, pg);
+                };
+                break;
+            default:
+                return;
+        }
+        var run = await _rec.RunDeleteAsync(within, 8000, () =>
+        {
+            if (!move()) { ReportDeleteFailed(name); return false; }
+            whenTrashed();
+            return true;
+        });
+        if (run == DeleteRun.StopUndecided)
+            ShowStatus("The recording on this page is still being stopped, so nothing was moved to the trash. Try again in a moment.");
     }
+"""),
+        new Pin("MainWindow.DeleteItem_Click (round 9: the tree's Delete on a page, a section or a notebook confirms, then takes the one road)", "src/Quill/MainWindow.xaml.cs", "private async void DeleteItem_Click(object sender, RoutedEventArgs e)", """
+    private async void DeleteItem_Click(object sender, RoutedEventArgs e)
+    {
+        var content = _selNode?.Content;
+        if (content == null) { ShowStatus("Select an item in the tree first."); return; }
+
+        switch (content)
+        {
+            case Notebook nb:
+                if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
+                break;
+            case Section sec:
+            {
+                if (!await ConfirmAsync($"Move section “{sec.Name}” and all its pages to the trash?")) return;
+                break;
+            }
+            case NotePage pg:
+            {
+                if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
+                break;
+            }
+        }
+
+        // Round 9 (round 8 review M1): the ONE road of every delete - stop and decide a recording on what is being moved, then move it
+        await DeleteThroughRecorderAsync(content, () =>
+        {
+            _selNode = null;
+            BuildTree();
+            if (_curPage == null || FindContext(_curPage).Item1 == null)
+                OpenFirstPage();
+            ScheduleSave();
+        });
+    }
+"""),
+        new Pin("MainWindow gallery: Delete notebook (round 9: unlocks, confirms, then takes the one road)", "src/Quill/MainWindow.xaml.cs", "delItem.Click += async (_, _) =>", """
+        delItem.Click += async (_, _) =>
+        {
+            if (!await EnsureUnlockedAsync(nb)) return;
+            if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
+            await DeleteThroughRecorderAsync(nb, () =>
+            {
+                _selNode = null;
+                BuildTree();
+                if (_curPage == null || FindContext(_curPage).Item1 == null) OpenFirstPage();
+                ScheduleSave();
+                BuildGallery();
+            });
+        };
+"""),
+        new Pin("MainWindow gallery: Delete section (round 9: confirms, then takes the one road)", "src/Quill/MainWindow.xaml.cs", "delSec.Click += async (_, _) =>", """
+            delSec.Click += async (_, _) =>
+            {
+                if (!await ConfirmAsync($"Move section “{s0.Name}” and all its pages to the trash?")) return;
+                await DeleteThroughRecorderAsync(s0, () =>
+                {
+                    ScheduleSave(); BuildTree();
+                    if (_curPage != null && FindContext(_curPage).Item1 == null) OpenFirstPage();
+                    BuildGallery();
+                });
+            };
+"""),
+        new Pin("MainWindow gallery: Delete page (round 9: confirms, then takes the one road)", "src/Quill/MainWindow.xaml.cs", "del.Click += async (_, _) =>", """
+        del.Click += async (_, _) =>
+        {
+            if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
+            await DeleteThroughRecorderAsync(pg, () =>
+            {
+                ScheduleSave(); BuildTree();
+                if (ReferenceEquals(pg, _curPage)) OpenFirstPage();
+                BuildGallery();
+            });
+        };
 """),
         new Pin("MainWindow.CommitRecordingForShutdown (round 8: the machine's shutdown stop)", "src/Quill/MainWindow.xaml.cs", "private void CommitRecordingForShutdown(StopReason reason, int timeoutMs)", """
     private void CommitRecordingForShutdown(StopReason reason, int timeoutMs)
@@ -397,14 +511,16 @@ internal static class MemberPins
     {
         int epoch = ++_audioSyncEpoch;
         // OWNER RULING 2026-11-11: a USER page switch asks the machine's one stop; an export's programmatic visit (the loops hold a
-        // BeginProgrammaticVisits scope) asks nothing, and while a take is live the player and the recorder's UI are left exactly as they are
-        var stop = _rec.PageVisit();
+        // BeginProgrammaticVisits scope) asks nothing, and while a take is live the player and the recorder's UI are left exactly as they are.
+        // Round 9 (review R1): a "switch" to the page the take is ON (gallery Continue, the page's own chip, a tree click on the current page,
+        // the command list's Open of the same page) is not leaving the page: the machine is told which page is shown and asks nothing.
+        var stop = _rec.PageVisit(_curPage);
         if (stop != null)
         {
             await stop;
             if (epoch != _audioSyncEpoch) return;
         }
-        if (_rec.ProgrammaticVisit && _rec.Phase != TakePhase.Idle) return;
+        if (_rec.VisitLeavesTake(_curPage)) return;
         _audioPlayer.Pause();
         _audioPlayer.Close();
 
@@ -622,6 +738,19 @@ internal static class MemberPins
         return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
     }
 """),
+        new Pin("AudioRecorder.NextTakePath, in-use overload (round 9, review m4: a name another take may still write to is passed over)", "src/Quill/Services/AudioRecorder.cs", "public static string NextTakePath(string dir, Guid pageId, Func<string, bool> inUse)", """
+    public static string NextTakePath(string dir, Guid pageId, Func<string, bool> inUse)
+    {
+        var first = Path.Combine(dir, $"{pageId}.m4a");
+        if (!HasAudioContent(first) && !inUse(first)) return first;
+        for (int i = 2; i < 1000; i++)
+        {
+            var p = Path.Combine(dir, $"{pageId}-take{i}.m4a");
+            if (!HasAudioContent(p) && !inUse(p)) return p;
+        }
+        return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
+    }
+"""),
         new Pin("AudioRecorder.StartRecordingAsync (round 8: the machine is the only caller and the only guard)", "src/Quill/Services/AudioRecorder.cs", "public Task StartRecordingAsync(string filePath) => StartCoreAsync(filePath);", """
     public Task StartRecordingAsync(string filePath) => StartCoreAsync(filePath);
 """),
@@ -652,8 +781,7 @@ internal static class MemberPins
             try { existing = new FileInfo(filePath).Length; }
             catch { existing = -1; }   // cannot tell: assume occupied
             if (existing != 0)
-                throw new InvalidOperationException(
-                    "A recording already exists at this path. Record to a new file instead.");
+                throw new TakeFileOccupiedException();
         }
         else
         {
@@ -687,6 +815,14 @@ internal static class MemberPins
         // throws at runtime on most machines. AAC in an .m4a container is the
         // supported, efficient choice (#55).
         var profile = MediaEncodingProfile.CreateM4a(AudioEncodingQuality.Medium);
+
+        // Round 9 (round 8 review m4, probe P4): opening the microphone can take seconds. The start looks at the file ONCE MORE before the
+        // platform is handed it: a file that has got content meanwhile is somebody's audio, so the start is refused and nothing is written.
+        if (HasAudioContent(filePath))
+        {
+            try { Cleanup(); } catch { }
+            throw new TakeFileOccupiedException();
+        }
 
         // Round 8 (audit F9): the file lookup is inside the try, so a lookup that throws (the file removed or locked since the placeholder was
         // made, the folder gone) releases the capture that was initialised above instead of leaving the microphone held.

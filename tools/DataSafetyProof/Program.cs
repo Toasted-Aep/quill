@@ -3149,16 +3149,41 @@ Run("pins", () =>
           Count(main, "AudioRecordBtn.IsChecked = view.ButtonOn;") == 1 && Count(main, "RecordDot.Fill = new SolidColorBrush(view.DotRecording ? Colors.DarkRed : Colors.Red);") == 1 &&
           Count(main, "_audioRecorder.ElapsedChanged += _ => { DispatcherQueue.TryEnqueue(() => _rec.OnTick()); };") == 1);
     Check("pin round 8 (the entry points): the Record button, the dial and the Quill dropdown reach the machine through ONE handler (the toggle's own state is ignored), a page switch asks the ONE stop, a close and a session end ask the shutdown stop, a delete asks the delete stop - and the window requests no stop of its own",
-          Count(main, "try { await _rec.Press(_curPage); }") == 1 && Count(main, "_rec.Press(") == 1 && Count(main, "var stop = _rec.PageVisit();") == 1 && Count(main, "_rec.PageVisit()") == 1 &&
+          Count(main, "try { await _rec.Press(_curPage); }") == 1 && Count(main, "_rec.Press(") == 1 && Count(main, "var stop = _rec.PageVisit(_curPage);") == 1 && Count(main, "_rec.PageVisit(") == 1 &&
           Count(main, "try { _rec.StopForShutdown(reason, timeoutMs); }") == 1 && Count(main, "_rec.StopForShutdown(") == 1 && Count(main, "_rec.RequestStop(") == 0 &&
           Count(main, "CommitRecordingForShutdown(StopReason.WindowClose, 4000);") == 1 && Count(main, "() => CommitRecordingForShutdown(StopReason.SessionEnd, 2000),") == 1 && Count(main, "CommitRecordingForShutdown(") == 3 /* 2 calls + the declaration */ &&
-          Count(main, "if (await _rec.StopForDeleteAsync(within, 8000)) return true;") == 1 && Count(main, "_rec.StopForDeleteAsync(") == 1 &&
+          Count(main, "var run = await _rec.RunDeleteAsync(within, 8000, () =>") == 1 && Count(main, "_rec.RunDeleteAsync(") == 1 && Count(main, "StopForDeleteAsync") == 0 &&
           Count(main, "AudioRecordBtn.IsChecked = !(AudioRecordBtn.IsChecked == true);") == 0 && Count(main, "RecordingActive = () => _rec.View.ButtonOn,") == 1);
-    Check("pin round 8 (OWNER RULING 2026-11-10 item 1; audit F4a): EVERY delete of a page, a section or a notebook asks StopRecordingBeforeDeleteAsync FIRST, in the same handler and before the LibraryStore call (six deletes, six asks, one declaration), and a refused ask moves nothing",
-          Count(main, "StopRecordingBeforeDeleteAsync(") == 7 /* 6 asks + the declaration */ && Count(main, "LibraryStore.DeletePage(") == 2 && Count(main, "LibraryStore.DeleteSection(") == 2 && Count(main, "LibraryStore.DeleteNotebook(") == 2 &&
-          Count(main, "if (!await StopRecordingBeforeDeleteAsync(p => ReferenceEquals(p, pg))) return;") == 2 && Count(main, "if (!await StopRecordingBeforeDeleteAsync(p => nb.Sections.Any(s => s.Pages.Contains(p)))) return;") == 2 &&
-          Count(main, "if (!await StopRecordingBeforeDeleteAsync(p => sec.Pages.Contains(p))) return;") == 1 && Count(main, "if (!await StopRecordingBeforeDeleteAsync(p => s0.Pages.Contains(p))) return;") == 1 &&
-          main.IndexOf("StopRecordingBeforeDeleteAsync(p => nb.Sections.Any(s => s.Pages.Contains(p)))) return;\n                if (!LibraryStore.DeleteNotebook(", StringComparison.Ordinal) > 0);
+    // ROUND 9 (round 8 review M1, m1; reviewer mutants w19, w20, w21 and their three siblings). THE STRUCTURE CHECK OF THE ONE DELETE ROAD: it fails if any
+    // LibraryStore.Delete* call exists in the window outside MainWindow.DeleteThroughRecorderAsync, whatever its order. The road's own order (pending, stop
+    // and decide, THEN the move, release) is the machine's RunDeleteAsync, which the behaviour checks (MachineChecks.DeleteRoad, the F4a section) drive.
+    {
+        const string roadSig = "private async Task DeleteThroughRecorderAsync(object item, Action whenTrashed)";
+        int roadAt = main.IndexOf(roadSig, StringComparison.Ordinal);
+        int roadEnd = roadAt < 0 ? -1 : main.IndexOf("\n    }\n", roadAt, StringComparison.Ordinal);
+        string road = roadAt >= 0 && roadEnd > roadAt ? main.Substring(roadAt, roadEnd - roadAt) : "";
+        string outside = road.Length == 0 ? main : main.Remove(roadAt, road.Length);
+        int storeDeletes = System.Text.RegularExpressions.Regex.Matches(main, @"LibraryStore\s*\.\s*Delete\w*\s*\(").Count;
+        int deletesOutside = System.Text.RegularExpressions.Regex.Matches(outside, @"LibraryStore\s*\.\s*Delete\w*\s*\(|\bDelete(Page|Section|Notebook)\s*\(").Count;
+        Check("structure round 9 (review M1; OWNER RULING 2026-11-10 item 1): NO call of LibraryStore.DeletePage / DeleteSection / DeleteNotebook (or of anything named so) exists in the window outside the one road DeleteThroughRecorderAsync - the road holds exactly the three, one per kind",
+              road.Length > 0 && deletesOutside == 0 && storeDeletes == 3 && Count(road, "LibraryStore.DeleteNotebook(_library, nb)") == 1 && Count(road, "LibraryStore.DeleteSection(_library, owner, sec)") == 1 &&
+              Count(road, "LibraryStore.DeletePage(_library, owner, parent, pg)") == 1, $"{storeDeletes} LibraryStore.Delete* calls in the window, {deletesOutside} outside the road");
+        Check("structure round 9 (review M1, m1): all six delete commands take the road (four call lines: the tree's one for a page, a section and a notebook; the gallery's page, section and notebook), the road asks the machine ONCE and hands it ONE callback - the move, then the command's own tail - and the round-8 helper is gone",
+              Count(main, "await DeleteThroughRecorderAsync(") == 4 && Count(main, "DeleteThroughRecorderAsync(") == 5 /* 4 calls + the declaration */ &&
+              Count(main, "await DeleteThroughRecorderAsync(content, () =>") == 1 && Count(main, "await DeleteThroughRecorderAsync(nb, () =>") == 1 &&
+              Count(main, "await DeleteThroughRecorderAsync(s0, () =>") == 1 && Count(main, "await DeleteThroughRecorderAsync(pg, () =>") == 1 &&
+              Count(road, "var run = await _rec.RunDeleteAsync(within, 8000, () =>\n        {\n            if (!move()) { ReportDeleteFailed(name); return false; }\n            whenTrashed();\n            return true;\n        });") == 1 &&
+              Count(road, "move()") == 1 && Count(road, "whenTrashed()") == 1 && Count(main, "StopRecordingBeforeDeleteAsync") == 0);
+    }
+    Check("pin round 9 (review m6, reviewer mutant rv_w22): the dial's record cell calls the SAME handler as the Record button - AudioRecord_Click, right after it has brought the recording panel up - and the button's XAML names that handler",
+          Count(main, "                    RecordMenu_Toggle(this, new RoutedEventArgs());\n                }\n                AudioRecord_Click(this, new RoutedEventArgs());\n            },\n            RecordingActive = () => _rec.View.ButtonOn,") == 1 &&
+          Count(main, "AudioRecord_Click(") == 2 /* the dial's call + the declaration */ && Count(xaml, "x:Name=\"AudioRecordBtn\" Click=\"AudioRecord_Click\"") == 1);
+    Check("pin round 9 (review m4, PIN-ONLY: the real platform start cannot run headless): the start looks at its file a SECOND time after the microphone was opened and before the platform is handed the file, releases the capture and refuses with TakeFileOccupiedException; the first look refuses with the same type; the window's PathFor hands the machine's in-use test to the name picker",
+          Count(audioRec, "        if (HasAudioContent(filePath))\n        {\n            try { Cleanup(); } catch { }\n            throw new TakeFileOccupiedException();\n        }") == 1 &&
+          Count(audioRec, "throw new TakeFileOccupiedException();") == 2 && Count(audioRec, "A recording already exists at this path. Record to a new file instead.") == 1 &&
+          audioRec.IndexOf("await _mediaCapture.InitializeAsync(settings)", StringComparison.Ordinal) < audioRec.IndexOf("        if (HasAudioContent(filePath))\n        {\n            try { Cleanup(); } catch { }", StringComparison.Ordinal) &&
+          audioRec.IndexOf("        if (HasAudioContent(filePath))\n        {\n            try { Cleanup(); } catch { }", StringComparison.Ordinal) < audioRec.IndexOf("var file = await StorageFile.GetFileFromPathAsync(filePath)", StringComparison.Ordinal) &&
+          Count(main, "return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);") == 1 && Count(main, "NextTakePath(") == 1 && Count(main, "PathFor = (page, inUse) =>") == 1);
     // ROUND 6 (review major K74). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
     Check("pin round 8 (OWNER RULING 2026-11-11; second audit F4): the three export loops (PDF/SVG/HTML, section PNGs, Markdown) each hold a programmatic-visit scope BEFORE their first visit and until after their visit back (a using declaration in the method, so it ends after the finally), and no other code holds one; every SwitchToPage caller is classified (the 24 mentions are the declaration, 3 programmatic loops with 6 calls, and user navigations - listed in 62.20)",
           Count(main, "using var visits = _rec.BeginProgrammaticVisits();") == 3 && Count(main, "_rec.BeginProgrammaticVisits()") == 3 &&
@@ -3188,7 +3213,7 @@ Run("pins", () =>
     Check("pin round 8 (audit F8 and the second audit's F6): the player's open takes a number and an older open that finds a newer one (or a Close) throws instead of touching the player; the page-switch tail carries an epoch and checks it after every await; an open that was overtaken ends the tail",
           Count(audioPlayer, "int epoch = ++_openEpoch;") == 1 && Count(audioPlayer, "if (epoch != _openEpoch || !ReferenceEquals(_mediaPlayer, player)) throw new OperationCanceledException();") == 1 &&
           Count(main, "int epoch = ++_audioSyncEpoch;") == 1 && Count(main, "if (epoch != _audioSyncEpoch) return;") == 3 && Count(main, "catch (OperationCanceledException) { return; }") == 1 &&
-          Count(main, "if (_rec.ProgrammaticVisit && _rec.Phase != TakePhase.Idle) return;") == 1);
+          Count(main, "if (_rec.VisitLeavesTake(_curPage)) return;") == 1 && Count(main, "_rec.ProgrammaticVisit") == 0);
     Check("pin round 7 (review minor m2; PIN-ONLY, the owner's screen step 4 / 20(n) gates the ordering; round 8, second audit F12: the session end too): a dialog that ShowAsync ended because the window CLOSED, or because the Windows session ended, is not dismissed - TryShowNoticeDialogAsync answers !_windowClosing after ShowAsync, and _windowClosing is set first thing in the Closed handler (before the recording commit and the save) and first thing in the session-end case (before SessionEnd.Finish)",
           Count(main, "await dlg.ShowAsync();\n            return !_windowClosing;") == 1 && Count(main, "private bool _windowClosing;") == 1 &&
           Count(main, "_windowClosing = true;\n            CaptureWindowPlacement();\n            CommitRecordingForShutdown(StopReason.WindowClose, 4000);") == 1 &&
@@ -3765,8 +3790,15 @@ Run("round 8 (audit F4a, second audit F5; OWNER RULING 2026-11-10 item 1): a pag
         rig.M.Press(rig.PageA).Sync(); rig.WaitPhase(TakePhase.Recording);
         var take = rig.M.Current!;
         Func<NotePage, bool> within = kind == "page" ? (p => ReferenceEquals(p, rig.PageA)) : kind == "section" ? (p => sec.Pages.Contains(p)) : (p => nb.Sections.Any(s => s.Pages.Contains(p)));
-        bool go = rig.M.StopForDeleteAsync(within, 5000).Sync();
-        bool deleted = kind == "page" ? LibraryStore.DeletePage(lib, nb, sec, rig.PageA) : kind == "section" ? LibraryStore.DeleteSection(lib, nb, sec) : LibraryStore.DeleteNotebook(lib, nb);
+        // round 9 (review M1): through the ONE road (TakeMachine.RunDeleteAsync), as the window's DeleteThroughRecorderAsync does - the callback is the move
+        bool deleted = false, decidedAtMove = false;
+        var road = rig.M.RunDeleteAsync(within, 5000, () =>
+        {
+            decidedAtMove = take.Decided && rig.PageA.AudioFile == take.Path;
+            deleted = kind == "page" ? LibraryStore.DeletePage(lib, nb, sec, rig.PageA) : kind == "section" ? LibraryStore.DeleteSection(lib, nb, sec) : LibraryStore.DeleteNotebook(lib, nb);
+            return deleted;
+        }).Sync();
+        bool go = road == DeleteRun.Deleted && decidedAtMove;
         rig.WaitWorkers();
         SetField("_trash", null);                              // reload the bin FROM DISK, as the next launch does
         var bin = LibraryStore.Trash;
@@ -3797,6 +3829,41 @@ Run("round 8 (audit F4a, second audit F5; OWNER RULING 2026-11-10 item 1): a pag
     Check("F4a (counterfactual, what the order prevents): a page deleted BEFORE its take is decided is in the bin without the take, although the take was committed to the object afterwards",
           take2.Outcome == TakeOutcome.Committed && rig2.PageA.AudioFile == take2.Path && stale != null && stale.AudioFile == null);
     ResetStore(anchor);
+});
+
+// ---------------------------------------------------------------------------
+// ROUND 9 OF THE FOLLOW-UP (the round 8 review, verdict-round8.md: M1, R1, m1-m6). Each finding's own check and the reviewers' probes P2, P2b, P3, P4,
+// P5, P7, P8 as checks, through the real TakeMachine and the real AudioRecorder seam (MachineRound9.cs). The window's side of the one delete road
+// (DeleteThroughRecorderAsync, its four call lines) is held by the STRUCTURE check above and by the owner's screen run; its core is driven here.
+// ---------------------------------------------------------------------------
+Run("round 9 (review M1 + m1; OWNER RULING 2026-11-10 item 1): the ONE road of every delete - pending, stop and decide, THEN the delete callback, release; a Record press on a page on its way to the trash begins nothing; an undecided stop moves nothing", () =>
+{
+    MachineChecks.DeleteRoad(Path.Combine(scratch, "m9-road"), Check);
+});
+
+Run("round 9 (review R1; OWNER RULING 2026-11-11): a visit to the page the take is ON never stops the take - in every phase; a visit to another page still does", () =>
+{
+    MachineChecks.SamePage(Path.Combine(scratch, "m9-same"), Check);
+});
+
+Run("round 9 (review m2, probe P3): a microphone-lost stop is bound to the take whose capture failed, never a later take", () =>
+{
+    MachineChecks.MicBound(Path.Combine(scratch, "m9-mic"), Check);
+});
+
+Run("round 9 (review m3, probes P2 and P2b): never a live device with an idle machine - a start that lands after its take was given up is stopped and released at once, and no second capture begins beside it", () =>
+{
+    MachineChecks.LateStart(Path.Combine(scratch, "m9-late"), Check);
+});
+
+Run("round 9 (review m4, probes P4 and P5): a new take never gets a file an earlier take of this process may still write to, and a start refused because its file holds a recording deletes nothing", () =>
+{
+    MachineChecks.Paths(Path.Combine(scratch, "m9-paths"), Check);
+});
+
+Run("round 9 (review m5, reviewer mutant rv_m17): a take decided on its own while a shutdown waits is not judged twice - by behaviour", () =>
+{
+    MachineChecks.DecidedOnItsOwn(Path.Combine(scratch, "m9-own"), Check);
 });
 
 Run("round 8 (audit F4b; ORCHESTRATOR DEFAULT 2026-11-10, the words are PARKED for the owner): a kept-off record whose page is in the trash or gone is STILL told at the next launch, once, naming the page and saying where it is", () =>
