@@ -1700,7 +1700,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                    "_surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);",
                    "new WriteableBitmap(px, px)").Ok
              && PinIn(wheel, "private void SyncGrain(Color ground, bool grain)", "if (PreviewPx() != wasPx) Refresh();").Ok
-             && PinIn(inkSrc, "public float MaxStrokeWidth(PenStroke s)", "PenType.Highlighter", "PenType.Monoline", "PenType.Watercolor", "PenType.Pencil", "PenType.Crayon").Ok
+             && PinIn(inkSrc, "public float MaxStrokeWidth(PenStroke s)", "if (s.Pen == PenType.Highlighter)", "if (s.Pen == PenType.Monoline)", "if (s.Pen == PenType.Watercolor)", "if (s.Pen == PenType.Pencil || s.Pen == PenType.Crayon)").Ok
              && Count(wheel, "private const double MarkBox = 23;") == 1
              && Count(wheel, "outline:") == 0 && Count(wheel, "OutlineThickness") == 0 && Count(wheel, "PenGlyph") == 0 && Count(dialSrc, "OutlineInk") == 0 && Count(dialSrc, "PenGlyph") == 0
              && AbsentIn(wheel, "public void Refresh()", "PagePlate.", "PenColourInIcon", "iconOutline").Ok, "pen previews fell back to silhouettes/outlines or uncached rendering")),
