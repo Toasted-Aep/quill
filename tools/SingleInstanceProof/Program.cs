@@ -226,9 +226,63 @@ try
     Check(SingleInstancePolicy.GetNotRespondingMessage(new CultureInfo("it-IT")) == SingleInstancePolicy.NotRespondingMessageIt && SingleInstancePolicy.NotRespondingMessageIt != SingleInstancePolicy.NotRespondingMessage && SingleInstancePolicy.NotRespondingMessageIt != SingleInstancePolicy.NotRespondingMessageTr, "not-responding box picks Italian for it-IT");
     Check(SingleInstancePolicy.GetNotRespondingMessage(new CultureInfo("de-DE")) == SingleInstancePolicy.NotRespondingMessage, "not-responding box falls back to English for de-DE");
 
-    // ClaimOrHandOver orchestration + fail-open on every throwing path (owner ruling 2026-10-29)
+    // In-app language takes priority over Windows UI culture; missing / empty / unknown falls back to CurrentUICulture (owner ruling 2026-11-13)
+    Check(SingleInstancePolicy.GetNotRespondingMessage("tr", new CultureInfo("en-US")) == SingleInstancePolicy.NotRespondingMessageTr, "not-responding box uses Quill setting 'tr' even on English Windows");
+    Check(SingleInstancePolicy.GetNotRespondingMessage("it", new CultureInfo("en-US")) == SingleInstancePolicy.NotRespondingMessageIt, "not-responding box uses Quill setting 'it' even on English Windows");
+    Check(SingleInstancePolicy.GetNotRespondingMessage("en-US", new CultureInfo("tr-TR")) == SingleInstancePolicy.NotRespondingMessage, "not-responding box uses Quill setting 'en-US' even on Turkish Windows");
+    Check(SingleInstancePolicy.GetNotRespondingMessage("", new CultureInfo("tr-TR")) == SingleInstancePolicy.NotRespondingMessageTr, "not-responding box empty app setting ('follow Windows') falls back to CurrentUICulture (tr-TR)");
+    Check(SingleInstancePolicy.GetNotRespondingMessage(null, new CultureInfo("tr-TR")) == SingleInstancePolicy.NotRespondingMessageTr, "not-responding box missing app setting falls back to CurrentUICulture (tr-TR)");
+    Check(SingleInstancePolicy.GetNotRespondingMessage("fr", new CultureInfo("tr-TR")) == SingleInstancePolicy.NotRespondingMessageTr, "not-responding box unknown app setting 'fr' falls back to CurrentUICulture (tr-TR)");
+    Check(SingleInstancePolicy.GetNotRespondingMessage("fr", new CultureInfo("de-DE")) == SingleInstancePolicy.NotRespondingMessage, "not-responding box unknown app setting + unknown Windows UI culture falls back to English");
+
+    // Settings Language extraction across settings.json / .bak / Default / SettingsUnusable / env-refusal
+    {
+        ResetAnchors();
+        Write(Path.Combine(anchor, "settings.json"), "{\"DataFolder\":" + System.Text.Json.JsonSerializer.Serialize(libX) + ",\"Settings\":{\"Language\":\"tr\"}}");
+        var resSet = R(null);
+        Check(resSet.Source == FolderSource.Settings && resSet.Language == "tr", "ResolveLibraryFolder captures Language from Settings in settings.json");
+
+        Write(Path.Combine(anchor, "settings.json"), "{\"Settings\":{\"Language\":\"it\"}}");
+        var resDef = R(null);
+        Check(resDef.Source == FolderSource.Default && resDef.Language == "it", "ResolveLibraryFolder captures Language even when DataFolder is absent (Default)");
+
+        Write(Path.Combine(anchor, "settings.json"), "{ not json");
+        Write(Path.Combine(anchor, "settings.json.bak"), "{\"DataFolder\":" + System.Text.Json.JsonSerializer.Serialize(libY) + ",\"Settings\":{\"Language\":\"tr\"}}");
+        var resBak = R(null);
+        Check(resBak.Source == FolderSource.SettingsBackup && resBak.Language == "tr", "ResolveLibraryFolder captures Language from settings.json.bak on parse failure");
+
+        using (var held = new FileStream(Guard(Path.Combine(anchor, "settings.json")), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var resErr = R(null);
+            Check(resErr.Source == FolderSource.SettingsUnusable && resErr.Language == null, "unreadable settings.json yields null Language (falls back to CurrentUICulture)");
+        }
+
+        string envLangDir = Dir("libs", "EnvLang");
+        Write(Path.Combine(envLangDir, "settings.json"), "{\"Settings\":{\"Language\":\"tr\"}}");
+        Check(SingleInstancePolicy.ResolveLanguageFromFolder(envLangDir, Reader, Parse) == "tr", "ResolveLanguageFromFolder reads Language for QUILL_DATA_FOLDER refusal");
+        Write(Path.Combine(envLangDir, "settings.json"), "{ bad");
+        Write(Path.Combine(envLangDir, "settings.json.bak"), "{\"Settings\":{\"Language\":\"it\"}}");
+        Check(SingleInstancePolicy.ResolveLanguageFromFolder(envLangDir, Reader, Parse) == "it", "ResolveLanguageFromFolder falls back to .bak on parse failure");
+        using (var held2 = new FileStream(Guard(Path.Combine(envLangDir, "settings.json")), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Check(SingleInstancePolicy.ResolveLanguageFromFolder(envLangDir, Reader, Parse) == null, "ResolveLanguageFromFolder returns null on read error without consulting .bak");
+        }
+        Check(SingleInstancePolicy.ResolveLanguageFromFolder(Dir("libs", "MissingEnvLang"), Reader, Parse) == null, "ResolveLanguageFromFolder returns null when settings.json is missing");
+    }
+
+    // FormatFailOpenMessage: one-line problem-log entry
+    {
+        var exMulti = new InvalidOperationException("line one\r\nline two\nline three");
+        string line = SingleInstancePolicy.FormatFailOpenMessage(exMulti);
+        Check(line.StartsWith("single-instance protection was off for this launch: InvalidOperationException:", StringComparison.Ordinal)
+              && !line.Contains('\r') && !line.Contains('\n'),
+            "FormatFailOpenMessage produces one clean problem-log line", line);
+    }
+
+    // ClaimOrHandOver orchestration, fail-open warning capture, and confirmed-owner refusal (owner rulings 2026-10-29 & 2026-11-13)
     {
         bool claimed = false, refused = false, fg = false, redir = false;
+        Exception? failOpenEx = null;
         bool startFirst = SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => "K1",
             findOrRegister: k => "self",
@@ -237,10 +291,11 @@ try
             isOwnerResponsive: _ => true,
             allowForeground: _ => fg = true,
             redirectActivation: _ => redir = true,
-            refuseNotResponding: () => refused = true);
-        Check(startFirst && claimed && !refused && !fg && !redir, "ClaimOrHandOver: first instance claims key and starts");
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(startFirst && claimed && !refused && !fg && !redir && failOpenEx == null, "ClaimOrHandOver: first instance claims key and starts with no fail-open warning");
 
-        claimed = refused = fg = redir = false;
+        claimed = refused = fg = redir = false; failOpenEx = null;
         bool handedOver = !SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => "K1",
             findOrRegister: k => "other",
@@ -249,10 +304,11 @@ try
             isOwnerResponsive: _ => true,
             allowForeground: _ => fg = true,
             redirectActivation: _ => { redir = true; return true; },
-            refuseNotResponding: () => refused = true);
-        Check(handedOver && fg && redir && !claimed && !refused, "ClaimOrHandOver: responsive owner receives redirect and second launch exits");
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(handedOver && fg && redir && !claimed && !refused && failOpenEx == null, "ClaimOrHandOver: responsive owner receives redirect and second launch exits");
 
-        refused = false;
+        refused = false; failOpenEx = null;
         bool timedOutRefused = !SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => "K1",
             findOrRegister: k => "other",
@@ -261,10 +317,11 @@ try
             isOwnerResponsive: _ => true,
             allowForeground: _ => { },
             redirectActivation: _ => false,
-            refuseNotResponding: () => refused = true);
-        Check(timedOutRefused && refused, "ClaimOrHandOver: redirect timeout refuses and exits without starting");
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(timedOutRefused && refused && failOpenEx == null, "ClaimOrHandOver: redirect timeout refuses and exits without starting");
 
-        int tries = 0; claimed = refused = false;
+        int tries = 0; claimed = refused = false; failOpenEx = null;
         bool recoveredAfterOwnerExit = SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => "K1",
             findOrRegister: k => ++tries == 1 ? "dying-owner" : "self",
@@ -273,10 +330,11 @@ try
             isOwnerResponsive: _ => true,
             allowForeground: _ => { },
             redirectActivation: _ => throw new InvalidOperationException("owner exited mid-redirect"),
-            refuseNotResponding: () => refused = true);
-        Check(recoveredAfterOwnerExit && claimed && !refused && tries == 2, "ClaimOrHandOver: owner exiting during redirect is retried and claimed cleanly");
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(recoveredAfterOwnerExit && claimed && !refused && tries == 2 && failOpenEx == null, "ClaimOrHandOver: owner exiting during redirect is retried and claimed cleanly");
 
-        refused = false;
+        refused = false; failOpenEx = null;
         bool startOnIdentifyThrow = SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => throw new IOException("identify failed"),
             findOrRegister: _ => "other",
@@ -285,10 +343,11 @@ try
             isOwnerResponsive: _ => false,
             allowForeground: _ => { },
             redirectActivation: _ => false,
-            refuseNotResponding: () => refused = true);
-        Check(startOnIdentifyThrow && !refused, "fail-open: if identification throws, Quill starts anyway");
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(startOnIdentifyThrow && !refused && failOpenEx is IOException, "fail-open: if identification throws, Quill starts anyway and records the exception");
 
-        refused = false;
+        refused = false; failOpenEx = null;
         bool startOnRegisterThrow = SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => "K1",
             findOrRegister: _ => throw new InvalidOperationException("FindOrRegisterForKey failed"),
@@ -297,10 +356,11 @@ try
             isOwnerResponsive: _ => false,
             allowForeground: _ => { },
             redirectActivation: _ => false,
-            refuseNotResponding: () => refused = true);
-        Check(startOnRegisterThrow && !refused, "fail-open: if FindOrRegisterForKey throws, Quill starts anyway");
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(startOnRegisterThrow && !refused && failOpenEx is InvalidOperationException, "fail-open: if FindOrRegisterForKey throws, Quill starts anyway and records the exception");
 
-        refused = false;
+        refused = false; failOpenEx = null;
         bool startOnIsCurrentThrow = SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => "K1",
             findOrRegister: _ => "owner",
@@ -309,10 +369,11 @@ try
             isOwnerResponsive: _ => false,
             allowForeground: _ => { },
             redirectActivation: _ => false,
-            refuseNotResponding: () => refused = true);
-        Check(startOnIsCurrentThrow && !refused, "fail-open: if IsCurrent throws, Quill starts anyway");
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(startOnIsCurrentThrow && !refused && failOpenEx is InvalidOperationException, "fail-open: if IsCurrent throws, Quill starts anyway and records the exception");
 
-        refused = false;
+        refused = false; failOpenEx = null;
         bool startOnSubscribeThrow = SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => "K1",
             findOrRegister: _ => "self",
@@ -321,20 +382,22 @@ try
             isOwnerResponsive: _ => false,
             allowForeground: _ => { },
             redirectActivation: _ => false,
-            refuseNotResponding: () => refused = true);
-        Check(startOnSubscribeThrow && !refused, "fail-open: if Activated subscription throws, Quill starts anyway");
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(startOnSubscribeThrow && !refused && failOpenEx is InvalidOperationException, "fail-open: if Activated subscription throws, Quill starts anyway and records the exception");
 
-        refused = false;
-        bool startOnRedirectThrow = SingleInstancePolicy.ClaimOrHandOver<string>(
+        int redirAttempts = 0; refused = false; failOpenEx = null;
+        bool refuseOnRedirectThrow = !SingleInstancePolicy.ClaimOrHandOver<string>(
             identifyKey: () => "K1",
             findOrRegister: _ => "other",
             isCurrent: _ => false,
             onClaimedAsFirst: (_, _) => { },
             isOwnerResponsive: _ => true,
             allowForeground: _ => { },
-            redirectActivation: _ => throw new InvalidOperationException("RedirectActivationToAsync failed"),
-            refuseNotResponding: () => refused = true);
-        Check(startOnRedirectThrow && !refused, "fail-open: if RedirectActivationToAsync throws on every attempt, Quill starts anyway");
+            redirectActivation: _ => { redirAttempts++; throw new InvalidOperationException("RedirectActivationToAsync failed"); },
+            refuseNotResponding: () => refused = true,
+            onFailOpen: ex => failOpenEx = ex);
+        Check(refuseOnRedirectThrow && refused && redirAttempts == 3 && failOpenEx == null, "confirmed owner: if RedirectActivationToAsync throws on all 3 attempts, Quill refuses and exits without starting");
     }
 
     // the whole pipeline: the same library reached two ways keeps the same decision input
@@ -483,6 +546,18 @@ try
         bool ok = hay.Contains(needle, StringComparison.Ordinal);
         Check(ok, label, "the source no longer contains: " + needle.Trim());
     }
+    string MethodBody(string source, string signatureAnchor)
+    {
+        int start = source.IndexOf(signatureAnchor, StringComparison.Ordinal);
+        if (start < 0) return string.Empty;
+        int after = start + signatureAnchor.Length;
+        int nextPub = source.IndexOf("\n    public ", after, StringComparison.Ordinal);
+        int nextPriv = source.IndexOf("\n    private ", after, StringComparison.Ordinal);
+        int nextInt = source.IndexOf("\n    internal ", after, StringComparison.Ordinal);
+        int end = new[] { nextPub, nextPriv, nextInt }.Where(x => x > start).DefaultIfEmpty(source.Length).Min();
+        return source.Substring(start, end - start);
+    }
+
     Has("LibraryStore still reads QUILL_DATA_FOLDER", store, "Environment.GetEnvironmentVariable(\"QUILL_DATA_FOLDER\")");
     Has("LibraryStore.Dir still takes the variable, then DataFolder, then the anchor", store, "var e = EnvFolder;\n            if (e != null) return e;\n            var f = Settings.DataFolder;\n            return !string.IsNullOrWhiteSpace(f) ? f! : AnchorDir;");
     Has("the anchor is still the variable, else Documents\\Quill", store, "_anchorOverride ?? EnvFolder ??\n        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), \"Quill\");");
@@ -504,7 +579,7 @@ try
     Check(!progCode.Contains("LibraryStore") && !progCode.Contains("new MainWindow"), "Program.cs touches neither LibraryStore nor a window");
 
     // (c) nothing before the decision writes
-    string[] writeApis = { "File.WriteAll", "File.Create", "File.Delete", "File.Move", "File.Copy", "File.Append", "File.Replace", "Directory.CreateDirectory", "Directory.Delete", "Directory.Move", "FileMode.Create", "FileMode.Append", "FileMode.OpenOrCreate", "SetLastWrite", "SetCreationTime", "SaveSettings", "LogProblem", "LibraryStore.Dir", "LibraryStore.Settings", "BeginLoad", "WriteAtomic", "StreamWriter" };
+    string[] writeApis = { "File.WriteAll", "File.Create", "File.Delete", "File.Move", "File.Copy", "File.Append", "File.Replace", "Directory.CreateDirectory", "Directory.Delete", "Directory.Move", "FileMode.Create", "FileMode.Append", "FileMode.OpenOrCreate", "SetLastWrite", "SetCreationTime", "SaveSettings", "LogProblem", "LogNote", "LibraryStore.Dir", "LibraryStore.Settings", "BeginLoad", "WriteAtomic", "StreamWriter" };
     foreach (var (name, text) in new[] { ("Program.cs", program), ("SingleInstance.cs", si), ("SingleInstancePolicy.cs", policy) })
     {
         var code = Regex.Replace(Regex.Replace(text, @"//[^\n]*", ""), @"/\*.*?\*/", "", RegexOptions.Singleline);
@@ -519,15 +594,46 @@ try
     Has("a hung owner is detected with IsHungAppWindow", si, "IsHungAppWindow(h)");
     Has("SingleInstance delegates startup orchestration to SingleInstancePolicy.ClaimOrHandOver", si, "SingleInstancePolicy.ClaimOrHandOver(");
     Has("a launch that took no hand-over is refused, not started", policy, "if (!done) { refuseNotResponding(); return false; }");
-    Has("the not-responding message comes from the policy's UI-culture lookup", si, "SingleInstancePolicy.GetNotRespondingMessage(CultureInfo.CurrentUICulture)");
     Has("the instance key comes from the policy", si, "SingleInstancePolicy.Identify(");
     Has("the app's own deserialiser judges the settings file", si, "JsonSerializer.Deserialize<LibraryStore.AppSettings>(text)");
     Has("the folder identity is canonicalised for the key", si, "FolderCanonicaliser.Canonicalise");
 
+    // Method-scoped pins (kill W3, W5, W6, W7 and pin new fail-open logging / in-app language wiring)
+    string siNormalise = MethodBody(si, "NormaliseFolder(string folder)");
+    Has("W3 pin: SingleInstance.NormaliseFolder canonicalises with FolderCanonicaliser.Canonicalise", siNormalise, "SingleInstancePolicy.NormaliseFolder(folder, FolderCanonicaliser.Canonicalise)");
+
+    string siMaySwitch = MethodBody(si, "MaySwitchTo(string newFolder)");
+    Has("W5 pin: SingleInstance.MaySwitchTo passes _ownKey (not null)", siMaySwitch, "_ownKey,");
+    Has("SingleInstance.MaySwitchTo normalises newFolder and reads AppInstance.GetInstances", siMaySwitch, "SingleInstancePolicy.InstanceKey(NormaliseFolder(newFolder))");
+    Has("SingleInstance.MaySwitchTo enumerates other instances via AppInstance.GetInstances", siMaySwitch, "AppInstance.GetInstances()");
+
+    string siRelease = MethodBody(si, "ReleaseAfterClose()");
+    Has("W6 pin: SingleInstance.ReleaseAfterClose calls AppInstance.GetCurrent().UnregisterKey()", siRelease, "AppInstance.GetCurrent().UnregisterKey()");
+    Has("SingleInstance.ReleaseAfterClose clears _ownKey", siRelease, "_ownKey = null;");
+
+    string siClaim = MethodBody(si, "ClaimOrHandOver()");
+    Has("SingleInstance.ClaimOrHandOver captures fail-open exception in memory via FormatFailOpenMessage", siClaim, "SingleInstancePolicy.FormatFailOpenMessage(ex)");
+
+    string siParse = MethodBody(si, "ParseAppSettings(string text)");
+    Has("SingleInstance.ParseAppSettings extracts Language from AppSettings.Settings", siParse, "s.Settings.TryGetValue(\"Language\"");
+
+    string siRefuse = MethodBody(si, "Refuse(FolderResolution? resolved)");
+    Has("SingleInstance.Refuse resolves Language under QUILL_DATA_FOLDER after the refusal decision", siRefuse, "SingleInstancePolicy.ResolveLanguageFromFolder(");
+    Has("SingleInstance.Refuse picks message using Quill setting then CurrentUICulture", siRefuse, "SingleInstancePolicy.GetNotRespondingMessage(appLang, CultureInfo.CurrentUICulture)");
+
+    string mwBeginLoad = MethodBody(mainwin, "private async Task BeginLibraryLoadAsync()");
+    int iFinish = mwBeginLoad.IndexOf("FinishStartup();", StringComparison.Ordinal);
+    int iWarn = mwBeginLoad.IndexOf("SingleInstance.TakeStartupWarning()", StringComparison.Ordinal);
+    int iLogNote = iWarn >= 0 ? mwBeginLoad.IndexOf("LibraryStore.LogNote(siWarning);", iWarn, StringComparison.Ordinal) : -1;
+    Check(iFinish >= 0 && iWarn > iFinish && iLogNote > iWarn && iLogNote - iWarn < 200, "MainWindow.BeginLibraryLoadAsync logs fail-open warning to crash.log only AFTER FinishStartup()");
+
     // (d) first window: bring forward, restore minimised, closing latch
-    Has("the first window restores a minimised window", mwSi, "if (IsIconic(hwnd)) ShowWindowSI(hwnd, SW_RESTORE_SI);");
-    Has("...then takes the foreground and activates", mwSi, "SetForegroundWindow(hwnd);\n            Activate();");
-    Has("a hand-over while closing is latched, not acted on", mwSi, "if (_closingSI) { _relaunchAfterClose = true; return; }");
+    string mwHandleExt = MethodBody(mwSi, "HandleExternalActivation()");
+    string mwBring = MethodBody(mwSi, "BringToFrontForSecondLaunch()");
+    Has("W7 pin: HandleExternalActivation latches when _closingSI is true", mwHandleExt, "if (_closingSI) { _relaunchAfterClose = true; return; }");
+    Has("BringToFrontForSecondLaunch also guards _closingSI", mwBring, "if (_closingSI) { _relaunchAfterClose = true; return; }");
+    Has("the first window restores a minimised window", mwBring, "if (IsIconic(hwnd)) ShowWindowSI(hwnd, SW_RESTORE_SI);");
+    Has("...then takes the foreground and activates", mwBring, "SetForegroundWindow(hwnd);\n            Activate();");
     int iUnreg = mwSi.IndexOf("SingleInstance.ReleaseAfterClose();", StringComparison.Ordinal);
     int iLatch = mwSi.IndexOf("if (_relaunchAfterClose) SingleInstance.Respawn();", StringComparison.Ordinal);
     Check(iUnreg >= 0 && iLatch > iUnreg, "the key is released BEFORE the latch is read (no launch is lost)");

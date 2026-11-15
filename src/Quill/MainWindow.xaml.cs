@@ -619,6 +619,9 @@ public sealed partial class MainWindow : Window
         LibraryStore.EnableSaving();    // the single point where writing becomes legal
         FinishStartup();
 
+        if (SingleInstance.TakeStartupWarning() is { } siWarning)
+            LibraryStore.LogNote(siWarning);
+
         // Data-safety wave A: say so when a recording was re-attached (finding 11)
         // or a backup was opened (finding 17). The status line is the quick word;
         // the dialog is the one that cannot be missed.

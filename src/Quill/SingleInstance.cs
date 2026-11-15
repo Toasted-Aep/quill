@@ -30,14 +30,34 @@ internal static class SingleInstance
 
     private static AppInstance? _self;
     private static string? _ownKey;
+    private static string? _startupWarning;
 
     /// <summary>The key this process holds, or null when it holds none (fail-open path).</summary>
     public static string? OwnKey => _ownKey;
+
+    /// <summary>Returns and clears any fail-open warning captured before startup
+    /// so the window can write it to <c>crash.log</c> once logging is ready.</summary>
+    public static string? TakeStartupWarning() => Interlocked.Exchange(ref _startupWarning, null);
 
     /// <summary>The same folder identity the key is made from: used for the key and
     /// by the storage-folder picker.</summary>
     public static string NormaliseFolder(string folder) =>
         SingleInstancePolicy.NormaliseFolder(folder, FolderCanonicaliser.Canonicalise);
+
+    private static SettingsParse ParseAppSettings(string text)
+    {
+        try
+        {
+            var s = System.Text.Json.JsonSerializer.Deserialize<LibraryStore.AppSettings>(text);
+            if (s == null) return default;
+            string? lang = null;
+            if (s.Settings != null && s.Settings.TryGetValue("Language", out var el) &&
+                el.ValueKind == System.Text.Json.JsonValueKind.String)
+                lang = el.GetString();
+            return new SettingsParse(true, s.DataFolder, lang);
+        }
+        catch { return default; }
+    }
 
     /// <summary>Which library this launch would open, exactly as the app works it
     /// out (QUILL_DATA_FOLDER, then settings.json, then the default) but read-only.</summary>
@@ -51,25 +71,24 @@ internal static class SingleInstance
             SingleInstancePolicy.ReadFileReadOnly,
             // the app's own deserialiser, so a settings file is judged the way
             // LibraryStore.Settings judges it
-            text =>
-            {
-                try
-                {
-                    var s = System.Text.Json.JsonSerializer.Deserialize<LibraryStore.AppSettings>(text);
-                    return s == null ? default : new SettingsParse(true, s.DataFolder);
-                }
-                catch { return default; }
-            },
+            ParseAppSettings,
             FolderCanonicaliser.Canonicalise);
     }
 
     /// <summary>Returns true when this process is the first Quill on its library (or
-    /// when identification or the AppInstance API threw, owner ruling 2026-10-29) and
-    /// should start the app; false when it has handed over (or refused) and must
-    /// exit without creating a window.</summary>
-    public static bool ClaimOrHandOver() =>
-        SingleInstancePolicy.ClaimOrHandOver(
-            identifyKey: () => IdentifyThisLaunch().Key,
+    /// when identification or AppInstance registration threw) and should start the
+    /// app; false when it has handed over (or refused) and must exit without
+    /// creating a window.</summary>
+    public static bool ClaimOrHandOver()
+    {
+        FolderResolution? resolved = null;
+        return SingleInstancePolicy.ClaimOrHandOver(
+            identifyKey: () =>
+            {
+                var id = IdentifyThisLaunch();
+                resolved = id.Folder;
+                return id.Key;
+            },
             findOrRegister: key => AppInstance.FindOrRegisterForKey(key),
             isCurrent: owner => owner.IsCurrent,
             onClaimedAsFirst: (owner, key) =>
@@ -85,7 +104,9 @@ internal static class SingleInstance
                 var args = AppInstance.GetCurrent().GetActivatedEventArgs();
                 return Task.Run(async () => await owner.RedirectActivationToAsync(args)).Wait(RedirectTimeoutMs);
             },
-            refuseNotResponding: Refuse);
+            refuseNotResponding: () => Refuse(resolved),
+            onFailOpen: ex => _startupWarning = SingleInstancePolicy.FormatFailOpenMessage(ex));
+    }
 
     private static bool? OwnerResponsive(AppInstance owner)
     {
@@ -99,12 +120,15 @@ internal static class SingleInstance
         catch { return null; }
     }
 
-    private static void Refuse()
+    private static void Refuse(FolderResolution? resolved)
     {
         try
         {
-            MessageBoxW(IntPtr.Zero, SingleInstancePolicy.GetNotRespondingMessage(CultureInfo.CurrentUICulture), "Quill",
-                MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+            string? appLang = resolved is { Source: FolderSource.Environment } envRes
+                ? SingleInstancePolicy.ResolveLanguageFromFolder(envRes.RawFolder, SingleInstancePolicy.ReadFileReadOnly, ParseAppSettings)
+                : resolved?.Language;
+            string msg = SingleInstancePolicy.GetNotRespondingMessage(appLang, CultureInfo.CurrentUICulture);
+            MessageBoxW(IntPtr.Zero, msg, "Quill", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
         }
         catch { }
     }

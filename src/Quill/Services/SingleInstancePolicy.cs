@@ -43,8 +43,9 @@ namespace Quill.Services;
 public enum SettingsFileRead { Missing, Ok, Error }
 
 /// <summary>What <c>JsonSerializer.Deserialize&lt;AppSettings&gt;</c> made of a
-/// settings file: it parsed (Ok) and what DataFolder it named, or it did not.</summary>
-public readonly record struct SettingsParse(bool Ok, string? DataFolder);
+/// settings file: it parsed (Ok), what DataFolder it named, and what Language
+/// setting (if any) was mirrored in Settings.</summary>
+public readonly record struct SettingsParse(bool Ok, string? DataFolder, string? Language = null);
 
 /// <summary>Where the library folder came from, for the report and the harness.</summary>
 public enum FolderSource
@@ -66,7 +67,7 @@ public enum FolderSource
     SettingsUnusable,
 }
 
-public readonly record struct FolderResolution(string RawFolder, FolderSource Source);
+public readonly record struct FolderResolution(string RawFolder, FolderSource Source, string? Language = null);
 
 /// <summary>What a launch does once it knows whether another Quill owns its key.</summary>
 public enum LaunchAction
@@ -105,10 +106,19 @@ public static class SingleInstancePolicy
 
     /// <summary>Picks the not-responding box text from the Windows display language
     /// (<see cref="CultureInfo.CurrentUICulture"/> when <paramref name="uiCulture"/> is
-    /// null), falling back to English for any language other than en, tr or it
-    /// (owner ruling 2026-10-29; runs before Loc loads).</summary>
-    public static string GetNotRespondingMessage(CultureInfo? uiCulture = null)
+    /// null), falling back to English for any language other than en, tr or it.</summary>
+    public static string GetNotRespondingMessage(CultureInfo? uiCulture = null) =>
+        GetNotRespondingMessage(null, uiCulture);
+
+    /// <summary>Picks the not-responding box text from Quill's configured in-app
+    /// language (<paramref name="appLanguage"/>), mapping en / tr / it and falling
+    /// back to the Windows display language (<paramref name="uiCulture"/> or
+    /// <see cref="CultureInfo.CurrentUICulture"/>) when missing, empty, unreadable
+    /// or unknown, and finally to English (owner ruling 2026-11-13; runs before Loc loads).</summary>
+    public static string GetNotRespondingMessage(string? appLanguage, CultureInfo? uiCulture = null)
     {
+        if (TryGetNotRespondingMessageForTag(appLanguage, out var appMsg))
+            return appMsg;
         try
         {
             var c = uiCulture ?? CultureInfo.CurrentUICulture;
@@ -117,6 +127,31 @@ public static class SingleInstancePolicy
         }
         catch { }
         return NotRespondingMessage;
+    }
+
+    private static bool TryGetNotRespondingMessageForTag(string? tag, out string msg)
+    {
+        msg = string.Empty;
+        if (string.IsNullOrWhiteSpace(tag)) return false;
+        string t = tag.Trim();
+        if (NotRespondingMessages.TryGetValue(t, out var exact)) { msg = exact; return true; }
+        int sep = t.IndexOfAny(new[] { '-', '_' });
+        if (sep > 0 && NotRespondingMessages.TryGetValue(t.Substring(0, sep), out var prefix))
+        {
+            msg = prefix;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Formats a single-line problem-log entry when startup single-instance
+    /// protection failed open (identification or AppInstance registration threw).</summary>
+    public static string FormatFailOpenMessage(Exception ex)
+    {
+        string msg = (ex.Message ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return string.IsNullOrEmpty(msg)
+            ? $"single-instance protection was off for this launch: {ex.GetType().Name}"
+            : $"single-instance protection was off for this launch: {ex.GetType().Name}: {msg}";
     }
 
     /// <summary>Loc key for the storage-folder picker refusal (owner ruling 2026-10-29:
@@ -164,8 +199,8 @@ public static class SingleInstancePolicy
 
         if (haveSettings)
             return !string.IsNullOrWhiteSpace(found.DataFolder)
-                ? new FolderResolution(found.DataFolder!, fromBackup ? FolderSource.SettingsBackup : FolderSource.Settings)
-                : new FolderResolution(anchor, FolderSource.Default);
+                ? new FolderResolution(found.DataFolder!, fromBackup ? FolderSource.SettingsBackup : FolderSource.Settings, found.Language)
+                : new FolderResolution(anchor, FolderSource.Default, found.Language);
 
         if (readError || sawFile)
             return new FolderResolution(anchor, FolderSource.SettingsUnusable);
@@ -176,9 +211,32 @@ public static class SingleInstancePolicy
         {
             var o = parse(oText);
             if (o.Ok && !string.IsNullOrWhiteSpace(o.DataFolder))
-                return new FolderResolution(o.DataFolder!, FolderSource.LegacySettings);
+                return new FolderResolution(o.DataFolder!, FolderSource.LegacySettings, o.Language);
+            if (o.Ok)
+                return new FolderResolution(anchor, FolderSource.Default, o.Language);
         }
         return new FolderResolution(anchor, FolderSource.Default);
+    }
+
+    /// <summary>Reads only <c>anchor\settings.json</c> (and its <c>.bak</c> on a parse
+    /// failure, never on a read error) to get Quill's configured Language after a
+    /// refusal decision when <c>QUILL_DATA_FOLDER</c> bypassed settings reading
+    /// before the decision.</summary>
+    public static string? ResolveLanguageFromFolder(
+        string anchor,
+        Func<string, (SettingsFileRead Status, string? Text)> read,
+        Func<string, SettingsParse> parse)
+    {
+        string settingsPath = Path.Combine(anchor, "settings.json");
+        foreach (var p in new[] { settingsPath, settingsPath + ".bak" })
+        {
+            var (status, text) = read(p);
+            if (status == SettingsFileRead.Missing) continue;
+            if (status == SettingsFileRead.Error || text == null) return null;
+            var r = parse(text);
+            if (r.Ok) return r.Language;
+        }
+        return null;
     }
 
     /// <summary>The console stand-in for deserialising AppSettings: an object whose
@@ -192,11 +250,24 @@ public static class SingleInstancePolicy
         {
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return default;
-            if (!doc.RootElement.TryGetProperty("DataFolder", out var p)) return new SettingsParse(true, null);
+            string? lang = null;
+            if (doc.RootElement.TryGetProperty("Settings", out var sEl))
+            {
+                if (sEl.ValueKind == JsonValueKind.Object)
+                {
+                    if (sEl.TryGetProperty("Language", out var lEl) && lEl.ValueKind == JsonValueKind.String)
+                        lang = lEl.GetString();
+                }
+                else if (sEl.ValueKind != JsonValueKind.Null)
+                {
+                    return default;
+                }
+            }
+            if (!doc.RootElement.TryGetProperty("DataFolder", out var p)) return new SettingsParse(true, null, lang);
             return p.ValueKind switch
             {
-                JsonValueKind.String => new SettingsParse(true, p.GetString()),
-                JsonValueKind.Null => new SettingsParse(true, null),
+                JsonValueKind.String => new SettingsParse(true, p.GetString(), lang),
+                JsonValueKind.Null => new SettingsParse(true, null, lang),
                 _ => default,
             };
         }
@@ -279,12 +350,13 @@ public static class SingleInstancePolicy
         return ownerResponsive == false ? LaunchAction.RefuseNotResponding : LaunchAction.RedirectAndExit;
     }
 
-    /// <summary>Owner ruling 2026-10-29: runs the full startup claim-or-hand-over
-    /// sequence over caller-supplied identification and AppInstance seams. Returns
-    /// true when this process should start the app (either because it claimed the
-    /// key as the first instance, or fail-open because identification or any
-    /// AppInstance API call threw); false when it handed over to the existing
-    /// instance or refused a non-responding one.</summary>
+    /// <summary>Runs the full startup claim-or-hand-over sequence over caller-supplied
+    /// identification and AppInstance seams. Returns true when this process should
+    /// start the app (either because it claimed the key as the first instance, or
+    /// fail-open because identification or AppInstance registration threw — reported
+    /// via <paramref name="onFailOpen"/>); false when it handed over to the existing
+    /// instance or refused (owner hung, redirect timed out, or another owner was
+    /// confirmed and redirect threw on all 3 attempts — owner ruling 2026-11-13).</summary>
     public static bool ClaimOrHandOver<TInstance>(
         Func<string> identifyKey,
         Func<string, TInstance> findOrRegister,
@@ -293,11 +365,12 @@ public static class SingleInstancePolicy
         Func<TInstance, bool?> isOwnerResponsive,
         Action<TInstance> allowForeground,
         Func<TInstance, bool> redirectActivation,
-        Action refuseNotResponding)
+        Action refuseNotResponding,
+        Action<Exception>? onFailOpen = null)
     {
         string key;
         try { key = identifyKey(); }
-        catch { return true; }   // identification threw: start anyway (owner ruling 2026-10-29)
+        catch (Exception ex) { TryReportFailOpen(onFailOpen, ex); return true; }   // identification threw: start anyway
 
         for (int attempt = 0; attempt < 3; attempt++)
         {
@@ -313,7 +386,7 @@ public static class SingleInstancePolicy
                     return true;
                 }
             }
-            catch { return true; }   // AppInstance claim/registration threw: start anyway
+            catch (Exception ex) { TryReportFailOpen(onFailOpen, ex); return true; }   // AppInstance claim/registration threw: start anyway
 
             bool? responsive;
             try { responsive = isOwnerResponsive(owner); }
@@ -336,9 +409,15 @@ public static class SingleInstancePolicy
                 continue;
             }
         }
-        // All attempts threw in the AppInstance redirect API (not a timeout and not a
-        // hung window): fail open and start anyway (owner ruling 2026-10-29).
-        return true;
+        // Another Quill was confirmed to own the key on all 3 attempts and every
+        // redirect threw: message and stop, never start a second writer (owner ruling 2026-11-13).
+        refuseNotResponding();
+        return false;
+    }
+
+    private static void TryReportFailOpen(Action<Exception>? onFailOpen, Exception ex)
+    {
+        try { onFailOpen?.Invoke(ex); } catch { }
     }
 
     /// <summary>The storage-folder picker: may this Quill switch to
