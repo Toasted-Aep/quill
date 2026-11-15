@@ -1162,7 +1162,7 @@ public sealed class ToolWheel
         if (!_rootChangedHooked)
         {
             _rootChangedHooked = true;
-            try { root.Changed += (_, _) => { if (_on) { var g = PageGround; SyncGrain(g, DialRing.HasGrain(g)); } }; } catch { }
+            try { root.Changed += (_, _) => { if (_on) { var g = PageGround; int wasPx = _penPx; SyncGrain(g, DialRing.HasGrain(g)); if (PreviewPx() != wasPx) Refresh(); } }; } catch { }
         }
         if (!grain) { _grain.Visibility = Visibility.Collapsed; return; }
         double rs = 1.0;
@@ -2741,7 +2741,7 @@ public sealed class ToolWheel
         var ap = ActivePen() ?? _h.Library().Pens.FirstOrDefault();
         if (subject is { Any: true, CanRecolour: true, SetInk: not null })
         {
-            var from = subject.Ink ?? (ap != null ? ColorUtil.Parse(ap.Color) : PageTheme.OnSurface);
+            var from = subject.Ink ?? (ap != null ? ColorUtil.Parse(ap.Color) : DialRing.Ring(PageGround).Ink);
             void ApplyToSelection(Color c) => subject.SetInk!(c);
             if (ColourPickerHook != null)
             {

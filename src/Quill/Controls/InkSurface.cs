@@ -7321,8 +7321,29 @@ public sealed class InkSurface : UserControl
     /// the ink down.</para></summary>
     public float MaxStrokeWidth(PenStroke s)
     {
+        int n = s.Points.Count;
+        if (n == 0) return 0f;
+        if (s.Pen == PenType.Highlighter) return s.Size * 2.4f;
+        if (s.Pen == PenType.Monoline) return Math.Max(0.6f, s.Size);
+        if (s.Pen == PenType.Watercolor)
+        {
+            float ww = Math.Max(1.5f, s.Size * 2.2f);
+            return n == 1 ? ww : ww * 1.5f;
+        }
+        if (s.Pen == PenType.Pencil || s.Pen == PenType.Crayon)
+        {
+            float prAvg = 0f;
+            for (int i = 0; i < n; i++) prAvg += s.Points[i].Pressure;
+            prAvg /= n;
+            if (prAvg <= 0.01f) prAvg = 0.5f;
+            float sens = s.Sens <= 0.01f ? 1f : s.Sens;
+            return s.Pen == PenType.Pencil
+                ? Math.Max(0.6f, s.Size * (0.45f + 0.7f * sens * prAvg))
+                : Math.Max(1.2f, s.Size * (0.9f + 0.7f * sens * prAvg));
+        }
+        if (n == 1) return Math.Max(1.2f, SegmentWidth(s, s.Points[0], s.Points[0], 0));
         float max = 0f;
-        for (int i = 1; i < s.Points.Count; i++)
+        for (int i = 1; i < n; i++)
             max = Math.Max(max, SegmentWidth(s, s.Points[i - 1], s.Points[i], i));
         return max;
     }
