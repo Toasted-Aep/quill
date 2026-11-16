@@ -53,6 +53,8 @@ internal sealed class MachineRig
     public bool PostToQueue;
     /// <summary>Round 9: when set, the host's PathFor ignores the machine's in-use test (a host that hands in a file an earlier take may still write to).</summary>
     public bool IgnoreInUse;
+    /// <summary>Round 9: when set (with <see cref="StartFails"/>), the start throws before it has looked at its file (the real start: the audio folder cannot be created).</summary>
+    public bool FailBeforeLook;
     /// <summary>Round 9: called after every view the machine renders, on the machine's thread and inside its lock (the DecidedOnItsOwn check uses it
     /// to hold open the moment between a shutdown's first step and its look at the phase). The window's Render never calls back into the machine.</summary>
     public Action<TakeView>? OnRender;
@@ -115,6 +117,7 @@ internal sealed class MachineRig
     private async Task StartDevice(string path)
     {
         Interlocked.Increment(ref StartCalls);
+        if (FailBeforeLook && StartFails != null) throw StartFails;
         if (File.Exists(path)) { if (new FileInfo(path).Length != 0) throw new TakeFileOccupiedException(); }
         else File.WriteAllBytes(path, Array.Empty<byte>());
         if (StartGate != null) await StartGate.Task;

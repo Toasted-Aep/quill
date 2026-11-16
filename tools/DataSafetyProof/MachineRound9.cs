@@ -308,6 +308,20 @@ internal static partial class MachineChecks
         r4.M.Press(r4.PageA).Sync(); r4.WaitPhase(TakePhase.Recording);
         check("failed start: ...and the next take on that page goes to a new file", r4.M.Current!.Path == Path.Combine(r4.Dir, $"{r4.PageA.Id}-take2.m4a"));
         r4.Cleanup();
+
+        // the round-8 rule (audit F11's exception) where the start never got to look at its file: a file that held audio BEFORE the take began is
+        // not touched by a start that fails for another reason (since round 9 a start that DOES look refuses an occupied file by itself, so this
+        // is the one road on which the take's own memory of the file, OccupiedBefore, is what keeps it)
+        var rob = new MachineRig(Path.Combine(scratch, "occupied-before")) { StartFails = new IOException("the audio folder is not ready"), FailBeforeLook = true };
+        string held = Path.Combine(rob.Dir, "held.m4a");
+        File.WriteAllBytes(held, new byte[777]);
+        rob.ForcedPath = held;
+        rob.M.Press(rob.PageA).Sync();
+        var tob = rob.M.Last;
+        check("failed start: a file that held audio BEFORE the take began is never deleted or emptied by a start that fails before it could look at the file",
+              tob != null && tob.OccupiedBefore && tob.Outcome == TakeOutcome.StartFailed && File.Exists(held) && new FileInfo(held).Length == 777 && rob.Deleted.Count == 0 &&
+              (rob.Ui.Status ?? "").StartsWith("Failed to start recording: the audio folder is not ready"),
+              $"{tob?.Outcome}, file {(File.Exists(held) ? new FileInfo(held).Length : -1)} B, deleted {rob.Deleted.Count}");
     }
 
     /// <summary>Round 8 review m5 (reviewer mutant rv_m17): StopForShutdown's "decided on its own meanwhile" guard, by behaviour. The window in which

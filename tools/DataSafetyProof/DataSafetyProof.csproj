@@ -886,7 +886,7 @@
                 Replace=";" />
     <MutateFile Condition="'$(Control)' == 'm9occupiedkeep'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (failure is not TakeFileOccupiedException)"
-                Replace="if (failure is not null)" />
+                Replace="if (failure is not TakeFileOccupiedException || failure.Message.Length &gt;= 0)" />
     <MutateFile Condition="'$(Control)' == 'm9decidedown'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (t.Decided) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);   // decided on its own meanwhile: nothing to judge twice"
                 Replace="if (t.Decided &amp;&amp; t.Phase == TakePhase.Starting) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);" />
