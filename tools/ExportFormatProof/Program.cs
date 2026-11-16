@@ -26,6 +26,30 @@ void Skip(string label, string detail = "")
     skipped++;
 }
 
+void SafeStep(string label, Action body)
+{
+    try
+    {
+        body();
+    }
+    catch (Exception ex)
+    {
+        Check(label, false, $"Exception {ex.GetType().Name}: {ex.Message}");
+    }
+}
+
+async Task SafeStepAsync(string label, Func<Task> body)
+{
+    try
+    {
+        await body();
+    }
+    catch (Exception ex)
+    {
+        Check(label, false, $"Exception {ex.GetType().Name}: {ex.Message}");
+    }
+}
+
 string? explicitSamplePath = null;
 for (int ai = 0; ai < args.Length; ai++)
 {
@@ -288,7 +312,7 @@ try
           oneCharSubset != null && oneCharSubset.Length < 10240 && oneCharSubset.Length < fullFileLen / 50,
           $"oneCharLen={oneCharSubset?.Length} bytes vs fullFileLen={fullFileLen} bytes");
 
-    if (ttfBytes != null)
+    if (ttfBytes != null) SafeStep("Subset TTF raw validation & width checks", () =>
     {
         WriteTempBytes("segoeui-subset.ttf", ttfBytes);
         byte[] diskTtf = File.ReadAllBytes(Path.Combine(scratch, "segoeui-subset.ttf"));
@@ -491,7 +515,7 @@ try
         Check("FontSubsetter.GetGlyphWidths for glyph >= numberOfHMetrics (U+20C3) returns width matching last hmetric (closes m26)",
               overflowGlyphWidths.TryGetValue('\u20c3', out int actualW) && actualW == expectedPdfWidth,
               $"actual={actualW}, expected={expectedPdfWidth}");
-    }
+    });
 
     // ===========================================================================
     // 2. MiniPng.FromBgra: valid PNG signature, chunk CRCs, and exact pixel decode
@@ -1091,6 +1115,18 @@ try
     // 6. Independent Deep Vector PDF + Subset TTF + Per-Active-Font Verification
     // ===========================================================================
     // Standalone raw TrueType/TTC parser (independent of FontSubsetter) for comparing embedded subsets against source fonts
+    static bool TryReadU16(byte[] b, int o, out ushort v)
+    {
+        if (o < 0 || o + 2 > b.Length) { v = 0; return false; }
+        v = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(o, 2));
+        return true;
+    }
+    static bool TryReadU32(byte[] b, int o, out uint v)
+    {
+        if (o < 0 || o + 4 > b.Length) { v = 0; return false; }
+        v = BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(o, 4));
+        return true;
+    }
     static ushort ReadU16(byte[] b, int o) => BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(o, 2));
     static short ReadI16(byte[] b, int o) => BinaryPrimitives.ReadInt16BigEndian(b.AsSpan(o, 2));
     static uint ReadU32(byte[] b, int o) => BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(o, 4));
@@ -1098,16 +1134,30 @@ try
     static (Dictionary<string, (uint Chk, uint Off, uint Len)> Tables, ushort UnitsPerEm, ushort NumGlyphs, ushort NumHMetrics, uint[] Loca, ushort[] Advances, short[] Lsbs, Dictionary<int, ushort> Cmap, string PsName, byte[] GlyfBytes, uint GlyfOff, List<string> Issues) ParseRawTtf(byte[] bytes, int faceIdx = 0)
     {
         var issues = new List<string>();
+        var emptyTables = new Dictionary<string, (uint Chk, uint Off, uint Len)>(StringComparer.Ordinal);
+        (Dictionary<string, (uint, uint, uint)>, ushort, ushort, ushort, uint[], ushort[], short[], Dictionary<int, ushort>, string, byte[], uint, List<string>) FailTtf() =>
+            (emptyTables, 0, 0, 0, Array.Empty<uint>(), Array.Empty<ushort>(), Array.Empty<short>(), new Dictionary<int, ushort>(), "", Array.Empty<byte>(), 0, issues);
+
+        if (bytes.Length < 12) { issues.Add($"ttf too short ({bytes.Length})"); return FailTtf(); }
         uint fStart = 0;
-        if (Encoding.ASCII.GetString(bytes, 0, 4) == "ttcf")
+        bool isTtc = Encoding.ASCII.GetString(bytes, 0, 4) == "ttcf";
+        if (isTtc)
         {
-            uint nFaces = ReadU32(bytes, 8);
+            if (!TryReadU32(bytes, 8, out uint nFaces) || nFaces == 0) { issues.Add("bad ttcf nFaces"); return FailTtf(); }
             if (faceIdx < 0 || faceIdx >= nFaces) faceIdx = 0;
-            fStart = ReadU32(bytes, 12 + faceIdx * 4);
+            if (!TryReadU32(bytes, 12 + faceIdx * 4, out fStart)) { issues.Add("ttcf offset oob"); return FailTtf(); }
         }
+        if ((ulong)fStart + 12 > (ulong)bytes.Length) { issues.Add($"font header oob ({fStart})"); return FailTtf(); }
+
         uint sfnt = ReadU32(bytes, (int)fStart);
         if (sfnt != 0x00010000u) issues.Add($"sfnt=0x{sfnt:X8}");
         ushort nt = ReadU16(bytes, (int)fStart + 4);
+        if ((ulong)fStart + 12 + (ulong)nt * 16 > (ulong)bytes.Length)
+        {
+            issues.Add($"table directory oob (nt={nt})");
+            return FailTtf();
+        }
+
         var tables = new Dictionary<string, (uint Chk, uint Off, uint Len)>(StringComparer.Ordinal);
         var tagOrder = new List<string>();
         for (int i = 0; i < nt; i++)
@@ -1118,9 +1168,15 @@ try
             uint off = ReadU32(bytes, r + 8);
             uint len = ReadU32(bytes, r + 12);
             tagOrder.Add(tag);
+            if ((ulong)off + len > (ulong)bytes.Length)
+            {
+                issues.Add($"{tag} oob (off={off},len={len},file={bytes.Length})");
+                continue;
+            }
             tables[tag] = (chk, off, len);
         }
-        if (faceIdx == 0 && Encoding.ASCII.GetString(bytes, 0, 4) != "ttcf")
+
+        if (faceIdx == 0 && !isTtc)
         {
             var sorted = tagOrder.OrderBy(t => t, StringComparer.Ordinal).ToList();
             if (!tagOrder.SequenceEqual(sorted)) issues.Add("unsorted tables");
@@ -1148,29 +1204,53 @@ try
             }
         }
 
-        ushort upm = ReadU16(bytes, (int)tables["head"].Off + 18);
-        short locFmt = ReadI16(bytes, (int)tables["head"].Off + 50);
-        ushort numGlyphs = ReadU16(bytes, (int)tables["maxp"].Off + 4);
-        ushort numHMetrics = ReadU16(bytes, (int)tables["hhea"].Off + 34);
+        if (!tables.TryGetValue("head", out var headRec) || headRec.Len < 54 ||
+            !tables.TryGetValue("maxp", out var maxpRec) || maxpRec.Len < 6 ||
+            !tables.TryGetValue("hhea", out var hheaRec) || hheaRec.Len < 36 ||
+            !tables.TryGetValue("loca", out var locaRec) ||
+            !tables.TryGetValue("glyf", out var glyfRec) ||
+            !tables.TryGetValue("hmtx", out var hmtxRec) ||
+            !tables.TryGetValue("cmap", out var cmapRec) || cmapRec.Len < 4)
+        {
+            issues.Add("missing or truncated required table");
+            return FailTtf();
+        }
+
+        ushort upm = ReadU16(bytes, (int)headRec.Off + 18);
+        if (upm == 0) issues.Add("UnitsPerEm=0");
+        short locFmt = ReadI16(bytes, (int)headRec.Off + 50);
+        ushort numGlyphs = ReadU16(bytes, (int)maxpRec.Off + 4);
+        ushort numHMetrics = ReadU16(bytes, (int)hheaRec.Off + 34);
 
         var loca = new uint[numGlyphs + 1];
-        uint lOff = tables["loca"].Off;
-        uint gOff = tables["glyf"].Off;
-        uint gLen = tables["glyf"].Len;
-        for (int i = 0; i <= numGlyphs; i++)
-            loca[i] = locFmt == 0 ? (uint)ReadU16(bytes, (int)lOff + i * 2) * 2 : ReadU32(bytes, (int)lOff + i * 4);
-        for (int i = 0; i < numGlyphs; i++)
-            if (loca[i] > loca[i + 1]) issues.Add($"loca[{i}]>{loca[i + 1]}");
-        if (loca[numGlyphs] > gLen) issues.Add($"locaEnd={loca[numGlyphs]}>glyfLen={gLen}");
+        uint lOff = locaRec.Off;
+        uint lLen = locaRec.Len;
+        uint gOff = glyfRec.Off;
+        uint gLen = glyfRec.Len;
+        uint entrySize = locFmt == 0 ? 2u : 4u;
+        if ((ulong)(numGlyphs + 1) * entrySize > lLen)
+        {
+            issues.Add($"loca truncated (len={lLen}, need={(numGlyphs + 1) * entrySize})");
+        }
+        else
+        {
+            for (int i = 0; i <= numGlyphs; i++)
+                loca[i] = locFmt == 0 ? (uint)ReadU16(bytes, (int)lOff + i * 2) * 2 : ReadU32(bytes, (int)lOff + i * 4);
+            for (int i = 0; i < numGlyphs; i++)
+                if (loca[i] > loca[i + 1]) issues.Add($"loca[{i}]>{loca[i + 1]}");
+            if (loca[numGlyphs] > gLen) issues.Add($"locaEnd={loca[numGlyphs]}>glyfLen={gLen}");
+        }
 
         var advances = new ushort[numGlyphs];
         var lsbs = new short[numGlyphs];
-        uint hOff = tables["hmtx"].Off;
+        uint hOff = hmtxRec.Off;
+        uint hLen = hmtxRec.Len;
         ushort lastAdv = 0;
         for (int i = 0; i < numGlyphs; i++)
         {
             if (i < numHMetrics)
             {
+                if ((ulong)i * 4 + 4 > hLen) { issues.Add($"hmtx truncated at {i}"); break; }
                 lastAdv = ReadU16(bytes, (int)hOff + i * 4);
                 advances[i] = lastAdv;
                 lsbs[i] = ReadI16(bytes, (int)hOff + i * 4 + 2);
@@ -1178,28 +1258,38 @@ try
             else
             {
                 advances[i] = lastAdv;
-                lsbs[i] = ReadI16(bytes, (int)hOff + numHMetrics * 4 + (i - numHMetrics) * 2);
+                ulong lsbRel = (ulong)numHMetrics * 4 + (ulong)(i - numHMetrics) * 2;
+                if (lsbRel + 2 > hLen) { issues.Add($"hmtx lsb truncated at {i}"); break; }
+                lsbs[i] = ReadI16(bytes, (int)(hOff + lsbRel));
             }
         }
 
         var cmap = new Dictionary<int, ushort>();
-        uint cOff = tables["cmap"].Off;
+        uint cOff = cmapRec.Off;
+        uint cLen = cmapRec.Len;
         ushort subCnt = ReadU16(bytes, (int)cOff + 2);
         bool fmt4Done = false, fmt12Done = false;
         for (int i = 0; i < subCnt; i++)
         {
+            if ((ulong)(4 + i * 8 + 8) > cLen) { issues.Add("cmap directory oob"); break; }
             ushort plat = ReadU16(bytes, (int)cOff + 4 + i * 8);
             ushort enc = ReadU16(bytes, (int)cOff + 6 + i * 8);
-            int sPos = (int)(cOff + ReadU32(bytes, (int)cOff + 8 + i * 8));
+            uint subOff = ReadU32(bytes, (int)cOff + 8 + i * 8);
+            if (subOff + 2 > cLen) { issues.Add("cmap subtable oob"); continue; }
+            int sPos = (int)(cOff + subOff);
             ushort fmt = ReadU16(bytes, sPos);
             if (fmt == 4 && (plat == 0 || (plat == 3 && enc == 1)) && !fmt4Done)
             {
                 fmt4Done = true;
+                if (sPos + 14 > bytes.Length) { issues.Add("cmap fmt4 header oob"); continue; }
                 ushort segCount = (ushort)(ReadU16(bytes, sPos + 6) / 2);
                 int endP = sPos + 14;
                 int startP = endP + segCount * 2 + 2;
                 int deltaP = startP + segCount * 2;
                 int rangeP = deltaP + segCount * 2;
+                if (rangeP + segCount * 2 > bytes.Length) { issues.Add("cmap fmt4 arrays oob"); continue; }
+                if (segCount == 0 || ReadU16(bytes, endP + (segCount - 1) * 2) != 0xFFFF || ReadU16(bytes, startP + (segCount - 1) * 2) != 0xFFFF)
+                    issues.Add("cmap fmt4 missing 0xFFFF sentinel");
                 for (int s = 0; s < segCount; s++)
                 {
                     ushort ec = ReadU16(bytes, endP + s * 2);
@@ -1214,7 +1304,7 @@ try
                         else
                         {
                             int addr = rangeP + s * 2 + ro + (cp - sc) * 2;
-                            ushort raw = ReadU16(bytes, addr);
+                            if (!TryReadU16(bytes, addr, out ushort raw)) { issues.Add("cmap fmt4 glyphIdArray oob"); break; }
                             if (raw != 0) gid = (ushort)((raw + delta) & 0xFFFF);
                         }
                         if (gid != 0) cmap[cp] = gid;
@@ -1224,20 +1314,26 @@ try
             else if (fmt == 12 && (plat == 0 || (plat == 3 && enc == 10)) && !fmt12Done)
             {
                 fmt12Done = true;
+                if (sPos + 16 > bytes.Length) { issues.Add("cmap fmt12 header oob"); continue; }
                 uint nGroups = ReadU32(bytes, sPos + 12);
-                for (int g = 0; g < nGroups; g++)
+                for (uint g = 0; g < nGroups; g++)
                 {
-                    uint sc = ReadU32(bytes, sPos + 16 + g * 12);
-                    uint ec = ReadU32(bytes, sPos + 20 + g * 12);
-                    uint sg = ReadU32(bytes, sPos + 24 + g * 12);
+                    long gPos = sPos + 16L + g * 12L;
+                    if (gPos + 12 > bytes.Length) { issues.Add("cmap fmt12 group oob"); break; }
+                    uint sc = ReadU32(bytes, (int)gPos);
+                    uint ec = ReadU32(bytes, (int)gPos + 4);
+                    uint sg = ReadU32(bytes, (int)gPos + 8);
                     for (uint cp = sc; cp <= ec; cp++)
-                        cmap[(int)cp] = (ushort)(sg + (cp - sc));
+                    {
+                        ushort gid = (ushort)(sg + (cp - sc));
+                        if (gid != 0) cmap[(int)cp] = gid;
+                    }
                 }
             }
         }
 
         string psName = "";
-        if (tables.TryGetValue("name", out var nameRec))
+        if (tables.TryGetValue("name", out var nameRec) && nameRec.Len >= 6)
         {
             int nOff = (int)nameRec.Off;
             ushort nCnt = ReadU16(bytes, nOff + 2);
@@ -1245,11 +1341,12 @@ try
             for (int r = 0; r < nCnt; r++)
             {
                 int rp = nOff + 6 + r * 12;
+                if (rp + 12 > nOff + (int)nameRec.Len) break;
                 ushort plat = ReadU16(bytes, rp);
                 ushort nid = ReadU16(bytes, rp + 6);
                 ushort len = ReadU16(bytes, rp + 8);
                 ushort off = ReadU16(bytes, rp + 10);
-                if (nid == 6 && nOff + strOff + off + len <= bytes.Length)
+                if (nid == 6 && (long)nOff + strOff + off + len <= bytes.Length)
                 {
                     string v = (plat == 3 || plat == 0)
                         ? Encoding.BigEndianUnicode.GetString(bytes, nOff + strOff + off, len)
@@ -1259,12 +1356,14 @@ try
             }
         }
 
-        return (tables, upm, numGlyphs, numHMetrics, loca, advances, lsbs, cmap, psName, bytes[(int)gOff..(int)(gOff + gLen)], gOff, issues);
+        byte[] glyfBytes = (ulong)gOff + gLen <= (ulong)bytes.Length ? bytes[(int)gOff..(int)(gOff + gLen)] : Array.Empty<byte>();
+        return (tables, upm, numGlyphs, numHMetrics, loca, advances, lsbs, cmap, psName, glyfBytes, gOff, issues);
     }
 
-    // Build source font lookup by PostScript name from all 29 mapped Windows font files
+    // Build source font lookup by PostScript name AND (FileName, FaceIdx) from all mapped Windows font files
     var sourceFontLookup = new Dictionary<string, (byte[] Bytes, int FaceIdx, string FileName)>(StringComparer.Ordinal);
     var sourceFontParsedCache = new Dictionary<string, (Dictionary<string, (uint Chk, uint Off, uint Len)> Tables, ushort UnitsPerEm, ushort NumGlyphs, ushort NumHMetrics, uint[] Loca, ushort[] Advances, short[] Lsbs, Dictionary<int, ushort> Cmap, string PsName, byte[] GlyfBytes, uint GlyfOff, List<string> Issues)>(StringComparer.Ordinal);
+    var sourceFontByFileFace = new Dictionary<(string FileName, int FaceIdx), (Dictionary<string, (uint Chk, uint Off, uint Len)> Tables, ushort UnitsPerEm, ushort NumGlyphs, ushort NumHMetrics, uint[] Loca, ushort[] Advances, short[] Lsbs, Dictionary<int, ushort> Cmap, string PsName, byte[] GlyfBytes, uint GlyfOff, List<string> Issues)>();
     foreach (var row in expectedFontRows.DistinctBy(r => (r.FileName.ToLowerInvariant(), r.FaceIdx)))
     {
         string path = Path.Combine(winFontsDir, row.FileName);
@@ -1273,11 +1372,13 @@ try
         var parsed = ParseRawTtf(raw, row.FaceIdx);
         sourceFontLookup[parsed.PsName] = (raw, row.FaceIdx, row.FileName);
         sourceFontParsedCache[parsed.PsName] = parsed;
+        sourceFontByFileFace[(row.FileName.ToLowerInvariant(), row.FaceIdx)] = parsed;
     }
 
     static List<(int Flags, ushort CompGid, int TailBytesLen, byte[] TailBytes)> ParseCompositeRecords(byte[] glyf, uint start, uint end)
     {
         var comps = new List<(int, ushort, int, byte[])>();
+        if (end > (uint)glyf.Length || start + 10 > end) return comps;
         int pos = (int)start + 10;
         bool more = true;
         while (more && pos + 4 <= (int)end)
@@ -1289,7 +1390,8 @@ try
             if ((flags & 8) != 0) tailLen += 2;
             else if ((flags & 64) != 0) tailLen += 4;
             else if ((flags & 128) != 0) tailLen += 8;
-            byte[] tail = tailStart + tailLen <= (int)end ? glyf[tailStart..(tailStart + tailLen)] : Array.Empty<byte>();
+            if (tailStart + tailLen > (int)end) break;
+            byte[] tail = glyf[tailStart..(tailStart + tailLen)];
             comps.Add((flags, cgid, tailLen, tail));
             pos = tailStart + tailLen;
             more = (flags & 32) != 0;
@@ -1301,174 +1403,306 @@ try
         InspectVectorPdfDeep(byte[] pdf)
     {
         var issues = new List<string>();
-        string latin1 = Encoding.Latin1.GetString(pdf);
-        var mStart = Regex.Match(latin1, @"startxref\n(\d+)\n%%EOF\n\z");
-        if (!mStart.Success) { issues.Add("missing startxref"); return (new(), new(), 0, 0, false, false, false, issues); }
-        long xrefPos = long.Parse(mStart.Groups[1].Value, CultureInfo.InvariantCulture);
-
-        // Extract object offsets from xref
-        var xrefLines = latin1[(int)xrefPos..].Split('\n');
-        int objCount = int.Parse(xrefLines[1].Split(' ', StringSplitOptions.RemoveEmptyEntries)[1], CultureInfo.InvariantCulture);
-        var objOffsets = new Dictionary<int, int>();
-        for (int n = 1; n < objCount; n++) objOffsets[n] = int.Parse(xrefLines[2 + n][..10], CultureInfo.InvariantCulture);
-        var sortedObjs = objOffsets.OrderBy(kv => kv.Value).ToList();
-
-        var objs = new Dictionary<int, (string Dict, byte[]? Stream)>();
-        for (int i = 0; i < sortedObjs.Count; i++)
-        {
-            int oid = sortedObjs[i].Key;
-            int off = sortedObjs[i].Value;
-            int endBound = i + 1 < sortedObjs.Count ? sortedObjs[i + 1].Value : (int)xrefPos;
-            string chunk = latin1[off..endBound];
-            var sm = Regex.Match(chunk, @"<<(.*?)>>\nstream\n", RegexOptions.Singleline);
-            if (sm.Success)
-            {
-                string dict = sm.Groups[1].Value;
-                int sLen = int.Parse(Regex.Match(dict, @"/Length (\d+)").Groups[1].Value, CultureInfo.InvariantCulture);
-                int dataStart = off + sm.Index + sm.Length;
-                byte[] dec;
-                if (dict.Contains("/FlateDecode", StringComparison.Ordinal))
-                {
-                    using var ms = new MemoryStream(pdf, dataStart, sLen);
-                    using var zl = new ZLibStream(ms, CompressionMode.Decompress);
-                    using var outMs = new MemoryStream();
-                    zl.CopyTo(outMs);
-                    dec = outMs.ToArray();
-                }
-                else dec = pdf[dataStart..(dataStart + sLen)];
-                objs[oid] = (dict, dec);
-            }
-            else
-            {
-                int endObj = chunk.IndexOf("endobj", StringComparison.Ordinal);
-                objs[oid] = (chunk[..endObj], null);
-            }
-        }
-
-        // Parse all Type0 fonts
-        var type0Info = new Dictionary<int, (string BaseFont, int Flags, Dictionary<ushort, string> ToUnicode, ushort NumGlyphs)>();
+        var decodedPages = new List<string>();
         var baseFonts = new List<string>();
-        var seenTags = new HashSet<string>(StringComparer.Ordinal);
+        int compositeChecked = 0;
+        int totalSubsets = 0;
         bool anyBfcharOver100 = false;
         bool anyNotdefMapped = false;
         bool allHaveDw1000 = true;
-        int compositeChecked = 0;
 
-        foreach (var (oid, (body, _)) in objs)
+        try
         {
-            if (!body.Contains("/Subtype /Type0", StringComparison.Ordinal)) continue;
-            string bf = Regex.Match(body, @"/BaseFont /(\S+)").Groups[1].Value;
-            baseFonts.Add(bf);
-            if (!Regex.IsMatch(bf, @"^[A-Z]{6}\+.+")) issues.Add($"bad subset tag on {bf}");
-            else if (!seenTags.Add(bf[..6])) issues.Add($"duplicate subset tag {bf[..6]}");
+            if (pdf.Length < 32) { issues.Add($"pdf too short ({pdf.Length})"); return (decodedPages, baseFonts, 0, 0, false, false, false, issues); }
+            string latin1 = Encoding.Latin1.GetString(pdf);
+            if (!latin1.StartsWith("%PDF-1.4\n", StringComparison.Ordinal)) issues.Add("missing %PDF-1.4 header");
 
-            int cidId = int.Parse(Regex.Match(body, @"/DescendantFonts \[(\d+) 0 R\]").Groups[1].Value, CultureInfo.InvariantCulture);
-            int toUniId = int.Parse(Regex.Match(body, @"/ToUnicode (\d+) 0 R").Groups[1].Value, CultureInfo.InvariantCulture);
-            string cidBody = objs[cidId].Dict;
-            if (!cidBody.Contains("/DW 1000", StringComparison.Ordinal)) allHaveDw1000 = false;
-            string cidBf = Regex.Match(cidBody, @"/BaseFont /(\S+)").Groups[1].Value;
-            if (cidBf != bf) issues.Add($"CID BaseFont {cidBf} != Type0 {bf}");
-
-            int fdId = int.Parse(Regex.Match(cidBody, @"/FontDescriptor (\d+) 0 R").Groups[1].Value, CultureInfo.InvariantCulture);
-            string fdBody = objs[fdId].Dict;
-            string fdName = Regex.Match(fdBody, @"/FontName /(\S+)").Groups[1].Value;
-            if (fdName != bf) issues.Add($"FD FontName {fdName} != Type0 {bf}");
-            int flags = int.Parse(Regex.Match(fdBody, @"/Flags (\d+)").Groups[1].Value, CultureInfo.InvariantCulture);
-            int ff2Id = int.Parse(Regex.Match(fdBody, @"/FontFile2 (\d+) 0 R").Groups[1].Value, CultureInfo.InvariantCulture);
-
-            byte[] ttfBytes = objs[ff2Id].Stream ?? Array.Empty<byte>();
-            int len1 = int.Parse(Regex.Match(objs[ff2Id].Dict, @"/Length1 (\d+)").Groups[1].Value, CultureInfo.InvariantCulture);
-            if (len1 != ttfBytes.Length) issues.Add($"Length1 {len1} != {ttfBytes.Length}");
-
-            var sub = ParseRawTtf(ttfBytes, 0);
-            foreach (var iss in sub.Issues) issues.Add($"{bf}: {iss}");
-
-            // Verify /W matches sub.Advances scaled by UnitsPerEm
-            var wMatch = Regex.Match(cidBody, @"/W \[ 0 \[ ([^\]]*) \] \]");
-            if (!wMatch.Success) issues.Add($"{bf}: missing /W");
-            else
+            var mStart = Regex.Match(latin1, @"startxref\n(\d+)\n%%EOF\n\z");
+            if (!mStart.Success) { issues.Add("missing startxref"); return (decodedPages, baseFonts, 0, 0, false, false, false, issues); }
+            if (!long.TryParse(mStart.Groups[1].Value, CultureInfo.InvariantCulture, out long xrefPos) ||
+                xrefPos <= 0 || xrefPos >= pdf.Length ||
+                !latin1.AsSpan((int)xrefPos).StartsWith("xref\n".AsSpan(), StringComparison.Ordinal))
             {
-                var wArr = wMatch.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
-                if (wArr.Length != sub.NumGlyphs) issues.Add($"{bf}: /W len {wArr.Length} != {sub.NumGlyphs}");
-                else
-                {
-                    for (int g = 0; g < sub.NumGlyphs; g++)
-                    {
-                        int expW = (int)Math.Round((double)sub.Advances[g] * 1000.0 / sub.UnitsPerEm);
-                        if (wArr[g] != expW) { issues.Add($"{bf}: /W[{g}]={wArr[g]} != {expW}"); break; }
-                    }
-                }
+                issues.Add($"bad startxref offset {mStart.Groups[1].Value}");
+                return (decodedPages, baseFonts, 0, 0, false, false, false, issues);
             }
 
-            // Compare subset glyph outlines and advances against source font
-            string rawPs = bf.Length > 7 && bf[6] == '+' ? bf[7..] : bf;
-            if (sourceFontParsedCache.TryGetValue(rawPs, out var src))
+            // Extract and validate xref entries
+            string xrefSection = latin1[(int)xrefPos..];
+            var xrefLines = xrefSection.Split('\n');
+            if (xrefLines.Length < 3) { issues.Add("truncated xref"); return (decodedPages, baseFonts, 0, 0, false, false, false, issues); }
+            var xrefHdr = xrefLines[1].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (xrefHdr.Length < 2 ||
+                !int.TryParse(xrefHdr[0], CultureInfo.InvariantCulture, out int firstObj) || firstObj != 0 ||
+                !int.TryParse(xrefHdr[1], CultureInfo.InvariantCulture, out int objCount) || objCount < 1 ||
+                xrefLines.Length < 2 + objCount)
             {
-                foreach (var (cp, subGid) in sub.Cmap)
+                issues.Add("malformed xref header");
+                return (decodedPages, baseFonts, 0, 0, false, false, false, issues);
+            }
+            if (xrefLines[2] != "0000000000 65535 f ") issues.Add("bad xref entry 0");
+            if (!xrefSection.Contains($"/Size {objCount} /Root 1 0 R", StringComparison.Ordinal)) issues.Add("bad trailer /Size or /Root");
+
+            var objOffsets = new Dictionary<int, int>();
+            for (int n = 1; n < objCount; n++)
+            {
+                string entryLine = xrefLines[2 + n];
+                if (entryLine.Length != 19 || !entryLine.EndsWith(" 00000 n ", StringComparison.Ordinal) ||
+                    !int.TryParse(entryLine[..10], CultureInfo.InvariantCulture, out int off) ||
+                    off <= 0 || off >= xrefPos)
                 {
-                    if (subGid >= sub.NumGlyphs) { issues.Add($"{bf}: subGid {subGid} >= {sub.NumGlyphs}"); continue; }
-                    if (!src.Cmap.TryGetValue(cp, out ushort srcGid)) { issues.Add($"{bf}: cp U+{cp:X4} missing in src"); continue; }
+                    issues.Add($"bad xref entry {n}");
+                    continue;
+                }
+                string expPrefix = $"{n} 0 obj\n";
+                if (off + expPrefix.Length > xrefPos || !latin1.AsSpan(off, expPrefix.Length).SequenceEqual(expPrefix.AsSpan()))
+                {
+                    issues.Add($"xref[{n}]={off} does not point at '{n} 0 obj'");
+                    continue;
+                }
+                objOffsets[n] = off;
+            }
 
-                    if (sub.Advances[subGid] != src.Advances[srcGid] || sub.Lsbs[subGid] != src.Lsbs[srcGid])
-                        issues.Add($"{bf} U+{cp:X4}: hmtx mismatch sub=({sub.Advances[subGid]},{sub.Lsbs[subGid]}) vs src=({src.Advances[srcGid]},{src.Lsbs[srcGid]})");
-
-                    uint subS = sub.Loca[subGid], subE = sub.Loca[subGid + 1];
-                    uint srcS = src.Loca[srcGid], srcE = src.Loca[srcGid + 1];
-                    byte[] subG = sub.GlyfBytes[(int)subS..(int)subE];
-                    byte[] srcG = src.GlyfBytes[(int)srcS..(int)srcE];
-
-                    if (srcG.Length == 0)
+            var sortedObjs = objOffsets.OrderBy(kv => kv.Value).ToList();
+            var objs = new Dictionary<int, (string Dict, byte[]? Stream)>();
+            for (int i = 0; i < sortedObjs.Count; i++)
+            {
+                int oid = sortedObjs[i].Key;
+                int off = sortedObjs[i].Value;
+                int endBound = i + 1 < sortedObjs.Count ? sortedObjs[i + 1].Value : (int)xrefPos;
+                if (endBound < off || endBound > xrefPos) { issues.Add($"obj {oid} invalid bounds"); continue; }
+                string chunk = latin1[off..endBound];
+                var sm = Regex.Match(chunk, @"<<(.*?)>>\nstream\n", RegexOptions.Singleline);
+                if (sm.Success)
+                {
+                    string dict = sm.Groups[1].Value;
+                    var lenM = Regex.Match(dict, @"/Length (\d+)");
+                    if (!lenM.Success || !int.TryParse(lenM.Groups[1].Value, CultureInfo.InvariantCulture, out int sLen) || sLen < 0)
                     {
-                        if (subG.Length != 0) issues.Add($"{bf} U+{cp:X4}: non-empty glyf for empty src");
+                        issues.Add($"obj {oid}: bad /Length");
+                        continue;
+                    }
+                    int dataStart = off + sm.Index + sm.Length;
+                    if ((long)dataStart + sLen + 10 > endBound ||
+                        !latin1.AsSpan(dataStart + sLen, 10).SequenceEqual("\nendstream".AsSpan()))
+                    {
+                        issues.Add($"obj {oid}: stream /Length {sLen} framing mismatch");
+                        continue;
+                    }
+                    byte[] dec;
+                    if (dict.Contains("/FlateDecode", StringComparison.Ordinal))
+                    {
+                        try
+                        {
+                            using var ms = new MemoryStream(pdf, dataStart, sLen);
+                            using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+                            using var outMs = new MemoryStream();
+                            zl.CopyTo(outMs);
+                            dec = outMs.ToArray();
+                        }
+                        catch (Exception ex)
+                        {
+                            issues.Add($"obj {oid}: FlateDecode failed ({ex.GetType().Name})");
+                            continue;
+                        }
                     }
                     else
                     {
-                        short nc = ReadI16(srcG, 0);
-                        if (nc >= 0)
+                        dec = pdf[dataStart..(dataStart + sLen)];
+                    }
+                    objs[oid] = (dict, dec);
+                }
+                else
+                {
+                    int endObj = chunk.IndexOf("endobj", StringComparison.Ordinal);
+                    if (endObj < 0) { issues.Add($"obj {oid}: missing endobj"); continue; }
+                    objs[oid] = (chunk[..endObj], null);
+                }
+            }
+
+            // Parse all Type0 fonts
+            var type0Info = new Dictionary<int, (string BaseFont, int Flags, Dictionary<ushort, string> ToUnicode, ushort NumGlyphs)>();
+            var seenTags = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var (oid, (body, _)) in objs)
+            {
+                if (!body.Contains("/Subtype /Type0", StringComparison.Ordinal)) continue;
+                var bfM = Regex.Match(body, @"/BaseFont /(\S+)");
+                if (!bfM.Success) { issues.Add($"Type0 obj {oid}: missing /BaseFont"); continue; }
+                string bf = bfM.Groups[1].Value;
+                baseFonts.Add(bf);
+                if (!Regex.IsMatch(bf, @"^[A-Z]{6}\+.+")) issues.Add($"bad subset tag on {bf}");
+                else if (!seenTags.Add(bf[..6])) issues.Add($"duplicate subset tag {bf[..6]}");
+
+                var cidM = Regex.Match(body, @"/DescendantFonts \[(\d+) 0 R\]");
+                var toUniM = Regex.Match(body, @"/ToUnicode (\d+) 0 R");
+                if (!cidM.Success || !toUniM.Success ||
+                    !int.TryParse(cidM.Groups[1].Value, CultureInfo.InvariantCulture, out int cidId) ||
+                    !int.TryParse(toUniM.Groups[1].Value, CultureInfo.InvariantCulture, out int toUniId) ||
+                    !objs.TryGetValue(cidId, out var cidObj) || !objs.TryGetValue(toUniId, out var toUniObj))
+                {
+                    issues.Add($"{bf}: missing DescendantFonts or ToUnicode object");
+                    continue;
+                }
+
+                string cidBody = cidObj.Dict;
+                if (!cidBody.Contains("/DW 1000", StringComparison.Ordinal)) allHaveDw1000 = false;
+                string cidBf = Regex.Match(cidBody, @"/BaseFont /(\S+)").Groups[1].Value;
+                if (cidBf != bf) issues.Add($"CID BaseFont {cidBf} != Type0 {bf}");
+
+                var fdM = Regex.Match(cidBody, @"/FontDescriptor (\d+) 0 R");
+                if (!fdM.Success || !int.TryParse(fdM.Groups[1].Value, CultureInfo.InvariantCulture, out int fdId) ||
+                    !objs.TryGetValue(fdId, out var fdObj))
+                {
+                    issues.Add($"{bf}: missing FontDescriptor");
+                    continue;
+                }
+                string fdBody = fdObj.Dict;
+                string fdName = Regex.Match(fdBody, @"/FontName /(\S+)").Groups[1].Value;
+                if (fdName != bf) issues.Add($"FD FontName {fdName} != Type0 {bf}");
+
+                var flagsM = Regex.Match(fdBody, @"/Flags (-?\d+)");
+                var stemVM = Regex.Match(fdBody, @"/StemV (-?\d+)");
+                var ff2M = Regex.Match(fdBody, @"/FontFile2 (\d+) 0 R");
+                if (!flagsM.Success || !int.TryParse(flagsM.Groups[1].Value, CultureInfo.InvariantCulture, out int flags))
+                {
+                    issues.Add($"{bf}: missing /Flags");
+                    continue;
+                }
+                if (!stemVM.Success || !int.TryParse(stemVM.Groups[1].Value, CultureInfo.InvariantCulture, out int stemV) || stemV <= 0)
+                    issues.Add($"{bf}: invalid /StemV ({stemVM.Groups[1].Value})");
+                if (!ff2M.Success || !int.TryParse(ff2M.Groups[1].Value, CultureInfo.InvariantCulture, out int ff2Id) ||
+                    !objs.TryGetValue(ff2Id, out var ff2Obj))
+                {
+                    issues.Add($"{bf}: missing FontFile2");
+                    continue;
+                }
+
+                byte[] ttfBytes = ff2Obj.Stream ?? Array.Empty<byte>();
+                var len1M = Regex.Match(ff2Obj.Dict, @"/Length1 (\d+)");
+                if (!len1M.Success || !int.TryParse(len1M.Groups[1].Value, CultureInfo.InvariantCulture, out int len1) || len1 != ttfBytes.Length)
+                    issues.Add($"{bf}: Length1 {len1M.Groups[1].Value} != {ttfBytes.Length}");
+
+                var sub = ParseRawTtf(ttfBytes, 0);
+                foreach (var iss in sub.Issues) issues.Add($"{bf}: {iss}");
+
+                // Verify /W matches sub.Advances scaled by UnitsPerEm
+                var wMatch = Regex.Match(cidBody, @"/W \[ 0 \[ ([^\]]*) \] \]");
+                if (!wMatch.Success) issues.Add($"{bf}: missing /W");
+                else
+                {
+                    var wArr = wMatch.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(x => int.TryParse(x, CultureInfo.InvariantCulture, out int v) ? v : -1).ToArray();
+                    if (wArr.Length != sub.NumGlyphs || wArr.Length != sub.Advances.Length)
+                        issues.Add($"{bf}: /W len {wArr.Length} != {sub.NumGlyphs}");
+                    else if (sub.UnitsPerEm > 0)
+                    {
+                        for (int g = 0; g < sub.NumGlyphs; g++)
                         {
-                            // Simple glyph: exact byte-for-byte match (modulo 0 or 1 zero alignment pad byte)
-                            bool exact = (subG.Length == srcG.Length || (subG.Length == srcG.Length + 1 && (srcG.Length % 2 == 1) && subG[^1] == 0)) &&
-                                         subG.AsSpan(0, srcG.Length).SequenceEqual(srcG);
-                            if (!exact) issues.Add($"{bf} U+{cp:X4}: simple glyf bytes differ (subLen={subG.Length}, srcLen={srcG.Length})");
+                            int expW = (int)Math.Round((double)sub.Advances[g] * 1000.0 / sub.UnitsPerEm);
+                            if (wArr[g] != expW) { issues.Add($"{bf}: /W[{g}]={wArr[g]} != {expW}"); break; }
+                        }
+                    }
+                }
+
+                // Compare subset glyph outlines and advances against source font (all slices bounds-checked)
+                string rawPs = bf.Length > 7 && bf[6] == '+' ? bf[7..] : bf;
+                if (sourceFontParsedCache.TryGetValue(rawPs, out var src))
+                {
+                    foreach (var (cp, subGid) in sub.Cmap)
+                    {
+                        if (subGid >= sub.NumGlyphs || subGid + 1 >= sub.Loca.Length || subGid >= sub.Advances.Length)
+                        {
+                            issues.Add($"{bf}: subGid {subGid} oob (numGlyphs={sub.NumGlyphs})");
+                            continue;
+                        }
+                        if (!src.Cmap.TryGetValue(cp, out ushort srcGid)) { issues.Add($"{bf}: cp U+{cp:X4} missing in src"); continue; }
+                        if (srcGid + 1 >= src.Loca.Length || srcGid >= src.Advances.Length) { issues.Add($"{bf}: srcGid {srcGid} oob"); continue; }
+
+                        if (sub.Advances[subGid] != src.Advances[srcGid] || sub.Lsbs[subGid] != src.Lsbs[srcGid])
+                            issues.Add($"{bf} U+{cp:X4}: hmtx mismatch sub=({sub.Advances[subGid]},{sub.Lsbs[subGid]}) vs src=({src.Advances[srcGid]},{src.Lsbs[srcGid]})");
+
+                        uint subS = sub.Loca[subGid], subE = sub.Loca[subGid + 1];
+                        uint srcS = src.Loca[srcGid], srcE = src.Loca[srcGid + 1];
+                        if (subS > subE || subE > (uint)sub.GlyfBytes.Length)
+                        {
+                            issues.Add($"{bf} U+{cp:X4}: subset loca slice [{subS}..{subE}] oob (glyfLen={sub.GlyfBytes.Length})");
+                            continue;
+                        }
+                        if (srcS > srcE || srcE > (uint)src.GlyfBytes.Length)
+                        {
+                            issues.Add($"{bf} U+{cp:X4}: src loca slice [{srcS}..{srcE}] oob");
+                            continue;
+                        }
+                        byte[] subG = sub.GlyfBytes[(int)subS..(int)subE];
+                        byte[] srcG = src.GlyfBytes[(int)srcS..(int)srcE];
+
+                        if (srcG.Length == 0)
+                        {
+                            if (subG.Length != 0) issues.Add($"{bf} U+{cp:X4}: non-empty glyf for empty src");
+                        }
+                        else if (srcG.Length < 2)
+                        {
+                            issues.Add($"{bf} U+{cp:X4}: truncated src glyf len={srcG.Length}");
                         }
                         else
                         {
-                            // Composite glyph: header matches, and every component glyph outline + advance matches source component
-                            compositeChecked++;
-                            if (subG.Length < 10 || !subG.AsSpan(0, 10).SequenceEqual(srcG.AsSpan(0, 10)))
+                            short nc = ReadI16(srcG, 0);
+                            if (nc >= 0)
                             {
-                                issues.Add($"{bf} U+{cp:X4}: composite header mismatch");
+                                bool exact = (subG.Length == srcG.Length || (subG.Length == srcG.Length + 1 && (srcG.Length % 2 == 1) && subG[^1] == 0)) &&
+                                             subG.AsSpan(0, srcG.Length).SequenceEqual(srcG);
+                                if (!exact) issues.Add($"{bf} U+{cp:X4}: simple glyf bytes differ (subLen={subG.Length}, srcLen={srcG.Length})");
                             }
                             else
                             {
-                                var subComps = ParseCompositeRecords(sub.GlyfBytes, subS, subE);
-                                var srcComps = ParseCompositeRecords(src.GlyfBytes, srcS, srcE);
-                                if (subComps.Count != srcComps.Count) issues.Add($"{bf} U+{cp:X4}: composite count {subComps.Count} != {srcComps.Count}");
+                                compositeChecked++;
+                                if (subG.Length < 10 || srcG.Length < 10 || !subG.AsSpan(0, 10).SequenceEqual(srcG.AsSpan(0, 10)))
+                                {
+                                    issues.Add($"{bf} U+{cp:X4}: composite header mismatch");
+                                }
                                 else
                                 {
-                                    for (int ci = 0; ci < subComps.Count; ci++)
+                                    var subComps = ParseCompositeRecords(sub.GlyfBytes, subS, subE);
+                                    var srcComps = ParseCompositeRecords(src.GlyfBytes, srcS, srcE);
+                                    if (subComps.Count != srcComps.Count) issues.Add($"{bf} U+{cp:X4}: composite count {subComps.Count} != {srcComps.Count}");
+                                    else
                                     {
-                                        if (subComps[ci].Flags != srcComps[ci].Flags || !subComps[ci].TailBytes.SequenceEqual(srcComps[ci].TailBytes))
-                                            issues.Add($"{bf} U+{cp:X4}: composite[{ci}] flags/args mismatch");
-                                        ushort cSub = subComps[ci].CompGid;
-                                        ushort cSrc = srcComps[ci].CompGid;
-                                        if (cSub >= sub.NumGlyphs)
+                                        for (int ci = 0; ci < subComps.Count; ci++)
                                         {
-                                            issues.Add($"{bf} U+{cp:X4}: compGid {cSub} >= subNumGlyphs {sub.NumGlyphs}");
-                                        }
-                                        else
-                                        {
-                                            if (sub.Advances[cSub] != src.Advances[cSrc])
-                                                issues.Add($"{bf} U+{cp:X4}: comp {cSub}->{cSrc} adv mismatch");
-                                            uint cs0 = sub.Loca[cSub], cs1 = sub.Loca[cSub + 1];
-                                            uint ss0 = src.Loca[cSrc], ss1 = src.Loca[cSrc + 1];
-                                            byte[] cSubG = sub.GlyfBytes[(int)cs0..(int)cs1];
-                                            byte[] cSrcG = src.GlyfBytes[(int)ss0..(int)ss1];
-                                            if (cSrcG.Length > 0 && ReadI16(cSrcG, 0) >= 0)
+                                            if (subComps[ci].Flags != srcComps[ci].Flags || !subComps[ci].TailBytes.SequenceEqual(srcComps[ci].TailBytes))
+                                                issues.Add($"{bf} U+{cp:X4}: composite[{ci}] flags/args mismatch");
+                                            ushort cSub = subComps[ci].CompGid;
+                                            ushort cSrc = srcComps[ci].CompGid;
+                                            if (cSub >= sub.NumGlyphs || cSub + 1 >= sub.Loca.Length || cSub >= sub.Advances.Length)
                                             {
-                                                bool cOk = (cSubG.Length == cSrcG.Length || (cSubG.Length == cSrcG.Length + 1 && (cSrcG.Length % 2 == 1) && cSubG[^1] == 0)) &&
-                                                           cSubG.AsSpan(0, cSrcG.Length).SequenceEqual(cSrcG);
-                                                if (!cOk) issues.Add($"{bf} U+{cp:X4}: comp {cSub}->{cSrc} glyf mismatch");
+                                                issues.Add($"{bf} U+{cp:X4}: compGid {cSub} >= subNumGlyphs {sub.NumGlyphs}");
+                                            }
+                                            else if (cSrc + 1 >= src.Loca.Length || cSrc >= src.Advances.Length)
+                                            {
+                                                issues.Add($"{bf} U+{cp:X4}: src compGid {cSrc} oob");
+                                            }
+                                            else
+                                            {
+                                                if (sub.Advances[cSub] != src.Advances[cSrc])
+                                                    issues.Add($"{bf} U+{cp:X4}: comp {cSub}->{cSrc} adv mismatch");
+                                                uint cs0 = sub.Loca[cSub], cs1 = sub.Loca[cSub + 1];
+                                                uint ss0 = src.Loca[cSrc], ss1 = src.Loca[cSrc + 1];
+                                                if (cs0 > cs1 || cs1 > (uint)sub.GlyfBytes.Length || ss0 > ss1 || ss1 > (uint)src.GlyfBytes.Length)
+                                                {
+                                                    issues.Add($"{bf} U+{cp:X4}: comp loca slice oob [{cs0}..{cs1}]");
+                                                }
+                                                else
+                                                {
+                                                    byte[] cSubG = sub.GlyfBytes[(int)cs0..(int)cs1];
+                                                    byte[] cSrcG = src.GlyfBytes[(int)ss0..(int)ss1];
+                                                    if (cSrcG.Length >= 2 && ReadI16(cSrcG, 0) >= 0)
+                                                    {
+                                                        bool cOk = (cSubG.Length == cSrcG.Length || (cSubG.Length == cSrcG.Length + 1 && (cSrcG.Length % 2 == 1) && cSubG[^1] == 0)) &&
+                                                                   cSubG.AsSpan(0, cSrcG.Length).SequenceEqual(cSrcG);
+                                                        if (!cOk) issues.Add($"{bf} U+{cp:X4}: comp {cSub}->{cSrc} glyf mismatch");
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1477,485 +1711,688 @@ try
                         }
                     }
                 }
-            }
 
-            // Parse /ToUnicode stream
-            string touniStr = Encoding.Latin1.GetString(objs[toUniId].Stream ?? Array.Empty<byte>());
-            var touniMap = new Dictionary<ushort, string>();
-            foreach (Match bsm in Regex.Matches(touniStr, @"(\d+)\s+beginbfchar\n(.*?)\nendbfchar", RegexOptions.Singleline))
-            {
-                int declared = int.Parse(bsm.Groups[1].Value, CultureInfo.InvariantCulture);
-                if (declared > 100) anyBfcharOver100 = true;
-                var entries = Regex.Matches(bsm.Groups[2].Value, @"<([0-9A-Fa-f]{4})>\s+<([0-9A-Fa-f]+)>");
-                if (entries.Count != declared) issues.Add($"{bf}: bfchar declared {declared} != {entries.Count}");
-                foreach (Match bfm in entries)
+                // Parse /ToUnicode stream
+                string touniStr = Encoding.Latin1.GetString(toUniObj.Stream ?? Array.Empty<byte>());
+                var touniMap = new Dictionary<ushort, string>();
+                foreach (Match bsm in Regex.Matches(touniStr, @"(\d+)\s+beginbfchar\n(.*?)\nendbfchar", RegexOptions.Singleline))
                 {
-                    ushort gid = ushort.Parse(bfm.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                    if (gid == 0) anyNotdefMapped = true;
-                    string hexT = bfm.Groups[2].Value;
-                    var uSb = new StringBuilder();
-                    for (int h = 0; h < hexT.Length; h += 4)
-                        uSb.Append((char)int.Parse(hexT.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
-                    touniMap[gid] = uSb.ToString();
-                }
-            }
-            type0Info[oid] = (bf, flags, touniMap, sub.NumGlyphs);
-        }
-
-        // Decode every Page's content stream PER ACTIVE FONT (/Fx)
-        var decodedPages = new List<string>();
-        foreach (var (oid, (body, _)) in objs.OrderBy(kv => kv.Key))
-        {
-            if (!body.Contains("/Type /Page ", StringComparison.Ordinal)) continue;
-            var contM = Regex.Match(body, @"/Contents (\d+) 0 R");
-            var fontDictM = Regex.Match(body, @"/Font << (.*?)>>");
-            if (!contM.Success || !fontDictM.Success) continue;
-
-            var resMap = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (Match fm in Regex.Matches(fontDictM.Groups[1].Value, @"/(\w+) (\d+) 0 R"))
-                resMap[fm.Groups[1].Value] = int.Parse(fm.Groups[2].Value, CultureInfo.InvariantCulture);
-
-            string cStream = Encoding.Latin1.GetString(objs[int.Parse(contM.Groups[1].Value, CultureInfo.InvariantCulture)].Stream ?? Array.Empty<byte>());
-            int curFontOid = -1;
-            var pageText = new StringBuilder();
-            foreach (Match tok in Regex.Matches(cStream, @"/(\w+)\s+[0-9\.\-]+\s+Tf|<([0-9A-Fa-f]+)>\s*Tj|\(((?:\\.|[^\\)])*)\)\s*Tj|ET\b"))
-            {
-                if (tok.Groups[1].Success)
-                {
-                    curFontOid = resMap.TryGetValue(tok.Groups[1].Value, out int fo) ? fo : -1;
-                }
-                else if (tok.Groups[2].Success)
-                {
-                    if (!type0Info.TryGetValue(curFontOid, out var fi)) { issues.Add($"Tj hex under unknown font {curFontOid}"); continue; }
-                    string hx = tok.Groups[2].Value;
-                    for (int h = 0; h < hx.Length; h += 4)
+                    int declared = int.Parse(bsm.Groups[1].Value, CultureInfo.InvariantCulture);
+                    if (declared > 100) anyBfcharOver100 = true;
+                    var entries = Regex.Matches(bsm.Groups[2].Value, @"<([0-9A-Fa-f]{4})>\s+<([0-9A-Fa-f]+)>");
+                    if (entries.Count != declared) issues.Add($"{bf}: bfchar declared {declared} != {entries.Count}");
+                    foreach (Match bfm in entries)
                     {
-                        ushort gid = ushort.Parse(hx.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                        if (gid >= fi.NumGlyphs) issues.Add($"GID {gid} >= numGlyphs {fi.NumGlyphs} in {fi.BaseFont}");
-                        if (fi.ToUnicode.TryGetValue(gid, out var ch)) pageText.Append(ch);
+                        ushort gid = ushort.Parse(bfm.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                        if (gid == 0) anyNotdefMapped = true;
+                        string hexT = bfm.Groups[2].Value;
+                        if (hexT.Length % 4 != 0) { issues.Add($"{bf}: odd ToUnicode hex len {hexT.Length}"); continue; }
+                        var uSb = new StringBuilder();
+                        for (int h = 0; h < hexT.Length; h += 4)
+                            uSb.Append((char)int.Parse(hexT.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+                        touniMap[gid] = uSb.ToString();
                     }
                 }
-                else if (tok.Groups[3].Success)
-                {
-                    // Helvetica F0 fallback
-                    string rawLit = tok.Groups[3].Value.Replace(@"\\", @"\").Replace(@"\(", "(").Replace(@"\)", ")");
-                    pageText.Append(rawLit);
-                }
-                else
-                {
-                    pageText.Append('\n');
-                }
+                type0Info[oid] = (bf, flags, touniMap, sub.NumGlyphs);
             }
-            decodedPages.Add(pageText.ToString());
+            totalSubsets = type0Info.Count;
+
+            // Decode every Page's content stream PER ACTIVE FONT (/Fx)
+            foreach (var (oid, (body, _)) in objs.OrderBy(kv => kv.Key))
+            {
+                if (!body.Contains("/Type /Page ", StringComparison.Ordinal)) continue;
+                var contM = Regex.Match(body, @"/Contents (\d+) 0 R");
+                var fontDictM = Regex.Match(body, @"/Font << (.*?)>>");
+                if (!contM.Success || !fontDictM.Success) continue;
+                if (!int.TryParse(contM.Groups[1].Value, CultureInfo.InvariantCulture, out int contId) ||
+                    !objs.TryGetValue(contId, out var contObj))
+                {
+                    issues.Add($"Page obj {oid}: missing content stream");
+                    continue;
+                }
+
+                var resMap = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (Match fm in Regex.Matches(fontDictM.Groups[1].Value, @"/(\w+) (\d+) 0 R"))
+                    resMap[fm.Groups[1].Value] = int.Parse(fm.Groups[2].Value, CultureInfo.InvariantCulture);
+
+                string cStream = Encoding.Latin1.GetString(contObj.Stream ?? Array.Empty<byte>());
+                int curFontOid = -1;
+                var pageText = new StringBuilder();
+                foreach (Match tok in Regex.Matches(cStream, @"/(\w+)\s+[0-9\.\-]+\s+Tf|<([0-9A-Fa-f]+)>\s*Tj|\(((?:\\.|[^\\)])*)\)\s*Tj|ET\b"))
+                {
+                    if (tok.Groups[1].Success)
+                    {
+                        curFontOid = resMap.TryGetValue(tok.Groups[1].Value, out int fo) ? fo : -1;
+                    }
+                    else if (tok.Groups[2].Success)
+                    {
+                        if (!type0Info.TryGetValue(curFontOid, out var fi)) { issues.Add($"Tj hex under unknown font {curFontOid}"); continue; }
+                        string hx = tok.Groups[2].Value;
+                        if (hx.Length % 4 != 0) { issues.Add($"odd hex Tj length {hx.Length}"); continue; }
+                        for (int h = 0; h < hx.Length; h += 4)
+                        {
+                            ushort gid = ushort.Parse(hx.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                            if (gid >= fi.NumGlyphs) issues.Add($"GID {gid} >= numGlyphs {fi.NumGlyphs} in {fi.BaseFont}");
+                            if (fi.ToUnicode.TryGetValue(gid, out var ch)) pageText.Append(ch);
+                        }
+                    }
+                    else if (tok.Groups[3].Success)
+                    {
+                        // Helvetica F0 fallback: single-pass PDF literal unescape
+                        string rawEsc = tok.Groups[3].Value;
+                        for (int ui = 0; ui < rawEsc.Length; ui++)
+                        {
+                            if (rawEsc[ui] == '\\' && ui + 1 < rawEsc.Length) pageText.Append(rawEsc[++ui]);
+                            else pageText.Append(rawEsc[ui]);
+                        }
+                    }
+                    else
+                    {
+                        pageText.Append('\n');
+                    }
+                }
+                decodedPages.Add(pageText.ToString());
+            }
+        }
+        catch (Exception ex)
+        {
+            issues.Add($"InspectVectorPdfDeep {ex.GetType().Name}: {ex.Message}");
         }
 
-        return (decodedPages, baseFonts, compositeChecked, type0Info.Count, anyBfcharOver100, anyNotdefMapped, allHaveDw1000, issues);
+        return (decodedPages, baseFonts, compositeChecked, totalSubsets, anyBfcharOver100, anyNotdefMapped, allHaveDw1000, issues);
     }
 
-    var uniDeep = InspectVectorPdfDeep(unicodePdf);
-    Check("Deep PDF+TTF subset check on vector-unicode-turkish-italian: 0 outline/loca/hmtx/composite/W/checksum/tag issues",
-          uniDeep.DeepIssues.Count == 0 && uniDeep.TotalSubsetsChecked == testFonts.Length * 3 && uniDeep.CompositeGlyphsChecked > 0,
-          $"subsets={uniDeep.TotalSubsetsChecked}, composites={uniDeep.CompositeGlyphsChecked}, issues=[{string.Join("; ", uniDeep.DeepIssues.Take(5))}]");
-    Check("All CIDFontType2 objects emit /DW 1000 and all beginbfchar blocks <= 100",
-          uniDeep.AllHaveDw1000 && !uniDeep.AnyBfcharOver100 && !uniDeep.AnyNotdefMapped);
+    SafeStep("Deep PDF+TTF subset check on vector-unicode-turkish-italian", () =>
+    {
+        var uniDeep = InspectVectorPdfDeep(unicodePdf);
+        Check("Deep PDF+TTF subset check on vector-unicode-turkish-italian: 0 outline/loca/hmtx/composite/W/checksum/tag issues",
+              uniDeep.DeepIssues.Count == 0 && uniDeep.TotalSubsetsChecked == testFonts.Length * 3 && uniDeep.CompositeGlyphsChecked > 0,
+              $"subsets={uniDeep.TotalSubsetsChecked}, composites={uniDeep.CompositeGlyphsChecked}, issues=[{string.Join("; ", uniDeep.DeepIssues.Take(5))}]");
+        Check("All CIDFontType2 objects emit /DW 1000 and all beginbfchar blocks <= 100",
+              uniDeep.AllHaveDw1000 && !uniDeep.AnyBfcharOver100 && !uniDeep.AnyNotdefMapped);
 
-    string fullRecovered = string.Join("\n", uniDeep.DecodedPages);
-    bool trPreserved = fullRecovered.Contains("Sağlık, ışık, İğdır, ŞĞÜÖÇ, çiçek, göz") &&
-                       fullRecovered.Contains("perché, città, è, È, à, é, ì, ò, ù");
-    Check("Per-active-font (/Fx) ToUnicode round-trip reconstructs exact Turkish & Italian text across all 24 subsets",
-          trPreserved,
-          $"decodedLen={fullRecovered.Length}");
+        // Kill arg03-ttfcache-noface: Cambria (face 0) + Cambria Math (face 1) in same export must both embed their distinct PostScript names
+        bool hasCambria = uniDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+Cambria$"));
+        bool hasCambriaMath = uniDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+CambriaMath$"));
+        Check("Cambria (face 0) and Cambria Math (face 1) in one export embed distinct Cambria and CambriaMath subsets (kills arg03)",
+              hasCambria && hasCambriaMath,
+              $"hasCambria={hasCambria}, hasCambriaMath={hasCambriaMath}");
+
+        string fullRecovered = string.Join("\n", uniDeep.DecodedPages);
+        bool trPreserved = fullRecovered.Contains("Sağlık, ışık, İğdır, ŞĞÜÖÇ, çiçek, göz") &&
+                           fullRecovered.Contains("perché, città, è, È, à, é, ì, ò, ù");
+        Check("Per-active-font (/Fx) ToUnicode round-trip reconstructs exact Turkish & Italian text across all 24 subsets",
+              trPreserved,
+              $"decodedLen={fullRecovered.Length}");
+
+        // Verify .notdef (GID 0) is never mapped in any /ToUnicode CMap per Adobe Tech Note #5411
+        Check(".notdef (GID 0) is not mapped in /ToUnicode CMaps per Adobe Tech Note #5411",
+              !uniDeep.AnyNotdefMapped);
+    });
 
     // Kill own09-bfchar100: > 100 unique chars (220 unique chars) forces 3 beginbfchar chunks (100, 100, 20)
-    var unique220Sb = new StringBuilder();
-    for (int u = 0x0021; u <= 0x007E; u++) unique220Sb.Append((char)u);
-    for (int u = 0x00A1; u <= 0x011F; u++) unique220Sb.Append((char)u);
-    var bigCmapPage = new PdfVectorPage(
-        800, 200, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-        new List<PdfVectorText> { new(20f, 40f, 12f, "#000000", unique220Sb.ToString(), "Segoe UI") });
-    byte[] bigCmapPdf = PdfExporter.CreateVector(new[] { bigCmapPage });
-    var bigDeep = InspectVectorPdfDeep(bigCmapPdf);
-    Check("ToUnicode CMap chunks > 100 unique glyphs strictly at <= 100 per beginbfchar block (kills own09)",
-          !bigDeep.AnyBfcharOver100 && bigDeep.DeepIssues.Count == 0,
-          $"issues=[{string.Join("; ", bigDeep.DeepIssues.Take(3))}]");
+    SafeStep("ToUnicode CMap chunks > 100 unique glyphs strictly at <= 100 per beginbfchar block (kills own09)", () =>
+    {
+        var unique220Sb = new StringBuilder();
+        for (int u = 0x0021; u <= 0x007E; u++) unique220Sb.Append((char)u);
+        for (int u = 0x00A1; u <= 0x011F; u++) unique220Sb.Append((char)u);
+        var bigCmapPage = new PdfVectorPage(
+            800, 200, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText> { new(20f, 40f, 12f, "#000000", unique220Sb.ToString(), "Segoe UI") });
+        byte[] bigCmapPdf = PdfExporter.CreateVector(new[] { bigCmapPage });
+        var bigDeep = InspectVectorPdfDeep(bigCmapPdf);
+        Check("ToUnicode CMap chunks > 100 unique glyphs strictly at <= 100 per beginbfchar block (kills own09)",
+              !bigDeep.AnyBfcharOver100 && bigDeep.DeepIssues.Count == 0,
+              $"issues=[{string.Join("; ", bigDeep.DeepIssues.Take(3))}]");
+    });
 
     // Kill own15-notdeftouni: real missing glyph (U+FFF0) produces GID 0 (.notdef) and GID 0 stays absent from /ToUnicode
-    var notdefPage = new PdfVectorPage(
-        400, 200, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-        new List<PdfVectorText> { new(20f, 40f, 14f, "#000000", "x\uFFF0y", "Segoe UI") });
-    byte[] notdefPdf = PdfExporter.CreateVector(new[] { notdefPage });
-    var notdefDeep = InspectVectorPdfDeep(notdefPdf);
-    string notdefDecoded = string.Join("", notdefDeep.DecodedPages).Trim();
-    Check("Missing glyph (U+FFF0) uses GID 0 (.notdef) and GID 0 is excluded from /ToUnicode (kills own15)",
-          !notdefDeep.AnyNotdefMapped && notdefDecoded == "xy" && notdefDeep.DeepIssues.Count == 0,
-          $"decoded=\"{notdefDecoded}\", anyNotdefMapped={notdefDeep.AnyNotdefMapped}");
+    SafeStep("Missing glyph (U+FFF0) uses GID 0 (.notdef) and GID 0 is excluded from /ToUnicode (kills own15)", () =>
+    {
+        var notdefPage = new PdfVectorPage(
+            400, 200, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText> { new(20f, 40f, 14f, "#000000", "x\uFFF0y", "Segoe UI") });
+        byte[] notdefPdf = PdfExporter.CreateVector(new[] { notdefPage });
+        var notdefDeep = InspectVectorPdfDeep(notdefPdf);
+        string notdefDecoded = string.Join("", notdefDeep.DecodedPages).Trim();
+        Check("Missing glyph (U+FFF0) uses GID 0 (.notdef) and GID 0 is excluded from /ToUnicode (kills own15)",
+              !notdefDeep.AnyNotdefMapped && notdefDecoded == "xy" && notdefDeep.DeepIssues.Count == 0,
+              $"decoded=\"{notdefDecoded}\", anyNotdefMapped={notdefDeep.AnyNotdefMapped}");
+    });
 
     // Minor 3: Space (U+0020) + NBSP (U+00A0) both paste back exactly on all 5 Windows fonts
-    string[] spaceNbspFonts = { "Arial", "Calibri", "Times New Roman", "Courier New", "Consolas" };
-    int spaceNbspOk = 0;
-    var spaceNbspDetails = new List<string>();
-    foreach (var snFont in spaceNbspFonts)
+    SafeStep("Space (U+0020) and NBSP (U+00A0) in \"A B\\u00A0C\" both preserve exact Unicode across all 5 shared-glyph fonts", () =>
     {
-        var snPage = new PdfVectorPage(
-            400, 120, 0, 0, "#FFFFFF",
-            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-            new List<PdfVectorText> { new(20f, 40f, 14f, "#000000", "A B\u00A0C", snFont) });
-        byte[] snPdf = PdfExporter.CreateVector(new[] { snPage });
-        var snDeep = InspectVectorPdfDeep(snPdf);
-        string dec = string.Join("", snDeep.DecodedPages).Trim();
-        if (snDeep.TotalSubsetsChecked == 1 && dec == "A B\u00A0C" && snDeep.DeepIssues.Count == 0) spaceNbspOk++;
-        else spaceNbspDetails.Add($"{snFont}->(sub={snDeep.TotalSubsetsChecked})\"{dec.Replace("\u00A0", "\\u00A0")}\"");
-    }
-    Check("Space (U+0020) and NBSP (U+00A0) in \"A B\\u00A0C\" both preserve exact Unicode across all 5 shared-glyph fonts",
-          spaceNbspOk == spaceNbspFonts.Length,
-          spaceNbspOk == spaceNbspFonts.Length ? "5/5 exact" : string.Join(", ", spaceNbspDetails));
+        string[] spaceNbspFonts = { "Arial", "Calibri", "Times New Roman", "Courier New", "Consolas" };
+        int spaceNbspOk = 0;
+        var spaceNbspDetails = new List<string>();
+        foreach (var snFont in spaceNbspFonts)
+        {
+            var snPage = new PdfVectorPage(
+                400, 120, 0, 0, "#FFFFFF",
+                new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+                new List<PdfVectorText> { new(20f, 40f, 14f, "#000000", "A B\u00A0C", snFont) });
+            byte[] snPdf = PdfExporter.CreateVector(new[] { snPage });
+            var snDeep = InspectVectorPdfDeep(snPdf);
+            string dec = string.Join("", snDeep.DecodedPages).Trim();
+            if (snDeep.TotalSubsetsChecked == 1 && dec == "A B\u00A0C" && snDeep.DeepIssues.Count == 0) spaceNbspOk++;
+            else spaceNbspDetails.Add($"{snFont}->(sub={snDeep.TotalSubsetsChecked})\"{dec.Replace("\u00A0", "\\u00A0")}\"");
+        }
+        Check("Space (U+0020) and NBSP (U+00A0) in \"A B\\u00A0C\" both preserve exact Unicode across all 5 shared-glyph fonts",
+              spaceNbspOk == spaceNbspFonts.Length,
+              spaceNbspOk == spaceNbspFonts.Length ? "5/5 exact" : string.Join(", ", spaceNbspDetails));
+    });
 
     // Table row "Tab" & control chars < U+0020: Tab expands to 4 spaces (no .notdef box), controls skipped (no box, no throw)
-    var tabPage = new PdfVectorPage(
-        500, 180, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-        new List<PdfVectorText>
+    await SafeStepAsync("Tab expands to 4 spaces and control chars < U+0020 emit no .notdef box (Segoe UI + Helvetica fallback)", async () =>
+    {
+        var tabPage = new PdfVectorPage(
+            500, 180, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(20f, 40f, 14f, "#000000", "A\tB\0\x07\u001FC", "Segoe UI"),
+                new(20f, 70f, 14f, "#000000", "A\tB\0\x07\u001FC", "NonExistentFont_Tab"),
+            });
+        byte[] tabPdf = PdfExporter.CreateVector(new[] { tabPage });
+        var tabDeep = InspectVectorPdfDeep(tabPdf);
+        string tabDec = string.Join("\n", tabDeep.DecodedPages).Trim();
+        bool tabHasNotdef = false;
+        string tabContentStream = "";
+        foreach (Match m in Regex.Matches(Encoding.Latin1.GetString(tabPdf), @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n"))
         {
-            new(20f, 40f, 14f, "#000000", "A\tB\0\x07\u001FC", "Segoe UI"),
-            new(20f, 70f, 14f, "#000000", "A\tB\0\x07\u001FC", "NonExistentFont_Tab"),
-        });
-    byte[] tabPdf = PdfExporter.CreateVector(new[] { tabPage });
-    var tabDeep = InspectVectorPdfDeep(tabPdf);
-    string tabDec = string.Join("\n", tabDeep.DecodedPages).Trim();
-    bool tabHasNotdef = false;
-    string tabContentStream = "";
-    foreach (Match m in Regex.Matches(Encoding.Latin1.GetString(tabPdf), @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n"))
-    {
-        int l = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-        using var ms = new MemoryStream(tabPdf, m.Index + m.Length, l);
-        using var zl = new ZLibStream(ms, CompressionMode.Decompress);
-        using var om = new MemoryStream();
-        zl.CopyTo(om);
-        string s = Encoding.Latin1.GetString(om.ToArray());
-        if (s.Contains("BT ", StringComparison.Ordinal)) tabContentStream = s;
-    }
-    foreach (Match tj in Regex.Matches(tabContentStream, @"<([0-9A-Fa-f]+)>\s*Tj"))
-    {
-        string hx = tj.Groups[1].Value;
-        for (int h = 0; h < hx.Length; h += 4)
-            if (hx.Substring(h, 4) == "0000") tabHasNotdef = true;
-    }
-    WriteTempBytes("test-tab.pdf", tabPdf);
-    bool tabRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-tab.pdf"));
-    Check("Tab expands to 4 spaces and control chars < U+0020 emit no .notdef box (Segoe UI + Helvetica fallback)",
-          !tabHasNotdef && tabDec.Contains("A    BC") && tabDec.Split('\n').Length == 2 && tabRenders && tabDeep.DeepIssues.Count == 0,
-          $"decoded={tabDec.Replace("\n", " | ")}, has0000={tabHasNotdef}");
+            int l = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            using var ms = new MemoryStream(tabPdf, m.Index + m.Length, l);
+            using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+            using var om = new MemoryStream();
+            zl.CopyTo(om);
+            string s = Encoding.Latin1.GetString(om.ToArray());
+            if (s.Contains("BT ", StringComparison.Ordinal)) tabContentStream = s;
+        }
+        foreach (Match tj in Regex.Matches(tabContentStream, @"<([0-9A-Fa-f]+)>\s*Tj"))
+        {
+            string hx = tj.Groups[1].Value;
+            for (int h = 0; h < hx.Length; h += 4)
+                if (hx.Substring(h, 4) == "0000") tabHasNotdef = true;
+        }
+        WriteTempBytes("test-tab.pdf", tabPdf);
+        bool tabRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-tab.pdf"));
+        Check("Tab expands to 4 spaces and control chars < U+0020 emit no .notdef box (Segoe UI + Helvetica fallback)",
+              !tabHasNotdef && tabDec.Contains("A    BC") && tabDec.Split('\n').Length == 2 && tabRenders && tabDeep.DeepIssues.Count == 0,
+              $"decoded={tabDec.Replace("\n", " | ")}, has0000={tabHasNotdef}");
+    });
 
-    // Minor 5: Pass 1 and Pass 2 skip the same whitespace-only runs (solo NBSP embeds 0 Type0 fonts)
-    var soloNbspPage = new PdfVectorPage(
-        300, 120, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-        new List<PdfVectorText> { new(20f, 40f, 14f, "#000000", "\u00A0", "Segoe UI"), new(20f, 60f, 14f, "#000000", " \t ", "Arial") });
-    byte[] soloNbspPdf = PdfExporter.CreateVector(new[] { soloNbspPage });
-    var soloNbspDeep = InspectVectorPdfDeep(soloNbspPdf);
-    Check("Whitespace-only lines (solo NBSP / tabs) are skipped identically in Pass 1 and Pass 2 (0 Type0 fonts embedded)",
-          soloNbspDeep.TotalSubsetsChecked == 0 && soloNbspDeep.DeepIssues.Count == 0,
-          $"subsets={soloNbspDeep.TotalSubsetsChecked}");
+    // Minor 5: Pass 1 and Pass 2 skip the same whitespace-only runs (solo NBSP embeds 0 Type0 fonts AND emits 0 BT/Tj operators) - kills arg09
+    SafeStep("Whitespace-only lines (solo NBSP / tabs) are skipped identically in Pass 1 and Pass 2 (0 Type0 fonts and 0 BT/Tj)", () =>
+    {
+        var soloNbspPage = new PdfVectorPage(
+            300, 120, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText> { new(20f, 40f, 14f, "#000000", "\u00A0", "Segoe UI"), new(20f, 60f, 14f, "#000000", " \t ", "Arial") });
+        byte[] soloNbspPdf = PdfExporter.CreateVector(new[] { soloNbspPage });
+        var soloNbspDeep = InspectVectorPdfDeep(soloNbspPdf);
+        bool anyTextOps = false;
+        foreach (Match m in Regex.Matches(Encoding.Latin1.GetString(soloNbspPdf), @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n"))
+        {
+            int l = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            using var ms = new MemoryStream(soloNbspPdf, m.Index + m.Length, l);
+            using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+            using var om = new MemoryStream();
+            zl.CopyTo(om);
+            string decStream = Encoding.Latin1.GetString(om.ToArray());
+            if (decStream.Contains("BT ", StringComparison.Ordinal) || decStream.Contains(" Tj", StringComparison.Ordinal))
+                anyTextOps = true;
+        }
+        bool emptyDecoded = soloNbspDeep.DecodedPages.All(p => p.Length == 0);
+        Check("Whitespace-only lines (solo NBSP / tabs) are skipped identically in Pass 1 and Pass 2 (0 Type0 fonts and 0 BT/Tj, kills arg09)",
+              soloNbspDeep.TotalSubsetsChecked == 0 && soloNbspDeep.DeepIssues.Count == 0 && emptyDecoded && !anyTextOps,
+              $"subsets={soloNbspDeep.TotalSubsetsChecked}, emptyDecoded={emptyDecoded}, anyTextOps={anyTextOps}");
+    });
 
     // Minor 7: Unique 6-letter subset tags, style-correct /FontName, /Flags, no redundant Tm, synth-bold stroke width update
-    var synthCheckPage = new PdfVectorPage(
-        500, 200, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-        new List<PdfVectorText>
-        {
-            new(20f, 40f, 16f, "#000000", "ObliqueStart", "Cambria Math",
-                new List<PdfVectorTextRun> { new("ObliqueStart", 16f, "Cambria Math", false, true) }),
-            new(20f, 80f, 16f, "#000000", "Bold16 Bold24", "Cambria Math",
-                new List<PdfVectorTextRun>
-                {
-                    new("Bold16 ", 16f, "Cambria Math", true, false),
-                    new("Bold24", 24f, "Cambria Math", true, false),
-                }),
-            new(20f, 120f, 12f, "#000000", "MonoItalic", "Consolas",
-                new List<PdfVectorTextRun> { new("MonoItalic", 12f, "Consolas", false, true) }),
-        });
-    byte[] synthCheckPdf = PdfExporter.CreateVector(new[] { synthCheckPage });
-    var synthCheckDeep = InspectVectorPdfDeep(synthCheckPdf);
-    string synthCheckContent = "";
-    foreach (Match m in Regex.Matches(Encoding.Latin1.GetString(synthCheckPdf), @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n"))
+    SafeStep("Line starting with oblique emits single Tm; differing-size synthetic-bold runs update stroke width; /Flags reflects FixedPitch+Italic", () =>
     {
-        int l = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-        using var ms = new MemoryStream(synthCheckPdf, m.Index + m.Length, l);
-        using var zl = new ZLibStream(ms, CompressionMode.Decompress);
-        using var om = new MemoryStream();
-        zl.CopyTo(om);
-        string s = Encoding.Latin1.GetString(om.ToArray());
-        if (s.Contains("BT ", StringComparison.Ordinal)) synthCheckContent = s;
-    }
-    var btBlocks = Regex.Matches(synthCheckContent, @"BT .*?ET", RegexOptions.Singleline);
-    int tmCountObliqueStart = btBlocks.Count > 0 ? Regex.Matches(btBlocks[0].Value, @"\bTm\b").Count : -1;
-    bool hasBothBoldWidths = btBlocks.Count > 1 && btBlocks[1].Value.Contains("0.36 w", StringComparison.Ordinal) && btBlocks[1].Value.Contains("0.54 w", StringComparison.Ordinal);
-    bool flagsOk = Encoding.Latin1.GetString(synthCheckPdf).Contains("/Flags 97 ", StringComparison.Ordinal); // Consolas-Italic = 32|1|64 = 97
-    Check("Line starting with oblique emits single Tm; differing-size synthetic-bold runs update stroke width; /Flags reflects FixedPitch+Italic",
-          tmCountObliqueStart == 1 && hasBothBoldWidths && flagsOk && synthCheckDeep.DeepIssues.Count == 0,
-          $"tmCount={tmCountObliqueStart}, bothWidths={hasBothBoldWidths}, flags97={flagsOk}");
-
-    // Major 1: Per-export font caching check (200 lines, 3 fonts -> only 3 font loads, never per-run)
-    var cacheLines = new List<PdfVectorText>();
-    string[] threeFams = { "Segoe UI", "Arial", "Cambria" };
-    for (int li = 0; li < 200; li++)
-    {
-        string fam = threeFams[li % 3];
-        cacheLines.Add(new PdfVectorText(20f, 20f + li * 16f, 12f, "#000000", $"Line {li}: Sağlık ve perché", fam));
-    }
-    var cachePage = new PdfVectorPage(800, 3400, 0, 0, "#FFFFFF", new(), new(), new(), cacheLines);
-    _ = PdfExporter.CreateVector(new[] { cachePage });
-    Check("CreateVector caches font files per export (200 lines x 3 fonts triggers exactly 3 TrueTypeFont loads)",
-          PdfExporter.LastExportFontLoadCount == 3,
-          $"loads={PdfExporter.LastExportFontLoadCount}");
-
-    // ===========================================================================
-    // 7. Surrogate Pair Unicode Support (Characters > 0xFFFF)
-    // ===========================================================================
-    string surrText = "Surrogate: " + char.ConvertFromUtf32(0x10780);
-    var surrPage = new PdfVectorPage(
-        400, 200, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-        new List<PdfVectorText>
+        var synthCheckPage = new PdfVectorPage(
+            500, 200, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(20f, 40f, 16f, "#000000", "ObliqueStart", "Cambria Math",
+                    new List<PdfVectorTextRun> { new("ObliqueStart", 16f, "Cambria Math", false, true) }),
+                new(20f, 80f, 16f, "#000000", "Bold16 Bold24", "Cambria Math",
+                    new List<PdfVectorTextRun>
+                    {
+                        new("Bold16 ", 16f, "Cambria Math", true, false),
+                        new("Bold24", 24f, "Cambria Math", true, false),
+                    }),
+                new(20f, 120f, 12f, "#000000", "MonoItalic", "Consolas",
+                    new List<PdfVectorTextRun> { new("MonoItalic", 12f, "Consolas", false, true) }),
+            });
+        byte[] synthCheckPdf = PdfExporter.CreateVector(new[] { synthCheckPage });
+        var synthCheckDeep = InspectVectorPdfDeep(synthCheckPdf);
+        string synthCheckContent = "";
+        foreach (Match m in Regex.Matches(Encoding.Latin1.GetString(synthCheckPdf), @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n"))
         {
-            new(20f, 40f, 14f, "#000000", surrText, "Arial",
-                new List<PdfVectorTextRun> { new(surrText, 14f, "Arial", false, false) })
-        });
-    byte[] surrPdf = PdfExporter.CreateVector(new[] { surrPage });
-    string surrPdfStr = Encoding.Latin1.GetString(surrPdf);
-    var surrFlates = Regex.Matches(surrPdfStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
-    bool surrCmapHas8Hex = false;
-    foreach (Match m in surrFlates)
-    {
-        int len = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-        using var ms = new MemoryStream(surrPdf, m.Index + m.Length, len);
-        using var zl = new ZLibStream(ms, CompressionMode.Decompress);
-        using var outMs = new MemoryStream();
-        zl.CopyTo(outMs);
-        string dec = Encoding.Latin1.GetString(outMs.ToArray());
-        if (dec.Contains("beginbfchar", StringComparison.Ordinal))
-        {
-            if (dec.Contains("D801DF80", StringComparison.OrdinalIgnoreCase))
-                surrCmapHas8Hex = true;
+            int l = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            using var ms = new MemoryStream(synthCheckPdf, m.Index + m.Length, l);
+            using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+            using var om = new MemoryStream();
+            zl.CopyTo(om);
+            string s = Encoding.Latin1.GetString(om.ToArray());
+            if (s.Contains("BT ", StringComparison.Ordinal)) synthCheckContent = s;
         }
-    }
-    Check("ToUnicode CMap generates 8-hex-digit UTF-16 surrogate mapping for code points > 0xFFFF (closes surrogate requirement)",
-          surrCmapHas8Hex,
-          "found UTF-16 surrogate pair in CMap");
+        var btBlocks = Regex.Matches(synthCheckContent, @"BT .*?ET", RegexOptions.Singleline);
+        int tmCountObliqueStart = btBlocks.Count > 0 ? Regex.Matches(btBlocks[0].Value, @"\bTm\b").Count : -1;
+        bool hasBothBoldWidths = btBlocks.Count > 1 && btBlocks[1].Value.Contains("0.36 w", StringComparison.Ordinal) && btBlocks[1].Value.Contains("0.54 w", StringComparison.Ordinal);
+        bool flagsOk = Encoding.Latin1.GetString(synthCheckPdf).Contains("/Flags 97 ", StringComparison.Ordinal); // Consolas-Italic = 32|1|64 = 97
+        Check("Line starting with oblique emits single Tm; differing-size synthetic-bold runs update stroke width; /Flags reflects FixedPitch+Italic",
+              tmCountObliqueStart == 1 && hasBothBoldWidths && flagsOk && synthCheckDeep.DeepIssues.Count == 0,
+              $"tmCount={tmCountObliqueStart}, bothWidths={hasBothBoldWidths}, flags97={flagsOk}");
+    });
+
+    // Major 1: Per-export font caching check + CreateSubset preloadedTtf contract (kills arg21)
+    SafeStep("CreateVector caches font files per export & CreateSubset honors preloadedTtf (kills arg21)", () =>
+    {
+        var cacheLines = new List<PdfVectorText>();
+        string[] threeFams = { "Segoe UI", "Arial", "Cambria" };
+        for (int li = 0; li < 200; li++)
+        {
+            string fam = threeFams[li % 3];
+            cacheLines.Add(new PdfVectorText(20f, 20f + li * 16f, 12f, "#000000", $"Line {li}: Sağlık ve perché", fam));
+        }
+        var cachePage = new PdfVectorPage(800, 3400, 0, 0, "#FFFFFF", new(), new(), new(), cacheLines);
+        _ = PdfExporter.CreateVector(new[] { cachePage });
+        Check("CreateVector caches font files per export (200 lines x 3 fonts triggers exactly 3 TrueTypeFont loads)",
+              PdfExporter.LastExportFontLoadCount == 3,
+              $"loads={PdfExporter.LastExportFontLoadCount}");
+
+        var preloadedSegoe = TrueTypeFont.Load(segoeUiRegularPath, 0);
+        var unbackedResolved = new ResolvedFont(Path.Combine(scratch, "unbacked-preload-should-not-read-disk.ttf"), 0, "SegoeUI", "Segoe UI", false, false);
+        var preloadedSub = FontSubsetter.CreateSubset(unbackedResolved, new[] { (int)'A', (int)'B', (int)'ğ' }, preloadedSegoe);
+        var preloadedParsed = preloadedSub != null ? ParseRawTtf(preloadedSub.FontBytes, 0) : default;
+        Check("FontSubsetter.CreateSubset uses preloadedTtf without re-reading disk and produces valid subset TTF bytes (kills arg21)",
+              preloadedSub != null && preloadedParsed.Issues != null && preloadedParsed.Issues.Count == 0 &&
+              preloadedParsed.Cmap.ContainsKey('A') && preloadedParsed.Cmap.ContainsKey('B') && preloadedParsed.Cmap.ContainsKey('ğ'),
+              preloadedSub == null ? "returned null" : $"bytes={preloadedSub.FontBytes.Length}, issues={preloadedParsed.Issues?.Count ?? -1}");
+    });
+
+    // ===========================================================================
+    // 7. Surrogate Pair Unicode Support (Characters > 0xFFFF) & CreateSubset surrogate filter (kills arg22)
+    // ===========================================================================
+    SafeStep("ToUnicode CMap surrogate pair & CreateSubset surrogate filter", () =>
+    {
+        string surrText = "Surrogate: " + char.ConvertFromUtf32(0x10780);
+        var surrPage = new PdfVectorPage(
+            400, 200, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(20f, 40f, 14f, "#000000", surrText, "Arial",
+                    new List<PdfVectorTextRun> { new(surrText, 14f, "Arial", false, false) })
+            });
+        byte[] surrPdf = PdfExporter.CreateVector(new[] { surrPage });
+        string surrPdfStr = Encoding.Latin1.GetString(surrPdf);
+        var surrFlates = Regex.Matches(surrPdfStr, @"<< /Length (\d+) /Filter /FlateDecode >>\nstream\n");
+        bool surrCmapHas8Hex = false;
+        foreach (Match m in surrFlates)
+        {
+            int len = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            using var ms = new MemoryStream(surrPdf, m.Index + m.Length, len);
+            using var zl = new ZLibStream(ms, CompressionMode.Decompress);
+            using var outMs = new MemoryStream();
+            zl.CopyTo(outMs);
+            string dec = Encoding.Latin1.GetString(outMs.ToArray());
+            if (dec.Contains("beginbfchar", StringComparison.Ordinal))
+            {
+                if (dec.Contains("D801DF80", StringComparison.OrdinalIgnoreCase))
+                    surrCmapHas8Hex = true;
+            }
+        }
+        Check("ToUnicode CMap generates 8-hex-digit UTF-16 surrogate mapping for code points > 0xFFFF (closes surrogate requirement)",
+              surrCmapHas8Hex,
+              "found UTF-16 surrogate pair in CMap");
+
+        // Kill arg22-surr-filter-subset: passing lone surrogate code points directly to CreateSubset must exclude 0xD800..0xDFFF from produced TTF cmap bytes
+        var segoeRes = FontSubsetter.ResolveFont("Segoe UI")!;
+        var surrFilterSub = FontSubsetter.CreateSubset(segoeRes, new[] { (int)'A', 0xD800, 0xDC00, 0xDFFF });
+        bool hasSurrogateCmapSegment = false;
+        bool hasSurrogateInDict = false;
+        int fmt4SegCount = -1;
+        if (surrFilterSub != null)
+        {
+            hasSurrogateInDict = surrFilterSub.CodePointToGid.ContainsKey(0xD800) ||
+                                 surrFilterSub.CodePointToGid.ContainsKey(0xDC00) ||
+                                 surrFilterSub.CodePointToGid.ContainsKey(0xDFFF);
+            var parsedSub = ParseRawTtf(surrFilterSub.FontBytes, 0);
+            if (parsedSub.Tables.TryGetValue("cmap", out var cmapTbl))
+            {
+                byte[] fb = surrFilterSub.FontBytes;
+                uint cOff = cmapTbl.Off;
+                ushort subCnt = ReadU16(fb, (int)cOff + 2);
+                for (int i = 0; i < subCnt; i++)
+                {
+                    int sPos = (int)(cOff + ReadU32(fb, (int)cOff + 8 + i * 8));
+                    if (ReadU16(fb, sPos) == 4)
+                    {
+                        fmt4SegCount = ReadU16(fb, sPos + 6) / 2;
+                        int endP = sPos + 14;
+                        int startP = endP + fmt4SegCount * 2 + 2;
+                        for (int s = 0; s < fmt4SegCount; s++)
+                        {
+                            ushort ec = ReadU16(fb, endP + s * 2);
+                            ushort sc = ReadU16(fb, startP + s * 2);
+                            if (sc == 0xFFFF && ec == 0xFFFF) continue;
+                            if (ec >= 0xD800 && sc <= 0xDFFF) hasSurrogateCmapSegment = true;
+                        }
+                    }
+                }
+            }
+        }
+        Check("FontSubsetter.CreateSubset excludes surrogate code points 0xD800..0xDFFF from TTF cmap table bytes (kills arg22)",
+              surrFilterSub != null && !hasSurrogateCmapSegment && !hasSurrogateInDict && fmt4SegCount == 2,
+              $"hasSeg={hasSurrogateCmapSegment}, hasDict={hasSurrogateInDict}, segCount={fmt4SegCount}");
+    });
 
     // ===========================================================================
     // 8. Style-Matched Character Fallback to Segoe UI & Fuzz Robustness
     // ===========================================================================
-    var fbPage = new PdfVectorPage(
-        500, 240, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-        new List<PdfVectorText>
-        {
-            new(20f, 40f, 14f, "#000000", "Reg: \u0237", "Courier New",
-                new List<PdfVectorTextRun> { new("Reg: \u0237", 14f, "Courier New", false, false) }),
-            new(20f, 70f, 14f, "#000000", "Bold: \u0237", "Courier New",
-                new List<PdfVectorTextRun> { new("Bold: \u0237", 14f, "Courier New", true, false) }),
-            new(20f, 100f, 14f, "#000000", "Ital: \u0237", "Courier New",
-                new List<PdfVectorTextRun> { new("Ital: \u0237", 14f, "Courier New", false, true) }),
-            new(20f, 130f, 14f, "#000000", "BI: \u0237", "Courier New",
-                new List<PdfVectorTextRun> { new("BI: \u0237", 14f, "Courier New", true, true) }),
-        });
-    byte[] fbPdf = PdfExporter.CreateVector(new[] { fbPage });
-    var fbDeep = InspectVectorPdfDeep(fbPdf);
-    bool hasFbReg = fbDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI$"));
-    bool hasFbBold = fbDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI-Bold$"));
-    bool hasFbItal = fbDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI-Italic$"));
-    bool hasFbBi = fbDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI-BoldItalic$"));
-    Check("Missing glyph (U+0237 in Courier New) falls back to style-matched Segoe UI (Regular/Bold/Italic/BoldItalic)",
-          PdfExporter.LastExportFallbackCount == 4 && hasFbReg && hasFbBold && hasFbItal && hasFbBi && fbDeep.DeepIssues.Count == 0,
-          $"fallbacks={PdfExporter.LastExportFallbackCount}, fonts=[{string.Join(",", fbDeep.Type0BaseFonts)}]");
-
-    // Verify .notdef (GID 0) is never mapped in any /ToUnicode CMap per Adobe Tech Note #5411
-    Check(".notdef (GID 0) is not mapped in /ToUnicode CMaps per Adobe Tech Note #5411",
-          !uniDeep.AnyNotdefMapped);
-
-    // Lone surrogate robustness check: mapped fonts emit U+FFFD, Helvetica fallback skips without throwing
-    var loneSurrPage = new PdfVectorPage(
-        300, 140, 0, 0, "#FFFFFF",
-        new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
-        new List<PdfVectorText>
-        {
-            new(10f, 20f, 12f, "#000000", "A\uD800B\uDC00C", "Segoe UI"),
-            new(10f, 50f, 12f, "#000000", "X\uD800Y\uDFFFZ", "NonExistentFont_Surr"),
-        });
-    byte[]? loneSurrPdf = null;
-    bool loneSurrThrew = false;
-    try { loneSurrPdf = PdfExporter.CreateVector(new[] { loneSurrPage }); }
-    catch { loneSurrThrew = true; }
-    var loneDeep = loneSurrPdf != null ? InspectVectorPdfDeep(loneSurrPdf) : default;
-    string loneDecoded = loneSurrPdf != null ? string.Join("\n", loneDeep.DecodedPages).Trim() : "";
-    Check("Lone surrogates emit U+FFFD in Segoe UI, skip safely in Helvetica fallback, and never throw",
-          !loneSurrThrew && loneSurrPdf != null && loneDecoded.Contains("A\uFFFDB\uFFFDC") && loneDecoded.Contains("XYZ") && loneDeep.DeepIssues.Count == 0,
-          $"threw={loneSurrThrew}, decoded=\"{loneDecoded.Replace("\uFFFD", "\\uFFFD").Replace("\n", " | ")}\"");
-
-    // Fuzz check: 2,000 random strings across mapped and unmapped fonts -> 0 exceptions, every PDF parses cleanly
-    var fuzzRng = new Random(20261112);
-    string[] fuzzFonts = { "Segoe UI", "Arial", "Calibri", "Cambria", "Cambria Math", "Times New Roman", "Courier New", "Consolas", "NonExistentFont", "ROGFonts-Regular" };
-    char[] fuzzPool =
+    SafeStep("Style-matched character fallback & lone surrogates (kills arg05)", () =>
     {
-        'A', 'z', ' ', '\t', '\0', '\x07', '\x1F', '\n', '\r', '\u00A0',
-        'ğ', 'ş', 'İ', 'ı', 'è', 'à', '\u0301', '\u0308', '\u0237', '\uFFF0',
-        '\uD800', '\uDBFF', '\uDC00', '\uDFFF', // lone surrogates (when unpaired)
-        '\uD835', '\uDC00', // math bold A surrogate pair when adjacent
-        '\uD83D', '\uDE00', // emoji surrogate pair when adjacent
-        '\uD801', '\uDF80', // U+10780 surrogate pair when adjacent
-        '(', ')', '\\', '<', '>'
-    };
-    int fuzzExceptions = 0;
-    int fuzzBadPdfs = 0;
-    for (int fi = 0; fi < 2000; fi++)
-    {
-        int len = fuzzRng.Next(0, 24);
-        var sSb = new StringBuilder(len);
-        for (int k = 0; k < len; k++)
-        {
-            if (k + 1 < len && fuzzRng.Next(8) == 0)
-            {
-                // Inject valid supplementary surrogate pair occasionally
-                sSb.Append("\uD835\uDC00");
-                k++;
-            }
-            else
-            {
-                sSb.Append(fuzzPool[fuzzRng.Next(fuzzPool.Length)]);
-            }
-        }
-        string fFam = fuzzFonts[fuzzRng.Next(fuzzFonts.Length)];
-        bool fBold = fuzzRng.Next(2) == 0;
-        bool fItal = fuzzRng.Next(2) == 0;
-        var fPage = new PdfVectorPage(
-            300, 120, 0, 0, "#FFFFFF",
+        var fbPage = new PdfVectorPage(
+            500, 240, 0, 0, "#FFFFFF",
             new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
             new List<PdfVectorText>
             {
-                new(10f, 30f, 12f, "#000000", sSb.ToString(), fFam,
-                    new List<PdfVectorTextRun> { new(sSb.ToString(), 12f, fFam, fBold, fItal) })
+                new(20f, 40f, 14f, "#000000", "Reg: \u0237", "Courier New",
+                    new List<PdfVectorTextRun> { new("Reg: \u0237", 14f, "Courier New", false, false) }),
+                new(20f, 70f, 14f, "#000000", "Bold: \u0237", "Courier New",
+                    new List<PdfVectorTextRun> { new("Bold: \u0237", 14f, "Courier New", true, false) }),
+                new(20f, 100f, 14f, "#000000", "Ital: \u0237", "Courier New",
+                    new List<PdfVectorTextRun> { new("Ital: \u0237", 14f, "Courier New", false, true) }),
+                new(20f, 130f, 14f, "#000000", "BI: \u0237", "Courier New",
+                    new List<PdfVectorTextRun> { new("BI: \u0237", 14f, "Courier New", true, true) }),
             });
-        try
+        byte[] fbPdf = PdfExporter.CreateVector(new[] { fbPage });
+        var fbDeep = InspectVectorPdfDeep(fbPdf);
+        bool hasFbReg = fbDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI$"));
+        bool hasFbBold = fbDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI-Bold$"));
+        bool hasFbItal = fbDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI-Italic$"));
+        bool hasFbBi = fbDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI-BoldItalic$"));
+        Check("Missing glyph (U+0237 in Courier New) falls back to style-matched Segoe UI (Regular/Bold/Italic/BoldItalic)",
+              PdfExporter.LastExportFallbackCount == 4 && hasFbReg && hasFbBold && hasFbItal && hasFbBi && fbDeep.DeepIssues.Count == 0,
+              $"fallbacks={PdfExporter.LastExportFallbackCount}, fonts=[{string.Join(",", fbDeep.Type0BaseFonts)}]");
+
+        // Lone surrogate robustness check: Segoe UI emits U+FFFD directly, Arial (lacks U+FFFD) falls back to Segoe UI U+FFFD (kills arg05), Helvetica skips cleanly
+        var loneSurrPage = new PdfVectorPage(
+            300, 180, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(10f, 20f, 12f, "#000000", "A\uD800B\uDC00C", "Segoe UI"),
+                new(10f, 50f, 12f, "#000000", "P\uD800Q\uDC00R", "Arial"),
+                new(10f, 80f, 12f, "#000000", "X\uD800Y\uDFFFZ", "NonExistentFont_Surr"),
+            });
+        byte[] loneSurrPdf = PdfExporter.CreateVector(new[] { loneSurrPage });
+        int loneFallbacks = PdfExporter.LastExportFallbackCount;
+        var loneDeep = InspectVectorPdfDeep(loneSurrPdf);
+        string loneDecoded = string.Join("\n", loneDeep.DecodedPages).Trim();
+        bool arialFellBackToSegoe = loneDeep.Type0BaseFonts.Any(n => Regex.IsMatch(n, @"^[A-Z]{6}\+SegoeUI$")) && loneFallbacks >= 2;
+        Check("Lone surrogates emit U+FFFD in Segoe UI, fall back to Segoe UI U+FFFD in Arial (kills arg05), skip in Helvetica, and never throw",
+              loneDecoded.Contains("A\uFFFDB\uFFFDC") &&
+              loneDecoded.Contains("P\uFFFDQ\uFFFDR") &&
+              loneDecoded.Contains("XYZ") &&
+              arialFellBackToSegoe &&
+              loneDeep.DeepIssues.Count == 0,
+              $"fallbacks={loneFallbacks}, decoded=\"{loneDecoded.Replace("\uFFFD", "\\uFFFD").Replace("\n", " | ")}\"");
+    });
+
+    // Real fuzz check: 2,000 random strings across mapped and unmapped fonts -> deep inspector + ToUnicode round-trip per font
+    SafeStep("Fuzz check: 2,000 random strings (deep inspector + per-font ToUnicode round-trip)", () =>
+    {
+        const int fuzzSeed = 20261112;
+        var fuzzRng = new Random(fuzzSeed);
+        string[] fuzzFonts = { "Segoe UI", "Arial", "Calibri", "Cambria", "Cambria Math", "Times New Roman", "Courier New", "Consolas", "NonExistentFont", "ROGFonts-Regular" };
+        char[] fuzzPool =
         {
-            byte[] fPdf = PdfExporter.CreateVector(new[] { fPage });
-            string fLat = Encoding.Latin1.GetString(fPdf);
-            if (!fLat.StartsWith("%PDF-1.4\n", StringComparison.Ordinal) ||
-                !fLat.EndsWith("%%EOF\n", StringComparison.Ordinal) ||
-                !fLat.Contains("\nxref\n", StringComparison.Ordinal))
+            'A', 'z', ' ', '\t', '\0', '\x07', '\x1F', '\n', '\r', '\u00A0',
+            'ğ', 'ş', 'İ', 'ı', 'è', 'à', '\u0301', '\u0308', '\u0237', '\uFFF0',
+            '\uD800', '\uDBFF', '\uDC00', '\uDFFF', // lone surrogates (when unpaired)
+            '\uD835', '\uDC00', // math bold A surrogate pair when adjacent
+            '\uD83D', '\uDE00', // emoji surrogate pair when adjacent
+            '\uD801', '\uDF80', // U+10780 surrogate pair when adjacent
+            '(', ')', '\\', '<', '>'
+        };
+
+        var fontMapLookup = expectedFontRows
+            .ToDictionary(r => (r.Family.ToUpperInvariant(), r.Bold, r.Italic), r => (FileName: r.FileName.ToLowerInvariant(), r.FaceIdx));
+
+        string ExpectedFuzzPageText(string input, string family, bool bold, bool italic)
+        {
+            if (string.IsNullOrWhiteSpace(input)) return "";
+            var primarySrc = default((Dictionary<string, (uint Chk, uint Off, uint Len)> Tables, ushort UnitsPerEm, ushort NumGlyphs, ushort NumHMetrics, uint[] Loca, ushort[] Advances, short[] Lsbs, Dictionary<int, ushort> Cmap, string PsName, byte[] GlyfBytes, uint GlyfOff, List<string> Issues));
+            bool hasMapped = fontMapLookup.TryGetValue((family.ToUpperInvariant(), bold, italic), out var famKey) &&
+                             sourceFontByFileFace.TryGetValue(famKey, out primarySrc);
+            sourceFontByFileFace.TryGetValue(fontMapLookup[("SEGOE UI", bold, italic)], out var segoeFbSrc);
+
+            var outSb = new StringBuilder();
+            bool anyEmitted = false;
+            for (int ci = 0; ci < input.Length; ci++)
+            {
+                int cp;
+                bool isLone = false;
+                if (char.IsHighSurrogate(input[ci]))
+                {
+                    if (ci + 1 < input.Length && char.IsLowSurrogate(input[ci + 1])) { cp = char.ConvertToUtf32(input, ci); ci++; }
+                    else { isLone = true; cp = 0xFFFD; }
+                }
+                else if (char.IsLowSurrogate(input[ci])) { isLone = true; cp = 0xFFFD; }
+                else cp = input[ci];
+
+                if (cp == '\t')
+                {
+                    for (int s = 0; s < 4; s++)
+                    {
+                        anyEmitted = true;
+                        if (!hasMapped || primarySrc.Cmap?.ContainsKey(0x0020) == true || segoeFbSrc.Cmap?.ContainsKey(0x0020) == true)
+                            outSb.Append(' ');
+                    }
+                    continue;
+                }
+                if (cp < 0x0020) continue;
+
+                if (!hasMapped)
+                {
+                    if (isLone) continue;
+                    anyEmitted = true;
+                    outSb.Append(cp > 255 ? '?' : (char)cp);
+                }
+                else
+                {
+                    anyEmitted = true;
+                    if (primarySrc.Cmap?.ContainsKey(cp) == true || segoeFbSrc.Cmap?.ContainsKey(cp) == true)
+                        outSb.Append(char.ConvertFromUtf32(cp));
+                }
+            }
+            return anyEmitted ? outSb.ToString() + "\n" : "";
+        }
+
+        static string FormatCodePoints(string s) => string.Join(" ", s.Select(c => $"U+{(int)c:X4}"));
+
+        int fuzzBadPdfs = 0;
+        int fuzzSubsetsVerified = 0;
+        var fuzzFailureDetails = new List<string>();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        for (int fi = 0; fi < 2000; fi++)
+        {
+            int len = fuzzRng.Next(0, 24);
+            var sSb = new StringBuilder(len);
+            for (int k = 0; k < len; k++)
+            {
+                if (k + 1 < len && fuzzRng.Next(8) == 0)
+                {
+                    sSb.Append("\uD835\uDC00");
+                    k++;
+                }
+                else
+                {
+                    sSb.Append(fuzzPool[fuzzRng.Next(fuzzPool.Length)]);
+                }
+            }
+            string fStr = sSb.ToString();
+            string fFam = fuzzFonts[fuzzRng.Next(fuzzFonts.Length)];
+            bool fBold = fuzzRng.Next(2) == 0;
+            bool fItal = fuzzRng.Next(2) == 0;
+            var fPage = new PdfVectorPage(
+                300, 120, 0, 0, "#FFFFFF",
+                new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+                new List<PdfVectorText>
+                {
+                    new(10f, 30f, 12f, "#000000", fStr, fFam,
+                        new List<PdfVectorTextRun> { new(fStr, 12f, fFam, fBold, fItal) })
+                });
+
+            try
+            {
+                byte[] fPdf = PdfExporter.CreateVector(new[] { fPage });
+                var deep = InspectVectorPdfDeep(fPdf);
+                fuzzSubsetsVerified += deep.TotalSubsetsChecked;
+                string expectedPage = ExpectedFuzzPageText(fStr, fFam, fBold, fItal);
+                string actualPage = deep.DecodedPages.Count == 1 ? deep.DecodedPages[0] : string.Join("\n", deep.DecodedPages);
+                bool deepOk = deep.DeepIssues.Count == 0 && !deep.AnyBfcharOver100 && !deep.AnyNotdefMapped && deep.AllHaveDw1000;
+                bool textOk = deep.DecodedPages.Count == 1 && actualPage == expectedPage;
+                if (!deepOk || !textOk)
+                {
+                    fuzzBadPdfs++;
+                    if (fuzzFailureDetails.Count < 5)
+                    {
+                        string reason = !deepOk
+                            ? $"deepIssues=[{string.Join("; ", deep.DeepIssues.Take(2))}] dw1000={deep.AllHaveDw1000} bf100={deep.AnyBfcharOver100} notdef={deep.AnyNotdefMapped}"
+                            : $"roundTrip exp=\"{expectedPage.Replace("\n", "\\n")}\" got=\"{actualPage.Replace("\n", "\\n")}\"";
+                        fuzzFailureDetails.Add($"seed={fuzzSeed} idx={fi} font={fFam}(B={fBold},I={fItal}) cps=[{FormatCodePoints(fStr)}] -> {reason}");
+                    }
+                }
+            }
+            catch (Exception ex)
             {
                 fuzzBadPdfs++;
+                if (fuzzFailureDetails.Count < 5)
+                    fuzzFailureDetails.Add($"seed={fuzzSeed} idx={fi} font={fFam} cps=[{FormatCodePoints(fStr)}] -> {ex.GetType().Name}: {ex.Message}");
             }
         }
-        catch
-        {
-            fuzzExceptions++;
-        }
-    }
-    Check("Fuzz check: 2,000 random strings (lone surrogates, controls, NBSP, combining, supplementary, empty) across mapped & unmapped fonts -> 0 exceptions, 2,000 valid PDFs",
-          fuzzExceptions == 0 && fuzzBadPdfs == 0,
-          $"exceptions={fuzzExceptions}, badPdfs={fuzzBadPdfs}");
+        sw.Stop();
+        Check($"Fuzz check (seed={fuzzSeed}): 2,000 random strings pass deep inspector + per-font ToUnicode round-trip",
+              fuzzBadPdfs == 0,
+              $"seed={fuzzSeed}, pdfs=2000, bad={fuzzBadPdfs}, subsetsVerified={fuzzSubsetsVerified}, elapsed={sw.Elapsed.TotalSeconds:0.00}s" +
+              (fuzzFailureDetails.Count > 0 ? " | " + string.Join(" ; ", fuzzFailureDetails) : ""));
+    });
 
     // ===========================================================================
     // 9. Windows.Data.Pdf.PdfDocument Acceptance & Rendering
     // ===========================================================================
-    WriteTempBytes("test-unicode.pdf", unicodePdf);
-    bool unicodeRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-unicode.pdf"));
-    Check("Windows.Data.Pdf.PdfDocument accepts and renders test-unicode.pdf with non-blank text pixels",
-          unicodeRenders);
+    await SafeStepAsync("Windows.Data.Pdf.PdfDocument acceptance & rendering", async () =>
+    {
+        WriteTempBytes("test-unicode.pdf", unicodePdf);
+        bool unicodeRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-unicode.pdf"));
+        Check("Windows.Data.Pdf.PdfDocument accepts and renders test-unicode.pdf with non-blank text pixels",
+              unicodeRenders);
 
-    WriteTempBytes("test-rich.pdf", vectorPdfRich);
-    bool richRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-rich.pdf"));
-    Check("Windows.Data.Pdf.PdfDocument accepts and renders test-rich.pdf with non-blank text pixels",
-          richRenders);
+        WriteTempBytes("test-rich.pdf", vectorPdfRich);
+        bool richRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-rich.pdf"));
+        Check("Windows.Data.Pdf.PdfDocument accepts and renders test-rich.pdf with non-blank text pixels",
+              richRenders);
 
-    WriteTempBytes("test-raster.pdf", rasterPdf3);
-    bool rasterRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-raster.pdf"));
-    Check("Windows.Data.Pdf.PdfDocument accepts and renders test-raster.pdf with non-blank text pixels",
-          rasterRenders);
+        WriteTempBytes("test-raster.pdf", rasterPdf3);
+        bool rasterRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "test-raster.pdf"));
+        Check("Windows.Data.Pdf.PdfDocument accepts and renders test-raster.pdf with non-blank text pixels",
+              rasterRenders);
+    });
 
     // ===========================================================================
     // 10. Sample PDF (2 pages: Page 1 all 8 fonts, Page 2 tab / space+NBSP / bold fallback)
     //     Writes ONLY under %TEMP% unless explicit --sample <path> is given.
     // ===========================================================================
-    var sampleLines = new List<PdfVectorText>();
-    float sy = 50f;
-    foreach (var fName in testFonts)
+    await SafeStepAsync("Sample PDF (2 pages) passes deep TTF/ToUnicode checks and Windows.Data.Pdf rendering", async () =>
     {
-        sampleLines.Add(new PdfVectorText(
-            40f, sy, 12f, "#111111", $"{fName} Regular: {trItSampleText}", fName,
-            new List<PdfVectorTextRun> { new($"{fName} Regular: {trItSampleText}", 11f, fName, false, false) }));
-        sampleLines.Add(new PdfVectorText(
-            40f, sy + 20f, 12f, "#991111", $"{fName} Bold: {trItSampleText}", fName,
-            new List<PdfVectorTextRun> { new($"{fName} Bold: {trItSampleText}", 11f, fName, true, false, "#991111") }));
-        sampleLines.Add(new PdfVectorText(
-            40f, sy + 40f, 12f, "#115599", $"{fName} Italic: {trItSampleText}", fName,
-            new List<PdfVectorTextRun> { new($"{fName} Italic: {trItSampleText}", 11f, fName, false, true, "#115599") }));
-        sy += 75f;
-    }
-
-    var samplePage1 = new PdfVectorPage(
-        850, sy + 60, 0, 0, "#FAFAF8",
-        new List<PdfVectorPath>
+        var sampleLines = new List<PdfVectorText>();
+        float sy = 50f;
+        foreach (var fName in testFonts)
         {
-            new(new List<(float, float)> { (30f, 30f), (820f, 30f) }, "#CCCCCC", 1.0f, false, 1.0f),
-            new(new List<(float, float)> { (30f, sy + 30f), (820f, sy + 30f) }, "#CCCCCC", 1.0f, false, 1.0f),
-        },
-        new List<PdfVectorDot>
+            sampleLines.Add(new PdfVectorText(
+                40f, sy, 12f, "#111111", $"{fName} Regular: {trItSampleText}", fName,
+                new List<PdfVectorTextRun> { new($"{fName} Regular: {trItSampleText}", 11f, fName, false, false) }));
+            sampleLines.Add(new PdfVectorText(
+                40f, sy + 20f, 12f, "#991111", $"{fName} Bold: {trItSampleText}", fName,
+                new List<PdfVectorTextRun> { new($"{fName} Bold: {trItSampleText}", 11f, fName, true, false, "#991111") }));
+            sampleLines.Add(new PdfVectorText(
+                40f, sy + 40f, 12f, "#115599", $"{fName} Italic: {trItSampleText}", fName,
+                new List<PdfVectorTextRun> { new($"{fName} Italic: {trItSampleText}", 11f, fName, false, true, "#115599") }));
+            sy += 75f;
+        }
+
+        var samplePage1 = new PdfVectorPage(
+            850, sy + 60, 0, 0, "#FAFAF8",
+            new List<PdfVectorPath>
+            {
+                new(new List<(float, float)> { (30f, 30f), (820f, 30f) }, "#CCCCCC", 1.0f, false, 1.0f),
+                new(new List<(float, float)> { (30f, sy + 30f), (820f, sy + 30f) }, "#CCCCCC", 1.0f, false, 1.0f),
+            },
+            new List<PdfVectorDot>
+            {
+                new(800f, 40f, 5f, "#FF5722"),
+                new(815f, 40f, 5f, "#4CAF50"),
+                new(830f, 40f, 5f, "#2196F3"),
+            },
+            new List<PdfVectorImage>(),
+            sampleLines);
+
+        var samplePage2Lines = new List<PdfVectorText>
         {
-            new(800f, 40f, 5f, "#FF5722"),
-            new(815f, 40f, 5f, "#4CAF50"),
-            new(830f, 40f, 5f, "#2196F3"),
-        },
-        new List<PdfVectorImage>(),
-        sampleLines);
+            new(40f, 50f, 13f, "#111111", "Tab test (Segoe UI): A\tB\tC", "Segoe UI",
+                new List<PdfVectorTextRun> { new("Tab test (Segoe UI): A\tB\tC", 13f, "Segoe UI", false, false) }),
+            new(40f, 80f, 13f, "#111111", "Tab test (Consolas): Col1\tCol2\tEnd", "Consolas",
+                new List<PdfVectorTextRun> { new("Tab test (Consolas): Col1\tCol2\tEnd", 13f, "Consolas", false, false) }),
+            new(40f, 120f, 13f, "#111111", "Space + NBSP (Arial): A B\u00A0C", "Arial",
+                new List<PdfVectorTextRun> { new("Space + NBSP (Arial): A B\u00A0C", 13f, "Arial", false, false) }),
+            new(40f, 150f, 13f, "#111111", "Space + NBSP (Calibri): A B\u00A0C", "Calibri",
+                new List<PdfVectorTextRun> { new("Space + NBSP (Calibri): A B\u00A0C", 13f, "Calibri", false, false) }),
+            new(40f, 180f, 13f, "#111111", "Space + NBSP (Times New Roman): A B\u00A0C", "Times New Roman",
+                new List<PdfVectorTextRun> { new("Space + NBSP (Times New Roman): A B\u00A0C", 13f, "Times New Roman", false, false) }),
+            new(40f, 210f, 13f, "#111111", "Space + NBSP (Courier New): A B\u00A0C", "Courier New",
+                new List<PdfVectorTextRun> { new("Space + NBSP (Courier New): A B\u00A0C", 13f, "Courier New", false, false) }),
+            new(40f, 240f, 13f, "#111111", "Space + NBSP (Consolas): A B\u00A0C", "Consolas",
+                new List<PdfVectorTextRun> { new("Space + NBSP (Consolas): A B\u00A0C", 13f, "Consolas", false, false) }),
+            new(40f, 285f, 13f, "#991111", "Bold fallback (Courier New Bold -> SegoeUI-Bold): \u0237", "Courier New",
+                new List<PdfVectorTextRun> { new("Bold fallback (Courier New Bold -> SegoeUI-Bold): \u0237", 13f, "Courier New", true, false, "#991111") }),
+            new(40f, 315f, 13f, "#115599", "Italic fallback (Courier New Italic -> SegoeUI-Italic): \u0237", "Courier New",
+                new List<PdfVectorTextRun> { new("Italic fallback (Courier New Italic -> SegoeUI-Italic): \u0237", 13f, "Courier New", false, true, "#115599") }),
+        };
 
-    var samplePage2Lines = new List<PdfVectorText>
-    {
-        new(40f, 50f, 13f, "#111111", "Tab test (Segoe UI): A\tB\tC", "Segoe UI",
-            new List<PdfVectorTextRun> { new("Tab test (Segoe UI): A\tB\tC", 13f, "Segoe UI", false, false) }),
-        new(40f, 80f, 13f, "#111111", "Tab test (Consolas): Col1\tCol2\tEnd", "Consolas",
-            new List<PdfVectorTextRun> { new("Tab test (Consolas): Col1\tCol2\tEnd", 13f, "Consolas", false, false) }),
-        new(40f, 120f, 13f, "#111111", "Space + NBSP (Arial): A B\u00A0C", "Arial",
-            new List<PdfVectorTextRun> { new("Space + NBSP (Arial): A B\u00A0C", 13f, "Arial", false, false) }),
-        new(40f, 150f, 13f, "#111111", "Space + NBSP (Calibri): A B\u00A0C", "Calibri",
-            new List<PdfVectorTextRun> { new("Space + NBSP (Calibri): A B\u00A0C", 13f, "Calibri", false, false) }),
-        new(40f, 180f, 13f, "#111111", "Space + NBSP (Times New Roman): A B\u00A0C", "Times New Roman",
-            new List<PdfVectorTextRun> { new("Space + NBSP (Times New Roman): A B\u00A0C", 13f, "Times New Roman", false, false) }),
-        new(40f, 210f, 13f, "#111111", "Space + NBSP (Courier New): A B\u00A0C", "Courier New",
-            new List<PdfVectorTextRun> { new("Space + NBSP (Courier New): A B\u00A0C", 13f, "Courier New", false, false) }),
-        new(40f, 240f, 13f, "#111111", "Space + NBSP (Consolas): A B\u00A0C", "Consolas",
-            new List<PdfVectorTextRun> { new("Space + NBSP (Consolas): A B\u00A0C", 13f, "Consolas", false, false) }),
-        new(40f, 285f, 13f, "#991111", "Bold fallback (Courier New Bold -> SegoeUI-Bold): \u0237", "Courier New",
-            new List<PdfVectorTextRun> { new("Bold fallback (Courier New Bold -> SegoeUI-Bold): \u0237", 13f, "Courier New", true, false, "#991111") }),
-        new(40f, 315f, 13f, "#115599", "Italic fallback (Courier New Italic -> SegoeUI-Italic): \u0237", "Courier New",
-            new List<PdfVectorTextRun> { new("Italic fallback (Courier New Italic -> SegoeUI-Italic): \u0237", 13f, "Courier New", false, true, "#115599") }),
-    };
+        var samplePage2 = new PdfVectorPage(
+            850, 380, 0, 0, "#FAFAF8",
+            new List<PdfVectorPath> { new(new List<(float, float)> { (30f, 30f), (820f, 30f) }, "#CCCCCC", 1.0f, false, 1.0f) },
+            new List<PdfVectorDot>(),
+            new List<PdfVectorImage>(),
+            samplePage2Lines);
 
-    var samplePage2 = new PdfVectorPage(
-        850, 380, 0, 0, "#FAFAF8",
-        new List<PdfVectorPath> { new(new List<(float, float)> { (30f, 30f), (820f, 30f) }, "#CCCCCC", 1.0f, false, 1.0f) },
-        new List<PdfVectorDot>(),
-        new List<PdfVectorImage>(),
-        samplePage2Lines);
+        byte[] samplePdfBytes = PdfExporter.CreateVector(new[] { samplePage1, samplePage2 });
+        WriteTempBytes("pdf-unicode-sample.pdf", samplePdfBytes);
+        string tempSamplePath = Path.Combine(scratch, "pdf-unicode-sample.pdf");
+        var sampleDeep = InspectVectorPdfDeep(samplePdfBytes);
+        bool sampleRenders = await VerifyPdfRendersNonBlankAsync(tempSamplePath);
+        Check($"Sample PDF (2 pages, {samplePdfBytes.Length:N0} bytes) passes deep TTF/ToUnicode checks and Windows.Data.Pdf rendering",
+              samplePdfBytes.Length > 0 && sampleDeep.DeepIssues.Count == 0 && sampleRenders && sampleDeep.DecodedPages.Count == 2,
+              $"pages={sampleDeep.DecodedPages.Count}, issues=[{string.Join("; ", sampleDeep.DeepIssues.Take(3))}]");
 
-    byte[] samplePdfBytes = PdfExporter.CreateVector(new[] { samplePage1, samplePage2 });
-    WriteTempBytes("pdf-unicode-sample.pdf", samplePdfBytes);
-    string tempSamplePath = Path.Combine(scratch, "pdf-unicode-sample.pdf");
-    var sampleDeep = InspectVectorPdfDeep(samplePdfBytes);
-    bool sampleRenders = await VerifyPdfRendersNonBlankAsync(tempSamplePath);
-    Check($"Sample PDF (2 pages, {samplePdfBytes.Length:N0} bytes) passes deep TTF/ToUnicode checks and Windows.Data.Pdf rendering",
-          samplePdfBytes.Length > 0 && sampleDeep.DeepIssues.Count == 0 && sampleRenders && sampleDeep.DecodedPages.Count == 2,
-          $"pages={sampleDeep.DecodedPages.Count}, issues=[{string.Join("; ", sampleDeep.DeepIssues.Take(3))}]");
-
-    if (explicitSamplePath != null)
-    {
-        File.WriteAllBytes(explicitSamplePath, samplePdfBytes);
-        Check($"Explicit --sample PDF written to {explicitSamplePath} ({samplePdfBytes.Length:N0} bytes)",
-              File.Exists(explicitSamplePath) && new FileInfo(explicitSamplePath).Length == samplePdfBytes.Length);
-    }
+        if (explicitSamplePath != null)
+        {
+            File.WriteAllBytes(explicitSamplePath, samplePdfBytes);
+            Check($"Explicit --sample PDF written to {explicitSamplePath} ({samplePdfBytes.Length:N0} bytes)",
+                  File.Exists(explicitSamplePath) && new FileInfo(explicitSamplePath).Length == samplePdfBytes.Length);
+        }
+    });
 }
 finally
 {
