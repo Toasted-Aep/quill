@@ -73,6 +73,12 @@
            notice_onclose - audit 20.10 fix B3: close/shutdown flag no longer suppresses UI notice
            notice_bgthread- audit 20.10 fix B3: DispatchNotice runs ShowStatus on background thread
            notice_postclose - audit 20.10 fix B3: queued notice fires even after window started closing
+           outcomethrows  - audit 20.10 round 2 (Minor 3): onFlushOutcome in FlushAndSave is unguarded
+           tryflush_notry - audit 20.10 round 2: TryFlush does not catch flush exception
+           tryflush_logmissing - audit 20.10 round 2: TryFlush skips logProblem
+           tryflush_logthrows - audit 20.10 round 2: TryFlush leaves logProblem unguarded
+           tryflush_outcomethrows - audit 20.10 round 2: TryFlush leaves onFlushOutcome unguarded
+           tryflush_wrongret - audit 20.10 round 2: TryFlush reports true even when flush threw
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
@@ -96,7 +102,7 @@
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow' Or '$(Control)' == 'logthrows' Or '$(Control)' == 'flushall_abort' Or '$(Control)' == 'flushall_noagg' Or '$(Control)' == 'notice_repeat' Or '$(Control)' == 'notice_noreset' Or '$(Control)' == 'notice_onclose' Or '$(Control)' == 'notice_bgthread' Or '$(Control)' == 'notice_postclose'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow' Or '$(Control)' == 'logthrows' Or '$(Control)' == 'flushall_abort' Or '$(Control)' == 'flushall_noagg' Or '$(Control)' == 'notice_repeat' Or '$(Control)' == 'notice_noreset' Or '$(Control)' == 'notice_onclose' Or '$(Control)' == 'notice_bgthread' Or '$(Control)' == 'notice_postclose' Or '$(Control)' == 'outcomethrows' Or '$(Control)' == 'tryflush_notry' Or '$(Control)' == 'tryflush_logmissing' Or '$(Control)' == 'tryflush_logthrows' Or '$(Control)' == 'tryflush_outcomethrows' Or '$(Control)' == 'tryflush_wrongret'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -296,6 +302,25 @@
     <MutateFile Condition="'$(Control)' == 'notice_postclose'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="() =&gt; { if (!isClosingOrEnding()) showStatus(); },"
                 Replace="showStatus," />
+    <!-- Audit item 20.10 round 2: FlushAndSave outcome guard + TryFlush controls -->
+    <MutateFile Condition="'$(Control)' == 'outcomethrows'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="save();&#xD;&#xA;        try { onFlushOutcome?.Invoke(flushOk); } catch { }"
+                Replace="save();&#xD;&#xA;        onFlushOutcome?.Invoke(flushOk);" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_notry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem.Invoke(ex); } catch { }&#xD;&#xA;        }&#xD;&#xA;        try { onFlushOutcome?.Invoke(flushOk); } catch { }&#xD;&#xA;        return flushOk;"
+                Replace="flush();&#xD;&#xA;        try { onFlushOutcome?.Invoke(flushOk); } catch { }&#xD;&#xA;        return flushOk;" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_logmissing'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { logProblem.Invoke(ex); } catch { }"
+                Replace="_ = ex;" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_logthrows'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { logProblem.Invoke(ex); } catch { }"
+                Replace="logProblem.Invoke(ex);" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_outcomethrows'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { onFlushOutcome?.Invoke(flushOk); } catch { }&#xD;&#xA;        return flushOk;"
+                Replace="onFlushOutcome?.Invoke(flushOk);&#xD;&#xA;        return flushOk;" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_wrongret'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="flushOk = false;&#xD;&#xA;            try { logProblem.Invoke(ex); } catch { }"
+                Replace="flushOk = true;&#xD;&#xA;            try { logProblem.Invoke(ex); } catch { }" />
   </Target>
 
 </Project>

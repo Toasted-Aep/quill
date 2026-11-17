@@ -54,8 +54,10 @@ int boxTrims = Regex.Matches(trimCode, @"= TrimTrailingEmptyParagraphs\(doc\);")
 bool latchRead = inkCode.Contains("_trimRefused.TryGetValue(id, out string? refusedLive);", StringComparison.Ordinal)
                  && inkCode.Contains("ref refusedLive, out string? live, out string? toStore);", StringComparison.Ordinal);
 bool latchKept = inkCode.Contains("else _trimRefused[id] = refusedLive;", StringComparison.Ordinal);
-int rebuildAt = inkCode.IndexOf("public void RebuildTextLayer()", StringComparison.Ordinal);
-int rebuildFlush = rebuildAt < 0 ? -1 : inkCode.IndexOf("FlushTexts(releasing: true);", rebuildAt, StringComparison.Ordinal);
+int rebuildAt = inkCode.IndexOf("private void RebuildTextLayer(bool notifyFlushOutcome)", StringComparison.Ordinal);
+if (rebuildAt < 0) rebuildAt = inkCode.IndexOf("public void RebuildTextLayer()", StringComparison.Ordinal);
+int rebuildFlush = rebuildAt < 0 ? -1 : inkCode.IndexOf("FlushTextsGuarded(releasing: true", rebuildAt, StringComparison.Ordinal);
+if (rebuildFlush < 0 && rebuildAt >= 0) rebuildFlush = inkCode.IndexOf("FlushTexts(releasing: true);", rebuildAt, StringComparison.Ordinal);
 int rebuildClear = rebuildAt < 0 ? -1 : inkCode.IndexOf("_trimRefused.Clear();", rebuildAt, StringComparison.Ordinal);
 bool clearAfterFlush = rebuildFlush > rebuildAt && rebuildClear > rebuildFlush;
 Check("56.9 [8a] InkSurface.FlushTexts calls the linked TextTrim.FlushBox(ui.Box.Document, ...) once, asks none "

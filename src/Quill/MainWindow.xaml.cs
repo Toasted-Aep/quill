@@ -294,6 +294,7 @@ public sealed partial class MainWindow : Window
                 var shown = Surface.ShowLayers(page, keys);
                 if (shown != null) ShowStatus(shown);
             });
+        Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);
         _audioRecorder.ElapsedChanged += elapsed => { DispatcherQueue.TryEnqueue(() => AudioTimeText.Text = elapsed.ToString(@"m\:ss")); };
         // when playback finishes, restore the play icon and un-hide the ink (#55)
         _audioPlayer.PlaybackEnded += () => DispatcherQueue.TryEnqueue(() =>
@@ -2431,6 +2432,15 @@ public sealed partial class MainWindow : Window
             () => _closingOrSessionEnd,
             () => ShowStatus(Loc.T(TextFlushNoticePolicy.MessageKey)),
             work => DispatcherQueue.TryEnqueue(() => work()));
+    }
+
+    private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true)
+    {
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        return TextFlushSafety.TryFlush(
+            () => Surface.FlushTexts(releasing),
+            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed ({context}): {ex.GetType().Name}: {ex.Message}"),
+            notify ? ok => NotifyTextFlushOutcome(pageId, ok, allowNotice: true) : null);
     }
 
     /// <summary>A soft delete that could not be filed in the trash is ABORTED,
@@ -7916,7 +7926,8 @@ public sealed partial class MainWindow : Window
         // it into the model BEFORE snapshotting or comparing. The old order
         // flipped the model and then flushed the editor over the top, which
         // silently discarded the flip for the box being edited.
-        try { Surface.FlushTexts(); } catch { }
+        var pageId = _curPage.Id;
+        bool flushOk = TryFlushSurfaceTexts("text contrast", notify: false);
 
         _contrastBaseline ??= _curPage.Texts.ToDictionary(t => t.Id, t => t.Rtf ?? "");
 
@@ -7931,6 +7942,7 @@ public sealed partial class MainWindow : Window
             moved = true;
         }
         if (moved) Surface.RebuildTextLayer();
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     /// <summary>Applies a paper texture (and the plain colour that goes with it)
@@ -10330,9 +10342,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void CopyPageImage_Click(object sender, RoutedEventArgs e)
     {
-        Surface.FlushTexts();
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = TryFlushSurfaceTexts("copy page image", notify: false);
         var cap = await CapturePageAsync();
-        if (cap == null) return;
+        if (cap == null)
+        {
+            NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
+            return;
+        }
         try
         {
             var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
@@ -10349,6 +10366,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             ShowStatus("Couldn't copy the page.");
         }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     private async void ExportSectionPngs_Click(object sender, RoutedEventArgs e)
@@ -10356,7 +10374,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (_curSec == null || _curNb == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        Surface.FlushTexts();
+        var pageId = _curPage.Id;
+        bool flushOk = TryFlushSurfaceTexts("export section PNGs", notify: false);
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
         _suppressPageFade = true;
@@ -10381,6 +10400,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _suppressPageFade = false;
         }
         ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     private async void ExportNotebookMarkdown_Click(object sender, RoutedEventArgs e)
@@ -10402,7 +10422,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (_curNb == null || _curSec == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        Surface.FlushTexts();
+        var pageId = _curPage.Id;
+        bool flushOk = TryFlushSurfaceTexts("export markdown", notify: false);
         var keep = (_curNb, _curSec, _curPage);
         var nbDir = System.IO.Path.Combine(folder, Sanitize(title));
         var imgDir = System.IO.Path.Combine(nbDir, "images");
@@ -10441,6 +10462,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _suppressPageFade = false;
         }
         ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     // ---- vector PDF export (the raster PDF path was retired in #45) ----
@@ -10482,7 +10504,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // vector page model shared by the PDF, SVG and HTML exporters (#24-batch2).
     private async Task<List<PdfVectorPage>> CollectVectorPagesAsync(List<NotePage> pages)
     {
-        Surface.FlushTexts();
+        TryFlushSurfaceTexts("export vector");
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
         _suppressPageFade = true;
@@ -10563,19 +10585,20 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (changed.Count == 0) return;
             BuildTree();
             if (GalleryPanel.Visibility == Visibility.Visible) BuildGallery();
+            Guid mergedPageId = Guid.Empty;
+            bool flushOk = true;
             if (_curPage != null && changed.Contains(_curPage.Id))
             {
+                mergedPageId = _curPage.Id;
                 // Audit 20.10: text flush exception must not abort reloading and saving the merged state.
-                // If the flush threw half-way, the save writes what the model holds.
-                try { Surface.FlushTexts(); }
-                catch (Exception ex)
-                {
-                    LibraryStore.LogProblemOnce("text flush", $"text flush failed during merge: {ex.GetType().Name}: {ex.Message}");
-                }
+                // The unflushable box's live text cannot be read, so its model.Rtf keeps its last good
+                // flush while healthy boxes still flush; LoadPage then reloads the page from the model.
+                flushOk = TryFlushSurfaceTexts("foreign merge", releasing: true, notify: false);
                 Surface.LoadPage(_curPage);   // re-render the merged content
             }
             ScheduleSave();                    // persist the merged state
             ShowStatus("Synced changes from another device.");
+            if (mergedPageId != Guid.Empty) NotifyTextFlushOutcome(mergedPageId, flushOk, allowNotice: true);
         }
         catch { }
     }
@@ -10799,7 +10822,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private string PageContextText()
     {
         if (_curPage == null) return "";
-        Surface.FlushTexts();
+        TryFlushSurfaceTexts("AI page context");
         var texts = string.Join("\n\n",
             _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
         var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
@@ -12664,11 +12687,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void ExportPng_Click(object sender, RoutedEventArgs e)
     {
-        Surface.FlushTexts();
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = TryFlushSurfaceTexts("export PNG", notify: false);
         var capture = await CapturePageAsync();
-        if (capture == null) return;
+        if (capture == null) { NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true); return; }
         var file = await PickSaveFileAsync(".png", "PNG image");
-        if (file == null) return;
+        if (file == null) { NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true); return; }
 
         try
         {
@@ -12685,6 +12709,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             ShowStatus("Could not save the PNG. Check the location and try again.");
         }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     // =======================================================================

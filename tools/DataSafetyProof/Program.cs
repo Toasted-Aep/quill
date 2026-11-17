@@ -1729,6 +1729,30 @@ Run("pins", () =>
         bool hasKey = resw.Contains("<data name=\"Status.TextFlushFailed\" xml:space=\"preserve\">");
         Check($"pin 20.10 (B3): {lang} Resources.resw contains Status.TextFlushFailed", hasKey);
     }
+    // audit 20.10 fix round 2 (Items 1-2: RunForeignMerge, RebuildTextLayer, and all callers)
+    Check("pin 20.10 (round 2): MainWindow wires Surface.TextFlushOutcome to NotifyTextFlushOutcome",
+          main.Contains("Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);"));
+    Check("pin 20.10 (round 2): InkSurface.LoadPage uses RebuildTextLayer(notifyFlushOutcome: false) and RebuildTextLayer guards FlushTexts(releasing: true)",
+          ink.Contains("RebuildTextLayer(notifyFlushOutcome: false);") &&
+          ink.Contains("FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome);"));
+    static int CountOccurrences(string text, string needle)
+    {
+        int n = 0;
+        for (int i = text.IndexOf(needle, StringComparison.Ordinal); i >= 0; i = text.IndexOf(needle, i + needle.Length, StringComparison.Ordinal)) n++;
+        return n;
+    }
+    // In MainWindow.xaml.cs only SaveNow, TryFlushSurfaceTexts, and changeBtn.Click call Surface.FlushTexts( directly (3 total).
+    // In InkSurface.cs only FlushTexts() forwarding (2 occurrences on one line), FlushTexts(bool) declaration, and FlushTextsGuarded call FlushTexts( directly (4 total).
+    Check("pin 20.10 (round 2): MainWindow.xaml.cs has no unguarded Surface.FlushTexts calls outside TextFlushSafety wrappers",
+          CountOccurrences(main, "Surface.FlushTexts(") == 3 &&
+          main.Contains("() => Surface.FlushTexts(releasing),\n            () => LibraryStore.Save(_library),") &&
+          main.Contains("() => Surface.FlushTexts(releasing),\n            ex => LibraryStore.LogProblemOnce(") &&
+          main.Contains("() => Surface.FlushTexts(),\n                () => LibraryStore.SetDataFolder(f, _library),"));
+    Check("pin 20.10 (round 2): InkSurface.cs has no direct FlushTexts calls outside FlushTextsGuarded",
+          CountOccurrences(ink, "FlushTexts(") == 4 &&
+          ink.Contains("public void FlushTexts() => FlushTexts(releasing: false);") &&
+          ink.Contains("public void FlushTexts(bool releasing)") &&
+          ink.Contains("() => FlushTexts(releasing),"));
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
           main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
@@ -1889,6 +1913,85 @@ Run("text-flush-safety", () =>
     Check("flush-save (B1): throwing logProblem STILL runs save", saved);
     Check("flush-save (B1): throwing logProblem still reports flushOk == false", loggerThrowOutcome == false);
 
+    // Round 2 (M02 / M07): 4-arg FlushAndSave on a clean flush reports flushOk == true in order flush -> save -> outcome
+    var cleanOrder = new List<string>();
+    bool? cleanOutcome = null;
+    TextFlushSafety.FlushAndSave(
+        () => cleanOrder.Add("flush"),
+        () => cleanOrder.Add("save"),
+        _ => cleanOrder.Add("log"),
+        ok => { cleanOutcome = ok; cleanOrder.Add("outcome"); });
+    Check("flush-save (B1): 4-arg FlushAndSave on clean flush reports flushOk == true", cleanOutcome == true);
+    Check("flush-save (B1): 4-arg FlushAndSave on clean flush runs flush, then save, then outcome", string.Join(",", cleanOrder) == "flush,save,outcome");
+
+    // Round 2 (Minor 3): throwing onFlushOutcome must NOT escape after save()
+    bool outcomeThrowSaved = false, outcomeEscaped = false;
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => { },
+            () => outcomeThrowSaved = true,
+            _ => { },
+            _ => throw new InvalidOperationException("dispatcher dead"));
+    }
+    catch
+    {
+        outcomeEscaped = true;
+    }
+    Check("flush-save (round 2): throwing onFlushOutcome does not escape after save", !outcomeEscaped && outcomeThrowSaved);
+
+    // Round 2 (Item 2): TryFlush for non-save flush paths (export, merge, undo, text layer rebuild, AI context)
+    var tfCleanOrder = new List<string>();
+    Exception? tfCleanLogged = null;
+    bool? tfCleanOutcome = null;
+    bool tfCleanRet = TextFlushSafety.TryFlush(
+        () => tfCleanOrder.Add("flush"),
+        ex => tfCleanLogged = ex,
+        ok => { tfCleanOutcome = ok; tfCleanOrder.Add("outcome"); });
+    Check("try-flush: clean flush returns true and reports true without logging",
+          tfCleanRet && tfCleanLogged == null && tfCleanOutcome == true && string.Join(",", tfCleanOrder) == "flush,outcome");
+
+    Exception? tfBoomLogged = null;
+    bool? tfBoomOutcome = null;
+    bool tfBoomEscaped = false;
+    bool tfBoomRet = true;
+    try
+    {
+        tfBoomRet = TextFlushSafety.TryFlush(
+            () => throw flushBoom,
+            ex => tfBoomLogged = ex,
+            ok => tfBoomOutcome = ok);
+    }
+    catch { tfBoomEscaped = true; }
+    Check("try-flush: throwing flush does not escape", !tfBoomEscaped);
+    Check("try-flush: throwing flush logs problem once", ReferenceEquals(tfBoomLogged, flushBoom));
+    Check("try-flush: throwing flush returns false and reports false", !tfBoomRet && tfBoomOutcome == false);
+
+    bool tfLogEscaped = false;
+    bool? tfLogOutcome = null;
+    bool tfLogRet = true;
+    try
+    {
+        tfLogRet = TextFlushSafety.TryFlush(
+            () => throw flushBoom,
+            _ => throw new IOException("crash.log locked"),
+            ok => tfLogOutcome = ok);
+    }
+    catch { tfLogEscaped = true; }
+    Check("try-flush: throwing logProblem does not escape and still reports false", !tfLogEscaped && !tfLogRet && tfLogOutcome == false);
+
+    bool tfOutcomeEscaped = false;
+    bool tfOutcomeRet = true;
+    try
+    {
+        tfOutcomeRet = TextFlushSafety.TryFlush(
+            () => throw flushBoom,
+            _ => { },
+            _ => throw new InvalidOperationException("notice callback threw"));
+    }
+    catch { tfOutcomeEscaped = true; }
+    Check("try-flush: throwing onFlushOutcome does not escape", !tfOutcomeEscaped && !tfOutcomeRet);
+
     // B2: FlushAll keeps flushing every box on failure, keeps failing boxes' previous values, and throws AggregateException naming count
     var rtfMap = new Dictionary<int, string> { [0] = "before-0", [1] = "before-1", [2] = "before-2", [3] = "before-3" };
     AggregateException? agg = null;
@@ -1900,15 +2003,36 @@ Run("text-flush-safety", () =>
             rtfMap[i] = $"after-{i}";
         });
     }
-    catch (AggregateException ex)
+    catch (Exception ex)
     {
-        agg = ex;
+        agg = ex as AggregateException;
     }
     Check("flush-all (B2): throwing boxes produce AggregateException", agg != null);
     Check("flush-all (B2): AggregateException names how many boxes failed", agg?.Message.Contains("2 text boxes failed", StringComparison.Ordinal) == true);
     Check("flush-all (B2): AggregateException collects all box exceptions", agg?.InnerExceptions.Count == 2);
     Check("flush-all (B2): subsequent box after throwing box still flushes", rtfMap[1] == "after-1" && rtfMap[3] == "after-3");
     Check("flush-all (B2): failing boxes keep their previous Rtf (never emptied)", rtfMap[0] == "before-0" && rtfMap[2] == "before-2");
+
+    // Round 2 (M13): singular failure wording + healthy boxes on both sides still flush
+    var singleMap = new Dictionary<int, string> { [0] = "before-0", [1] = "before-1", [2] = "before-2" };
+    AggregateException? singleAgg = null;
+    try
+    {
+        TextFlushSafety.FlushAll(new[] { 0, 1, 2 }, i =>
+        {
+            if (i == 1) throw new InvalidOperationException("box-1-boom");
+            singleMap[i] = $"after-{i}";
+        });
+    }
+    catch (Exception ex)
+    {
+        singleAgg = ex as AggregateException;
+    }
+    Check("flush-all (B2): 1 throwing box formats singular '1 text box failed to flush.' and still flushes healthy boxes",
+          singleAgg != null &&
+          singleAgg.InnerExceptions.Count == 1 &&
+          singleAgg.Message.Contains("1 text box failed to flush.", StringComparison.Ordinal) &&
+          singleMap[0] == "after-0" && singleMap[1] == "before-1" && singleMap[2] == "after-2");
 
     AggregateException? cleanAgg = null;
     var cleanMap = new Dictionary<int, string> { [0] = "a", [1] = "b" };
@@ -1927,7 +2051,9 @@ Run("text-flush-safety", () =>
     Check("flush-notice (B3): repeat failure on page A suppresses second notice", !notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
     Check("flush-notice (B3): failure on page B notifies independently", notice.RecordOutcome(pB, flushSucceeded: false, allowUiNotice: true));
     Check("flush-notice (B3): clean flush on page A clears notified flag without notifying", !notice.RecordOutcome(pA, flushSucceeded: true, allowUiNotice: true));
+    Check("flush-notice (B3): clean flush on page A does NOT clear page B's suppression (M15)", !notice.RecordOutcome(pB, flushSucceeded: false, allowUiNotice: true));
     Check("flush-notice (B3): failure on page A after succeeding flush notifies again", notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): Guid.Empty never notifies on failure (M18)", !notice.RecordOutcome(Guid.Empty, flushSucceeded: false, allowUiNotice: true));
 
     var pClose = Guid.NewGuid();
     Check("flush-notice (B3): closing/shutdown suppresses notice", !notice.RecordOutcome(pClose, flushSucceeded: false, allowUiNotice: false));

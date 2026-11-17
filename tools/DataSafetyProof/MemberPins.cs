@@ -114,21 +114,125 @@ internal static class MemberPins
             if (changed.Count == 0) return;
             BuildTree();
             if (GalleryPanel.Visibility == Visibility.Visible) BuildGallery();
+            Guid mergedPageId = Guid.Empty;
+            bool flushOk = true;
             if (_curPage != null && changed.Contains(_curPage.Id))
             {
+                mergedPageId = _curPage.Id;
                 // Audit 20.10: text flush exception must not abort reloading and saving the merged state.
-                // If the flush threw half-way, the save writes what the model holds.
-                try { Surface.FlushTexts(); }
-                catch (Exception ex)
-                {
-                    LibraryStore.LogProblemOnce("text flush", $"text flush failed during merge: {ex.GetType().Name}: {ex.Message}");
-                }
+                // The unflushable box's live text cannot be read, so its model.Rtf keeps its last good
+                // flush while healthy boxes still flush; LoadPage then reloads the page from the model.
+                flushOk = TryFlushSurfaceTexts("foreign merge", releasing: true, notify: false);
                 Surface.LoadPage(_curPage);   // re-render the merged content
             }
             ScheduleSave();                    // persist the merged state
             ShowStatus("Synced changes from another device.");
+            if (mergedPageId != Guid.Empty) NotifyTextFlushOutcome(mergedPageId, flushOk, allowNotice: true);
         }
         catch { }
+    }
+"""),
+        new Pin("MainWindow.TryFlushSurfaceTexts", "src/Quill/MainWindow.xaml.cs", "private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true)", """
+    private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true)
+    {
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        return TextFlushSafety.TryFlush(
+            () => Surface.FlushTexts(releasing),
+            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed ({context}): {ex.GetType().Name}: {ex.Message}"),
+            notify ? ok => NotifyTextFlushOutcome(pageId, ok, allowNotice: true) : null);
+    }
+"""),
+        new Pin("MainWindow.ApplyTextContrast", "src/Quill/MainWindow.xaml.cs", "private void ApplyTextContrast()", """
+    private void ApplyTextContrast()
+    {
+        if (_curPage == null || _curPage.Texts.Count == 0) return;
+        // The live RichEditBox is the truth for whichever box is open, so pull
+        // it into the model BEFORE snapshotting or comparing. The old order
+        // flipped the model and then flushed the editor over the top, which
+        // silently discarded the flip for the box being edited.
+        var pageId = _curPage.Id;
+        bool flushOk = TryFlushSurfaceTexts("text contrast", notify: false);
+
+        _contrastBaseline ??= _curPage.Texts.ToDictionary(t => t.Id, t => t.Rtf ?? "");
+
+        bool nowDark = PageTheme.Luminance(PaperGround(_curPage)) < 0.5;
+        bool moved = false;
+        foreach (var t in _curPage.Texts)
+        {
+            if (!_contrastBaseline.TryGetValue(t.Id, out var original)) continue;   // added mid-session
+            var next = FlipTextContrast(original, nowDark);
+            if (next == t.Rtf) continue;
+            t.Rtf = next;
+            moved = true;
+        }
+        if (moved) Surface.RebuildTextLayer();
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
+    }
+"""),
+        new Pin("MainWindow.PageContextText", "src/Quill/MainWindow.xaml.cs", "private string PageContextText()", """
+    private string PageContextText()
+    {
+        if (_curPage == null) return "";
+        TryFlushSurfaceTexts("AI page context");
+        var texts = string.Join("\n\n",
+            _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
+        var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
+        return (texts + ocr).Trim();
+    }
+"""),
+        new Pin("InkSurface.FlushTextsGuarded", "src/Quill/Controls/InkSurface.cs", "private bool FlushTextsGuarded(bool releasing = false, bool notify = true)", """
+    private bool FlushTextsGuarded(bool releasing = false, bool notify = true)
+    {
+        var pageId = _page?.Id ?? Guid.Empty;
+        return TextFlushSafety.TryFlush(
+            () => FlushTexts(releasing),
+            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed: {ex.GetType().Name}: {ex.Message}"),
+            notify ? ok => TextFlushOutcome?.Invoke(pageId, ok) : null);
+    }
+"""),
+        new Pin("InkSurface.RebuildTextLayer", "src/Quill/Controls/InkSurface.cs", "public void RebuildTextLayer()", """
+    public void RebuildTextLayer() => RebuildTextLayer(notifyFlushOutcome: true);
+"""),
+        new Pin("InkSurface.RebuildTextLayer (core)", "src/Quill/Controls/InkSurface.cs", "private void RebuildTextLayer(bool notifyFlushOutcome)", """
+    private void RebuildTextLayer(bool notifyFlushOutcome)
+    {
+        // persist any live edits before tearing boxes down (prevents resets).
+        // §56: RELEASING - every box below is destroyed on the next line, so an
+        // edited box may have its trailing empty paragraphs dropped here.
+        // Audit 20.10: a throwing box must never abort teardown/rebuild (which
+        // would leave the broken box in _textUi over an updated model).
+        FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome);
+        _textLayer.Children.Clear();
+        _textUi.Clear();
+        // §50: the reach baselines and the touch latches belong to the boxes
+        // that are being destroyed. FlushTexts above has already had its last
+        // look at them, so clearing here cannot lose an edit - and carrying a
+        // stale baseline into a freshly built box would compare the new
+        // document against an old one.
+        _textReached.Clear();
+        _textTouched.Clear();
+        _trimRefused.Clear();   // 56.9: the release is over
+        ActiveTextBox = null;
+        LastTextBox = null;
+        if (_page == null) return;
+        foreach (var t in _page.Texts)
+        {
+            // §49: a text box is a XAML overlay, not a Win2D mark, so the layer
+            // answer lands here instead of in a draw call. A hidden layer's box
+            // is NOT BUILT AT ALL rather than built and collapsed - a
+            // RichEditBox that exists is focusable, hit-testable and Tab-
+            // reachable, so a collapsed one would still be a way to type into
+            // a layer the user cannot see.
+            // §58.10 ruling A: the one fact, PageLayers.IsVisible (hidden OR 0%).
+            if (!PageLayers.IsVisible(_page, t.LayerKey)) continue;
+            float lm = LayerMultiplier(t.LayerKey);
+            BuildTextUi(t);
+            // The multiplier rides on the CONTAINER's render opacity, which is a
+            // property of this frame's visual and not of the element. 18.8's
+            // "never written back" is kept because there is nothing here that
+            // could write: t is only read.
+            if (lm < 1f && _textUi.TryGetValue(t.Id, out var ui)) ui.Container.Opacity = lm;
+        }
     }
 """),
         new Pin("InkSurface.FlushTexts", "src/Quill/Controls/InkSurface.cs", "public void FlushTexts(bool releasing)", """

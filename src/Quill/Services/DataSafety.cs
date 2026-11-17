@@ -503,7 +503,24 @@ public static class TextFlushSafety
             try { logProblem(ex); } catch { }
         }
         save();
-        onFlushOutcome?.Invoke(flushOk);
+        try { onFlushOutcome?.Invoke(flushOk); } catch { }
+    }
+
+    /// <summary>Runs <paramref name="flush"/>, logs any exception through <paramref name="logProblem"/>
+    /// without letting a logger throw escape, reports the outcome through
+    /// <paramref name="onFlushOutcome"/> without letting an outcome throw escape,
+    /// and returns whether the flush succeeded.</summary>
+    public static bool TryFlush(Action flush, Action<Exception> logProblem, Action<bool>? onFlushOutcome = null)
+    {
+        bool flushOk = true;
+        try { flush(); }
+        catch (Exception ex)
+        {
+            flushOk = false;
+            try { logProblem.Invoke(ex); } catch { }
+        }
+        try { onFlushOutcome?.Invoke(flushOk); } catch { }
+        return flushOk;
     }
 
     /// <summary>Flushes every box in <paramref name="items"/> even if one or more throw.
