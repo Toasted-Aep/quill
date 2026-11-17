@@ -229,6 +229,13 @@ public static class PdfExporter
                     onGlyph(null, scalar);
                     return;
                 }
+                // Invisible-kept-on-copy characters stay in the active primary font (no Segoe UI fallback subset)
+                // and receive a synthetic empty zero-advance glyph in BuildSubset.
+                if (FontSubsetter.IsInvisibleKeepOnCopy(scalar))
+                {
+                    onGlyph(resolved, scalar);
+                    return;
+                }
                 if (ttf.GetGlyphId(scalar) != 0)
                 {
                     onGlyph(resolved, scalar);
@@ -758,14 +765,35 @@ public static class PdfExporter
                         }
                         else
                         {
-                            // Helvetica fallback
+                            // Helvetica fallback: emit invisible-kept-on-copy code points as zero-advance ActualText spans
                             var textSb = new StringBuilder();
+                            var actualHexSb = new StringBuilder();
+                            void FlushHelveticaText()
+                            {
+                                if (textSb.Length == 0) return;
+                                sb.Append('(').Append(EscapePdfText(textSb.ToString())).Append(") Tj\n");
+                                textSb.Clear();
+                            }
+                            void FlushHelveticaActualText()
+                            {
+                                if (actualHexSb.Length == 0) return;
+                                sb.Append("/Span << /ActualText <FEFF").Append(actualHexSb).Append("> >> BDC () Tj EMC\n");
+                                actualHexSb.Clear();
+                            }
                             foreach (var cp in cps)
                             {
+                                if (FontSubsetter.IsInvisibleKeepOnCopy(cp))
+                                {
+                                    FlushHelveticaText();
+                                    actualHexSb.Append(FontSubsetter.ToUtf16Hex(cp));
+                                    continue;
+                                }
+                                FlushHelveticaActualText();
                                 textSb.Append(cp > 255 ? '?' : (char)cp);
                                 cumWidthPt += 0.6 * (r.Size * k);
                             }
-                            sb.Append('(').Append(EscapePdfText(textSb.ToString())).Append(") Tj\n");
+                            FlushHelveticaText();
+                            FlushHelveticaActualText();
                         }
                     }
                 }

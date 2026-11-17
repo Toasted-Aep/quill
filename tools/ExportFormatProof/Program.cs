@@ -1399,6 +1399,24 @@ try
         return comps;
     }
 
+    static bool IsTargetInvisibleCp(int cp) =>
+        (cp >= 0x200B && cp <= 0x200F) ||
+        (cp >= 0x2060 && cp <= 0x2064) ||
+        cp == 0xFEFF ||
+        (cp >= 0xFE00 && cp <= 0xFE0F) ||
+        (cp >= 0xE0100 && cp <= 0xE01EF);
+
+    static List<int> GetAllTargetInvisibleCps()
+    {
+        var list = new List<int>(267);
+        for (int cp = 0x200B; cp <= 0x200F; cp++) list.Add(cp);
+        for (int cp = 0x2060; cp <= 0x2064; cp++) list.Add(cp);
+        list.Add(0xFEFF);
+        for (int cp = 0xFE00; cp <= 0xFE0F; cp++) list.Add(cp);
+        for (int cp = 0xE0100; cp <= 0xE01EF; cp++) list.Add(cp);
+        return list;
+    }
+
     (List<string> DecodedPages, List<string> Type0BaseFonts, int CompositeGlyphsChecked, int TotalSubsetsChecked, bool AnyBfcharOver100, bool AnyNotdefMapped, bool AllHaveDw1000, List<string> DeepIssues)
         InspectVectorPdfDeep(byte[] pdf)
     {
@@ -1616,6 +1634,18 @@ try
                             issues.Add($"{bf}: subGid {subGid} oob (numGlyphs={sub.NumGlyphs})");
                             continue;
                         }
+                        if (IsTargetInvisibleCp(cp))
+                        {
+                            if (subGid == 0) issues.Add($"{bf} U+{cp:X4}: invisible mapped to GID 0");
+                            if (sub.Advances[subGid] != 0 || sub.Lsbs[subGid] != 0)
+                                issues.Add($"{bf} U+{cp:X4}: invisible hmtx non-zero ({sub.Advances[subGid]},{sub.Lsbs[subGid]})");
+                            uint invS = sub.Loca[subGid], invE = sub.Loca[subGid + 1];
+                            if (invS > invE || invE > (uint)sub.GlyfBytes.Length)
+                                issues.Add($"{bf} U+{cp:X4}: invisible loca slice [{invS}..{invE}] oob");
+                            else if (invS != invE)
+                                issues.Add($"{bf} U+{cp:X4}: invisible non-empty glyf ({invE - invS} B)");
+                            continue;
+                        }
                         if (!src.Cmap.TryGetValue(cp, out ushort srcGid)) { issues.Add($"{bf}: cp U+{cp:X4} missing in src"); continue; }
                         if (srcGid + 1 >= src.Loca.Length || srcGid >= src.Advances.Length) { issues.Add($"{bf}: srcGid {srcGid} oob"); continue; }
 
@@ -1758,16 +1788,23 @@ try
                 string cStream = Encoding.Latin1.GetString(contObj.Stream ?? Array.Empty<byte>());
                 int curFontOid = -1;
                 var pageText = new StringBuilder();
-                foreach (Match tok in Regex.Matches(cStream, @"/(\w+)\s+[0-9\.\-]+\s+Tf|<([0-9A-Fa-f]+)>\s*Tj|\(((?:\\.|[^\\)])*)\)\s*Tj|ET\b"))
+                foreach (Match tok in Regex.Matches(cStream, @"/Span\s*<<\s*/ActualText\s*<FEFF([0-9A-Fa-f]*)>\s*>>\s*BDC\s*\(\)\s*Tj\s*EMC|/(\w+)\s+[0-9\.\-]+\s+Tf|<([0-9A-Fa-f]+)>\s*Tj|\(((?:\\.|[^\\)])*)\)\s*Tj|ET\b"))
                 {
                     if (tok.Groups[1].Success)
                     {
-                        curFontOid = resMap.TryGetValue(tok.Groups[1].Value, out int fo) ? fo : -1;
+                        string actHex = tok.Groups[1].Value;
+                        if (actHex.Length % 4 != 0) { issues.Add($"odd ActualText hex len {actHex.Length}"); continue; }
+                        for (int h = 0; h < actHex.Length; h += 4)
+                            pageText.Append((char)int.Parse(actHex.Substring(h, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
                     }
                     else if (tok.Groups[2].Success)
                     {
+                        curFontOid = resMap.TryGetValue(tok.Groups[2].Value, out int fo) ? fo : -1;
+                    }
+                    else if (tok.Groups[3].Success)
+                    {
                         if (!type0Info.TryGetValue(curFontOid, out var fi)) { issues.Add($"Tj hex under unknown font {curFontOid}"); continue; }
-                        string hx = tok.Groups[2].Value;
+                        string hx = tok.Groups[3].Value;
                         if (hx.Length % 4 != 0) { issues.Add($"odd hex Tj length {hx.Length}"); continue; }
                         for (int h = 0; h < hx.Length; h += 4)
                         {
@@ -1776,10 +1813,10 @@ try
                             if (fi.ToUnicode.TryGetValue(gid, out var ch)) pageText.Append(ch);
                         }
                     }
-                    else if (tok.Groups[3].Success)
+                    else if (tok.Groups[4].Success)
                     {
                         // Helvetica F0 fallback: single-pass PDF literal unescape
-                        string rawEsc = tok.Groups[3].Value;
+                        string rawEsc = tok.Groups[4].Value;
                         for (int ui = 0; ui < rawEsc.Length; ui++)
                         {
                             if (rawEsc[ui] == '\\' && ui + 1 < rawEsc.Length) pageText.Append(rawEsc[++ui]);
@@ -2148,6 +2185,293 @@ try
               $"fallbacks={loneFallbacks}, decoded=\"{loneDecoded.Replace("\uFFFD", "\\uFFFD").Replace("\n", " | ")}\"");
     });
 
+    // ===========================================================================
+    // 8b. Invisible-kept-on-copy characters (Owner ruling 2026-11-17)
+    //     U+200B..U+200F, U+2060..U+2064, U+FEFF, U+FE00..U+FE0F, U+E0100..U+E01EF
+    // ===========================================================================
+    async Task<(int Width, int Height, int MaxX, int Ink, byte[] Bgra)> RenderPdfPagePixelsAsync(byte[] pdfBytes, string _tempName)
+    {
+        using var pdfMs = new MemoryStream(pdfBytes);
+        using var pdfRas = pdfMs.AsRandomAccessStream();
+        var doc = await PdfDocument.LoadFromStreamAsync(pdfRas);
+        using var page = doc.GetPage(0);
+        using var ms = new InMemoryRandomAccessStream();
+        await page.RenderToStreamAsync(ms, new PdfPageRenderOptions
+        {
+            DestinationWidth = (uint)Math.Max(1, Math.Round(page.Size.Width * 2)),
+            DestinationHeight = (uint)Math.Max(1, Math.Round(page.Size.Height * 2))
+        });
+        var dec = await BitmapDecoder.CreateAsync(ms);
+        var pixelData = await dec.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            new BitmapTransform(),
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+        byte[] px = pixelData.DetachPixelData();
+        int w = (int)dec.PixelWidth;
+        int h = (int)dec.PixelHeight;
+        int maxX = -1, ink = 0;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int idx = (y * w + x) * 4;
+                if (px[idx] < 240 || px[idx + 1] < 240 || px[idx + 2] < 240)
+                {
+                    ink++;
+                    if (x > maxX) maxX = x;
+                }
+            }
+        }
+        return (w, h, maxX, ink, px);
+    }
+
+    byte[] MakeSingleLineVectorPdf(string text, string font, bool bold = false, bool italic = false, double angle = 0) =>
+        PdfExporter.CreateVector(new[]
+        {
+            new PdfVectorPage(240, 80, 0, 0, "#FFFFFF",
+                new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+                new List<PdfVectorText>
+                {
+                    new(20f, 40f, 16f, "#000000", text, font,
+                        new List<PdfVectorTextRun> { new(text, 16f, font, bold, italic) },
+                        Angle: angle, CentreX: 120, CentreY: 40)
+                })
+        });
+
+    await SafeStepAsync("All 267 invisible-kept-on-copy code points: zero ink, zero advance, exact extraction, no extra fallback across all 8 fonts + Helvetica", async () =>
+    {
+        var allInvs = GetAllTargetInvisibleCps();
+        var invFonts = testFonts.Concat(new[] { "NonExistentFont_Inv" }).ToArray();
+
+        int wsBad = allInvs.Count(cp => string.IsNullOrWhiteSpace(char.ConvertFromUtf32(cp)));
+        int deepBad = 0;
+        var deepDetails = new List<string>();
+
+        // 1. Deep PDF/TTF + ToUnicode/ActualText round-trip for every single one of the 267 code points x 9 fonts
+        foreach (var font in invFonts)
+        {
+            bool isHelv = font.StartsWith("NonExistent", StringComparison.Ordinal);
+            int expectedSubsets = isHelv ? 0 : 1;
+            foreach (int cp in allInvs)
+            {
+                string s = char.ConvertFromUtf32(cp);
+                foreach (var (text, exp) in new[] { ("A" + s + "B", "A" + s + "B"), (s, s) })
+                {
+                    byte[] pdf = MakeSingleLineVectorPdf(text, font);
+                    int fbCount = PdfExporter.LastExportFallbackCount;
+                    var deep = InspectVectorPdfDeep(pdf);
+                    string dec = string.Join("", deep.DecodedPages).TrimEnd('\n');
+                    if (deep.DeepIssues.Count > 0 || deep.TotalSubsetsChecked != expectedSubsets || fbCount != 0 || dec != exp)
+                    {
+                        deepBad++;
+                        if (deepDetails.Count < 8)
+                            deepDetails.Add($"{font} U+{cp:X4}: issues={deep.DeepIssues.Count} subs={deep.TotalSubsetsChecked} fb={fbCount} decLen={dec.Length}/expLen={exp.Length}");
+                    }
+                }
+            }
+        }
+        Check($"All {allInvs.Count} invisible code points x {invFonts.Length} fonts ({allInvs.Count * invFonts.Length * 2} exports) pass deep TTF/ToUnicode/ActualText round-trip with 0 extra fallback subsets",
+              wsBad == 0 && deepBad == 0,
+              $"wsBad={wsBad}, bad={deepBad}" + (deepDetails.Count > 0 ? " | " + string.Join("; ", deepDetails) : ""));
+
+        // 2. Windows.Data.Pdf pixel proof: zero ink on solo AND byte-for-byte identical BGRA pixels ("A"+inv+"B" == "AB")
+        var bmpPlusBoundary = allInvs.Where(cp => cp <= 0xFFFF).Concat(new[] { 0xE0100, 0xE0177, 0xE01EF }).ToList();
+        var suppBatches = new List<string>();
+        for (int off = 0xE0100; off <= 0xE01EF; off += 60)
+        {
+            var bSb = new StringBuilder();
+            for (int cp = off; cp < off + 60 && cp <= 0xE01EF; cp++) bSb.Append(char.ConvertFromUtf32(cp));
+            suppBatches.Add(bSb.ToString());
+        }
+
+        int renderBad = 0;
+        var renderDetails = new List<string>();
+        foreach (var font in invFonts)
+        {
+            var basePx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("AB", font), $"inv-base-{font.Replace(" ", "_")}.pdf");
+            if (basePx.Ink == 0)
+            {
+                renderBad++;
+                renderDetails.Add($"{font}: baseline AB rendered blank");
+                continue;
+            }
+
+            foreach (int cp in bmpPlusBoundary)
+            {
+                string s = char.ConvertFromUtf32(cp);
+                var abPx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("A" + s + "B", font), "inv-ab.pdf");
+                var soloPx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf(s, font), "inv-solo.pdf");
+                if (soloPx.Ink != 0 || abPx.MaxX != basePx.MaxX || abPx.Ink != basePx.Ink || !abPx.Bgra.AsSpan().SequenceEqual(basePx.Bgra))
+                {
+                    renderBad++;
+                    if (renderDetails.Count < 8)
+                        renderDetails.Add($"{font} U+{cp:X4}: soloInk={soloPx.Ink}, ab=({abPx.MaxX},{abPx.Ink}) vs base=({basePx.MaxX},{basePx.Ink})");
+                }
+            }
+
+            for (int bi = 0; bi < suppBatches.Count; bi++)
+            {
+                string batch = suppBatches[bi];
+                var abPx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("A" + batch + "B", font), "inv-batch-ab.pdf");
+                var soloPx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf(batch, font), "inv-batch-solo.pdf");
+                if (soloPx.Ink != 0 || abPx.MaxX != basePx.MaxX || abPx.Ink != basePx.Ink || !abPx.Bgra.AsSpan().SequenceEqual(basePx.Bgra))
+                {
+                    renderBad++;
+                    if (renderDetails.Count < 8)
+                        renderDetails.Add($"{font} suppBatch[{bi}]: soloInk={soloPx.Ink}, ab=({abPx.MaxX},{abPx.Ink}) vs base=({basePx.MaxX},{basePx.Ink})");
+                }
+            }
+        }
+        Check($"Windows.Data.Pdf pixel proof across all {invFonts.Length} fonts (27 BMP + 3 supp individual + 4 supp batches covering all 267 code points): solo ink == 0 and A+inv+B BGRA == AB",
+              renderBad == 0,
+              $"bad={renderBad}" + (renderDetails.Count > 0 ? " | " + string.Join("; ", renderDetails) : ""));
+    });
+
+    await SafeStepAsync("Invisible character scenarios: ZWJ emoji, VS present/missing, solo invisibles, leading U+FEFF, Turkish U+200B, and rotated lines", async () =>
+    {
+        // 1. ZWJ inside emoji / symbol sequence
+        string[] zwjSymbolFonts = { "Segoe UI", "Arial", "Times New Roman", "Courier New", "Consolas" };
+        int zwjOk = 0;
+        foreach (var f in zwjSymbolFonts)
+        {
+            var baseSym = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("\u2665\u2665", f), "zwj-base.pdf");
+            byte[] zwjPdf = MakeSingleLineVectorPdf("\u2665\u200D\u2665", f);
+            int fb = PdfExporter.LastExportFallbackCount;
+            var deep = InspectVectorPdfDeep(zwjPdf);
+            var zwjPx = await RenderPdfPagePixelsAsync(zwjPdf, "zwj-test.pdf");
+            string dec = string.Join("", deep.DecodedPages).TrimEnd('\n');
+            if (fb == 0 && deep.DeepIssues.Count == 0 && deep.TotalSubsetsChecked == 1 && dec == "\u2665\u200D\u2665" &&
+                zwjPx.Bgra.AsSpan().SequenceEqual(baseSym.Bgra))
+                zwjOk++;
+        }
+        // Real surrogate-pair emoji ZWJ sequence (U+1F468 U+200D U+1F4BB) -> no throw, U+200D kept with 0 advance/ink
+        byte[] emojiZwjSegoe = MakeSingleLineVectorPdf("\U0001F468\u200D\U0001F4BB", "Segoe UI");
+        var emojiDeepSegoe = InspectVectorPdfDeep(emojiZwjSegoe);
+        string emojiDecSegoe = string.Join("", emojiDeepSegoe.DecodedPages).TrimEnd('\n');
+        byte[] emojiZwjHelv = MakeSingleLineVectorPdf("\U0001F468\u200D\U0001F4BB", "NonExistentFont_Emoji");
+        var emojiDeepHelv = InspectVectorPdfDeep(emojiZwjHelv);
+        string emojiDecHelv = string.Join("", emojiDeepHelv.DecodedPages).TrimEnd('\n');
+        Check("ZWJ inside emoji/symbol sequences: zero ink/advance, no extra subset, exact ZWJ extraction, no throw",
+              zwjOk == zwjSymbolFonts.Length && emojiDeepSegoe.DeepIssues.Count == 0 && emojiDecSegoe.Contains('\u200D') &&
+              emojiDeepHelv.DeepIssues.Count == 0 && emojiDecHelv == "?\u200D?",
+              $"zwjSym={zwjOk}/{zwjSymbolFonts.Length}, emojiHelv=\"{emojiDecHelv}\"");
+
+        // 2. Variation selector after a char font HAS (Cambria Math U+1D400 + U+E0100, Segoe UI A + U+FE00) and after one it LACKS (Courier New U+0237 + U+FE00 fallback + Segoe UI U+FFF0 + U+FE00)
+        var cmBasePx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("\U0001D400", "Cambria Math"), "vs-cm-base.pdf");
+        byte[] cmVsPdf = MakeSingleLineVectorPdf("\U0001D400\U000E0100", "Cambria Math");
+        var cmVsDeep = InspectVectorPdfDeep(cmVsPdf);
+        var cmVsPx = await RenderPdfPagePixelsAsync(cmVsPdf, "vs-cm-test.pdf");
+        bool cmVsOk = PdfExporter.LastExportFallbackCount == 0 && cmVsDeep.DeepIssues.Count == 0 &&
+                      cmVsDeep.TotalSubsetsChecked == 1 &&
+                      string.Join("", cmVsDeep.DecodedPages).TrimEnd('\n') == "\U0001D400\U000E0100" &&
+                      cmVsPx.Bgra.AsSpan().SequenceEqual(cmBasePx.Bgra);
+
+        int fbVsOk = 0;
+        foreach (var (b, i) in new[] { (false, false), (true, false), (false, true), (true, true) })
+        {
+            var baseFbPx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("A\u0237B", "Courier New", b, i), "vs-fb-base.pdf");
+            byte[] vsFbPdf = MakeSingleLineVectorPdf("A\u0237\uFE00B", "Courier New", b, i);
+            int fb = PdfExporter.LastExportFallbackCount;
+            var deep = InspectVectorPdfDeep(vsFbPdf);
+            var vsFbPx = await RenderPdfPagePixelsAsync(vsFbPdf, "vs-fb-test.pdf");
+            string dec = string.Join("", deep.DecodedPages).TrimEnd('\n');
+            if (fb == 1 && deep.DeepIssues.Count == 0 && deep.TotalSubsetsChecked == 2 &&
+                dec == "A\u0237\uFE00B" && vsFbPx.Bgra.AsSpan().SequenceEqual(baseFbPx.Bgra))
+                fbVsOk++;
+        }
+        var notdefBasePx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("\uFFF0", "Segoe UI"), "vs-nd-base.pdf");
+        byte[] notdefVsPdf = MakeSingleLineVectorPdf("\uFFF0\uFE00", "Segoe UI");
+        var notdefVsDeep = InspectVectorPdfDeep(notdefVsPdf);
+        var notdefVsPx = await RenderPdfPagePixelsAsync(notdefVsPdf, "vs-nd-test.pdf");
+        bool notdefVsOk = notdefVsDeep.DeepIssues.Count == 0 && !notdefVsDeep.AnyNotdefMapped &&
+                          string.Join("", notdefVsDeep.DecodedPages).TrimEnd('\n') == "\uFE00" &&
+                          notdefVsPx.Bgra.AsSpan().SequenceEqual(notdefBasePx.Bgra);
+        Check("Variation selector after present glyph (U+1D400+U+E0100), fallback glyph (Courier New U+0237+U+FE00 x 4 styles), and missing .notdef (U+FFF0+U+FE00): zero ink/advance and exact extraction",
+              cmVsOk && fbVsOk == 4 && notdefVsOk,
+              $"cmVsOk={cmVsOk}, fbVsOk={fbVsOk}/4, notdefVsOk={notdefVsOk}");
+
+        // 3. U+FEFF at start of box & U+200B between two Turkish words & solo-invisible strings
+        int boxTrOk = 0;
+        foreach (var f in testFonts.Concat(new[] { "NonExistentFont_Box" }))
+        {
+            var helloBase = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("Hello", f), "box-base.pdf");
+            byte[] bomPdf = MakeSingleLineVectorPdf("\uFEFFHello", f);
+            var bomDeep = InspectVectorPdfDeep(bomPdf);
+            var bomPx = await RenderPdfPagePixelsAsync(bomPdf, "box-bom.pdf");
+            bool bomOk = bomDeep.DeepIssues.Count == 0 &&
+                         string.Join("", bomDeep.DecodedPages).TrimEnd('\n') == "\uFEFFHello" &&
+                         bomPx.Bgra.AsSpan().SequenceEqual(helloBase.Bgra);
+
+            bool isHelv = f.StartsWith("NonExistent", StringComparison.Ordinal);
+            bool trOk = true;
+            if (!isHelv)
+            {
+                var trBase = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("Sağlıkışık", f), "tr-base.pdf");
+                byte[] trPdf = MakeSingleLineVectorPdf("Sağlık\u200Bışık", f);
+                var trDeep = InspectVectorPdfDeep(trPdf);
+                var trPx = await RenderPdfPagePixelsAsync(trPdf, "tr-inv.pdf");
+                trOk = trDeep.DeepIssues.Count == 0 && PdfExporter.LastExportFallbackCount == 0 &&
+                       string.Join("", trDeep.DecodedPages).TrimEnd('\n') == "Sağlık\u200Bışık" &&
+                       trPx.Bgra.AsSpan().SequenceEqual(trBase.Bgra);
+            }
+
+            const string mixedInv = "\u200B\u200C\u200D\u200E\u200F\u2060\u2064\uFEFF\uFE00\uFE0F\U000E0100\U000E01EF";
+            byte[] soloMixPdf = MakeSingleLineVectorPdf(mixedInv, f);
+            var soloMixDeep = InspectVectorPdfDeep(soloMixPdf);
+            var soloMixPx = await RenderPdfPagePixelsAsync(soloMixPdf, "solo-mix.pdf");
+            bool soloOk = soloMixDeep.DeepIssues.Count == 0 && PdfExporter.LastExportFallbackCount == 0 &&
+                          string.Join("", soloMixDeep.DecodedPages).TrimEnd('\n') == mixedInv &&
+                          soloMixPx.Ink == 0 && soloMixPx.MaxX == -1;
+            if (bomOk && trOk && soloOk) boxTrOk++;
+        }
+        Check("Leading U+FEFF, U+200B between Turkish words (Sağlık\\u200Bışık), and solo mixed invisibles: 0 ink, 0 advance, exact extraction across all fonts + Helvetica",
+              boxTrOk == testFonts.Length + 1,
+              $"passed={boxTrOk}/{testFonts.Length + 1}");
+
+        // 4. Rotated line (including rotated multi-run synthetic oblique in Cambria Math)
+        byte[] rotBasePdf = PdfExporter.CreateVector(new[]
+        {
+            new PdfVectorPage(320, 200, 0, 0, "#FFFFFF", new(), new(), new(),
+                new List<PdfVectorText>
+                {
+                    new(40f, 90f, 16f, "#000000", "Sağlıkışık", "Segoe UI", Angle: 30, CentreX: 160, CentreY: 100),
+                    new(40f, 130f, 16f, "#000000", "Upright Slanted", "Cambria Math",
+                        new List<PdfVectorTextRun>
+                        {
+                            new("Upright ", 16f, "Cambria Math", false, false),
+                            new("Slanted", 16f, "Cambria Math", false, true),
+                        },
+                        Angle: 30, CentreX: 160, CentreY: 100),
+                })
+        });
+        byte[] rotInvPdf = PdfExporter.CreateVector(new[]
+        {
+            new PdfVectorPage(320, 200, 0, 0, "#FFFFFF", new(), new(), new(),
+                new List<PdfVectorText>
+                {
+                    new(40f, 90f, 16f, "#000000", "Sağlık\u200Bışık", "Segoe UI", Angle: 30, CentreX: 160, CentreY: 100),
+                    new(40f, 130f, 16f, "#000000", "Upright\u200B \uFEFFSlanted\U000E0100", "Cambria Math",
+                        new List<PdfVectorTextRun>
+                        {
+                            new("Upright\u200B ", 16f, "Cambria Math", false, false),
+                            new("\uFEFFSlanted\U000E0100", 16f, "Cambria Math", false, true),
+                        },
+                        Angle: 30, CentreX: 160, CentreY: 100),
+                })
+        });
+        var rotBasePx = await RenderPdfPagePixelsAsync(rotBasePdf, "rot-base.pdf");
+        var rotInvPx = await RenderPdfPagePixelsAsync(rotInvPdf, "rot-inv.pdf");
+        var rotInvDeep = InspectVectorPdfDeep(rotInvPdf);
+        string rotDec = string.Join("", rotInvDeep.DecodedPages);
+        Check("Rotated lines (Segoe UI Turkish U+200B + Cambria Math multi-run synthetic oblique with U+200B/U+FEFF/U+E0100): pixel-identical and exact extraction",
+              rotInvDeep.DeepIssues.Count == 0 && PdfExporter.LastExportFallbackCount == 0 &&
+              rotInvPx.Bgra.AsSpan().SequenceEqual(rotBasePx.Bgra) &&
+              rotDec.Contains("Sağlık\u200Bışık") && rotDec.Contains("Upright\u200B \uFEFFSlanted\U000E0100"),
+              $"pixelMatch={rotInvPx.Bgra.AsSpan().SequenceEqual(rotBasePx.Bgra)}, issues={rotInvDeep.DeepIssues.Count}");
+    });
+
     // Real fuzz check: 2,000 random strings across mapped and unmapped fonts -> deep inspector + ToUnicode round-trip per font
     SafeStep("Fuzz check: 2,000 random strings (deep inspector + per-font ToUnicode round-trip)", () =>
     {
@@ -2158,10 +2482,13 @@ try
         {
             'A', 'z', ' ', '\t', '\0', '\x07', '\x1F', '\n', '\r', '\u00A0',
             'ğ', 'ş', 'İ', 'ı', 'è', 'à', '\u0301', '\u0308', '\u0237', '\uFFF0',
+            '\u200B', '\u200C', '\u200D', '\u200E', '\u200F',
+            '\u2060', '\u2062', '\u2064', '\uFEFF', '\uFE00', '\uFE0F',
             '\uD800', '\uDBFF', '\uDC00', '\uDFFF', // lone surrogates (when unpaired)
             '\uD835', '\uDC00', // math bold A surrogate pair when adjacent
             '\uD83D', '\uDE00', // emoji surrogate pair when adjacent
             '\uD801', '\uDF80', // U+10780 surrogate pair when adjacent
+            '\uDB40', '\uDD00', // U+E0100 variation selector supplement when adjacent
             '(', ')', '\\', '<', '>'
         };
 
@@ -2206,12 +2533,13 @@ try
                 {
                     if (isLone) continue;
                     anyEmitted = true;
-                    outSb.Append(cp > 255 ? '?' : (char)cp);
+                    if (IsTargetInvisibleCp(cp)) outSb.Append(char.ConvertFromUtf32(cp));
+                    else outSb.Append(cp > 255 ? '?' : (char)cp);
                 }
                 else
                 {
                     anyEmitted = true;
-                    if (primarySrc.Cmap?.ContainsKey(cp) == true || segoeFbSrc.Cmap?.ContainsKey(cp) == true)
+                    if (IsTargetInvisibleCp(cp) || primarySrc.Cmap?.ContainsKey(cp) == true || segoeFbSrc.Cmap?.ContainsKey(cp) == true)
                         outSb.Append(char.ConvertFromUtf32(cp));
                 }
             }
@@ -2233,7 +2561,7 @@ try
             {
                 if (k + 1 < len && fuzzRng.Next(8) == 0)
                 {
-                    sSb.Append("\uD835\uDC00");
+                    sSb.Append(fuzzRng.Next(2) == 0 ? "\uD835\uDC00" : char.ConvertFromUtf32(0xE0100 + fuzzRng.Next(240)));
                     k++;
                 }
                 else
@@ -2368,6 +2696,8 @@ try
                 new List<PdfVectorTextRun> { new("Bold fallback (Courier New Bold -> SegoeUI-Bold): \u0237", 13f, "Courier New", true, false, "#991111") }),
             new(40f, 315f, 13f, "#115599", "Italic fallback (Courier New Italic -> SegoeUI-Italic): \u0237", "Courier New",
                 new List<PdfVectorTextRun> { new("Italic fallback (Courier New Italic -> SegoeUI-Italic): \u0237", 13f, "Courier New", false, true, "#115599") }),
+            new(40f, 345f, 13f, "#111111", "Invisible kept-on-copy (Consolas): \uFEFFSağlık\u200Bışık \u2665\u200D\u2665 A\uFE00B \U000E0100", "Consolas",
+                new List<PdfVectorTextRun> { new("Invisible kept-on-copy (Consolas): \uFEFFSağlık\u200Bışık \u2665\u200D\u2665 A\uFE00B \U000E0100", 13f, "Consolas", false, false) }),
         };
 
         var samplePage2 = new PdfVectorPage(

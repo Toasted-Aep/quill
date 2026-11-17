@@ -68,6 +68,23 @@ public static class FontSubsetter
         ["segoeui"] = "segoeui.ttf"
     };
 
+    internal static bool IsInvisibleKeepOnCopy(int codePoint) =>
+        (codePoint >= 0x200B && codePoint <= 0x200F) ||
+        (codePoint >= 0x2060 && codePoint <= 0x2064) ||
+        codePoint == 0xFEFF ||
+        (codePoint >= 0xFE00 && codePoint <= 0xFE0F) ||
+        (codePoint >= 0xE0100 && codePoint <= 0xE01EF);
+
+    internal static string ToUtf16Hex(int codePoint)
+    {
+        if (codePoint <= 0xFFFF)
+        {
+            return $"{codePoint:X4}";
+        }
+        string s = char.ConvertFromUtf32(codePoint);
+        return $"{(int)s[0]:X4}{(int)s[1]:X4}";
+    }
+
     public static string? ResolveFontPath(string fontFamily) =>
         ResolveFontPath(fontFamily, bold: false, italic: false);
 
@@ -289,6 +306,11 @@ public static class FontSubsetter
             var ttf = TrueTypeFont.Load(resolved.FilePath, resolved.FaceIndex);
             foreach (var c in chars)
             {
+                if (IsInvisibleKeepOnCopy(c))
+                {
+                    widths[c] = 0;
+                    continue;
+                }
                 ushort gid = ttf.GetGlyphId(c);
                 widths[c] = ttf.GetPdfWidth(gid);
             }
@@ -714,9 +736,15 @@ internal class TrueTypeFont
         var requiredGids = new HashSet<ushort> { 0 };
         var cpToOldGid = new Dictionary<int, ushort>();
         var cpsByOldGid = new Dictionary<ushort, List<int>>();
+        var invisibleCps = new List<int>();
 
         foreach (var cp in distinctCodePoints)
         {
+            if (FontSubsetter.IsInvisibleKeepOnCopy(cp))
+            {
+                invisibleCps.Add(cp);
+                continue;
+            }
             ushort gid = GetGlyphId(cp);
             cpToOldGid[cp] = gid;
             requiredGids.Add(gid);
@@ -749,12 +777,13 @@ internal class TrueTypeFont
         //    (duplicating the outline when multiple code points share one source glyph, e.g. U+0020 and U+00A0),
         //    so ToUnicode never collides on shared spaces.
         var oldToNew = new Dictionary<ushort, ushort> { [0] = 0 };
-        var newToOld = new List<ushort> { 0 };
+        var newToOld = new List<ushort?> { (ushort)0 };
         var cpToNewGid = new Dictionary<int, ushort>();
 
         foreach (var cp in distinctCodePoints)
         {
-            if (cpToOldGid[cp] == 0) cpToNewGid[cp] = 0;
+            if (!FontSubsetter.IsInvisibleKeepOnCopy(cp) && cpToOldGid[cp] == 0)
+                cpToNewGid[cp] = 0;
         }
 
         foreach (var oldGid in requiredGids.Where(g => g != 0).OrderBy(g => g))
@@ -775,6 +804,14 @@ internal class TrueTypeFont
             }
         }
 
+        // Synthesize one empty zero-advance subset GID per distinct invisible-kept-on-copy code point.
+        foreach (var invCp in invisibleCps)
+        {
+            ushort invGid = (ushort)newToOld.Count;
+            newToOld.Add(null);
+            cpToNewGid[invCp] = invGid;
+        }
+
         ushort subsetGlyphCount = (ushort)newToOld.Count;
 
         // 4. Build glyf and loca tables (32-bit loca)
@@ -784,9 +821,8 @@ internal class TrueTypeFont
 
         for (int i = 0; i < subsetGlyphCount; i++)
         {
-            ushort oldGid = newToOld[i];
             newLoca[i] = (uint)newGlyfMs.Position;
-            if (oldGid < _glyphOffsets.Length - 1)
+            if (newToOld[i] is ushort oldGid && oldGid < _glyphOffsets.Length - 1)
             {
                 uint gOff = _glyphOffsets[oldGid];
                 uint gLen = _glyphOffsets[oldGid + 1] - gOff;
@@ -842,9 +878,13 @@ internal class TrueTypeFont
         byte[] hmtxTableBytes = new byte[subsetGlyphCount * 4];
         for (int i = 0; i < subsetGlyphCount; i++)
         {
-            ushort oldGid = newToOld[i];
-            ushort adv = GetAdvanceWidth(oldGid);
-            short lsb = GetLsb(oldGid);
+            ushort adv = 0;
+            short lsb = 0;
+            if (newToOld[i] is ushort oldGid)
+            {
+                adv = GetAdvanceWidth(oldGid);
+                lsb = GetLsb(oldGid);
+            }
             WriteU16(hmtxTableBytes, i * 4, adv);
             WriteI16(hmtxTableBytes, i * 4 + 2, lsb);
         }
@@ -995,32 +1035,20 @@ internal class TrueTypeFont
 
         for (int i = 0; i < subsetGlyphCount; i++)
         {
-            ushort oldGid = newToOld[i];
-            info.GidToWidth[(ushort)i] = GetPdfWidth(oldGid);
+            info.GidToWidth[(ushort)i] = newToOld[i] is ushort oldGid ? GetPdfWidth(oldGid) : 0;
         }
 
         foreach (var cp in distinctCodePoints)
         {
-            ushort oldGid = cpToOldGid[cp];
             ushort newGid = cpToNewGid[cp];
             info.CodePointToGid[cp] = newGid;
-            if (oldGid != 0)
+            if (FontSubsetter.IsInvisibleKeepOnCopy(cp) || cpToOldGid[cp] != 0)
             {
-                info.GidToUnicodeHex[newGid] = ToUtf16Hex(cp);
+                info.GidToUnicodeHex[newGid] = FontSubsetter.ToUtf16Hex(cp);
             }
         }
 
         return info;
-    }
-
-    private static string ToUtf16Hex(int codePoint)
-    {
-        if (codePoint <= 0xFFFF)
-        {
-            return $"{codePoint:X4}";
-        }
-        string s = char.ConvertFromUtf32(codePoint);
-        return $"{(int)s[0]:X4}{(int)s[1]:X4}";
     }
 
     private static byte[] BuildCmapTable(
