@@ -76,6 +76,13 @@
          -p:Negative=T08         PageGround fallback reads PageTheme.Ground (T08)
          -p:Negative=T33         centre dot drops ActivePen colour for Pen tool (T33)
          -p:Negative=T34         face / grain not centred on (Half, Half) (T34)
+         -p:Negative=T24B        ThemeShadow added to _face (T24b)
+         -p:Negative=T25B        filled Ellipse added inside _mark[i] (T25b)
+         -p:Negative=FULLOPACITY DialPenPreview.Build drops full flag on selected translucent pen (M14)
+         -p:Negative=VEILSTROKE  InkSurface.RenderStrokeTo forces veil: true (M18)
+         -p:Negative=MAXWIDTH    InkSurface.MaxStrokeWidth drops Highlighter 2.4f multiplier (M19)
+         -p:Negative=DOCKCOL     ToolWheel.DockColumn returns 0 for right-column docks (M23)
+         -p:Negative=PREVIEWPX   ToolWheel.PreviewPx returns 0 (M24)
 
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/DialProof/DialProof.csproj -c Release [-p:Negative=X]

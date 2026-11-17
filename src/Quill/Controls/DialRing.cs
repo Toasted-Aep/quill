@@ -24,7 +24,7 @@ namespace Quill.Controls;
 /// preview is drawn in black or white, whichever contrasts more with that colour
 /// (<see cref="BestInk"/>). A tool with no colour of its own (eraser, lasso, text,
 /// the commands) lights up in <see cref="ToolLight"/>, a step of the page's own ink
-/// - the builder's choice, parked for the owner.</para>
+/// (owner ruling 2026-11-02).</para>
 ///
 /// <para><b>A pen is shown as its preview, with no outline.</b> The pen's own colour,
 /// on the page-coloured ring: white ink on a white page is therefore invisible, on
@@ -364,7 +364,7 @@ public static class DialRing
     /// a command): the page's ink laid over the page in the least 5% step that stands
     /// <see cref="ToolLightFloor"/> L* off it, opaque. On a white page a light grey
     /// slice with a black glyph; on a black page a dark grey one with a white glyph.
-    /// The builder's choice (the owner's ruling names pens only): parked.</summary>
+    /// Owner ruling 2026-11-02 (accepted the builder's 15 L* page-ink step).</summary>
     public static Color ToolLight(Color ground)
     {
         var back = Face(ground);
