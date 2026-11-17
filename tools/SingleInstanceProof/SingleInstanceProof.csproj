@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\Quill\Services\SingleInstancePolicy.cs" Link="SingleInstancePolicy.cs" />
+    <Compile Include="..\..\src\Quill\SingleInstance.cs" Link="SingleInstance.cs" />
   </ItemGroup>
 
 </Project>

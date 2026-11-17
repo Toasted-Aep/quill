@@ -168,6 +168,7 @@ internal static class SingleInstance
             if (!inst.IsCurrent)
             {
                 var back = AppInstance.FindOrRegisterForKey(oldKey);
+                if (back.IsCurrent && !ReferenceEquals(back, _self)) { back.Activated += OnRedirectedActivation; _self = back; }
                 return;
             }
             _ownKey = newKey;
