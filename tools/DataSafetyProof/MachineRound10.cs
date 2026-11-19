@@ -138,6 +138,8 @@ internal static partial class MachineChecks
         r.FinishGate!.TrySetResult();
         bool decidedInTime = leave != null && leave.Wait(5000);
         r.WaitWorkers();
+        // the take's Decision completes just BEFORE the machine tells the host (both inside its lock): wait for the host's callback
+        MachineRig.Until(() => { lock (r.DecidedCallbacks) return r.DecidedCallbacks.Contains(t); }, 5000);
         RecordingTake? last; lock (r.DecidedCallbacks) last = r.DecidedCallbacks.LastOrDefault();
         check("player reopen (round 9 review MINOR 1): record on P, click Q, click P before the stop has finished - the return asks nothing, the take is decided by the page-switch stop and linked to P, and the window is told to reopen P's player",
               stopping && leave != null && back == null && leavesTake && decidedInTime && ReferenceEquals(last, t) && t.Reason == StopReason.PageSwitch && t.Outcome == TakeOutcome.Committed &&
