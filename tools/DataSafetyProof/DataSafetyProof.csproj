@@ -897,6 +897,57 @@
     <MutateFile Condition="'$(Control)' == 'm9nextinuse2'" Source="$(AudioSrc)" Dest="$(AudioMut)"
                 Find="if (!HasAudioContent(p) &amp;&amp; !inUse(p)) return p;"
                 Replace="if (!HasAudioContent(p)) return p;" />
+    <MutateFile Condition="'$(Control)' == 'r10overlapclear'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="finally { lock (_lock) _deletes.Remove(within); }"
+                Replace="finally { lock (_lock) _deletes.Clear(); }" />
+    <MutateFile Condition="'$(Control)' == 'r10throwfalse'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="try { if (within(page)) return true; } catch { return true; }"
+                Replace="try { if (within(page)) return true; } catch { }" />
+    <MutateFile Condition="'$(Control)' == 'r10pendingsilent'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (DeletePendingLocked(page)) return RefuseBeginLocked();"
+                Replace="if (DeletePendingLocked(page)) { Say(StillFinishing); return Task.CompletedTask; }" />
+    <MutateFile Condition="'$(Control)' == 'r10pendingold'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (DeletePendingLocked(page)) return RefuseBeginLocked();"
+                Replace="if (DeletePendingLocked(page)) { RenderLocked(); return Task.CompletedTask; }" />
+    <MutateFile Condition="'$(Control)' == 'r10orphanbegin'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (_orphan != null) return RefuseBeginLocked();"
+                Replace="if (_orphan != null) return BeginLocked(page);" />
+    <MutateFile Condition="'$(Control)' == 'r10pathinusenone'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="_host.PathFor(page, p =&gt; _writing.Contains(p))"
+                Replace="_host.PathFor(page, p =&gt; false)" />
+    <MutateFile Condition="'$(Control)' == 'r10lateorphan'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="            else EndDeviceJobLocked(t);&#10;            return;"
+                Replace="            else { }&#10;            return;" />
+    <MutateFile Condition="'$(Control)' == 'r10nosecondlook'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t2 != null &amp;&amp; within(t2.Page))"
+                Replace="if (t2 != null &amp;&amp; within(t2.Page) &amp;&amp; stop2 != null)" />
+    <MutateFile Condition="'$(Control)' == 'r10secondnowait'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (!ReferenceEquals(second, stop2)) return DeleteRun.StopUndecided;"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'r10reopennoswitch'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="reason is StopReason.Button or StopReason.MicLost or StopReason.PageSwitch &amp;&amp; takePage != null"
+                Replace="reason is StopReason.Button or StopReason.MicLost &amp;&amp; takePage != null" />
+    <MutateFile Condition="'$(Control)' == 'r10reopenanypage'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="takePage != null &amp;&amp; ReferenceEquals(takePage, shown);"
+                Replace="takePage != null;" />
+    <MutateFile Condition="'$(Control)' == 'r10withinnb'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case Notebook nb: return p =&gt; nb.Sections.Any(s =&gt; s.Pages.Contains(p));"
+                Replace="case Notebook nb: return p =&gt; false;" />
+    <MutateFile Condition="'$(Control)' == 'r10withinsec'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case Section sec: return p =&gt; sec.Pages.Contains(p);"
+                Replace="case Section sec: return p =&gt; true;" />
+    <MutateFile Condition="'$(Control)' == 'r10withinpg'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case NotePage pg: return p =&gt; ReferenceEquals(p, pg);"
+                Replace="case NotePage pg: return p =&gt; !ReferenceEquals(p, pg);" />
+    <MutateFile Condition="'$(Control)' == 'r10ownernb'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case Notebook nb: return library.Notebooks.Contains(nb) ? nb : null;"
+                Replace="case Notebook nb: return nb;" />
+    <MutateFile Condition="'$(Control)' == 'r10ownersec'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case Section sec: return library.Notebooks.FirstOrDefault(n =&gt; n.Sections.Contains(sec));"
+                Replace="case Section sec: return library.Notebooks.FirstOrDefault();" />
+    <MutateFile Condition="'$(Control)' == 'r10ownerpg'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case NotePage pg: return library.Notebooks.FirstOrDefault(n =&gt; n.Sections.Any(s =&gt; s.Pages.Contains(pg)));"
+                Replace="case NotePage pg: return library.Notebooks.FirstOrDefault();" />
   </Target>
 
 </Project>

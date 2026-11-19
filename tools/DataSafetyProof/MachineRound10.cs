@@ -99,6 +99,30 @@ internal static partial class MachineChecks
               began && hooked && tX != null && outcome == DeleteRun.Deleted && calls == 1 && xDecidedAtCall && xLinkedAtCall && tX.Reason == StopReason.PageDelete && tX.Outcome == TakeOutcome.Committed,
               $"began {began}, hooked {hooked}, {outcome}, calls {calls}, B's take decided at the call {xDecidedAtCall}, linked {xLinkedAtCall}, reason {tX?.Reason}");
         check("delete road, second look: nothing is left recording and nothing pending", r.M.Current == null && !r.M.DeletePending && r.M.Phase == TakePhase.Idle);
+
+        // ...and when that second take is NOT decided in time, nothing is moved: the callback is never called
+        var r2 = new MachineRig(Path.Combine(scratch, "r10-second-hung")) { FinishGate = Gate() };
+        r2.M.Press(r2.PageA).Sync(); r2.WaitPhase(TakePhase.Recording);
+        var tA2 = r2.M.Current!;
+        var gateA2 = r2.FinishGate!;
+        var moved2 = new HashSet<NotePage> { r2.PageA };
+        TaskCompletionSource? gateX2 = null; bool hooked2 = false;
+        r2.OnDecided = t =>
+        {
+            if (hooked2 || !ReferenceEquals(t, tA2)) return;
+            hooked2 = true;
+            gateX2 = Gate(); r2.FinishGate = gateX2;             // this take's finish hangs
+            r2.M.Press(r2.PageB);
+            moved2.Add(r2.PageB);
+        };
+        int calls2 = 0;
+        var run2 = r2.M.RunDeleteAsync(p => moved2.Contains(p), 600, () => { calls2++; return true; });
+        MachineRig.Until(() => Volatile.Read(ref r2.FinishCalls) == 1, 5000);
+        gateA2.TrySetResult();
+        var out2 = run2.Sync();
+        gateX2?.TrySetResult(); r2.WaitWorkers();
+        check("delete road, second look: a take that began on a moved page and is not decided in time (its finish hangs) refuses the delete - the callback is NEVER called",
+              hooked2 && out2 == DeleteRun.StopUndecided && calls2 == 0, $"hooked {hooked2}, {out2}, calls {calls2}");
     }
 
     /// <summary>Round 9 review MINOR 1: record on P, click Q, click P again before the stop finishes.</summary>
