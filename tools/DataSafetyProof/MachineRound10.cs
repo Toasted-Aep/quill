@@ -36,10 +36,12 @@ internal static partial class MachineChecks
         check("overlapping deletes (OWNER RULING 2026-11-19; MINOR 6, rm14): that refused press says the busy line, once, and RENDERS (the button and the dot are written off, so the Record toggle pops back up)",
               pressReturned && r.Ui.Status == TakeMachine.BusyStatus && r.Ui.StatusSerial == serialBefore + 1 && r.ViewCount >= viewsBefore + 1 && !r.Ui.ButtonOn && !r.Ui.DotRecording,
               $"status {r.Ui.Status}, serial {serialBefore}->{r.Ui.StatusSerial}, renders {viewsBefore}->{r.ViewCount}, button {r.Ui.ButtonOn}");
-        r.M.Press(r.PageB).Sync(); r.WaitPhase(TakePhase.Recording);
-        var tB = r.M.Current!;
-        check("overlapping deletes: the page of the delete that FINISHED is free again - a Record press on it begins its take while A is still pending", tB.Page == r.PageB && r.M.DeletePending);
-        r.M.Press(r.PageB).Sync(); tB.Decision.Sync(); r.WaitWorkers();
+        if (r.M.Current != null) { r.M.Press(r.PageA).Wait(3000); r.M.Current?.Decision.Wait(3000); r.WaitWorkers(); }   // (only when the check above is red: a take that began on A's page is ended)
+        var pressB2 = r.M.Press(r.PageB);
+        bool bUp = pressB2.Wait(3000) && MachineRig.Until(() => r.M.Phase == TakePhase.Recording, 3000);
+        var tB = r.M.Current;
+        check("overlapping deletes: the page of the delete that FINISHED is free again - a Record press on it begins its take while A is still pending", bUp && tB != null && tB.Page == r.PageB && r.M.DeletePending);
+        if (tB != null) { r.M.Press(r.PageB).Wait(3000); tB.Decision.Wait(3000); r.WaitWorkers(); }
         relA.Set();
         var outA = runA.Sync();
         bool pendingGone = !r.M.DeletePending;
