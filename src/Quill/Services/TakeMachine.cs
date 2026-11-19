@@ -216,7 +216,7 @@ public sealed class TakeMachine
             {
                 if (page == null) { RenderLocked(); return Task.CompletedTask; }
                 if (_visitScopes > 0) { Say(ExportBusyStatus); RenderLocked(); return Task.CompletedTask; }   // the page on screen is only visited, never recorded on
-                if (DeletePendingLocked(page)) { RenderLocked(); return Task.CompletedTask; }   // round 9 (M1, m1): this page is on its way to the trash
+                if (DeletePendingLocked(page)) return RefuseBeginLocked();                    // round 9 (M1, m1), round 10 (OWNER RULING 2026-11-19): this page is on its way to the trash: the busy line, and a render
                 if (_orphan != null) return RefuseBeginLocked();                              // round 9 (m3): an earlier start is not released yet
                 return BeginLocked(page);
             }
@@ -282,6 +282,19 @@ public sealed class TakeMachine
                 var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));
                 if (!ReferenceEquals(first, stop)) return DeleteRun.StopUndecided;
             }
+            // Round 10 (round 9 review MINOR 7): a second look, right before the move. During the wait a take can have begun on a page that
+            // is now one of the pages moved (a "Move to..." into the section being deleted): it is stopped and decided too, never trashed live.
+            Task? stop2 = null;
+            lock (_lock)
+            {
+                var t2 = _current;
+                if (t2 != null && within(t2.Page)) { RequestStopLocked(t2, StopReason.PageDelete); stop2 = t2.Decision; }
+            }
+            if (stop2 != null)
+            {
+                var second = await Task.WhenAny(stop2, Task.Delay(timeoutMs));
+                if (!ReferenceEquals(second, stop2)) return DeleteRun.StopUndecided;
+            }
             return delete() ? DeleteRun.Deleted : DeleteRun.DeleteRefused;
         }
         finally { lock (_lock) _deletes.Remove(within); }
@@ -326,6 +339,14 @@ public sealed class TakeMachine
             return t.Decision;
         }
     }
+
+    /// <summary>Round 10 (round 9 review MINOR 1): true when the window must reopen the player of the page on screen after a take was decided.
+    /// An ordinary stop (the Record button, the microphone lost) always did. A PAGE-SWITCH stop does too when the user has come back to the
+    /// take's own page before the stop finished (click Q, then P again): that return asked nothing (round 9, R1) and the switch's own tail
+    /// was overtaken, so without this the new take was linked but the player was never reopened. A switch that stays on another page does
+    /// not (that page's tail does the player work).</summary>
+    public static bool ReopensPlayerAfter(StopReason? reason, NotePage? takePage, NotePage? shown)
+        => reason is StopReason.Button or StopReason.MicLost or StopReason.PageSwitch && takePage != null && ReferenceEquals(takePage, shown);
 
     /// <summary>Round 9 (R1): true when a take is starting, recording or stopping AND the page shown now is one the take is not left by - an
     /// export's programmatic visit, or the take's own page. The window's page-switch tail then leaves the player, the timer and the recorder's
@@ -693,6 +714,38 @@ public sealed class TakeMachine
         bool on = t.Phase == TakePhase.Recording || (t.Phase == TakePhase.Starting && !t.StopRequested);
         TimeSpan elapsed = t.Phase == TakePhase.Recording ? DateTime.UtcNow - t.StartedUtc : t.Phase == TakePhase.Stopping ? t.Frozen : TimeSpan.Zero;
         return new TakeView(t.Phase, on, t.DeviceRunning, t.DeviceRunning ? t.StartTicks : null, elapsed, _status, _statusSerial);
+    }
+}
+
+/// <summary>Round 10 (round 9 review MINOR 3 and 13; OWNER RULING 2026-11-19, locked notebooks): what a delete or a move touches, as plain functions
+/// over the library model, so the harness drives the very code the window runs. <see cref="Within"/> names the pages an item moves to the trash
+/// (the pages the machine stops a take on and refuses a Record press on); <see cref="OwnerNow"/> names the notebook that holds the item NOW (the
+/// notebook whose lock the window asks about before a delete or a move out of it).</summary>
+public static class ItemScope
+{
+    /// <summary>The pages a delete of <paramref name="item"/> (a Notebook, a Section or a NotePage) moves; null for anything else.</summary>
+    public static Func<NotePage, bool>? Within(object item)
+    {
+        switch (item)
+        {
+            case Notebook nb: return p => nb.Sections.Any(s => s.Pages.Contains(p));
+            case Section sec: return p => sec.Pages.Contains(p);
+            case NotePage pg: return p => ReferenceEquals(p, pg);
+            default: return null;
+        }
+    }
+
+    /// <summary>The notebook that holds <paramref name="item"/> in <paramref name="library"/> right now (a notebook is its own owner); null when
+    /// the item is in none (already trashed, or not a library item).</summary>
+    public static Notebook? OwnerNow(Library library, object item)
+    {
+        switch (item)
+        {
+            case Notebook nb: return library.Notebooks.Contains(nb) ? nb : null;
+            case Section sec: return library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
+            case NotePage pg: return library.Notebooks.FirstOrDefault(n => n.Sections.Any(s => s.Pages.Contains(pg)));
+            default: return null;
+        }
     }
 }
 

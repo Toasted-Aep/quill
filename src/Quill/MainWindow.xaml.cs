@@ -4347,6 +4347,16 @@ public sealed partial class MainWindow : Window
         return await dlg.ShowAsync() == ContentDialogResult.Primary && box.Password.Length > 0 ? box.Password : null;
     }
 
+    /// <summary>Round 10 (OWNER RULING 2026-11-19, locked notebooks, "ask everywhere"): the unlock prompt the app already has, for the notebook that
+    /// holds <paramref name="item"/> (a notebook, a section or a page) NOW. Every delete (the tree's and the gallery's, of a page, a section and a
+    /// notebook) and every "Move to..." out of a notebook asks this first, before anything is stopped or moved. False (cancelled, or a wrong
+    /// password): the command does nothing at all.</summary>
+    private async Task<bool> EnsureItemUnlockedAsync(object item)
+    {
+        var nb = ItemScope.OwnerNow(_library, item);
+        return nb == null || await EnsureUnlockedAsync(nb);
+    }
+
     private async Task<bool> EnsureUnlockedAsync(Notebook nb)
     {
         if (nb.PasswordHash == null || _unlockedNotebooks.Contains(nb.Id)) return true;
@@ -4669,6 +4679,7 @@ public sealed partial class MainWindow : Window
     {
         var content = _selNode?.Content;
         if (content == null) { ShowStatus("Select an item in the tree first."); return; }
+        if (!await EnsureItemUnlockedAsync(content)) return;   // round 10 (OWNER RULING 2026-11-19): a locked notebook asks to unlock first
 
         switch (content)
         {
@@ -4801,6 +4812,7 @@ public sealed partial class MainWindow : Window
             var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
             var targets = _library.Notebooks.Where(n => !ReferenceEquals(n, owner)).ToList();
             if (targets.Count == 0) { ShowStatus("There's no other notebook to move this section into."); return; }
+            if (owner != null && !await EnsureUnlockedAsync(owner)) return;   // round 10 (OWNER RULING 2026-11-19): out of a locked notebook asks to unlock first
             int pick = await PickFromAsync("Move section to notebook", targets.Select(n => n.Name).ToList());
             if (pick < 0) return;
             owner?.Sections.Remove(sec);
@@ -4812,12 +4824,13 @@ public sealed partial class MainWindow : Window
         }
         else if (content is NotePage pg)
         {
-            var (_, curSec) = FindContext(pg);
+            var (curNb, curSec) = FindContext(pg);
             var dests = _library.Notebooks
                 .SelectMany(n => n.Sections.Select(s => (Nb: n, Sec: s)))
                 .Where(t => !ReferenceEquals(t.Sec, curSec))
                 .ToList();
             if (dests.Count == 0) { ShowStatus("There's no other section to move this page into."); return; }
+            if (curNb != null && !await EnsureUnlockedAsync(curNb)) return;   // round 10 (OWNER RULING 2026-11-19): out of a locked notebook asks to unlock first
             int pick = await PickFromAsync("Move page to section",
                 dests.Select(t => $"{t.Nb.Name} ▸ {t.Sec.Name}").ToList());
             if (pick < 0) return;
@@ -5730,6 +5743,7 @@ public sealed partial class MainWindow : Window
             var delSec = new MenuFlyoutItem { Text = "Delete section…" };
             delSec.Click += async (_, _) =>
             {
+                if (!await EnsureItemUnlockedAsync(s0)) return;   // round 10 (OWNER RULING 2026-11-19)
                 if (!await ConfirmAsync($"Move section “{s0.Name}” and all its pages to the trash?")) return;
                 await DeleteThroughRecorderAsync(s0, () =>
                 {
@@ -5849,6 +5863,7 @@ public sealed partial class MainWindow : Window
         var del = new MenuFlyoutItem { Text = "Delete page…" };
         del.Click += async (_, _) =>
         {
+            if (!await EnsureItemUnlockedAsync(pg)) return;   // round 10 (OWNER RULING 2026-11-19)
             if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
             await DeleteThroughRecorderAsync(pg, () =>
             {
@@ -12869,7 +12884,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private void AfterTakeDecided(RecordingTake take)
     {
         if (_windowClosing) return;
-        if (take.Reason is StopReason.Button or StopReason.MicLost && ReferenceEquals(take.Page, _curPage))
+        // Round 10 (round 9 review MINOR 1): also a page-switch stop when the user came back to the take's own page before it finished
+        if (TakeMachine.ReopensPlayerAfter(take.Reason, take.Page, _curPage))
             SyncAudioPlaybackStateForCurrentPage();
     }
 
@@ -12885,19 +12901,19 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// must never be trashed with its take still on the way).</summary>
     private async Task DeleteThroughRecorderAsync(object item, Action whenTrashed)
     {
-        Func<NotePage, bool> within;
+        // Round 10 (round 9 review MINOR 3): which pages the delete moves is ItemScope.Within, a plain function the harness drives
+        var within = ItemScope.Within(item);
+        if (within == null) return;
         Func<bool> move;
         string name;
         switch (item)
         {
             case Notebook nb:
                 name = nb.Name;
-                within = p => nb.Sections.Any(s => s.Pages.Contains(p));
-                move = () => LibraryStore.DeleteNotebook(_library, nb);
+                move = () => !_library.Notebooks.Contains(nb) || LibraryStore.DeleteNotebook(_library, nb);   // round 10 (MINOR 8): already in the trash is not a failure
                 break;
             case Section sec:
                 name = sec.Name;
-                within = p => sec.Pages.Contains(p);
                 move = () =>
                 {
                     var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
@@ -12906,7 +12922,6 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 break;
             case NotePage pg:
                 name = pg.Name;
-                within = p => ReferenceEquals(p, pg);
                 move = () =>
                 {
                     var (owner, parent) = FindContext(pg);
