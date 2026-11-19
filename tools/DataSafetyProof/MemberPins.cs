@@ -44,6 +44,11 @@
 // the tree's DeleteItem_Click and the gallery's three delete commands are pinned with it; StopRecordingBeforeDeleteAsync is gone), the page-switch tail
 // tells the machine which page is shown (SyncAudioPlaybackStateForCurrentPage), CreateTakeMachine hands the machine's in-use test to the name picker
 // (AudioRecorder.NextTakePath, the in-use overload), and the real start looks at its file a second time (StartCoreAsync). Those pins are regenerated.
+
+//
+// Round 10 (the round 9 review: MINOR 1, 3, 8, 13 and the owner's rulings of 2026-11-19): the page-switch tail's player reopening (AfterTakeDecided), the one road
+// (DeleteThroughRecorderAsync: its pages now come from ItemScope.Within), the tree's Delete and the gallery's Delete page and Delete section (each asks to unlock
+// first), the unlock helper (EnsureItemUnlockedAsync) and the tree's Move to (MoveTo_Click) are pinned or re-pinned here.
 namespace Quill.Tools;
 
 internal static class MemberPins
@@ -311,26 +316,27 @@ internal static class MemberPins
     private void AfterTakeDecided(RecordingTake take)
     {
         if (_windowClosing) return;
-        if (take.Reason is StopReason.Button or StopReason.MicLost && ReferenceEquals(take.Page, _curPage))
+        // Round 10 (round 9 review MINOR 1): also a page-switch stop when the user came back to the take's own page before it finished
+        if (TakeMachine.ReopensPlayerAfter(take.Reason, take.Page, _curPage))
             SyncAudioPlaybackStateForCurrentPage();
     }
 """),
         new Pin("MainWindow.DeleteThroughRecorderAsync (round 9, review M1: THE ONE ROAD of every delete - the only caller of LibraryStore.Delete*, one callback to the machine: the move, then the command's tail)", "src/Quill/MainWindow.xaml.cs", "private async Task DeleteThroughRecorderAsync(object item, Action whenTrashed)", """
     private async Task DeleteThroughRecorderAsync(object item, Action whenTrashed)
     {
-        Func<NotePage, bool> within;
+        // Round 10 (round 9 review MINOR 3): which pages the delete moves is ItemScope.Within, a plain function the harness drives
+        var within = ItemScope.Within(item);
+        if (within == null) return;
         Func<bool> move;
         string name;
         switch (item)
         {
             case Notebook nb:
                 name = nb.Name;
-                within = p => nb.Sections.Any(s => s.Pages.Contains(p));
-                move = () => LibraryStore.DeleteNotebook(_library, nb);
+                move = () => !_library.Notebooks.Contains(nb) || LibraryStore.DeleteNotebook(_library, nb);   // round 10 (MINOR 8): already in the trash is not a failure
                 break;
             case Section sec:
                 name = sec.Name;
-                within = p => sec.Pages.Contains(p);
                 move = () =>
                 {
                     var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
@@ -339,7 +345,6 @@ internal static class MemberPins
                 break;
             case NotePage pg:
                 name = pg.Name;
-                within = p => ReferenceEquals(p, pg);
                 move = () =>
                 {
                     var (owner, parent) = FindContext(pg);
@@ -364,6 +369,7 @@ internal static class MemberPins
     {
         var content = _selNode?.Content;
         if (content == null) { ShowStatus("Select an item in the tree first."); return; }
+        if (!await EnsureItemUnlockedAsync(content)) return;   // round 10 (OWNER RULING 2026-11-19): a locked notebook asks to unlock first
 
         switch (content)
         {
@@ -393,6 +399,57 @@ internal static class MemberPins
         });
     }
 """),
+        new Pin("MainWindow.EnsureItemUnlockedAsync (round 10, OWNER RULING 2026-11-19: the app's own unlock prompt, for the notebook that holds a delete's item or a move's source NOW)", "src/Quill/MainWindow.xaml.cs", "private async Task<bool> EnsureItemUnlockedAsync(object item)", """
+    private async Task<bool> EnsureItemUnlockedAsync(object item)
+    {
+        var nb = ItemScope.OwnerNow(_library, item);
+        return nb == null || await EnsureUnlockedAsync(nb);
+    }
+"""),
+        new Pin("MainWindow.MoveTo_Click (round 10, OWNER RULING 2026-11-19: out of a locked notebook asks to unlock before the destinations are offered)", "src/Quill/MainWindow.xaml.cs", "private async void MoveTo_Click(object sender, RoutedEventArgs e)", """
+    private async void MoveTo_Click(object sender, RoutedEventArgs e)
+    {
+        var content = _selNode?.Content;
+        if (content is Section sec)
+        {
+            var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
+            var targets = _library.Notebooks.Where(n => !ReferenceEquals(n, owner)).ToList();
+            if (targets.Count == 0) { ShowStatus("There's no other notebook to move this section into."); return; }
+            if (owner != null && !await EnsureUnlockedAsync(owner)) return;   // round 10 (OWNER RULING 2026-11-19): out of a locked notebook asks to unlock first
+            int pick = await PickFromAsync("Move section to notebook", targets.Select(n => n.Name).ToList());
+            if (pick < 0) return;
+            owner?.Sections.Remove(sec);
+            targets[pick].Sections.Add(sec);
+            BuildTree();
+            RefreshCrumb();
+            ScheduleSave();
+            ShowStatus($"Moved section “{sec.Name}” to “{targets[pick].Name}”.");
+        }
+        else if (content is NotePage pg)
+        {
+            var (curNb, curSec) = FindContext(pg);
+            var dests = _library.Notebooks
+                .SelectMany(n => n.Sections.Select(s => (Nb: n, Sec: s)))
+                .Where(t => !ReferenceEquals(t.Sec, curSec))
+                .ToList();
+            if (dests.Count == 0) { ShowStatus("There's no other section to move this page into."); return; }
+            if (curNb != null && !await EnsureUnlockedAsync(curNb)) return;   // round 10 (OWNER RULING 2026-11-19): out of a locked notebook asks to unlock first
+            int pick = await PickFromAsync("Move page to section",
+                dests.Select(t => $"{t.Nb.Name} ▸ {t.Sec.Name}").ToList());
+            if (pick < 0) return;
+            curSec?.Pages.Remove(pg);
+            dests[pick].Sec.Pages.Add(pg);
+            BuildTree();
+            RefreshCrumb();
+            ScheduleSave();
+            ShowStatus($"Moved page “{pg.Name}” to “{dests[pick].Sec.Name}”.");
+        }
+        else
+        {
+            ShowStatus("Select a section or a page to move it elsewhere.");
+        }
+    }
+"""),
         new Pin("MainWindow gallery: Delete notebook (round 9: unlocks, confirms, then takes the one road)", "src/Quill/MainWindow.xaml.cs", "delItem.Click += async (_, _) =>", """
         delItem.Click += async (_, _) =>
         {
@@ -411,6 +468,7 @@ internal static class MemberPins
         new Pin("MainWindow gallery: Delete section (round 9: confirms, then takes the one road)", "src/Quill/MainWindow.xaml.cs", "delSec.Click += async (_, _) =>", """
             delSec.Click += async (_, _) =>
             {
+                if (!await EnsureItemUnlockedAsync(s0)) return;   // round 10 (OWNER RULING 2026-11-19)
                 if (!await ConfirmAsync($"Move section “{s0.Name}” and all its pages to the trash?")) return;
                 await DeleteThroughRecorderAsync(s0, () =>
                 {
@@ -423,6 +481,7 @@ internal static class MemberPins
         new Pin("MainWindow gallery: Delete page (round 9: confirms, then takes the one road)", "src/Quill/MainWindow.xaml.cs", "del.Click += async (_, _) =>", """
         del.Click += async (_, _) =>
         {
+            if (!await EnsureItemUnlockedAsync(pg)) return;   // round 10 (OWNER RULING 2026-11-19)
             if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
             await DeleteThroughRecorderAsync(pg, () =>
             {

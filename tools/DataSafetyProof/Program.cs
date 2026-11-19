@@ -3191,6 +3191,31 @@ Run("pins", () =>
           audioRec.IndexOf("await _mediaCapture.InitializeAsync(settings)", StringComparison.Ordinal) < audioRec.IndexOf("        if (HasAudioContent(filePath))\n        {\n            try { Cleanup(); } catch { }", StringComparison.Ordinal) &&
           audioRec.IndexOf("        if (HasAudioContent(filePath))\n        {\n            try { Cleanup(); } catch { }", StringComparison.Ordinal) < audioRec.IndexOf("var file = await StorageFile.GetFileFromPathAsync(filePath)", StringComparison.Ordinal) &&
           Count(main, "return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);") == 1 && Count(main, "NextTakePath(") == 1 && Count(main, "PathFor = (page, inUse) =>") == 1);
+    // ROUND 10 (the round 9 review MINOR 1, 8, 13; OWNER RULING 2026-11-19, locked notebooks "ask everywhere"). The unlock question is the window's own UI and
+    // cannot run headless: this is a STRUCTURE check (text), the owner's screen run is the wiring gate. Every delete asks BEFORE its confirmation and so BEFORE
+    // the road stops a recording; every "Move to..." out of a notebook asks before it offers the destinations; the prompt is the one the app already has.
+    {
+        string Seg(string from, string to) { int a = main.IndexOf(from, StringComparison.Ordinal); if (a < 0) return ""; int z = main.IndexOf(to, a + from.Length, StringComparison.Ordinal); return z < 0 ? "" : main.Substring(a, z - a); }
+        bool AskBefore(string seg, string ask, string then) { int i = seg.IndexOf(ask, StringComparison.Ordinal), j = seg.IndexOf(then, StringComparison.Ordinal); return seg.Length > 0 && Count(seg, ask) == 1 && i >= 0 && j > i; }
+        var treeDel = Seg("private async void DeleteItem_Click(object sender, RoutedEventArgs e)", "// Order notebooks / sections / pages by creation date.");
+        var galSec = Seg("delSec.Click += async (_, _) =>", "secFly.Items.Add(delSec);");
+        var galPg = Seg("del.Click += async (_, _) =>", "fly.Items.Add(del);");
+        var galNb = Seg("delItem.Click += async (_, _) =>", "fly.Items.Add(delItem);");
+        var mvSec = Seg("private async void MoveTo_Click(object sender, RoutedEventArgs e)", "else if (content is NotePage pg)");
+        var mvPg = Seg("else if (content is NotePage pg)", "Select a section or a page to move it elsewhere.");
+        Check("structure round 10 (OWNER RULING 2026-11-19; round 9 review MINOR 13): all six delete commands ask to unlock the notebook that holds the item BEFORE they confirm (and so before the road stops a recording): the tree's Delete (one handler for a page, a section and a notebook), the gallery's Delete page, Delete section and Delete notebook",
+              AskBefore(treeDel, "EnsureItemUnlockedAsync(content)", "ConfirmAsync(") && AskBefore(galSec, "EnsureItemUnlockedAsync(s0)", "ConfirmAsync(") &&
+              AskBefore(galPg, "EnsureItemUnlockedAsync(pg)", "ConfirmAsync(") && AskBefore(galNb, "EnsureUnlockedAsync(nb)", "ConfirmAsync(") &&
+              Count(treeDel, "await DeleteThroughRecorderAsync(content") == 1 && Count(galSec, "await DeleteThroughRecorderAsync(s0") == 1 && Count(galPg, "await DeleteThroughRecorderAsync(pg") == 1 && Count(galNb, "await DeleteThroughRecorderAsync(nb") == 1);
+        Check("structure round 10 (OWNER RULING 2026-11-19): \"Move to...\" a section out of its notebook and a page out of its section's notebook ask to unlock that notebook before the destinations are offered",
+              AskBefore(mvSec, "EnsureUnlockedAsync(owner)", "PickFromAsync(\"Move section to notebook\"") && AskBefore(mvPg, "EnsureUnlockedAsync(curNb)", "PickFromAsync(\"Move page to section\""));
+        Check("structure round 10 (OWNER RULING 2026-11-19): the ask reuses the app's one unlock prompt - the helper finds the owner with ItemScope.OwnerNow and calls EnsureUnlockedAsync, whose prompt text is the old one (no new wording)",
+              Count(main, "private async Task<bool> EnsureItemUnlockedAsync(object item)") == 1 && Count(main, "ItemScope.OwnerNow(_library, item)") == 1 && Count(main, "private async Task<bool> EnsureUnlockedAsync(Notebook nb)") == 1 &&
+              Count(main, " is locked\")") == 1 && Count(main, "PromptPasswordAsync(") == 4 /* the declaration + lock, unlock, ask */);
+        Check("structure round 10 (round 9 review MINOR 1, 3, 8): the window reopens the player through TakeMachine.ReopensPlayerAfter (no reason test of its own), and the road takes the pages a delete moves from ItemScope.Within",
+              Count(main, "if (TakeMachine.ReopensPlayerAfter(take.Reason, take.Page, _curPage))") == 1 && Count(main, "TakeMachine.ReopensPlayerAfter(") == 1 && Count(main, "take.Reason is StopReason") == 0 &&
+              Count(main, "var within = ItemScope.Within(item);") == 1 && Count(main, "ItemScope.Within(") == 1 && Count(main, "!_library.Notebooks.Contains(nb) || LibraryStore.DeleteNotebook(_library, nb)") == 1);
+    }
     // ROUND 6 (review major K74). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
     Check("pin round 8 (OWNER RULING 2026-11-11; second audit F4): the three export loops (PDF/SVG/HTML, section PNGs, Markdown) each hold a programmatic-visit scope BEFORE their first visit and until after their visit back (a using declaration in the method, so it ends after the finally), and no other code holds one; every SwitchToPage caller is classified (the 24 mentions are the declaration, 3 programmatic loops with 6 calls, and user navigations - listed in 62.20)",
           Count(main, "using var visits = _rec.BeginProgrammaticVisits();") == 3 && Count(main, "_rec.BeginProgrammaticVisits()") == 3 &&
@@ -3871,6 +3896,30 @@ Run("round 9 (review m4, probes P4 and P5): a new take never gets a file an earl
 Run("round 9 (review m5, reviewer mutant rv_m17): a take decided on its own while a shutdown waits is not judged twice - by behaviour", () =>
 {
     MachineChecks.DecidedOnItsOwn(Path.Combine(scratch, "m9-own"), Check);
+});
+
+// ---------------------------------------------------------------------------
+// ROUND 10 OF THE FOLLOW-UP (the round 9 review, rv9\verdict.md; OWNER RULINGS 2026-11-19): MachineRound10.cs. The window's side (the unlock asks, the
+// player reopening) is held by the STRUCTURE checks in the pins section and by the owner's screen run; its decisions are driven here.
+// ---------------------------------------------------------------------------
+Run("round 10 (review MINOR 5 and 6, rm12 / rm13 / rm14; OWNER RULING 2026-11-19): two deletes at once - a Record press on a page of a delete that is still under way begins nothing, says the busy line and renders, also when the delete's page test throws", () =>
+{
+    MachineChecks.OverlapDeletes(Path.Combine(scratch, "m10-overlap"), Check);
+});
+
+Run("round 10 (review MINOR 7): the delete road looks a second time - a take that began on a page moved into the delete during the first stop is decided before anything is moved", () =>
+{
+    MachineChecks.SecondLook(Path.Combine(scratch, "m10-second"), Check);
+});
+
+Run("round 10 (review MINOR 1): record on P, click Q, click P again before the stop finishes - the page-switch stop reopens P's player once the take is decided", () =>
+{
+    MachineChecks.PlayerReopen(Path.Combine(scratch, "m10-reopen"), Check);
+});
+
+Run("round 10 (review MINOR 3; OWNER RULING 2026-11-19): the pages a delete moves and the notebook that holds an item NOW, on real library objects, and the road driven with them", () =>
+{
+    MachineChecks.ItemScopes(Path.Combine(scratch, "m10-scope"), Check);
 });
 
 Run("round 8 (audit F4b; ORCHESTRATOR DEFAULT 2026-11-10, the words are PARKED for the owner): a kept-off record whose page is in the trash or gone is STILL told at the next launch, once, naming the page and saying where it is", () =>

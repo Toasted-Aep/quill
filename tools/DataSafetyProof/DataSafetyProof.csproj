@@ -276,6 +276,7 @@
     <Compile Include="MachineChecks.cs" />
     <Compile Include="MachineFindings.cs" />
     <Compile Include="MachineRound9.cs" />
+    <Compile Include="MachineRound10.cs" />
     <Compile Include="$(NoteSrc)" Link="NoteModels.cs" Condition="'$(NoteMutated)' != 'true'" />
     <Compile Include="$(NoteMut)" Link="NoteModels.cs" Condition="'$(NoteMutated)' == 'true'" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
@@ -852,8 +853,8 @@
                 Find="            if (stop != null)&#10;            {&#10;                var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));"
                 Replace="            bool movedFirst = delete();&#10;            if (stop != null)&#10;            {&#10;                var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));" />
     <MutateFile Condition="'$(Control)' == 'm9deletepending'" Source="$(MachineSrc)" Dest="$(MachineMut)"
-                Find="if (DeletePendingLocked(page)) { RenderLocked(); return Task.CompletedTask; }"
-                Replace="if (DeletePendingLocked(page) &amp;&amp; _visitScopes &gt; 0) { RenderLocked(); return Task.CompletedTask; }" />
+                Find="if (DeletePendingLocked(page)) return RefuseBeginLocked();"
+                Replace="if (DeletePendingLocked(page) &amp;&amp; _visitScopes &gt; 0) return RefuseBeginLocked();" />
     <MutateFile Condition="'$(Control)' == 'm9deleterelease'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="finally { lock (_lock) _deletes.Remove(within); }"
                 Replace="finally { lock (_lock) _deletes.Remove(null!); }" />

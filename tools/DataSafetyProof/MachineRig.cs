@@ -58,6 +58,8 @@ internal sealed class MachineRig
     /// <summary>Round 9: called after every view the machine renders, on the machine's thread and inside its lock (the DecidedOnItsOwn check uses it
     /// to hold open the moment between a shutdown's first step and its look at the phase). The window's Render never calls back into the machine.</summary>
     public Action<TakeView>? OnRender;
+    /// <summary>Round 10: called after the machine told the host a take was decided (the host's Decided, under the machine's lock, like the window's AfterTakeDecided).</summary>
+    public Action<RecordingTake>? OnDecided;
     private readonly Queue<Action> _posts = new();
 
     public MachineRig(string dir, Library? lib = null)
@@ -92,7 +94,7 @@ internal sealed class MachineRig
                 if (DeleteThrows) throw new IOException("the file is held by another process");
                 if (File.Exists(p)) File.Delete(p);
             },
-            Decided = t => { lock (DecidedCallbacks) DecidedCallbacks.Add(t); },
+            Decided = t => { lock (DecidedCallbacks) DecidedCallbacks.Add(t); OnDecided?.Invoke(t); },
             Post = a => { if (PostToQueue) { lock (_posts) _posts.Enqueue(a); } else a(); },
         });
     }

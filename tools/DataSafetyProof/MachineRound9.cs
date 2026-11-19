@@ -43,21 +43,22 @@ internal static partial class MachineChecks
         var secB = rb.Lib.Notebooks[0].Sections[0];
         rb.M.Press(rb.PageA).Sync(); rb.WaitPhase(TakePhase.Recording);
         var tb = rb.M.Current!;
-        int startsAtCall = -1, startsAfterPress = -1, serialBefore = -1, serialAfter = -1; bool idleAfterPress = false, offAfterPress = false, pressesDone = false;
+        int startsAtCall = -1, startsAfterPress = -1, serialBefore = -1, serialAfter = -1, viewsBefore = -1, viewsAfter = -1; string? statusAfter = null; bool idleAfterPress = false, offAfterPress = false, pressesDone = false;
         var runB = rb.M.RunDeleteAsync(p => secB.Pages.Contains(p), 5000, () =>
         {
-            startsAtCall = Volatile.Read(ref rb.StartCalls); serialBefore = rb.Ui.StatusSerial;
+            startsAtCall = Volatile.Read(ref rb.StartCalls); serialBefore = rb.Ui.StatusSerial; viewsBefore = rb.ViewCount;
             var p1 = rb.M.Press(rb.PageA);            // the page whose take was just stopped
             var p2 = rb.M.Press(rb.PageC);            // another page of the section that is being moved
             pressesDone = p1.IsCompleted && p2.IsCompleted;
-            startsAfterPress = Volatile.Read(ref rb.StartCalls); serialAfter = rb.Ui.StatusSerial;
+            startsAfterPress = Volatile.Read(ref rb.StartCalls); serialAfter = rb.Ui.StatusSerial; viewsAfter = rb.ViewCount; statusAfter = rb.Ui.Status;
             idleAfterPress = rb.M.Current == null && rb.M.Phase == TakePhase.Idle; offAfterPress = !rb.Ui.ButtonOn && !rb.Ui.DotRecording;
             return true;
         });
         var outB = runB.Sync(); rb.WaitWorkers();
-        check("delete road (m1, probe P8): a Record press on a page that is on its way to the trash - after its take was decided, before and while it is moved - begins NOTHING: no take, no platform start, no new status line, the button and the dot off",
-              outB == DeleteRun.Deleted && tb.Decided && startsAtCall == 1 && startsAfterPress == 1 && pressesDone && idleAfterPress && offAfterPress && serialAfter == serialBefore,
-              $"{outB}, starts {startsAtCall}->{startsAfterPress}, idle {idleAfterPress}, status lines {serialBefore}->{serialAfter}");
+        check("delete road (m1, probe P8; OWNER RULING 2026-11-19): a Record press on a page that is on its way to the trash - after its take was decided, before and while it is moved - begins NOTHING (no take, no platform start, the button and the dot off) and says the busy line, once per press, and renders each time",
+              outB == DeleteRun.Deleted && tb.Decided && startsAtCall == 1 && startsAfterPress == 1 && pressesDone && idleAfterPress && offAfterPress &&
+              serialAfter == serialBefore + 2 && statusAfter == TakeMachine.BusyStatus && viewsAfter >= viewsBefore + 2,
+              $"{outB}, starts {startsAtCall}->{startsAfterPress}, idle {idleAfterPress}, status lines {serialBefore}->{serialAfter} ({statusAfter}), renders {viewsBefore}->{viewsAfter}");
         rb.M.Press(rb.PageA).Sync(); rb.WaitPhase(TakePhase.Recording);
         check("delete road: once the delete has finished the pending state is gone and a Record press begins a take again",
               rb.M.Phase == TakePhase.Recording && Volatile.Read(ref rb.StartCalls) == 2 && !rb.M.DeletePending);
@@ -199,10 +200,12 @@ internal static partial class MachineChecks
         var t = r.M.Current!;
         r.M.StopForShutdown(StopReason.SessionEnd, 200);        // the start outlasts the shutdown's bound: the take is given up (kept off)
         bool abandoned = t.Decided && t.Outcome == TakeOutcome.KeptOff && r.M.Phase == TakePhase.Idle && r.M.LateStartPending && r.KeptOff.Count == 1;
-        r.M.Press(r.PageA).Sync(); r.M.Press(r.PageB).Sync();   // the process is still here and the user presses Record, on that page and on another
+        var pressA = r.M.Press(r.PageA); var pressB = r.M.Press(r.PageB);   // the process is still here and the user presses Record, on that page and on another
+        // round 10: a press that BEGAN a take would wait for the held start; that is this check going red by name, not the section hanging
+        bool pressesReturned = pressA.Wait(3000) && pressB.Wait(3000);
         check("late start (m3, probe P2b): while a start that a shutdown gave up on has not ended, a Record press begins NOTHING (still one platform start, no take) and says the last recording is still being finished",
-              abandoned && Volatile.Read(ref r.StartCalls) == 1 && r.M.Current == null && r.Ui.Status == TakeMachine.BusyStatus && !r.Ui.ButtonOn,
-              $"abandoned {abandoned}, starts {r.StartCalls}, status {r.Ui.Status}");
+              abandoned && pressesReturned && Volatile.Read(ref r.StartCalls) == 1 && r.M.Current == null && r.Ui.Status == TakeMachine.BusyStatus && !r.Ui.ButtonOn,
+              $"abandoned {abandoned}, presses returned {pressesReturned}, starts {r.StartCalls}, status {r.Ui.Status}");
         r.StartGate!.TrySetResult(true);                        // the start lands after all: the device is live
         press.Sync();
         bool released = MachineRig.Until(() => !r.M.LateStartPending, 5000);
@@ -226,9 +229,11 @@ internal static partial class MachineChecks
         rf.StartGate!.TrySetResult(true); pf.Sync();
         bool cleared = MachineRig.Until(() => !rf.M.LateStartPending, 5000);
         rf.StartFails = null;
-        rf.M.Press(rf.PageA).Sync(); rf.WaitPhase(TakePhase.Recording);
+        var pressF = rf.M.Press(rf.PageA);
+        bool againUp = pressF.Wait(3000) && MachineRig.Until(() => rf.M.Phase == TakePhase.Recording, 3000);   // round 10: a refused press is this check going red by name
         check("late start that FAILS: nothing went live, nothing is stopped, and a Record press begins a take again",
-              cleared && Volatile.Read(ref rf.StopCalls) == 0 && Volatile.Read(ref rf.StartCalls) == 2 && rf.M.Phase == TakePhase.Recording);
+              cleared && againUp && Volatile.Read(ref rf.StopCalls) == 0 && Volatile.Read(ref rf.StartCalls) == 2 && rf.M.Phase == TakePhase.Recording,
+              $"cleared {cleared}, a new take began {againUp}, stops {rf.StopCalls}, starts {rf.StartCalls}");
         rf.Cleanup();
     }
 
@@ -247,11 +252,13 @@ internal static partial class MachineChecks
         r.M.Press(r.PageA).Sync();
         bool belt = r.M.Current == null && Volatile.Read(ref r.StartCalls) == 1 && r.Ui.Status == TakeMachine.BusyStatus;
         r.IgnoreInUse = false;
-        r.M.Press(r.PageA).Sync(); r.WaitPhase(TakePhase.Recording);
-        var b = r.M.Current!;
+        var pressP = r.M.Press(r.PageA);
+        bool bUp = pressP.Wait(3000) && MachineRig.Until(() => r.M.Phase == TakePhase.Recording, 3000);   // round 10: a refused press is this check going red by name
+        var b = r.M.Current;
         check("file in use (m4, probe P5): after a session end left a take whose finish still hangs (its file is empty and looks free), a NEW take on the same page is given ANOTHER file",
-              left && !string.Equals(b.Path, a.Path, StringComparison.OrdinalIgnoreCase) && b.Path == Path.Combine(r.Dir, $"{r.PageA.Id}-take2.m4a"),
-              $"left {left}, old {Path.GetFileName(a.Path)}, new {Path.GetFileName(b.Path)}");
+              left && bUp && b != null && !string.Equals(b.Path, a.Path, StringComparison.OrdinalIgnoreCase) && b.Path == Path.Combine(r.Dir, $"{r.PageA.Id}-take2.m4a"),
+              $"left {left}, a new take began {bUp}, old {Path.GetFileName(a.Path)}, new {(b == null ? "none" : Path.GetFileName(b.Path))}");
+        if (b == null) { gateA.TrySetResult(); r.FreeAll(); return; }   // nothing more to say about this scenario; the check above is red
         check("file in use: a host that hands the machine the file in use anyway begins nothing - no take, no platform start, the busy line", belt);
         gateA.TrySetResult();                                   // the old finish returns at last and writes ITS audio into ITS file
         bool freed = MachineRig.Until(() => !r.M.MayStillWrite(a.Path), 5000);
