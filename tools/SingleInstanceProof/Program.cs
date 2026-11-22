@@ -595,6 +595,65 @@ try
         string keyA = SingleInstancePolicy.InstanceKey(SingleInstance.NormaliseFolder(siLibA));
         string keyB = SingleInstancePolicy.InstanceKey(SingleInstance.NormaliseFolder(siLibB));
 
+        // R07-R10 & H10: test SingleInstance.ParseAppSettings directly by behaviour (via reflection)
+        var parseMi = typeof(SingleInstance).GetMethod("ParseAppSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+            ?? throw new InvalidOperationException("SingleInstance.ParseAppSettings not found");
+        SettingsParse RunParseAppSettings(string text) => (SettingsParse)parseMi.Invoke(null, new object[] { text })!;
+
+        var pasValid = RunParseAppSettings("{\"DataFolder\":" + System.Text.Json.JsonSerializer.Serialize(siLibA) + ",\"Settings\":{\"Language\":\"tr\"}}");
+        Check(pasValid.Ok && pasValid.DataFolder == siLibA && pasValid.Language == "tr",
+            "SingleInstance.ParseAppSettings parses valid JSON with DataFolder and string Language");
+
+        var pasNoFields = RunParseAppSettings("{}");
+        Check(pasNoFields.Ok && pasNoFields.DataFolder == null && pasNoFields.Language == null,
+            "SingleInstance.ParseAppSettings parses valid JSON without DataFolder or Language");
+
+        var pasNullSettings = RunParseAppSettings("{\"DataFolder\":" + System.Text.Json.JsonSerializer.Serialize(siLibB) + ",\"Settings\":null}");
+        Check(pasNullSettings.Ok && pasNullSettings.DataFolder == siLibB && pasNullSettings.Language == null,
+            "SingleInstance.ParseAppSettings accepts null Settings dictionary");
+
+        var pasNonStringLang = RunParseAppSettings("{\"DataFolder\":" + System.Text.Json.JsonSerializer.Serialize(siLibA) + ",\"Settings\":{\"Language\":42}}");
+        Check(pasNonStringLang.Ok && pasNonStringLang.DataFolder == siLibA && pasNonStringLang.Language == null,
+            "SingleInstance.ParseAppSettings ignores non-string Language value");
+
+        var pasNullJson = RunParseAppSettings("null");
+        Check(!pasNullJson.Ok && pasNullJson.DataFolder == null && pasNullJson.Language == null,
+            "SingleInstance.ParseAppSettings rejects literal 'null' JSON");
+
+        var pasBrokenJson = RunParseAppSettings("{ not valid json");
+        Check(!pasBrokenJson.Ok && pasBrokenJson.DataFolder == null && pasBrokenJson.Language == null,
+            "SingleInstance.ParseAppSettings rejects broken JSON without throwing");
+
+        // Minor 1 & A13 guard: before calling SingleInstance.ClaimOrHandOver(), verify that
+        // (a) ResolveLibraryFolder with QUILL_DATA_FOLDER=siLibA returns FolderSource.Environment with 0 file reads
+        //     (so SingleInstance.IdentifyThisLaunch() can never probe SpecialFolder.MyDocuments\Quill\settings.json), and
+        // (b) SingleInstancePolicy.ClaimOrHandOver hands over without calling refuseNotResponding when a non-current
+        //     owner accepts redirect (so SingleInstance.Refuse -> user32!MessageBoxW is never entered on a live redirect).
+        int preGuardReads = 0;
+        var preGuardRes = SingleInstancePolicy.ResolveLibraryFolder(
+            siLibA,
+            Dir("si_fakes", "GuardAnchor"),
+            Dir("si_fakes", "GuardOldAnchor"),
+            p => { preGuardReads++; Guard(p); return (SettingsFileRead.Missing, null); },
+            RunParseAppSettings);
+        bool envHonoured = preGuardRes.Source == FolderSource.Environment && preGuardRes.RawFolder == siLibA && preGuardReads == 0;
+        Check(envHonoured, "SingleInstance pre-flight guard: QUILL_DATA_FOLDER is honoured with zero anchor reads before calling SingleInstance.ClaimOrHandOver");
+        if (!envHonoured)
+            throw new InvalidOperationException("REFUSED: ResolveLibraryFolder ignored QUILL_DATA_FOLDER; stopping before SingleInstance.IdentifyThisLaunch can touch MyDocuments.");
+
+        bool preGuardRefused = false;
+        bool preGuardHandOver = !SingleInstancePolicy.ClaimOrHandOver<string>(
+            identifyKey: () => keyA,
+            findOrRegister: _ => "foreign",
+            isCurrent: _ => false,
+            onClaimedAsFirst: (_, _) => { },
+            isOwnerResponsive: _ => true,
+            allowForeground: _ => { },
+            redirectActivation: _ => true,
+            refuseNotResponding: () => preGuardRefused = true);
+        if (!preGuardHandOver || preGuardRefused)
+            throw new InvalidOperationException("REFUSED: SingleInstancePolicy.ClaimOrHandOver called refuseNotResponding on a succeeding redirect; stopping before user32!MessageBoxW can block.");
+
         try
         {
             Environment.SetEnvironmentVariable(SingleInstancePolicy.EnvVarName, siLibA);
@@ -608,6 +667,33 @@ try
             Check(failOpenClaim && warn1 != null && warn1.Contains("AppInstance unavailable") && warn2 == null,
                 "SingleInstance: fail-open sets startup warning and TakeStartupWarning returns and clears it once");
 
+            // R05: ClaimOrHandOver when a non-current owner holds the key and accepts the redirect hands over (returns false) and never claims.
+            // Pre-check that SingleInstance.ClaimOrHandOver contains `.Wait(RedirectTimeoutMs)` so a mutant like A18 (`.Wait(0)`)
+            // fails the pin in Section 6 without timing out into SingleInstance.Refuse -> user32!MessageBoxW.
+            string siSourceForR05 = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Quill", "SingleInstance.cs"));
+            if (siSourceForR05.Contains(".Wait(RedirectTimeoutMs)", StringComparison.Ordinal))
+            {
+                int redirectedToForeign = 0;
+                var foreignOwnerA = new AppInstance
+                {
+                    IsCurrent = false,
+                    Key = keyA,
+                    ProcessId = (uint)Environment.ProcessId,
+                    OnRedirectActivation = _ => { redirectedToForeign++; return Task.CompletedTask; }
+                };
+                var callerInstance = new AppInstance { IsCurrent = true, Key = keyA };
+                AppInstance.FindOrRegisterHandler = _ => foreignOwnerA;
+                AppInstance.CurrentHandler = () => callerInstance;
+                bool secondLaunchStarts = SingleInstance.ClaimOrHandOver();
+                Check(!secondLaunchStarts && redirectedToForeign == 1 && SingleInstance.OwnKey == null && SingleInstance.TakeStartupWarning() == null,
+                    "SingleInstance.ClaimOrHandOver hands over (returns false) and never starts a second writer when a non-current owner answers");
+            }
+            else
+            {
+                Check(false, "SingleInstance.ClaimOrHandOver hands over (returns false) and never starts a second writer when a non-current owner answers",
+                    "skipped live redirect call because RedirectTimeoutMs was mutated (would enter modal user32!MessageBoxW)");
+            }
+
             // A16 & A17: ClaimOrHandOver as first instance sets OwnKey and subscribes Activated -> MainWindow.HandleExternalActivation
             int extActivations = 0;
             App.MainWindowInstance = new MainWindow { OnExternalActivation = () => extActivations++ };
@@ -618,6 +704,17 @@ try
             Check(claimedA && SingleInstance.OwnKey == keyA, "SingleInstance.ClaimOrHandOver sets OwnKey on first instance");
             selfA.RaiseActivated();
             Check(extActivations == 1, "SingleInstance.ClaimOrHandOver subscribes Activated -> MainWindow.HandleExternalActivation");
+
+            // R12: ClaimOrHandOver stores _self = owner so a subsequent Rekey returning the same AppInstance object does not double-subscribe Activated
+            bool unregSameObj = false;
+            selfA.OnUnregisterKey = () => unregSameObj = true;
+            AppInstance.FindOrRegisterHandler = k => { selfA.Key = k; return selfA; };
+            SingleInstance.Rekey(siLibB);
+            extActivations = 0;
+            selfA.RaiseActivated();
+            Check(unregSameObj && SingleInstance.OwnKey == keyB && extActivations == 1,
+                "SingleInstance.ClaimOrHandOver records _self so Rekey returning the same AppInstance does not double-subscribe Activated");
+            SingleInstance.Rekey(siLibA);
 
             // A21: MaySwitchTo filters !i.IsCurrent so another instance's key is refused while own key is allowed
             var otherB = new AppInstance { IsCurrent = false, Key = keyB };
@@ -636,26 +733,58 @@ try
             selfB.RaiseActivated();
             Check(extActivations == 1, "SingleInstance.Rekey subscribes Activated on new AppInstance");
 
-            // Minor 2 fix: Rekey rollback when !inst.IsCurrent re-attaches Activated and updates _self
+            // R02: Rekey updates _self = inst so a second Rekey returning the same selfB object does not double-subscribe Activated
+            bool unregSelfB1 = false;
+            selfB.OnUnregisterKey = () => unregSelfB1 = true;
+            AppInstance.CurrentHandler = () => selfB;
+            AppInstance.FindOrRegisterHandler = k => { selfB.Key = k; return selfB; };
+            SingleInstance.Rekey(siLibA);
+            extActivations = 0;
+            selfB.RaiseActivated();
+            Check(unregSelfB1 && SingleInstance.OwnKey == keyA && extActivations == 1,
+                "SingleInstance.Rekey updates _self to new AppInstance so a second Rekey returning it does not double-subscribe Activated");
+            SingleInstance.Rekey(siLibB);
+
+            // Minor 2 fix: Rekey rollback when !inst.IsCurrent unregisters old key on selfB, re-attaches Activated on backB, and updates _self
             var takenC = new AppInstance { IsCurrent = false, Key = Dir("si_fakes", "LibC") };
             var backB = new AppInstance { IsCurrent = true, Key = keyB };
+            bool unregSelfBRollback = false;
+            selfB.OnUnregisterKey = () => unregSelfBRollback = true;
             AppInstance.CurrentHandler = () => selfB;
             AppInstance.FindOrRegisterHandler = k => k == keyB ? backB : takenC;
             SingleInstance.Rekey(siLibC);
-            Check(SingleInstance.OwnKey == keyB, "SingleInstance.Rekey rollback keeps old OwnKey when new key is taken");
+            Check(unregSelfBRollback && SingleInstance.OwnKey == keyB, "SingleInstance.Rekey rollback unregisters current key and keeps old OwnKey when new key is taken");
             extActivations = 0;
             backB.RaiseActivated();
             Check(extActivations == 1, "SingleInstance.Rekey rollback re-subscribes Activated on reclaimed old AppInstance");
 
             // H04: second rollback returning the same backB must not double-subscribe Activated (proves _self = back)
+            bool unregBackBRollback2 = false;
+            backB.OnUnregisterKey = () => unregBackBRollback2 = true;
             AppInstance.CurrentHandler = () => backB;
             SingleInstance.Rekey(siLibC);
             extActivations = 0;
             backB.RaiseActivated();
-            Check(extActivations == 1, "SingleInstance.Rekey rollback updates _self so repeated rollback does not double-subscribe Activated");
+            Check(unregBackBRollback2 && extActivations == 1, "SingleInstance.Rekey rollback updates _self so repeated rollback does not double-subscribe Activated");
 
+            // R01: Rekey rollback when oldKey was ALSO taken by another process (!back.IsCurrent) must NOT subscribe Activated on the foreign instance
+            var stolenB = new AppInstance { IsCurrent = false, Key = keyB };
+            bool unregBackBStolen = false;
+            backB.OnUnregisterKey = () => unregBackBStolen = true;
+            AppInstance.CurrentHandler = () => backB;
+            AppInstance.FindOrRegisterHandler = k => k == keyB ? stolenB : takenC;
+            SingleInstance.Rekey(siLibC);
+            extActivations = 0;
+            stolenB.RaiseActivated();
+            Check(unregBackBStolen && extActivations == 0,
+                "SingleInstance.Rekey rollback does not subscribe Activated when old key was also taken (!back.IsCurrent)");
+
+            // Minor 2 & W6: ReleaseAfterClose calls AppInstance.GetCurrent().UnregisterKey() by behaviour and clears OwnKey
+            bool unregOnClose = false;
+            backB.OnUnregisterKey = () => unregOnClose = true;
+            AppInstance.CurrentHandler = () => backB;
             SingleInstance.ReleaseAfterClose();
-            Check(SingleInstance.OwnKey == null, "SingleInstance.ReleaseAfterClose clears OwnKey");
+            Check(unregOnClose && SingleInstance.OwnKey == null, "SingleInstance.ReleaseAfterClose unregisters key on current AppInstance and clears OwnKey");
         }
         finally
         {
@@ -752,6 +881,8 @@ try
     Has("SingleInstance.ReleaseAfterClose clears _ownKey", siRelease, "_ownKey = null;");
 
     string siClaim = MethodBody(si, "ClaimOrHandOver()");
+    Has("SingleInstance.ClaimOrHandOver captures resolved = id.Folder for Refuse(resolved)", siClaim, "resolved = id.Folder;");
+    Has("SingleInstance.ClaimOrHandOver passes resolved to Refuse(resolved)", siClaim, "refuseNotResponding: () => Refuse(resolved)");
     Has("SingleInstance.ClaimOrHandOver captures fail-open exception in memory via FormatFailOpenMessage", siClaim, "SingleInstancePolicy.FormatFailOpenMessage(ex)");
     Has("SingleInstance.ClaimOrHandOver waits RedirectTimeoutMs (not 0) for RedirectActivationToAsync", siClaim, ".Wait(RedirectTimeoutMs)");
 
