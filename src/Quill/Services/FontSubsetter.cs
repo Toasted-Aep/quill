@@ -297,7 +297,7 @@ public static class FontSubsetter
         var resolved = ResolveFont(fontFamily, bold: false, italic: false);
         if (resolved == null)
         {
-            foreach (var c in chars) widths[c] = 600;
+            foreach (var c in chars) widths[c] = IsInvisibleKeepOnCopy(c) ? 0 : 600;
             return widths;
         }
 
@@ -317,7 +317,7 @@ public static class FontSubsetter
         }
         catch
         {
-            foreach (var c in chars) widths[c] = 600;
+            foreach (var c in chars) widths[c] = IsInvisibleKeepOnCopy(c) ? 0 : 600;
         }
 
         return widths;
