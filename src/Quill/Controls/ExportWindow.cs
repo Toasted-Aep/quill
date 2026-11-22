@@ -55,7 +55,7 @@ public sealed class ExportWindow
         public required Action<string> Status { get; init; }
         /// <summary>Renders a run of pages into the shared vector-page model —
         /// the multi-page path the section / notebook regions need.</summary>
-        public required Func<IReadOnlyList<NotePage>, Task<List<PdfVectorPage>>> CollectVectors { get; init; }
+        public required Func<IReadOnlyList<NotePage>, Task<List<PdfVectorPage>?>> CollectVectors { get; init; }
     }
 
     // =====================================================================
@@ -517,6 +517,7 @@ public sealed class ExportWindow
         if (IsMultiPage && def.Id == Fmt.PdfFlat)
         {
             var vps = await _h.CollectVectors(RegionPages());
+            if (vps == null) return;
             if (vps.Count == 0) { _h.Status("Nothing to export."); return; }
             await FileIO.WriteBytesAsync(file, PdfExporter.CreateVector(vps));
             _h.Status($"Exported {file.Name} — {vps.Count} page(s).");
@@ -633,6 +634,7 @@ public sealed class ExportWindow
         {
             var pages = RegionPages();
             var vps = await _h.CollectVectors(pages);
+            if (vps == null) return;
             if (vps.Count == 0) { _h.Status("Nothing to export."); return; }
             await FileIO.WriteBytesAsync(file, PdfExporter.CreateVector(vps));
             _h.Status($"Exported {file.Name} — {vps.Count} vector page(s), ink crisp and text selectable.");

@@ -2411,17 +2411,19 @@ public sealed partial class MainWindow : Window
         // never discards the user's unsaved notes. If one box throws, the rest of the
         // page still flushes; when saving outside close/shutdown, tell the user once per page.
         var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = true;
         TextFlushSafety.FlushAndSave(
             () => Surface.FlushTexts(releasing),
             () => LibraryStore.Save(_library),
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
-            ok => NotifyTextFlushOutcome(pageId, ok, allowNotice));
+            ok => flushOk = ok);
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
         // A save that had to repair the model, or could not serialise it, says so
         // here, on the UI thread, in the same breath - not up to 20 s later when
         // the sync timer polls, which a close would never reach. SaveNow also runs
         // while the window closes, when a status line may already be gone.
         try { ReportStorageProblems(); } catch { }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice);
     }
 
     private void NotifyTextFlushOutcome(Guid pageId, bool flushSucceeded, bool allowNotice)
@@ -2430,7 +2432,11 @@ public sealed partial class MainWindow : Window
         TextFlushNoticePolicy.DispatchNotice(
             DispatcherQueue.HasThreadAccess,
             () => _closingOrSessionEnd,
-            () => ShowStatus(Loc.T(TextFlushNoticePolicy.MessageKey)),
+            () =>
+            {
+                _textFlushNotice.RecordNoticeShown(pageId, DateTime.UtcNow);
+                ShowStatusCore(Loc.T(TextFlushNoticePolicy.MessageKey), null, null);
+            },
             work => DispatcherQueue.TryEnqueue(() => work()));
     }
 
@@ -2494,6 +2500,14 @@ public sealed partial class MainWindow : Window
     /// refused). A message with an action stays up for 6 s rather than 3, so
     /// there is time to reach the button; any later message replaces both.</summary>
     private void ShowStatus(string message, string? actionLabel, Action? action)
+    {
+        // Audit 20.10: never let an ordinary status line in the same moment overwrite a
+        // just-shown Status.TextFlushFailed warning before the user can see it.
+        if (!_textFlushNotice.MayShowOrdinaryStatus(DateTime.UtcNow)) return;
+        ShowStatusCore(message, actionLabel, action);
+    }
+
+    private void ShowStatusCore(string message, string? actionLabel, Action? action)
     {
         StatusText.Text = message;
         bool withAction = action != null && !string.IsNullOrEmpty(actionLabel);
@@ -7026,8 +7040,8 @@ public sealed partial class MainWindow : Window
         if (src == null) { ShowStatus("No notebooks found in the previous location."); return; }
         int n = LibraryStore.Merge(_library, src);
         BuildTree();
-        SaveNow();
         ShowStatus(n > 0 ? $"Recovered {n} notebook(s)." : "Those notebooks are already here.");
+        SaveNow();
     }
 
     private void ImportFromFile(string path)
@@ -7036,8 +7050,8 @@ public sealed partial class MainWindow : Window
         if (src == null) { ShowStatus("That file didn't contain any notebooks."); return; }
         int n = LibraryStore.Merge(_library, src);
         BuildTree();
-        SaveNow();
         ShowStatus(n > 0 ? $"Imported {n} notebook(s)." : "Those notebooks are already here.");
+        SaveNow();
     }
 
     private void Sidebar_Toggle(object sender, RoutedEventArgs e)
@@ -7926,8 +7940,9 @@ public sealed partial class MainWindow : Window
         // it into the model BEFORE snapshotting or comparing. The old order
         // flipped the model and then flushed the editor over the top, which
         // silently discarded the flip for the box being edited.
-        var pageId = _curPage.Id;
-        bool flushOk = TryFlushSurfaceTexts("text contrast", notify: false);
+        // Audit 20.10: if the flush fails, stop BEFORE snapshotting _contrastBaseline,
+        // rewriting t.Rtf, or calling RebuildTextLayer(), so live typed text stays on screen.
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("text contrast"))) return;
 
         _contrastBaseline ??= _curPage.Texts.ToDictionary(t => t.Id, t => t.Rtf ?? "");
 
@@ -7942,7 +7957,6 @@ public sealed partial class MainWindow : Window
             moved = true;
         }
         if (moved) Surface.RebuildTextLayer();
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     /// <summary>Applies a paper texture (and the plain colour that goes with it)
@@ -10374,8 +10388,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (_curSec == null || _curNb == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        var pageId = _curPage.Id;
-        bool flushOk = TryFlushSurfaceTexts("export section PNGs", notify: false);
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs"))) return;
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
         _suppressPageFade = true;
@@ -10400,7 +10413,6 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _suppressPageFade = false;
         }
         ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     private async void ExportNotebookMarkdown_Click(object sender, RoutedEventArgs e)
@@ -10422,8 +10434,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (_curNb == null || _curSec == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        var pageId = _curPage.Id;
-        bool flushOk = TryFlushSurfaceTexts("export markdown", notify: false);
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export markdown"))) return;
         var keep = (_curNb, _curSec, _curPage);
         var nbDir = System.IO.Path.Combine(folder, Sanitize(title));
         var imgDir = System.IO.Path.Combine(nbDir, "images");
@@ -10462,7 +10473,6 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _suppressPageFade = false;
         }
         ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     // ---- vector PDF export (the raster PDF path was retired in #45) ----
@@ -10488,6 +10498,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (file == null) return;
 
         var vpages = await CollectVectorPagesAsync(pages);
+        if (vpages == null) return;
         if (vpages.Count == 0) { ShowStatus("Nothing to export."); return; }
         try
         {
@@ -10502,9 +10513,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     // Walks the given pages through the live surface and flattens each into the
     // vector page model shared by the PDF, SVG and HTML exporters (#24-batch2).
-    private async Task<List<PdfVectorPage>> CollectVectorPagesAsync(List<NotePage> pages)
+    private async Task<List<PdfVectorPage>?> CollectVectorPagesAsync(List<NotePage> pages)
     {
-        TryFlushSurfaceTexts("export vector");
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector"))) return null;
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
         _suppressPageFade = true;
@@ -10536,6 +10547,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var file = await PickSaveFileAsync(".svg", "SVG vector image");
         if (file == null) return;
         var vpages = await CollectVectorPagesAsync(new List<NotePage> { _curPage });
+        if (vpages == null) return;
         if (vpages.Count == 0) { ShowStatus("Nothing to export."); return; }
         try
         {
@@ -10565,6 +10577,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var file = await PickSaveFileAsync(".html", "HTML document");
         if (file == null) return;
         var vpages = await CollectVectorPagesAsync(pages);
+        if (vpages == null) return;
         if (vpages.Count == 0) { ShowStatus("Nothing to export."); return; }
         try
         {
@@ -10819,10 +10832,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // a writing assistant over the current page, via the provider configured
     // in Settings (Claude / OpenAI / Gemini / local OpenAI-compatible server).
     // =======================================================================
-    private string PageContextText()
+    private string? PageContextText()
     {
         if (_curPage == null) return "";
-        TryFlushSurfaceTexts("AI page context");
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context"))) return null;
         var texts = string.Join("\n\n",
             _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
         var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
@@ -10964,6 +10977,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var key = AiService.GetKey(_library.AiProvider);
         if (string.IsNullOrEmpty(key) && _library.AiProvider != "Local")
         { ShowStatus("Add your API key in Settings first."); return; }
+        if (AiSeePage.IsChecked == true && _library.AiProvider != "Local" && _curPage != null &&
+            !TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector")))
+            return;
 
         AiInput.Text = "";
         if (_aiPendingText.Length > 0) { q += _aiPendingText; _aiPendingText = ""; }
@@ -10992,7 +11008,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     // the page as a vector PDF: real geometry and selectable
                     // text instead of a flat screenshot (#9-batch4)
                     var vp = await CollectVectorPagesAsync(new List<NotePage> { _curPage });
-                    if (vp.Count > 0)
+                    if (vp is { Count: > 0 })
                         atts.Add(new AiService.AiAttachment(PdfExporter.CreateVector(vp), "application/pdf", "page.pdf"));
                 }
             }
@@ -11078,6 +11094,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void AiSummarize_Click(object sender, RoutedEventArgs e)
     {
         var ctx = PageContextText();
+        if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to summarise (handwriting needs OCR first: lasso it and convert)."); return; }
         var r = await RunAiAsync(AiSystem, "Summarise these lecture notes in a short paragraph followed by 3-6 bullet points:\n\n" + ctx);
         if (r != null) await ShowAiResultAsync("Summary", r);
@@ -11086,6 +11103,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void AiActions_Click(object sender, RoutedEventArgs e)
     {
         var ctx = PageContextText();
+        if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to scan for action items."); return; }
         var r = await RunAiAsync(AiSystem, "List every action item, task, deadline or follow-up implied by these notes, one per line starting with '- ':\n\n" + ctx);
         if (r != null) await ShowAiResultAsync("Action items", r);
@@ -11094,6 +11112,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void AiTags_Click(object sender, RoutedEventArgs e)
     {
         var ctx = PageContextText();
+        if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to tag."); return; }
         var r = await RunAiAsync(AiSystem, "Suggest 3-8 short topic tags for these notes, comma-separated, lowercase:\n\n" + ctx);
         if (r != null) await ShowAiResultAsync("Smart tags", r);
@@ -11104,6 +11123,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var q = await PromptAsync("Ask about this page", "");
         if (string.IsNullOrWhiteSpace(q)) return;
         var ctx = PageContextText();
+        if (ctx == null) return;
         var r = await RunAiAsync(AiSystem, "Notes:\n" + ctx + "\n\nQuestion: " + q + "\nAnswer using the notes where possible.");
         if (r != null) await ShowAiResultAsync(q, r);
     }

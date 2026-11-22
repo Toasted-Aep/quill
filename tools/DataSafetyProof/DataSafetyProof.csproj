@@ -79,6 +79,13 @@
            tryflush_logthrows - audit 20.10 round 2: TryFlush leaves logProblem unguarded
            tryflush_outcomethrows - audit 20.10 round 2: TryFlush leaves onFlushOutcome unguarded
            tryflush_wrongret - audit 20.10 round 2: TryFlush reports true even when flush threw
+           abort_inpage   - audit 20.10 round 3: ShouldProceed lets in-page rebuild/snapshot continue on failed flush
+           abort_export   - audit 20.10 round 3: ShouldProceed lets page-switching export/AI continue on failed flush
+           abort_save     - audit 20.10 round 3: ShouldProceed aborts save/forced reload on failed flush
+           flushthen_ignore - audit 20.10 round 3: FlushThen ignores ShouldProceed and runs operation anyway
+           notice_overwrite - audit 20.10 round 3 (Major 2): MayShowOrdinaryStatus always allows overwriting a just-shown flush warning
+           notice_hold_crosspage - audit 20.10 round 3 (Major 2): clean flush on another page clears active notice hold
+           notice_reset_gated - audit 20.10 round 3 (R2_M20): clean flush with allowUiNotice=false fails to reset notified page
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
@@ -102,7 +109,7 @@
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow' Or '$(Control)' == 'logthrows' Or '$(Control)' == 'flushall_abort' Or '$(Control)' == 'flushall_noagg' Or '$(Control)' == 'notice_repeat' Or '$(Control)' == 'notice_noreset' Or '$(Control)' == 'notice_onclose' Or '$(Control)' == 'notice_bgthread' Or '$(Control)' == 'notice_postclose' Or '$(Control)' == 'outcomethrows' Or '$(Control)' == 'tryflush_notry' Or '$(Control)' == 'tryflush_logmissing' Or '$(Control)' == 'tryflush_logthrows' Or '$(Control)' == 'tryflush_outcomethrows' Or '$(Control)' == 'tryflush_wrongret'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow' Or '$(Control)' == 'logthrows' Or '$(Control)' == 'flushall_abort' Or '$(Control)' == 'flushall_noagg' Or '$(Control)' == 'notice_repeat' Or '$(Control)' == 'notice_noreset' Or '$(Control)' == 'notice_onclose' Or '$(Control)' == 'notice_bgthread' Or '$(Control)' == 'notice_postclose' Or '$(Control)' == 'outcomethrows' Or '$(Control)' == 'tryflush_notry' Or '$(Control)' == 'tryflush_logmissing' Or '$(Control)' == 'tryflush_logthrows' Or '$(Control)' == 'tryflush_outcomethrows' Or '$(Control)' == 'tryflush_wrongret' Or '$(Control)' == 'abort_inpage' Or '$(Control)' == 'abort_export' Or '$(Control)' == 'abort_save' Or '$(Control)' == 'flushthen_ignore' Or '$(Control)' == 'notice_overwrite' Or '$(Control)' == 'notice_hold_crosspage' Or '$(Control)' == 'notice_reset_gated'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -321,6 +328,28 @@
     <MutateFile Condition="'$(Control)' == 'tryflush_wrongret'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="flushOk = false;&#xD;&#xA;            try { logProblem.Invoke(ex); } catch { }"
                 Replace="flushOk = true;&#xD;&#xA;            try { logProblem.Invoke(ex); } catch { }" />
+    <!-- Audit item 20.10 round 3: abort decisions & status notice hold controls -->
+    <MutateFile Condition="'$(Control)' == 'abort_inpage'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="TextFlushOp.InPageRebuildOrSnapshot =&gt; flushOk,"
+                Replace="TextFlushOp.InPageRebuildOrSnapshot =&gt; true," />
+    <MutateFile Condition="'$(Control)' == 'abort_export'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="TextFlushOp.ExportOrAiSwitch =&gt; flushOk,"
+                Replace="TextFlushOp.ExportOrAiSwitch =&gt; true," />
+    <MutateFile Condition="'$(Control)' == 'abort_save'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="TextFlushOp.SaveOrForcedReload =&gt; true,"
+                Replace="TextFlushOp.SaveOrForcedReload =&gt; flushOk," />
+    <MutateFile Condition="'$(Control)' == 'flushthen_ignore'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!ShouldProceed(op, flushOk)) return false;"
+                Replace="if (false &amp;&amp; !ShouldProceed(op, flushOk)) return false;" />
+    <MutateFile Condition="'$(Control)' == 'notice_overwrite'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return _noticeShownUntilUtc == null || nowUtc &gt;= _noticeShownUntilUtc.Value;"
+                Replace="return true;" />
+    <MutateFile Condition="'$(Control)' == 'notice_hold_crosspage'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (pageId != Guid.Empty &amp;&amp; pageId == _lastNotifiedPageId)"
+                Replace="if (pageId != Guid.Empty)" />
+    <MutateFile Condition="'$(Control)' == 'notice_reset_gated'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (flushSucceeded)"
+                Replace="if (flushSucceeded &amp;&amp; allowUiNotice)" />
   </Target>
 
 </Project>

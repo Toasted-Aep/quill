@@ -1719,22 +1719,25 @@ Run("pins", () =>
     string ink = Src("src", "Quill", "Controls", "InkSurface.cs");
     Check("pin 20.10 (B2): InkSurface.FlushTexts iterates every box via TextFlushSafety.FlushAll",
           ink.Contains("TextFlushSafety.FlushAll(_textUi, entry =>"));
-    Check("pin 20.10 (B3): NotifyTextFlushOutcome gates UI notice with _closingOrSessionEnd and routes via TextFlushNoticePolicy.DispatchNotice",
+    Check("pin 20.10 (B3): NotifyTextFlushOutcome gates UI notice with _closingOrSessionEnd, records notice hold, and routes via TextFlushNoticePolicy.DispatchNotice",
           main.Contains("if (!_textFlushNotice.RecordOutcome(pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd)) return;") &&
           main.Contains("TextFlushNoticePolicy.DispatchNotice(") &&
-          main.Contains("() => ShowStatus(Loc.T(TextFlushNoticePolicy.MessageKey)),"));
+          main.Contains("_textFlushNotice.RecordNoticeShown(pageId, DateTime.UtcNow);") &&
+          main.Contains("ShowStatusCore(Loc.T(TextFlushNoticePolicy.MessageKey), null, null);") &&
+          main.Contains("if (!_textFlushNotice.MayShowOrdinaryStatus(DateTime.UtcNow)) return;"));
     foreach (var lang in new[] { "en-US", "tr", "it" })
     {
         string resw = Src("src", "Quill", "Strings", lang, "Resources.resw");
         bool hasKey = resw.Contains("<data name=\"Status.TextFlushFailed\" xml:space=\"preserve\">");
         Check($"pin 20.10 (B3): {lang} Resources.resw contains Status.TextFlushFailed", hasKey);
     }
-    // audit 20.10 fix round 2 (Items 1-2: RunForeignMerge, RebuildTextLayer, and all callers)
+    // audit 20.10 fix rounds 2-3 (RunForeignMerge, RebuildTextLayer, abort-on-fail callers, and Major 2 status protection)
     Check("pin 20.10 (round 2): MainWindow wires Surface.TextFlushOutcome to NotifyTextFlushOutcome",
           main.Contains("Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);"));
-    Check("pin 20.10 (round 2): InkSurface.LoadPage uses RebuildTextLayer(notifyFlushOutcome: false) and RebuildTextLayer guards FlushTexts(releasing: true)",
-          ink.Contains("RebuildTextLayer(notifyFlushOutcome: false);") &&
-          ink.Contains("FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome);"));
+    Check("pin 20.10 (round 3): InkSurface.LoadPage forces teardown without notice and RebuildTextLayer checks ShouldProceed before clearing",
+          ink.Contains("RebuildTextLayer(notifyFlushOutcome: false, forceTeardown: true);") &&
+          ink.Contains("var op = forceTeardown ? TextFlushOp.SaveOrForcedReload : TextFlushOp.InPageRebuildOrSnapshot;") &&
+          ink.Contains("if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome))) return;"));
     static int CountOccurrences(string text, string needle)
     {
         int n = 0;
@@ -1753,6 +1756,19 @@ Run("pins", () =>
           ink.Contains("public void FlushTexts() => FlushTexts(releasing: false);") &&
           ink.Contains("public void FlushTexts(bool releasing)") &&
           ink.Contains("() => FlushTexts(releasing),"));
+    Check("pin 20.10 (round 3): InkSurface.cs checks ShouldProceed on all 18 in-page mutating callers (including RecolourSelection releasing: true), BuildVectorPageAsync, and RebuildTextLayer, and leaves exactly 5 non-destructive bare FlushTextsGuarded() calls",
+          CountOccurrences(ink, "FlushTextsGuarded(") == 26 &&
+          CountOccurrences(ink, "ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded())") == 17 &&
+          CountOccurrences(ink, "ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true))") == 1 &&
+          CountOccurrences(ink, "ShouldProceed(TextFlushOp.ExportOrAiSwitch, FlushTextsGuarded())") == 1 &&
+          CountOccurrences(ink, "ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome))") == 1 &&
+          CountOccurrences(ink, "FlushTextsGuarded();") == 5);
+    string exportWin = Src("src", "Quill", "Controls", "ExportWindow.cs");
+    Check("pin 20.10 (round 3): MainWindow and ExportWindow abort cleanly on null CollectVectorPagesAsync / PageContextText and SendAiChatAsync guards before mutating chat UI",
+          CountOccurrences(main, "if (vpages == null) return;") == 3 &&
+          CountOccurrences(main, "if (ctx == null) return;") == 4 &&
+          main.Contains("!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts(\"export vector\"))") &&
+          CountOccurrences(exportWin, "if (vps == null) return;") == 2);
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
           main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
@@ -1821,18 +1837,19 @@ Run("pins", () =>
 Run("text-flush-safety", () =>
 {
     // flush ok -> save runs, problem not logged
-    bool flushed = false, saved = false;
+    int flushCalls = 0;
+    bool saved = false;
     Exception? loggedEx = null;
     TextFlushSafety.FlushAndSave(
-        () => flushed = true,
+        () => flushCalls++,
         () => saved = true,
         ex => loggedEx = ex);
-    Check("flush-save: flush ok calls flush", flushed);
+    Check("flush-save: flush ok calls flush once", flushCalls == 1);
     Check("flush-save: flush ok calls save", saved);
     Check("flush-save: flush ok does not log problem", loggedEx == null);
 
     // flush throws -> problem logged, save STILL runs, exception does NOT escape
-    flushed = false;
+    flushCalls = 0;
     saved = false;
     loggedEx = null;
     bool flushEscaped = false;
@@ -1840,7 +1857,7 @@ Run("text-flush-safety", () =>
     try
     {
         TextFlushSafety.FlushAndSave(
-            () => { flushed = true; throw flushBoom; },
+            () => { flushCalls++; throw flushBoom; },
             () => saved = true,
             ex => loggedEx = ex);
     }
@@ -1848,20 +1865,20 @@ Run("text-flush-safety", () =>
     {
         flushEscaped = true;
     }
-    Check("flush-save: flush throws called flush", flushed);
+    Check("flush-save: flush throws called flush once", flushCalls == 1);
     Check("flush-save: flush throws does not let exception escape", !flushEscaped);
     Check("flush-save: flush throws logged problem once", ReferenceEquals(loggedEx, flushBoom));
     Check("flush-save: flush throws STILL runs save", saved);
 
     // save throws -> exception propagates to caller, logProblem not called
-    flushed = false;
+    flushCalls = 0;
     loggedEx = null;
     var saveBoom = new IOException("Disk write failure");
     bool saveThrew = false;
     try
     {
         TextFlushSafety.FlushAndSave(
-            () => flushed = true,
+            () => flushCalls++,
             () => throw saveBoom,
             ex => loggedEx = ex);
     }
@@ -1897,13 +1914,14 @@ Run("text-flush-safety", () =>
     saved = false;
     bool loggerEscaped = false;
     bool? loggerThrowOutcome = null;
+    int loggerThrowOutcomeCalls = 0;
     try
     {
         TextFlushSafety.FlushAndSave(
             () => throw flushBoom,
             () => saved = true,
             _ => throw new IOException("crash.log full"),
-            ok => loggerThrowOutcome = ok);
+            ok => { loggerThrowOutcome = ok; loggerThrowOutcomeCalls++; });
     }
     catch
     {
@@ -1911,7 +1929,7 @@ Run("text-flush-safety", () =>
     }
     Check("flush-save (B1): throwing logProblem does not escape", !loggerEscaped);
     Check("flush-save (B1): throwing logProblem STILL runs save", saved);
-    Check("flush-save (B1): throwing logProblem still reports flushOk == false", loggerThrowOutcome == false);
+    Check("flush-save (B1): throwing logProblem still reports flushOk == false once (R2_M02)", loggerThrowOutcome == false && loggerThrowOutcomeCalls == 1);
 
     // Round 2 (M02 / M07): 4-arg FlushAndSave on a clean flush reports flushOk == true in order flush -> save -> outcome
     var cleanOrder = new List<string>();
@@ -1952,20 +1970,22 @@ Run("text-flush-safety", () =>
           tfCleanRet && tfCleanLogged == null && tfCleanOutcome == true && string.Join(",", tfCleanOrder) == "flush,outcome");
 
     Exception? tfBoomLogged = null;
+    int tfBoomLogCalls = 0;
     bool? tfBoomOutcome = null;
+    int tfBoomOutcomeCalls = 0;
     bool tfBoomEscaped = false;
     bool tfBoomRet = true;
     try
     {
         tfBoomRet = TextFlushSafety.TryFlush(
             () => throw flushBoom,
-            ex => tfBoomLogged = ex,
-            ok => tfBoomOutcome = ok);
+            ex => { tfBoomLogged = ex; tfBoomLogCalls++; },
+            ok => { tfBoomOutcome = ok; tfBoomOutcomeCalls++; });
     }
     catch { tfBoomEscaped = true; }
     Check("try-flush: throwing flush does not escape", !tfBoomEscaped);
-    Check("try-flush: throwing flush logs problem once", ReferenceEquals(tfBoomLogged, flushBoom));
-    Check("try-flush: throwing flush returns false and reports false", !tfBoomRet && tfBoomOutcome == false);
+    Check("try-flush: throwing flush logs problem once (R2_M08)", ReferenceEquals(tfBoomLogged, flushBoom) && tfBoomLogCalls == 1);
+    Check("try-flush: throwing flush returns false and reports false once (R2_M18)", !tfBoomRet && tfBoomOutcome == false && tfBoomOutcomeCalls == 1);
 
     bool tfLogEscaped = false;
     bool? tfLogOutcome = null;
@@ -2034,16 +2054,19 @@ Run("text-flush-safety", () =>
           singleAgg.Message.Contains("1 text box failed to flush.", StringComparison.Ordinal) &&
           singleMap[0] == "after-0" && singleMap[1] == "before-1" && singleMap[2] == "after-2");
 
-    AggregateException? cleanAgg = null;
+    Exception? cleanEx = null;
     var cleanMap = new Dictionary<int, string> { [0] = "a", [1] = "b" };
     try
     {
         TextFlushSafety.FlushAll(new[] { 0, 1 }, i => cleanMap[i] = cleanMap[i] + "-ok");
     }
-    catch (AggregateException ex) { cleanAgg = ex; }
-    Check("flush-all (B2): clean flush throws nothing and updates all boxes", cleanAgg == null && cleanMap[0] == "a-ok" && cleanMap[1] == "b-ok");
+    catch (Exception ex) { cleanEx = ex; }
+    Check("flush-all (B2): clean flush throws nothing and updates all boxes", cleanEx == null && cleanMap[0] == "a-ok" && cleanMap[1] == "b-ok");
 
     // B3: TextFlushNoticePolicy & DispatchNotice (once per page until flush succeeds, never on close/shutdown, never from background thread)
+    Check("flush-notice (R2_M19): FlushFailedNoticeKey and MessageKey equal Status.TextFlushFailed",
+          TextFlushSafety.FlushFailedNoticeKey == "Status.TextFlushFailed" &&
+          TextFlushNoticePolicy.MessageKey == "Status.TextFlushFailed");
     var notice = new TextFlushNoticePolicy();
     var pA = Guid.NewGuid();
     var pB = Guid.NewGuid();
@@ -2054,6 +2077,11 @@ Run("text-flush-safety", () =>
     Check("flush-notice (B3): clean flush on page A does NOT clear page B's suppression (M15)", !notice.RecordOutcome(pB, flushSucceeded: false, allowUiNotice: true));
     Check("flush-notice (B3): failure on page A after succeeding flush notifies again", notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
     Check("flush-notice (B3): Guid.Empty never notifies on failure (M18)", !notice.RecordOutcome(Guid.Empty, flushSucceeded: false, allowUiNotice: true));
+
+    var pQuietReset = Guid.NewGuid();
+    Check("flush-notice (R2_M20): first failure on page notifies before quiet clean flush", notice.RecordOutcome(pQuietReset, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (R2_M20): clean flush with allowUiNotice=false still clears notified state", !notice.RecordOutcome(pQuietReset, flushSucceeded: true, allowUiNotice: false));
+    Check("flush-notice (R2_M20): failure after quiet clean flush notifies again", notice.RecordOutcome(pQuietReset, flushSucceeded: false, allowUiNotice: true));
 
     var pClose = Guid.NewGuid();
     Check("flush-notice (B3): closing/shutdown suppresses notice", !notice.RecordOutcome(pClose, flushSucceeded: false, allowUiNotice: false));
@@ -2087,6 +2115,99 @@ Run("text-flush-safety", () =>
         work => { queuedNotice = work; return true; });
     queuedNotice?.Invoke();
     Check("flush-notice (B3): posted notice is skipped if window started closing before pump", shownOnUi == 2);
+
+    // Round 3: abort decisions for each class of operation (in-page, save/forced-reload, export/AI) & Major 2 notice hold
+    Check("flush-abort (round 3): ShouldProceed aborts InPageRebuildOrSnapshot on failed flush and continues on clean flush",
+          !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, flushOk: false) &&
+          TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, flushOk: true));
+    Check("flush-abort (round 3): ShouldProceed aborts ExportOrAiSwitch on failed flush and continues on clean flush",
+          !TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, flushOk: false) &&
+          TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, flushOk: true));
+    Check("flush-abort (round 3): ShouldProceed continues SaveOrForcedReload on both failed and clean flush",
+          TextFlushSafety.ShouldProceed(TextFlushOp.SaveOrForcedReload, flushOk: false) &&
+          TextFlushSafety.ShouldProceed(TextFlushOp.SaveOrForcedReload, flushOk: true));
+
+    // Behavioural proof: in-page operation stops on failed flush (live text kept, no teardown, no stale undo snapshot, notice once)
+    var r3Notice = new TextFlushNoticePolicy();
+    var r3Page = Guid.NewGuid();
+    string liveBox = "v2-live-typed";
+    string modelBox = "v1-last-good";
+    string? undoSnapshot = null;
+    bool toreDown = false;
+    int r3NoticeCount = 0;
+    bool inPageRan = TextFlushSafety.FlushThen(
+        TextFlushOp.InPageRebuildOrSnapshot,
+        () => TextFlushSafety.FlushAll(new[] { "broken" }, _ => throw new InvalidOperationException("COM gone")),
+        () => { undoSnapshot = modelBox; toreDown = true; liveBox = modelBox; },
+        _ => { },
+        ok => { if (r3Notice.RecordOutcome(r3Page, ok, allowUiNotice: true)) r3NoticeCount++; });
+    Check("flush-abort (round 3): in-page op stops on failed flush — live text kept, no teardown, no stale undo snapshot, notice once",
+          !inPageRan && liveBox == "v2-live-typed" && modelBox == "v1-last-good" && undoSnapshot == null && !toreDown && r3NoticeCount == 1);
+
+    // Second failing in-page op on same page still stops and does NOT repeat the notice
+    bool inPageRan2 = TextFlushSafety.FlushThen(
+        TextFlushOp.InPageRebuildOrSnapshot,
+        () => throw new InvalidOperationException("COM still gone"),
+        () => { toreDown = true; },
+        _ => { },
+        ok => { if (r3Notice.RecordOutcome(r3Page, ok, allowUiNotice: true)) r3NoticeCount++; });
+    Check("flush-abort (round 3): repeat failed in-page op still stops and suppresses repeat notice", !inPageRan2 && !toreDown && r3NoticeCount == 1);
+
+    // Behavioural proof: export / AI page-switch stops on failed flush before switching pages
+    bool switchedPage = false;
+    bool exportRan = TextFlushSafety.FlushThen(
+        TextFlushOp.ExportOrAiSwitch,
+        () => throw new InvalidOperationException("COM gone"),
+        () => { switchedPage = true; liveBox = modelBox; },
+        _ => { },
+        ok => { if (r3Notice.RecordOutcome(r3Page, ok, allowUiNotice: true)) r3NoticeCount++; });
+    Check("flush-abort (round 3): export/AI op stops before page switch on failed flush and keeps live text",
+          !exportRan && !switchedPage && liveBox == "v2-live-typed");
+
+    // Behavioural proof: save / forced reload keeps going on failed flush (healthy boxes flush, broken keeps v1, save still runs)
+    var saveModels = new Dictionary<string, string> { ["healthy"] = "h-v1", ["broken"] = "b-v1" };
+    bool saveRan = false;
+    var savePage = Guid.NewGuid();
+    int saveNoticeCount = 0;
+    bool saveProceeded = TextFlushSafety.FlushThen(
+        TextFlushOp.SaveOrForcedReload,
+        () => TextFlushSafety.FlushAll(new[] { "broken", "healthy" }, k =>
+        {
+            if (k == "broken") throw new InvalidOperationException("COM gone");
+            saveModels[k] = "h-v2";
+        }),
+        () => { saveRan = true; },
+        _ => { },
+        ok => { if (r3Notice.RecordOutcome(savePage, ok, allowUiNotice: true)) saveNoticeCount++; });
+    Check("flush-abort (round 3): save/forced reload still runs on failed flush, saves healthy box, keeps broken v1, notices once",
+          saveProceeded && saveRan && saveModels["healthy"] == "h-v2" && saveModels["broken"] == "b-v1" && saveNoticeCount == 1);
+
+    // Clean flush lets both in-page and export operations run
+    bool cleanInPageOpRan = false, cleanExportOpRan = false;
+    bool cleanInPageRan = TextFlushSafety.FlushThen(TextFlushOp.InPageRebuildOrSnapshot, () => { }, () => cleanInPageOpRan = true, _ => { });
+    bool cleanExportRan = TextFlushSafety.FlushThen(TextFlushOp.ExportOrAiSwitch, () => { }, () => cleanExportOpRan = true, _ => { });
+    Check("flush-abort (round 3): clean flush allows in-page and export ops to proceed", cleanInPageRan && cleanInPageOpRan && cleanExportRan && cleanExportOpRan);
+
+    // Major 2: status notice hold window prevents same-moment overwrite by ordinary status
+    var holdPolicy = new TextFlushNoticePolicy();
+    var t0 = new DateTime(2026, 11, 19, 12, 0, 0, DateTimeKind.Utc);
+    var pHoldA = Guid.NewGuid();
+    var pHoldB = Guid.NewGuid();
+    Check("flush-notice (Major 2): ordinary status allowed before any flush warning", holdPolicy.MayShowOrdinaryStatus(t0));
+    Check("flush-notice (Major 2): failure on page A notifies", holdPolicy.RecordOutcome(pHoldA, flushSucceeded: false, allowUiNotice: true));
+    holdPolicy.RecordNoticeShown(pHoldA, t0);
+    Check("flush-notice (Major 2): ordinary status suppressed at same moment (t0) and inside hold window",
+          !holdPolicy.MayShowOrdinaryStatus(t0) &&
+          !holdPolicy.MayShowOrdinaryStatus(t0 + TextFlushNoticePolicy.NoticeHoldWindow - TimeSpan.FromMilliseconds(1)));
+    holdPolicy.RecordOutcome(pHoldB, flushSucceeded: true, allowUiNotice: true);
+    Check("flush-notice (Major 2): clean flush on OTHER page B does not clear page A's active notice hold",
+          !holdPolicy.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(1)));
+    Check("flush-notice (Major 2): ordinary status allowed again once NoticeHoldWindow elapses",
+          holdPolicy.MayShowOrdinaryStatus(t0 + TextFlushNoticePolicy.NoticeHoldWindow));
+    holdPolicy.RecordNoticeShown(pHoldA, t0 + TimeSpan.FromSeconds(10));
+    holdPolicy.RecordOutcome(pHoldA, flushSucceeded: true, allowUiNotice: true);
+    Check("flush-notice (Major 2): clean flush on SAME page A immediately clears page A's notice hold",
+          holdPolicy.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(10.5)));
 });
 
 // ---------------------------------------------------------------------------

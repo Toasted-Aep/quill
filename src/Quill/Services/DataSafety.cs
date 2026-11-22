@@ -469,6 +469,22 @@ public static class AudioTakeAdoption
     }
 }
 
+/// <summary>Audit item 20.10 round 3: classifies an operation that flushes live text
+/// before proceeding, so the abort-vs-continue decision lives in one pure, harness-driven place.</summary>
+public enum TextFlushOp
+{
+    /// <summary>Persisting the library or reloading a merged/switched page: keep going on flush failure
+    /// (everything else is saved or reloaded; the failing box keeps its last good model text).</summary>
+    SaveOrForcedReload,
+    /// <summary>In-page operation that rebuilds/tears down the text layer, snapshots model text for undo,
+    /// or deletes/clones/moves boxes: stop before teardown or snapshot when flush fails, leaving the live
+    /// box and its typed text untouched on screen.</summary>
+    InPageRebuildOrSnapshot,
+    /// <summary>Export or AI action that switches pages or reads flushed text: stop before switching
+    /// pages or running the action when the current page's flush fails.</summary>
+    ExportOrAiSwitch,
+}
+
 /// <summary>Audit item 20.10 (2026-11-02 hotfix): text flush safety before saving.
 ///
 /// <para><b>The defect.</b> <c>MainWindow.SaveNow</c> ran <c>Surface.FlushTexts(releasing)</c>
@@ -523,6 +539,35 @@ public static class TextFlushSafety
         return flushOk;
     }
 
+    /// <summary>Audit item 20.10 round 3: whether an operation of kind <paramref name="op"/> may
+    /// proceed after a text flush returned <paramref name="flushOk"/>. Saves and forced page
+    /// reloads keep going so everything else is saved or reloaded; in-page rebuild/snapshot
+    /// operations and page-switching exports/AI actions stop on failure so unflushable live
+    /// text stays intact on screen.</summary>
+    public static bool ShouldProceed(TextFlushOp op, bool flushOk) => op switch
+    {
+        TextFlushOp.SaveOrForcedReload => true,
+        TextFlushOp.InPageRebuildOrSnapshot => flushOk,
+        TextFlushOp.ExportOrAiSwitch => flushOk,
+        _ => flushOk,
+    };
+
+    /// <summary>Runs <paramref name="flush"/> via <see cref="TryFlush"/>, then runs
+    /// <paramref name="operation"/> only when <see cref="ShouldProceed"/> permits it.
+    /// Returns whether <paramref name="operation"/> ran.</summary>
+    public static bool FlushThen(
+        TextFlushOp op,
+        Action flush,
+        Action operation,
+        Action<Exception> logProblem,
+        Action<bool>? onFlushOutcome = null)
+    {
+        bool flushOk = TryFlush(flush, logProblem, onFlushOutcome);
+        if (!ShouldProceed(op, flushOk)) return false;
+        operation();
+        return true;
+    }
+
     /// <summary>Flushes every box in <paramref name="items"/> even if one or more throw.
     /// Collects any per-box failures and throws one <see cref="AggregateException"/>
     /// naming how many boxes failed after the loop completes.</summary>
@@ -556,8 +601,14 @@ public sealed class TextFlushNoticePolicy
 {
     public const string MessageKey = TextFlushSafety.FlushFailedNoticeKey;
 
+    /// <summary>Duration during which an ordinary status line must not overwrite a
+    /// just-shown text-flush warning (matches the 3 s ordinary status timeout).</summary>
+    public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(3);
+
     private readonly HashSet<Guid> _notifiedPages = new();
     private readonly object _gate = new();
+    private DateTime? _noticeShownUntilUtc;
+    private Guid _lastNotifiedPageId;
 
     /// <summary>Records a page's flush outcome and returns true when one status notice
     /// should be shown. A succeeding flush clears the page's notified state so a future
@@ -570,10 +621,37 @@ public sealed class TextFlushNoticePolicy
             if (flushSucceeded)
             {
                 _notifiedPages.Remove(pageId);
+                if (pageId != Guid.Empty && pageId == _lastNotifiedPageId)
+                {
+                    _noticeShownUntilUtc = null;
+                    _lastNotifiedPageId = Guid.Empty;
+                }
                 return false;
             }
             if (!allowUiNotice || pageId == Guid.Empty) return false;
             return _notifiedPages.Add(pageId);
+        }
+    }
+
+    /// <summary>Records that <see cref="MessageKey"/> was just shown on the status bar for
+    /// <paramref name="pageId"/>, opening <see cref="NoticeHoldWindow"/> so an ordinary status
+    /// in the same moment cannot overwrite the warning before the user sees it.</summary>
+    public void RecordNoticeShown(Guid pageId, DateTime nowUtc)
+    {
+        lock (_gate)
+        {
+            _lastNotifiedPageId = pageId;
+            _noticeShownUntilUtc = nowUtc + NoticeHoldWindow;
+        }
+    }
+
+    /// <summary>Returns false while a just-shown text-flush warning is within its hold window,
+    /// preventing ordinary status lines from immediately overwriting it.</summary>
+    public bool MayShowOrdinaryStatus(DateTime nowUtc)
+    {
+        lock (_gate)
+        {
+            return _noticeShownUntilUtc == null || nowUtc >= _noticeShownUntilUtc.Value;
         }
     }
 

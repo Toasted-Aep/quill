@@ -15,17 +15,19 @@ internal static class MemberPins
         // never discards the user's unsaved notes. If one box throws, the rest of the
         // page still flushes; when saving outside close/shutdown, tell the user once per page.
         var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = true;
         TextFlushSafety.FlushAndSave(
             () => Surface.FlushTexts(releasing),
             () => LibraryStore.Save(_library),
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
-            ok => NotifyTextFlushOutcome(pageId, ok, allowNotice));
+            ok => flushOk = ok);
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
         // A save that had to repair the model, or could not serialise it, says so
         // here, on the UI thread, in the same breath - not up to 20 s later when
         // the sync timer polls, which a close would never reach. SaveNow also runs
         // while the window closes, when a status line may already be gone.
         try { ReportStorageProblems(); } catch { }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice);
     }
 """),
         new Pin("MainWindow.NotifyTextFlushOutcome", "src/Quill/MainWindow.xaml.cs", "private void NotifyTextFlushOutcome(Guid pageId, bool flushSucceeded, bool allowNotice)", """
@@ -35,8 +37,21 @@ internal static class MemberPins
         TextFlushNoticePolicy.DispatchNotice(
             DispatcherQueue.HasThreadAccess,
             () => _closingOrSessionEnd,
-            () => ShowStatus(Loc.T(TextFlushNoticePolicy.MessageKey)),
+            () =>
+            {
+                _textFlushNotice.RecordNoticeShown(pageId, DateTime.UtcNow);
+                ShowStatusCore(Loc.T(TextFlushNoticePolicy.MessageKey), null, null);
+            },
             work => DispatcherQueue.TryEnqueue(() => work()));
+    }
+"""),
+        new Pin("MainWindow.ShowStatus", "src/Quill/MainWindow.xaml.cs", "private void ShowStatus(string message, string? actionLabel, Action? action)", """
+    private void ShowStatus(string message, string? actionLabel, Action? action)
+    {
+        // Audit 20.10: never let an ordinary status line in the same moment overwrite a
+        // just-shown Status.TextFlushFailed warning before the user can see it.
+        if (!_textFlushNotice.MayShowOrdinaryStatus(DateTime.UtcNow)) return;
+        ShowStatusCore(message, actionLabel, action);
     }
 """),
         new Pin("MainWindow constructor: the Closed handler (commit the recording, then save)", "src/Quill/MainWindow.xaml.cs", "Closed += (_, _) =>\n        {\n            _closingOrSessionEnd = true;", """
@@ -105,6 +120,193 @@ internal static class MemberPins
             NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
         };
 """),
+        new Pin("MainWindow.ImportFromLegacy", "src/Quill/MainWindow.xaml.cs", "private void ImportFromLegacy()", """
+    private void ImportFromLegacy()
+    {
+        var legacyPath = System.IO.Path.Combine(LibraryStore.LegacyDir, "library.json");
+        var src = LibraryStore.LoadFrom(legacyPath) ?? LibraryStore.LoadFrom(legacyPath + ".bak");
+        if (src == null) { ShowStatus("No notebooks found in the previous location."); return; }
+        int n = LibraryStore.Merge(_library, src);
+        BuildTree();
+        ShowStatus(n > 0 ? $"Recovered {n} notebook(s)." : "Those notebooks are already here.");
+        SaveNow();
+    }
+"""),
+        new Pin("MainWindow.ImportFromFile", "src/Quill/MainWindow.xaml.cs", "private void ImportFromFile(string path)", """
+    private void ImportFromFile(string path)
+    {
+        var src = LibraryStore.LoadFrom(path);
+        if (src == null) { ShowStatus("That file didn't contain any notebooks."); return; }
+        int n = LibraryStore.Merge(_library, src);
+        BuildTree();
+        ShowStatus(n > 0 ? $"Imported {n} notebook(s)." : "Those notebooks are already here.");
+        SaveNow();
+    }
+"""),
+        new Pin("MainWindow.ApplyTextContrast", "src/Quill/MainWindow.xaml.cs", "private void ApplyTextContrast()", """
+    private void ApplyTextContrast()
+    {
+        if (_curPage == null || _curPage.Texts.Count == 0) return;
+        // The live RichEditBox is the truth for whichever box is open, so pull
+        // it into the model BEFORE snapshotting or comparing. The old order
+        // flipped the model and then flushed the editor over the top, which
+        // silently discarded the flip for the box being edited.
+        // Audit 20.10: if the flush fails, stop BEFORE snapshotting _contrastBaseline,
+        // rewriting t.Rtf, or calling RebuildTextLayer(), so live typed text stays on screen.
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("text contrast"))) return;
+
+        _contrastBaseline ??= _curPage.Texts.ToDictionary(t => t.Id, t => t.Rtf ?? "");
+
+        bool nowDark = PageTheme.Luminance(PaperGround(_curPage)) < 0.5;
+        bool moved = false;
+        foreach (var t in _curPage.Texts)
+        {
+            if (!_contrastBaseline.TryGetValue(t.Id, out var original)) continue;   // added mid-session
+            var next = FlipTextContrast(original, nowDark);
+            if (next == t.Rtf) continue;
+            t.Rtf = next;
+            moved = true;
+        }
+        if (moved) Surface.RebuildTextLayer();
+    }
+"""),
+        new Pin("MainWindow.CopyPageImage_Click", "src/Quill/MainWindow.xaml.cs", "private async void CopyPageImage_Click(object sender, RoutedEventArgs e)", """
+    private async void CopyPageImage_Click(object sender, RoutedEventArgs e)
+    {
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = TryFlushSurfaceTexts("copy page image", notify: false);
+        var cap = await CapturePageAsync();
+        if (cap == null)
+        {
+            NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
+            return;
+        }
+        try
+        {
+            var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            var enc = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            enc.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                (uint)cap.Value.Width, (uint)cap.Value.Height, 96, 96, cap.Value.Pixels);
+            await enc.FlushAsync();
+            var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
+            ShowStatus("Page copied to the clipboard as an image.");
+        }
+        catch
+        {
+            ShowStatus("Couldn't copy the page.");
+        }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
+    }
+"""),
+        new Pin("MainWindow.ExportSectionPngs_Click", "src/Quill/MainWindow.xaml.cs", "private async void ExportSectionPngs_Click(object sender, RoutedEventArgs e)", """
+    private async void ExportSectionPngs_Click(object sender, RoutedEventArgs e)
+    {
+        if (_curSec == null || _curNb == null || _curPage == null) return;
+        var folder = await PickFolderAsync();
+        if (folder == null) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs"))) return;
+        var keep = (_curNb, _curSec, _curPage);
+        int n = 0;
+        _suppressPageFade = true;
+        try
+        {
+            var pages = _curSec.Pages.ToList();
+            foreach (var pg in pages)
+            {
+                var (nb, sec) = FindContext(pg);
+                if (nb == null || sec == null) continue;
+                SwitchToPage(nb, sec, pg);
+                ShowStatus($"Exporting image {n + 1} of {pages.Count}…");
+                var cap = await CapturePageAsync();
+                if (cap == null) continue;
+                await SavePngAsync(System.IO.Path.Combine(folder, $"{++n:00} - {Sanitize(pg.Name)}.png"),
+                    cap.Value.Pixels, cap.Value.Width, cap.Value.Height);
+            }
+        }
+        finally
+        {
+            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            _suppressPageFade = false;
+        }
+        ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
+    }
+"""),
+        new Pin("MainWindow.ExportMarkdownAsync", "src/Quill/MainWindow.xaml.cs", "private async Task ExportMarkdownAsync(string title, IReadOnlyList<Section> sections)", """
+    private async Task ExportMarkdownAsync(string title, IReadOnlyList<Section> sections)
+    {
+        if (_curNb == null || _curSec == null || _curPage == null) return;
+        var folder = await PickFolderAsync();
+        if (folder == null) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export markdown"))) return;
+        var keep = (_curNb, _curSec, _curPage);
+        var nbDir = System.IO.Path.Combine(folder, Sanitize(title));
+        var imgDir = System.IO.Path.Combine(nbDir, "images");
+        Directory.CreateDirectory(imgDir);
+        var md = new System.Text.StringBuilder();
+        md.AppendLine($"# {title}");
+        int n = 0;
+        _suppressPageFade = true;
+        try
+        {
+            foreach (var sec in sections)
+            {
+                md.AppendLine().AppendLine($"## {sec.Name}");
+                foreach (var pg in sec.Pages)
+                {
+                    SwitchToPage(_curNb, sec, pg);
+                    ShowStatus($"Exporting page {++n}…");
+                    var cap = await CapturePageAsync();
+                    string img = $"images/{n:00}-{Sanitize(pg.Name)}.png";
+                    if (cap != null)
+                        await SavePngAsync(System.IO.Path.Combine(imgDir, $"{n:00}-{Sanitize(pg.Name)}.png"),
+                            cap.Value.Pixels, cap.Value.Width, cap.Value.Height);
+                    md.AppendLine().AppendLine($"### {pg.Name}");
+                    md.AppendLine($"![{pg.Name}]({img})");
+                    var texts = string.Join("\n\n",
+                        pg.Texts.Select(t => RtfToText(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
+                    if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
+                    if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
+                }
+            }
+            File.WriteAllText(System.IO.Path.Combine(nbDir, $"{Sanitize(title)}.md"), md.ToString());
+        }
+        finally
+        {
+            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            _suppressPageFade = false;
+        }
+        ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
+    }
+"""),
+        new Pin("MainWindow.CollectVectorPagesAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<List<PdfVectorPage>?> CollectVectorPagesAsync(List<NotePage> pages)", """
+    private async Task<List<PdfVectorPage>?> CollectVectorPagesAsync(List<NotePage> pages)
+    {
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector"))) return null;
+        var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
+        var vpages = new List<PdfVectorPage>();
+        _suppressPageFade = true;
+        try
+        {
+            foreach (var pg in pages)
+            {
+                var (nb, sec) = FindContext(pg);
+                if (nb == null || sec == null) continue;
+                SwitchToPage(nb, sec, pg);
+                ShowStatus($"Exporting page {vpages.Count + 1} of {pages.Count}…");
+                var vp = await Surface.BuildVectorPageAsync(28);
+                if (vp != null) vpages.Add(vp);
+            }
+        }
+        finally
+        {
+            SwitchToPage(keepNb, keepSec, keepPage);
+            _suppressPageFade = false;
+        }
+        return vpages;
+    }
+"""),
         new Pin("MainWindow.RunForeignMerge", "src/Quill/MainWindow.xaml.cs", "private void RunForeignMerge()", """
     private void RunForeignMerge()
     {
@@ -142,42 +344,43 @@ internal static class MemberPins
             notify ? ok => NotifyTextFlushOutcome(pageId, ok, allowNotice: true) : null);
     }
 """),
-        new Pin("MainWindow.ApplyTextContrast", "src/Quill/MainWindow.xaml.cs", "private void ApplyTextContrast()", """
-    private void ApplyTextContrast()
-    {
-        if (_curPage == null || _curPage.Texts.Count == 0) return;
-        // The live RichEditBox is the truth for whichever box is open, so pull
-        // it into the model BEFORE snapshotting or comparing. The old order
-        // flipped the model and then flushed the editor over the top, which
-        // silently discarded the flip for the box being edited.
-        var pageId = _curPage.Id;
-        bool flushOk = TryFlushSurfaceTexts("text contrast", notify: false);
-
-        _contrastBaseline ??= _curPage.Texts.ToDictionary(t => t.Id, t => t.Rtf ?? "");
-
-        bool nowDark = PageTheme.Luminance(PaperGround(_curPage)) < 0.5;
-        bool moved = false;
-        foreach (var t in _curPage.Texts)
-        {
-            if (!_contrastBaseline.TryGetValue(t.Id, out var original)) continue;   // added mid-session
-            var next = FlipTextContrast(original, nowDark);
-            if (next == t.Rtf) continue;
-            t.Rtf = next;
-            moved = true;
-        }
-        if (moved) Surface.RebuildTextLayer();
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
-    }
-"""),
-        new Pin("MainWindow.PageContextText", "src/Quill/MainWindow.xaml.cs", "private string PageContextText()", """
-    private string PageContextText()
+        new Pin("MainWindow.PageContextText", "src/Quill/MainWindow.xaml.cs", "private string? PageContextText()", """
+    private string? PageContextText()
     {
         if (_curPage == null) return "";
-        TryFlushSurfaceTexts("AI page context");
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context"))) return null;
         var texts = string.Join("\n\n",
             _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
         var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
         return (texts + ocr).Trim();
+    }
+"""),
+        new Pin("MainWindow.ExportPng_Click", "src/Quill/MainWindow.xaml.cs", "private async void ExportPng_Click(object sender, RoutedEventArgs e)", """
+    private async void ExportPng_Click(object sender, RoutedEventArgs e)
+    {
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = TryFlushSurfaceTexts("export PNG", notify: false);
+        var capture = await CapturePageAsync();
+        if (capture == null) { NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true); return; }
+        var file = await PickSaveFileAsync(".png", "PNG image");
+        if (file == null) { NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true); return; }
+
+        try
+        {
+            using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            encoder.SetPixelData(
+                BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                (uint)capture.Value.Width, (uint)capture.Value.Height,
+                96, 96, capture.Value.Pixels);
+            await encoder.FlushAsync();
+            ShowStatus($"Exported {file.Name}");
+        }
+        catch
+        {
+            ShowStatus("Could not save the PNG. Check the location and try again.");
+        }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 """),
         new Pin("InkSurface.FlushTextsGuarded", "src/Quill/Controls/InkSurface.cs", "private bool FlushTextsGuarded(bool releasing = false, bool notify = true)", """
@@ -191,17 +394,19 @@ internal static class MemberPins
     }
 """),
         new Pin("InkSurface.RebuildTextLayer", "src/Quill/Controls/InkSurface.cs", "public void RebuildTextLayer()", """
-    public void RebuildTextLayer() => RebuildTextLayer(notifyFlushOutcome: true);
+    public void RebuildTextLayer() => RebuildTextLayer(notifyFlushOutcome: true, forceTeardown: false);
 """),
-        new Pin("InkSurface.RebuildTextLayer (core)", "src/Quill/Controls/InkSurface.cs", "private void RebuildTextLayer(bool notifyFlushOutcome)", """
-    private void RebuildTextLayer(bool notifyFlushOutcome)
+        new Pin("InkSurface.RebuildTextLayer (core)", "src/Quill/Controls/InkSurface.cs", "private void RebuildTextLayer(bool notifyFlushOutcome, bool forceTeardown)", """
+    private void RebuildTextLayer(bool notifyFlushOutcome, bool forceTeardown)
     {
         // persist any live edits before tearing boxes down (prevents resets).
         // §56: RELEASING - every box below is destroyed on the next line, so an
         // edited box may have its trailing empty paragraphs dropped here.
-        // Audit 20.10: a throwing box must never abort teardown/rebuild (which
-        // would leave the broken box in _textUi over an updated model).
-        FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome);
+        // Audit 20.10: on an in-page rebuild, stop BEFORE clearing _textLayer/_textUi
+        // when a box cannot flush so its live typed text stays on screen; only LoadPage
+        // (forceTeardown: true) tears down unconditionally for a new or merged page.
+        var op = forceTeardown ? TextFlushOp.SaveOrForcedReload : TextFlushOp.InPageRebuildOrSnapshot;
+        if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome))) return;
         _textLayer.Children.Clear();
         _textUi.Clear();
         // §50: the reach baselines and the touch latches belong to the boxes
