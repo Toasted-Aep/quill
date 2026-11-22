@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -9,6 +11,82 @@ using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using Quill.Services;
+
+if (args.Length > 0 && args[0] == "--render-worker")
+{
+    using var stdin = Console.OpenStandardInput();
+    using var stdout = Console.OpenStandardOutput();
+    byte[] lenBuf = new byte[4];
+    byte[] hdr = new byte[20];
+    while (true)
+    {
+        int read = 0;
+        while (read < 4)
+        {
+            int n = stdin.Read(lenBuf, read, 4 - read);
+            if (n == 0) return 0;
+            read += n;
+        }
+        int len = BinaryPrimitives.ReadInt32LittleEndian(lenBuf);
+        if (len <= 0) return 0;
+        byte[] pdf = new byte[len];
+        int off = 0;
+        while (off < len)
+        {
+            int n = stdin.Read(pdf, off, len - off);
+            if (n == 0) return 0;
+            off += n;
+        }
+        using var pdfMs = new MemoryStream(pdf);
+        using var pdfRas = pdfMs.AsRandomAccessStream();
+        var doc = await PdfDocument.LoadFromStreamAsync(pdfRas);
+        using var page = doc.GetPage(0);
+        using var ms = new InMemoryRandomAccessStream();
+        await page.RenderToStreamAsync(ms, new PdfPageRenderOptions
+        {
+            DestinationWidth = (uint)Math.Max(1, Math.Round(page.Size.Width * 2)),
+            DestinationHeight = (uint)Math.Max(1, Math.Round(page.Size.Height * 2))
+        });
+        GC.KeepAlive(doc);
+        GC.KeepAlive(page);
+        var dec = await BitmapDecoder.CreateAsync(ms);
+        var pixelData = await dec.GetPixelDataAsync(
+            BitmapPixelFormat.Bgra8,
+            BitmapAlphaMode.Premultiplied,
+            new BitmapTransform(),
+            ExifOrientationMode.IgnoreExifOrientation,
+            ColorManagementMode.DoNotColorManage);
+        byte[] px = pixelData.DetachPixelData();
+        int w = (int)dec.PixelWidth;
+        int h = (int)dec.PixelHeight;
+        int maxX = -1, ink = 0;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int idx = (y * w + x) * 4;
+                if (px[idx] < 240 || px[idx + 1] < 240 || px[idx + 2] < 240)
+                {
+                    ink++;
+                    if (x > maxX) maxX = x;
+                }
+            }
+        }
+        GC.KeepAlive(doc);
+        GC.KeepAlive(page);
+        BinaryPrimitives.WriteInt32LittleEndian(hdr.AsSpan(0, 4), w);
+        BinaryPrimitives.WriteInt32LittleEndian(hdr.AsSpan(4, 4), h);
+        BinaryPrimitives.WriteInt32LittleEndian(hdr.AsSpan(8, 4), maxX);
+        BinaryPrimitives.WriteInt32LittleEndian(hdr.AsSpan(12, 4), ink);
+        BinaryPrimitives.WriteInt32LittleEndian(hdr.AsSpan(16, 4), px.Length);
+        stdout.Write(hdr, 0, 20);
+        stdout.Write(px, 0, px.Length);
+        stdout.Flush();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+}
 
 int failures = 0;
 int skipped = 0;
@@ -65,6 +143,39 @@ for (int ai = 0; ai < args.Length; ai++)
 // ---------------------------------------------------------------------------
 string tempBase = Path.GetFullPath(Path.GetTempPath());
 string scratch = Path.GetFullPath(Path.Combine(tempBase, "quill-export-format-proof", Guid.NewGuid().ToString("N")));
+
+Process? renderWorker = null;
+int renderWorkerCount = 0;
+
+void StopRenderWorker()
+{
+    if (renderWorker == null) return;
+    try { renderWorker.StandardInput.Close(); } catch { }
+    try { if (!renderWorker.WaitForExit(2000)) renderWorker.Kill(); } catch { }
+    renderWorker.Dispose();
+    renderWorker = null;
+    renderWorkerCount = 0;
+}
+
+void EnsureRenderWorker()
+{
+    if (renderWorker != null && !renderWorker.HasExited && renderWorkerCount < 100) return;
+    StopRenderWorker();
+    string procPath = Environment.ProcessPath!;
+    string entryDll = Assembly.GetEntryAssembly()!.Location;
+    var psi = new ProcessStartInfo
+    {
+        FileName = procPath,
+        Arguments = Path.GetFileName(procPath).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
+            ? $"\"{entryDll}\" --render-worker"
+            : "--render-worker",
+        UseShellExecute = false,
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+        CreateNoWindow = true,
+    };
+    renderWorker = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start render worker");
+}
 
 void EnsureSafeOutputPath(string candidatePath)
 {
@@ -2193,59 +2304,38 @@ try
     // ===========================================================================
     async Task<(int Width, int Height, int MaxX, int Ink, byte[] Bgra)> RenderPdfPagePixelsAsync(byte[] pdfBytes, string _tempName)
     {
-        using var pdfMs = new MemoryStream(pdfBytes);
-        using var pdfRas = pdfMs.AsRandomAccessStream();
-        var doc = await PdfDocument.LoadFromStreamAsync(pdfRas);
-        using var page = doc.GetPage(0);
-        using var ms = new InMemoryRandomAccessStream();
-        await page.RenderToStreamAsync(ms, new PdfPageRenderOptions
-        {
-            DestinationWidth = (uint)Math.Max(1, Math.Round(page.Size.Width * 2)),
-            DestinationHeight = (uint)Math.Max(1, Math.Round(page.Size.Height * 2))
-        });
-        GC.KeepAlive(doc);
-        GC.KeepAlive(page);
-        var dec = await BitmapDecoder.CreateAsync(ms);
-        var pixelData = await dec.GetPixelDataAsync(
-            BitmapPixelFormat.Bgra8,
-            BitmapAlphaMode.Premultiplied,
-            new BitmapTransform(),
-            ExifOrientationMode.IgnoreExifOrientation,
-            ColorManagementMode.DoNotColorManage);
-        byte[] px = pixelData.DetachPixelData();
-        int w = (int)dec.PixelWidth;
-        int h = (int)dec.PixelHeight;
-        int maxX = -1, ink = 0;
-        for (int y = 0; y < h; y++)
-        {
-            for (int x = 0; x < w; x++)
-            {
-                int idx = (y * w + x) * 4;
-                if (px[idx] < 240 || px[idx + 1] < 240 || px[idx + 2] < 240)
-                {
-                    ink++;
-                    if (x > maxX) maxX = x;
-                }
-            }
-        }
-        GC.KeepAlive(doc);
-        GC.KeepAlive(page);
-        return (w, h, maxX, ink, px);
-    }
+        EnsureRenderWorker();
+        var stdin = renderWorker!.StandardInput.BaseStream;
+        var stdout = renderWorker.StandardOutput.BaseStream;
+        byte[] lenBuf = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(lenBuf, pdfBytes.Length);
+        await stdin.WriteAsync(lenBuf);
+        await stdin.WriteAsync(pdfBytes);
+        await stdin.FlushAsync();
 
-    async Task<(int Width, int Height, int MaxX, int Ink, byte[] Bgra)> RenderPdfPagePixelsStableAsync(byte[] pdfBytes, string tempName)
-    {
-        var r1 = await RenderPdfPagePixelsAsync(pdfBytes, tempName);
-        var r2 = await RenderPdfPagePixelsAsync(pdfBytes, tempName);
-        if (r1.Bgra.AsSpan().SequenceEqual(r2.Bgra))
+        byte[] hdr = new byte[20];
+        int hRead = 0;
+        while (hRead < 20)
         {
-            if (r1.Ink > 0) return r1;
-            await Task.Delay(50);
-            return await RenderPdfPagePixelsAsync(pdfBytes, tempName);
+            int n = await stdout.ReadAsync(hdr.AsMemory(hRead, 20 - hRead));
+            if (n == 0) throw new EndOfStreamException("Render worker exited unexpectedly");
+            hRead += n;
         }
-        var r3 = await RenderPdfPagePixelsAsync(pdfBytes, tempName);
-        if (r3.Bgra.AsSpan().SequenceEqual(r1.Bgra) || r3.Bgra.AsSpan().SequenceEqual(r2.Bgra)) return r3;
-        return r3;
+        int w = BinaryPrimitives.ReadInt32LittleEndian(hdr.AsSpan(0, 4));
+        int h = BinaryPrimitives.ReadInt32LittleEndian(hdr.AsSpan(4, 4));
+        int maxX = BinaryPrimitives.ReadInt32LittleEndian(hdr.AsSpan(8, 4));
+        int ink = BinaryPrimitives.ReadInt32LittleEndian(hdr.AsSpan(12, 4));
+        int pxLen = BinaryPrimitives.ReadInt32LittleEndian(hdr.AsSpan(16, 4));
+        byte[] px = new byte[pxLen];
+        int pOff = 0;
+        while (pOff < pxLen)
+        {
+            int n = await stdout.ReadAsync(px.AsMemory(pOff, pxLen - pOff));
+            if (n == 0) throw new EndOfStreamException("Render worker exited unexpectedly");
+            pOff += n;
+        }
+        renderWorkerCount++;
+        return (w, h, maxX, ink, px);
     }
 
     byte[] MakeSingleLineVectorPdf(string text, string font, bool bold = false, bool italic = false, double angle = 0) =>
@@ -2357,13 +2447,13 @@ try
         int zwjOk = 0;
         foreach (var f in zwjSymbolFonts)
         {
-            var baseSym = await RenderPdfPagePixelsStableAsync(MakeSingleLineVectorPdf("\u2665\u2665", f), "zwj-base.pdf");
+            var baseSym = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("\u2665\u2665", f), "zwj-base.pdf");
             byte[] zwjPdf = MakeSingleLineVectorPdf("\u2665\u200D\u2665", f);
             int fb = PdfExporter.LastExportFallbackCount;
             var deep = InspectVectorPdfDeep(zwjPdf);
-            var zwjPx = await RenderPdfPagePixelsStableAsync(zwjPdf, "zwj-test.pdf");
+            var zwjPx = await RenderPdfPagePixelsAsync(zwjPdf, "zwj-test.pdf");
             string dec = string.Join("", deep.DecodedPages).TrimEnd('\n');
-            if (fb == 0 && deep.DeepIssues.Count == 0 && deep.TotalSubsetsChecked == 1 && dec == "\u2665\u200D\u2665" &&
+            if (baseSym.Ink > 0 && fb == 0 && deep.DeepIssues.Count == 0 && deep.TotalSubsetsChecked == 1 && dec == "\u2665\u200D\u2665" &&
                 zwjPx.Bgra.AsSpan().SequenceEqual(baseSym.Bgra))
                 zwjOk++;
         }
@@ -2380,11 +2470,11 @@ try
               $"zwjSym={zwjOk}/{zwjSymbolFonts.Length}, emojiHelv=\"{emojiDecHelv}\"");
 
         // 2. Variation selector after a char font HAS (Cambria Math U+1D400 + U+E0100, Segoe UI A + U+FE00) and after one it LACKS (Courier New U+0237 + U+FE00 fallback + Segoe UI U+FFF0 + U+FE00)
-        var cmBasePx = await RenderPdfPagePixelsStableAsync(MakeSingleLineVectorPdf("\U0001D400", "Cambria Math"), "vs-cm-base.pdf");
+        var cmBasePx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("\U0001D400", "Cambria Math"), "vs-cm-base.pdf");
         byte[] cmVsPdf = MakeSingleLineVectorPdf("\U0001D400\U000E0100", "Cambria Math");
         var cmVsDeep = InspectVectorPdfDeep(cmVsPdf);
-        var cmVsPx = await RenderPdfPagePixelsStableAsync(cmVsPdf, "vs-cm-test.pdf");
-        bool cmVsOk = PdfExporter.LastExportFallbackCount == 0 && cmVsDeep.DeepIssues.Count == 0 &&
+        var cmVsPx = await RenderPdfPagePixelsAsync(cmVsPdf, "vs-cm-test.pdf");
+        bool cmVsOk = cmBasePx.Ink > 0 && PdfExporter.LastExportFallbackCount == 0 && cmVsDeep.DeepIssues.Count == 0 &&
                       cmVsDeep.TotalSubsetsChecked == 1 &&
                       string.Join("", cmVsDeep.DecodedPages).TrimEnd('\n') == "\U0001D400\U000E0100" &&
                       cmVsPx.Bgra.AsSpan().SequenceEqual(cmBasePx.Bgra);
@@ -2392,21 +2482,21 @@ try
         int fbVsOk = 0;
         foreach (var (b, i) in new[] { (false, false), (true, false), (false, true), (true, true) })
         {
-            var baseFbPx = await RenderPdfPagePixelsStableAsync(MakeSingleLineVectorPdf("A\u0237B", "Courier New", b, i), "vs-fb-base.pdf");
+            var baseFbPx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("A\u0237B", "Courier New", b, i), "vs-fb-base.pdf");
             byte[] vsFbPdf = MakeSingleLineVectorPdf("A\u0237\uFE00B", "Courier New", b, i);
             int fb = PdfExporter.LastExportFallbackCount;
             var deep = InspectVectorPdfDeep(vsFbPdf);
-            var vsFbPx = await RenderPdfPagePixelsStableAsync(vsFbPdf, "vs-fb-test.pdf");
+            var vsFbPx = await RenderPdfPagePixelsAsync(vsFbPdf, "vs-fb-test.pdf");
             string dec = string.Join("", deep.DecodedPages).TrimEnd('\n');
-            if (fb == 1 && deep.DeepIssues.Count == 0 && deep.TotalSubsetsChecked == 2 &&
+            if (baseFbPx.Ink > 0 && fb == 1 && deep.DeepIssues.Count == 0 && deep.TotalSubsetsChecked == 2 &&
                 dec == "A\u0237\uFE00B" && vsFbPx.Bgra.AsSpan().SequenceEqual(baseFbPx.Bgra))
                 fbVsOk++;
         }
-        var notdefBasePx = await RenderPdfPagePixelsStableAsync(MakeSingleLineVectorPdf("\uFFF0", "Segoe UI"), "vs-nd-base.pdf");
+        var notdefBasePx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("\uFFF0", "Segoe UI"), "vs-nd-base.pdf");
         byte[] notdefVsPdf = MakeSingleLineVectorPdf("\uFFF0\uFE00", "Segoe UI");
         var notdefVsDeep = InspectVectorPdfDeep(notdefVsPdf);
-        var notdefVsPx = await RenderPdfPagePixelsStableAsync(notdefVsPdf, "vs-nd-test.pdf");
-        bool notdefVsOk = notdefVsDeep.DeepIssues.Count == 0 && !notdefVsDeep.AnyNotdefMapped &&
+        var notdefVsPx = await RenderPdfPagePixelsAsync(notdefVsPdf, "vs-nd-test.pdf");
+        bool notdefVsOk = notdefBasePx.Ink > 0 && notdefVsDeep.DeepIssues.Count == 0 && !notdefVsDeep.AnyNotdefMapped &&
                           string.Join("", notdefVsDeep.DecodedPages).TrimEnd('\n') == "\uFE00" &&
                           notdefVsPx.Bgra.AsSpan().SequenceEqual(notdefBasePx.Bgra);
         Check("Variation selector after present glyph (U+1D400+U+E0100), fallback glyph (Courier New U+0237+U+FE00 x 4 styles), and missing .notdef (U+FFF0+U+FE00): zero ink/advance and exact extraction",
@@ -2496,8 +2586,8 @@ try
     // Harness round 3: kill na01-na06 (range widening boundaries), na08 + Minor 2 (GetGlyphWidths), na19 (Helvetica cumWidthPt -> oblique)
     await SafeStepAsync("Invisible range boundaries, GetGlyphWidths, and Helvetica-to-oblique cumWidthPt", async () =>
     {
-        // 1. Boundary code points just outside each IsInvisibleKeepOnCopy range must stay drawn and keep non-zero width (kills na01-na06)
-        int[] outsideBoundaries = { 0x200A, 0x2010, 0x205F, 0x2065, 0xFE10, 0xFEFE, 0xE01F0 };
+        // 1. Boundary code points just outside each IsInvisibleKeepOnCopy range must stay drawn and keep non-zero width (kills na01-na06, r3a07, r3a08)
+        int[] outsideBoundaries = { 0x200A, 0x2010, 0x205F, 0x2065, 0xFDFF, 0xFE10, 0xFEFE, 0xFF00, 0xE00FF, 0xE01F0 };
         var baseBoundaryPx = await RenderPdfPagePixelsAsync(MakeSingleLineVectorPdf("AB", "Segoe UI"), "bound-base.pdf");
         int boundBad = 0;
         var boundFails = new List<string>();
@@ -2525,15 +2615,35 @@ try
         Check("Code points just outside IsInvisibleKeepOnCopy ranges stay drawn and keep non-zero width (kills na01-na06)",
               boundBad == 0, $"bad={boundBad} | {string.Join("; ", boundFails)}");
 
-        // 2. FontSubsetter.GetGlyphWidths returns 0 for invisibles on both mapped TTFs and null/OTF fallbacks (kills na08 + verifies Minor 2)
+        // 2. FontSubsetter.GetGlyphWidths returns 0 for invisibles on mapped TTFs, null/OTF fallbacks, and corrupt-font catch fallback (kills na08, r3a04 + verifies Minor 2 & Minor 3)
         var gwChars = new HashSet<char> { 'A', '\u200B', '\u200D', '\uFEFF', '\uFE00' };
         var gwConsolas = FontSubsetter.GetGlyphWidths("Consolas", gwChars);
         var gwMissing = FontSubsetter.GetGlyphWidths("NonExistentFont_XYZ", gwChars);
         var gwOtf = FontSubsetter.GetGlyphWidths("ROGFonts-Regular", gwChars);
-        bool gwOk = gwConsolas['A'] > 0 && gwMissing['A'] == 600 && gwOtf['A'] == 600 &&
-                    new[] { '\u200B', '\u200D', '\uFEFF', '\uFE00' }.All(c => gwConsolas[c] == 0 && gwMissing[c] == 0 && gwOtf[c] == 0);
-        Check("FontSubsetter.GetGlyphWidths returns 0 for invisible code points on mapped TTF and missing/OTF fonts (kills na08, Minor 2)",
-              gwOk, $"consolas=({gwConsolas['A']},{gwConsolas['\u200B']}), missing=({gwMissing['A']},{gwMissing['\u200B']}), otf=({gwOtf['A']},{gwOtf['\u200B']})");
+        string userFontsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "Windows", "Fonts");
+        Directory.CreateDirectory(userFontsDir);
+        string corruptFontName = $"_efp_corrupt_{Environment.ProcessId}_{Guid.NewGuid():N}";
+        string corruptFontPath = Path.Combine(userFontsDir, corruptFontName + ".ttf");
+        Dictionary<char, int> gwCorrupt;
+        try
+        {
+            using (var lockStream = new FileStream(corruptFontPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            {
+                lockStream.Write(new byte[] { 0x00, 0x01, 0x02, 0x03 });
+                lockStream.Flush();
+                gwCorrupt = FontSubsetter.GetGlyphWidths(corruptFontName, gwChars);
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(corruptFontPath)) File.Delete(corruptFontPath); } catch { }
+        }
+        bool gwOk = gwConsolas['A'] > 0 && gwMissing['A'] == 600 && gwOtf['A'] == 600 && gwCorrupt['A'] == 600 &&
+                    new[] { '\u200B', '\u200D', '\uFEFF', '\uFE00' }.All(c => gwConsolas[c] == 0 && gwMissing[c] == 0 && gwOtf[c] == 0 && gwCorrupt[c] == 0);
+        Check("FontSubsetter.GetGlyphWidths returns 0 for invisible code points on mapped TTF, missing/OTF fonts, and corrupt-font catch fallback (kills na08, r3a04, Minor 2, Minor 3)",
+              gwOk, $"consolas=({gwConsolas['A']},{gwConsolas['\u200B']}), missing=({gwMissing['A']},{gwMissing['\u200B']}), otf=({gwOtf['A']},{gwOtf['\u200B']}), corrupt=({gwCorrupt['A']},{gwCorrupt['\u200B']})");
 
         // 3. Helvetica fallback run followed on the same line by a synthetic-oblique run advances cumWidthPt (kills na19)
         byte[] helvOnlyPdf = PdfExporter.CreateVector(new[]
@@ -2832,6 +2942,7 @@ try
 }
 finally
 {
+    StopRenderWorker();
     try { if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true); }
     catch { }
 }
