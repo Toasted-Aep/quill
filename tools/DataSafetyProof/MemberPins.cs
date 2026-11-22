@@ -22,42 +22,159 @@ internal static class MemberPins
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
             ok => flushOk = ok);
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+        // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
+        // save shows ONLY the write error (never "Everything else was saved.") without counting the
+        // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
+        // the hold in _statusQueue instead of being overwritten unseen.
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice);
         // A save that had to repair the model, or could not serialise it, says so
         // here, on the UI thread, in the same breath - not up to 20 s later when
         // the sync timer polls, which a close would never reach. SaveNow also runs
         // while the window closes, when a status line may already be gone.
         try { ReportStorageProblems(); } catch { }
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice);
     }
 """),
         new Pin("MainWindow.NotifyTextFlushOutcome", "src/Quill/MainWindow.xaml.cs", "private void NotifyTextFlushOutcome(Guid pageId, bool flushSucceeded, bool allowNotice)", """
     private void NotifyTextFlushOutcome(Guid pageId, bool flushSucceeded, bool allowNotice)
     {
-        if (!_textFlushNotice.RecordOutcome(pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd)) return;
+        bool writeErrorActive = LibraryStore.WriteError != null;
+        bool shouldNotify = _textFlushNotice.RecordOutcome(
+            pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd, writeErrorActive);
+        if (flushSucceeded)
+        {
+            TextFlushNoticePolicy.DispatchNotice(
+                DispatcherQueue.HasThreadAccess,
+                () => _closingOrSessionEnd,
+                () =>
+                {
+                    var next = _statusQueue.ReleaseHoldForPage(pageId, DateTime.UtcNow, _closingOrSessionEnd);
+                    if (next != null) DisplayQueuedStatusEntry(next);
+                },
+                work => DispatcherQueue.TryEnqueue(() => work()));
+            return;
+        }
+        if (!shouldNotify) return;
         TextFlushNoticePolicy.DispatchNotice(
             DispatcherQueue.HasThreadAccess,
             () => _closingOrSessionEnd,
             () =>
             {
-                _textFlushNotice.RecordNoticeShown(pageId, DateTime.UtcNow);
-                ShowStatusCore(Loc.T(TextFlushNoticePolicy.MessageKey), null, null);
+                if (LibraryStore.WriteError != null)
+                {
+                    _textFlushNotice.UntellPage(pageId);
+                    return;
+                }
+                var now = DateTime.UtcNow;
+                var entry = new StatusEntry(
+                    Loc.T(TextFlushNoticePolicy.MessageKey),
+                    StatusSeverity.Serious,
+                    Kind: StatusEntryKind.TextFlushFailed,
+                    PageId: pageId);
+                var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+                if (res.Outcome == StatusSubmitOutcome.ShownNow && res.ToShow != null)
+                {
+                    if (DisplayStatusEntry(res.ToShow))
+                        _textFlushNotice.RecordNoticeShown(pageId, now);
+                    else
+                    {
+                        _statusQueue.DismissCurrent();
+                        _textFlushNotice.UntellPage(pageId);
+                    }
+                }
+                else if (res.Outcome == StatusSubmitOutcome.Dropped)
+                {
+                    _textFlushNotice.UntellPage(pageId);
+                }
             },
             work => DispatcherQueue.TryEnqueue(() => work()));
     }
 """),
-        new Pin("MainWindow.ShowStatus", "src/Quill/MainWindow.xaml.cs", "private void ShowStatus(string message, string? actionLabel, Action? action)", """
-    private void ShowStatus(string message, string? actionLabel, Action? action)
+        new Pin("MainWindow.NotifyTextFlushStopped", "src/Quill/MainWindow.xaml.cs", "private void NotifyTextFlushStopped(Guid pageId)", """
+    private void NotifyTextFlushStopped(Guid pageId)
     {
-        // Audit 20.10: never let an ordinary status line in the same moment overwrite a
-        // just-shown Status.TextFlushFailed warning before the user can see it.
-        if (!_textFlushNotice.MayShowOrdinaryStatus(DateTime.UtcNow)) return;
-        ShowStatusCore(message, actionLabel, action);
+        if (!_textFlushNotice.RecordStopped(!_closingOrSessionEnd)) return;
+        TextFlushNoticePolicy.DispatchNotice(
+            DispatcherQueue.HasThreadAccess,
+            () => _closingOrSessionEnd,
+            () =>
+            {
+                var now = DateTime.UtcNow;
+                var entry = new StatusEntry(
+                    Loc.T(TextFlushNoticePolicy.StoppedMessageKey),
+                    StatusSeverity.Serious,
+                    Kind: StatusEntryKind.TextFlushStopped,
+                    PageId: pageId);
+                var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+                if (res.Outcome == StatusSubmitOutcome.ShownNow && res.ToShow != null)
+                {
+                    if (DisplayStatusEntry(res.ToShow))
+                        _textFlushNotice.RecordStoppedShown(pageId, now);
+                    else
+                        _statusQueue.DismissCurrent();
+                }
+            },
+            work => DispatcherQueue.TryEnqueue(() => work()));
+    }
+"""),
+        new Pin("MainWindow.ReportStorageProblems", "src/Quill/MainWindow.xaml.cs", "private void ReportStorageProblems()", """
+    private void ReportStorageProblems()
+    {
+        // The save repaired invalid numbers in the model (or loaded a library that
+        // carried them). Latch ONLY if the line was shown or queued (never dropped).
+        var rn = LibraryStore.RepairNotice;
+        if (rn != null && rn != _shownRepair && ShowProblem(rn.Replace("\n", " ")))
+            _shownRepair = rn;
+        var we = LibraryStore.WriteError;
+        if (we != null)
+        {
+            // While this is set, NOTHING the user types is reaching library.json.
+            // Announcing it once would let the status bar fade after a few seconds
+            // and leave the app looking healthy for the rest of the session, so
+            // the warning is repeated for as long as the condition lasts.
+            if ((we != _shownWriteError ||
+                 DateTime.UtcNow - _shownWriteErrorAt > TimeSpan.FromSeconds(60)) &&
+                ShowWriteError(we.Replace("\n", " ")))
+            {
+                _shownWriteError = we;
+                _shownWriteErrorAt = DateTime.UtcNow;
+            }
+            return;
+        }
+        _shownWriteError = null;
+        var cw = LibraryStore.ConflictWarning;
+        if (cw != null && cw != _shownConflict && ShowProblem(cw.Replace("\n", " ")))
+            _shownConflict = cw;
+    }
+"""),
+        new Pin("MainWindow.ShowStatus", "src/Quill/MainWindow.xaml.cs", "private void ShowStatus(string message) =>", """
+    private void ShowStatus(string message) => SubmitStatusEntry(new StatusEntry(message, StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary));
+"""),
+        new Pin("MainWindow.SubmitStatusEntry", "src/Quill/MainWindow.xaml.cs", "private bool SubmitStatusEntry(StatusEntry entry)", """
+    private bool SubmitStatusEntry(StatusEntry entry)
+    {
+        var now = DateTime.UtcNow;
+        var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+        if (res.InvalidatedFlushNoticePageId != Guid.Empty)
+            _textFlushNotice.UntellPage(res.InvalidatedFlushNoticePageId);
+        if (entry.Kind == StatusEntryKind.WriteError)
+            _textFlushNotice.OnWriteErrorDetected(now);
+        if (res.Outcome == StatusSubmitOutcome.Dropped) return false;
+        if (res.Outcome == StatusSubmitOutcome.Queued) return true;
+        if (res.ToShow == null) return false;
+        if (!DisplayStatusEntry(res.ToShow))
+        {
+            _statusQueue.DismissCurrent();
+            return false;
+        }
+        return true;
     }
 """),
         new Pin("MainWindow constructor: the Closed handler (commit the recording, then save)", "src/Quill/MainWindow.xaml.cs", "Closed += (_, _) =>\n        {\n            _closingOrSessionEnd = true;", """
         Closed += (_, _) =>
         {
             _closingOrSessionEnd = true;
+            _statusQueue.Clear();
+            _statusTimer.Stop();
             CaptureWindowPlacement();
             CommitRecordingForShutdown(4000);
             SaveNow(releasing: true, allowNotice: false);
@@ -83,8 +200,9 @@ internal static class MemberPins
                     break;
                 case SessionEndAction.EndSession:
                     // WM_ENDSESSION, wParam set: the process can be killed as soon as
-                    // this returns. Finish a running recording, then save what is
-                    // still unsaved (the commit itself is one such change).
+                    // this returns. Drop any queued status lines, finish a running
+                    // recording, then save what is still unsaved.
+                    _statusQueue.Clear();
                     CommitRecordingForShutdown(2000);
                     if (_pendingSinceTs != null) SaveNow(allowNotice: false);
                     LibraryStore.Flush();
@@ -116,8 +234,9 @@ internal static class MemberPins
                 ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed before changing storage folder: {ex.GetType().Name}: {ex.Message}"),
                 ok => flushOk = ok);
             folderText.Text = LibraryStore.Dir;
-            ShowStatus(Loc.T("Status.StorageUpdated"));
             NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
+            try { ReportStorageProblems(); } catch { }
+            ShowStatus(Loc.T("Status.StorageUpdated"));
         };
 """),
         new Pin("MainWindow.ImportFromLegacy", "src/Quill/MainWindow.xaml.cs", "private void ImportFromLegacy()", """
@@ -125,22 +244,22 @@ internal static class MemberPins
     {
         var legacyPath = System.IO.Path.Combine(LibraryStore.LegacyDir, "library.json");
         var src = LibraryStore.LoadFrom(legacyPath) ?? LibraryStore.LoadFrom(legacyPath + ".bak");
-        if (src == null) { ShowStatus("No notebooks found in the previous location."); return; }
+        if (src == null) { ShowProblem("No notebooks found in the previous location."); return; }
         int n = LibraryStore.Merge(_library, src);
         BuildTree();
-        ShowStatus(n > 0 ? $"Recovered {n} notebook(s)." : "Those notebooks are already here.");
         SaveNow();
+        ShowStatus(n > 0 ? $"Recovered {n} notebook(s)." : "Those notebooks are already here.");
     }
 """),
         new Pin("MainWindow.ImportFromFile", "src/Quill/MainWindow.xaml.cs", "private void ImportFromFile(string path)", """
     private void ImportFromFile(string path)
     {
         var src = LibraryStore.LoadFrom(path);
-        if (src == null) { ShowStatus("That file didn't contain any notebooks."); return; }
+        if (src == null) { ShowProblem("That file didn't contain any notebooks."); return; }
         int n = LibraryStore.Merge(_library, src);
         BuildTree();
-        ShowStatus(n > 0 ? $"Imported {n} notebook(s)." : "Those notebooks are already here.");
         SaveNow();
+        ShowStatus(n > 0 ? $"Imported {n} notebook(s)." : "Those notebooks are already here.");
     }
 """),
         new Pin("MainWindow.ApplyTextContrast", "src/Quill/MainWindow.xaml.cs", "private void ApplyTextContrast()", """
@@ -153,7 +272,7 @@ internal static class MemberPins
         // silently discarded the flip for the box being edited.
         // Audit 20.10: if the flush fails, stop BEFORE snapshotting _contrastBaseline,
         // rewriting t.Rtf, or calling RebuildTextLayer(), so live typed text stays on screen.
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("text contrast"))) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("text contrast", stopOnFail: true))) return;
 
         _contrastBaseline ??= _curPage.Texts.ToDictionary(t => t.Id, t => t.Rtf ?? "");
 
@@ -181,6 +300,7 @@ internal static class MemberPins
             NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
             return;
         }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
         try
         {
             var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
@@ -195,9 +315,8 @@ internal static class MemberPins
         }
         catch
         {
-            ShowStatus("Couldn't copy the page.");
+            ShowProblem("Couldn't copy the page.");
         }
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 """),
         new Pin("MainWindow.ExportSectionPngs_Click", "src/Quill/MainWindow.xaml.cs", "private async void ExportSectionPngs_Click(object sender, RoutedEventArgs e)", """
@@ -206,7 +325,7 @@ internal static class MemberPins
         if (_curSec == null || _curNb == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs"))) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs", stopOnFail: true))) return;
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
         _suppressPageFade = true;
@@ -239,7 +358,7 @@ internal static class MemberPins
         if (_curNb == null || _curSec == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export markdown"))) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export markdown", stopOnFail: true))) return;
         var keep = (_curNb, _curSec, _curPage);
         var nbDir = System.IO.Path.Combine(folder, Sanitize(title));
         var imgDir = System.IO.Path.Combine(nbDir, "images");
@@ -283,7 +402,7 @@ internal static class MemberPins
         new Pin("MainWindow.CollectVectorPagesAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<List<PdfVectorPage>?> CollectVectorPagesAsync(List<NotePage> pages)", """
     private async Task<List<PdfVectorPage>?> CollectVectorPagesAsync(List<NotePage> pages)
     {
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector"))) return null;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector", stopOnFail: true))) return null;
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
         _suppressPageFade = true;
@@ -328,27 +447,31 @@ internal static class MemberPins
                 Surface.LoadPage(_curPage);   // re-render the merged content
             }
             ScheduleSave();                    // persist the merged state
-            ShowStatus("Synced changes from another device.");
             if (mergedPageId != Guid.Empty) NotifyTextFlushOutcome(mergedPageId, flushOk, allowNotice: true);
+            ShowStatus("Synced changes from another device.");
         }
         catch { }
     }
 """),
-        new Pin("MainWindow.TryFlushSurfaceTexts", "src/Quill/MainWindow.xaml.cs", "private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true)", """
-    private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true)
+        new Pin("MainWindow.TryFlushSurfaceTexts", "src/Quill/MainWindow.xaml.cs", "private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true, bool stopOnFail = false)", """
+    private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true, bool stopOnFail = false)
     {
         var pageId = _curPage?.Id ?? Guid.Empty;
         return TextFlushSafety.TryFlush(
             () => Surface.FlushTexts(releasing),
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed ({context}): {ex.GetType().Name}: {ex.Message}"),
-            notify ? ok => NotifyTextFlushOutcome(pageId, ok, allowNotice: true) : null);
+            notify ? ok =>
+            {
+                if (!ok && stopOnFail) NotifyTextFlushStopped(pageId);
+                else NotifyTextFlushOutcome(pageId, ok, allowNotice: true);
+            } : null);
     }
 """),
         new Pin("MainWindow.PageContextText", "src/Quill/MainWindow.xaml.cs", "private string? PageContextText()", """
     private string? PageContextText()
     {
         if (_curPage == null) return "";
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context"))) return null;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context", stopOnFail: true))) return null;
         var texts = string.Join("\n\n",
             _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
         var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
@@ -365,6 +488,7 @@ internal static class MemberPins
         var file = await PickSaveFileAsync(".png", "PNG image");
         if (file == null) { NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true); return; }
 
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
         try
         {
             using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
@@ -378,19 +502,73 @@ internal static class MemberPins
         }
         catch
         {
-            ShowStatus("Could not save the PNG. Check the location and try again.");
+            ShowProblem("Could not save the PNG. Check the location and try again.");
         }
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 """),
-        new Pin("InkSurface.FlushTextsGuarded", "src/Quill/Controls/InkSurface.cs", "private bool FlushTextsGuarded(bool releasing = false, bool notify = true)", """
-    private bool FlushTextsGuarded(bool releasing = false, bool notify = true)
+        new Pin("InkSurface.FlushTextsGuarded", "src/Quill/Controls/InkSurface.cs", "private bool FlushTextsGuarded(bool releasing = false, bool notify = true, bool stopOnFail = false)", """
+    private bool FlushTextsGuarded(bool releasing = false, bool notify = true, bool stopOnFail = false)
     {
         var pageId = _page?.Id ?? Guid.Empty;
         return TextFlushSafety.TryFlush(
             () => FlushTexts(releasing),
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed: {ex.GetType().Name}: {ex.Message}"),
-            notify ? ok => TextFlushOutcome?.Invoke(pageId, ok) : null);
+            notify ? ok =>
+            {
+                if (!ok && stopOnFail) TextFlushStopped?.Invoke(pageId);
+                else TextFlushOutcome?.Invoke(pageId, ok);
+            } : null);
+    }
+"""),
+        new Pin("InkSurface.DeleteSelection", "src/Quill/Controls/InkSurface.cs", "public bool DeleteSelection()", """
+    public bool DeleteSelection()
+    {
+        // 16.2's padlock. A lock that stops a drag but not a delete is not a
+        // lock; the waste bin greys instead, so the refusal is visible before it
+        // is attempted rather than after.
+        if (_page == null || AnyLocked) return false;
+        if (_activeShape != null)
+        {
+            int idx = _page.Shapes.IndexOf(_activeShape);
+            PushAction(new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, _activeShape) }), _page);
+            _activeShape = null;
+            _canvas.Invalidate();
+            ContentChanged?.Invoke();
+            return true;
+        }
+        if (!HasMultiSelection) return false;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
+        var strokes = _selected.ToList();
+        var shapes = _selShapes.ToList();
+        var texts = _selTexts.ToList();
+        PushAction(new RemoveMixedAction(strokes, shapes, texts), _page);
+        ClearSelection();
+        RebuildTextLayer();
+        ContentChanged?.Invoke();
+        return true;
+    }
+"""),
+        new Pin("InkSurface.CopySelection", "src/Quill/Controls/InkSurface.cs", "public bool CopySelection()", """
+    public bool CopySelection()
+    {
+        CommitActiveSelection();
+        if (!HasMultiSelection && _activeShape == null) return false;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
+        if (HasMultiSelection)
+        {
+            _clipStrokes = _selected.Select(CloneStroke).ToList();
+            _clipShapes = _selShapes.Select(CloneShape).ToList();
+            _clipTexts = _selTexts.Select(CloneText).ToList();
+            return true;
+        }
+        if (_activeShape != null)
+        {
+            _clipShapes = new List<ShapeElement> { CloneShape(_activeShape) };
+            _clipStrokes = null;
+            _clipTexts = null;
+            return true;
+        }
+        return false;
     }
 """),
         new Pin("InkSurface.RebuildTextLayer", "src/Quill/Controls/InkSurface.cs", "public void RebuildTextLayer()", """
@@ -406,7 +584,7 @@ internal static class MemberPins
         // when a box cannot flush so its live typed text stays on screen; only LoadPage
         // (forceTeardown: true) tears down unconditionally for a new or merged page.
         var op = forceTeardown ? TextFlushOp.SaveOrForcedReload : TextFlushOp.InPageRebuildOrSnapshot;
-        if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome))) return;
+        if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome, stopOnFail: !forceTeardown))) return;
         _textLayer.Children.Clear();
         _textUi.Clear();
         // §50: the reach baselines and the touch latches belong to the boxes

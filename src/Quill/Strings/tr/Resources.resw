@@ -79,6 +79,9 @@
   <data name="Status.TextFlushFailed" xml:space="preserve">
     <value>Bu sayfadaki bazı metinler kaydedilemedi. Diğer her şey kaydedildi.</value>
   </data>
+  <data name="Status.TextFlushStopped" xml:space="preserve">
+    <value>Durduruldu: bu sayfadaki bazı metinler kaydedilemedi. Ekranda hiçbir şey değiştirilmedi.</value>
+  </data>
   <data name="Settings.Font.Header" xml:space="preserve">
     <value>Varsayılan metin yazı tipi ve boyutu</value>
   </data>

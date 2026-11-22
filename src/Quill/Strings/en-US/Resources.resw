@@ -79,6 +79,9 @@
   <data name="Status.TextFlushFailed" xml:space="preserve">
     <value>Some text on this page could not be saved. Everything else was saved.</value>
   </data>
+  <data name="Status.TextFlushStopped" xml:space="preserve">
+    <value>Stopped: some text on this page could not be saved. Nothing on screen was changed.</value>
+  </data>
   <data name="Settings.Font.Header" xml:space="preserve">
     <value>Default text font &amp; size</value>
   </data>

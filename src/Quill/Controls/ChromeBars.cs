@@ -1325,7 +1325,7 @@ public sealed class ChromeBars
         }
         catch (Exception ex)
         {
-            _h.PageOps().Status("Could not import that file: " + ex.Message);
+            _h.PageOps().StatusProblem("Could not import that file: " + ex.Message);
         }
     }
 
@@ -1342,6 +1342,7 @@ public sealed class ChromeBars
             Section = _h.Section,
             PickSave = _h.PickSave,
             Status = s => _h.PageOps().Status(s),
+            StatusProblem = s => _h.PageOps().StatusProblem(s),
             CollectVectors = _h.CollectVectors,
         });
         _export.Toggle();

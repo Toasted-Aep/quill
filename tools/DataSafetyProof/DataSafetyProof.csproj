@@ -86,6 +86,18 @@
            notice_overwrite - audit 20.10 round 3 (Major 2): MayShowOrdinaryStatus always allows overwriting a just-shown flush warning
            notice_hold_crosspage - audit 20.10 round 3 (Major 2): clean flush on another page clears active notice hold
            notice_reset_gated - audit 20.10 round 3 (R2_M20): clean flush with allowUiNotice=false fails to reset notified page
+           r4_writeerror_notice - audit 20.10 round 4a (R4): TextFlushFailed still shown when WriteError is set
+           r4_writeerror_replace - audit 20.10 round 4a (R4): WriteError fails to replace active TextFlushFailed at once
+           r4_writeerror_untell - audit 20.10 round 4a (R4): OnWriteErrorDetected fails to untell the page
+           r2_stopped_once - audit 20.10 round 4a (R2): RecordStopped fails to show Stopped line on action stop
+           r3_queue_drop_serious - audit 20.10 round 4a (R3): StatusLineQueue drops waiting serious lines
+           r3_queue_serious_order - audit 20.10 round 4a (R3): StatusLineQueue drains serious lines out of arrival order
+           r3_queue_serious_dup - audit 20.10 round 4a (R3): StatusLineQueue queues duplicate waiting serious lines
+           r3_queue_ordinary_first - audit 20.10 round 4a (R3): StatusLineQueue keeps first ordinary line instead of latest
+           r3_queue_jump - audit 20.10 round 4a (R3): new line jumps ahead of waiting lines in StatusLineQueue
+           r3_queue_action_3s - audit 20.10 round 4a (R3): action status line loses its 6 s duration
+           r3_queue_close_keep - audit 20.10 round 4a (R3): StatusLineQueue does not drop submissions at close/session end
+           r3_hold_window_2s - audit 20.10 round 4a (R3_A01): NoticeHoldWindow shortened from 3 s to 2 s
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
@@ -109,7 +121,7 @@
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
     <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
     <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow' Or '$(Control)' == 'logthrows' Or '$(Control)' == 'flushall_abort' Or '$(Control)' == 'flushall_noagg' Or '$(Control)' == 'notice_repeat' Or '$(Control)' == 'notice_noreset' Or '$(Control)' == 'notice_onclose' Or '$(Control)' == 'notice_bgthread' Or '$(Control)' == 'notice_postclose' Or '$(Control)' == 'outcomethrows' Or '$(Control)' == 'tryflush_notry' Or '$(Control)' == 'tryflush_logmissing' Or '$(Control)' == 'tryflush_logthrows' Or '$(Control)' == 'tryflush_outcomethrows' Or '$(Control)' == 'tryflush_wrongret' Or '$(Control)' == 'abort_inpage' Or '$(Control)' == 'abort_export' Or '$(Control)' == 'abort_save' Or '$(Control)' == 'flushthen_ignore' Or '$(Control)' == 'notice_overwrite' Or '$(Control)' == 'notice_hold_crosspage' Or '$(Control)' == 'notice_reset_gated'">true</SafetyMutated>
+    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute' Or '$(Control)' == 'notry' Or '$(Control)' == 'insidetry' Or '$(Control)' == 'logmissing' Or '$(Control)' == 'rethrow' Or '$(Control)' == 'logthrows' Or '$(Control)' == 'flushall_abort' Or '$(Control)' == 'flushall_noagg' Or '$(Control)' == 'notice_repeat' Or '$(Control)' == 'notice_noreset' Or '$(Control)' == 'notice_onclose' Or '$(Control)' == 'notice_bgthread' Or '$(Control)' == 'notice_postclose' Or '$(Control)' == 'outcomethrows' Or '$(Control)' == 'tryflush_notry' Or '$(Control)' == 'tryflush_logmissing' Or '$(Control)' == 'tryflush_logthrows' Or '$(Control)' == 'tryflush_outcomethrows' Or '$(Control)' == 'tryflush_wrongret' Or '$(Control)' == 'abort_inpage' Or '$(Control)' == 'abort_export' Or '$(Control)' == 'abort_save' Or '$(Control)' == 'flushthen_ignore' Or '$(Control)' == 'notice_overwrite' Or '$(Control)' == 'notice_hold_crosspage' Or '$(Control)' == 'notice_reset_gated' Or '$(Control)' == 'r4_writeerror_notice' Or '$(Control)' == 'r4_writeerror_replace' Or '$(Control)' == 'r4_writeerror_untell' Or '$(Control)' == 'r2_stopped_once' Or '$(Control)' == 'r3_queue_drop_serious' Or '$(Control)' == 'r3_queue_serious_order' Or '$(Control)' == 'r3_queue_serious_dup' Or '$(Control)' == 'r3_queue_ordinary_first' Or '$(Control)' == 'r3_queue_jump' Or '$(Control)' == 'r3_queue_action_3s' Or '$(Control)' == 'r3_queue_close_keep' Or '$(Control)' == 'r3_hold_window_2s'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
@@ -350,6 +362,43 @@
     <MutateFile Condition="'$(Control)' == 'notice_reset_gated'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (flushSucceeded)"
                 Replace="if (flushSucceeded &amp;&amp; allowUiNotice)" />
+    <!-- Audit item 20.10 round 4a: R2 Stopped, R3 StatusLineQueue, R4 WriteError, hold window controls -->
+    <MutateFile Condition="'$(Control)' == 'r4_writeerror_notice'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (writeErrorActive) return false;"
+                Replace="if (false &amp;&amp; writeErrorActive) return false;" />
+    <MutateFile Condition="'$(Control)' == 'r4_writeerror_replace'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (_current?.Kind == StatusEntryKind.TextFlushFailed)"
+                Replace="if (false &amp;&amp; _current?.Kind == StatusEntryKind.TextFlushFailed)" />
+    <MutateFile Condition="'$(Control)' == 'r4_writeerror_untell'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (_lastNotifiedPageId != Guid.Empty) _notifiedPages.Remove(_lastNotifiedPageId);"
+                Replace="if (false &amp;&amp; _lastNotifiedPageId != Guid.Empty) _notifiedPages.Remove(_lastNotifiedPageId);" />
+    <MutateFile Condition="'$(Control)' == 'r2_stopped_once'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="public bool RecordStopped(bool allowUiNotice) =&gt; allowUiNotice;"
+                Replace="public bool RecordStopped(bool allowUiNotice) =&gt; false;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_drop_serious'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_seriousQueue.Add(entry);"
+                Replace="_ = entry;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_serious_order'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="var next = _seriousQueue[0];&#xD;&#xA;                _seriousQueue.RemoveAt(0);"
+                Replace="var next = _seriousQueue[_seriousQueue.Count - 1];&#xD;&#xA;                _seriousQueue.RemoveAt(_seriousQueue.Count - 1);" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_serious_dup'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (SameSerious(_seriousQueue[i], entry))&#xD;&#xA;                {&#xD;&#xA;                    _seriousQueue[i] = entry;"
+                Replace="if (false &amp;&amp; SameSerious(_seriousQueue[i], entry))&#xD;&#xA;                {&#xD;&#xA;                    _seriousQueue[i] = entry;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_ordinary_first'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_latestOrdinary = entry;"
+                Replace="_latestOrdinary ??= entry;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_jump'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="bool nothingWaiting = _seriousQueue.Count == 0 &amp;&amp; _latestOrdinary == null;"
+                Replace="bool nothingWaiting = true;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_action_3s'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="? TimeSpan.FromSeconds(6)"
+                Replace="? TimeSpan.FromSeconds(3)" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_close_keep'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (closingOrSessionEnd)&#xD;&#xA;                return new StatusSubmitResult(StatusSubmitOutcome.Dropped, null, Guid.Empty);"
+                Replace="if (false &amp;&amp; closingOrSessionEnd)&#xD;&#xA;                return new StatusSubmitResult(StatusSubmitOutcome.Dropped, null, Guid.Empty);" />
+    <MutateFile Condition="'$(Control)' == 'r3_hold_window_2s'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(3);"
+                Replace="public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(2);" />
   </Target>
 
 </Project>

@@ -110,6 +110,7 @@ public sealed partial class MainWindow : Window
     private long? _pendingSinceTs;
     private SessionEndHook? _sessionEnd;
     private readonly TextFlushNoticePolicy _textFlushNotice = new();
+    private readonly StatusLineQueue _statusQueue = new();
     private volatile bool _closingOrSessionEnd;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromSeconds(1.2) };
@@ -289,12 +290,13 @@ public sealed partial class MainWindow : Window
         // on the status line, with a one-tap action that shows the layer
         // ("Show them" when the message names several, §58.12).
         Surface.CreationRefused += (page, message, keys) =>
-            ShowStatus(message, LayerGate.ShowActionFor(keys.Length), () =>
+            ShowProblem(message, LayerGate.ShowActionFor(keys.Length), () =>
             {
                 var shown = Surface.ShowLayers(page, keys);
                 if (shown != null) ShowStatus(shown);
             });
         Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);
+        Surface.TextFlushStopped += pageId => NotifyTextFlushStopped(pageId);
         _audioRecorder.ElapsedChanged += elapsed => { DispatcherQueue.TryEnqueue(() => AudioTimeText.Text = elapsed.ToString(@"m\:ss")); };
         // when playback finishes, restore the play icon and un-hide the ink (#55)
         _audioPlayer.PlaybackEnded += () => DispatcherQueue.TryEnqueue(() =>
@@ -343,6 +345,8 @@ public sealed partial class MainWindow : Window
         _statusTimer.Tick += (_, _) =>
         {
             _statusTimer.Stop();
+            var next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
+            if (next != null && DisplayQueuedStatusEntry(next)) return;
             FadeOut(StatusText, 220);
             // §58.11: an action belongs to the message it came with and goes
             // with it.
@@ -360,6 +364,8 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _closingOrSessionEnd = true;
+            _statusQueue.Clear();
+            _statusTimer.Stop();
             CaptureWindowPlacement();
             CommitRecordingForShutdown(4000);
             SaveNow(releasing: true, allowNotice: false);
@@ -638,7 +644,7 @@ public sealed partial class MainWindow : Window
                 // what REALLY happened: "Recovered" for a take attached to a page that
                 // had none, "Re-linked" for a path that moved with the folder
                 // round 3: whether to show it is AudioTakeAdoption.Announce (driven by the harness), not an inline test
-                AudioTakeAdoption.Announce(rec, said => ShowStatus(said));
+                AudioTakeAdoption.Announce(rec, said => ShowProblem(said));
             }
             if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
         }
@@ -667,7 +673,7 @@ public sealed partial class MainWindow : Window
             };
             await dlg.ShowAsync();
         }
-        catch { try { ShowStatus(notice.Split('\n')[0]); } catch { } }
+        catch { try { ShowProblem(notice.Split('\n')[0]); } catch { } }
     }
 
     // The half of the constructor that needs a real library.
@@ -993,7 +999,7 @@ public sealed partial class MainWindow : Window
         _selChrome = SelectionChrome.Attach(CanvasArea, Surface, new SelectionChrome.Host
         {
             Duplicate = () => Surface.DuplicateSelection(),
-            Delete = () => Surface.DeleteSelection(),
+            Delete = () => { if (!Surface.DeleteSelection()) return; },
             ToggleLock = () => Surface.ToggleSelectionLock(),
             Flip = horizontal => Surface.FlipSelection(horizontal),
             Rotate = () => Surface.RotateSelectionQuarter(),
@@ -1200,7 +1206,7 @@ public sealed partial class MainWindow : Window
 
     private void LogStartupFault(string what, Exception? ex)
     {
-        if (ex != null) ShowStatus("Part of the interface could not be built (" + what + "): " + ex.Message);
+        if (ex != null) ShowProblem("Part of the interface could not be built (" + what + "): " + ex.Message);
         try
         {
             System.IO.File.AppendAllText(System.IO.Path.Combine(LibraryStore.Dir, "crash.log"),
@@ -2363,8 +2369,9 @@ public sealed partial class MainWindow : Window
                     break;
                 case SessionEndAction.EndSession:
                     // WM_ENDSESSION, wParam set: the process can be killed as soon as
-                    // this returns. Finish a running recording, then save what is
-                    // still unsaved (the commit itself is one such change).
+                    // this returns. Drop any queued status lines, finish a running
+                    // recording, then save what is still unsaved.
+                    _statusQueue.Clear();
                     CommitRecordingForShutdown(2000);
                     if (_pendingSinceTs != null) SaveNow(allowNotice: false);
                     LibraryStore.Flush();
@@ -2418,43 +2425,117 @@ public sealed partial class MainWindow : Window
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
             ok => flushOk = ok);
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+        // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
+        // save shows ONLY the write error (never "Everything else was saved.") without counting the
+        // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
+        // the hold in _statusQueue instead of being overwritten unseen.
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice);
         // A save that had to repair the model, or could not serialise it, says so
         // here, on the UI thread, in the same breath - not up to 20 s later when
         // the sync timer polls, which a close would never reach. SaveNow also runs
         // while the window closes, when a status line may already be gone.
         try { ReportStorageProblems(); } catch { }
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice);
     }
 
     private void NotifyTextFlushOutcome(Guid pageId, bool flushSucceeded, bool allowNotice)
     {
-        if (!_textFlushNotice.RecordOutcome(pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd)) return;
+        bool writeErrorActive = LibraryStore.WriteError != null;
+        bool shouldNotify = _textFlushNotice.RecordOutcome(
+            pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd, writeErrorActive);
+        if (flushSucceeded)
+        {
+            TextFlushNoticePolicy.DispatchNotice(
+                DispatcherQueue.HasThreadAccess,
+                () => _closingOrSessionEnd,
+                () =>
+                {
+                    var next = _statusQueue.ReleaseHoldForPage(pageId, DateTime.UtcNow, _closingOrSessionEnd);
+                    if (next != null) DisplayQueuedStatusEntry(next);
+                },
+                work => DispatcherQueue.TryEnqueue(() => work()));
+            return;
+        }
+        if (!shouldNotify) return;
         TextFlushNoticePolicy.DispatchNotice(
             DispatcherQueue.HasThreadAccess,
             () => _closingOrSessionEnd,
             () =>
             {
-                _textFlushNotice.RecordNoticeShown(pageId, DateTime.UtcNow);
-                ShowStatusCore(Loc.T(TextFlushNoticePolicy.MessageKey), null, null);
+                if (LibraryStore.WriteError != null)
+                {
+                    _textFlushNotice.UntellPage(pageId);
+                    return;
+                }
+                var now = DateTime.UtcNow;
+                var entry = new StatusEntry(
+                    Loc.T(TextFlushNoticePolicy.MessageKey),
+                    StatusSeverity.Serious,
+                    Kind: StatusEntryKind.TextFlushFailed,
+                    PageId: pageId);
+                var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+                if (res.Outcome == StatusSubmitOutcome.ShownNow && res.ToShow != null)
+                {
+                    if (DisplayStatusEntry(res.ToShow))
+                        _textFlushNotice.RecordNoticeShown(pageId, now);
+                    else
+                    {
+                        _statusQueue.DismissCurrent();
+                        _textFlushNotice.UntellPage(pageId);
+                    }
+                }
+                else if (res.Outcome == StatusSubmitOutcome.Dropped)
+                {
+                    _textFlushNotice.UntellPage(pageId);
+                }
             },
             work => DispatcherQueue.TryEnqueue(() => work()));
     }
 
-    private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true)
+    private void NotifyTextFlushStopped(Guid pageId)
+    {
+        if (!_textFlushNotice.RecordStopped(!_closingOrSessionEnd)) return;
+        TextFlushNoticePolicy.DispatchNotice(
+            DispatcherQueue.HasThreadAccess,
+            () => _closingOrSessionEnd,
+            () =>
+            {
+                var now = DateTime.UtcNow;
+                var entry = new StatusEntry(
+                    Loc.T(TextFlushNoticePolicy.StoppedMessageKey),
+                    StatusSeverity.Serious,
+                    Kind: StatusEntryKind.TextFlushStopped,
+                    PageId: pageId);
+                var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+                if (res.Outcome == StatusSubmitOutcome.ShownNow && res.ToShow != null)
+                {
+                    if (DisplayStatusEntry(res.ToShow))
+                        _textFlushNotice.RecordStoppedShown(pageId, now);
+                    else
+                        _statusQueue.DismissCurrent();
+                }
+            },
+            work => DispatcherQueue.TryEnqueue(() => work()));
+    }
+
+    private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true, bool stopOnFail = false)
     {
         var pageId = _curPage?.Id ?? Guid.Empty;
         return TextFlushSafety.TryFlush(
             () => Surface.FlushTexts(releasing),
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed ({context}): {ex.GetType().Name}: {ex.Message}"),
-            notify ? ok => NotifyTextFlushOutcome(pageId, ok, allowNotice: true) : null);
+            notify ? ok =>
+            {
+                if (!ok && stopOnFail) NotifyTextFlushStopped(pageId);
+                else NotifyTextFlushOutcome(pageId, ok, allowNotice: true);
+            } : null);
     }
 
     /// <summary>A soft delete that could not be filed in the trash is ABORTED,
     /// not committed — say so, rather than leaving the user thinking it worked.</summary>
     private void ReportDeleteFailed(string name)
     {
-        ShowStatus($"“{name}” was NOT deleted: the trash could not be written " +
-                   $"({LibraryStore.TrashError ?? "unknown error"}). Nothing was removed.");
+        ShowProblem($"“{name}” was NOT deleted: the trash could not be written " +
+                    $"({LibraryStore.TrashError ?? "unknown error"}). Nothing was removed.");
     }
 
     // Saving happens on a worker thread, so failures are reported by polling
@@ -2465,9 +2546,10 @@ public sealed partial class MainWindow : Window
     private void ReportStorageProblems()
     {
         // The save repaired invalid numbers in the model (or loaded a library that
-        // carried them). It still saved, so this is information, not an error.
+        // carried them). Latch ONLY if the line was shown or queued (never dropped).
         var rn = LibraryStore.RepairNotice;
-        if (rn != null && rn != _shownRepair) { _shownRepair = rn; ShowStatus(rn.Replace("\n", " ")); }
+        if (rn != null && rn != _shownRepair && ShowProblem(rn.Replace("\n", " ")))
+            _shownRepair = rn;
         var we = LibraryStore.WriteError;
         if (we != null)
         {
@@ -2475,39 +2557,98 @@ public sealed partial class MainWindow : Window
             // Announcing it once would let the status bar fade after a few seconds
             // and leave the app looking healthy for the rest of the session, so
             // the warning is repeated for as long as the condition lasts.
-            if (we != _shownWriteError ||
-                DateTime.UtcNow - _shownWriteErrorAt > TimeSpan.FromSeconds(60))
+            if ((we != _shownWriteError ||
+                 DateTime.UtcNow - _shownWriteErrorAt > TimeSpan.FromSeconds(60)) &&
+                ShowWriteError(we.Replace("\n", " ")))
             {
                 _shownWriteError = we;
                 _shownWriteErrorAt = DateTime.UtcNow;
-                ShowStatus(we.Replace("\n", " "));
             }
             return;
         }
         _shownWriteError = null;
         var cw = LibraryStore.ConflictWarning;
-        if (cw != null && cw != _shownConflict) { _shownConflict = cw; ShowStatus(cw.Replace("\n", " ")); }
+        if (cw != null && cw != _shownConflict && ShowProblem(cw.Replace("\n", " ")))
+            _shownConflict = cw;
     }
 
-    private void ShowStatus(string message) => ShowStatus(message, null, null);
+    private void ShowStatus(string message) => SubmitStatusEntry(new StatusEntry(message, StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary));
 
     // §58.11 R1: the status line's one optional action, and the message it
     // belongs to. Replaced by the next message, cleared when the line fades.
     private Action? _statusAction;
 
-    /// <summary>The status line, optionally with ONE action beside the message
-    /// (§58.11 R1: "Show it" after a creation the hidden active layer
-    /// refused). A message with an action stays up for 6 s rather than 3, so
-    /// there is time to reach the button; any later message replaces both.</summary>
-    private void ShowStatus(string message, string? actionLabel, Action? action)
+    /// <summary>Audit 20.10 round 4a (R3): a serious status line (failure, refusal,
+    /// or warning about the user's data), optionally with ONE action beside the message
+    /// (§58.11 R1: "Show it" stays up for 6 s). Waits in FIFO order behind any active
+    /// hold rather than being dropped. Returns true if shown or guaranteed to be shown.</summary>
+    private bool ShowProblem(string message, string? actionLabel = null, Action? action = null) =>
+        SubmitStatusEntry(new StatusEntry(message, StatusSeverity.Serious, actionLabel, action, StatusEntryKind.Serious));
+
+    /// <summary>Audit 20.10 round 4a (R4): reports <c>LibraryStore.WriteError</c>. If
+    /// <c>Status.TextFlushFailed</c> ("Everything else was saved.") is currently on screen,
+    /// replaces it at once and untells that page.</summary>
+    private bool ShowWriteError(string message) =>
+        SubmitStatusEntry(new StatusEntry(message, StatusSeverity.Serious, Kind: StatusEntryKind.WriteError));
+
+    private bool SubmitStatusEntry(StatusEntry entry)
     {
-        // Audit 20.10: never let an ordinary status line in the same moment overwrite a
-        // just-shown Status.TextFlushFailed warning before the user can see it.
-        if (!_textFlushNotice.MayShowOrdinaryStatus(DateTime.UtcNow)) return;
-        ShowStatusCore(message, actionLabel, action);
+        var now = DateTime.UtcNow;
+        var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+        if (res.InvalidatedFlushNoticePageId != Guid.Empty)
+            _textFlushNotice.UntellPage(res.InvalidatedFlushNoticePageId);
+        if (entry.Kind == StatusEntryKind.WriteError)
+            _textFlushNotice.OnWriteErrorDetected(now);
+        if (res.Outcome == StatusSubmitOutcome.Dropped) return false;
+        if (res.Outcome == StatusSubmitOutcome.Queued) return true;
+        if (res.ToShow == null) return false;
+        if (!DisplayStatusEntry(res.ToShow))
+        {
+            _statusQueue.DismissCurrent();
+            return false;
+        }
+        return true;
     }
 
-    private void ShowStatusCore(string message, string? actionLabel, Action? action)
+    private bool DisplayQueuedStatusEntry(StatusEntry? next)
+    {
+        while (next != null)
+        {
+            if (next.Kind == StatusEntryKind.TextFlushFailed && LibraryStore.WriteError != null)
+            {
+                _textFlushNotice.UntellPage(next.PageId);
+                next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
+                continue;
+            }
+            if (DisplayStatusEntry(next))
+            {
+                if (next.Kind == StatusEntryKind.TextFlushFailed)
+                    _textFlushNotice.RecordNoticeShown(next.PageId, DateTime.UtcNow);
+                else if (next.Kind == StatusEntryKind.TextFlushStopped)
+                    _textFlushNotice.RecordStoppedShown(next.PageId, DateTime.UtcNow);
+                return true;
+            }
+            if (next.Kind == StatusEntryKind.TextFlushFailed)
+                _textFlushNotice.UntellPage(next.PageId);
+            next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
+        }
+        return false;
+    }
+
+    private bool DisplayStatusEntry(StatusEntry entry)
+    {
+        try
+        {
+            ShowStatusCore(entry.Message, entry.ActionLabel, entry.Action, entry.Duration);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void ShowStatusCore(string message, string? actionLabel, Action? action, TimeSpan? duration = null)
     {
         StatusText.Text = message;
         bool withAction = action != null && !string.IsNullOrEmpty(actionLabel);
@@ -2518,7 +2659,7 @@ public sealed partial class MainWindow : Window
         if (StatusText.Visibility != Visibility.Visible || StatusText.Opacity < 0.99)
             FadeIn(StatusText, 150, pop: false, slideY: 10);
         _statusTimer.Stop();
-        _statusTimer.Interval = TimeSpan.FromSeconds(withAction ? 6 : 3);
+        _statusTimer.Interval = duration ?? TimeSpan.FromSeconds(withAction ? 6 : 3);
         _statusTimer.Start();
     }
 
@@ -2527,7 +2668,13 @@ public sealed partial class MainWindow : Window
         var act = _statusAction;
         _statusAction = null;
         StatusAction.Visibility = Visibility.Collapsed;
+        _statusQueue.DismissCurrent();
         act?.Invoke();
+        if (!_statusQueue.HasCurrent)
+        {
+            var next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
+            if (next != null) DisplayQueuedStatusEntry(next);
+        }
     }
 
     // =======================================================================
@@ -4042,7 +4189,7 @@ public sealed partial class MainWindow : Window
             {
                 if (_library.Pens.Count <= 1)
                 {
-                    ShowStatus("Keep at least one pen — add another first.");
+                    ShowProblem("Keep at least one pen — add another first.");
                     return;
                 }
                 fly.Hide();
@@ -4356,7 +4503,7 @@ public sealed partial class MainWindow : Window
         var pw = await PromptPasswordAsync($"“{nb.Name}” is locked");
         if (pw == null) return false;
         if (HashPw(pw) == nb.PasswordHash) { _unlockedNotebooks.Add(nb.Id); return true; }
-        ShowStatus("Incorrect password.");
+        ShowProblem("Incorrect password.");
         return false;
     }
 
@@ -4383,7 +4530,7 @@ public sealed partial class MainWindow : Window
                 ScheduleSave();
                 ShowStatus($"“{nb.Name}” is unlocked.");
             }
-            else ShowStatus("Incorrect password.");
+            else ShowProblem("Incorrect password.");
         }
     }
 
@@ -5075,7 +5222,7 @@ public sealed partial class MainWindow : Window
             var bounds = Surface.SelectionBoundsWorld;
             ShowStatus("Reading your handwriting…");
             var text = await RecognizeStrokesAsync(strokes);
-            if (string.IsNullOrWhiteSpace(text)) { ShowStatus("Couldn't read that handwriting — try selecting a full word or line."); return; }
+            if (string.IsNullOrWhiteSpace(text)) { ShowProblem("Couldn't read that handwriting — try selecting a full word or line."); return; }
 
             if (math)
             {
@@ -5089,7 +5236,7 @@ public sealed partial class MainWindow : Window
             // been hidden meanwhile. Never delete the handwriting and then have
             // the text refused.
             if (!Surface.CanCreateOnActiveLayer()) return;
-            Surface.DeleteSelection();   // undoable
+            if (!Surface.DeleteSelection()) return;   // undoable; Audit 20.10: stop on failed flush
             double x = bounds.IsEmpty ? 100 : bounds.X;
             double y = bounds.IsEmpty ? 100 : bounds.Y;
             double w = bounds.IsEmpty ? 320 : Math.Max(220, bounds.Width + 60);
@@ -5099,7 +5246,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowStatus("Convert failed: " + ex.Message);
+            ShowProblem("Convert failed: " + ex.Message);
         }
     }
 
@@ -6224,7 +6371,7 @@ public sealed partial class MainWindow : Window
             // The command palette swallows exceptions from the commands it runs,
             // so a failure here would otherwise be a settings button that simply
             // does nothing. Surface it instead.
-            ShowStatus("Settings could not open: " + ex.Message);
+            ShowProblem("Settings could not open: " + ex.Message);
             try
             {
                 System.IO.File.AppendAllText(
@@ -6333,6 +6480,7 @@ public sealed partial class MainWindow : Window
                     SelectTool = SelectTool,
                     Save = ScheduleSave,
                     Status = ShowStatus,
+                    StatusProblem = msg => ShowProblem(msg),
                     SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; },
                 });
                 // The dial and the pen row change the selection too, so the
@@ -6343,7 +6491,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowStatus("The Brushes panel could not open: " + ex.Message);
+            ShowProblem("The Brushes panel could not open: " + ex.Message);
             return null;
         }
     }
@@ -6426,6 +6574,7 @@ public sealed partial class MainWindow : Window
             SetTouchDraw = v => { TouchDrawToggle.IsChecked = v; TouchDraw_Click(this, new RoutedEventArgs()); },
             FillLegacySettings = p => { _ = ShowSettingsDialogAsync(p); },
             Status = ShowStatus,
+            StatusProblem = msg => ShowProblem(msg),
         };
 
     // Returns true when the language changed and the dialog should be reopened.
@@ -6455,8 +6604,9 @@ public sealed partial class MainWindow : Window
                 ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed before changing storage folder: {ex.GetType().Name}: {ex.Message}"),
                 ok => flushOk = ok);
             folderText.Text = LibraryStore.Dir;
-            ShowStatus(Loc.T("Status.StorageUpdated"));
             NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
+            try { ReportStorageProblems(); } catch { }
+            ShowStatus(Loc.T("Status.StorageUpdated"));
         };
         panel.Children.Add(changeBtn);
 
@@ -7037,21 +7187,21 @@ public sealed partial class MainWindow : Window
     {
         var legacyPath = System.IO.Path.Combine(LibraryStore.LegacyDir, "library.json");
         var src = LibraryStore.LoadFrom(legacyPath) ?? LibraryStore.LoadFrom(legacyPath + ".bak");
-        if (src == null) { ShowStatus("No notebooks found in the previous location."); return; }
+        if (src == null) { ShowProblem("No notebooks found in the previous location."); return; }
         int n = LibraryStore.Merge(_library, src);
         BuildTree();
-        ShowStatus(n > 0 ? $"Recovered {n} notebook(s)." : "Those notebooks are already here.");
         SaveNow();
+        ShowStatus(n > 0 ? $"Recovered {n} notebook(s)." : "Those notebooks are already here.");
     }
 
     private void ImportFromFile(string path)
     {
         var src = LibraryStore.LoadFrom(path);
-        if (src == null) { ShowStatus("That file didn't contain any notebooks."); return; }
+        if (src == null) { ShowProblem("That file didn't contain any notebooks."); return; }
         int n = LibraryStore.Merge(_library, src);
         BuildTree();
-        ShowStatus(n > 0 ? $"Imported {n} notebook(s)." : "Those notebooks are already here.");
         SaveNow();
+        ShowStatus(n > 0 ? $"Imported {n} notebook(s)." : "Those notebooks are already here.");
     }
 
     private void Sidebar_Toggle(object sender, RoutedEventArgs e)
@@ -7721,7 +7871,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowStatus("The History panel could not open: " + ex.Message);
+            ShowProblem("The History panel could not open: " + ex.Message);
             return null;
         }
     }
@@ -7757,7 +7907,7 @@ public sealed partial class MainWindow : Window
         }
         if (Surface.HasDeletable)
         {
-            Surface.DeleteSelection();
+            if (!Surface.DeleteSelection()) { args.Handled = true; return; }
             args.Handled = true;
         }
         else
@@ -7806,7 +7956,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowStatus("Failed to paste plain text: " + ex.Message);
+            ShowProblem("Failed to paste plain text: " + ex.Message);
         }
     }
 
@@ -7942,7 +8092,7 @@ public sealed partial class MainWindow : Window
         // silently discarded the flip for the box being edited.
         // Audit 20.10: if the flush fails, stop BEFORE snapshotting _contrastBaseline,
         // rewriting t.Rtf, or calling RebuildTextLayer(), so live typed text stays on screen.
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("text contrast"))) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("text contrast", stopOnFail: true))) return;
 
         _contrastBaseline ??= _curPage.Texts.ToDictionary(t => t.Id, t => t.Rtf ?? "");
 
@@ -9585,7 +9735,7 @@ public sealed partial class MainWindow : Window
             else next = "☐ " + body;
             para.SetText(TextSetOptions.None, next + tail);
         }
-        catch { ShowStatus("Couldn't update the checklist here."); }
+        catch { ShowProblem("Couldn't update the checklist here."); }
         box.Focus(FocusState.Programmatic);
     }
 
@@ -9604,7 +9754,7 @@ public sealed partial class MainWindow : Window
         if (url == null) return;
         if (!url.Contains("://")) url = "https://" + url;
         try { sel.Link = "\"" + url + "\""; }
-        catch { ShowStatus("Couldn't add that link."); return; }
+        catch { ShowProblem("Couldn't add that link."); return; }
         box.Focus(FocusState.Programmatic);
         ShowStatus("Link added. Ctrl+click it to open.");
     }
@@ -10099,7 +10249,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch { }
 
-        if (existing != null) { ShowStatus("Could not re-render the equation."); return; }
+        if (existing != null) { ShowProblem("Could not re-render the equation."); return; }
         var unicode = LatexToUnicode(latex);
         var centre = Surface.ScreenToWorld(new Point(Surface.ActualWidth / 2, Surface.ActualHeight / 2));
         if (!Surface.AddTextElement(centre.X - 160, centre.Y - 20, 360,
@@ -10338,7 +10488,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Couldn't import that PDF.");
+            ShowProblem("Couldn't import that PDF.");
         }
     }
 
@@ -10364,6 +10514,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
             return;
         }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
         try
         {
             var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
@@ -10378,9 +10529,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Couldn't copy the page.");
+            ShowProblem("Couldn't copy the page.");
         }
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     private async void ExportSectionPngs_Click(object sender, RoutedEventArgs e)
@@ -10388,7 +10538,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (_curSec == null || _curNb == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs"))) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs", stopOnFail: true))) return;
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
         _suppressPageFade = true;
@@ -10434,7 +10584,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (_curNb == null || _curSec == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export markdown"))) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export markdown", stopOnFail: true))) return;
         var keep = (_curNb, _curSec, _curPage);
         var nbDir = System.IO.Path.Combine(folder, Sanitize(title));
         var imgDir = System.IO.Path.Combine(nbDir, "images");
@@ -10507,7 +10657,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not save the PDF. Check the location and try again.");
+            ShowProblem("Could not save the PDF. Check the location and try again.");
         }
     }
 
@@ -10515,7 +10665,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // vector page model shared by the PDF, SVG and HTML exporters (#24-batch2).
     private async Task<List<PdfVectorPage>?> CollectVectorPagesAsync(List<NotePage> pages)
     {
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector"))) return null;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector", stopOnFail: true))) return null;
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
         _suppressPageFade = true;
@@ -10554,7 +10704,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             await FileIO.WriteTextAsync(file, HtmlSvgExporter.PageToSvg(vpages[0]));
             ShowStatus($"Exported {file.Name} — a true vector image, crisp at any zoom.");
         }
-        catch { ShowStatus("Could not save the SVG. Check the location and try again."); }
+        catch { ShowProblem("Could not save the SVG. Check the location and try again."); }
     }
 
     // ---- HTML with vector pages, for every scope (#24-batch2) ----
@@ -10584,7 +10734,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             await FileIO.WriteTextAsync(file, HtmlSvgExporter.BuildHtml(title, vpages));
             ShowStatus($"Exported {vpages.Count} vector page{(vpages.Count == 1 ? "" : "s")} to {file.Name} — opens in any browser.");
         }
-        catch { ShowStatus("Could not save the HTML. Check the location and try again."); }
+        catch { ShowProblem("Could not save the HTML. Check the location and try again."); }
     }
 
     // Stage 1 collaboration (#collab): fold other devices' ops into the local
@@ -10610,8 +10760,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 Surface.LoadPage(_curPage);   // re-render the merged content
             }
             ScheduleSave();                    // persist the merged state
-            ShowStatus("Synced changes from another device.");
             if (mergedPageId != Guid.Empty) NotifyTextFlushOutcome(mergedPageId, flushOk, allowNotice: true);
+            ShowStatus("Synced changes from another device.");
         }
         catch { }
     }
@@ -10835,7 +10985,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private string? PageContextText()
     {
         if (_curPage == null) return "";
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context"))) return null;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context", stopOnFail: true))) return null;
         var texts = string.Join("\n\n",
             _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
         var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
@@ -10864,7 +11014,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch (Exception ex)
         {
-            ShowStatus("AI request failed: " + ex.Message);
+            ShowProblem("AI request failed: " + ex.Message);
             return null;
         }
     }
@@ -10978,7 +11128,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (string.IsNullOrEmpty(key) && _library.AiProvider != "Local")
         { ShowStatus("Add your API key in Settings first."); return; }
         if (AiSeePage.IsChecked == true && _library.AiProvider != "Local" && _curPage != null &&
-            !TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector")))
+            !TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector", stopOnFail: true)))
             return;
 
         AiInput.Text = "";
@@ -11079,7 +11229,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _aiAttachNames.Add(file.Name);
             UpdateAiAttachChip();
         }
-        catch (Exception ex) { ShowStatus("Could not attach: " + ex.Message); }
+        catch (Exception ex) { ShowProblem("Could not attach: " + ex.Message); }
     }
 
     private void UpdateAiAttachChip()
@@ -11286,7 +11436,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (!ok)
             {
                 BtnDictate.IsChecked = false;
-                ShowStatus("Dictation couldn't start: " + (_dictation.LastError ?? "unknown error."));
+                ShowProblem("Dictation couldn't start: " + (_dictation.LastError ?? "unknown error."));
                 return;
             }
             ShowStatus("Dictating — speak, and the text lands in the focused text box (or a new one).");
@@ -11358,7 +11508,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (Surface.HasCanvasSelection)
         {
             var del = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "" } };
-            del.Click += (_, _) => Surface.DeleteSelection();
+            del.Click += (_, _) => { if (!Surface.DeleteSelection()) return; };
             menu.Items.Add(del);
         }
 
@@ -11482,7 +11632,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             Surface.CommitActiveSelection();
             if (Surface.HasCanvasSelection)
             {
-                Surface.CopySelection();
+                if (!Surface.CopySelection()) return;
                 await PushSelectionToClipboardAsync();
                 ShowStatus("Copied — right-click where you want to paste.");
             }
@@ -11501,9 +11651,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             Surface.CommitActiveSelection();
             if (Surface.HasCanvasSelection)
             {
-                Surface.CopySelection();
+                if (!Surface.CopySelection()) return;
                 await PushSelectionToClipboardAsync();
-                Surface.DeleteSelection();
+                if (!Surface.DeleteSelection()) return;
                 ShowStatus("Cut — right-click where you want to paste.");
             }
         }
@@ -12340,7 +12490,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
-            Surface.CopySelection();
+            if (!Surface.CopySelection()) { args.Handled = true; return; }
             await PushSelectionToClipboardAsync();
             ShowStatus("Copied.");
             args.Handled = true;
@@ -12354,9 +12504,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
-            Surface.CopySelection();
+            if (!Surface.CopySelection()) { args.Handled = true; return; }
             await PushSelectionToClipboardAsync();
-            Surface.DeleteSelection();
+            if (!Surface.DeleteSelection()) { args.Handled = true; return; }
             ShowStatus("Cut.");
             args.Handled = true;
         }
@@ -12585,7 +12735,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not replace that attachment.");
+            ShowProblem("Could not replace that attachment.");
         }
     }
 
@@ -12640,7 +12790,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not paste that image.");
+            ShowProblem("Could not paste that image.");
         }
     }
 
@@ -12668,7 +12818,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not capture the page. Try again.");
+            ShowProblem("Could not capture the page. Try again.");
             return null;
         }
     }
@@ -12714,6 +12864,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var file = await PickSaveFileAsync(".png", "PNG image");
         if (file == null) { NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true); return; }
 
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
         try
         {
             using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
@@ -12727,9 +12878,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not save the PNG. Check the location and try again.");
+            ShowProblem("Could not save the PNG. Check the location and try again.");
         }
-        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
     }
 
     // =======================================================================
@@ -12862,7 +13012,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 _recordingPage = null;
                 _recordingPath = null;
                 AudioRecordBtn.IsChecked = false;
-                ShowStatus($"Failed to start recording: {ex.Message}");
+                ShowProblem($"Failed to start recording: {ex.Message}");
             }
         }
         else
@@ -12877,7 +13027,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             }
             catch (Exception ex)
             {
-                ShowStatus($"Error saving recording: {ex.Message}");
+                ShowProblem($"Error saving recording: {ex.Message}");
             }
         }
     }
@@ -12946,7 +13096,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             // nothing captured: drop only the empty placeholder we created
             try { if (System.IO.File.Exists(path)) System.IO.File.Delete(path); } catch { }
-            ShowStatus(page.AudioFile != null
+            ShowProblem(page.AudioFile != null
                 ? "Nothing was captured — the existing recording is unchanged."
                 : "Nothing was captured.");
             return;
@@ -13032,7 +13182,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch (Exception ex)
         {
-            ShowStatus($"Failed to save audio file: {ex.Message}");
+            ShowProblem($"Failed to save audio file: {ex.Message}");
         }
     }
 

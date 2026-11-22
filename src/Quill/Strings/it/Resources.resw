@@ -79,6 +79,9 @@
   <data name="Status.TextFlushFailed" xml:space="preserve">
     <value>Non è stato possibile salvare parte del testo in questa pagina. Tutto il resto è stato salvato.</value>
   </data>
+  <data name="Status.TextFlushStopped" xml:space="preserve">
+    <value>Interrotto: non è stato possibile salvare parte del testo in questa pagina. Sullo schermo non è cambiato nulla.</value>
+  </data>
   <data name="Settings.Font.Header" xml:space="preserve">
     <value>Carattere e dimensione predefiniti</value>
   </data>

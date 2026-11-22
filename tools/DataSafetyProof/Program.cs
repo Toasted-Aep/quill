@@ -1719,25 +1719,37 @@ Run("pins", () =>
     string ink = Src("src", "Quill", "Controls", "InkSurface.cs");
     Check("pin 20.10 (B2): InkSurface.FlushTexts iterates every box via TextFlushSafety.FlushAll",
           ink.Contains("TextFlushSafety.FlushAll(_textUi, entry =>"));
-    Check("pin 20.10 (B3): NotifyTextFlushOutcome gates UI notice with _closingOrSessionEnd, records notice hold, and routes via TextFlushNoticePolicy.DispatchNotice",
-          main.Contains("if (!_textFlushNotice.RecordOutcome(pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd)) return;") &&
+    Check("pin 20.10 (B3 / R3 / R4): NotifyTextFlushOutcome passes WriteError to RecordOutcome, drives StatusLineQueue, and ReportStorageProblems latches only when shown or queued",
+          main.Contains("_textFlushNotice.RecordOutcome(\n            pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd, writeErrorActive)") &&
           main.Contains("TextFlushNoticePolicy.DispatchNotice(") &&
-          main.Contains("_textFlushNotice.RecordNoticeShown(pageId, DateTime.UtcNow);") &&
-          main.Contains("ShowStatusCore(Loc.T(TextFlushNoticePolicy.MessageKey), null, null);") &&
-          main.Contains("if (!_textFlushNotice.MayShowOrdinaryStatus(DateTime.UtcNow)) return;"));
-    foreach (var lang in new[] { "en-US", "tr", "it" })
+          main.Contains("_textFlushNotice.RecordNoticeShown(pageId, now);") &&
+          main.Contains("_textFlushNotice.RecordStoppedShown(pageId, now);") &&
+          main.Contains("var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);") &&
+          main.Contains("if (rn != null && rn != _shownRepair && ShowProblem(rn.Replace(\"\\n\", \" \")))\n            _shownRepair = rn;") &&
+          main.Contains("ShowWriteError(we.Replace(\"\\n\", \" \"))") &&
+          main.Contains("if (cw != null && cw != _shownConflict && ShowProblem(cw.Replace(\"\\n\", \" \")))\n            _shownConflict = cw;") &&
+          main.Contains("_statusQueue.Clear();"));
+    foreach (var (lang, expectedStopped) in new[]
+    {
+        ("en-US", "Stopped: some text on this page could not be saved. Nothing on screen was changed."),
+        ("tr", "Durduruldu: bu sayfadaki baz\u0131 metinler kaydedilemedi. Ekranda hi\u00e7bir \u015fey de\u011fi\u015ftirilmedi."),
+        ("it", "Interrotto: non \u00e8 stato possibile salvare parte del testo in questa pagina. Sullo schermo non \u00e8 cambiato nulla."),
+    })
     {
         string resw = Src("src", "Quill", "Strings", lang, "Resources.resw");
-        bool hasKey = resw.Contains("<data name=\"Status.TextFlushFailed\" xml:space=\"preserve\">");
-        Check($"pin 20.10 (B3): {lang} Resources.resw contains Status.TextFlushFailed", hasKey);
+        bool hasFailed = resw.Contains("<data name=\"Status.TextFlushFailed\" xml:space=\"preserve\">");
+        bool hasStopped = resw.Contains($"<data name=\"Status.TextFlushStopped\" xml:space=\"preserve\">\n    <value>{expectedStopped}</value>");
+        Check($"pin 20.10 (B3): {lang} Resources.resw contains Status.TextFlushFailed", hasFailed);
+        Check($"pin 20.10 (R2): {lang} Resources.resw contains Status.TextFlushStopped with owner-approved wording", hasStopped);
     }
-    // audit 20.10 fix rounds 2-3 (RunForeignMerge, RebuildTextLayer, abort-on-fail callers, and Major 2 status protection)
-    Check("pin 20.10 (round 2): MainWindow wires Surface.TextFlushOutcome to NotifyTextFlushOutcome",
-          main.Contains("Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);"));
-    Check("pin 20.10 (round 3): InkSurface.LoadPage forces teardown without notice and RebuildTextLayer checks ShouldProceed before clearing",
+    // audit 20.10 fix rounds 2-4a (RunForeignMerge, RebuildTextLayer, abort-on-fail callers, R2 Stopped, Minor 3 & Minor 4)
+    Check("pin 20.10 (round 4a): MainWindow wires Surface.TextFlushOutcome and Surface.TextFlushStopped",
+          main.Contains("Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);") &&
+          main.Contains("Surface.TextFlushStopped += pageId => NotifyTextFlushStopped(pageId);"));
+    Check("pin 20.10 (round 4a): InkSurface.LoadPage forces teardown without notice and RebuildTextLayer checks ShouldProceed with stopOnFail: !forceTeardown",
           ink.Contains("RebuildTextLayer(notifyFlushOutcome: false, forceTeardown: true);") &&
           ink.Contains("var op = forceTeardown ? TextFlushOp.SaveOrForcedReload : TextFlushOp.InPageRebuildOrSnapshot;") &&
-          ink.Contains("if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome))) return;"));
+          ink.Contains("if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome, stopOnFail: !forceTeardown))) return;"));
     static int CountOccurrences(string text, string needle)
     {
         int n = 0;
@@ -1756,19 +1768,30 @@ Run("pins", () =>
           ink.Contains("public void FlushTexts() => FlushTexts(releasing: false);") &&
           ink.Contains("public void FlushTexts(bool releasing)") &&
           ink.Contains("() => FlushTexts(releasing),"));
-    Check("pin 20.10 (round 3): InkSurface.cs checks ShouldProceed on all 18 in-page mutating callers (including RecolourSelection releasing: true), BuildVectorPageAsync, and RebuildTextLayer, and leaves exactly 5 non-destructive bare FlushTextsGuarded() calls",
-          CountOccurrences(ink, "FlushTextsGuarded(") == 26 &&
-          CountOccurrences(ink, "ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded())") == 17 &&
-          CountOccurrences(ink, "ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true))") == 1 &&
-          CountOccurrences(ink, "ShouldProceed(TextFlushOp.ExportOrAiSwitch, FlushTextsGuarded())") == 1 &&
-          CountOccurrences(ink, "ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome))") == 1 &&
+    Check("pin 20.10 (round 4a / R3_A09-A17): InkSurface.cs uses exact negated ShouldProceed + return guards with stopOnFail: true on all 18 in-page mutating callers, BuildVectorPageAsync, RebuildTextLayer, and TryFlushForExport, leaving exactly 5 bare FlushTextsGuarded() calls",
+          CountOccurrences(ink, "FlushTextsGuarded(") == 27 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;") == 13 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;") == 3 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { _rotating = false; return; }") == 1 &&
+          CountOccurrences(ink, "if (texts.Count > 0 && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return;") == 1 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, FlushTextsGuarded(stopOnFail: true))) return null;") == 1 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome, stopOnFail: !forceTeardown))) return;") == 1 &&
+          CountOccurrences(ink, "public bool TryFlushForExport() => FlushTextsGuarded(stopOnFail: true);") == 1 &&
           CountOccurrences(ink, "FlushTextsGuarded();") == 5);
     string exportWin = Src("src", "Quill", "Controls", "ExportWindow.cs");
-    Check("pin 20.10 (round 3): MainWindow and ExportWindow abort cleanly on null CollectVectorPagesAsync / PageContextText and SendAiChatAsync guards before mutating chat UI",
+    Check("pin 20.10 (round 4a / R3_A18 / R2): MainWindow (2 export-vector guards) and ExportWindow (0 raw FlushTexts, 3 TryFlushForExport guards, serious Export failed) abort cleanly with Status.TextFlushStopped",
           CountOccurrences(main, "if (vpages == null) return;") == 3 &&
           CountOccurrences(main, "if (ctx == null) return;") == 4 &&
-          main.Contains("!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts(\"export vector\"))") &&
-          CountOccurrences(exportWin, "if (vps == null) return;") == 2);
+          CountOccurrences(main, "!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts(\"export vector\", stopOnFail: true))") == 2 &&
+          CountOccurrences(exportWin, "if (vps == null) return;") == 2 &&
+          CountOccurrences(exportWin, "FlushTexts(") == 0 &&
+          CountOccurrences(exportWin, "ShouldProceed(TextFlushOp.ExportOrAiSwitch,") == 3 &&
+          exportWin.Contains("_h.StatusProblem(\"Export failed: \" + ex.Message);"));
+    Check("pin 20.10 (round 4a / Minor 4): every MainWindow caller of Surface.DeleteSelection() and Surface.CopySelection() checks the bool return and stops on false",
+          CountOccurrences(main, "Surface.DeleteSelection()") == 6 &&
+          CountOccurrences(main, "if (!Surface.DeleteSelection())") == 6 &&
+          CountOccurrences(main, "Surface.CopySelection()") == 4 &&
+          CountOccurrences(main, "if (!Surface.CopySelection())") == 4);
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
           main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
@@ -1780,7 +1803,7 @@ Run("pins", () =>
           !adoptCode.Contains("File.Replace") && !adoptCode.Contains("WriteAll") && !adoptCode.Contains("FileMode.Create") &&
           !adoptCode.Contains("FileStream"));
     Check("pin f11 (e): the window says what the load really did (StatusLine) and logs re-pointed and left-alone pages",
-          main.Contains("AudioTakeAdoption.Announce(rec, said => ShowStatus(said));") && main.Contains("foreach (var r in rec.Repointed)") && main.Contains("foreach (var l in rec.LeftAlone)") &&
+          main.Contains("AudioTakeAdoption.Announce(rec, said => ShowProblem(said));") && main.Contains("foreach (var r in rec.Repointed)") && main.Contains("foreach (var l in rec.LeftAlone)") &&
           store.Contains("if (RecoveredTakes.ChangedModel) PendingImportSave = true;"));
     Check("pin f11: an adopted take is not given a made-up ink-sync tick",
           main.Contains("Surface.RecordingStartTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;"));
@@ -2208,6 +2231,181 @@ Run("text-flush-safety", () =>
     holdPolicy.RecordOutcome(pHoldA, flushSucceeded: true, allowUiNotice: true);
     Check("flush-notice (Major 2): clean flush on SAME page A immediately clears page A's notice hold",
           holdPolicy.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(10.5)));
+
+    // Round 4a (Argon Minor 3: R3_A01..R3_A04 by behaviour)
+    var holdPin = new TextFlushNoticePolicy();
+    holdPin.RecordNoticeShown(pHoldA, t0);
+    Check("flush-notice (R3_A01/R3_A02): NoticeHoldWindow is pinned at exactly 3 s by behaviour (held at 2.5 s and 2.999 s, open at 3.0 s)",
+          !holdPin.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(2.5)) &&
+          !holdPin.MayShowOrdinaryStatus(t0 + TimeSpan.FromMilliseconds(2999)) &&
+          holdPin.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(3)));
+    Check("flush-abort (R3_A03): ShouldProceed default arm fails safe (returns flushOk for unknown TextFlushOp)",
+          !TextFlushSafety.ShouldProceed((TextFlushOp)999, flushOk: false) &&
+          TextFlushSafety.ShouldProceed((TextFlushOp)999, flushOk: true));
+    var emptyHold = new TextFlushNoticePolicy();
+    emptyHold.RecordNoticeShown(Guid.Empty, t0);
+    emptyHold.RecordOutcome(Guid.Empty, flushSucceeded: true, allowUiNotice: true);
+    Check("flush-notice (R3_A04): RecordOutcome(Guid.Empty, true, true) does NOT clear hold via Guid.Empty match",
+          !emptyHold.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(1)));
+
+    // Round 4a (R2: Status.TextFlushStopped — every stop, not once per page, does not count as TextFlushFailed)
+    Check("flush-stopped (R2): FlushStoppedNoticeKey and StoppedMessageKey equal Status.TextFlushStopped",
+          TextFlushSafety.FlushStoppedNoticeKey == "Status.TextFlushStopped" &&
+          TextFlushNoticePolicy.StoppedMessageKey == "Status.TextFlushStopped");
+    var stopPol = new TextFlushNoticePolicy();
+    var pStop = Guid.NewGuid();
+    Check("flush-stopped (R2): RecordStopped notifies EVERY time when open and suppresses on close/session end",
+          stopPol.RecordStopped(allowUiNotice: true) &&
+          stopPol.RecordStopped(allowUiNotice: true) &&
+          stopPol.RecordStopped(allowUiNotice: true) &&
+          !stopPol.RecordStopped(allowUiNotice: false));
+    stopPol.RecordStoppedShown(pStop, t0);
+    Check("flush-stopped (R2): stopped line does NOT consume page's TextFlushFailed slot and holds for 3 s",
+          !stopPol.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(2.5)) &&
+          stopPol.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(3)) &&
+          !stopPol.OnWriteErrorDetected(t0 + TimeSpan.FromSeconds(1)) &&
+          stopPol.RecordOutcome(pStop, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false));
+
+    // Round 4a (R4: Save failed / WriteError — never show "Everything else was saved." while WriteError is set)
+    var r4Pol = new TextFlushNoticePolicy();
+    var pR4 = Guid.NewGuid();
+    Check("flush-r4: when WriteError is set, TextFlushFailed is NOT shown and page is NOT counted as told",
+          !r4Pol.RecordOutcome(pR4, flushSucceeded: false, allowUiNotice: true, writeErrorActive: true) &&
+          r4Pol.RecordOutcome(pR4, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false));
+    var r4Pol2 = new TextFlushNoticePolicy();
+    var pR4b = Guid.NewGuid();
+    Check("flush-r4: first clean-disk failed flush tells page once",
+          r4Pol2.RecordOutcome(pR4b, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false));
+    r4Pol2.RecordNoticeShown(pR4b, t0);
+    Check("flush-r4: learning WriteError while TextFlushFailed is up invalidates hold immediately and untells page for next working save",
+          r4Pol2.OnWriteErrorDetected(t0 + TimeSpan.FromSeconds(1)) &&
+          r4Pol2.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(1)) &&
+          r4Pol2.RecordOutcome(pR4b, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false));
+
+    // Round 4a (R3: StatusLineQueue — wait-then-show, FIFO serious, latest ordinary, dedup, no jumping, 6 s action button, R4 replacement, close drop)
+    var q = new StatusLineQueue();
+    var pQ = Guid.NewGuid();
+    var qFlush = new StatusEntry("TextFlushFailed", StatusSeverity.Serious, Kind: StatusEntryKind.TextFlushFailed, PageId: pQ);
+    var res0 = q.Submit(qFlush, t0, closingOrSessionEnd: false);
+    Check("status-queue (R3): initial TextFlushFailed shows immediately for 3 s",
+          res0.Outcome == StatusSubmitOutcome.ShownNow && res0.ToShow == qFlush && qFlush.Duration == TimeSpan.FromSeconds(3));
+
+    int actionClicks = 0;
+    var sRepair = new StatusEntry("RepairNotice", StatusSeverity.Serious, Kind: StatusEntryKind.Serious);
+    var sConflict = new StatusEntry("ConflictWarning", StatusSeverity.Serious, Kind: StatusEntryKind.Serious);
+    var sLayer = new StatusEntry("Layer hidden", StatusSeverity.Serious, "Show it", () => actionClicks++, StatusEntryKind.Serious);
+    var oFirst = new StatusEntry("Synced changes.", StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary);
+    var oLatest = new StatusEntry("Dark mode on.", StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary);
+
+    var rRep = q.Submit(sRepair, t0 + TimeSpan.FromSeconds(0.5), false);
+    var rRepDup = q.Submit(new StatusEntry("RepairNotice", StatusSeverity.Serious, Kind: StatusEntryKind.Serious), t0 + TimeSpan.FromSeconds(0.6), false);
+    var rOrd1 = q.Submit(oFirst, t0 + TimeSpan.FromSeconds(0.7), false);
+    var rConf = q.Submit(sConflict, t0 + TimeSpan.FromSeconds(1.0), false);
+    var rLay = q.Submit(sLayer, t0 + TimeSpan.FromSeconds(1.2), false);
+    var rOrd2 = q.Submit(oLatest, t0 + TimeSpan.FromSeconds(2.5), false);
+
+    Check("status-queue (R3): lines during 3 s hold wait (none dropped), duplicate waiting serious line not queued twice, ordinary keeps latest only",
+          rRep.Outcome == StatusSubmitOutcome.Queued &&
+          rRepDup.Outcome == StatusSubmitOutcome.Queued &&
+          rConf.Outcome == StatusSubmitOutcome.Queued &&
+          rLay.Outcome == StatusSubmitOutcome.Queued &&
+          rOrd1.Outcome == StatusSubmitOutcome.Queued &&
+          rOrd2.Outcome == StatusSubmitOutcome.Queued &&
+          q.PendingSeriousCount == 3 &&
+          q.HasPendingOrdinary);
+
+    // At t0 + 3 s, serious lines drain in FIFO arrival order; a new line arriving while lines are still waiting joins the queue rather than jumping it.
+    var pop1 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(3), false);
+    var sLater = new StatusEntry("Export failed: disk full", StatusSeverity.Serious, Kind: StatusEntryKind.Serious);
+    var rJumpAttempt = q.Submit(sLater, t0 + TimeSpan.FromSeconds(3.5), false);
+    var oAfter = new StatusEntry("Zoom unlocked.", StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary);
+    var rOrdAfter = q.Submit(oAfter, t0 + TimeSpan.FromSeconds(3.6), false);
+    var pop2 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(6), false);
+    var pop3 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(9), false);
+    pop3?.Action?.Invoke();
+    var pop4 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(15), false);
+    var pop5 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(18), false);
+    var pop6 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(21), false);
+
+    Check("status-queue (R3): serious lines drain in arrival order, waiting queue is never jumped, action keeps 6 s and working button, latest ordinary shows last",
+          pop1?.Message == "RepairNotice" && pop1.Duration == TimeSpan.FromSeconds(3) &&
+          rJumpAttempt.Outcome == StatusSubmitOutcome.Queued &&
+          rOrdAfter.Outcome == StatusSubmitOutcome.Queued &&
+          pop2?.Message == "ConflictWarning" &&
+          pop3?.Message == "Layer hidden" && pop3.ActionLabel == "Show it" && pop3.Duration == TimeSpan.FromSeconds(6) && actionClicks == 1 &&
+          pop4?.Message == "Export failed: disk full" &&
+          pop5?.Message == "Zoom unlocked." &&
+          pop6 == null);
+
+    // R4 in StatusLineQueue: WriteError replaces active TextFlushFailed at once and preserves waiting serious lines
+    var qR4 = new StatusLineQueue();
+    var pQ4 = Guid.NewGuid();
+    qR4.Submit(new StatusEntry("TextFlushFailed", StatusSeverity.Serious, Kind: StatusEntryKind.TextFlushFailed, PageId: pQ4), t0, false);
+    qR4.Submit(sRepair, t0 + TimeSpan.FromSeconds(0.5), false);
+    var wErr = new StatusEntry("WriteError: disk locked", StatusSeverity.Serious, Kind: StatusEntryKind.WriteError);
+    var rWe = qR4.Submit(wErr, t0 + TimeSpan.FromSeconds(1.0), false);
+    var afterWe = qR4.OnTimerElapsed(t0 + TimeSpan.FromSeconds(4.0), false);
+    Check("status-queue (R4): WriteError replaces active TextFlushFailed at once, reports pageId to untell, and preserves waiting serious lines",
+          rWe.Outcome == StatusSubmitOutcome.ShownNow &&
+          rWe.ToShow?.Message == "WriteError: disk locked" &&
+          rWe.InvalidatedFlushNoticePageId == pQ4 &&
+          afterWe?.Message == "RepairNotice");
+
+    // R4 queued TextFlushFailed evicted if WriteError arrives before it reaches screen
+    var qR4q = new StatusLineQueue();
+    qR4q.Submit(new StatusEntry("Could not capture the page.", StatusSeverity.Serious, Kind: StatusEntryKind.Serious), t0, false);
+    qR4q.Submit(new StatusEntry("TextFlushFailed", StatusSeverity.Serious, Kind: StatusEntryKind.TextFlushFailed, PageId: pQ4), t0 + TimeSpan.FromSeconds(0.2), false);
+    var rWeQ = qR4q.Submit(wErr, t0 + TimeSpan.FromSeconds(0.4), false);
+    var afterCap = qR4q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(3.0), false);
+    var afterCap2 = qR4q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(6.0), false);
+    Check("status-queue (R4): WriteError evicts queued TextFlushFailed and untells its page so it never appears",
+          rWeQ.Outcome == StatusSubmitOutcome.Queued &&
+          rWeQ.InvalidatedFlushNoticePageId == pQ4 &&
+          afterCap?.Message == "WriteError: disk locked" &&
+          afterCap2 == null);
+
+    // Close / session end drops queue and returns Dropped so nothing latches
+    var qClose = new StatusLineQueue();
+    qClose.Submit(qFlush, t0, false);
+    qClose.Submit(sConflict, t0 + TimeSpan.FromSeconds(0.5), false);
+    var rClose = qClose.Submit(sRepair, t0 + TimeSpan.FromSeconds(1.0), closingOrSessionEnd: true);
+    var afterClose = qClose.OnTimerElapsed(t0 + TimeSpan.FromSeconds(3.0), closingOrSessionEnd: true);
+    Check("status-queue (R3/latch): close/session-end returns Dropped (so callers do not latch) and clears waiting queue",
+          rClose.Outcome == StatusSubmitOutcome.Dropped && afterClose == null && !qClose.HasWaiting && !qClose.HasCurrent);
+
+    // Latching proof (Major 2 / Suspect a): RepairNotice + ConflictWarning arriving during hold latch only because Queued and ARE shown after hold
+    var qLatch = new StatusLineQueue();
+    string? latchedRepair = null, latchedConflict = null;
+    var shownLog = new List<string>();
+    void SimReportStorage(string? rn, string? cw, DateTime now, bool closing)
+    {
+        if (rn != null && rn != latchedRepair)
+        {
+            var r = qLatch.Submit(new StatusEntry(rn, StatusSeverity.Serious, Kind: StatusEntryKind.Serious), now, closing);
+            if (r.Outcome != StatusSubmitOutcome.Dropped) latchedRepair = rn;
+            if (r.ToShow != null) shownLog.Add(r.ToShow.Message);
+        }
+        if (cw != null && cw != latchedConflict)
+        {
+            var r = qLatch.Submit(new StatusEntry(cw, StatusSeverity.Serious, Kind: StatusEntryKind.Serious), now, closing);
+            if (r.Outcome != StatusSubmitOutcome.Dropped) latchedConflict = cw;
+            if (r.ToShow != null) shownLog.Add(r.ToShow.Message);
+        }
+    }
+    var rInit = qLatch.Submit(qFlush, t0, false);
+    if (rInit.ToShow != null) shownLog.Add(rInit.ToShow.Message);
+    SimReportStorage("Repaired 1 number", "Another Quill instance changed library.json", t0 + TimeSpan.FromSeconds(1), closing: true);
+    bool notLatchedOnClose = latchedRepair == null && latchedConflict == null;
+    SimReportStorage("Repaired 1 number", "Another Quill instance changed library.json", t0 + TimeSpan.FromSeconds(1.5), closing: false);
+    bool latchedWhenQueued = latchedRepair == "Repaired 1 number" && latchedConflict == "Another Quill instance changed library.json";
+    for (int step = 1; step <= 3; step++)
+    {
+        var n = qLatch.OnTimerElapsed(t0 + TimeSpan.FromSeconds(3 * step), false);
+        if (n != null) shownLog.Add(n.Message);
+    }
+    Check("status-queue (Major 2 / latching): storage notices never latch when Dropped, latch when Queued, and actually appear after hold",
+          notLatchedOnClose && latchedWhenQueued &&
+          shownLog.SequenceEqual(new[] { "TextFlushFailed", "Repaired 1 number", "Another Quill instance changed library.json" }));
 });
 
 // ---------------------------------------------------------------------------
