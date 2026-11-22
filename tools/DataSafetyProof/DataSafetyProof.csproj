@@ -919,8 +919,8 @@
                 Find="            else EndDeviceJobLocked(t);&#10;            return;"
                 Replace="            else { }&#10;            return;" />
     <MutateFile Condition="'$(Control)' == 'r10nosecondlook'" Source="$(MachineSrc)" Dest="$(MachineMut)"
-                Find="if (t2 != null &amp;&amp; within(t2.Page))"
-                Replace="if (t2 != null &amp;&amp; within(t2.Page) &amp;&amp; stop2 != null)" />
+                Find="if (t2 != null &amp;&amp; !ReferenceEquals(t2.Decision, stop) &amp;&amp; within(t2.Page))"
+                Replace="if (t2 != null &amp;&amp; !ReferenceEquals(t2.Decision, stop) &amp;&amp; within(t2.Page) &amp;&amp; stop2 != null)" />
     <MutateFile Condition="'$(Control)' == 'r10secondnowait'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="if (!ReferenceEquals(second, stop2)) return DeleteRun.StopUndecided;"
                 Replace=";" />

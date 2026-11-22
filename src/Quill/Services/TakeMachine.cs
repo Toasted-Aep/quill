@@ -283,12 +283,13 @@ public sealed class TakeMachine
                 if (!ReferenceEquals(first, stop)) return DeleteRun.StopUndecided;
             }
             // Round 10 (round 9 review MINOR 7): a second look, right before the move. During the wait a take can have begun on a page that
-            // is now one of the pages moved (a "Move to..." into the section being deleted): it is stopped and decided too, never trashed live.
+            // is now one of the pages moved (a "Move to..." into the section being deleted): it is stopped and decided too, never trashed live. (The take the
+            // first wait was for is not looked at again: when it was not decided in time the road has already returned.)
             Task? stop2 = null;
             lock (_lock)
             {
                 var t2 = _current;
-                if (t2 != null && within(t2.Page)) { RequestStopLocked(t2, StopReason.PageDelete); stop2 = t2.Decision; }
+                if (t2 != null && !ReferenceEquals(t2.Decision, stop) && within(t2.Page)) { RequestStopLocked(t2, StopReason.PageDelete); stop2 = t2.Decision; }
             }
             if (stop2 != null)
             {
