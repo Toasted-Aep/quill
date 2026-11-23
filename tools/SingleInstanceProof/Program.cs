@@ -43,6 +43,20 @@ static string RepoRoot()
     return d?.FullName ?? throw new InvalidOperationException("Quill.sln not found above " + AppContext.BaseDirectory);
 }
 
+static string StripComments(string s) => Regex.Replace(Regex.Replace(s, @"//[^\r\n]*", ""), @"/\*.*?\*/", "", RegexOptions.Singleline);
+
+static string MethodBody(string source, string signatureAnchor)
+{
+    int start = source.IndexOf(signatureAnchor, StringComparison.Ordinal);
+    if (start < 0) return string.Empty;
+    int after = start + signatureAnchor.Length;
+    int nextPub = source.IndexOf("\n    public ", after, StringComparison.Ordinal);
+    int nextPriv = source.IndexOf("\n    private ", after, StringComparison.Ordinal);
+    int nextInt = source.IndexOf("\n    internal ", after, StringComparison.Ordinal);
+    int end = new[] { nextPub, nextPriv, nextInt }.Where(x => x > start).DefaultIfEmpty(source.Length).Min();
+    return source.Substring(start, end - start);
+}
+
 // ---- the sandbox: ONE fresh folder under %TEMP%, and a guard on every path ----
 string tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\') + "\\";
 string root = Path.Combine(tempRoot, "SingleInstanceProof-" + Guid.NewGuid().ToString("N")[..12]);
@@ -624,11 +638,16 @@ try
         Check(!pasBrokenJson.Ok && pasBrokenJson.DataFolder == null && pasBrokenJson.Language == null,
             "SingleInstance.ParseAppSettings rejects broken JSON without throwing");
 
-        // Minor 1 & A13 guard: before calling SingleInstance.ClaimOrHandOver(), verify that
-        // (a) ResolveLibraryFolder with QUILL_DATA_FOLDER=siLibA returns FolderSource.Environment with 0 file reads
-        //     (so SingleInstance.IdentifyThisLaunch() can never probe SpecialFolder.MyDocuments\Quill\settings.json), and
-        // (b) SingleInstancePolicy.ClaimOrHandOver hands over without calling refuseNotResponding when a non-current
-        //     owner accepts redirect (so SingleInstance.Refuse -> user32!MessageBoxW is never entered on a live redirect).
+        // Minor 1 & A13 guard: before calling SingleInstance.ClaimOrHandOver(), verify by behaviour every
+        // policy route that resolves a library folder (ResolveLibraryFolder, Identify) and pin the
+        // unlinkable SingleInstance.IdentifyThisLaunch() -> SingleInstancePolicy.Identify(GetEnvironmentVariable(EnvVarName), ...)
+        // route, plus SingleInstancePolicy.ClaimOrHandOver hand-over without refuseNotResponding.
+        string siRawForGuard = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Quill", "SingleInstance.cs")).Replace("\r\n", "\n");
+        string siStrippedForGuard = StripComments(siRawForGuard);
+
+        bool envVarNameOk = SingleInstancePolicy.EnvVarName == "QUILL_DATA_FOLDER";
+        Check(envVarNameOk, "SingleInstance pre-flight guard: SingleInstancePolicy.EnvVarName is QUILL_DATA_FOLDER");
+
         int preGuardReads = 0;
         var preGuardRes = SingleInstancePolicy.ResolveLibraryFolder(
             siLibA,
@@ -637,9 +656,33 @@ try
             p => { preGuardReads++; Guard(p); return (SettingsFileRead.Missing, null); },
             RunParseAppSettings);
         bool envHonoured = preGuardRes.Source == FolderSource.Environment && preGuardRes.RawFolder == siLibA && preGuardReads == 0;
-        Check(envHonoured, "SingleInstance pre-flight guard: QUILL_DATA_FOLDER is honoured with zero anchor reads before calling SingleInstance.ClaimOrHandOver");
-        if (!envHonoured)
-            throw new InvalidOperationException("REFUSED: ResolveLibraryFolder ignored QUILL_DATA_FOLDER; stopping before SingleInstance.IdentifyThisLaunch can touch MyDocuments.");
+        Check(envHonoured, "SingleInstance pre-flight guard: ResolveLibraryFolder honours QUILL_DATA_FOLDER with zero anchor reads");
+
+        int preGuardIdReads = 0;
+        var preGuardId = SingleInstancePolicy.Identify(
+            siLibA,
+            Dir("si_fakes", "GuardAnchor2"),
+            Dir("si_fakes", "GuardOldAnchor2"),
+            p => { preGuardIdReads++; Guard(p); return (SettingsFileRead.Missing, null); },
+            RunParseAppSettings,
+            FolderCanonicaliser.Canonicalise);
+        bool idHonoured = preGuardId.Folder.Source == FolderSource.Environment && preGuardId.Folder.RawFolder == siLibA && preGuardId.Key == keyA && preGuardIdReads == 0;
+        Check(idHonoured, "SingleInstance pre-flight guard: Identify honours QUILL_DATA_FOLDER with zero anchor reads");
+
+        string siIdentifyBody = MethodBody(siStrippedForGuard, "IdentifyThisLaunch()");
+        bool identifyLaunchOk = Regex.IsMatch(
+            siIdentifyBody,
+            @"SingleInstancePolicy\.Identify\s*\(\s*Environment\.GetEnvironmentVariable\s*\(\s*SingleInstancePolicy\.EnvVarName\s*\)\s*,");
+        Check(identifyLaunchOk, "SingleInstance pre-flight guard: IdentifyThisLaunch passes QUILL_DATA_FOLDER to SingleInstancePolicy.Identify");
+
+        string siClaimBodyForGuard = MethodBody(siStrippedForGuard, "ClaimOrHandOver()");
+        bool claimCallsIdentifyLaunch = siClaimBodyForGuard.Contains("IdentifyThisLaunch()", StringComparison.Ordinal)
+            && !siClaimBodyForGuard.Contains("SingleInstancePolicy.Identify", StringComparison.Ordinal)
+            && !siClaimBodyForGuard.Contains("ResolveLibraryFolder", StringComparison.Ordinal);
+        Check(claimCallsIdentifyLaunch, "SingleInstance pre-flight guard: ClaimOrHandOver resolves library only through IdentifyThisLaunch()");
+
+        if (!envVarNameOk || !envHonoured || !idHonoured || !identifyLaunchOk || !claimCallsIdentifyLaunch)
+            throw new InvalidOperationException("REFUSED: pre-flight library-resolution guard failed; stopping before SingleInstance.ClaimOrHandOver can touch MyDocuments.");
 
         bool preGuardRefused = false;
         bool preGuardHandOver = !SingleInstancePolicy.ClaimOrHandOver<string>(
@@ -667,31 +710,33 @@ try
             Check(failOpenClaim && warn1 != null && warn1.Contains("AppInstance unavailable") && warn2 == null,
                 "SingleInstance: fail-open sets startup warning and TakeStartupWarning returns and clears it once");
 
-            // R05: ClaimOrHandOver when a non-current owner holds the key and accepts the redirect hands over (returns false) and never claims.
-            // Pre-check that SingleInstance.ClaimOrHandOver contains `.Wait(RedirectTimeoutMs)` so a mutant like A18 (`.Wait(0)`)
-            // fails the pin in Section 6 without timing out into SingleInstance.Refuse -> user32!MessageBoxW.
-            string siSourceForR05 = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Quill", "SingleInstance.cs"));
-            if (siSourceForR05.Contains(".Wait(RedirectTimeoutMs)", StringComparison.Ordinal))
+            // R05 & X03: ClaimOrHandOver when a non-current owner holds the key and accepts the redirect hands over (returns false) and passes non-null activation args.
+            // Pre-check comment-stripped SingleInstance.cs for both `RedirectTimeoutMs = 5000;` and `.Wait(RedirectTimeoutMs)` inside ClaimOrHandOver()
+            // so mutants like A18 (`.Wait(0)`), X04 (`RedirectTimeoutMs = -1`), or `RedirectTimeoutMs = 0` fail without waiting forever or reaching user32!MessageBoxW.
+            bool timeoutConstOk = Regex.IsMatch(siStrippedForGuard, @"\bprivate\s+const\s+int\s+RedirectTimeoutMs\s*=\s*5000\s*;");
+            bool waitUsesConst = siClaimBodyForGuard.Contains(".Wait(RedirectTimeoutMs)", StringComparison.Ordinal);
+            if (timeoutConstOk && waitUsesConst)
             {
                 int redirectedToForeign = 0;
+                AppActivationArguments? redirectedArgs = null;
                 var foreignOwnerA = new AppInstance
                 {
                     IsCurrent = false,
                     Key = keyA,
                     ProcessId = (uint)Environment.ProcessId,
-                    OnRedirectActivation = _ => { redirectedToForeign++; return Task.CompletedTask; }
+                    OnRedirectActivation = args => { redirectedArgs = args; redirectedToForeign++; return Task.CompletedTask; }
                 };
                 var callerInstance = new AppInstance { IsCurrent = true, Key = keyA };
                 AppInstance.FindOrRegisterHandler = _ => foreignOwnerA;
                 AppInstance.CurrentHandler = () => callerInstance;
                 bool secondLaunchStarts = SingleInstance.ClaimOrHandOver();
-                Check(!secondLaunchStarts && redirectedToForeign == 1 && SingleInstance.OwnKey == null && SingleInstance.TakeStartupWarning() == null,
-                    "SingleInstance.ClaimOrHandOver hands over (returns false) and never starts a second writer when a non-current owner answers");
+                Check(!secondLaunchStarts && redirectedToForeign == 1 && redirectedArgs != null && SingleInstance.OwnKey == null && SingleInstance.TakeStartupWarning() == null,
+                    "SingleInstance.ClaimOrHandOver hands over (returns false) with non-null activation args and never starts a second writer when a non-current owner answers");
             }
             else
             {
-                Check(false, "SingleInstance.ClaimOrHandOver hands over (returns false) and never starts a second writer when a non-current owner answers",
-                    "skipped live redirect call because RedirectTimeoutMs was mutated (would enter modal user32!MessageBoxW)");
+                Check(false, "SingleInstance.ClaimOrHandOver hands over (returns false) with non-null activation args and never starts a second writer when a non-current owner answers",
+                    "skipped live redirect call because RedirectTimeoutMs or .Wait(RedirectTimeoutMs) was mutated (would hang or enter modal user32!MessageBoxW)");
             }
 
             // A16 & A17: ClaimOrHandOver as first instance sets OwnKey and subscribes Activated -> MainWindow.HandleExternalActivation
@@ -806,25 +851,13 @@ try
     string program = src("Program.cs"), si = src("SingleInstance.cs"), policy = src("Services", "SingleInstancePolicy.cs");
     string mainwin = src("MainWindow.xaml.cs"), mwSi = src("MainWindow.SingleInstance.cs"), csproj = src("Quill.csproj"), store = src("Services", "LibraryStore.cs");
     // code only: a commented-out call must not satisfy an assertion
-    string Strip(string s) => Regex.Replace(Regex.Replace(s, @"//[^\r\n]*", ""), @"/\*.*?\*/", "", RegexOptions.Singleline);
-    program = Strip(program); si = Strip(si); policy = Strip(policy); mwSi = Strip(mwSi); mainwin = Strip(mainwin);
+    program = StripComments(program); si = StripComments(si); policy = StripComments(policy); mwSi = StripComments(mwSi); mainwin = StripComments(mainwin);
 
     // (a) the real app resolves the library the way section 1 assumes
     void Has(string label, string hay, string needle)
     {
         bool ok = hay.Contains(needle, StringComparison.Ordinal);
         Check(ok, label, "the source no longer contains: " + needle.Trim());
-    }
-    string MethodBody(string source, string signatureAnchor)
-    {
-        int start = source.IndexOf(signatureAnchor, StringComparison.Ordinal);
-        if (start < 0) return string.Empty;
-        int after = start + signatureAnchor.Length;
-        int nextPub = source.IndexOf("\n    public ", after, StringComparison.Ordinal);
-        int nextPriv = source.IndexOf("\n    private ", after, StringComparison.Ordinal);
-        int nextInt = source.IndexOf("\n    internal ", after, StringComparison.Ordinal);
-        int end = new[] { nextPub, nextPriv, nextInt }.Where(x => x > start).DefaultIfEmpty(source.Length).Min();
-        return source.Substring(start, end - start);
     }
 
     Has("LibraryStore still reads QUILL_DATA_FOLDER", store, "Environment.GetEnvironmentVariable(\"QUILL_DATA_FOLDER\")");
@@ -884,9 +917,12 @@ try
     Has("SingleInstance.ClaimOrHandOver captures resolved = id.Folder for Refuse(resolved)", siClaim, "resolved = id.Folder;");
     Has("SingleInstance.ClaimOrHandOver passes resolved to Refuse(resolved)", siClaim, "refuseNotResponding: () => Refuse(resolved)");
     Has("SingleInstance.ClaimOrHandOver captures fail-open exception in memory via FormatFailOpenMessage", siClaim, "SingleInstancePolicy.FormatFailOpenMessage(ex)");
+    Has("X04 pin: SingleInstance.RedirectTimeoutMs is 5000 ms", si, "private const int RedirectTimeoutMs = 5000;");
     Has("SingleInstance.ClaimOrHandOver waits RedirectTimeoutMs (not 0) for RedirectActivationToAsync", siClaim, ".Wait(RedirectTimeoutMs)");
+    Has("X01 pin: SingleInstance.ClaimOrHandOver passes OwnerResponsive to isOwnerResponsive", siClaim, "isOwnerResponsive: OwnerResponsive,");
 
     string siOwnerResp = MethodBody(si, "OwnerResponsive(AppInstance owner)");
+    Has("X05 pin: SingleInstance.OwnerResponsive returns null when MainWindowHandle is IntPtr.Zero", siOwnerResp, "if (h == IntPtr.Zero) return null;");
     Has("SingleInstance.OwnerResponsive returns !IsHungAppWindow(h)", siOwnerResp, "return !IsHungAppWindow(h);");
 
     string siParse = MethodBody(si, "ParseAppSettings(string text)");
@@ -894,9 +930,14 @@ try
     Has("SingleInstance.ParseAppSettings checks Language ValueKind == String", siParse, "el.ValueKind == System.Text.Json.JsonValueKind.String");
 
     string siRefuse = MethodBody(si, "Refuse(FolderResolution? resolved)");
+    Has("X06 pin: SingleInstance.Refuse checks FolderSource.Environment for live settings language", siRefuse, "resolved is { Source: FolderSource.Environment } envRes");
     Has("SingleInstance.Refuse resolves Language under QUILL_DATA_FOLDER after the refusal decision", siRefuse, "SingleInstancePolicy.ResolveLanguageFromFolder(");
     Has("SingleInstance.Refuse uses resolved?.Language on non-env launches", siRefuse, ": resolved?.Language;");
     Has("SingleInstance.Refuse picks message using Quill setting then CurrentUICulture", siRefuse, "SingleInstancePolicy.GetNotRespondingMessage(appLang, CultureInfo.CurrentUICulture)");
+
+    string siRespawn = MethodBody(si, "Respawn()");
+    Has("X09 pin: SingleInstance.Respawn returns early only when ProcessPath is null or empty", siRespawn, "if (string.IsNullOrEmpty(path)) return;");
+    Has("SingleInstance.Respawn starts Environment.ProcessPath with UseShellExecute = false", siRespawn, "Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = false });");
 
     string mwBeginLoad = MethodBody(mainwin, "private async Task BeginLibraryLoadAsync()");
     int iFinish = mwBeginLoad.IndexOf("FinishStartup();", StringComparison.Ordinal);
