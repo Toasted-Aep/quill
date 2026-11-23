@@ -30,6 +30,7 @@
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\LibraryStore.cs" Link="LibraryStore.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="..\..\src\Quill\Services\DataSafety.cs" Link="DataSafety.cs" />
     <Compile Include="..\..\src\Quill\Services\UndoRedo.cs" Link="UndoRedo.cs" />
     <Compile Include="..\..\src\Quill\Services\TableOps.cs" Link="TableOps.cs" />
     <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
