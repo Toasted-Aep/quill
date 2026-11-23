@@ -1155,6 +1155,55 @@ internal static class Program
             Check("[7p] copy-paste of the merged cell (CloneAsFreeBox) carries the same RTF: byte for byte, so every run, and the link field",
                 copy.Rtf == m0.Rtf && cr.SequenceEqual(orig) && copy.Rtf.Contains("HYPERLINK"), $"sameRtf={copy.Rtf == m0.Rtf}");
         }
+
+        // ---------------- 7q: leading / trailing blanks and paragraph ends of a cell are trimmed like the plain join ----------------
+        {
+            const string richC = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}\viewkind4\uc1 \pard\f0\fs24 \par   lead \b bold\b0   trail  \par\par}";
+            var cC = new TextElement { Rtf = richC };
+            var cD = new TextElement { Rtf = TableOps.PlainTextToRtf("x", "Lora") };
+            string mergedCD = TableOps.BuildMergedRtf(new[] { cC, cD }, cC, "Lora");
+            Check("[7q] a rich cell with a leading paragraph end and blanks and trailing blanks and paragraph ends merges as 'lead bold  trail x' and keeps its bold run (the rich join, not the flat fallback)",
+                TableOps.RtfToPlainText(mergedCD) == "lead bold  trail x" && mergedCD.Contains(@"\b bold\b0"), Esc(TableOps.RtfToPlainText(mergedCD)));
+        }
+
+        // ---------------- 7r: AppendPlainToRtf (the typing Undo puts back on the first cell's own document) ----------------
+        {
+            string baseRtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\fs24 \b Bold\b0\par}";
+            string r1 = TableOps.AppendPlainToRtf(baseRtf, "5x")!;
+            Check("[7r] AppendPlainToRtf types at the end of the last paragraph; after a bare control word it adds the delimiter so the first typed characters are not swallowed",
+                r1 == @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\fs24 \b Bold\b0 5x\par}" && TableOps.RtfToPlainText(r1) == "Bold5x", r1);
+            string esc = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\fs24 x\\b\par}";
+            string r2 = TableOps.AppendPlainToRtf(esc, " y")!;
+            Check("[7r] ...an escaped backslash before the cut is text, not a control word: no delimiter is added",
+                r2 == @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\fs24 x\\b y\par}" && TableOps.RtfToPlainText(r2) == @"x\b y", r2);
+            string noPar = @"{\rtf1\ansi{\fonttbl{\f0 Lora;}}\fs24 Hi}";
+            string tail = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\fs24 Hi\\par\r\n}\r\n\0";
+            Check("[7r] ...a document with no final \\par gets the text before its closing brace; a trailing CRLF and NUL are kept after it; a non-RTF or empty input answers null",
+                TableOps.AppendPlainToRtf(noPar, "!") == @"{\rtf1\ansi{\fonttbl{\f0 Lora;}}\fs24 Hi!}" &&
+                TableOps.AppendPlainToRtf(tail, "Z") == "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\fs24 Hi" + "Z" + "\\par\r\n}\r\n\0" &&
+                TableOps.AppendPlainToRtf("plain", "Z") == null && TableOps.AppendPlainToRtf("", "Z") == null && TableOps.AppendPlainToRtf(null, "Z") == null);
+        }
+
+        // ---------------- 7s: the first Do applies the merge the caller computed; a Redo records every affected cell first ----------------
+        {
+            var (p, t, _) = BuildTablePage(1, 2);
+            var a = p.Texts.Single(x => x.TableCol == 0);
+            var b = p.Texts.Single(x => x.TableCol == 1);
+            a.Rtf = TableOps.PlainTextToRtf("A1", "Lora");
+            b.Rtf = TableOps.PlainTextToRtf("B1", "Lora");
+            string forced = TableOps.PlainTextToRtf("FORCED", "Lora");
+            double w0 = a.Width;
+            var act = new CellMergeAction(a, 1, 1, 2, 1, new List<TextElement> { b }, a.Rtf, forced, w0, 999);
+            act.Do(p);
+            bool first = a.Rtf == forced && a.Width == 999 && !p.Texts.Contains(b) && a.CellColSpan == 2;
+            act.Undo(p);
+            a.Width = 77;                           // the column was resized while the cells were apart
+            act.Do(p);                              // Redo: merge again from the cells now
+            bool redo = Plain(a) == "A1 B1" && a.Width == 999;
+            act.Undo(p);
+            Check("[7s] the first Do applies exactly the RTF and width the caller computed (even if the cells hold other text); a Redo merges what the cells hold now and records the first cell's width, which the next Undo restores",
+                first && redo && a.Width == 77 && Plain(a) == "A1" && p.Texts.Contains(b), $"first={first} redo={redo} width={a.Width} a={Esc(Plain(a))}");
+        }
     }
 
 
