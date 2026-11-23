@@ -298,6 +298,8 @@ internal static class Program
             E5_SplitMergeSequences();
             E6_ControlsAndWiring();
             E7_RedoRuling();
+            E8_RandomRichMerges();
+
 
         }
         finally
@@ -751,6 +753,67 @@ internal static class Program
                 LoadedPlain(signed) == "鬜 😀" && signed.Contains(@"\u-25828?") && LoadedPlain(unsigned) != "鬜😀",
                 $"signed {Esc(LoadedPlain(signed))}");
         }
+    }
+
+    // ---------------- E8 ----------------
+    static void E8_RandomRichMerges()
+    {
+        Console.WriteLine("=== E8. 60 random rich pairs: the rich join is used (never the flat fallback) and every run survives ===");
+        var rnd = new Random(20261123);
+        string[] words = { "alpha", "Beta", "gamma", "dört", "şey", "x{y}", "a\\b", "مرحبا", "中文", "7", "café", "end." };
+        string[] fonts = { "Lora", "Segoe UI", "Calibri" };
+        RichEditTextDocument RandomDoc()
+        {
+            int n = rnd.Next(1, 6);
+            var parts = new List<string>();
+            for (int i = 0; i < n; i++) parts.Add(words[rnd.Next(words.Length)]);
+            string text = string.Join(" ", parts);
+            var d = Typed(text, fonts[rnd.Next(fonts.Length)]);
+            int pos = 0;
+            foreach (var w in parts)
+            {
+                var r = d.GetRange(pos, pos + w.Length);
+                switch (rnd.Next(5))
+                {
+                    case 0: r.CharacterFormat.Bold = FormatEffect.On; break;
+                    case 1: r.CharacterFormat.Italic = FormatEffect.On; break;
+                    case 2: r.CharacterFormat.ForegroundColor = WColor.FromArgb(255, 200, 30, 30); break;
+                    case 3: r.CharacterFormat.Bold = FormatEffect.On; r.CharacterFormat.Italic = FormatEffect.On; break;
+                }
+                pos += w.Length + 1;
+            }
+            return d;
+        }
+        int rich = 0, plainOk = 0, countsOk = 0, undoOk = 0, total = 60;
+        var bad = new List<string>();
+        for (int k = 0; k < total; k++)
+        {
+            var da = RandomDoc(); var db = RandomDoc();
+            string ra = Rtf(da), rb = Rtf(db);
+            var fa = Fmt(da); var fb = Fmt(db);
+            string? j = TableOps.TryBuildRichMerge(new[] { new TextElement { Rtf = ra }, new TextElement { Rtf = rb } });
+            if (j != null) rich++;
+            var (page, table, c) = Table(1, 2);
+            c[0, 0].Rtf = ra; c[0, 1].Rtf = rb;
+            var u = new UndoRedoManager();
+            TableOps.MergeCells(page, table, new[] { c[0, 0], c[0, 1] }, u, "Lora");
+            string merged = c[0, 0].Rtf;
+            string want = Plain(da).Trim() + " " + Plain(db).Trim();
+            string got = LoadedPlain(merged);
+            if (got == want) plainOk++; else bad.Add($"#{k} plain want {Esc(want)} got {Esc(got)}");
+            var fm = Fmt(Load(merged));
+            if (fm.Bold == fa.Bold + fb.Bold && fm.Italic == fa.Italic + fb.Italic && fm.Coloured == fa.Coloured + fb.Coloured) countsOk++;
+            else bad.Add($"#{k} counts a {fa} b {fb} merged {fm}");
+            u.Undo(page);
+            if (c[0, 0].Rtf == ra && c[0, 1].Rtf == rb) undoOk++;
+            u.Redo(page);
+            if (c[0, 0].Rtf != merged) bad.Add($"#{k} redo differs");
+        }
+        Check("[E8] 60 random pairs (random words incl. braces, backslash, Turkish, Arabic, CJK; random bold/italic/colour/font): the rich join is used every time",
+            rich == total, $"rich={rich}/{total}");
+        Check("[E8] ...the engine reads each merged cell as 'first cell, space, second cell' exactly", plainOk == total, $"{plainOk}/{total} {string.Join(" ; ", bad.Take(3))}");
+        Check("[E8] ...bold, italic and colour counts of the merged cell are the sums of the sources, every time", countsOk == total, $"{countsOk}/{total}");
+        Check("[E8] ...Undo restores both cells byte for byte and Redo gives the identical merged RTF, every time", undoOk == total && !bad.Any(b => b.Contains("redo differs")), $"{undoOk}/{total}");
     }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)

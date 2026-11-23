@@ -1149,6 +1149,12 @@ internal static class Program
             Check("[7p] PDF export of the merged cell: the bold run is drawn bold (2 Tr), only once, and the red and green runs set their own colour",
                 Regex.Matches(stream, "2 Tr").Count == 1 && stream.Contains("0.784314 0.117647 0.117647 rg") && stream.Contains("0 0.501961 0 rg"),
                 $"2Tr={Regex.Matches(stream, "2 Tr").Count} rg={string.Join(";", Regex.Matches(stream, @"[\d. ]+ rg").Select(x => x.Value.Trim()))}");
+            // PNG / copy-as-image / thumbnail text goes through MapColourSpans (colour per run): the merged cell's coloured runs are placed
+            var spanPlain = TableOps.RtfToPlainText(m0.Rtf);
+            var spans = RtfRunParser.MapColourSpans(spanPlain, TableOps.ParseCellRuns(p, m0, 16f, "Lora"));
+            string spanText = spans == null ? "(null)" : string.Join("|", spans.Select(s => $"{spanPlain.Substring(s.Start, s.Length)}={s.Colour}"));
+            Check("[7p] PNG / copy-as-image text: the raster's per-run colour spans cover the merged cell's red and green runs ('red' and 'green ' and 'seg ' and 'link')",
+                spans != null && spanText.Contains("red=#C81E1E") && spanText.Contains("green =#008000") && spanText.Contains("seg =#008000") && spanText.Contains("link=#C81E1E"), spanText);
             var copy = m0.CloneAsFreeBox();
             var cr = RtfRunParser.Parse(copy.Rtf, 16f, "Lora").SelectMany(l => l).ToList();
             var orig = RtfRunParser.Parse(m0.Rtf, 16f, "Lora").SelectMany(l => l).ToList();
