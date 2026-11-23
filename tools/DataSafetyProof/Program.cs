@@ -1792,6 +1792,76 @@ Run("pins", () =>
           CountOccurrences(main, "if (!Surface.DeleteSelection())") == 6 &&
           CountOccurrences(main, "Surface.CopySelection()") == 4 &&
           CountOccurrences(main, "if (!Surface.CopySelection())") == 4);
+    // audit 20.10 round 4b (L1 leave-page ask, L2 same-page no-op, L3 close-window ask, resw wording, structure pins)
+    foreach (var (lang, lTitle, lBody, lStay, lLeave, cTitle, cBody, cStay, cClose) in new[]
+    {
+        ("en-US",
+         "Some text could not be saved",
+         "One text box on this page could not be saved. If you leave now, what you typed in it since it was last saved will be gone. Stay to copy it first.",
+         "Stay on page", "Leave anyway",
+         "Some text could not be saved",
+         "One text box on this page could not be saved. If you close Quill now, what you typed in it since it was last saved will be gone. Stay to copy it first.",
+         "Stay in Quill", "Close anyway"),
+        ("tr",
+         "Baz\u0131 metinler kaydedilemedi",
+         "Bu sayfadaki bir metin kutusu kaydedilemedi. \u015eimdi ayr\u0131l\u0131rsan\u0131z, son kay\u0131ttan beri bu kutuya yazd\u0131klar\u0131n\u0131z kaybolur. \u00d6nce kopyalamak i\u00e7in sayfada kal\u0131n.",
+         "Sayfada kal", "Yine de ayr\u0131l",
+         "Baz\u0131 metinler kaydedilemedi",
+         "Bu sayfadaki bir metin kutusu kaydedilemedi. Quill'i \u015fimdi kapat\u0131rsan\u0131z, son kay\u0131ttan beri bu kutuya yazd\u0131klar\u0131n\u0131z kaybolur. \u00d6nce kopyalamak i\u00e7in Quill'de kal\u0131n.",
+         "Quill'de kal", "Yine de kapat"),
+        ("it",
+         "Non \u00e8 stato possibile salvare parte del testo",
+         "Non \u00e8 stato possibile salvare una casella di testo in questa pagina. Se esci ora, quello che hai scritto nella casella dall'ultimo salvataggio andr\u00e0 perso. Resta per copiarlo prima.",
+         "Resta nella pagina", "Esci comunque",
+         "Non \u00e8 stato possibile salvare parte del testo",
+         "Non \u00e8 stato possibile salvare una casella di testo in questa pagina. Se chiudi Quill ora, quello che hai scritto nella casella dall'ultimo salvataggio andr\u00e0 perso. Resta per copiarlo prima.",
+         "Resta in Quill", "Chiudi comunque"),
+    })
+    {
+        string resw = Src("src", "Quill", "Strings", lang, "Resources.resw");
+        bool okResw =
+            resw.Contains($"<data name=\"Dialog.TextFlushLeave.Title\" xml:space=\"preserve\">\n    <value>{lTitle}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushLeave.Body\" xml:space=\"preserve\">\n    <value>{lBody}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushLeave.Stay\" xml:space=\"preserve\">\n    <value>{lStay}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushLeave.Leave\" xml:space=\"preserve\">\n    <value>{lLeave}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushClose.Title\" xml:space=\"preserve\">\n    <value>{cTitle}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushClose.Body\" xml:space=\"preserve\">\n    <value>{cBody}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushClose.Stay\" xml:space=\"preserve\">\n    <value>{cStay}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushClose.Close\" xml:space=\"preserve\">\n    <value>{cClose}</value>");
+        Check($"pin 20.10 (round 4b L1/L3): {lang} Resources.resw contains all 8 leave/close dialog keys with exact owner-approved wording", okResw);
+    }
+    Check("pin 20.10 (round 4b L1/L2): zero bare SwitchToPage( calls remain; every user navigation, create, import, and delete route goes through the leave gate BEFORE mutating or deleting",
+          CountOccurrences(main, "SwitchToPage(") == 0 &&
+          CountOccurrences(main, "SwitchToPageUserAsync(") == 9 &&
+          CountOccurrences(main, "GateLeaveCurrentPageAsync(") == 9 &&
+          CountOccurrences(main, "ConfirmLeaveForDeleteAsync(") == 7 &&
+          CountOccurrences(main, "SwitchToPageInternal(") == 17 &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(nb)) return;\n                if (!LibraryStore.DeleteNotebook(_library, nb))") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(sec)) return;\n                var owner =") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(pg)) return;\n                var (nb2, sec2) =") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(nb)) return;\n            if (!LibraryStore.DeleteNotebook(_library, nb))") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(s0)) return;\n                if (!LibraryStore.DeleteSection(_library, nb, s0))") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(pg)) return;\n            var (delNb, _) = FindContext(pg);") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var nb = new Notebook") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var sec = new Section") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var pg = NewPage(name);") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n\n            ShowStatus(\"Importing PDF") &&
+          main.Contains("await dlg.ShowAsync();\n        if (chosen != null)"));
+    Check("pin 20.10 (round 4b L1/L3): SwitchToPageInternal and RunForeignMerge block page switch/teardown while a leave/close dialog is open; export loops stop with Stopped if SwitchToPageInternal returns false",
+          main.Contains("private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)\n    {\n        if (_leaveOrCloseDialogOpen) return false;") &&
+          main.Contains("if (_curPage != null && changed.Contains(_curPage.Id) && !_leaveOrCloseDialogOpen)") &&
+          CountOccurrences(main, "if (!SwitchToPageInternal(") == 4 &&
+          CountOccurrences(main, "NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);") == 3);
+    Check("pin 20.10 (round 4b L3): every close route (AppWindow.Closing, WinClose_Click, LoadQuit_Click) goes through the L3 gate BEFORE any save, recording stop, or Closed teardown; Stay is DefaultButton=Close (Esc stays); OnSessionEndMessage sets _sessionEnding",
+          main.Contains("try { AppWindow.Closing += OnAppWindowClosing; } catch { }") &&
+          main.Contains("private async void LoadQuit_Click(object sender, RoutedEventArgs e) => await RequestWindowCloseAsync();") &&
+          main.Contains("private async void WinClose_Click(object sender, RoutedEventArgs e) => await RequestWindowCloseAsync();") &&
+          CountOccurrences(main, "Close();") == 4 &&
+          main.Contains("web?.Close();") &&
+          main.Contains("_audioPlayer.Close();") &&
+          main.Contains("PrimaryButtonText = Loc.T(proceedKey),\n                CloseButtonText = Loc.T(stayKey),\n                DefaultButton = ContentDialogButton.Close,") &&
+          main.Contains("onStay: () => Surface.FocusUnflushableTextBox()") &&
+          main.Contains("_sessionEnding = true;"));
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
           main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
@@ -2406,6 +2476,224 @@ Run("text-flush-safety", () =>
     Check("status-queue (Major 2 / latching): storage notices never latch when Dropped, latch when Queued, and actually appear after hold",
           notLatchedOnClose && latchedWhenQueued &&
           shownLog.SequenceEqual(new[] { "TextFlushFailed", "Repaired 1 number", "Another Quill instance changed library.json" }));
+
+    // Round 4b (L1 / L2 / L3): pure leave-page and close-window decisions (every input) & gate coordinators
+    var pgA = Guid.NewGuid();
+    var pgB = Guid.NewGuid();
+    Check("leave-close (4b keys): all 8 approved dialog string keys match resw names",
+          PageLeaveClosePolicy.LeaveTitleKey == "Dialog.TextFlushLeave.Title" &&
+          PageLeaveClosePolicy.LeaveBodyKey == "Dialog.TextFlushLeave.Body" &&
+          PageLeaveClosePolicy.LeaveStayKey == "Dialog.TextFlushLeave.Stay" &&
+          PageLeaveClosePolicy.LeaveGoKey == "Dialog.TextFlushLeave.Leave" &&
+          PageLeaveClosePolicy.CloseTitleKey == "Dialog.TextFlushClose.Title" &&
+          PageLeaveClosePolicy.CloseBodyKey == "Dialog.TextFlushClose.Body" &&
+          PageLeaveClosePolicy.CloseStayKey == "Dialog.TextFlushClose.Stay" &&
+          PageLeaveClosePolicy.CloseGoKey == "Dialog.TextFlushClose.Close");
+
+    // Exhaustive 24-combo sweep of DecideLeavePage + unknown enum fail-safe
+    bool leaveMatrixOk = true;
+    int leaveCombos = 0;
+    foreach (var cur in new[] { Guid.Empty, pgA })
+        foreach (var tgt in new[] { Guid.Empty, pgA, pgB })
+            foreach (var ok in new[] { true, false })
+                foreach (var route in new[] { LeavePageRoute.User, LeavePageRoute.Internal })
+                {
+                    leaveCombos++;
+                    var expected =
+                        cur == Guid.Empty ? LeavePageDecision.Proceed :
+                        route == LeavePageRoute.Internal ? LeavePageDecision.Proceed :
+                        cur == tgt ? LeavePageDecision.Nothing :
+                        ok ? LeavePageDecision.Proceed : LeavePageDecision.Ask;
+                    if (PageLeaveClosePolicy.DecideLeavePage(cur, tgt, ok, route) != expected)
+                        leaveMatrixOk = false;
+                }
+    bool unknownRouteFailSafe =
+        PageLeaveClosePolicy.DecideLeavePage(pgA, pgB, false, (LeavePageRoute)99) == LeavePageDecision.Ask &&
+        PageLeaveClosePolicy.DecideLeavePage(pgA, pgA, false, (LeavePageRoute)99) == LeavePageDecision.Nothing &&
+        PageLeaveClosePolicy.DecideLeavePage(pgA, pgB, true, (LeavePageRoute)99) == LeavePageDecision.Proceed;
+    Check("leave-page (L1/L2): DecideLeavePage holds for all 24 input combinations and fails safe on unknown route",
+          leaveCombos == 24 && leaveMatrixOk && unknownRouteFailSafe);
+
+    // Exhaustive 8-combo sweep of DecideCloseWindow
+    bool closeMatrixOk = true;
+    int closeCombos = 0;
+    foreach (var hasPage in new[] { false, true })
+        foreach (var ok in new[] { true, false })
+            foreach (var sess in new[] { false, true })
+            {
+                closeCombos++;
+                var expected = (hasPage && !ok && !sess) ? CloseWindowDecision.Ask : CloseWindowDecision.Proceed;
+                if (PageLeaveClosePolicy.DecideCloseWindow(hasPage, ok, sess) != expected)
+                    closeMatrixOk = false;
+            }
+    Check("close-window (L3): DecideCloseWindow holds for all 8 combinations (asks ONLY when hasPage && !flushOk && !isSessionEnd; session end NEVER asks)",
+          closeCombos == 8 && closeMatrixOk);
+
+    Check("leave-close (L1/L3): InterpretPromptAnswer proceeds ONLY on explicit true (false and null both Stay)",
+          PageLeaveClosePolicy.InterpretPromptAnswer(true) &&
+          !PageLeaveClosePolicy.InterpretPromptAnswer(false) &&
+          !PageLeaveClosePolicy.InterpretPromptAnswer(null));
+
+    // GateLeavePageAsync: L2 same-page click does NOTHING (no flush, no ask, no markTold, no onStay)
+    bool promptOpen = false;
+    int flushChecks = 0, asks = 0, marks = 0, stays = 0;
+    var rSame = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgA, LeavePageRoute.User,
+        () => { flushChecks++; return false; },
+        () => promptOpen, v => promptOpen = v,
+        () => { asks++; return Task.FromResult<bool?>(true); },
+        _ => marks++,
+        () => stays++).GetAwaiter().GetResult();
+    Check("leave-gate (L2): same-page user click returns Nothing without flushing, asking, marking told, or running onStay",
+          rSame == LeavePageResult.Nothing && flushChecks == 0 && asks == 0 && marks == 0 && stays == 0 && !promptOpen);
+
+    // GateLeavePageAsync: clean flush proceeds without asking
+    var rClean = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgB, LeavePageRoute.User,
+        () => { flushChecks++; return true; },
+        () => promptOpen, v => promptOpen = v,
+        () => { asks++; return Task.FromResult<bool?>(false); },
+        _ => marks++,
+        () => stays++).GetAwaiter().GetResult();
+    Check("leave-gate (L1): clean flush on user route proceeds without asking or marking told",
+          rClean == LeavePageResult.Proceed && flushChecks == 1 && asks == 0 && marks == 0 && stays == 0);
+
+    // GateLeavePageAsync: failed flush + Stay (false / Esc) stays, focuses box, does NOT mark page told, blocks re-entrant leave while open
+    bool sawOpenDuringAsk = false;
+    LeavePageResult reentrantRes = LeavePageResult.Proceed;
+    var rStay = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgB, LeavePageRoute.User,
+        () => { flushChecks++; return false; },
+        () => promptOpen, v => promptOpen = v,
+        () =>
+        {
+            asks++;
+            sawOpenDuringAsk = promptOpen;
+            reentrantRes = PageLeaveClosePolicy.GateLeavePageAsync(
+                pgA, pgB, LeavePageRoute.User,
+                () => { flushChecks++; return false; },
+                () => promptOpen, v => promptOpen = v,
+                () => { asks++; return Task.FromResult<bool?>(true); },
+                _ => marks++,
+                () => stays++).GetAwaiter().GetResult();
+            return Task.FromResult<bool?>(false);
+        },
+        _ => marks++,
+        () => stays++).GetAwaiter().GetResult();
+    Check("leave-gate (L1): failed flush + Stay keeps page untouched, calls onStay, does not mark told, and blocks a second dialog while open",
+          rStay == LeavePageResult.Stay && sawOpenDuringAsk && !promptOpen &&
+          reentrantRes == LeavePageResult.Stay && asks == 1 && marks == 0 && stays == 1);
+
+    // GateLeavePageAsync: failed flush + Leave anyway proceeds AND marks page told so SaveNow on departure shows NO TextFlushFailed on arrival
+    var toldPol = new TextFlushNoticePolicy();
+    var rLeave = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgB, LeavePageRoute.User,
+        () => false,
+        () => promptOpen, v => promptOpen = v,
+        () => Task.FromResult<bool?>(true),
+        id => { marks++; toldPol.MarkPageTold(id); },
+        () => stays++).GetAwaiter().GetResult();
+    bool noticeOnArrival = toldPol.RecordOutcome(pgA, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false);
+    Check("leave-gate (L1): Leave anyway proceeds, calls MarkPageTold(pgA), and suppresses TextFlushFailed on arrival without calling onStay",
+          rLeave == LeavePageResult.Proceed && marks == 1 && stays == 1 && !noticeOnArrival && !promptOpen);
+
+    // GateLeavePageAsync: dialog cannot open (null) or throws -> catches and STAYS (never throws, never leaves without asking)
+    var rNull = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgB, LeavePageRoute.User,
+        () => false,
+        () => promptOpen, v => promptOpen = v,
+        () => Task.FromResult<bool?>(null),
+        _ => marks++,
+        () => stays++).GetAwaiter().GetResult();
+    bool leaveThrew = false;
+    LeavePageResult rThrow = LeavePageResult.Proceed;
+    try
+    {
+        rThrow = PageLeaveClosePolicy.GateLeavePageAsync(
+            pgA, pgB, LeavePageRoute.User,
+            () => false,
+            () => promptOpen, v => promptOpen = v,
+            () => Task.FromException<bool?>(new InvalidOperationException("ContentDialog already open")),
+            _ => marks++,
+            () => stays++).GetAwaiter().GetResult();
+    }
+    catch { leaveThrew = true; }
+    Check("leave-gate (L1/safety): unable to show dialog (null or exception) never throws, resets open flag, and STAYS",
+          rNull == LeavePageResult.Stay && rThrow == LeavePageResult.Stay && !leaveThrew && !promptOpen && marks == 1 && stays == 3);
+
+    // GateLeavePageAsync: Internal route proceeds without flushing or asking
+    int intFlush = 0, intAsk = 0;
+    var rInt = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgA, LeavePageRoute.Internal,
+        () => { intFlush++; return false; },
+        () => false, _ => { },
+        () => { intAsk++; return Task.FromResult<bool?>(false); },
+        _ => { },
+        () => { }).GetAwaiter().GetResult();
+    Check("leave-gate (L2 internal): Internal route (including same-page reload) proceeds without flushing or asking",
+          rInt == LeavePageResult.Proceed && intFlush == 0 && intAsk == 0);
+
+    // GateCloseWindowAsync: ask comes STRICTLY BEFORE performClose (save / recording stop / teardown); Stay cancels close
+    var closeOrder = new List<string>();
+    bool cOpen = false;
+    bool cStayRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        hasCurrentPage: true, isSessionEnd: false,
+        tryCheckFlush: () => { closeOrder.Add("flush"); return false; },
+        isPromptOpen: () => cOpen, setPromptOpen: v => cOpen = v,
+        askUser: () =>
+        {
+            closeOrder.Add("ask");
+            // Second close attempt while box is open must NOT open another or close
+            bool dup = PageLeaveClosePolicy.GateCloseWindowAsync(
+                true, false, () => { closeOrder.Add("dup-flush"); return false; },
+                () => cOpen, v => cOpen = v,
+                () => { closeOrder.Add("dup-ask"); return Task.FromResult<bool?>(true); },
+                () => closeOrder.Add("dup-close"),
+                () => closeOrder.Add("dup-stay")).GetAwaiter().GetResult();
+            if (dup) closeOrder.Add("dup-returned-true");
+            return Task.FromResult<bool?>(false);
+        },
+        performClose: () => closeOrder.Add("performClose"),
+        onStay: () => closeOrder.Add("onStay")).GetAwaiter().GetResult();
+    Check("close-gate (L3): Stay cancels close BEFORE any save/recording/teardown, blocks second close dialog, and calls onStay",
+          !cStayRes && !cOpen && closeOrder.SequenceEqual(new[] { "flush", "ask", "onStay" }));
+
+    var closeGoOrder = new List<string>();
+    bool cGoRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        hasCurrentPage: true, isSessionEnd: false,
+        tryCheckFlush: () => { closeGoOrder.Add("flush"); return false; },
+        isPromptOpen: () => cOpen, setPromptOpen: v => cOpen = v,
+        askUser: () => { closeGoOrder.Add("ask"); return Task.FromResult<bool?>(true); },
+        performClose: () => closeGoOrder.Add("performClose"),
+        onStay: () => closeGoOrder.Add("onStay")).GetAwaiter().GetResult();
+    Check("close-gate (L3): Close anyway asks strictly BEFORE performClose (save/recording/teardown)",
+          cGoRes && !cOpen && closeGoOrder.SequenceEqual(new[] { "flush", "ask", "performClose" }));
+
+    // GateCloseWindowAsync: dialog cannot show (throw) -> stays, never closes without asking
+    int cThrowClose = 0, cThrowStay = 0;
+    bool cThrew = false, cThrowRes = true;
+    try
+    {
+        cThrowRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+            true, false, () => false, () => cOpen, v => cOpen = v,
+            () => Task.FromException<bool?>(new InvalidOperationException("dialog busy")),
+            () => cThrowClose++, () => cThrowStay++).GetAwaiter().GetResult();
+    }
+    catch { cThrew = true; }
+    Check("close-gate (L3/safety): unable to show close dialog never throws, never closes, and stays",
+          !cThrew && !cThrowRes && !cOpen && cThrowClose == 0 && cThrowStay == 1);
+
+    // GateCloseWindowAsync: session end NEVER asks and STILL closes even if flush fails and even if a prompt was open
+    int seAsk = 0, seClose = 0;
+    bool seRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        hasCurrentPage: true, isSessionEnd: true,
+        tryCheckFlush: () => false,
+        isPromptOpen: () => true, setPromptOpen: _ => { },
+        askUser: () => { seAsk++; return Task.FromResult<bool?>(false); },
+        performClose: () => seClose++,
+        onStay: () => { }).GetAwaiter().GetResult();
+    Check("close-gate (L3 session end): Windows shutdown/sign-out NEVER asks and still closes",
+          seRes && seAsk == 0 && seClose == 1);
 });
 
 // ---------------------------------------------------------------------------

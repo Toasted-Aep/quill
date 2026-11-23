@@ -710,6 +710,18 @@ public sealed class TextFlushNoticePolicy
         }
     }
 
+    /// <summary>Audit 20.10 round 4b (L1): when the user chooses "Leave anyway" after the
+    /// leave-page prompt warned them, the page counts as told so the releasing save on
+    /// departure does not show a redundant <see cref="MessageKey"/> status line on arrival.</summary>
+    public void MarkPageTold(Guid pageId)
+    {
+        if (pageId == Guid.Empty) return;
+        lock (_gate)
+        {
+            _notifiedPages.Add(pageId);
+        }
+    }
+
     /// <summary>Returns false while a just-shown text-flush warning is within its hold window,
     /// preventing ordinary status lines from immediately overwriting it.</summary>
     public bool MayShowOrdinaryStatus(DateTime nowUtc)
@@ -963,5 +975,194 @@ public sealed class StatusLineQueue
         _currentUntilUtc = null;
         _seriousQueue.Clear();
         _latestOrdinary = null;
+    }
+}
+
+/// <summary>Audit 20.10 round 4b (L1/L2): distinguishes user-initiated page navigation/teardown
+/// from Quill's own internal page loads (startup, foreign merge, export walk, recovery).</summary>
+public enum LeavePageRoute
+{
+    User,
+    Internal,
+}
+
+/// <summary>Audit 20.10 round 4b (L1/L2): pure decision for leaving or switching the current page.</summary>
+public enum LeavePageDecision
+{
+    /// <summary>L2: user clicked the page already open — do nothing (no save-and-reload, no prompt).</summary>
+    Nothing,
+    /// <summary>Proceed to leave or switch without prompting.</summary>
+    Proceed,
+    /// <summary>L1: ask the user ("Stay on page" / "Leave anyway") before anything changes.</summary>
+    Ask,
+}
+
+/// <summary>Audit 20.10 round 4b (L3): pure decision for closing the window.</summary>
+public enum CloseWindowDecision
+{
+    /// <summary>Proceed to close without prompting.</summary>
+    Proceed,
+    /// <summary>L3: ask the user ("Stay in Quill" / "Close anyway") before any save, recording stop or teardown.</summary>
+    Ask,
+}
+
+/// <summary>Audit 20.10 round 4b: outcome of running <see cref="PageLeaveClosePolicy.GateLeavePageAsync"/>.</summary>
+public enum LeavePageResult
+{
+    /// <summary>L2: user clicked the page already open — nothing changed, no save/reload, no prompt.</summary>
+    Nothing,
+    /// <summary>Allowed to proceed (flush OK, internal route, or user clicked "Leave anyway").</summary>
+    Proceed,
+    /// <summary>User chose "Stay on page", pressed Esc, another prompt was open, or the dialog could not open.</summary>
+    Stay,
+}
+
+/// <summary>Audit 20.10 round 4b (L1/L2/L3): pure decision and gate coordinators for leaving a page
+/// and closing the window while a text box on the current page cannot be flushed. The window only
+/// carries out these decisions.</summary>
+public static class PageLeaveClosePolicy
+{
+    public const string LeaveTitleKey = "Dialog.TextFlushLeave.Title";
+    public const string LeaveBodyKey  = "Dialog.TextFlushLeave.Body";
+    public const string LeaveStayKey  = "Dialog.TextFlushLeave.Stay";
+    public const string LeaveGoKey    = "Dialog.TextFlushLeave.Leave";
+
+    public const string CloseTitleKey = "Dialog.TextFlushClose.Title";
+    public const string CloseBodyKey  = "Dialog.TextFlushClose.Body";
+    public const string CloseStayKey  = "Dialog.TextFlushClose.Stay";
+    public const string CloseGoKey    = "Dialog.TextFlushClose.Close";
+
+    /// <summary>L1 &amp; L2 pure decision for leaving/switching away from <paramref name="currentPageId"/>
+    /// toward <paramref name="targetPageId"/> (<see cref="Guid.Empty"/> when tearing down without a specific
+    /// target page, e.g. deleting the current page or creating a new one).</summary>
+    public static LeavePageDecision DecideLeavePage(
+        Guid currentPageId,
+        Guid targetPageId,
+        bool flushOk,
+        LeavePageRoute route)
+    {
+        if (currentPageId == Guid.Empty) return LeavePageDecision.Proceed;
+        if (route == LeavePageRoute.Internal) return LeavePageDecision.Proceed;
+        if (currentPageId == targetPageId) return LeavePageDecision.Nothing;
+        return flushOk ? LeavePageDecision.Proceed : LeavePageDecision.Ask;
+    }
+
+    /// <summary>L3 pure decision for closing the window. Windows shutdown/sign-out
+    /// (<paramref name="isSessionEnd"/>) NEVER asks and always proceeds.</summary>
+    public static CloseWindowDecision DecideCloseWindow(
+        bool hasCurrentPage,
+        bool flushOk,
+        bool isSessionEnd)
+    {
+        if (isSessionEnd) return CloseWindowDecision.Proceed;
+        if (!hasCurrentPage) return CloseWindowDecision.Proceed;
+        return flushOk ? CloseWindowDecision.Proceed : CloseWindowDecision.Ask;
+    }
+
+    /// <summary>Safe prompt-result interpreter: ONLY an explicit confirmation (<c>true</c>)
+    /// leaves or closes; Stay (<c>false</c>), Esc, cancel, or inability to show (<c>null</c>)
+    /// ALWAYS stays.</summary>
+    public static bool InterpretPromptAnswer(bool? confirmedLeaveOrClose) =>
+        confirmedLeaveOrClose == true;
+
+    /// <summary>Coordinates a leave-page request: enforces L2 same-page no-op before flushing,
+    /// enforces single-dialog re-entrancy, catches any dialog failure as Stay, marks the page
+    /// told ONLY on explicit Leave anyway, and invokes <paramref name="onStay"/> on Stay.</summary>
+    public static async Task<LeavePageResult> GateLeavePageAsync(
+        Guid currentPageId,
+        Guid targetPageId,
+        LeavePageRoute route,
+        Func<bool> tryCheckFlush,
+        Func<bool> isPromptOpen,
+        Action<bool> setPromptOpen,
+        Func<Task<bool?>> askUser,
+        Action<Guid> markPageTold,
+        Action onStay)
+    {
+        if (isPromptOpen()) return LeavePageResult.Stay;
+
+        var pre = DecideLeavePage(currentPageId, targetPageId, flushOk: false, route);
+        if (pre == LeavePageDecision.Nothing) return LeavePageResult.Nothing;
+        if (pre == LeavePageDecision.Proceed) return LeavePageResult.Proceed;
+
+        bool flushOk = tryCheckFlush();
+        var decision = DecideLeavePage(currentPageId, targetPageId, flushOk, route);
+        if (decision == LeavePageDecision.Nothing) return LeavePageResult.Nothing;
+        if (decision == LeavePageDecision.Proceed) return LeavePageResult.Proceed;
+
+        setPromptOpen(true);
+        bool leave = false;
+        try
+        {
+            leave = InterpretPromptAnswer(await askUser());
+        }
+        catch
+        {
+            leave = false;
+        }
+        finally
+        {
+            setPromptOpen(false);
+        }
+
+        if (leave)
+        {
+            markPageTold(currentPageId);
+            return LeavePageResult.Proceed;
+        }
+        try { onStay(); } catch { }
+        return LeavePageResult.Stay;
+    }
+
+    /// <summary>Coordinates a window-close request: session end proceeds immediately without
+    /// asking; otherwise checks flush and asks FIRST before <paramref name="performClose"/>
+    /// (which runs save, recording stop, and teardown). Stay, Esc, already-open prompt, or
+    /// inability to show the dialog cancels the close and invokes <paramref name="onStay"/>.</summary>
+    public static async Task<bool> GateCloseWindowAsync(
+        bool hasCurrentPage,
+        bool isSessionEnd,
+        Func<bool> tryCheckFlush,
+        Func<bool> isPromptOpen,
+        Action<bool> setPromptOpen,
+        Func<Task<bool?>> askUser,
+        Action performClose,
+        Action onStay)
+    {
+        if (DecideCloseWindow(hasCurrentPage, flushOk: false, isSessionEnd) == CloseWindowDecision.Proceed)
+        {
+            performClose();
+            return true;
+        }
+        if (isPromptOpen()) return false;
+
+        bool flushOk = tryCheckFlush();
+        if (DecideCloseWindow(hasCurrentPage, flushOk, isSessionEnd) == CloseWindowDecision.Proceed)
+        {
+            performClose();
+            return true;
+        }
+
+        setPromptOpen(true);
+        bool close = false;
+        try
+        {
+            close = InterpretPromptAnswer(await askUser());
+        }
+        catch
+        {
+            close = false;
+        }
+        finally
+        {
+            setPromptOpen(false);
+        }
+
+        if (close)
+        {
+            performClose();
+            return true;
+        }
+        try { onStay(); } catch { }
+        return false;
     }
 }

@@ -82,6 +82,30 @@
   <data name="Status.TextFlushStopped" xml:space="preserve">
     <value>Durduruldu: bu sayfadaki bazı metinler kaydedilemedi. Ekranda hiçbir şey değiştirilmedi.</value>
   </data>
+  <data name="Dialog.TextFlushLeave.Title" xml:space="preserve">
+    <value>Bazı metinler kaydedilemedi</value>
+  </data>
+  <data name="Dialog.TextFlushLeave.Body" xml:space="preserve">
+    <value>Bu sayfadaki bir metin kutusu kaydedilemedi. Şimdi ayrılırsanız, son kayıttan beri bu kutuya yazdıklarınız kaybolur. Önce kopyalamak için sayfada kalın.</value>
+  </data>
+  <data name="Dialog.TextFlushLeave.Stay" xml:space="preserve">
+    <value>Sayfada kal</value>
+  </data>
+  <data name="Dialog.TextFlushLeave.Leave" xml:space="preserve">
+    <value>Yine de ayrıl</value>
+  </data>
+  <data name="Dialog.TextFlushClose.Title" xml:space="preserve">
+    <value>Bazı metinler kaydedilemedi</value>
+  </data>
+  <data name="Dialog.TextFlushClose.Body" xml:space="preserve">
+    <value>Bu sayfadaki bir metin kutusu kaydedilemedi. Quill'i şimdi kapatırsanız, son kayıttan beri bu kutuya yazdıklarınız kaybolur. Önce kopyalamak için Quill'de kalın.</value>
+  </data>
+  <data name="Dialog.TextFlushClose.Stay" xml:space="preserve">
+    <value>Quill'de kal</value>
+  </data>
+  <data name="Dialog.TextFlushClose.Close" xml:space="preserve">
+    <value>Yine de kapat</value>
+  </data>
   <data name="Settings.Font.Header" xml:space="preserve">
     <value>Varsayılan metin yazı tipi ve boyutu</value>
   </data>

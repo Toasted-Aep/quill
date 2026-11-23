@@ -202,6 +202,7 @@ internal static class MemberPins
                     // WM_ENDSESSION, wParam set: the process can be killed as soon as
                     // this returns. Drop any queued status lines, finish a running
                     // recording, then save what is still unsaved.
+                    _sessionEnding = true;
                     _statusQueue.Clear();
                     CommitRecordingForShutdown(2000);
                     if (_pendingSinceTs != null) SaveNow(allowNotice: false);
@@ -328,6 +329,7 @@ internal static class MemberPins
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs", stopOnFail: true))) return;
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -336,7 +338,12 @@ internal static class MemberPins
             {
                 var (nb, sec) = FindContext(pg);
                 if (nb == null || sec == null) continue;
-                SwitchToPage(nb, sec, pg);
+                if (!SwitchToPageInternal(nb, sec, pg))
+                {
+                    NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                    aborted = true;
+                    break;
+                }
                 ShowStatus($"Exporting image {n + 1} of {pages.Count}…");
                 var cap = await CapturePageAsync();
                 if (cap == null) continue;
@@ -346,10 +353,11 @@ internal static class MemberPins
         }
         finally
         {
-            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            if (!ReferenceEquals(_curPage, keep.Item3))
+                SwitchToPageInternal(keep.Item1, keep.Item2, keep.Item3);
             _suppressPageFade = false;
         }
-        ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
+        if (!aborted) ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
     }
 """),
         new Pin("MainWindow.ExportMarkdownAsync", "src/Quill/MainWindow.xaml.cs", "private async Task ExportMarkdownAsync(string title, IReadOnlyList<Section> sections)", """
@@ -366,6 +374,7 @@ internal static class MemberPins
         var md = new System.Text.StringBuilder();
         md.AppendLine($"# {title}");
         int n = 0;
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -374,7 +383,12 @@ internal static class MemberPins
                 md.AppendLine().AppendLine($"## {sec.Name}");
                 foreach (var pg in sec.Pages)
                 {
-                    SwitchToPage(_curNb, sec, pg);
+                    if (!SwitchToPageInternal(_curNb, sec, pg))
+                    {
+                        NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                        aborted = true;
+                        break;
+                    }
                     ShowStatus($"Exporting page {++n}…");
                     var cap = await CapturePageAsync();
                     string img = $"images/{n:00}-{Sanitize(pg.Name)}.png";
@@ -388,15 +402,18 @@ internal static class MemberPins
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
                     if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
                 }
+                if (aborted) break;
             }
-            File.WriteAllText(System.IO.Path.Combine(nbDir, $"{Sanitize(title)}.md"), md.ToString());
+            if (!aborted)
+                File.WriteAllText(System.IO.Path.Combine(nbDir, $"{Sanitize(title)}.md"), md.ToString());
         }
         finally
         {
-            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            if (!ReferenceEquals(_curPage, keep.Item3))
+                SwitchToPageInternal(keep.Item1, keep.Item2, keep.Item3);
             _suppressPageFade = false;
         }
-        ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
+        if (!aborted) ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
     }
 """),
         new Pin("MainWindow.CollectVectorPagesAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<List<PdfVectorPage>?> CollectVectorPagesAsync(List<NotePage> pages)", """
@@ -405,6 +422,7 @@ internal static class MemberPins
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector", stopOnFail: true))) return null;
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -412,18 +430,29 @@ internal static class MemberPins
             {
                 var (nb, sec) = FindContext(pg);
                 if (nb == null || sec == null) continue;
-                SwitchToPage(nb, sec, pg);
+                if (!SwitchToPageInternal(nb, sec, pg))
+                {
+                    NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                    aborted = true;
+                    break;
+                }
                 ShowStatus($"Exporting page {vpages.Count + 1} of {pages.Count}…");
                 var vp = await Surface.BuildVectorPageAsync(28);
-                if (vp != null) vpages.Add(vp);
+                if (vp == null)
+                {
+                    aborted = true;
+                    break;
+                }
+                vpages.Add(vp);
             }
         }
         finally
         {
-            SwitchToPage(keepNb, keepSec, keepPage);
+            if (!ReferenceEquals(_curPage, keepPage))
+                SwitchToPageInternal(keepNb, keepSec, keepPage);
             _suppressPageFade = false;
         }
-        return vpages;
+        return aborted ? null : vpages;
     }
 """),
         new Pin("MainWindow.RunForeignMerge", "src/Quill/MainWindow.xaml.cs", "private void RunForeignMerge()", """
@@ -437,7 +466,7 @@ internal static class MemberPins
             if (GalleryPanel.Visibility == Visibility.Visible) BuildGallery();
             Guid mergedPageId = Guid.Empty;
             bool flushOk = true;
-            if (_curPage != null && changed.Contains(_curPage.Id))
+            if (_curPage != null && changed.Contains(_curPage.Id) && !_leaveOrCloseDialogOpen)
             {
                 mergedPageId = _curPage.Id;
                 // Audit 20.10: text flush exception must not abort reloading and saving the merged state.
@@ -623,39 +652,212 @@ internal static class MemberPins
     {
         if (_page == null) return;
         var page = _page;
+        _lastFailedFlushBoxId = null;
         TextFlushSafety.FlushAll(_textUi, entry =>
         {
             var (id, ui) = entry;
             var model = page.Texts.FirstOrDefault(t => t.Id == id);
             if (model == null) return;
-            bool reached = _textReached.ContainsKey(id);
-            bool touched = _textTouched.Contains(id);
-            _textReached.TryGetValue(id, out string? baseline);
-            _trimRefused.TryGetValue(id, out string? refusedLive);
-            // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
-            // UNTRIMMED document (so the trim can never be the difference that
-            // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
-            // trim. 56.9: the whole per-box step lives in Services/TextTrim.cs
-            // so that tools/TrimEngineProof can compile it and replay this
-            // flush order against the RichEdit engine this box is built on.
-            var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
-                                            ref refusedLive, out string? live, out string? toStore);
-            if (refusedLive is null) _trimRefused.Remove(id);
-            else _trimRefused[id] = refusedLive;
-            // §46.2: this is where a flattened document is written OVER the
-            // model, so the probe records what is about to be saved.
-            if (GeometryProbe.On && live != null)
+            try
             {
-                GeometryProbe.Write("[3.3]", $"flush id={id} -> {ProbeCtbl(live)}");
-                if (outcome == TextTrim.FlushOutcome.NotWritten)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} SKIPPED reached={reached} touched={touched}");
-                else if (outcome == TextTrim.FlushOutcome.RefusalKept)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
-                else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
+                bool reached = _textReached.ContainsKey(id);
+                bool touched = _textTouched.Contains(id);
+                _textReached.TryGetValue(id, out string? baseline);
+                _trimRefused.TryGetValue(id, out string? refusedLive);
+                // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
+                // UNTRIMMED document (so the trim can never be the difference that
+                // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
+                // trim. 56.9: the whole per-box step lives in Services/TextTrim.cs
+                // so that tools/TrimEngineProof can compile it and replay this
+                // flush order against the RichEdit engine this box is built on.
+                var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
+                                                ref refusedLive, out string? live, out string? toStore);
+                if (refusedLive is null) _trimRefused.Remove(id);
+                else _trimRefused[id] = refusedLive;
+                // §46.2: this is where a flattened document is written OVER the
+                // model, so the probe records what is about to be saved.
+                if (GeometryProbe.On && live != null)
+                {
+                    GeometryProbe.Write("[3.3]", $"flush id={id} -> {ProbeCtbl(live)}");
+                    if (outcome == TextTrim.FlushOutcome.NotWritten)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} SKIPPED reached={reached} touched={touched}");
+                    else if (outcome == TextTrim.FlushOutcome.RefusalKept)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
+                    else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
+                }
+                if (toStore != null) model.Rtf = toStore;
             }
-            if (toStore != null) model.Rtf = toStore;
+            catch
+            {
+                _lastFailedFlushBoxId ??= id;
+                throw;
+            }
         });
+    }
+"""),
+        new Pin("InkSurface.FocusUnflushableTextBox", "src/Quill/Controls/InkSurface.cs", "public bool FocusUnflushableTextBox()", """
+    public bool FocusUnflushableTextBox()
+    {
+        try
+        {
+            RichEditBox? target = null;
+            if (_lastFailedFlushBoxId is Guid id && _textUi.TryGetValue(id, out var ui))
+                target = ui.Box;
+            target ??= ActiveTextBox ?? LastTextBox;
+            if (target == null) return false;
+            bool ok = target.Focus(FocusState.Programmatic);
+            if (ok)
+            {
+                ActiveTextBox = target;
+                ActiveTextChanged?.Invoke(target);
+            }
+            return ok;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+"""),
+        new Pin("MainWindow.TryShowTextFlushPromptAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<bool?> TryShowTextFlushPromptAsync(string titleKey, string bodyKey, string stayKey, string proceedKey)", """
+    private async Task<bool?> TryShowTextFlushPromptAsync(string titleKey, string bodyKey, string stayKey, string proceedKey)
+    {
+        try
+        {
+            var xamlRoot = RootGrid?.XamlRoot;
+            if (xamlRoot == null) return null;
+            var dlg = new ContentDialog
+            {
+                Title = Loc.T(titleKey),
+                Content = new TextBlock
+                {
+                    Text = Loc.T(bodyKey),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 440,
+                },
+                PrimaryButtonText = Loc.T(proceedKey),
+                CloseButtonText = Loc.T(stayKey),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = xamlRoot,
+            };
+            var res = await dlg.ShowAsync();
+            if (_closingOrSessionEnd || _sessionEnding) return null;
+            return res == ContentDialogResult.Primary;
+        }
+        catch
+        {
+            // Another ContentDialog is already open, or XamlRoot cannot host a dialog -> STAY.
+            return null;
+        }
+    }
+"""),
+        new Pin("MainWindow.OnAppWindowClosing", "src/Quill/MainWindow.xaml.cs", "private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)", """
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_allowCloseWithoutPrompt) return;
+        bool isSessionEnd = _closingOrSessionEnd || _sessionEnding;
+        bool hasCurrentPage = _libraryReady && _curPage != null;
+        if (PageLeaveClosePolicy.DecideCloseWindow(hasCurrentPage, flushOk: false, isSessionEnd) == CloseWindowDecision.Proceed)
+            return;
+        if (_leaveOrCloseDialogOpen)
+        {
+            args.Cancel = true;
+            return;
+        }
+        bool flushOk = TryFlushSurfaceTexts("close window", releasing: false, notify: false);
+        if (PageLeaveClosePolicy.DecideCloseWindow(hasCurrentPage, flushOk, isSessionEnd) == CloseWindowDecision.Proceed)
+        {
+            _allowCloseWithoutPrompt = true;
+            return;
+        }
+        args.Cancel = true;
+        _ = AskCloseAfterCancelAsync();
+    }
+"""),
+        new Pin("MainWindow.RequestWindowCloseAsync", "src/Quill/MainWindow.xaml.cs", "private Task<bool> RequestWindowCloseAsync()", """
+    private Task<bool> RequestWindowCloseAsync()
+    {
+        if (_allowCloseWithoutPrompt)
+        {
+            Close();
+            return Task.FromResult(true);
+        }
+        return PageLeaveClosePolicy.GateCloseWindowAsync(
+            hasCurrentPage: _libraryReady && _curPage != null,
+            isSessionEnd: _closingOrSessionEnd || _sessionEnding,
+            tryCheckFlush: () => TryFlushSurfaceTexts("close window", releasing: false, notify: false),
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.CloseTitleKey,
+                PageLeaveClosePolicy.CloseBodyKey,
+                PageLeaveClosePolicy.CloseStayKey,
+                PageLeaveClosePolicy.CloseGoKey),
+            performClose: CompleteWindowClose,
+            onStay: () => Surface.FocusUnflushableTextBox());
+    }
+"""),
+        new Pin("MainWindow.GateLeaveCurrentPageAsync", "src/Quill/MainWindow.xaml.cs", "private Task<LeavePageResult> GateLeaveCurrentPageAsync(Guid targetPageId)", """
+    private Task<LeavePageResult> GateLeaveCurrentPageAsync(Guid targetPageId)
+    {
+        return PageLeaveClosePolicy.GateLeavePageAsync(
+            currentPageId: _curPage?.Id ?? Guid.Empty,
+            targetPageId: targetPageId,
+            route: LeavePageRoute.User,
+            tryCheckFlush: () => TryFlushSurfaceTexts("leave page", releasing: false, notify: false),
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.LeaveTitleKey,
+                PageLeaveClosePolicy.LeaveBodyKey,
+                PageLeaveClosePolicy.LeaveStayKey,
+                PageLeaveClosePolicy.LeaveGoKey),
+            markPageTold: id => _textFlushNotice.MarkPageTold(id),
+            onStay: () => Surface.FocusUnflushableTextBox());
+    }
+"""),
+        new Pin("MainWindow.ConfirmLeaveForDeleteAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<bool> ConfirmLeaveForDeleteAsync(object? target)", """
+    private async Task<bool> ConfirmLeaveForDeleteAsync(object? target)
+    {
+        if (!ContainsCurrentPage(target)) return true;
+        return await GateLeaveCurrentPageAsync(Guid.Empty) == LeavePageResult.Proceed;
+    }
+"""),
+        new Pin("MainWindow.SwitchToPageUserAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<LeavePageResult> SwitchToPageUserAsync(Notebook nb, Section sec, NotePage page, Action? beforeSwitch = null)", """
+    private async Task<LeavePageResult> SwitchToPageUserAsync(Notebook nb, Section sec, NotePage page, Action? beforeSwitch = null)
+    {
+        var gate = await GateLeaveCurrentPageAsync(page.Id);
+        if (gate != LeavePageResult.Proceed) return gate;
+        beforeSwitch?.Invoke();
+        return SwitchToPageInternal(nb, sec, page) ? LeavePageResult.Proceed : LeavePageResult.Stay;
+    }
+"""),
+        new Pin("MainWindow.NotebookTree_ItemInvoked", "src/Quill/MainWindow.xaml.cs", "private async void NotebookTree_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)", """
+    private async void NotebookTree_ItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
+    {
+        object? item = args.InvokedItem;
+        if (item is TreeViewNode node) item = node.Content;
+        if (item == null) return;
+        var prevSel = _selNode;
+        _selNode = FindNode(item);
+
+        if (item is NotePage page)
+        {
+            var (nb, sec) = FindContext(page);
+            if (nb != null && sec != null)
+            {
+                if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+                    return;
+                if (!await EnsureUnlockedAsync(nb))
+                {
+                    RestoreTreeSelection(prevSel);
+                    return;
+                }
+                if (await SwitchToPageUserAsync(nb, sec, page) == LeavePageResult.Stay)
+                    RestoreTreeSelection(prevSel);
+            }
+        }
     }
 """),
     };

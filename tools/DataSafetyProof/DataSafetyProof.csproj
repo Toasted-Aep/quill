@@ -98,6 +98,15 @@
            r3_queue_action_3s - audit 20.10 round 4a (R3): action status line loses its 6 s duration
            r3_queue_close_keep - audit 20.10 round 4a (R3): StatusLineQueue does not drop submissions at close/session end
            r3_hold_window_2s - audit 20.10 round 4a (R3_A01): NoticeHoldWindow shortened from 3 s to 2 s
+           r4b_leave_skip_ask - audit 20.10 round 4b (L1): DecideLeavePage skips Ask on user route with failed flush
+           r4b_leave_stay_leaves - audit 20.10 round 4b (L1/L3): InterpretPromptAnswer lets Stay still leave/close
+           r4b_leave_samepage_reloads - audit 20.10 round 4b (L2): same-page user click returns Proceed (reloads) instead of Nothing
+           r4b_close_sessionend_asks - audit 20.10 round 4b (L3): DecideCloseWindow asks on Windows session end
+           r4b_close_save_before_ask - audit 20.10 round 4b (L3): GateCloseWindowAsync runs performClose (save/teardown) before asking
+           r4b_close_skip_ask - audit 20.10 round 4b (L3): DecideCloseWindow skips Ask on user close with failed flush
+           r4b_leave_no_marktold - audit 20.10 round 4b (L1): Leave anyway fails to call markPageTold (redundant TextFlushFailed on arrival)
+           r4b_leave_two_dialogs - audit 20.10 round 4b (L1): GateLeavePageAsync allows a second prompt while one is open
+           r4b_close_two_dialogs - audit 20.10 round 4b (L3): GateCloseWindowAsync allows a second prompt while one is open
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
@@ -399,6 +408,34 @@
     <MutateFile Condition="'$(Control)' == 'r3_hold_window_2s'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(3);"
                 Replace="public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(2);" />
+    <!-- Audit item 20.10 round 4b: L1 leave-page ask, L2 same-page no-op, L3 close-window ask & session-end controls -->
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_skip_ask'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return flushOk ? LeavePageDecision.Proceed : LeavePageDecision.Ask;"
+                Replace="return LeavePageDecision.Proceed;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_stay_leaves'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="confirmedLeaveOrClose == true;"
+                Replace="true;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_samepage_reloads'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (currentPageId == targetPageId) return LeavePageDecision.Nothing;"
+                Replace="if (currentPageId == targetPageId) return LeavePageDecision.Proceed;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_close_sessionend_asks'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (isSessionEnd) return CloseWindowDecision.Proceed;"
+                Replace="if (false &amp;&amp; isSessionEnd) return CloseWindowDecision.Proceed;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_close_save_before_ask'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="setPromptOpen(true);&#xD;&#xA;        bool close = false;"
+                Replace="performClose();&#xD;&#xA;        setPromptOpen(true);&#xD;&#xA;        bool close = false;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_close_skip_ask'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return flushOk ? CloseWindowDecision.Proceed : CloseWindowDecision.Ask;"
+                Replace="return CloseWindowDecision.Proceed;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_no_marktold'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="markPageTold(currentPageId);"
+                Replace="_ = currentPageId;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_two_dialogs'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (isPromptOpen()) return LeavePageResult.Stay;"
+                Replace="if (false &amp;&amp; isPromptOpen()) return LeavePageResult.Stay;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_close_two_dialogs'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (isPromptOpen()) return false;"
+                Replace="if (false &amp;&amp; isPromptOpen()) return false;" />
   </Target>
 
 </Project>

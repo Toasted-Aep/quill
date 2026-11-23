@@ -112,6 +112,9 @@ public sealed partial class MainWindow : Window
     private readonly TextFlushNoticePolicy _textFlushNotice = new();
     private readonly StatusLineQueue _statusQueue = new();
     private volatile bool _closingOrSessionEnd;
+    private volatile bool _sessionEnding;
+    private bool _leaveOrCloseDialogOpen;
+    private bool _allowCloseWithoutPrompt;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromSeconds(1.2) };
     private Button? _eraserChip;
@@ -373,6 +376,9 @@ public sealed partial class MainWindow : Window
             LibraryStore.Flush();
             try { LibraryStore.WriteInFlightChanged -= OnLibraryWriteInFlight; _sessionEnd?.Dispose(); } catch { }
         };
+        // Audit 20.10 round 4b (L3): ask before any save, recording stop or teardown
+        // when closing via Alt+F4, taskbar close, system menu or WM_CLOSE.
+        try { AppWindow.Closing += OnAppWindowClosing; } catch { }
         // Finding 10 (orchestrator default 1): Windows logoff / shutdown sends
         // WM_QUERYENDSESSION and WM_ENDSESSION and no WM_CLOSE, so Closed above
         // never ran there. The HWND exists once the root has loaded.
@@ -1357,7 +1363,7 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    private void LoadQuit_Click(object sender, RoutedEventArgs e) => Close();
+    private async void LoadQuit_Click(object sender, RoutedEventArgs e) => await RequestWindowCloseAsync();
 
     // ---- unified glow engine (#1/#4-batch3): ONE timer drives every glow
     // brush (shared rims + per-card hover glows), so Breathe is a pure sine
@@ -2371,6 +2377,7 @@ public sealed partial class MainWindow : Window
                     // WM_ENDSESSION, wParam set: the process can be killed as soon as
                     // this returns. Drop any queued status lines, finish a running
                     // recording, then save what is still unsaved.
+                    _sessionEnding = true;
                     _statusQueue.Clear();
                     CommitRecordingForShutdown(2000);
                     if (_pendingSinceTs != null) SaveNow(allowNotice: false);
@@ -3303,7 +3310,107 @@ public sealed partial class MainWindow : Window
         try { ShowWindowNative(WinRT.Interop.WindowNative.GetWindowHandle(this), SW_MINIMIZE); } catch { }
     }
 
-    private void WinClose_Click(object sender, RoutedEventArgs e) => Close();
+    private async void WinClose_Click(object sender, RoutedEventArgs e) => await RequestWindowCloseAsync();
+
+    // ---- Audit 20.10 round 4b (L1 / L2 / L3): leave-page & close-window gates ----
+
+    private void CompleteWindowClose()
+    {
+        _allowCloseWithoutPrompt = true;
+        Close();
+    }
+
+    private async Task<bool?> TryShowTextFlushPromptAsync(string titleKey, string bodyKey, string stayKey, string proceedKey)
+    {
+        try
+        {
+            var xamlRoot = RootGrid?.XamlRoot;
+            if (xamlRoot == null) return null;
+            var dlg = new ContentDialog
+            {
+                Title = Loc.T(titleKey),
+                Content = new TextBlock
+                {
+                    Text = Loc.T(bodyKey),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 440,
+                },
+                PrimaryButtonText = Loc.T(proceedKey),
+                CloseButtonText = Loc.T(stayKey),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = xamlRoot,
+            };
+            var res = await dlg.ShowAsync();
+            if (_closingOrSessionEnd || _sessionEnding) return null;
+            return res == ContentDialogResult.Primary;
+        }
+        catch
+        {
+            // Another ContentDialog is already open, or XamlRoot cannot host a dialog -> STAY.
+            return null;
+        }
+    }
+
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_allowCloseWithoutPrompt) return;
+        bool isSessionEnd = _closingOrSessionEnd || _sessionEnding;
+        bool hasCurrentPage = _libraryReady && _curPage != null;
+        if (PageLeaveClosePolicy.DecideCloseWindow(hasCurrentPage, flushOk: false, isSessionEnd) == CloseWindowDecision.Proceed)
+            return;
+        if (_leaveOrCloseDialogOpen)
+        {
+            args.Cancel = true;
+            return;
+        }
+        bool flushOk = TryFlushSurfaceTexts("close window", releasing: false, notify: false);
+        if (PageLeaveClosePolicy.DecideCloseWindow(hasCurrentPage, flushOk, isSessionEnd) == CloseWindowDecision.Proceed)
+        {
+            _allowCloseWithoutPrompt = true;
+            return;
+        }
+        args.Cancel = true;
+        _ = AskCloseAfterCancelAsync();
+    }
+
+    private Task<bool> AskCloseAfterCancelAsync()
+    {
+        return PageLeaveClosePolicy.GateCloseWindowAsync(
+            hasCurrentPage: _libraryReady && _curPage != null,
+            isSessionEnd: _closingOrSessionEnd || _sessionEnding,
+            tryCheckFlush: () => false,
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.CloseTitleKey,
+                PageLeaveClosePolicy.CloseBodyKey,
+                PageLeaveClosePolicy.CloseStayKey,
+                PageLeaveClosePolicy.CloseGoKey),
+            performClose: CompleteWindowClose,
+            onStay: () => Surface.FocusUnflushableTextBox());
+    }
+
+    private Task<bool> RequestWindowCloseAsync()
+    {
+        if (_allowCloseWithoutPrompt)
+        {
+            Close();
+            return Task.FromResult(true);
+        }
+        return PageLeaveClosePolicy.GateCloseWindowAsync(
+            hasCurrentPage: _libraryReady && _curPage != null,
+            isSessionEnd: _closingOrSessionEnd || _sessionEnding,
+            tryCheckFlush: () => TryFlushSurfaceTexts("close window", releasing: false, notify: false),
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.CloseTitleKey,
+                PageLeaveClosePolicy.CloseBodyKey,
+                PageLeaveClosePolicy.CloseStayKey,
+                PageLeaveClosePolicy.CloseGoKey),
+            performClose: CompleteWindowClose,
+            onStay: () => Surface.FocusUnflushableTextBox());
+    }
 
     private void ApplyTitleBarColors(bool dark)
     {
@@ -4462,6 +4569,7 @@ public sealed partial class MainWindow : Window
         object? item = args.InvokedItem;
         if (item is TreeViewNode node) item = node.Content;
         if (item == null) return;
+        var prevSel = _selNode;
         _selNode = FindNode(item);
 
         if (item is NotePage page)
@@ -4469,10 +4577,23 @@ public sealed partial class MainWindow : Window
             var (nb, sec) = FindContext(page);
             if (nb != null && sec != null)
             {
-                if (!await EnsureUnlockedAsync(nb)) return; // password gate (#23)
-                SwitchToPage(nb, sec, page);
+                if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+                    return;
+                if (!await EnsureUnlockedAsync(nb))
+                {
+                    RestoreTreeSelection(prevSel);
+                    return;
+                }
+                if (await SwitchToPageUserAsync(nb, sec, page) == LeavePageResult.Stay)
+                    RestoreTreeSelection(prevSel);
             }
         }
+    }
+
+    private void RestoreTreeSelection(TreeViewNode? prevSel)
+    {
+        _selNode = prevSel;
+        try { NotebookTree.SelectedNode = prevSel; } catch { }
     }
 
     // ---- password locking (#23) ----
@@ -4591,7 +4712,7 @@ public sealed partial class MainWindow : Window
         var (nb, sec, pg) = FindPageById(_library.LastPageId);
         if (pg != null && nb!.PasswordHash == null)
         {
-            SwitchToPage(nb, sec!, pg);
+            SwitchToPageInternal(nb, sec!, pg);
             return;
         }
         foreach (var n in _library.Notebooks)
@@ -4601,7 +4722,7 @@ public sealed partial class MainWindow : Window
             var s = n.Sections[0];
             if (s.Pages.Count == 0) s.Pages.Add(NewPage("Page 1"));
             BuildTree();
-            SwitchToPage(n, s, s.Pages[0]);
+            SwitchToPageInternal(n, s, s.Pages[0]);
             return;
         }
         OpenFirstPage();
@@ -4625,11 +4746,56 @@ public sealed partial class MainWindow : Window
         if (sec.Pages.Count == 0)
             sec.Pages.Add(NewPage("Page 1"));
         if (seeded) BuildTree();   // the tree was built before the notebook existed
-        SwitchToPage(nb, sec, sec.Pages[0]);
+        SwitchToPageInternal(nb, sec, sec.Pages[0]);
     }
 
-    private void SwitchToPage(Notebook nb, Section sec, NotePage page)
+    private bool ContainsCurrentPage(object? target)
     {
+        if (_curPage == null || target == null) return false;
+        return target switch
+        {
+            NotePage pg => ReferenceEquals(pg, _curPage),
+            Section sec => sec.Pages.Contains(_curPage),
+            Notebook nb => nb.Sections.Any(s => s.Pages.Contains(_curPage)),
+            _ => false,
+        };
+    }
+
+    private Task<LeavePageResult> GateLeaveCurrentPageAsync(Guid targetPageId)
+    {
+        return PageLeaveClosePolicy.GateLeavePageAsync(
+            currentPageId: _curPage?.Id ?? Guid.Empty,
+            targetPageId: targetPageId,
+            route: LeavePageRoute.User,
+            tryCheckFlush: () => TryFlushSurfaceTexts("leave page", releasing: false, notify: false),
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.LeaveTitleKey,
+                PageLeaveClosePolicy.LeaveBodyKey,
+                PageLeaveClosePolicy.LeaveStayKey,
+                PageLeaveClosePolicy.LeaveGoKey),
+            markPageTold: id => _textFlushNotice.MarkPageTold(id),
+            onStay: () => Surface.FocusUnflushableTextBox());
+    }
+
+    private async Task<bool> ConfirmLeaveForDeleteAsync(object? target)
+    {
+        if (!ContainsCurrentPage(target)) return true;
+        return await GateLeaveCurrentPageAsync(Guid.Empty) == LeavePageResult.Proceed;
+    }
+
+    private async Task<LeavePageResult> SwitchToPageUserAsync(Notebook nb, Section sec, NotePage page, Action? beforeSwitch = null)
+    {
+        var gate = await GateLeaveCurrentPageAsync(page.Id);
+        if (gate != LeavePageResult.Proceed) return gate;
+        beforeSwitch?.Invoke();
+        return SwitchToPageInternal(nb, sec, page) ? LeavePageResult.Proceed : LeavePageResult.Stay;
+    }
+
+    private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)
+    {
+        if (_leaveOrCloseDialogOpen) return false;
         if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); ScheduleSave(); }
         bool pageChanged = !ReferenceEquals(_curPage, page);
         // §56: LoadPage below tears every live text box down, so this flush is a
@@ -4690,6 +4856,7 @@ public sealed partial class MainWindow : Window
         UpdateFormatBarVisibility();
         ExpandCurrentInTree();
         SyncAudioPlaybackStateForCurrentPage();
+        return true;
     }
 
     private async Task<string?> PromptAsync(string title, string initial)
@@ -4728,6 +4895,7 @@ public sealed partial class MainWindow : Window
     {
         var name = await PromptAsync("New notebook", $"Notebook {_library.Notebooks.Count + 1}");
         if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
         var nb = new Notebook { Name = name };
         var sec = new Section { Name = "Section 1" };
         var pg = NewPage("Page 1");
@@ -4735,7 +4903,7 @@ public sealed partial class MainWindow : Window
         nb.Sections.Add(sec);
         _library.Notebooks.Add(nb);
         BuildTree();
-        SwitchToPage(nb, sec, pg);
+        SwitchToPageInternal(nb, sec, pg);
         ScheduleSave();
     }
 
@@ -4745,12 +4913,13 @@ public sealed partial class MainWindow : Window
         if (nb == null) { ShowStatus("Select a notebook first."); return; }
         var name = await PromptAsync("New section", $"Section {nb.Sections.Count + 1}");
         if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
         var sec = new Section { Name = name };
         var pg = NewPage("Page 1");
         sec.Pages.Add(pg);
         nb.Sections.Add(sec);
         BuildTree();
-        SwitchToPage(nb, sec, pg);
+        SwitchToPageInternal(nb, sec, pg);
         ScheduleSave();
     }
 
@@ -4760,10 +4929,11 @@ public sealed partial class MainWindow : Window
         if (nb == null || sec == null) { ShowStatus("Select a section (or a page in it) first."); return; }
         var name = await PromptAsync("New page", $"Page {sec.Pages.Count + 1}");
         if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
         var pg = NewPage(name);
         sec.Pages.Add(pg);
         BuildTree();
-        SwitchToPage(nb, sec, pg);
+        SwitchToPageInternal(nb, sec, pg);
         ScheduleSave();
     }
 
@@ -4824,11 +4994,13 @@ public sealed partial class MainWindow : Window
         {
             case Notebook nb:
                 if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
+                if (!await ConfirmLeaveForDeleteAsync(nb)) return;
                 if (!LibraryStore.DeleteNotebook(_library, nb)) { ReportDeleteFailed(nb.Name); return; }
                 break;
             case Section sec:
             {
                 if (!await ConfirmAsync($"Move section “{sec.Name}” and all its pages to the trash?")) return;
+                if (!await ConfirmLeaveForDeleteAsync(sec)) return;
                 var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
                 if (owner != null && !LibraryStore.DeleteSection(_library, owner, sec))
                 { ReportDeleteFailed(sec.Name); return; }
@@ -4837,6 +5009,7 @@ public sealed partial class MainWindow : Window
             case NotePage pg:
             {
                 if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
+                if (!await ConfirmLeaveForDeleteAsync(pg)) return;
                 var (nb2, sec2) = FindContext(pg);
                 if (nb2 != null && sec2 != null && !LibraryStore.DeletePage(_library, nb2, sec2, pg))
                 { ReportDeleteFailed(pg.Name); return; }
@@ -5095,9 +5268,11 @@ public sealed partial class MainWindow : Window
     private async void SearchResult_Click(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not SearchHit hit) return;
+        if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, hit.Page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+            return;
         if (!await EnsureUnlockedAsync(hit.Nb)) return;
-        BuildTree();
-        SwitchToPage(hit.Nb, hit.Sec, hit.Page);
+        if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)
+            return;
 
         // jump to the exact spot the text was found (#46)
         try
@@ -5709,9 +5884,11 @@ public sealed partial class MainWindow : Window
         {
             if (!await EnsureUnlockedAsync(nb)) return;
             var from = BoundsInCanvas(card);
-            OpenNotebook(nb);
+            var res = await OpenNotebookAsync(nb);
+            if (res == LeavePageResult.Stay) return;
             CloseGallery();
-            MorphCardToPage(from, ColorUtil.Parse(nb.Color));
+            if (res == LeavePageResult.Proceed)
+                MorphCardToPage(from, ColorUtil.Parse(nb.Color));
         };
         fly.Items.Add(openItem);
         fly.Items.Add(new MenuFlyoutSeparator());
@@ -5793,6 +5970,7 @@ public sealed partial class MainWindow : Window
         {
             if (!await EnsureUnlockedAsync(nb)) return;
             if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
+            if (!await ConfirmLeaveForDeleteAsync(nb)) return;
             if (!LibraryStore.DeleteNotebook(_library, nb)) { ReportDeleteFailed(nb.Name); return; }
             _selNode = null;
             BuildTree();
@@ -5882,6 +6060,7 @@ public sealed partial class MainWindow : Window
             delSec.Click += async (_, _) =>
             {
                 if (!await ConfirmAsync($"Move section “{s0.Name}” and all its pages to the trash?")) return;
+                if (!await ConfirmLeaveForDeleteAsync(s0)) return;
                 if (!LibraryStore.DeleteSection(_library, nb, s0)) { ReportDeleteFailed(s0.Name); return; }
                 ScheduleSave(); BuildTree();
                 if (_curPage != null && FindContext(_curPage).Item1 == null) OpenFirstPage();
@@ -5970,14 +6149,15 @@ public sealed partial class MainWindow : Window
             ? "This page is open right now"
             : "Open this page · right-click to rename or delete");
 
-        chip.Click += (_, _) =>
+        chip.Click += async (_, _) =>
         {
             // measured while the gallery is still up, then grown into the page (C3)
             var from = BoundsInCanvas(chip);
-            BuildTree();
-            SwitchToPage(nb, sec, pg);
+            var res = await SwitchToPageUserAsync(nb, sec, pg, beforeSwitch: BuildTree);
+            if (res == LeavePageResult.Stay) return;
             CloseGallery();
-            MorphCardToPage(from, ColorUtil.Parse(nb.Color));
+            if (res == LeavePageResult.Proceed)
+                MorphCardToPage(from, ColorUtil.Parse(nb.Color));
         };
 
         var fly = new MenuFlyout();
@@ -5999,6 +6179,7 @@ public sealed partial class MainWindow : Window
         del.Click += async (_, _) =>
         {
             if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
+            if (!await ConfirmLeaveForDeleteAsync(pg)) return;
             var (delNb, _) = FindContext(pg);
             if (delNb != null && !LibraryStore.DeletePage(_library, delNb, sec, pg))
             { ReportDeleteFailed(pg.Name); return; }
@@ -6027,12 +6208,13 @@ public sealed partial class MainWindow : Window
     {
         var name = await PromptAsync("New page", $"Page {sec.Pages.Count + 1}");
         if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
         var pg = NewPage(name);
         sec.Pages.Add(pg);
         BuildTree();
         ScheduleSave();
         var from = BoundsInCanvas(origin);
-        SwitchToPage(nb, sec, pg);   // creating a page means "work on it now"
+        SwitchToPageInternal(nb, sec, pg);   // creating a page means "work on it now"
         CloseGallery();
         MorphCardToPage(from, ColorUtil.Parse(nb.Color));
     }
@@ -6080,7 +6262,12 @@ public sealed partial class MainWindow : Window
                 }
             };
             var target = (nb, sec, pg);
-            chip.Click += (_, _) => { SwitchToPage(target.nb, target.sec!, target.pg); CloseGallery(); };
+            chip.Click += async (_, _) =>
+            {
+                var res = await SwitchToPageUserAsync(target.nb, target.sec!, target.pg);
+                if (res == LeavePageResult.Stay) return;
+                CloseGallery();
+            };
             row.Children.Add(chip);
         }
         if (shown == 0) return;
@@ -6305,22 +6492,34 @@ public sealed partial class MainWindow : Window
     {
         var (nb, sec, pg) = FindPageById(_library.LastPageId);
         if (pg == null) { CloseGallery(); return; }
+        if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, pg.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+        {
+            CloseGallery();
+            return;
+        }
         if (!await EnsureUnlockedAsync(nb!)) return;
         var from = BoundsInCanvas(GalleryContinueBtn);
-        BuildTree();
-        SwitchToPage(nb!, sec!, pg);
+        var res = await SwitchToPageUserAsync(nb!, sec!, pg, beforeSwitch: BuildTree);
+        if (res == LeavePageResult.Stay) return;
         CloseGallery();
-        MorphCardToPage(from, ColorUtil.Parse(nb!.Color));
+        if (res == LeavePageResult.Proceed)
+            MorphCardToPage(from, ColorUtil.Parse(nb!.Color));
     }
 
-    private void OpenNotebook(Notebook nb)
+    private async Task<LeavePageResult> OpenNotebookAsync(Notebook nb)
     {
+        var existingTarget = nb.Sections.Count > 0 && nb.Sections[0].Pages.Count > 0
+            ? nb.Sections[0].Pages[0]
+            : null;
+        var gate = await GateLeaveCurrentPageAsync(existingTarget?.Id ?? Guid.Empty);
+        if (gate != LeavePageResult.Proceed) return gate;
         if (nb.Sections.Count == 0) nb.Sections.Add(new Section { Name = "Section 1" });
         var sec = nb.Sections[0];
         if (sec.Pages.Count == 0) sec.Pages.Add(NewPage("Page 1"));
         BuildTree();
-        SwitchToPage(nb, sec, sec.Pages[0]);
+        if (!SwitchToPageInternal(nb, sec, sec.Pages[0])) return LeavePageResult.Stay;
         ScheduleSave();
+        return LeavePageResult.Proceed;
     }
 
     private async void GalleryNewNotebook_Click(object sender, RoutedEventArgs e)
@@ -9493,7 +9692,7 @@ public sealed partial class MainWindow : Window
         var menu = new MenuFlyout();
 
         var whole = new MenuFlyoutItem { Text = $"Whole notebook “{nb.Name}” (PDF)" };
-        whole.Click += (_, _) => ExportFromGallery(nb, null, null);
+        whole.Click += async (_, _) => await ExportFromGalleryAsync(nb, null, null);
         menu.Items.Add(whole);
         menu.Items.Add(new MenuFlyoutSeparator());
 
@@ -9502,14 +9701,14 @@ public sealed partial class MainWindow : Window
             var s = sec;
             var sub = new MenuFlyoutSubItem { Text = $"Section “{s.Name}”" };
             var secPdf = new MenuFlyoutItem { Text = "Whole section (PDF)" };
-            secPdf.Click += (_, _) => ExportFromGallery(nb, s, null);
+            secPdf.Click += async (_, _) => await ExportFromGalleryAsync(nb, s, null);
             sub.Items.Add(secPdf);
             if (s.Pages.Count > 0) sub.Items.Add(new MenuFlyoutSeparator());
             foreach (var pg in s.Pages)
             {
                 var p = pg;
                 var pageItem = new MenuFlyoutItem { Text = $"Page “{p.Name}” (PDF)" };
-                pageItem.Click += (_, _) => ExportFromGallery(nb, s, p);
+                pageItem.Click += async (_, _) => await ExportFromGalleryAsync(nb, s, p);
                 sub.Items.Add(pageItem);
             }
             menu.Items.Add(sub);
@@ -9518,12 +9717,12 @@ public sealed partial class MainWindow : Window
     }
 
     // Navigates to the chosen scope, then drives the existing export pipeline.
-    private void ExportFromGallery(Notebook nb, Section? sec, NotePage? page)
+    private async Task ExportFromGalleryAsync(Notebook nb, Section? sec, NotePage? page)
     {
         var targetSec = sec ?? nb.Sections.FirstOrDefault();
         var targetPage = page ?? targetSec?.Pages.FirstOrDefault();
         if (targetSec == null || targetPage == null) { ShowStatus("Nothing to export — this notebook has no pages."); return; }
-        SwitchToPage(nb, targetSec, targetPage);
+        if (await SwitchToPageUserAsync(nb, targetSec, targetPage) == LeavePageResult.Stay) return;
         if (page != null) ExportVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
         else if (sec != null) ExportSectionVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
         else ExportNotebookVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
@@ -10406,6 +10605,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
             var file = await picker.PickSingleFileAsync();
             if (file == null) return;
+            if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
 
             ShowStatus("Importing PDF…");
             var doc = await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file);
@@ -10483,7 +10683,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _curNb.Sections.Add(sec);
             BuildTree();
             ScheduleSave();
-            if (sec.Pages.Count > 0) SwitchToPage(_curNb, sec, sec.Pages[0]);
+            if (sec.Pages.Count > 0) SwitchToPageInternal(_curNb, sec, sec.Pages[0]);
             ShowStatus($"Imported {sec.Pages.Count} PDF pages into “{sec.Name}” — ink over them freely.");
         }
         catch
@@ -10541,6 +10741,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs", stopOnFail: true))) return;
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -10549,7 +10750,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             {
                 var (nb, sec) = FindContext(pg);
                 if (nb == null || sec == null) continue;
-                SwitchToPage(nb, sec, pg);
+                if (!SwitchToPageInternal(nb, sec, pg))
+                {
+                    NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                    aborted = true;
+                    break;
+                }
                 ShowStatus($"Exporting image {n + 1} of {pages.Count}…");
                 var cap = await CapturePageAsync();
                 if (cap == null) continue;
@@ -10559,10 +10765,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         finally
         {
-            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            if (!ReferenceEquals(_curPage, keep.Item3))
+                SwitchToPageInternal(keep.Item1, keep.Item2, keep.Item3);
             _suppressPageFade = false;
         }
-        ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
+        if (!aborted) ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
     }
 
     private async void ExportNotebookMarkdown_Click(object sender, RoutedEventArgs e)
@@ -10592,6 +10799,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var md = new System.Text.StringBuilder();
         md.AppendLine($"# {title}");
         int n = 0;
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -10600,7 +10808,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 md.AppendLine().AppendLine($"## {sec.Name}");
                 foreach (var pg in sec.Pages)
                 {
-                    SwitchToPage(_curNb, sec, pg);
+                    if (!SwitchToPageInternal(_curNb, sec, pg))
+                    {
+                        NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                        aborted = true;
+                        break;
+                    }
                     ShowStatus($"Exporting page {++n}…");
                     var cap = await CapturePageAsync();
                     string img = $"images/{n:00}-{Sanitize(pg.Name)}.png";
@@ -10614,15 +10827,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
                     if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
                 }
+                if (aborted) break;
             }
-            File.WriteAllText(System.IO.Path.Combine(nbDir, $"{Sanitize(title)}.md"), md.ToString());
+            if (!aborted)
+                File.WriteAllText(System.IO.Path.Combine(nbDir, $"{Sanitize(title)}.md"), md.ToString());
         }
         finally
         {
-            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            if (!ReferenceEquals(_curPage, keep.Item3))
+                SwitchToPageInternal(keep.Item1, keep.Item2, keep.Item3);
             _suppressPageFade = false;
         }
-        ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
+        if (!aborted) ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
     }
 
     // ---- vector PDF export (the raster PDF path was retired in #45) ----
@@ -10668,6 +10884,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector", stopOnFail: true))) return null;
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -10675,18 +10892,29 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             {
                 var (nb, sec) = FindContext(pg);
                 if (nb == null || sec == null) continue;
-                SwitchToPage(nb, sec, pg);
+                if (!SwitchToPageInternal(nb, sec, pg))
+                {
+                    NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                    aborted = true;
+                    break;
+                }
                 ShowStatus($"Exporting page {vpages.Count + 1} of {pages.Count}…");
                 var vp = await Surface.BuildVectorPageAsync(28);
-                if (vp != null) vpages.Add(vp);
+                if (vp == null)
+                {
+                    aborted = true;
+                    break;
+                }
+                vpages.Add(vp);
             }
         }
         finally
         {
-            SwitchToPage(keepNb, keepSec, keepPage);
+            if (!ReferenceEquals(_curPage, keepPage))
+                SwitchToPageInternal(keepNb, keepSec, keepPage);
             _suppressPageFade = false;
         }
-        return vpages;
+        return aborted ? null : vpages;
     }
 
     // ---- SVG: the honest "vector PNG" (#18-batch2). PNG is raster by
@@ -10750,7 +10978,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (GalleryPanel.Visibility == Visibility.Visible) BuildGallery();
             Guid mergedPageId = Guid.Empty;
             bool flushOk = true;
-            if (_curPage != null && changed.Contains(_curPage.Id))
+            if (_curPage != null && changed.Contains(_curPage.Id) && !_leaveOrCloseDialogOpen)
             {
                 mergedPageId = _curPage.Id;
                 // Audit 20.10: text flush exception must not abort reloading and saving the merged state.
@@ -11301,7 +11529,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     // Resolves a [[Note Name]] to a page by name across every notebook and
     // opens it; ambiguity opens the first match and says how many exist (#31-batch2).
-    private void OpenLinkedPage(string name)
+    private async Task OpenLinkedPageAsync(string name)
     {
         var matches = new List<(Notebook nb, Section sec, NotePage pg)>();
         foreach (var nb in _library.Notebooks)
@@ -11315,7 +11543,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             return;
         }
         var (n0, s0, p0) = matches[0];
-        SwitchToPage(n0, s0, p0);
+        var res = await SwitchToPageUserAsync(n0, s0, p0);
+        if (res != LeavePageResult.Proceed)
+        {
+            if (res == LeavePageResult.Nothing && GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+            return;
+        }
         if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
         ShowStatus(matches.Count == 1
             ? $"Opened “{p0.Name}”."
@@ -11378,10 +11611,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 foreach (var pg in sec.Pages)
                 {
                     var (n0, s0, p0) = (nb, sec, pg);
-                    Add($"Open: {n0.Name} ▸ {s0.Name} ▸ {p0.Name}", () =>
+                    Add($"Open: {n0.Name} ▸ {s0.Name} ▸ {p0.Name}", async () =>
                     {
-                        SwitchToPage(n0, s0, p0);
-                        if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+                        var res = await SwitchToPageUserAsync(n0, s0, p0);
+                        if (res != LeavePageResult.Stay && GalleryPanel.Visibility == Visibility.Visible)
+                            CloseGallery();
                     });
                 }
 
@@ -11404,12 +11638,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         panel.Children.Add(list);
         var dlg = new ContentDialog { Title = "Command palette", Content = panel, CloseButtonText = "Cancel", XamlRoot = RootGrid.XamlRoot };
 
+        PaletteCmd? chosen = null;
         void Run(object? item)
         {
             if (item is ListViewItem lvi && lvi.Tag is PaletteCmd c)
             {
+                chosen = c;
                 dlg.Hide();
-                try { c.Run(); } catch { }
             }
         }
         list.ItemClick += (_, e) => Run(e.ClickedItem);
@@ -11424,6 +11659,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         };
         dlg.Opened += (_, _) => box.Focus(FocusState.Programmatic);
         await dlg.ShowAsync();
+        if (chosen != null)
+        {
+            try { chosen.Run(); } catch { }
+        }
     }
 
     // Voice-to-text (#26-batch2): Windows' built-in dictation engine.
@@ -11492,7 +11731,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             var ln = linkName;
             var go = new MenuFlyoutItem { Text = $"Open [[{ln}]]" };
-            go.Click += (_, _) => OpenLinkedPage(ln);
+            go.Click += async (_, _) => await OpenLinkedPageAsync(ln);
             menu.Items.Add(go);
         }
 

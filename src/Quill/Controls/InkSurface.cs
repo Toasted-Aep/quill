@@ -861,6 +861,7 @@ public sealed class InkSurface : UserControl
         EndOilGesture(GestureEnd.PageSwitch);
         StopReplay();
         CancelPendingText();
+        _lastFailedFlushBoxId = null;
         _page = page;
         // Evict decoded image bitmaps the new page doesn't reference — the cache
         // previously only ever grew, keeping every pasted image of the whole
@@ -1089,43 +1090,80 @@ public sealed class InkSurface : UserControl
     /// one has focus) would bring the paragraphs back. A released box has
     /// neither a caret nor an undo history anyone can reach again. Every other
     /// flush behaves exactly as §50 left it.</summary>
+    private Guid? _lastFailedFlushBoxId;
+
     public void FlushTexts(bool releasing)
     {
         if (_page == null) return;
         var page = _page;
+        _lastFailedFlushBoxId = null;
         TextFlushSafety.FlushAll(_textUi, entry =>
         {
             var (id, ui) = entry;
             var model = page.Texts.FirstOrDefault(t => t.Id == id);
             if (model == null) return;
-            bool reached = _textReached.ContainsKey(id);
-            bool touched = _textTouched.Contains(id);
-            _textReached.TryGetValue(id, out string? baseline);
-            _trimRefused.TryGetValue(id, out string? refusedLive);
-            // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
-            // UNTRIMMED document (so the trim can never be the difference that
-            // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
-            // trim. 56.9: the whole per-box step lives in Services/TextTrim.cs
-            // so that tools/TrimEngineProof can compile it and replay this
-            // flush order against the RichEdit engine this box is built on.
-            var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
-                                            ref refusedLive, out string? live, out string? toStore);
-            if (refusedLive is null) _trimRefused.Remove(id);
-            else _trimRefused[id] = refusedLive;
-            // §46.2: this is where a flattened document is written OVER the
-            // model, so the probe records what is about to be saved.
-            if (GeometryProbe.On && live != null)
+            try
             {
-                GeometryProbe.Write("[3.3]", $"flush id={id} -> {ProbeCtbl(live)}");
-                if (outcome == TextTrim.FlushOutcome.NotWritten)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} SKIPPED reached={reached} touched={touched}");
-                else if (outcome == TextTrim.FlushOutcome.RefusalKept)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
-                else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
+                bool reached = _textReached.ContainsKey(id);
+                bool touched = _textTouched.Contains(id);
+                _textReached.TryGetValue(id, out string? baseline);
+                _trimRefused.TryGetValue(id, out string? refusedLive);
+                // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
+                // UNTRIMMED document (so the trim can never be the difference that
+                // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
+                // trim. 56.9: the whole per-box step lives in Services/TextTrim.cs
+                // so that tools/TrimEngineProof can compile it and replay this
+                // flush order against the RichEdit engine this box is built on.
+                var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
+                                                ref refusedLive, out string? live, out string? toStore);
+                if (refusedLive is null) _trimRefused.Remove(id);
+                else _trimRefused[id] = refusedLive;
+                // §46.2: this is where a flattened document is written OVER the
+                // model, so the probe records what is about to be saved.
+                if (GeometryProbe.On && live != null)
+                {
+                    GeometryProbe.Write("[3.3]", $"flush id={id} -> {ProbeCtbl(live)}");
+                    if (outcome == TextTrim.FlushOutcome.NotWritten)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} SKIPPED reached={reached} touched={touched}");
+                    else if (outcome == TextTrim.FlushOutcome.RefusalKept)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
+                    else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
+                }
+                if (toStore != null) model.Rtf = toStore;
             }
-            if (toStore != null) model.Rtf = toStore;
+            catch
+            {
+                _lastFailedFlushBoxId ??= id;
+                throw;
+            }
         });
+    }
+
+    /// <summary>Audit 20.10 round 4b (L1/L3): when the user chooses Stay after a flush
+    /// failure, returns keyboard focus to the unflushable text box if it is still live
+    /// so they can copy its live text right away.</summary>
+    public bool FocusUnflushableTextBox()
+    {
+        try
+        {
+            RichEditBox? target = null;
+            if (_lastFailedFlushBoxId is Guid id && _textUi.TryGetValue(id, out var ui))
+                target = ui.Box;
+            target ??= ActiveTextBox ?? LastTextBox;
+            if (target == null) return false;
+            bool ok = target.Focus(FocusState.Programmatic);
+            if (ok)
+            {
+                ActiveTextBox = target;
+                ActiveTextChanged?.Invoke(target);
+            }
+            return ok;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public bool TryFlushForExport() => FlushTextsGuarded(stopOnFail: true);
