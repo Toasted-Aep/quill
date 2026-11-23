@@ -1424,6 +1424,10 @@ public class CellMergeAction : IPageAction
     public delegate string PlainToRtfDelegate(string? plain, string fontFamily, float fontSize);
     public static RtfToPlainDelegate? RtfToPlainTextHook;
     public static PlainToRtfDelegate? PlainTextToRtfHook;
+    public delegate string MergeRtfDelegate(IReadOnlyList<TextElement> cells, TextElement topLeft, string fontFamily);
+    public static MergeRtfDelegate? MergeRtfHook;
+    public delegate string? AppendPlainDelegate(string? rtf, string plain);
+    public static AppendPlainDelegate? AppendPlainHook;
 
     static CellMergeAction()
     {
@@ -1446,9 +1450,12 @@ public class CellMergeAction : IPageAction
 
     private readonly TextElement _cell;
     private readonly int _fromColSpan, _toColSpan, _fromRowSpan, _toRowSpan;
-    private readonly string _fromRtf, _toRtf;
-    private readonly double _fromWidth, _toWidth;
+    private string _fromRtf, _toRtf;
+    private double _fromWidth;
+    private readonly double _toWidth;
     private readonly List<TextElement> _hiddenTexts;
+    private readonly string _mergeFont;
+    private bool _applied;
     public CellMergeAction(
         TextElement cell,
         int fromColSpan,
@@ -1459,8 +1466,10 @@ public class CellMergeAction : IPageAction
         string? fromRtf = null,
         string? toRtf = null,
         double? fromWidth = null,
-        double? toWidth = null)
+        double? toWidth = null,
+        string mergeFont = "Lora")
     {
+        _mergeFont = mergeFont;
         _cell = cell;
         _fromColSpan = fromColSpan; _toColSpan = toColSpan;
         _fromRowSpan = fromRowSpan; _toRowSpan = toRowSpan;
@@ -1471,61 +1480,31 @@ public class CellMergeAction : IPageAction
         _toWidth = toWidth ?? cell.Width;
     }
     public string Description => "Merge cells";
+
+    /// <summary>The first Do applies the merge the caller computed. Every later Do
+    /// is a Redo, and a Redo is exactly what pressing Merge is: the cells are
+    /// merged AGAIN from what they hold now (the first cell's current text, then
+    /// the others in order), with no guessing about what the user typed in
+    /// between. Before it runs it records the state of every affected cell, so the
+    /// Undo that follows restores exactly that state (owner ruling 2026-11-23; a
+    /// word typed into the merged cell after the Redo is kept by Undo as before,
+    /// ruling 2026-10-26).</summary>
     public void Do(NotePage page)
     {
+        if (_applied && MergeRtfHook != null)
+        {
+            _fromRtf = _cell.Rtf ?? "";
+            _fromWidth = _cell.Width;
+            var members = new List<TextElement>(_hiddenTexts.Count + 1) { _cell };
+            members.AddRange(_hiddenTexts);
+            _toRtf = MergeRtfHook(members, _cell, _mergeFont);
+        }
+        _applied = true;
         _cell.CellColSpan = _toColSpan;
         _cell.CellRowSpan = _toRowSpan;
         _cell.Width = _toWidth;
         foreach (var t in _hiddenTexts) page.Texts.Remove(t);
-
-        string currentRtf = _cell.Rtf ?? "";
-        string fromRtf = _fromRtf ?? "";
-        string toRtf = _toRtf ?? "";
-
-        if (string.Equals(currentRtf, fromRtf, StringComparison.Ordinal))
-        {
-            _cell.Rtf = toRtf;
-            return;
-        }
-
-        string plainNow = ExtractPlain(currentRtf, out float sizeNow, out string fontNow);
-        string plainFrom = ExtractPlain(fromRtf, out _, out _);
-        string plainTo = ExtractPlain(toRtf, out float sizeTo, out string fontTo);
-
-        if (plainNow == plainFrom)
-        {
-            _cell.Rtf = toRtf;
-            return;
-        }
-
-        bool hasTo = !string.IsNullOrEmpty(toRtf);
-        string font = hasTo && !string.IsNullOrEmpty(fontTo) ? fontTo : (!string.IsNullOrEmpty(fontNow) ? fontNow : "Lora");
-        float size = hasTo && sizeTo > 0 ? sizeTo : (sizeNow > 0 ? sizeNow : 16f);
-
-        if (string.IsNullOrEmpty(plainFrom))
-        {
-            string trimmedNow = plainNow.TrimStart();
-            string newPlain = string.IsNullOrEmpty(plainTo) ? trimmedNow : (plainTo + " " + trimmedNow);
-            _cell.Rtf = BuildRtf(newPlain, font, size);
-        }
-        else if (plainNow.StartsWith(plainFrom, StringComparison.Ordinal))
-        {
-            string diff = plainNow.Substring(plainFrom.Length);
-            string newPlain = plainTo + diff;
-            _cell.Rtf = BuildRtf(newPlain, font, size);
-        }
-        else if (plainNow.EndsWith(plainFrom, StringComparison.Ordinal))
-        {
-            string diff = plainNow.Substring(0, plainNow.Length - plainFrom.Length);
-            string newPlain = diff + plainTo;
-            _cell.Rtf = BuildRtf(newPlain, font, size);
-        }
-        else
-        {
-            var donors = _hiddenTexts.Select(h => ExtractPlain(h.Rtf, out _, out _).Trim()).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
-            string newPlain = donors.Count > 0 ? plainNow + " " + string.Join(" ", donors) : plainNow;
-            _cell.Rtf = BuildRtf(newPlain, font, size);
-        }
+        _cell.Rtf = _toRtf;
     }
     public void Undo(NotePage page)
     {
@@ -1569,6 +1548,13 @@ public class CellMergeAction : IPageAction
         else if (plainNow.StartsWith(plainTo, StringComparison.Ordinal))
         {
             string diff = plainNow.Substring(plainTo.Length);
+            // Typing appended to the merged cell goes back onto the END of the first
+            // cell's own document, so that cell keeps the bold, colour and links it had.
+            if (!string.IsNullOrEmpty(plainFrom) && AppendPlainHook?.Invoke(fromRtf, diff) is { } kept)
+            {
+                _cell.Rtf = kept;
+                return;
+            }
             string newPlain = string.IsNullOrEmpty(plainFrom) ? diff.TrimStart() : plainFrom + diff;
             _cell.Rtf = BuildRtf(newPlain, font, size);
         }

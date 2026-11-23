@@ -18,6 +18,8 @@ public static class TableOps
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         CellMergeAction.RtfToPlainTextHook = RtfToPlainText;
         CellMergeAction.PlainTextToRtfHook = PlainTextToRtf;
+        CellMergeAction.MergeRtfHook = BuildMergedRtf;
+        CellMergeAction.AppendPlainHook = AppendPlainToRtf;
     }
 
     public static Encoding EncodingFromCharset(int fcharset) => fcharset switch
@@ -94,10 +96,7 @@ public static class TableOps
             return rtf.Replace("\0", "").Trim('\r', '\n');
 
         var fonts = ParseFontTableWithCharset(rtf);
-        int defaultFontIdx = 0;
-        var deffMatch = Regex.Match(rtf, @"\\deff(\d+)");
-        if (deffMatch.Success)
-            int.TryParse(deffMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out defaultFontIdx);
+        int defaultFontIdx = Math.Max(0, RtfRunParser.DefaultFontIndex(rtf));
 
         int currentFontIdx = defaultFontIdx;
         var fontStack = new Stack<int>();
@@ -327,6 +326,26 @@ public static class TableOps
         return $@"{{\rtf1\ansi\deff0{{\fonttbl{{\f0 {safeFont};}}}}\fs{halfPoints} {EscapeRtf(plain)}\par}}";
     }
 
+    /// <summary>Returns <paramref name="rtf"/> with <paramref name="plain"/> typed in at the very
+    /// end of its last paragraph, in whatever character format the document ends in (exactly
+    /// where a caret at the end would type). Null when the document is not an RTF this can
+    /// edit, in which case the caller rebuilds the text flat.</summary>
+    public static string? AppendPlainToRtf(string? rtf, string plain)
+    {
+        if (string.IsNullOrEmpty(rtf) || !rtf.StartsWith(@"{\rtf", StringComparison.Ordinal)) return null;
+        int end = rtf.Length - 1;
+        while (end >= 0 && rtf[end] is '\r' or '\n' or ' ' or '\0') end--;
+        if (end < 1 || rtf[end] != '}') return null;
+        int p = end;
+        while (p > 0 && rtf[p - 1] is '\r' or '\n' or ' ') p--;
+        int cut = end;
+        if (p >= 4 && string.CompareOrdinal(rtf, p - 4, @"\par", 0, 4) == 0) cut = p - 4;
+        string head = rtf[..cut];
+        // a control word with no delimiter at the cut would swallow the first characters typed
+        string lead = Regex.IsMatch(head, @"(?<!\\)(?:\\\\)*\\[a-zA-Z]+-?\d*$") ? " " : "";
+        return head + lead + EscapeRtf(plain) + rtf[cut..];
+    }
+
     public static string BuildMergedPlainText(IReadOnlyList<TextElement> cells)
     {
         if (cells == null || cells.Count == 0) return "";
@@ -359,12 +378,346 @@ public static class TableOps
         if (nonEmpty.Count > 1)
         {
             string joined = string.Join(" ", nonEmpty.Select(p => p.Plain));
+            // Owner ruling 2026-11-23 (merge style): every cell keeps its own bold, italic,
+            // colour and links. The rich join is accepted only when the engine-free
+            // plain-text reading of it is exactly the plain join; any doubt falls back
+            // to the flat join below, which never loses a word.
+            string? rich = TryBuildRichMerge(nonEmpty.Select(p => p.Cell).ToList());
+            if (rich != null && string.Equals(RtfToPlainText(rich), joined, StringComparison.Ordinal))
+                return rich;
             string chosenFont = string.IsNullOrWhiteSpace(nonEmpty[0].FontFamily) ? fontFamily : nonEmpty[0].FontFamily;
             return PlainTextToRtf(joined, chosenFont, nonEmpty[0].FontSize);
         }
         if (nonEmpty.Count == 1)
             return nonEmpty[0].Cell.Rtf ?? "";
         return topLeft.Rtf ?? "";
+    }
+
+    // ------------------------------------------------------------------
+    // Rich merge (owner ruling 2026-11-23): joins the RTF bodies of several
+    // cells into one document so each cell keeps its own bold, italic, colour,
+    // underline and link runs. Pure string work, no engine: a body token walk
+    // that renumbers \fN and the colour-table references into the first cell's
+    // tables and wraps each later cell in its own group so a trailing format
+    // can never leak into the next cell.
+    // ------------------------------------------------------------------
+    private enum RtfTokKind { Open, Close, Word, Symbol, Hex, Text }
+
+    private readonly record struct RtfTok(RtfTokKind Kind, string Name, int Param, bool HasParam, bool Delim, string Raw);
+
+    private static readonly HashSet<string> RtfHeaderWords = new(StringComparer.Ordinal)
+    {
+        "rtf", "ansi", "mac", "pc", "pca", "ansicpg", "deff", "deflang", "deflangfe",
+        "nouicompat", "viewkind", "uc", "fbidis", "themelang", "themelangfe", "themelangcs"
+    };
+
+    // Paragraph-level words: only the first cell's paragraph settings survive a merge.
+    private static readonly HashSet<string> RtfParagraphWords = new(StringComparer.Ordinal)
+    {
+        "pard", "ql", "qr", "qc", "qj", "sa", "sb", "sl", "slmult", "li", "ri", "fi", "lin", "rin",
+        "tx", "widctlpar", "nowidctlpar", "ltrpar", "rtlpar"
+    };
+
+    private static readonly HashSet<string> RtfColourWords = new(StringComparer.Ordinal)
+    {
+        "cf", "cb", "highlight", "ulc", "cbpat", "chcbpat", "cfpat"
+    };
+
+    private static readonly HashSet<string> RtfVisibleWords = new(StringComparer.Ordinal)
+    {
+        "u", "emdash", "endash", "lquote", "rquote", "ldblquote", "rdblquote", "bullet"
+    };
+
+    private static int RtfGroupEnd(string s, int at)
+    {
+        int depth = 0;
+        for (int i = at; i < s.Length; i++)
+        {
+            if (s[i] == '\\' && i + 1 < s.Length && (s[i + 1] is '{' or '}' or '\\'))
+            {
+                i++;
+                continue;
+            }
+            if (s[i] == '{') depth++;
+            else if (s[i] == '}' && --depth == 0) return i;
+        }
+        return -1;
+    }
+
+    /// <summary>Splits a RichEdit RTF document into its header (everything up to
+    /// the first body item) and its body (without the document's closing brace).</summary>
+    private static (string Header, string Body)? SplitRtfHeaderBody(string? rtf)
+    {
+        if (string.IsNullOrEmpty(rtf) || !rtf.StartsWith(@"{\rtf", StringComparison.Ordinal)) return null;
+        int end = rtf.Length - 1;
+        while (end >= 0 && rtf[end] is '\r' or '\n' or ' ' or '\0') end--;
+        if (end < 1 || rtf[end] != '}') return null;
+        int i = 1;
+        while (i < end)
+        {
+            char c = rtf[i];
+            if (c is '\r' or '\n') { i++; continue; }
+            if (c == '{')
+            {
+                bool header = false;
+                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\info", "{\\listtable", "{\\listoverridetable", "{\\*" })
+                    if (string.CompareOrdinal(rtf, i, head, 0, head.Length) == 0) { header = true; break; }
+                if (!header) break;
+                int ge = RtfGroupEnd(rtf, i);
+                if (ge < 0 || ge >= end) return null;
+                i = ge + 1;
+                continue;
+            }
+            if (c == '\\' && i + 1 < end && char.IsAsciiLetter(rtf[i + 1]))
+            {
+                int j = i + 1;
+                while (j < end && char.IsAsciiLetter(rtf[j])) j++;
+                string word = rtf[(i + 1)..j];
+                if (!RtfHeaderWords.Contains(word)) break;
+                if (j < end && rtf[j] == '-') j++;
+                while (j < end && char.IsAsciiDigit(rtf[j])) j++;
+                if (j < end && rtf[j] == ' ') j++;
+                i = j;
+                continue;
+            }
+            break;
+        }
+        return (rtf[..i], rtf[i..end]);
+    }
+
+    private static List<RtfTok> TokeniseRtf(string s)
+    {
+        var list = new List<RtfTok>();
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c is '\r' or '\n') continue;
+            if (c == '{') { list.Add(new RtfTok(RtfTokKind.Open, "", 0, false, false, "{")); continue; }
+            if (c == '}') { list.Add(new RtfTok(RtfTokKind.Close, "", 0, false, false, "}")); continue; }
+            if (c != '\\')
+            {
+                list.Add(new RtfTok(RtfTokKind.Text, "", 0, false, false, c.ToString()));
+                continue;
+            }
+            if (i + 1 >= s.Length) break;
+            char n = s[i + 1];
+            if (n == '\'' && i + 3 < s.Length && Uri.IsHexDigit(s[i + 2]) && Uri.IsHexDigit(s[i + 3]))
+            {
+                list.Add(new RtfTok(RtfTokKind.Hex, "'", 0, false, false, s.Substring(i, 4)));
+                i += 3;
+                continue;
+            }
+            if (!char.IsAsciiLetter(n))
+            {
+                if (n is '\r' or '\n')
+                    list.Add(new RtfTok(RtfTokKind.Word, "par", 0, false, false, "\\par "));
+                else
+                    list.Add(new RtfTok(RtfTokKind.Symbol, n.ToString(), 0, false, false, "\\" + n));
+                i++;
+                continue;
+            }
+            int j = i + 1;
+            while (j < s.Length && char.IsAsciiLetter(s[j])) j++;
+            string name = s[(i + 1)..j];
+            int k = j;
+            if (k < s.Length && s[k] == '-') k++;
+            int ds = k;
+            while (k < s.Length && char.IsAsciiDigit(s[k])) k++;
+            bool has = k > ds;
+            int param = 0;
+            if (has) int.TryParse(s.AsSpan(j, k - j), NumberStyles.Integer, CultureInfo.InvariantCulture, out param);
+            bool delim = k < s.Length && s[k] == ' ';
+            list.Add(new RtfTok(RtfTokKind.Word, name, param, has, delim, s[i..k] + (delim ? " " : "")));
+            i = k + (delim ? 1 : 0) - 1;
+        }
+        return list;
+    }
+
+    private static bool IsBlankText(RtfTok t) => t.Kind == RtfTokKind.Text && (t.Raw == " " || t.Raw == "\t");
+
+    private static bool IsLineWord(RtfTok t) => t.Kind == RtfTokKind.Word && t.Name is "par" or "line" or "tab";
+
+    private static bool IsVisibleTok(RtfTok t) => t.Kind switch
+    {
+        RtfTokKind.Text => !IsBlankText(t),
+        RtfTokKind.Hex => true,
+        RtfTokKind.Word => RtfVisibleWords.Contains(t.Name),
+        RtfTokKind.Symbol => t.Name is "{" or "}" or "\\" or "~" or "_",
+        _ => false
+    };
+
+    /// <summary>Drops leading and trailing blanks and paragraph ends, the same
+    /// edges <c>RtfToPlainText(...).Trim()</c> drops from the plain reading.</summary>
+    private static List<RtfTok>? TrimRtfTokens(List<RtfTok> toks)
+    {
+        var res = new List<RtfTok>(toks.Count);
+        bool seen = false;
+        foreach (var t in toks)
+        {
+            if (!seen && (IsBlankText(t) || IsLineWord(t))) continue;
+            if (IsVisibleTok(t)) seen = true;
+            res.Add(t);
+        }
+        int last = res.FindLastIndex(IsVisibleTok);
+        if (last < 0) return null;
+        for (int k = res.Count - 1; k > last; k--)
+            if (IsBlankText(res[k]) || IsLineWord(res[k])) res.RemoveAt(k);
+        return res;
+    }
+
+    private static List<string?> ParseColourEntries(string? header)
+    {
+        var list = new List<string?>();
+        if (string.IsNullOrEmpty(header)) return list;
+        int at = header.IndexOf("{\\colortbl", StringComparison.Ordinal);
+        if (at < 0) return list;
+        int end = RtfGroupEnd(header, at);
+        if (end < 0) return list;
+        string body = header[(at + "{\\colortbl".Length)..end];
+        var entries = body.Split(';');
+        for (int i = 0; i < entries.Length - 1; i++)
+        {
+            var m = Regex.Match(entries[i], @"\\red(\d+)\\green(\d+)\\blue(\d+)");
+            list.Add(m.Success ? $"\\red{m.Groups[1].Value}\\green{m.Groups[2].Value}\\blue{m.Groups[3].Value}" : null);
+        }
+        return list;
+    }
+
+    private static int RtfHeaderParam(string header, string word, int fallback)
+    {
+        var m = Regex.Match(header, @"\\" + word + @"(-?\d+)");
+        return m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : fallback;
+    }
+
+    private static string InsertIntoRtfGroup(string header, string groupStart, string text)
+    {
+        int at = header.IndexOf(groupStart, StringComparison.Ordinal);
+        if (at < 0) return header + "{" + groupStart[1..] + text + "}";
+        int end = RtfGroupEnd(header, at);
+        return end < 0 ? header : header.Insert(end, text);
+    }
+
+    /// <summary>Joins the cells' RTF into one document with every cell's runs
+    /// intact. Returns null when any cell is not a document this joiner
+    /// understands; the caller then falls back to the flat plain-text join.</summary>
+    internal static string? TryBuildRichMerge(IReadOnlyList<TextElement> cells)
+    {
+        if (cells == null || cells.Count < 2) return null;
+        var splits = new List<(string Header, string Body)>();
+        foreach (var c in cells)
+        {
+            var s = SplitRtfHeaderBody(c.Rtf);
+            if (s == null) return null;
+            splits.Add(s.Value);
+        }
+
+        string header = splits[0].Header;
+        int baseUc = RtfHeaderParam(header, "uc", 1);
+        var fontIndex = new Dictionary<(string, int), int>();
+        int nextFont = 0;
+        foreach (var kv in ParseFontTableWithCharset(header))
+        {
+            fontIndex.TryAdd((kv.Value.Family.ToLowerInvariant(), kv.Value.Charset), kv.Key);
+            nextFont = Math.Max(nextFont, kv.Key + 1);
+        }
+        var colourEntries = ParseColourEntries(header);
+        if (colourEntries.Count == 0) colourEntries.Add(null);
+        bool hadColourTable = header.Contains("{\\colortbl", StringComparison.Ordinal);
+        int baseColourCount = colourEntries.Count;
+        var newFonts = new StringBuilder();
+        int baseDeff = RtfHeaderParam(header, "deff", 0);
+
+        var outBody = new StringBuilder();
+        bool sepNeedsExtra = false;
+        for (int p = 0; p < cells.Count; p++)
+        {
+            string pieceHeader = splits[p].Header;
+            if (RtfHeaderParam(pieceHeader, "uc", 1) != baseUc) return null;
+            var toks = TokeniseRtf(splits[p].Body);
+            var trimmed = TrimRtfTokens(toks);
+            if (trimmed == null) return null;
+            int balance = 0;
+            foreach (var t in trimmed)
+            {
+                if (t.Kind == RtfTokKind.Open) balance++;
+                else if (t.Kind == RtfTokKind.Close && --balance < 0) return null;
+            }
+            if (balance != 0) return null;
+
+            var pieceFonts = ParseFontTableWithCharset(pieceHeader);
+            var pieceColours = ParseColourEntries(pieceHeader);
+            var fontMap = new Dictionary<int, int>();
+            int MapFont(int idx)
+            {
+                if (p == 0) return idx;
+                if (fontMap.TryGetValue(idx, out int hit)) return hit;
+                if (!pieceFonts.TryGetValue(idx, out var fe)) return fontMap[idx] = idx;
+                var key = (fe.Family.ToLowerInvariant(), fe.Charset);
+                if (!fontIndex.TryGetValue(key, out int to))
+                {
+                    to = nextFont++;
+                    fontIndex[key] = to;
+                    newFonts.Append("{\\f").Append(to.ToString(CultureInfo.InvariantCulture))
+                        .Append("\\fnil\\fcharset").Append(fe.Charset.ToString(CultureInfo.InvariantCulture))
+                        .Append(' ').Append(fe.Family).Append(";}");
+                }
+                return fontMap[idx] = to;
+            }
+            int MapColour(int idx)
+            {
+                if (p == 0 || idx <= 0 || idx >= pieceColours.Count || pieceColours[idx] == null) return idx;
+                int at = colourEntries.IndexOf(pieceColours[idx]);
+                if (at < 0) { colourEntries.Add(pieceColours[idx]); at = colourEntries.Count - 1; }
+                return at;
+            }
+
+            var sb = new StringBuilder();
+            if (p > 0)
+            {
+                // One literal space between cells. After a bare control word (no delimiter of its
+                // own) the first space is that word's delimiter, so a second one is needed.
+                sb.Append(sepNeedsExtra ? "  " : " ").Append('{');
+                int pieceDeff = RtfHeaderParam(pieceHeader, "deff", 0);
+                int mapped = MapFont(pieceDeff);
+                if (mapped != baseDeff)
+                    sb.Append("\\f").Append(mapped.ToString(CultureInfo.InvariantCulture)).Append(' ');
+            }
+            foreach (var t in trimmed)
+            {
+                if (t.Kind == RtfTokKind.Word)
+                {
+                    if (p > 0 && RtfParagraphWords.Contains(t.Name)) continue;
+                    if (t.HasParam && t.Name == "f")
+                    {
+                        sb.Append("\\f").Append(MapFont(t.Param).ToString(CultureInfo.InvariantCulture));
+                        if (t.Delim) sb.Append(' ');
+                        continue;
+                    }
+                    if (t.HasParam && RtfColourWords.Contains(t.Name))
+                    {
+                        sb.Append('\\').Append(t.Name).Append(MapColour(t.Param).ToString(CultureInfo.InvariantCulture));
+                        if (t.Delim) sb.Append(' ');
+                        continue;
+                    }
+                }
+                sb.Append(t.Raw);
+            }
+            if (p == 0) sepNeedsExtra = trimmed[^1].Kind == RtfTokKind.Word && !trimmed[^1].Delim;
+            if (p > 0) sb.Append('}');
+            outBody.Append(sb);
+        }
+
+        if (newFonts.Length > 0) header = InsertIntoRtfGroup(header, "{\\fonttbl", newFonts.ToString());
+        if (colourEntries.Count > baseColourCount || !hadColourTable)
+        {
+            var add = new StringBuilder();
+            if (!hadColourTable) add.Append(" ;");
+            for (int i = hadColourTable ? baseColourCount : 1; i < colourEntries.Count; i++)
+                add.Append(colourEntries[i]).Append(';');
+            if (hadColourTable || add.Length > 2)
+                header = InsertIntoRtfGroup(header, "{\\colortbl", add.ToString());
+        }
+        return header + outBody + "\\par}";
     }
 
     public static double[] TableColWidths(ShapeElement t)
@@ -494,7 +847,7 @@ public static class TableOps
 
         undo.Push(new CellMergeAction(
             topLeft, fromColSpan, fromRowSpan, toColSpan, toRowSpan,
-            hidden, fromRtf, toRtf, fromWidth, toWidth), page);
+            hidden, fromRtf, toRtf, fromWidth, toWidth, fontFamily), page);
         return true;
     }
 
@@ -557,6 +910,54 @@ public static class TableOps
         flushLiveTexts?.Invoke();
         undo.Push(new HeaderRowAction(table, table.HeaderRow, !table.HeaderRow), page);
         return true;
+    }
+
+    /// <summary>Gives the selected cells a fill. The live boxes are flushed into
+    /// their models FIRST (before the selection is resolved and before the action
+    /// is pushed), so a word typed a moment ago is stored before the action that
+    /// can rebuild the text layer around it. Flushes even when nothing is
+    /// selected, as the editor always did. Returns whether an action was pushed.</summary>
+    public static bool SetSelectedCellsFill(
+        Action flushLiveTexts,
+        Func<IReadOnlyList<TextElement>> resolveSelected,
+        string? fillHex,
+        Action<IPageAction> push)
+    {
+        flushLiveTexts();
+        var selected = resolveSelected();
+        if (selected.Count == 0) return false;
+        var actions = new List<IPageAction>();
+        foreach (var cell in selected)
+            actions.Add(new CellStyleAction(cell, cell.FillColor, fillHex, cell.BorderColor, cell.BorderColor, cell.BorderWidth, cell.BorderWidth));
+        push(new CompositeAction(actions, "Change cell fill"));
+        return true;
+    }
+
+    /// <summary>Border twin of <see cref="SetSelectedCellsFill"/>, same order.</summary>
+    public static bool SetSelectedCellsBorder(
+        Action flushLiveTexts,
+        Func<IReadOnlyList<TextElement>> resolveSelected,
+        string? borderHex,
+        float? borderWidth,
+        Action<IPageAction> push)
+    {
+        flushLiveTexts();
+        var selected = resolveSelected();
+        if (selected.Count == 0) return false;
+        var actions = new List<IPageAction>();
+        foreach (var cell in selected)
+            actions.Add(new CellStyleAction(cell, cell.FillColor, cell.FillColor, cell.BorderColor, borderHex, cell.BorderWidth, borderWidth));
+        push(new CompositeAction(actions, "Change cell border"));
+        return true;
+    }
+
+    /// <summary>The flush that runs before Undo and before Redo: a table action
+    /// (which replaces cell models) disarms the live boxes, every other action
+    /// takes the ordinary flush so in-progress typing survives the rebuild.</summary>
+    public static void FlushBeforeUndoRedo(IPageAction? action, Action flushAndDisarm, Action flush)
+    {
+        if (ShouldDisarmBeforeUndoRedo(action)) flushAndDisarm();
+        else flush();
     }
 
     /// <summary>True only for table actions that mutate or replace cell models

@@ -297,6 +297,8 @@ internal static class Program
             E4_UndoReplay();
             E5_SplitMergeSequences();
             E6_ControlsAndWiring();
+            E7_RedoRuling();
+
         }
         finally
         {
@@ -392,10 +394,40 @@ internal static class Program
         cells[0, 1].Rtf = otherRtf;
         var undo = new UndoRedoManager();
         TableOps.MergeCells(page, table, new[] { cells[0, 0], cells[0, 1] }, undo, "Lora");
-        Check("[E2a] two-cell merge keeps every visible character of both cells' words without URL leak",
-            LoadedPlain(cells[0, 0].Rtf) == TableOps.RtfToPlainText(srcRtf) + " other", Esc(LoadedPlain(cells[0, 0].Rtf)));
+        // The engine's story holds a link field's instruction text as characters, so "the same words" means: the engine
+        // reads the merged cell exactly as it reads the source cell, then ' other' (the field is carried whole, not cut).
+        Check("[E2a] two-cell merge: the engine reads the merged cell as the source cell's text followed by ' other', link field included",
+            LoadedPlain(cells[0, 0].Rtf) == LoadedPlain(srcRtf) + " other" && TableOps.RtfToPlainText(cells[0, 0].Rtf) == TableOps.RtfToPlainText(srcRtf) + " other",
+            Esc(LoadedPlain(cells[0, 0].Rtf)));
+        var mergedF = Fmt(Load(cells[0, 0].Rtf));
+        Check("[E2b] two-cell merge keeps the source's bold, italic, colour and link runs (owner ruling 2026-11-23)",
+            mergedF.Bold == srcF.Bold && mergedF.Italic == srcF.Italic && mergedF.Coloured == srcF.Coloured && mergedF.Linked == srcF.Linked && srcF.Linked > 0,
+            $"source {srcF} merged {mergedF}");
+        string firstMergeRtf = cells[0, 0].Rtf;
         undo.Undo(page);
         Check("[E2c] undo restores both cells byte-for-byte", cells[0, 0].Rtf == srcRtf && cells[0, 1].Rtf == otherRtf && page.Texts.Contains(cells[0, 1]));
+        undo.Redo(page);
+        Check("[E2c] redo merges again to the identical RTF, with the same runs", cells[0, 0].Rtf == firstMergeRtf && Fmt(Load(cells[0, 0].Rtf)) == mergedF);
+        undo.Undo(page);
+
+        // both cells rich, each with its own runs: the merged cell has the runs of both, added up
+        {
+            var d2 = Typed("Second plain bold");
+            d2.GetRange(13, 17).CharacterFormat.Bold = FormatEffect.On;
+            d2.GetRange(0, 6).CharacterFormat.ForegroundColor = WColor.FromArgb(255, 200, 30, 30);
+            string rtf2 = Rtf(d2);
+            var f2 = Fmt(d2);
+            var (pg2, tb2, c2) = Table(1, 2);
+            c2[0, 0].Rtf = srcRtf; c2[0, 1].Rtf = rtf2;
+            var u2 = new UndoRedoManager();
+            TableOps.MergeCells(pg2, tb2, new[] { c2[0, 0], c2[0, 1] }, u2, "Lora");
+            var m2 = Fmt(Load(c2[0, 0].Rtf));
+            Check("[E2e] two rich cells merged: bold, italic, colour and link counts of the merged cell are the sums of the two sources",
+                m2.Bold == srcF.Bold + f2.Bold && m2.Italic == srcF.Italic + f2.Italic && m2.Coloured == srcF.Coloured + f2.Coloured && m2.Linked == srcF.Linked + f2.Linked &&
+                LoadedPlain(c2[0, 0].Rtf) == LoadedPlain(srcRtf) + " Second plain bold" &&
+                TableOps.RtfToPlainText(c2[0, 0].Rtf) == TableOps.RtfToPlainText(srcRtf) + " Second plain bold",
+                $"a {srcF} b {f2} merged {m2} plain {Esc(LoadedPlain(c2[0, 0].Rtf))}");
+        }
 
         // Single non-empty cell: keeps rich RTF byte-for-byte (including bold/italic/colour/link)
         var (page2, table2, cells2) = Table(1, 2);
@@ -541,8 +573,9 @@ internal static class Program
                 $"after Undo A={Esc(a)} B={Esc(b)} texts={tp.Texts.Count}");
             m.Redo();
             string ar = ModelPlain(cells[0, 0]);
-            Check("[E4b.branch] ...and after Redo the merged cell has 'Alpha Beta Gamma'",
-                ar == "Alpha Beta Gamma" && tp.Texts.Count == 1, Esc(ar));
+            // owner ruling 2026-11-23: Redo merges again from what the cells hold now: A1 'Alpha Gamma' then B1 'Beta'
+            Check("[E4b.branch] ...and after Redo (merge again from the cells now) the merged cell has 'Alpha Gamma Beta'",
+                ar == "Alpha Gamma Beta" && tp.Texts.Count == 1, Esc(ar));
             m.Undo();
             string aMirror = ModelPlain(cells[0, 0]), bMirror = ModelPlain(cells[0, 1]);
             Check("[E4b.mirror] ...and second Undo still preserves 'Alpha Gamma' in A1 and 'Beta' in B1",
@@ -563,7 +596,7 @@ internal static class Program
             m2.Redo();
             string a2 = ModelPlain(cells2[0, 0]);
             Check("[E4c.branch] merge, Undo, type ' Delta' in A1, Redo: 'Delta' survives in merged cell",
-                a2.Contains("Alpha") && a2.Contains("Beta") && a2.Contains("Delta") && tp2.Texts.Count == 1, Esc(a2));
+                a2 == "Alpha Delta Beta" && tp2.Texts.Count == 1, Esc(a2));
             m2.Undo();
             string a2Undo = ModelPlain(cells2[0, 0]), b2Undo = ModelPlain(cells2[0, 1]);
             Check("[E4c.mirror] ...and Undo after Redo preserves 'Alpha Delta' in A1 and 'Beta' in B1",
@@ -589,6 +622,136 @@ internal static class Program
         }
     }
 
+
+    // ---------------- E7 ----------------
+    static void E7_RedoRuling()
+    {
+        Console.WriteLine("=== E7. Redo = merge again from the cells now (owner ruling 2026-11-23), on the real engine ===");
+        (NotePage P, ShapeElement T, TextElement[,] C, Surface S) Setup(string a, string b)
+        {
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = a.Length == 0 ? "" : Rtf(Typed(a));
+            c[0, 1].Rtf = b.Length == 0 ? "" : Rtf(Typed(b));
+            var s = new Surface(p);
+            s.Rebuild();
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            return (p, t, c, s);
+        }
+        string A(TextElement[,] c) => ModelPlain(c[0, 0]);
+        string B(TextElement[,] c) => ModelPlain(c[0, 1]);
+
+        // P1: a word typed in the MIDDLE of A1 after Undo, then five Undo/Redo cycles
+        {
+            var (p, t, c, s) = Setup("Alpha Beta", "Beta");
+            s.Undo();
+            s.Reach(c[0, 0]);
+            s.Ui[c[0, 0].Id].GetRange(6, 6).Text = "MID ";
+            var redo = new List<string>(); bool undoOk = true;
+            for (int i = 0; i < 5; i++)
+            {
+                s.Redo(); redo.Add(A(c));
+                s.Undo(); undoOk &= A(c) == "Alpha MID Beta" && B(c) == "Beta" && p.Texts.Count == 2;
+            }
+            Check("[E7.P1] middle edit after Undo: five Redo/Undo cycles all give 'Alpha MID Beta Beta' on Redo (no reordering) and 'Alpha MID Beta' / 'Beta' on Undo",
+                redo.All(x => x == "Alpha MID Beta Beta") && undoOk, string.Join(" / ", redo.Select(Esc)));
+        }
+        // P2: A1 replaced after Undo: no growing duplicate over five cycles
+        {
+            var (p, t, c, s) = Setup("Alpha", "Beta");
+            s.Undo();
+            s.Reach(c[0, 0]);
+            s.Ui[c[0, 0].Id].SetText(TextSetOptions.None, "Replaced");
+            var redo = new List<string>(); var undo = new List<string>();
+            for (int i = 0; i < 5; i++)
+            {
+                s.Redo(); redo.Add(A(c));
+                s.Undo(); undo.Add(A(c) + "/" + B(c));
+            }
+            Check("[E7.P2] replacement after Undo: five cycles give 'Replaced Beta' on every Redo and 'Replaced'/'Beta' on every Undo (the donor text does not pile up)",
+                redo.All(x => x == "Replaced Beta") && undo.All(x => x == "Replaced/Beta"),
+                string.Join(" / ", redo.Select(Esc)) + " ## " + string.Join(" / ", undo));
+        }
+        // P3: empty A1, 'First' typed after Undo: A1 first
+        {
+            var (p, t, c, s) = Setup("", "Beta");
+            s.Undo();
+            s.Type(c[0, 0], "First");
+            s.Redo();
+            string r1 = A(c);
+            s.Undo();
+            string u1 = A(c) + "/" + B(c);
+            Check("[E7.P3] empty A1 + 'Beta', merged, Undone, 'First' typed in A1: Redo gives 'First Beta' (not 'Beta First'), Undo gives 'First'/'Beta'",
+                r1 == "First Beta" && u1 == "First/Beta", $"{Esc(r1)} {u1}");
+        }
+        // P4: 'First ' typed in front of the merged 'Beta'
+        {
+            var (p, t, c, s) = Setup("", "Beta");
+            s.Reach(c[0, 0]);
+            s.Ui[c[0, 0].Id].GetRange(0, 0).Text = "First ";
+            s.Undo();
+            string u1 = A(c) + "/" + B(c);
+            s.Redo();
+            string r1 = A(c);
+            Check("[E7.P4] 'First ' typed in front of the merged 'Beta': Undo gives 'First'/'Beta' (typing kept, nothing lost), Redo gives 'First Beta'",
+                u1 == "First/Beta" && r1 == "First Beta", $"{u1} {Esc(r1)}");
+        }
+        // P5: a bold first cell keeps its bold through Merge, typing and Undo (the typing is appended to the cell's own document)
+        {
+            var d = Typed("Bold plain");
+            d.GetRange(0, 4).CharacterFormat.Bold = FormatEffect.On;
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = Rtf(d);
+            c[0, 1].Rtf = Rtf(Typed("Beta"));
+            var s = new Surface(p);
+            s.Rebuild();
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            s.Type(c[0, 0], " Gamma");
+            s.Undo();
+            var f = Fmt(Load(c[0, 0].Rtf));
+            Check("[E7.P5] bold 'Bold' + 'Beta' merged, ' Gamma' typed, Undo: A1 reads 'Bold plain Gamma' with 'Bold' still bold (4 bold characters), B1 'Beta'",
+                A(c) == "Bold plain Gamma" && B(c) == "Beta" && f.Bold == 4, $"{Esc(A(c))} {Esc(B(c))} bold={f.Bold}");
+        }
+        // typing after a Redo: the 2026-10-26 rule again (typing kept, added to the first cell)
+        {
+            var (p, t, c, s) = Setup("Alpha", "Beta");
+            s.Undo();
+            s.Redo();
+            s.Type(c[0, 0], " Z");
+            s.Undo();
+            Check("[E7.typing] merge, Undo, Redo, type ' Z' into the merged cell, Undo: 'Alpha Z' in A1 and 'Beta' in B1",
+                A(c) == "Alpha Z" && B(c) == "Beta" && p.Texts.Count == 2, $"{Esc(A(c))} {Esc(B(c))}");
+        }
+        // rich cells through the Surface: Redo gives the identical runs
+        {
+            var d = Typed("Bold italic red");
+            d.GetRange(0, 4).CharacterFormat.Bold = FormatEffect.On;
+            d.GetRange(5, 11).CharacterFormat.Italic = FormatEffect.On;
+            d.GetRange(12, 15).CharacterFormat.ForegroundColor = WColor.FromArgb(255, 200, 30, 30);
+            var e = Typed("Other bold");
+            e.GetRange(6, 10).CharacterFormat.Bold = FormatEffect.On;
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = Rtf(d); c[0, 1].Rtf = Rtf(e);
+            var s = new Surface(p);
+            s.Rebuild();
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            var f1 = Fmt(Load(c[0, 0].Rtf));
+            s.Undo(); s.Redo();
+            var f2 = Fmt(Load(c[0, 0].Rtf));
+            Check("[E7.rich] two rich cells merged through the surface: bold 4+4, italic 6, colour 3 in the merged cell, and the same after Undo and Redo",
+                f1.Bold == 8 && f1.Italic == 6 && f1.Coloured == 3 && f1 == f2, $"{f1} {f2}");
+        }
+        // P8/P10: engine reads both unsigned and signed \u for characters above 32767; EscapeRtf writes the signed form
+        {
+            string unsigned = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}㥓2?唵7?嚄2?\par}";
+            string signed = TableOps.PlainTextToRtf("鬜 😀", "Lora", 16f);
+            // Measured here (this engine build, WinUIEdit.dll 758F8A13FB4B9EE2): the engine does NOT read an unsigned 㥓2?
+            // as a character - it comes back as literal text - so the signed 16-bit form TableOps writes is required, not optional.
+            Info("[E7.P10] the engine's reading of the unsigned \\u39532?\\u55357?\\u56842? form", Esc(LoadedPlain(unsigned)));
+            Check("[E7.P10] TableOps' signed \\u-N? output round-trips through the engine exactly (and an unsigned form would not: R3 is a real defect, not an equivalent mutant)",
+                LoadedPlain(signed) == "鬜 😀" && signed.Contains(@"\u-25828?") && LoadedPlain(unsigned) != "鬜😀",
+                $"signed {Esc(LoadedPlain(signed))}");
+        }
+    }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)
     {
@@ -725,18 +888,10 @@ internal static class Program
             if (dir != null)
             {
                 string ink = File.ReadAllText(Path.Combine(dir.FullName, "src", "Quill", "Controls", "InkSurface.cs"));
-                bool wired =
-                    ink.Contains("box.FontWeight = isHeaderCell ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;") &&
-                    !ink.Contains("StampHeaderBold") &&
-                    (ink.Contains("if (TableOps.ShouldDisarmBeforeUndoRedo(act)) FlushAndDisarmTexts();\n        else FlushTexts();") ||
-                     ink.Contains("if (TableOps.ShouldDisarmBeforeUndoRedo(act)) FlushAndDisarmTexts();\r\n        else FlushTexts();")) &&
-                    ink.Contains("return TableOps.ResolveSelectedTableCells(table, _selTexts, activeText);") &&
-                    ink.Contains("TableOps.ClearStaleTextSelectionOnFocus(_selTexts, t);") &&
-                    ink.Contains("TableOps.SelectTableRowCells(_page, table, row, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });") &&
-                    ink.Contains("TableOps.SelectTableColumnCells(_page, table, col, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });") &&
-                    ink.Contains("TableOps.HealDuplicateTextIds(page);") &&
-                    ink.Contains("TableOps.HealDuplicateTextIds(_page);");
-                Check("[E6f] InkSurface.cs delegates table wiring decisions and display-only header bold to TableOps", wired);
+                var fails = TableOpsSourceCheck.SourceCheck.Failures(ink, out int methods, out int statements);
+                Check("[E6f] InkSurface.cs wiring, exact and method-scoped (the same table as TableOpsProof [5a]): every table call stands once, whole and in order in its own method",
+                    fails.Count == 0 && !ink.Contains("StampHeaderBold"),
+                    fails.Count == 0 ? $"{methods} methods, {statements} statements" : string.Join(", ", fails));
             }
         }
     }

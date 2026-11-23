@@ -42,7 +42,11 @@ public static class RtfRunParser
         var fonts = ParseFontTable(rtf);
         var fontsWithCharset = ParseFontTableWithCharset(rtf);
         var colours = ParseColorTable(rtf);
-        var fmt = new Fmt { Size = defaultSize, FontIdx = -1 };
+        // \deffN is the font every run that names no \f of its own is set in, and its
+        // \fcharset is the code page its \'xx bytes decode through. It sits in the
+        // document header, before the font table, so a body text that happens to
+        // spell "\deff3" (escaped as \\deff3) cannot be mistaken for it.
+        var fmt = new Fmt { Size = defaultSize, FontIdx = DefaultFontIndex(rtf) };
         var stack = new Stack<Fmt>();
         var pendingBytes = new List<byte>();
         var sb = new StringBuilder();
@@ -124,6 +128,11 @@ public static class RtfRunParser
                     i++;
                     continue;
                 }
+                // Same readings as TableOps.RtfToPlainText: \~ is a (non-breaking) space,
+                // \_ a (non-breaking) hyphen, \- an optional hyphen that is not shown.
+                if (i + 1 < rtf.Length && rtf[i + 1] == '~') { sb.Append(' '); i++; continue; }
+                if (i + 1 < rtf.Length && rtf[i + 1] == '_') { sb.Append('-'); i++; continue; }
+                if (i + 1 < rtf.Length && rtf[i + 1] == '-') { i++; continue; }
                 i++;
                 int ws = i;
                 while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
@@ -211,6 +220,16 @@ public static class RtfRunParser
 
         Normalise(lines);
         return lines;
+    }
+
+    /// <summary>The document's <c>\deffN</c> index read from the header (the text
+    /// before the font table), or -1 when the header names none.</summary>
+    internal static int DefaultFontIndex(string rtf)
+    {
+        int stop = rtf.IndexOf("{\\fonttbl", StringComparison.Ordinal);
+        if (stop < 0) stop = Math.Min(rtf.Length, 200);
+        var m = Regex.Match(rtf[..stop], @"(?<!\\)\\deff(\d+)");
+        return m.Success && int.TryParse(m.Groups[1].Value, out int idx) ? idx : -1;
     }
 
     /// <summary>The colour every non-empty run names, in document order. Null is

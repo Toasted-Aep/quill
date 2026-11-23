@@ -1161,8 +1161,7 @@ public sealed class InkSurface : UserControl
         }
         var act = UndoManager.PeekUndo;
         bool touchesText = act?.TouchesText ?? true;
-        if (TableOps.ShouldDisarmBeforeUndoRedo(act)) FlushAndDisarmTexts();
-        else FlushTexts();
+        TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts);
         UndoManager.Undo(_page);
         _gridDirty = true;
         ClearSelection();
@@ -1195,8 +1194,7 @@ public sealed class InkSurface : UserControl
         }
         var act = UndoManager.PeekRedo;
         bool touchesText = act?.TouchesText ?? true;
-        if (TableOps.ShouldDisarmBeforeUndoRedo(act)) FlushAndDisarmTexts();
-        else FlushTexts();
+        TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts);
         UndoManager.Redo(_page);
         _gridDirty = true;
         ClearSelection();
@@ -9240,16 +9238,9 @@ public sealed class InkSurface : UserControl
     public void TableSetSelectedCellsFill(ShapeElement table, string? fillHex)
     {
         if (_page == null) return;
-        FlushTexts();
-        var selected = GetSelectedTableCells(table);
-        if (selected.Count == 0) return;
-
-        var actions = new List<IPageAction>();
-        foreach (var cell in selected)
-        {
-            actions.Add(new CellStyleAction(cell, cell.FillColor, fillHex, cell.BorderColor, cell.BorderColor, cell.BorderWidth, cell.BorderWidth));
-        }
-        PushAction(new CompositeAction(actions, "Change cell fill"), _page);
+        var page = _page;
+        if (!TableOps.SetSelectedCellsFill(FlushTexts, () => GetSelectedTableCells(table), fillHex, a => PushAction(a, page)))
+            return;
         _canvas.Invalidate();
         ContentChanged?.Invoke();
     }
@@ -9257,16 +9248,9 @@ public sealed class InkSurface : UserControl
     public void TableSetSelectedCellsBorder(ShapeElement table, string? borderHex, float? borderWidth)
     {
         if (_page == null) return;
-        FlushTexts();
-        var selected = GetSelectedTableCells(table);
-        if (selected.Count == 0) return;
-
-        var actions = new List<IPageAction>();
-        foreach (var cell in selected)
-        {
-            actions.Add(new CellStyleAction(cell, cell.FillColor, cell.FillColor, cell.BorderColor, borderHex, cell.BorderWidth, borderWidth));
-        }
-        PushAction(new CompositeAction(actions, "Change cell border"), _page);
+        var page = _page;
+        if (!TableOps.SetSelectedCellsBorder(FlushTexts, () => GetSelectedTableCells(table), borderHex, borderWidth, a => PushAction(a, page)))
+            return;
         _canvas.Invalidate();
         ContentChanged?.Invoke();
     }

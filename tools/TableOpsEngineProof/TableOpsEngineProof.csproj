@@ -26,6 +26,7 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="..\TableOpsProof\Shim.cs" Link="Shim.cs" />
+    <Compile Include="..\TableOpsProof\SourceCheck.cs" Link="SourceCheck.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\LibraryStore.cs" Link="LibraryStore.cs" />
