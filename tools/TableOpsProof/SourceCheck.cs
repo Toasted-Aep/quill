@@ -62,7 +62,33 @@ internal static class SourceCheck
             ("selcol", "public void SelectTableColumn(ShapeElement table, int col)", new[] {
                 "TableOps.SelectTableColumnCells(_page, table, col, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });" },
                 new[] { ("TableOps.SelectTableColumnCells(", 1) }),
+            ("delrow", "public void TableDeleteRow(ShapeElement table, int row)", new[] {
+                "if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TRows <= 1) return;" },
+                new[] { ("FlushTexts(", 1) }),
+            ("delcol", "public void TableDeleteColumn(ShapeElement table, int col)", new[] {
+                "if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TCols <= 1) return;" },
+                new[] { ("FlushTexts(", 1) }),
         };
+
+    public static List<string> MainWindowPadlockFailures(string mainWindow)
+    {
+        var fails = new List<string>();
+        string? body = MethodBodyNormalised(mainWindow, "private void ShowCanvasContextMenu(Point pos)", out string? err);
+        if (body == null) { fails.Add("menu:" + (err ?? "not-found")); return fails; }
+        var expect = new[]
+        {
+            "string? lockedTip = table.Locked ? \"The selection is locked\" : null;",
+            "AddItem(\"Delete this row\", () => Surface.TableDeleteRow(table, cr), !table.Locked && table.TRows > 1, lockedTip);",
+            "AddItem(\"Delete this column\", () => Surface.TableDeleteColumn(table, cc), !table.Locked && table.TCols > 1, lockedTip);",
+            "AddItem(\"Merge selected cells\", () => Surface.TableMergeSelectedCells(table), !table.Locked && selectedCells.Count > 1, lockedTip);",
+        };
+        foreach (var e in expect)
+        {
+            int n = CountOccurrences(body, e);
+            if (n != 1) fails.Add($"menu:{n}x:{e[..Math.Min(30, e.Length)]}");
+        }
+        return fails;
+    }
 
     public static List<string> Failures(string inkSurface, out int methods, out int statements)
     {

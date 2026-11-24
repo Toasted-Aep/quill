@@ -9334,7 +9334,7 @@ public sealed class InkSurface : UserControl
 
     public void TableDeleteRow(ShapeElement table, int row)
     {
-        if (_page == null || table.Kind != ShapeKind.Table || table.TRows <= 1) return;
+        if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TRows <= 1) return;
         FlushTexts();
         int rows = Math.Max(1, table.TRows), cols = Math.Max(1, table.TCols);
         row = Math.Clamp(row, 0, rows - 1);
@@ -9360,7 +9360,7 @@ public sealed class InkSurface : UserControl
 
     public void TableDeleteColumn(ShapeElement table, int col)
     {
-        if (_page == null || table.Kind != ShapeKind.Table || table.TCols <= 1) return;
+        if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TCols <= 1) return;
         FlushTexts();
         int rows = Math.Max(1, table.TRows), cols = Math.Max(1, table.TCols);
         col = Math.Clamp(col, 0, cols - 1);

@@ -1093,7 +1093,7 @@ public static class TableOps
         string fontFamily = "Lora",
         Action? flushLiveTexts = null)
     {
-        if (page == null || table == null || undo == null || selectedCells == null) return false;
+        if (page == null || table == null || table.Locked || undo == null || selectedCells == null) return false;
 
         var initial = selectedCells
             .Where(c => c != null && c.TableId == table.Id)

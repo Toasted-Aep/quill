@@ -1431,6 +1431,30 @@ internal static class Program
             Check("[8f] F6: SourceCheck catches all six wiring mutations W1-W6 (reorder, duplicate call, enclosing if, comment-out, #if NEVER, renamed stub)",
                 missed.Count == 0, string.Join(", ", missed));
         }
+
+        // ---------------- 8g: Padlock ruling (2026-11-23): refuse Merge, Delete row, Delete column on locked table ----------------
+        {
+            var (p, t, _) = BuildTablePage(2, 2);
+            var a = p.Texts.Single(x => x.TableRow == 0 && x.TableCol == 0);
+            var b = p.Texts.Single(x => x.TableRow == 0 && x.TableCol == 1);
+            a.Rtf = TableOps.PlainTextToRtf("A1", "Lora");
+            b.Rtf = TableOps.PlainTextToRtf("B1", "Lora");
+            t.Locked = true;
+            var u = new UndoRedoManager();
+            int flushes = 0;
+            bool blocked = TableOps.MergeCells(p, t, new[] { a, b }, u, "Lora", () => flushes++);
+            bool intact = p.Texts.Count == 4 && a.CellColSpan == 1 && !u.CanUndo && flushes == 0 && Plain(a) == "A1" && Plain(b) == "B1";
+            t.Locked = false;
+            bool unlockedOk = TableOps.MergeCells(p, t, new[] { a, b }, u, "Lora", () => flushes++);
+            Check("[8g] Padlock: MergeCells refuses on a locked table (no flush, no undo push, cells intact) and succeeds once unlocked",
+                !blocked && intact && unlockedOk && flushes == 1 && p.Texts.Count == 3 && Plain(a) == "A1 B1",
+                $"blocked={blocked} intact={intact} unlockedOk={unlockedOk} flushes={flushes}");
+
+            string mwSrc = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Quill", "MainWindow.xaml.cs"));
+            var mwFails = TableOpsSourceCheck.SourceCheck.MainWindowPadlockFailures(mwSrc);
+            Check("[8g] Padlock: MainWindow context menu disables Delete row/column and Merge selected cells on a locked table with the existing locked-shape message",
+                mwFails.Count == 0, string.Join("; ", mwFails));
+        }
     }
 
 

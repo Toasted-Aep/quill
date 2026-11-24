@@ -11295,12 +11295,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             menu.Items.Add(new MenuFlyoutSeparator());
             var cell = Surface.TableCellAt(table, world);
-            void AddItem(string txt, Action act, bool enabled = true)
+            void AddItem(string txt, Action act, bool enabled = true, string? tip = null)
             {
                 var it = new MenuFlyoutItem { Text = txt, IsEnabled = enabled };
+                if (tip != null) ToolTipService.SetToolTip(it, tip);
                 it.Click += (_, _) => act();
                 menu.Items.Add(it);
             }
+            string? lockedTip = table.Locked ? "The selection is locked" : null;
             if (cell is (int cr, int cc))
             {
                 AddItem("Add row above", () => Surface.TableInsertRow(table, cr));
@@ -11311,8 +11313,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 AddItem("Select this row", () => Surface.SelectTableRow(table, cr));
                 AddItem("Select this column", () => Surface.SelectTableColumn(table, cc));
                 menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem("Delete this row", () => Surface.TableDeleteRow(table, cr), table.TRows > 1);
-                AddItem("Delete this column", () => Surface.TableDeleteColumn(table, cc), table.TCols > 1);
+                AddItem("Delete this row", () => Surface.TableDeleteRow(table, cr), !table.Locked && table.TRows > 1, lockedTip);
+                AddItem("Delete this column", () => Surface.TableDeleteColumn(table, cc), !table.Locked && table.TCols > 1, lockedTip);
             }
             else
             {
@@ -11323,7 +11325,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             var selectedCells = Surface.GetSelectedTableCells(table);
             menu.Items.Add(new MenuFlyoutSeparator());
             AddItem("Toggle header row", () => Surface.TableToggleHeaderRow(table));
-            AddItem("Merge selected cells", () => Surface.TableMergeSelectedCells(table), selectedCells.Count > 1);
+            AddItem("Merge selected cells", () => Surface.TableMergeSelectedCells(table), !table.Locked && selectedCells.Count > 1, lockedTip);
             AddItem("Split cell", () => Surface.TableSplitSelectedCell(table), selectedCells.Count == 1 && (selectedCells[0].CellColSpan > 1 || selectedCells[0].CellRowSpan > 1));
             AddItem("Cell background…", async () =>
             {

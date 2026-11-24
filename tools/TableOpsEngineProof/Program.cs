@@ -791,6 +791,20 @@ internal static class Program
                 LoadedPlain(c[0, 0].Rtf) == "Pre Bold plain" && LoadedPlain(c[0, 1].Rtf) == "Beta" && f.Bold == 4,
                 $"A1={Esc(LoadedPlain(c[0, 0].Rtf))} B1={Esc(LoadedPlain(c[0, 1].Rtf))} bold={f.Bold}");
         }
+        // Padlock ruling: locked table refuses Merge while typing in cells still works
+        {
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = Rtf(Typed("Alpha"));
+            c[0, 1].Rtf = Rtf(Typed("Beta"));
+            t.Locked = true;
+            var s = new Surface(p); s.Rebuild();
+            s.Type(c[0, 0], "!");
+            s.FlushTexts();
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            Check("[E7.padlock] Padlock: on a locked table, typing in cells still works ('Alpha!') and Merge is refused (2 cells stay separate, no undo pushed)",
+                !s.UndoManager.CanUndo && p.Texts.Count == 2 && LoadedPlain(c[0, 0].Rtf) == "Alpha!" && LoadedPlain(c[0, 1].Rtf) == "Beta",
+                $"canUndo={s.UndoManager.CanUndo} count={p.Texts.Count} A1={Esc(LoadedPlain(c[0, 0].Rtf))}");
+        }
         // typing after a Redo: the 2026-10-26 rule again (typing kept, added to the first cell)
         {
             var (p, t, c, s) = Setup("Alpha", "Beta");
