@@ -526,9 +526,11 @@ public static class TableOps
             bool has = k > ds;
             int param = 0;
             if (has) int.TryParse(s.AsSpan(j, k - j), NumberStyles.Integer, CultureInfo.InvariantCulture, out param);
-            bool delim = k < s.Length && s[k] == ' ';
+            bool spaceDelim = k < s.Length && s[k] == ' ';
+            bool nlDelim = k < s.Length && s[k] is '\r' or '\n';
+            bool delim = spaceDelim || nlDelim;
             list.Add(new RtfTok(RtfTokKind.Word, name, param, has, delim, s[i..k] + (delim ? " " : "")));
-            i = k + (delim ? 1 : 0) - 1;
+            i = k + (spaceDelim ? 1 : 0) - 1;
         }
         return list;
     }

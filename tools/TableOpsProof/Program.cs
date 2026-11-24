@@ -140,6 +140,8 @@ internal static class Program
             TestBoundaryAndEdgeCases();
             Console.WriteLine("=== 7. Fix Round 3: Redo Ruling, Merge Style, \\deff, Closure, Flush Order ===");
             TestFixRound3();
+            Console.WriteLine("=== 8. Fix Round 4: Multi-Paragraph & 3/4-Cell Rich Merge, Trailing Paras, Prefix Undo, Pictures, Padlock, Minors ===");
+            TestFixRound4();
 
         }
         finally
@@ -1209,6 +1211,39 @@ internal static class Program
             act.Undo(p);
             Check("[7s] the first Do applies exactly the RTF and width the caller computed (even if the cells hold other text); a Redo merges what the cells hold now and records the first cell's width, which the next Undo restores",
                 first && redo && a.Width == 77 && Plain(a) == "A1" && p.Texts.Contains(b), $"first={first} redo={redo} width={a.Width} a={Esc(Plain(a))}");
+        }
+    }
+
+    private static void TestFixRound4()
+    {
+        // ---------------- 8a: F1(a) TokeniseRtf CR/LF control-word delimiter (multi-paragraph rich merge) ----------------
+        {
+            string multiA =
+                "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}}\r\n" +
+                "{\\colortbl ;\\red20\\green20\\blue19;\\red200\\green30\\blue30;}\r\n" +
+                "\\viewkind4\\uc1 \\pard\\sl300\\slmult1\\cf1\\b\\f0\\fs32 Line\\b0  one\\par\r\n" +
+                "\\i Line\\i0  \\cf2 two\\cf1\\par\r\n}\r\n";
+            string multiB =
+                "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}}\r\n" +
+                "{\\colortbl ;\\red20\\green20\\blue19;\\red0\\green128\\blue0;}\r\n" +
+                "\\viewkind4\\uc1 \\pard\\sl300\\slmult1\\cf1\\f0\\fs32 \\b M1\\b0\\par\r\n" +
+                "\\par\r\n" +
+                "\\cf2  M2\\cf1\\par\r\n}\r\n";
+            var c1 = new TextElement { Rtf = multiA, TableRow = 0, TableCol = 0 };
+            var c2 = new TextElement { Rtf = multiB, TableRow = 0, TableCol = 1 };
+            string? rich = TableOps.TryBuildRichMerge(new[] { c1, c2 });
+            string merged = TableOps.BuildMergedRtf(new[] { c1, c2 }, c1, "Lora");
+            string plain = TableOps.RtfToPlainText(merged);
+            var runs = RtfRunParser.Parse(merged, 16f, "Lora").SelectMany(l => l).ToList();
+            bool hasBold1 = runs.Any(r => r.Text == "Line" && r.Bold);
+            bool hasItalic2 = runs.Any(r => r.Text == "Line" && r.Italic);
+            bool hasRed2 = runs.Any(r => r.Text == "two" && r.Colour == "#C81E1E");
+            bool hasBoldM1 = runs.Any(r => r.Text == "M1" && r.Bold);
+            bool hasGreenM2 = runs.Any(r => r.Text == "M2" && r.Colour == "#008000");
+            Check("[8a] F1(a): multi-paragraph rich cells with \\par\\r\\n keep every paragraph and every paragraph's bold/italic/colour (rich join, never flat fallback)",
+                rich != null && merged == rich && plain == "Line one\nLine two M1\n\n M2" &&
+                hasBold1 && hasItalic2 && hasRed2 && hasBoldM1 && hasGreenM2,
+                $"rich={rich != null} same={merged == rich} plain={Esc(plain)} b1={hasBold1} i2={hasItalic2} r2={hasRed2} bm1={hasBoldM1} gm2={hasGreenM2}");
         }
     }
 

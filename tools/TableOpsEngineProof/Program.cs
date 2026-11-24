@@ -814,6 +814,54 @@ internal static class Program
         Check("[E8] ...the engine reads each merged cell as 'first cell, space, second cell' exactly", plainOk == total, $"{plainOk}/{total} {string.Join(" ; ", bad.Take(3))}");
         Check("[E8] ...bold, italic and colour counts of the merged cell are the sums of the sources, every time", countsOk == total, $"{countsOk}/{total}");
         Check("[E8] ...Undo restores both cells byte for byte and Redo gives the identical merged RTF, every time", undoOk == total && !bad.Any(b => b.Contains("redo differs")), $"{undoOk}/{total}");
+
+        // F1(a): engine-written cells with multiple paragraphs and formatting in each paragraph (X3, X3b, W2, W1)
+        {
+            var d1 = Typed("Line one\rLine two");
+            d1.GetRange(0, 4).CharacterFormat.Bold = FormatEffect.On;
+            d1.GetRange(9, 13).CharacterFormat.Italic = FormatEffect.On;
+            d1.GetRange(14, 17).CharacterFormat.ForegroundColor = WColor.FromArgb(255, 200, 30, 30);
+            var d2 = Typed("M1\r\rM2");
+            d2.GetRange(0, 2).CharacterFormat.Bold = FormatEffect.On;
+            d2.GetRange(4, 6).CharacterFormat.ForegroundColor = WColor.FromArgb(255, 0, 128, 0);
+            var dPlain = Typed("Beta");
+            var dLeadTrail = Typed("\r\rmid\r\r  trail  \r");
+            dLeadTrail.GetRange(2, 5).CharacterFormat.Bold = FormatEffect.On;
+
+            var cases = new (string Name, RichEditTextDocument[] Docs)[]
+            {
+                ("X3b two-para + plain", new[] { d1, dPlain }),
+                ("X3 bold + two-para", new[] { Typed("Bold"), d1 }),
+                ("W2 two-para + three-para", new[] { d1, d2 }),
+                ("W1 blank-para edges", new[] { Typed("  lead  "), dLeadTrail }),
+            };
+            cases[1].Docs[0].GetRange(0, 4).CharacterFormat.Bold = FormatEffect.On;
+
+            int ok = 0;
+            var notes = new List<string>();
+            foreach (var (name, docs) in cases)
+            {
+                var rtfs = docs.Select(Rtf).ToArray();
+                var fmts = docs.Select(Fmt).ToArray();
+                var (page, table, c) = Table(1, docs.Length);
+                for (int i = 0; i < docs.Length; i++) c[0, i].Rtf = rtfs[i];
+                var richTry = TableOps.TryBuildRichMerge(Enumerable.Range(0, docs.Length).Select(i => c[0, i]).ToList());
+                var u = new UndoRedoManager();
+                TableOps.MergeCells(page, table, Enumerable.Range(0, docs.Length).Select(i => c[0, i]).ToList(), u, "Lora");
+                string merged = c[0, 0].Rtf;
+                string want = string.Join(" ", docs.Select(d => Plain(d).Trim()));
+                string got = LoadedPlain(merged);
+                var fm = Fmt(Load(merged));
+                bool usedRich = richTry != null && merged == richTry;
+                bool counts = fm.Bold == fmts.Sum(x => x.Bold) && fm.Italic == fmts.Sum(x => x.Italic) && fm.Coloured == fmts.Sum(x => x.Coloured);
+                u.Undo(page);
+                bool undoExact = Enumerable.Range(0, docs.Length).All(i => c[0, i].Rtf == rtfs[i]);
+                if (usedRich && got == want && counts && undoExact) ok++;
+                else notes.Add($"{name}: rich={usedRich} plain={Esc(got)}/{Esc(want)} fm={fm} undo={undoExact}");
+            }
+            Check("[E8.paragraphs] F1(a): multi-paragraph engine cells with per-paragraph bold/italic/colour (X3, X3b, W2, W1) use the rich join, match engine text and format counts, and Undo byte-exact",
+                ok == cases.Length, $"{ok}/{cases.Length} {string.Join("; ", notes)}");
+        }
     }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)
