@@ -326,24 +326,205 @@ public static class TableOps
         return $@"{{\rtf1\ansi\deff0{{\fonttbl{{\f0 {safeFont};}}}}\fs{halfPoints} {EscapeRtf(plain)}\par}}";
     }
 
-    /// <summary>Returns <paramref name="rtf"/> with <paramref name="plain"/> typed in at the very
-    /// end of its last paragraph, in whatever character format the document ends in (exactly
-    /// where a caret at the end would type). Null when the document is not an RTF this can
-    /// edit, in which case the caller rebuilds the text flat.</summary>
+    /// <summary>Returns <paramref name="rtf"/> with <paramref name="plain"/> inserted right where the
+    /// plain reading of the document ends — before any trailing empty paragraphs — so it stays on the
+    /// same line and inherits the formatting at the end of the last non-empty paragraph. Null when the
+    /// document is not an RTF this can edit, in which case the caller rebuilds the text flat.</summary>
     public static string? AppendPlainToRtf(string? rtf, string plain)
     {
-        if (string.IsNullOrEmpty(rtf) || !rtf.StartsWith(@"{\rtf", StringComparison.Ordinal)) return null;
-        int end = rtf.Length - 1;
-        while (end >= 0 && rtf[end] is '\r' or '\n' or ' ' or '\0') end--;
-        if (end < 1 || rtf[end] != '}') return null;
-        int p = end;
-        while (p > 0 && rtf[p - 1] is '\r' or '\n' or ' ') p--;
-        int cut = end;
-        if (p >= 4 && string.CompareOrdinal(rtf, p - 4, @"\par", 0, 4) == 0) cut = p - 4;
-        string head = rtf[..cut];
+        if (SplitRtfBodySpan(rtf) is not var (bodyStart, end)) return null;
+        string s = rtf!;
+        var (_, lastVisibleTopEnd) = FindVisibleBodyBounds(s, bodyStart, end);
+        if (lastVisibleTopEnd == -2) return null; // unbalanced groups
+
+        int cut;
+        if (lastVisibleTopEnd < 0)
+        {
+            int p = end;
+            while (p > bodyStart && s[p - 1] is '\r' or '\n' or ' ') p--;
+            cut = end;
+            if (p >= bodyStart + 4 && string.CompareOrdinal(s, p - 4, @"\par", 0, 4) == 0) cut = p - 4;
+        }
+        else
+        {
+            cut = lastVisibleTopEnd;
+            int j = lastVisibleTopEnd;
+            while (j < end)
+            {
+                char ch = s[j];
+                if (ch is '\r' or '\n' or '\0') { j++; continue; }
+                if (ch == '\\' && j + 1 < end)
+                {
+                    if (s[j + 1] is '\r' or '\n') break;
+                    if (char.IsAsciiLetter(s[j + 1]))
+                    {
+                        int ws = j + 1, wi = ws;
+                        while (wi < end && char.IsAsciiLetter(s[wi])) wi++;
+                        string word = s[ws..wi];
+                        int k = wi;
+                        if (k < end && s[k] == '-') k++;
+                        while (k < end && char.IsAsciiDigit(s[k])) k++;
+                        if (k < end && s[k] == ' ') k++;
+                        if (word is "par" or "line") break;
+                        cut = k;
+                        j = k;
+                        continue;
+                    }
+                    break;
+                }
+                break;
+            }
+        }
+        string head = s[..cut];
         // a control word with no delimiter at the cut would swallow the first characters typed
         string lead = Regex.IsMatch(head, @"(?<!\\)(?:\\\\)*\\[a-zA-Z]+-?\d*$") ? " " : "";
-        return head + lead + EscapeRtf(plain) + rtf[cut..];
+        return head + lead + EscapeRtf(plain) + s[cut..];
+    }
+
+    /// <summary>Finds the start index (at top level) of the first visible item and the end index
+    /// (at top level) of the last visible item in <paramref name="rtf"/>[<paramref name="bodyStart"/>..<paramref name="end"/>).
+    /// Returns (-2, -2) when braces are unbalanced, or (-1, -1) when there is no visible content.</summary>
+    private static (int FirstVisibleTopStart, int LastVisibleTopEnd) FindVisibleBodyBounds(string rtf, int bodyStart, int end)
+    {
+        int depth = 0;
+        int topGroupStart = -1;
+        bool topGroupHasVisible = false;
+        int firstVisibleTopStart = -1;
+        int lastVisibleTopEnd = -1;
+        int uc = RtfHeaderParam(rtf[..bodyStart], "uc", 1);
+        var ucStack = new Stack<int>();
+
+        void MarkVisible(int startIdx, int endIdx)
+        {
+            if (depth == 0)
+            {
+                if (firstVisibleTopStart < 0) firstVisibleTopStart = startIdx;
+                lastVisibleTopEnd = endIdx;
+            }
+            else
+            {
+                topGroupHasVisible = true;
+            }
+        }
+
+        for (int i = bodyStart; i < end; i++)
+        {
+            char c = rtf[i];
+            if (c is '\r' or '\n' or '\0') continue;
+            if (c == '{')
+            {
+                if (IsRtfPictGroup(rtf, i, end))
+                {
+                    int ge = RtfGroupEnd(rtf, i);
+                    if (ge < 0 || ge >= end) return (-2, -2);
+                    MarkVisible(i, ge + 1);
+                    i = ge;
+                    continue;
+                }
+                if (IsSkippedBodyGroup(rtf, i, end))
+                {
+                    int ge = RtfGroupEnd(rtf, i);
+                    if (ge < 0 || ge >= end) return (-2, -2);
+                    i = ge;
+                    continue;
+                }
+                if (depth == 0)
+                {
+                    topGroupStart = i;
+                    topGroupHasVisible = false;
+                }
+                ucStack.Push(uc);
+                depth++;
+                continue;
+            }
+            if (c == '}')
+            {
+                if (depth == 0) return (-2, -2);
+                depth--;
+                if (ucStack.Count > 0) uc = ucStack.Pop();
+                if (depth == 0 && topGroupHasVisible)
+                {
+                    if (firstVisibleTopStart < 0) firstVisibleTopStart = topGroupStart;
+                    lastVisibleTopEnd = i + 1;
+                }
+                continue;
+            }
+            if (c == '\\')
+            {
+                if (i + 1 >= end) break;
+                char next = rtf[i + 1];
+                if (next == '\'' && i + 3 < end && Uri.IsHexDigit(rtf[i + 2]) && Uri.IsHexDigit(rtf[i + 3]))
+                {
+                    MarkVisible(i, i + 4);
+                    i += 3;
+                    continue;
+                }
+                if (next is '{' or '}' or '\\' or '~' or '_')
+                {
+                    MarkVisible(i, i + 2);
+                    i++;
+                    continue;
+                }
+                if (!char.IsAsciiLetter(next))
+                {
+                    i++;
+                    continue;
+                }
+                int ws = i + 1, wi = ws;
+                while (wi < end && char.IsAsciiLetter(rtf[wi])) wi++;
+                string word = rtf[ws..wi];
+                int ns = wi;
+                if (wi < end && rtf[wi] == '-') wi++;
+                while (wi < end && char.IsAsciiDigit(rtf[wi])) wi++;
+                string num = rtf[ns..wi];
+                int tokEnd = wi < end && rtf[wi] == ' ' ? wi + 1 : wi;
+                if (word == "bin")
+                {
+                    int bn = int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int bv) ? Math.Max(0, bv) : 0;
+                    tokEnd = Math.Min(end, tokEnd + bn);
+                }
+                else if (word == "uc" && int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ucn) && ucn >= 0)
+                {
+                    uc = ucn;
+                }
+                else if (word == "u" && int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                {
+                    int cur = tokEnd;
+                    for (int skip = 0; skip < uc && cur < end; skip++)
+                    {
+                        if (cur + 3 < end && rtf[cur] == '\\' && rtf[cur + 1] == '\'') cur += 4;
+                        else if (cur + 1 < end && rtf[cur] == '\\' && (rtf[cur + 1] is '{' or '}' or '\\')) cur += 2;
+                        else if (rtf[cur] is '{' or '}') break;
+                        else cur++;
+                    }
+                    tokEnd = cur;
+                    MarkVisible(i, tokEnd);
+                }
+                else if (word is "tab" or "emdash" or "endash" or "lquote" or "rquote" or "ldblquote" or "rdblquote" or "bullet")
+                {
+                    MarkVisible(i, tokEnd);
+                }
+                i = tokEnd - 1;
+                continue;
+            }
+            MarkVisible(i, i + 1);
+        }
+        if (depth != 0) return (-2, -2);
+        return (firstVisibleTopStart, lastVisibleTopEnd);
+    }
+
+    private static bool IsRtfPictGroup(string s, int at, int limit)
+        => at + 6 <= limit &&
+           string.CompareOrdinal(s, at, "{\\pict", 0, 6) == 0 &&
+           (at + 6 == limit || !char.IsAsciiLetter(s[at + 6]));
+
+    private static bool IsSkippedBodyGroup(string s, int at, int limit)
+    {
+        if (at + 3 <= limit && string.CompareOrdinal(s, at, "{\\*", 0, 3) == 0)
+            return !(at + 11 <= limit && string.CompareOrdinal(s, at, "{\\*\\shppict", 0, 11) == 0);
+        foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\info", "{\\listtable", "{\\listoverridetable" })
+            if (at + head.Length <= limit && string.CompareOrdinal(s, at, head, 0, head.Length) == 0) return true;
+        return false;
     }
 
     public static string BuildMergedPlainText(IReadOnlyList<TextElement> cells)
@@ -433,10 +614,22 @@ public static class TableOps
         int depth = 0;
         for (int i = at; i < s.Length; i++)
         {
-            if (s[i] == '\\' && i + 1 < s.Length && (s[i + 1] is '{' or '}' or '\\'))
+            if (s[i] == '\\' && i + 1 < s.Length)
             {
-                i++;
-                continue;
+                char next = s[i + 1];
+                if (next is '{' or '}' or '\\') { i++; continue; }
+                if (i + 4 <= s.Length && string.CompareOrdinal(s, i + 1, "bin", 0, 3) == 0 &&
+                    (i + 4 == s.Length || !char.IsAsciiLetter(s[i + 4])))
+                {
+                    int j = i + 4;
+                    if (j < s.Length && s[j] == '-') j++;
+                    int ds = j;
+                    while (j < s.Length && char.IsAsciiDigit(s[j])) j++;
+                    int n = j > ds && int.TryParse(s.AsSpan(i + 4, j - (i + 4)), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? Math.Max(0, v) : 0;
+                    if (j < s.Length && s[j] == ' ') j++;
+                    i = Math.Min(s.Length - 1, j + n - 1);
+                    continue;
+                }
             }
             if (s[i] == '{') depth++;
             else if (s[i] == '}' && --depth == 0) return i;
@@ -444,9 +637,7 @@ public static class TableOps
         return -1;
     }
 
-    /// <summary>Splits a RichEdit RTF document into its header (everything up to
-    /// the first body item) and its body (without the document's closing brace).</summary>
-    private static (string Header, string Body)? SplitRtfHeaderBody(string? rtf)
+    private static (int BodyStart, int BodyEnd)? SplitRtfBodySpan(string? rtf)
     {
         if (string.IsNullOrEmpty(rtf) || !rtf.StartsWith(@"{\rtf", StringComparison.Ordinal)) return null;
         int end = rtf.Length - 1;
@@ -460,8 +651,11 @@ public static class TableOps
             if (c == '{')
             {
                 bool header = false;
-                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\info", "{\\listtable", "{\\listoverridetable", "{\\*" })
-                    if (string.CompareOrdinal(rtf, i, head, 0, head.Length) == 0) { header = true; break; }
+                if (string.CompareOrdinal(rtf, i, "{\\*\\shppict", 0, 11) != 0)
+                {
+                    foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\info", "{\\listtable", "{\\listoverridetable", "{\\*" })
+                        if (string.CompareOrdinal(rtf, i, head, 0, head.Length) == 0) { header = true; break; }
+                }
                 if (!header) break;
                 int ge = RtfGroupEnd(rtf, i);
                 if (ge < 0 || ge >= end) return null;
@@ -482,7 +676,15 @@ public static class TableOps
             }
             break;
         }
-        return (rtf[..i], rtf[i..end]);
+        return (i, end);
+    }
+
+    /// <summary>Splits a RichEdit RTF document into its header (everything up to
+    /// the first body item) and its body (without the document's closing brace).</summary>
+    private static (string Header, string Body)? SplitRtfHeaderBody(string? rtf)
+    {
+        if (SplitRtfBodySpan(rtf) is not var (bodyStart, end)) return null;
+        return (rtf![..bodyStart], rtf[bodyStart..end]);
     }
 
     private static List<RtfTok> TokeniseRtf(string s)

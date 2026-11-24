@@ -713,6 +713,67 @@ internal static class Program
             Check("[E7.P5] bold 'Bold' + 'Beta' merged, ' Gamma' typed, Undo: A1 reads 'Bold plain Gamma' with 'Bold' still bold (4 bold characters), B1 'Beta'",
                 A(c) == "Bold plain Gamma" && B(c) == "Beta" && f.Bold == 4, $"{Esc(A(c))} {Esc(B(c))} bold={f.Bold}");
         }
+        // F2 (R17): A1 reloaded and edited once (extra empty paragraph in stored RTF), merged, typed at end, Undo -> one line
+        {
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = Rtf(Typed("Alpha"));
+            c[0, 1].Rtf = Rtf(Typed("Beta"));
+            var s = new Surface(p); s.Rebuild();
+            s.Type(c[0, 0], "!");
+            s.Rebuild();
+            bool hasExtraPara = c[0, 0].Rtf.Contains("\\par\r\n\r\n\\pard");
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            s.Type(c[0, 0], " Gamma");
+            s.Undo();
+            string u = LoadedPlain(c[0, 0].Rtf);
+            Check("[E7.R17] F2: A1 reloaded and edited once ('Alpha!'), merged with 'Beta', ' Gamma' typed, Undo: A1 reads 'Alpha! Gamma' on one line",
+                hasExtraPara && u == "Alpha! Gamma" && LoadedPlain(c[0, 1].Rtf) == "Beta",
+                $"extraPara={hasExtraPara} A1={Esc(u)} B1={Esc(LoadedPlain(c[0, 1].Rtf))}");
+        }
+        // F2 (R12): A1 stored with three empty paragraphs, merged, ' Gamma' typed, Undo -> one line
+        {
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = Rtf(Typed("Alpha\r\r\r"));
+            c[0, 1].Rtf = Rtf(Typed("Beta"));
+            var s = new Surface(p); s.Rebuild();
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            s.Type(c[0, 0], " Gamma");
+            s.Undo();
+            string u = LoadedPlain(c[0, 0].Rtf);
+            Check("[E7.R12] F2: A1 stored with three empty paragraphs, merged with 'Beta', ' Gamma' typed, Undo: A1 reads 'Alpha Gamma' on one line",
+                u == "Alpha Gamma" && LoadedPlain(c[0, 1].Rtf) == "Beta", $"A1={Esc(u)}");
+        }
+        // F2 (R6): 12 cycles with typing in the merged cell (then Undo) and in a rotating cell (then Redo): one line every time
+        {
+            var (p, t, c) = Table(1, 3);
+            c[0, 0].Rtf = Rtf(Typed("Alpha"));
+            c[0, 1].Rtf = Rtf(Typed("Beta"));
+            c[0, 2].Rtf = Rtf(Typed("Gamma"));
+            var s = new Surface(p); s.Rebuild();
+            var cur = new List<string> { "Alpha", "Beta", "Gamma" };
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1], c[0, 2] });
+            bool ok = true; var notes = new List<string>();
+            for (int i = 0; i < 12; i++)
+            {
+                string tok = $" m{i}";
+                s.Type(c[0, 0], tok);
+                s.Undo();
+                cur[0] += tok;
+                string gotU = string.Join(" | ", new[] { c[0, 0], c[0, 1], c[0, 2] }.Select(x => LoadedPlain(x.Rtf)));
+                string wantU = string.Join(" | ", cur);
+                if (gotU != wantU) { ok = false; notes.Add($"u{i}:{Esc(gotU)}!={Esc(wantU)}"); }
+                int k = i % 3;
+                string tk = $" u{i}";
+                s.Type(c[0, k], tk);
+                cur[k] += tk;
+                s.Redo();
+                string gotR = LoadedPlain(c[0, 0].Rtf);
+                string wantR = string.Join(" ", cur);
+                if (gotR != wantR) { ok = false; notes.Add($"r{i}:{Esc(gotR)}!={Esc(wantR)}"); }
+            }
+            Check("[E7.R6] F2: 12 Undo/Redo cycles with typing in merged cell and rotating cells: exact one-line text at every step",
+                ok, string.Join("; ", notes.Take(3)));
+        }
         // typing after a Redo: the 2026-10-26 rule again (typing kept, added to the first cell)
         {
             var (p, t, c, s) = Setup("Alpha", "Beta");

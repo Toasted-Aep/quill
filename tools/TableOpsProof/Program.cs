@@ -1270,6 +1270,20 @@ internal static class Program
                 rich != null && merged == rich && plain == "Bold Red go four" && hasBold && hasRed && hasGreenItalic,
                 $"rich={rich != null} same={merged == rich} plain={Esc(plain)} b={hasBold} r={hasRed} gi={hasGreenItalic}");
         }
+
+        // ---------------- 8c: F2 AppendPlainToRtf inserts before trailing empty paragraphs (R17, R12) ----------------
+        {
+            string reloaded = "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}}\r\n{\\colortbl ;\\red20\\green20\\blue19;}\r\n\\viewkind4\\uc1 \\pard\\sl300\\slmult1\\cf1\\f0\\fs32 Alpha!\\par\r\n\r\n\\pard\\sl300\\slmult1\\par\r\n}\r\n\0";
+            string? r17 = TableOps.AppendPlainToRtf(reloaded, " Gamma");
+            string threeEmpty = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\pard\\f0\\fs32 \\b Alpha\\b0\\par\r\n\\par\r\n\\par\r\n\\par\r\n}";
+            string? r12 = TableOps.AppendPlainToRtf(threeEmpty, " Gamma");
+            var r12Runs = RtfRunParser.Parse(r12 ?? "", 16f, "Lora");
+            Check("[8c] F2: AppendPlainToRtf inserts where plain reading ends (before trailing empty paragraphs), keeping one line and preserving formatting",
+                r17 != null && TableOps.RtfToPlainText(r17) == "Alpha! Gamma" &&
+                r12 != null && TableOps.RtfToPlainText(r12) == "Alpha Gamma" &&
+                r12Runs.Count == 1 && r12Runs[0].Any(r => r.Text == "Alpha" && r.Bold),
+                $"r17={Esc(TableOps.RtfToPlainText(r17))} r12={Esc(TableOps.RtfToPlainText(r12))} lines={r12Runs.Count}");
+        }
     }
 
 
