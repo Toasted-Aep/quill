@@ -820,16 +820,24 @@ internal static class Program
             Check("[E7.rich] two rich cells merged through the surface: bold 4+4, italic 6, colour 3 in the merged cell, and the same after Undo and Redo",
                 f1.Bold == 8 && f1.Italic == 6 && f1.Coloured == 3 && f1 == f2, $"{f1} {f2}");
         }
-        // P8/P10: engine reads both unsigned and signed \u for characters above 32767; EscapeRtf writes the signed form
+        // P8/P10 (F5): build the unsigned sample from (char)92 so the backslash-u escapes are real ASCII bytes.
+        // Measured on WinUIEdit.dll: the engine reads BOTH the unsigned form (\u39532?\u55357?\u56842?) and the
+        // signed 16-bit form (\u-26004?\u-10179?\u-8694?) as U+9A6C U+D83D U+DE0A. R3 is killed by [7j]'s spec pin
+        // (RTF 1.9 requires signed 16-bit \u-N?), not by an engine round-trip.
         {
-            string unsigned = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}㥓2?唵7?嚄2?\par}";
-            string signed = TableOps.PlainTextToRtf("鬜 😀", "Lora", 16f);
-            // Measured here (this engine build, WinUIEdit.dll 758F8A13FB4B9EE2): the engine does NOT read an unsigned 㥓2?
-            // as a character - it comes back as literal text - so the signed 16-bit form TableOps writes is required, not optional.
-            Info("[E7.P10] the engine's reading of the unsigned \\u39532?\\u55357?\\u56842? form", Esc(LoadedPlain(unsigned)));
-            Check("[E7.P10] TableOps' signed \\u-N? output round-trips through the engine exactly (and an unsigned form would not: R3 is a real defect, not an equivalent mutant)",
-                LoadedPlain(signed) == "鬜 😀" && signed.Contains(@"\u-25828?") && LoadedPlain(unsigned) != "鬜😀",
-                $"signed {Esc(LoadedPlain(signed))}");
+            char bs = (char)92;
+            string unsigned = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}" + $"{bs}u39532?{bs}u55357?{bs}u56842?" + @"\par}";
+            string want = "\u9A6C\U0001F60A";
+            string signed = TableOps.PlainTextToRtf(want, "Lora", 16f);
+            string engUnsigned = LoadedPlain(unsigned);
+            string engSigned = LoadedPlain(signed);
+            int bodyAt = unsigned.IndexOf("}}", StringComparison.Ordinal) + 2;
+            bool realBackslash = unsigned[bodyAt] == (char)92 && unsigned[bodyAt + 1] == 'u' && unsigned[bodyAt + 2] == '3';
+            Info("[E7.P10] F5: real unsigned \\u39532?\\u55357?\\u56842? engine reading", Esc(engUnsigned));
+            Check("[E7.P10] F5: WinUIEdit reads both real unsigned \\u39532?\\u55357?\\u56842? and EscapeRtf's signed \\u-26004?\\u-10179?\\u-8694? as U+9A6C U+D83D U+DE0A (R3 is a spec pin in [7j])",
+                realBackslash && engUnsigned == want && engSigned == want &&
+                signed.Contains($"{bs}u-26004?") && TableOps.RtfToPlainText(unsigned) == want,
+                $"realBs={realBackslash} unsigned={Esc(engUnsigned)} signed={Esc(engSigned)}");
         }
     }
 
