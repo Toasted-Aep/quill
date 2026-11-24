@@ -1392,6 +1392,45 @@ internal static class Program
                 poMergedHasPict && poUndoAppendHasPict,
                 $"merged={poMergedHasPict} undoAppend={poUndoAppendHasPict} po0={Esc(TableOps.RtfToPlainText(po0.Rtf))}");
         }
+
+        // ---------------- 8f: F6 SourceCheck self-test against W1-W6 ----------------
+        {
+            string inkSrc = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Quill", "Controls", "InkSurface.cs"));
+            string eol = inkSrc.Contains("\r\n") ? "\r\n" : "\n";
+            string C(string s) => s.Replace("\n", eol);
+            var wCases = new (string Id, string Mut)[]
+            {
+                ("W1", inkSrc.Replace(
+                    C("        TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts);\n        UndoManager.Undo(_page);"),
+                    C("        UndoManager.Undo(_page);\n        TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts);"))),
+                ("W2", inkSrc.Replace(
+                    C("        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))\n            return;\n"),
+                    C("        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))\n            return;\n        TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts);\n"))),
+                ("W3", inkSrc.Replace(
+                    C("        var selected = GetSelectedTableCells(table);\n        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))\n            return;\n"),
+                    C("        if (DateTime.Now.Year < 2000) {\n        var selected = GetSelectedTableCells(table);\n        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))\n            return;\n        }\n"))),
+                ("W4", inkSrc.Replace(
+                    C("        if (_page == null) return;\n        TableOps.HealDuplicateTextIds(_page);"),
+                    C("        if (_page == null) return;\n        // TableOps.HealDuplicateTextIds(_page);"))),
+                ("W5", inkSrc.Replace(
+                    C("    private void FlushAndDisarmTexts()\n    {\n        FlushTexts(releasing: true);"),
+                    C("    private void FlushAndDisarmTexts()\n    {\n#if NEVER\n        FlushTexts(releasing: true);")).Replace(
+                    C("        LastTextBox = null;\n    }\n\n    // =======================================================================\n    // Undo / redo"),
+                    C("        LastTextBox = null;\n#endif\n    }\n\n    // =======================================================================\n    // Undo / redo"))),
+                ("W6", inkSrc.Replace(
+                    C("    public void TableMergeSelectedCells(ShapeElement table)\n    {"),
+                    C("    public void TableMergeSelectedCells(ShapeElement table) { }\n    public void TableMergeSelectedCellsOld(ShapeElement table)\n    {"))),
+            };
+            var missed = new List<string>();
+            foreach (var (wid, mutSrc) in wCases)
+            {
+                if (mutSrc == inkSrc) { missed.Add(wid + ":no-match"); continue; }
+                var f = TableOpsSourceCheck.SourceCheck.Failures(mutSrc, out _, out _);
+                if (f.Count == 0) missed.Add(wid + ":survived");
+            }
+            Check("[8f] F6: SourceCheck catches all six wiring mutations W1-W6 (reorder, duplicate call, enclosing if, comment-out, #if NEVER, renamed stub)",
+                missed.Count == 0, string.Join(", ", missed));
+        }
     }
 
 

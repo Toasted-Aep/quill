@@ -7,44 +7,61 @@ namespace TableOpsSourceCheck;
 /// table-ops harnesses so they cannot drift apart.</summary>
 internal static class SourceCheck
 {
-    private static readonly (string Id, string Method, string[] Expect)[] Wiring =
+    private static readonly (string Id, string Method, string[] Expect, (string Call, int Count)[] Calls)[] Wiring =
     {
             ("merge", "public void TableMergeSelectedCells(ShapeElement table)", new[] {
-                "var selected = GetSelectedTableCells(table); if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts)) return;" }),
+                "var selected = GetSelectedTableCells(table); if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts)) return;" },
+                new[] { ("TableOps.MergeCells(", 1) }),
             ("split", "public void TableSplitSelectedCell(ShapeElement table)", new[] {
-                "var selected = GetSelectedTableCells(table); if (!TableOps.SplitCell(_page, table, selected, UndoManager, FlushAndDisarmTexts)) return;" }),
+                "var selected = GetSelectedTableCells(table); if (!TableOps.SplitCell(_page, table, selected, UndoManager, FlushAndDisarmTexts)) return;" },
+                new[] { ("TableOps.SplitCell(", 1) }),
             ("header", "public void TableToggleHeaderRow(ShapeElement table)", new[] {
-                "if (!TableOps.ToggleHeaderRow(_page, table, UndoManager, FlushAndDisarmTexts)) return;" }),
+                "if (!TableOps.ToggleHeaderRow(_page, table, UndoManager, FlushAndDisarmTexts)) return;" },
+                new[] { ("TableOps.ToggleHeaderRow(", 1) }),
             ("fill", "public void TableSetSelectedCellsFill(ShapeElement table, string? fillHex)", new[] {
-                "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsFill(FlushTexts, () => GetSelectedTableCells(table), fillHex, a => PushAction(a, page))) return;" }),
+                "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsFill(FlushTexts, () => GetSelectedTableCells(table), fillHex, a => PushAction(a, page))) return;" },
+                new[] { ("TableOps.SetSelectedCellsFill(", 1) }),
             ("border", "public void TableSetSelectedCellsBorder(ShapeElement table, string? borderHex, float? borderWidth)", new[] {
-                "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsBorder(FlushTexts, () => GetSelectedTableCells(table), borderHex, borderWidth, a => PushAction(a, page))) return;" }),
+                "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsBorder(FlushTexts, () => GetSelectedTableCells(table), borderHex, borderWidth, a => PushAction(a, page))) return;" },
+                new[] { ("TableOps.SetSelectedCellsBorder(", 1) }),
             ("undo", "public void Undo()", new[] {
-                "var act = UndoManager.PeekUndo; bool touchesText = act?.TouchesText ?? true; TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts); UndoManager.Undo(_page);" }),
+                "var act = UndoManager.PeekUndo; bool touchesText = act?.TouchesText ?? true; TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts); UndoManager.Undo(_page);" },
+                new[] { ("TableOps.FlushBeforeUndoRedo(", 1), ("UndoManager.Undo(", 1) }),
             ("redo", "public void Redo()", new[] {
-                "var act = UndoManager.PeekRedo; bool touchesText = act?.TouchesText ?? true; TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts); UndoManager.Redo(_page);" }),
+                "var act = UndoManager.PeekRedo; bool touchesText = act?.TouchesText ?? true; TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts); UndoManager.Redo(_page);" },
+                new[] { ("TableOps.FlushBeforeUndoRedo(", 1), ("UndoManager.Redo(", 1) }),
             ("disarm", "private void FlushAndDisarmTexts()", new[] {
-                "FlushTexts(releasing: true); _textLayer.Children.Clear(); _textUi.Clear(); _textReached.Clear(); _textTouched.Clear(); _trimRefused.Clear(); ActiveTextBox = null; LastTextBox = null;" }),
+                "FlushTexts(releasing: true); _textLayer.Children.Clear(); _textUi.Clear(); _textReached.Clear(); _textTouched.Clear(); _trimRefused.Clear(); ActiveTextBox = null; LastTextBox = null;" },
+                new[] { ("FlushTexts(", 1), ("_textUi.Clear(", 1) }),
             ("selcells", "public List<TextElement> GetSelectedTableCells(ShapeElement table)", new[] {
-                "return TableOps.ResolveSelectedTableCells(table, _selTexts, activeText);" }),
+                "return TableOps.ResolveSelectedTableCells(table, _selTexts, activeText);" },
+                new[] { ("TableOps.ResolveSelectedTableCells(", 1) }),
             ("textui", "private void BuildTextUi(TextElement t)", new[] {
                 "bool isHeaderCell = TableOps.IsHeaderCell(_page, t); if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk); box.FontWeight = isHeaderCell ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;",
-                "TableOps.ClearStaleTextSelectionOnFocus(_selTexts, t);" }),
+                "TableOps.ClearStaleTextSelectionOnFocus(_selTexts, t);" },
+                new[] { ("TableOps.IsHeaderCell(", 1), ("TableOps.ClearStaleTextSelectionOnFocus(", 1) }),
             ("draw", "private void DrawTextElement(CanvasDrawingSession ds, TextElement t)", new[] {
                 "FontWeight = TableOps.IsHeaderCell(_page, t) ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal, WordWrapping = CanvasWordWrapping.Wrap",
-                "var runLines = TableOps.ParseCellRuns(_page, t, size, font);" }),
+                "var runLines = TableOps.ParseCellRuns(_page, t, size, font);" },
+                new[] { ("TableOps.IsHeaderCell(", 1), ("TableOps.ParseCellRuns(", 1) }),
             ("thumb", "public static byte[]? RenderPageThumbnail(", new[] {
-                "FontSize = 16f, FontWeight = TableOps.IsHeaderCell(page, t) ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal }, (float)Math.Max(24, t.Width), 4000);" }),
+                "FontSize = 16f, FontWeight = TableOps.IsHeaderCell(page, t) ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal }, (float)Math.Max(24, t.Width), 4000);" },
+                new[] { ("TableOps.IsHeaderCell(", 1) }),
             ("vector", "public async Task<PdfVectorPage?> BuildVectorPageAsync(double marginPx)", new[] {
-                "var logical = TableOps.ParseCellRuns(_page, t, 16f, \"Lora\");" }),
+                "var logical = TableOps.ParseCellRuns(_page, t, 16f, \"Lora\");" },
+                new[] { ("TableOps.ParseCellRuns(", 1) }),
             ("rebuild", "public void RebuildTextLayer()", new[] {
-                "if (_page == null) return; TableOps.HealDuplicateTextIds(_page);" }),
+                "if (_page == null) return; TableOps.HealDuplicateTextIds(_page);" },
+                new[] { ("TableOps.HealDuplicateTextIds(", 1) }),
             ("load", "public void LoadPage(NotePage page)", new[] {
-                "try { TableOps.HealDuplicateTextIds(page);" }),
+                "try { TableOps.HealDuplicateTextIds(page);" },
+                new[] { ("TableOps.HealDuplicateTextIds(", 1) }),
             ("selrow", "public void SelectTableRow(ShapeElement table, int row)", new[] {
-                "TableOps.SelectTableRowCells(_page, table, row, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });" }),
+                "TableOps.SelectTableRowCells(_page, table, row, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });" },
+                new[] { ("TableOps.SelectTableRowCells(", 1) }),
             ("selcol", "public void SelectTableColumn(ShapeElement table, int col)", new[] {
-                "TableOps.SelectTableColumnCells(_page, table, col, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });" }),
+                "TableOps.SelectTableColumnCells(_page, table, col, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });" },
+                new[] { ("TableOps.SelectTableColumnCells(", 1) }),
         };
 
     public static List<string> Failures(string inkSurface, out int methods, out int statements)
@@ -52,14 +69,23 @@ internal static class SourceCheck
         methods = Wiring.Length;
         statements = Wiring.Sum(w => w.Expect.Length);
         var fails = new List<string>();
-        foreach (var (id, method, expect) in Wiring)
+        foreach (var (id, method, expect, calls) in Wiring)
         {
-            string? body = MethodBodyNormalised(inkSurface, method);
-            if (body == null) { fails.Add(id + ":method-not-found-or-ambiguous"); continue; }
+            string? body = MethodBodyNormalised(inkSurface, method, out string? bodyErr);
+            if (body == null) { fails.Add(id + ":" + (bodyErr ?? "method-not-found-or-ambiguous")); continue; }
             foreach (var e in expect)
             {
                 int n = CountOccurrences(body, e);
-                if (n != 1) fails.Add($"{id}:{n}x");
+                if (n != 1) { fails.Add($"{id}:{n}x"); continue; }
+                int pos = body.IndexOf(e, StringComparison.Ordinal);
+                if (HasEnclosingConditional(body, pos))
+                    fails.Add($"{id}:enclosed-in-conditional");
+            }
+            foreach (var (call, wantCount) in calls)
+            {
+                int actual = CountOccurrences(body, call);
+                if (actual != wantCount)
+                    fails.Add($"{id}:call-{call}:{actual}x(want-{wantCount}x)");
             }
         }
         return fails;
@@ -72,17 +98,176 @@ internal static class SourceCheck
         return n;
     }
 
+    /// <summary>True when <paramref name="matchIndex"/> inside a normalised method body sits inside
+    /// an enclosing <c>if</c>, <c>else</c>, <c>while</c>, or <c>for</c> block or unbraced conditional.</summary>
+    internal static bool HasEnclosingConditional(string body, int matchIndex)
+    {
+        var blockIsCond = new Stack<bool>();
+        bool pendingCond = false;
+        int i = 0;
+        while (i < matchIndex)
+        {
+            char c = body[i];
+            if (c == '"')
+            {
+                bool verbatim = (i > 0 && body[i - 1] == '@') || (i > 1 && body[i - 1] == '$' && body[i - 2] == '@');
+                for (i++; i < matchIndex; i++)
+                {
+                    if (!verbatim && body[i] == '\\' && i + 1 < matchIndex) { i++; continue; }
+                    if (body[i] == '"')
+                    {
+                        if (verbatim && i + 1 < matchIndex && body[i + 1] == '"') { i++; continue; }
+                        break;
+                    }
+                }
+                i++;
+                continue;
+            }
+            if (c == '\'')
+            {
+                i++;
+                if (i < matchIndex && body[i] == '\\') i += 2; else i++;
+                while (i < matchIndex && body[i] != '\'') i++;
+                i++;
+                continue;
+            }
+            if (char.IsLetter(c) || c == '_')
+            {
+                int start = i;
+                while (i < matchIndex && (char.IsLetterOrDigit(body[i]) || body[i] == '_')) i++;
+                string word = body[start..i];
+                if (word is "if" or "while" or "for")
+                {
+                    // Skip the condition parentheses (...)
+                    int j = i;
+                    while (j < matchIndex && body[j] == ' ') j++;
+                    if (j < matchIndex && body[j] == '(')
+                    {
+                        int pd = 0;
+                        while (j < matchIndex)
+                        {
+                            char pc = body[j];
+                            if (pc == '"')
+                            {
+                                bool verbatim = (j > 0 && body[j - 1] == '@') || (j > 1 && body[j - 1] == '$' && body[j - 2] == '@');
+                                for (j++; j < matchIndex; j++)
+                                {
+                                    if (!verbatim && body[j] == '\\' && j + 1 < matchIndex) { j++; continue; }
+                                    if (body[j] == '"')
+                                    {
+                                        if (verbatim && j + 1 < matchIndex && body[j + 1] == '"') { j++; continue; }
+                                        break;
+                                    }
+                                }
+                                j++;
+                                continue;
+                            }
+                            if (pc == '\'')
+                            {
+                                j++;
+                                if (j < matchIndex && body[j] == '\\') j += 2; else j++;
+                                while (j < matchIndex && body[j] != '\'') j++;
+                                j++;
+                                continue;
+                            }
+                            if (pc == '(') pd++;
+                            else if (pc == ')' && --pd == 0) { j++; break; }
+                            j++;
+                        }
+                        i = j;
+                        pendingCond = true;
+                        continue;
+                    }
+                }
+                else if (word == "else")
+                {
+                    pendingCond = true;
+                }
+                continue;
+            }
+            if (c == '{')
+            {
+                blockIsCond.Push(pendingCond);
+                pendingCond = false;
+                i++;
+                continue;
+            }
+            if (c == '}')
+            {
+                if (blockIsCond.Count > 0) blockIsCond.Pop();
+                pendingCond = false;
+                i++;
+                continue;
+            }
+            if (c == ';')
+            {
+                pendingCond = false;
+                i++;
+                continue;
+            }
+            i++;
+        }
+        return pendingCond || blockIsCond.Any(x => x);
+    }
+
+    internal static string? MethodBodyNormalised(string src, string signature)
+        => MethodBodyNormalised(src, signature, out _);
+
     /// <summary>Body of the one method that starts with <paramref name="signature"/>, braces included,
     /// comments removed, whitespace collapsed to single spaces. Null when the signature is missing,
-    /// not unique, or the body cannot be scanned.</summary>
-    internal static string? MethodBodyNormalised(string src, string signature)
+    /// not unique, enclosed in a preprocessor <c>#if</c>, contains any preprocessor directive line,
+    /// or the body cannot be scanned.</summary>
+    internal static string? MethodBodyNormalised(string src, string signature, out string? error)
     {
+        error = null;
         int at = src.IndexOf(signature, StringComparison.Ordinal);
-        if (at < 0 || src.IndexOf(signature, at + 1, StringComparison.Ordinal) >= 0) return null;
+        if (at < 0 || src.IndexOf(signature, at + 1, StringComparison.Ordinal) >= 0)
+        {
+            error = "method-not-found-or-ambiguous";
+            return null;
+        }
+        // Reject if an unclosed #if encloses the method itself
+        int ppDepth = 0;
+        bool lineStart = true;
+        for (int p = 0; p < at; p++)
+        {
+            char c = src[p];
+            if (c == '/' && p + 1 < at && src[p + 1] == '/') { while (p < at && src[p] != '\n') p++; lineStart = true; continue; }
+            if (c == '/' && p + 1 < at && src[p + 1] == '*') { int e = src.IndexOf("*/", p + 2, StringComparison.Ordinal); if (e < 0 || e >= at) break; p = e + 1; lineStart = false; continue; }
+            if (c == '"')
+            {
+                bool verbatim = (p > 0 && src[p - 1] == '@') || (p > 1 && src[p - 1] == '$' && src[p - 2] == '@');
+                for (p++; p < at; p++)
+                {
+                    if (!verbatim && src[p] == '\\' && p + 1 < at) { p++; continue; }
+                    if (src[p] == '"') { if (verbatim && p + 1 < at && src[p + 1] == '"') { p++; continue; } break; }
+                }
+                lineStart = false; continue;
+            }
+            if (c == '\'') { p++; if (p < at && src[p] == '\\') p += 2; else p++; while (p < at && src[p] != '\'') p++; lineStart = false; continue; }
+            if (lineStart && c == '#')
+            {
+                int ds = p + 1;
+                while (ds < at && src[ds] is ' ' or '\t') ds++;
+                int de = ds;
+                while (de < at && char.IsLetter(src[de])) de++;
+                string dir = src[ds..de];
+                if (dir == "if") ppDepth++;
+                else if (dir == "endif" && ppDepth > 0) ppDepth--;
+                while (p < at && src[p] != '\n') p++;
+                lineStart = true;
+                continue;
+            }
+            if (c == '\n') lineStart = true;
+            else if (c is not (' ' or '\t' or '\r')) lineStart = false;
+        }
+        if (ppDepth > 0) { error = "enclosed-in-preprocessor"; return null; }
+
         int open = src.IndexOf('{', at + signature.Length);
-        if (open < 0) return null;
+        if (open < 0) { error = "no-body"; return null; }
         var sb = new StringBuilder();
         int depth = 0;
+        bool atLineStart = false;
         for (int i = open; i < src.Length; i++)
         {
             char c = src[i];
@@ -90,14 +275,16 @@ internal static class SourceCheck
             {
                 while (i < src.Length && src[i] != '\n') i++;
                 sb.Append(' ');
+                atLineStart = true;
                 continue;
             }
             if (c == '/' && i + 1 < src.Length && src[i + 1] == '*')
             {
                 int e = src.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                if (e < 0) return null;
+                if (e < 0) { error = "unclosed-comment"; return null; }
                 i = e + 1;
                 sb.Append(' ');
+                atLineStart = false;
                 continue;
             }
             if (c == '"')
@@ -114,6 +301,7 @@ internal static class SourceCheck
                         break;
                     }
                 }
+                atLineStart = false;
                 continue;
             }
             if (c == '\'')
@@ -122,16 +310,24 @@ internal static class SourceCheck
                 if (j < src.Length && src[j] == '\\') j += 2;
                 else j++;
                 while (j < src.Length && src[j] != '\'') j++;
-                if (j >= src.Length) return null;
+                if (j >= src.Length) { error = "unclosed-char"; return null; }
                 sb.Append(src, i, j - i + 1);
                 i = j;
+                atLineStart = false;
                 continue;
             }
+            if (atLineStart && c == '#')
+            {
+                error = "preprocessor-directive";
+                return null;
+            }
+            if (c == '\n') atLineStart = true;
+            else if (c is not (' ' or '\t' or '\r')) atLineStart = false;
             sb.Append(c);
             if (c == '{') depth++;
             else if (c == '}' && --depth == 0) break;
         }
-        if (depth != 0) return null;
+        if (depth != 0) { error = "unbalanced-braces"; return null; }
         return Regex.Replace(sb.ToString(), @"\s+", " ").Trim();
     }
 }
