@@ -1297,13 +1297,14 @@ internal static class Program
             a.Rtf = TableOps.PrependPlainToRtf(a.Rtf, "Pre ")!;
             u.Undo(p);
             var runs = RtfRunParser.Parse(a.Rtf, 16f, "Lora").SelectMany(l => l).ToList();
-            bool preNotBold = runs.Any(r => r.Text.StartsWith("Pre") && !r.Bold);
+            bool preNotBold = runs.Any(r => r.Text.StartsWith("Pre") && !r.Bold && Math.Abs(r.Size - 16f) < 0.01f);
             bool boldKept = runs.Any(r => r.Text == "Bold" && r.Bold);
             bool redKept = runs.Any(r => r.Text == "plain" && r.Colour == "#C81E1E");
-            Check("[8d] F4: typing 'Pre ' at the start of a merged cell then Undo keeps A1's bold and red formatting intact (R11)",
-                Plain(a) == "Pre Bold plain" && Plain(b) == "Beta" && preNotBold && boldKept && redKept &&
+            bool paraFirst = a.Rtf.IndexOf(@"\pard\sl300\slmult1", StringComparison.Ordinal) < a.Rtf.IndexOf("Pre ", StringComparison.Ordinal);
+            Check("[8d] F4: typing 'Pre ' at the start of a merged cell then Undo keeps A1's bold, red, size and paragraph order intact (R11)",
+                Plain(a) == "Pre Bold plain" && Plain(b) == "Beta" && preNotBold && boldKept && redKept && paraFirst &&
                 TableOps.PrependPlainToRtf("plain", "Pre ") == null && TableOps.PrependPlainToRtf(null, "Pre ") == null,
-                $"a={Esc(Plain(a))} pre={!preNotBold} bold={boldKept} red={redKept}");
+                $"a={Esc(Plain(a))} pre={preNotBold} bold={boldKept} red={redKept} paraFirst={paraFirst}");
         }
 
         // ---------------- 8e: F3 & picture ruling: skip {\pict} and \binN in readers, keep pictures across merge/Undo/Redo/save/copy/export ----------------
@@ -1520,6 +1521,16 @@ internal static class Program
                 string.Concat(runsNoDeff.Select(r => r.Text)) == "\u041F\u0440" &&
                 runsNoDeff[0].Font == "Caller",
                 $"to={Esc(TableOps.RtfToPlainText(noDeff))} rrp={Esc(string.Concat(runsNoDeff.Select(r => r.Text)))}");
+
+            // N7 (C14): safety check refuses rich merge when cell 1's unclosed top-level charset switch would corrupt cell 2's bytes
+            string c14a = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}{\f1\fnil\fcharset204 Lora;}}\pard\f0\fs32 a\f1\'cf}";
+            string c14b = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}\pard\fs32 caf\'e9\par}";
+            var e14a = new TextElement { Rtf = c14a, TableRow = 0, TableCol = 0 };
+            var e14b = new TextElement { Rtf = c14b, TableRow = 0, TableCol = 1 };
+            string mergedC14 = TableOps.BuildMergedRtf(new[] { e14a, e14b }, e14a, "Lora");
+            Check("[8h] N7: plain-reading safety check refuses a rich merge whose reading disagrees (C14) and falls back cleanly to 'aП café'",
+                TableOps.RtfToPlainText(mergedC14) == "a\u041F caf\u00E9",
+                Esc(TableOps.RtfToPlainText(mergedC14)));
         }
     }
 
