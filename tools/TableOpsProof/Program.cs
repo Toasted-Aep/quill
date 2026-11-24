@@ -1305,6 +1305,93 @@ internal static class Program
                 TableOps.PrependPlainToRtf("plain", "Pre ") == null && TableOps.PrependPlainToRtf(null, "Pre ") == null,
                 $"a={Esc(Plain(a))} pre={!preNotBold} bold={boldKept} red={redKept}");
         }
+
+        // ---------------- 8e: F3 & picture ruling: skip {\pict} and \binN in readers, keep pictures across merge/Undo/Redo/save/copy/export ----------------
+        {
+            const string hexPng = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489";
+            string picCellRtf =
+                "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}}\r\n" +
+                "{\\colortbl ;\\red20\\green20\\blue19;}\r\n" +
+                "\\viewkind4\\uc1 \\pard\\sl300\\slmult1\\cf1\\f0\\fs32 pic {\\pict\\pngblip\\picw10\\pich10 " + hexPng + "}x\\par\r\n}";
+            string picOnlyRtf =
+                "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}}\r\n" +
+                "\\viewkind4\\uc1 \\pard\\f0\\fs32 {\\pict\\pngblip\\picw10\\pich10 " + hexPng + "}\\par\r\n}";
+            string binRtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 a\bin4 {x}yb{\*\blob\bin3 z}w}c\par}";
+            string twoParaRtf =
+                "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}}\r\n" +
+                "{\\colortbl ;\\red20\\green20\\blue19;}\r\n" +
+                "\\viewkind4\\uc1 \\pard\\sl300\\slmult1\\cf1\\f0\\fs32 \\b L1\\b0\\par\r\nL2\\par\r\n}";
+
+            // Readers skip {\pict} and \binN cleanly
+            string rpPic = TableOps.RtfToPlainText(picCellRtf);
+            string rrPic = string.Concat(RtfRunParser.Parse(picCellRtf, 16f, "Lora").SelectMany(l => l).Select(r => r.Text));
+            string rpBin = TableOps.RtfToPlainText(binRtf);
+            string rrBin = string.Concat(RtfRunParser.Parse(binRtf, 16f, "Lora").SelectMany(l => l).Select(r => r.Text));
+            Check("[8e] F3: RtfToPlainText and RtfRunParser skip {\\pict ...} and \\binN data (no hex or binary payload leaked)",
+                rpPic == "pic x" && rrPic == "pic x" && !rpPic.Contains("89504e47") && !rrPic.Contains("89504e47") &&
+                rpBin == "abc" && rrBin == "abc",
+                $"pic={Esc(rpPic)}/{Esc(rrPic)} bin={Esc(rpBin)}/{Esc(rrBin)}");
+
+            // Image cell merged with one-line cell and with two-paragraph cell, Undo, Redo, save/reload, CloneAsFreeBox, SVG/PDF export
+            var (p, t, _) = BuildTablePage(1, 2);
+            var c0 = p.Texts.Single(x => x.TableCol == 0);
+            var c1 = p.Texts.Single(x => x.TableCol == 1);
+            c0.Rtf = picCellRtf;
+            c1.Rtf = twoParaRtf;
+            var u = new UndoRedoManager();
+            TableOps.MergeCells(p, t, new[] { c0, c1 }, u, "Lora");
+            string mergedRtf = c0.Rtf;
+            bool hasPict = mergedRtf.Contains(@"{\pict") && mergedRtf.Contains(hexPng);
+            string mergedPlain = TableOps.RtfToPlainText(mergedRtf);
+            var reloaded = SaveAndReloadPage(p);
+            var rc0 = reloaded.Texts.Single(x => x.Id == c0.Id);
+            var clone = c0.CloneAsFreeBox();
+
+            const string face = "QuillNoSuchFace";
+            var runs = TableOps.ParseCellRuns(p, c0, 16f, face);
+            var texts = runs.Where(l => l.Count > 0)
+                .Select(l => { var adj = l.Select(r => r with { Font = face }).ToList(); return new PdfVectorText((float)c0.X, (float)c0.Y, 16f, "#141413", string.Concat(adj.Select(r => r.Text)), face, adj); })
+                .ToList();
+            var vp = new PdfVectorPage(600, 400, 0, 0, "#FAF9F5", new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(), texts);
+            string svg = HtmlSvgExporter.PageToSvg(vp);
+            byte[] pdf = PdfExporter.CreateVector(new[] { vp });
+            string rawPdf = Encoding.Latin1.GetString(pdf);
+            string pdfStream = "";
+            var mm = Regex.Match(rawPdf, "obj\n<< /Length (\\d+) /Filter /FlateDecode >>\nstream\n");
+            if (mm.Success)
+            {
+                using var src = new MemoryStream(pdf, mm.Index + mm.Length, int.Parse(mm.Groups[1].Value));
+                using var z = new ZLibStream(src, CompressionMode.Decompress);
+                using var o = new MemoryStream();
+                z.CopyTo(o);
+                pdfStream = Encoding.Latin1.GetString(o.ToArray());
+            }
+            u.Undo(p);
+            bool undoExact = c0.Rtf == picCellRtf && c1.Rtf == twoParaRtf;
+            u.Redo(p);
+            bool redoExact = c0.Rtf == mergedRtf;
+            Check("[8e] F3: image cell + two-paragraph cell merge keeps {\\pict} across merge, Undo, Redo, save/reload, CloneAsFreeBox, and emits zero hex in SVG/PDF exports",
+                hasPict && mergedPlain == "pic x L1\nL2" && rc0.Rtf == mergedRtf && clone.Rtf == mergedRtf &&
+                !svg.Contains("89504e47") && !pdfStream.Contains("89504e47") && svg.Contains(">pic x ") && svg.Contains(">L1<") &&
+                undoExact && redoExact,
+                $"pict={hasPict} plain={Esc(mergedPlain)} save={rc0.Rtf == mergedRtf} clone={clone.Rtf == mergedRtf} svgHex={svg.Contains("89504e47")} pdfHex={pdfStream.Contains("89504e47")} u={undoExact} r={redoExact}");
+
+            // Picture-only cell merged with text cell, plus append/prepend Undo keeps picture intact
+            var (p2, t2, _) = BuildTablePage(1, 2);
+            var po0 = p2.Texts.Single(x => x.TableCol == 0);
+            var po1 = p2.Texts.Single(x => x.TableCol == 1);
+            po0.Rtf = picOnlyRtf;
+            po1.Rtf = TableOps.PlainTextToRtf("Beta", "Lora");
+            var u2 = new UndoRedoManager();
+            TableOps.MergeCells(p2, t2, new[] { po0, po1 }, u2, "Lora");
+            bool poMergedHasPict = po0.Rtf.Contains(@"{\pict") && TableOps.RtfToPlainText(po0.Rtf).Trim() == "Beta";
+            po0.Rtf = TableOps.AppendPlainToRtf(po0.Rtf, " Tail")!;
+            u2.Undo(p2);
+            bool poUndoAppendHasPict = po0.Rtf.Contains(@"{\pict") && TableOps.RtfToPlainText(po0.Rtf).Trim() == "Tail" && TableOps.RtfToPlainText(po1.Rtf) == "Beta";
+            Check("[8e] F3: picture-only cell merged with text cell keeps {\\pict} on merge and through typing+Undo",
+                poMergedHasPict && poUndoAppendHasPict,
+                $"merged={poMergedHasPict} undoAppend={poUndoAppendHasPict} po0={Esc(TableOps.RtfToPlainText(po0.Rtf))}");
+        }
     }
 
 

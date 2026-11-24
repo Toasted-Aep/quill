@@ -21,6 +21,7 @@ public static class TableOps
         CellMergeAction.MergeRtfHook = BuildMergedRtf;
         CellMergeAction.AppendPlainHook = AppendPlainToRtf;
         CellMergeAction.PrependPlainHook = PrependPlainToRtf;
+        CellMergeAction.HasPictureHook = HasPicture;
     }
 
     public static Encoding EncodingFromCharset(int fcharset) => fcharset switch
@@ -133,28 +134,28 @@ public static class TableOps
             if (c == '{')
             {
                 FlushPendingBytes();
-                bool skippedHeader = false;
-                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
+                bool skippedHeader = IsRtfPictGroup(rtf, i, rtf.Length) ||
+                                     IsRtfWordGroup(rtf, i, rtf.Length, "{\\nonshppict");
+                if (!skippedHeader)
                 {
-                    if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
+                    foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
                     {
-                        int depth = 0;
-                        for (; i < rtf.Length; i++)
+                        if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
                         {
-                            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
-                            {
-                                i++;
-                                continue;
-                            }
-                            if (rtf[i] == '{') depth++;
-                            else if (rtf[i] == '}' && --depth == 0) break;
+                            skippedHeader = true;
+                            break;
                         }
-                        skippedHeader = true;
-                        break;
                     }
                 }
-                if (!skippedHeader)
+                if (skippedHeader)
+                {
+                    int ge = RtfGroupEnd(rtf, i);
+                    i = ge >= 0 ? ge : rtf.Length - 1;
+                }
+                else
+                {
                     fontStack.Push(currentFontIdx);
+                }
                 continue;
             }
             if (c == '}')
@@ -247,6 +248,10 @@ public static class TableOps
                     case "fs" when !sizeFound && int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int hp) && hp > 4:
                         fontSize = hp / 2f;
                         sizeFound = true;
+                        break;
+                    case "bin":
+                        if (int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int bn) && bn > 0)
+                            i = Math.Min(rtf.Length - 1, i + bn);
                         break;
                     case "u" when int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int uc):
                         RecordActiveBodyFont();
@@ -530,9 +535,41 @@ public static class TableOps
     }
 
     private static bool IsRtfPictGroup(string s, int at, int limit)
-        => at + 6 <= limit &&
-           string.CompareOrdinal(s, at, "{\\pict", 0, 6) == 0 &&
-           (at + 6 == limit || !char.IsAsciiLetter(s[at + 6]));
+        => IsRtfWordGroup(s, at, limit, "{\\pict");
+
+    private static bool IsRtfWordGroup(string s, int at, int limit, string prefix)
+        => at + prefix.Length <= limit &&
+           string.CompareOrdinal(s, at, prefix, 0, prefix.Length) == 0 &&
+           (at + prefix.Length == limit || !char.IsAsciiLetter(s[at + prefix.Length]));
+
+    /// <summary>True when <paramref name="rtf"/> contains an inline RTF picture group (<c>{\pict ...}</c>)
+    /// inside its body (including <c>{\*\shppict{\pict ...}}</c>).</summary>
+    public static bool HasPicture(string? rtf)
+    {
+        if (SplitRtfBodySpan(rtf) is not var (bodyStart, end)) return false;
+        string s = rtf!;
+        for (int i = bodyStart; i < end; i++)
+        {
+            if (s[i] == '\\' && i + 1 < end)
+            {
+                if (s[i + 1] is '{' or '}' or '\\') { i++; continue; }
+                if (i + 4 <= end && string.CompareOrdinal(s, i + 1, "bin", 0, 3) == 0 &&
+                    (i + 4 == end || !char.IsAsciiLetter(s[i + 4])))
+                {
+                    int j = i + 4;
+                    if (j < end && s[j] == '-') j++;
+                    int ds = j;
+                    while (j < end && char.IsAsciiDigit(s[j])) j++;
+                    int n = j > ds && int.TryParse(s.AsSpan(i + 4, j - (i + 4)), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? Math.Max(0, v) : 0;
+                    if (j < end && s[j] == ' ') j++;
+                    i = Math.Min(end - 1, j + n - 1);
+                    continue;
+                }
+            }
+            if (s[i] == '{' && IsRtfPictGroup(s, i, end)) return true;
+        }
+        return false;
+    }
 
     private static bool IsSkippedBodyGroup(string s, int at, int limit)
     {
@@ -564,23 +601,31 @@ public static class TableOps
             .OrderBy(c => c.TableRow)
             .ThenBy(c => c.TableCol)
             .ToList();
-        var nonEmpty = new List<(TextElement Cell, string Plain, float FontSize, string FontFamily)>();
+        var nonEmpty = new List<(TextElement Cell, string Plain, float FontSize, string FontFamily, bool HasPict)>();
         foreach (var c in ordered)
         {
             bool hasFontTbl = !string.IsNullOrEmpty(c.Rtf) && c.Rtf.Contains("{\\fonttbl", StringComparison.Ordinal);
             string plain = RtfToPlainText(c.Rtf, out float cellFs, out string cellFont).Trim();
-            if (!string.IsNullOrWhiteSpace(plain))
-                nonEmpty.Add((c, plain, cellFs, hasFontTbl ? cellFont : fontFamily));
+            bool hasPict = HasPicture(c.Rtf);
+            if (!string.IsNullOrWhiteSpace(plain) || hasPict)
+                nonEmpty.Add((c, plain, cellFs, hasFontTbl ? cellFont : fontFamily, hasPict));
         }
         if (nonEmpty.Count > 1)
         {
-            string joined = string.Join(" ", nonEmpty.Select(p => p.Plain));
-            // Owner ruling 2026-11-23 (merge style): every cell keeps its own bold, italic,
-            // colour and links. The rich join is accepted only when the engine-free
-            // plain-text reading of it is exactly the plain join; any doubt falls back
-            // to the flat join below, which never loses a word.
-            string? rich = TryBuildRichMerge(nonEmpty.Select(p => p.Cell).ToList());
-            if (rich != null && string.Equals(RtfToPlainText(rich), joined, StringComparison.Ordinal))
+            string expectedRichPlain = string.Join(" ", nonEmpty.Select(p => p.Plain));
+            string joined = string.Join(" ", nonEmpty.Where(p => p.Plain.Length > 0).Select(p => p.Plain));
+            bool anyPict = nonEmpty.Any(p => p.HasPict);
+            var richInputs = anyPict
+                ? nonEmpty.Select(p =>
+                    !string.IsNullOrEmpty(p.Cell.Rtf) && p.Cell.Rtf.StartsWith(@"{\rtf", StringComparison.Ordinal)
+                        ? p.Cell
+                        : new TextElement { Rtf = PlainTextToRtf(p.Plain, p.FontFamily, p.FontSize) }).ToList()
+                : nonEmpty.Select(p => p.Cell).ToList();
+            // Owner ruling 2026-11-23 (merge style & pictures): every cell keeps its own bold, italic,
+            // colour, links and inline pictures. The rich join is accepted only when the engine-free
+            // plain-text reading of it matches the expected join; any doubt falls back to the flat join.
+            string? rich = TryBuildRichMerge(richInputs);
+            if (rich != null && string.Equals(RtfToPlainText(rich), expectedRichPlain, StringComparison.Ordinal))
                 return rich;
             string chosenFont = string.IsNullOrWhiteSpace(nonEmpty[0].FontFamily) ? fontFamily : nonEmpty[0].FontFamily;
             return PlainTextToRtf(joined, chosenFont, nonEmpty[0].FontSize);
@@ -598,7 +643,7 @@ public static class TableOps
     // tables and wraps each later cell in its own group so a trailing format
     // can never leak into the next cell.
     // ------------------------------------------------------------------
-    private enum RtfTokKind { Open, Close, Word, Symbol, Hex, Text }
+    private enum RtfTokKind { Open, Close, Word, Symbol, Hex, Text, Pict, Bin }
 
     private readonly record struct RtfTok(RtfTokKind Kind, string Name, int Param, bool HasParam, bool Delim, string Raw);
 
@@ -710,7 +755,21 @@ public static class TableOps
         {
             char c = s[i];
             if (c is '\r' or '\n') continue;
-            if (c == '{') { list.Add(new RtfTok(RtfTokKind.Open, "", 0, false, false, "{")); continue; }
+            if (c == '{')
+            {
+                if (IsRtfPictGroup(s, i, s.Length))
+                {
+                    int ge = RtfGroupEnd(s, i);
+                    if (ge >= 0)
+                    {
+                        list.Add(new RtfTok(RtfTokKind.Pict, "pict", 0, false, false, s[i..(ge + 1)]));
+                        i = ge;
+                        continue;
+                    }
+                }
+                list.Add(new RtfTok(RtfTokKind.Open, "", 0, false, false, "{"));
+                continue;
+            }
             if (c == '}') { list.Add(new RtfTok(RtfTokKind.Close, "", 0, false, false, "}")); continue; }
             if (c != '\\')
             {
@@ -747,6 +806,14 @@ public static class TableOps
             bool spaceDelim = k < s.Length && s[k] == ' ';
             bool nlDelim = k < s.Length && s[k] is '\r' or '\n';
             bool delim = spaceDelim || nlDelim;
+            if (name == "bin")
+            {
+                int dataStart = k + (spaceDelim ? 1 : 0);
+                int dataEnd = Math.Min(s.Length, dataStart + Math.Max(0, param));
+                list.Add(new RtfTok(RtfTokKind.Bin, name, param, has, spaceDelim, s[i..dataEnd]));
+                i = dataEnd - 1;
+                continue;
+            }
             list.Add(new RtfTok(RtfTokKind.Word, name, param, has, delim, s[i..k] + (delim ? " " : "")));
             i = k + (spaceDelim ? 1 : 0) - 1;
         }
@@ -761,6 +828,7 @@ public static class TableOps
     {
         RtfTokKind.Text => !IsBlankText(t),
         RtfTokKind.Hex => true,
+        RtfTokKind.Pict => true,
         RtfTokKind.Word => RtfVisibleWords.Contains(t.Name),
         RtfTokKind.Symbol => t.Name is "{" or "}" or "\\" or "~" or "_",
         _ => false

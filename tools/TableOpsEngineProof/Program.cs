@@ -998,6 +998,61 @@ internal static class Program
             Check("[E8.multi] F1(b): 3- and 4-cell rich merges (X2, X4, X5, X7, font-end, S1, S3) all use the rich join, keep every format/link/script, and Undo byte-exact",
                 ok == multiCases.Length, $"{ok}/{multiCases.Length} {string.Join("; ", notes)}");
         }
+
+        // F3 & picture ruling: real WinUIEdit InsertImage cell merged with one-line cell and two-paragraph cell, Undo, Redo, save/reload, CloneAsFreeBox, SVG/PDF exports
+        {
+            var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+            var imgDoc = Typed("pic x");
+            var ras = new MemoryStream(png).AsRandomAccessStream();
+            imgDoc.GetRange(4, 4).InsertImage(10, 10, 8, VerticalCharacterAlignment.Baseline, "img", ras);
+            string imgRtf = Rtf(imgDoc);
+            Check("[E8.pict.src] F3: WinUIEdit InsertImage produces a {\\pict ...} group with PNG hex, skipped by readers",
+                imgRtf.Contains(@"{\pict") && imgRtf.Contains("89504e47") &&
+                TableOps.RtfToPlainText(imgRtf) == "pic x" &&
+                string.Concat(RtfRunParser.Parse(imgRtf, 16f, "Lora").SelectMany(l => l).Select(r => r.Text)) == "pic x",
+                $"hasPict={imgRtf.Contains(@"{\pict")} rdr={Esc(TableOps.RtfToPlainText(imgRtf))}");
+
+            var oneLine = Typed("Beta");
+            var twoPara = Typed("L1\rL2");
+            twoPara.GetRange(0, 2).CharacterFormat.Bold = FormatEffect.On;
+
+            foreach (var (tag, otherDoc, wantEng, wantReader) in new[]
+            {
+                ("one-line", oneLine, "pic \uFFFCx Beta", "pic x Beta"),
+                ("two-para", twoPara, "pic \uFFFCx L1\nL2", "pic x L1\nL2"),
+            })
+            {
+                var (p, t, c) = Table(1, 2);
+                c[0, 0].Rtf = imgRtf;
+                c[0, 1].Rtf = Rtf(otherDoc);
+                var s = new Surface(p); s.Rebuild();
+                s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+                string merged = c[0, 0].Rtf;
+                string eng = LoadedPlain(merged);
+                string rdr = TableOps.RtfToPlainText(merged);
+                var runs = TableOps.ParseCellRuns(p, c[0, 0], 16f, "Lora");
+                string runPlain = string.Join("\n", runs.Select(l => string.Concat(l.Select(r => r.Text))));
+                var reloaded = SaveReload(p);
+                var rc = reloaded.Texts.Single(x => x.Id == c[0, 0].Id);
+                var clone = c[0, 0].CloneAsFreeBox();
+                var texts = runs.Where(l => l.Count > 0)
+                    .Select(l => { var adj = l.Select(r => r with { Font = "QuillNoSuchFace" }).ToList(); return new PdfVectorText((float)c[0, 0].X, (float)c[0, 0].Y, 16f, "#141413", string.Concat(adj.Select(r => r.Text)), "QuillNoSuchFace", adj); })
+                    .ToList();
+                var vp = new PdfVectorPage(600, 400, 0, 0, "#FAF9F5", new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(), texts);
+                string svg = HtmlSvgExporter.PageToSvg(vp);
+                byte[] pdf = PdfExporter.CreateVector(new[] { vp });
+                string pdfRaw = Encoding.Latin1.GetString(pdf);
+                s.Undo();
+                bool undoPict = c[0, 0].Rtf.Contains(@"{\pict") && LoadedPlain(c[0, 0].Rtf) == "pic \uFFFCx";
+                s.Redo();
+                bool redoPict = c[0, 0].Rtf.Contains(@"{\pict") && LoadedPlain(c[0, 0].Rtf) == wantEng;
+                bool noHex = !eng.Contains("89504e47") && !rdr.Contains("89504e47") && !runPlain.Contains("89504e47") && !svg.Contains("89504e47") && !pdfRaw.Contains("89504e47");
+                Check($"[E8.pict.{tag}] F3: engine InsertImage cell merged with {tag} cell keeps {{\\pict}} (rich path), survives Undo/Redo/save/CloneAsFreeBox, and emits zero hex in readers/SVG/PDF",
+                    merged.Contains(@"{\pict") && eng == wantEng && rdr == wantReader && noHex &&
+                    rc.Rtf == merged && clone.Rtf == merged && undoPict && redoPict,
+                    $"pict={merged.Contains(@"{\pict")} eng={Esc(eng)} rdr={Esc(rdr)} noHex={noHex} u={undoPict} r={redoPict}");
+            }
+        }
     }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)

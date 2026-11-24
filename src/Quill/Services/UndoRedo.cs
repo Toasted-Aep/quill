@@ -1429,6 +1429,7 @@ public class CellMergeAction : IPageAction
     public delegate string? AppendPlainDelegate(string? rtf, string plain);
     public static AppendPlainDelegate? AppendPlainHook;
     public static AppendPlainDelegate? PrependPlainHook;
+    public static Func<string?, bool>? HasPictureHook;
 
     static CellMergeAction()
     {
@@ -1532,17 +1533,18 @@ public class CellMergeAction : IPageAction
         string plainTo = ExtractPlain(toRtf, out _, out _);
         string plainFrom = ExtractPlain(fromRtf, out float sizeFrom, out string fontFrom);
 
-        if (plainNow == plainTo)
+        if (plainNow == plainTo && (HasPictureHook == null || HasPictureHook(currentRtf) == HasPictureHook(toRtf)))
         {
             _cell.Rtf = fromRtf;
             return;
         }
 
         bool hasFrom = !string.IsNullOrEmpty(fromRtf);
+        bool hasFromContent = !string.IsNullOrEmpty(plainFrom) || HasPictureHook?.Invoke(fromRtf) == true;
         string font = hasFrom && !string.IsNullOrEmpty(fontFrom) ? fontFrom : (!string.IsNullOrEmpty(fontNow) ? fontNow : "Lora");
         float size = hasFrom && sizeFrom > 0 ? sizeFrom : (sizeNow > 0 ? sizeNow : 16f);
 
-        if (string.IsNullOrEmpty(plainTo))
+        if (string.IsNullOrEmpty(plainTo) && HasPictureHook?.Invoke(toRtf) != true)
         {
             _cell.Rtf = currentRtf;
         }
@@ -1550,8 +1552,8 @@ public class CellMergeAction : IPageAction
         {
             string diff = plainNow.Substring(plainTo.Length);
             // Typing appended to the merged cell goes back onto the END of the first
-            // cell's own document, so that cell keeps the bold, colour and links it had.
-            if (!string.IsNullOrEmpty(plainFrom) && AppendPlainHook?.Invoke(fromRtf, diff) is { } kept)
+            // cell's own document, so that cell keeps the bold, colour, links and pictures it had.
+            if (hasFromContent && AppendPlainHook?.Invoke(fromRtf, diff) is { } kept)
             {
                 _cell.Rtf = kept;
                 return;
@@ -1562,7 +1564,7 @@ public class CellMergeAction : IPageAction
         else if (plainNow.EndsWith(plainTo, StringComparison.Ordinal))
         {
             string diff = plainNow.Substring(0, plainNow.Length - plainTo.Length);
-            if (!string.IsNullOrEmpty(plainFrom) && PrependPlainHook?.Invoke(fromRtf, diff) is { } kept)
+            if (hasFromContent && PrependPlainHook?.Invoke(fromRtf, diff) is { } kept)
             {
                 _cell.Rtf = kept;
                 return;

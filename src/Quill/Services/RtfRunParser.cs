@@ -82,28 +82,28 @@ public static class RtfRunParser
             if (c == '{')
             {
                 FlushPendingBytes();
-                // header groups carry no body text: skip them whole
-                bool skipped = false;
-                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
+                // header, ignorable and picture groups carry no body text: skip them whole
+                bool skipped = IsWordGroup(rtf, i, "{\\pict") || IsWordGroup(rtf, i, "{\\nonshppict");
+                if (!skipped)
                 {
-                    if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
+                    foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
                     {
-                        int depth = 0;
-                        for (; i < rtf.Length; i++)
+                        if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
                         {
-                            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
-                            {
-                                i++;
-                                continue;
-                            }
-                            if (rtf[i] == '{') depth++;
-                            else if (rtf[i] == '}' && --depth == 0) break;
+                            skipped = true;
+                            break;
                         }
-                        skipped = true;
-                        break;
                     }
                 }
-                if (!skipped) { Flush(); stack.Push(fmt); }
+                if (skipped)
+                {
+                    int ge = SkipGroupEnd(rtf, i);
+                    i = ge >= 0 ? ge : rtf.Length - 1;
+                }
+                else
+                {
+                    Flush(); stack.Push(fmt);
+                }
                 continue;
             }
             if (c == '}')
@@ -197,6 +197,10 @@ public static class RtfRunParser
                         // \plain resets CHARACTER formatting, colour included.
                         Flush(); fmt.Bold = false; fmt.Italic = false; fmt.Colour = null;
                         break;
+                    case "bin":
+                        if (int.TryParse(num, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int bn) && bn > 0)
+                            i = Math.Min(rtf.Length - 1, i + bn);
+                        break;
                     case "u":
                         if (int.TryParse(num, out int uc))
                         {
@@ -220,6 +224,39 @@ public static class RtfRunParser
 
         Normalise(lines);
         return lines;
+    }
+
+    private static bool IsWordGroup(string s, int at, string prefix)
+        => at + prefix.Length <= s.Length &&
+           string.CompareOrdinal(s, at, prefix, 0, prefix.Length) == 0 &&
+           (at + prefix.Length == s.Length || !char.IsAsciiLetter(s[at + prefix.Length]));
+
+    private static int SkipGroupEnd(string s, int at)
+    {
+        int depth = 0;
+        for (int i = at; i < s.Length; i++)
+        {
+            if (s[i] == '\\' && i + 1 < s.Length)
+            {
+                char next = s[i + 1];
+                if (next is '{' or '}' or '\\') { i++; continue; }
+                if (i + 4 <= s.Length && string.CompareOrdinal(s, i + 1, "bin", 0, 3) == 0 &&
+                    (i + 4 == s.Length || !char.IsAsciiLetter(s[i + 4])))
+                {
+                    int j = i + 4;
+                    if (j < s.Length && s[j] == '-') j++;
+                    int ds = j;
+                    while (j < s.Length && char.IsAsciiDigit(s[j])) j++;
+                    int n = j > ds && int.TryParse(s.AsSpan(i + 4, j - (i + 4)), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int v) ? Math.Max(0, v) : 0;
+                    if (j < s.Length && s[j] == ' ') j++;
+                    i = Math.Min(s.Length - 1, j + n - 1);
+                    continue;
+                }
+            }
+            if (s[i] == '{') depth++;
+            else if (s[i] == '}' && --depth == 0) return i;
+        }
+        return -1;
     }
 
     /// <summary>The document's <c>\deffN</c> index read from the header (the text
