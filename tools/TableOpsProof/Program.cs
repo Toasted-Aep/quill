@@ -1245,6 +1245,31 @@ internal static class Program
                 hasBold1 && hasItalic2 && hasRed2 && hasBoldM1 && hasGreenM2,
                 $"rich={rich != null} same={merged == rich} plain={Esc(plain)} b1={hasBold1} i2={hasItalic2} r2={hasRed2} bm1={hasBoldM1} gm2={hasGreenM2}");
         }
+
+        // ---------------- 8b: F1(b) per-cell separator for 3+ cells when cell 1 ends in a bare control word ----------------
+        {
+            string boldEnd = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}{\colortbl ;\red20\green20\blue19;}\pard\sl300\slmult1\cf1\b\f0\fs32 Bold\b0\par}";
+            string redCell = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}{\colortbl ;\red200\green30\blue30;}\pard\cf1\f0\fs32 Red\par}";
+            string goCell = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}{\colortbl ;\red20\green20\blue19;}\pard\cf1\f0\fs32 go\par}";
+            string fourCell = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}{\colortbl ;\red0\green128\blue0;}\pard\cf1\i\f0\fs32 four\i0\par}";
+            var cs = new[]
+            {
+                new TextElement { Rtf = boldEnd, TableRow = 0, TableCol = 0 },
+                new TextElement { Rtf = redCell, TableRow = 0, TableCol = 1 },
+                new TextElement { Rtf = goCell, TableRow = 0, TableCol = 2 },
+                new TextElement { Rtf = fourCell, TableRow = 0, TableCol = 3 },
+            };
+            string? rich = TableOps.TryBuildRichMerge(cs);
+            string merged = TableOps.BuildMergedRtf(cs, cs[0], "Lora");
+            string plain = TableOps.RtfToPlainText(merged);
+            var runs = RtfRunParser.Parse(merged, 16f, "Lora").SelectMany(l => l).ToList();
+            bool hasBold = runs.Any(r => r.Text == "Bold" && r.Bold);
+            bool hasRed = runs.Any(r => r.Text == "Red" && r.Colour == "#C81E1E");
+            bool hasGreenItalic = runs.Any(r => r.Text == "four" && r.Italic && r.Colour == "#008000");
+            Check("[8b] F1(b): 4-cell merge starting with bare \\b0 uses single spaces after each '}' group, keeps rich join and every cell's formatting",
+                rich != null && merged == rich && plain == "Bold Red go four" && hasBold && hasRed && hasGreenItalic,
+                $"rich={rich != null} same={merged == rich} plain={Esc(plain)} b={hasBold} r={hasRed} gi={hasGreenItalic}");
+        }
     }
 
 

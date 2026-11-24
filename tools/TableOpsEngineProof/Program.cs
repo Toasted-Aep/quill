@@ -862,6 +862,64 @@ internal static class Program
             Check("[E8.paragraphs] F1(a): multi-paragraph engine cells with per-paragraph bold/italic/colour (X3, X3b, W2, W1) use the rich join, match engine text and format counts, and Undo byte-exact",
                 ok == cases.Length, $"{ok}/{cases.Length} {string.Join("; ", notes)}");
         }
+
+        // F1(b): 3- and 4-cell rich merges where cell 1 ends in bold, a link, another font, another script, or reload-and-edit (X2, X4, X5, X7, S1, S3)
+        {
+            var re = Load(Rtf(Typed("Alpha")));
+            string st = Story(re);
+            int at = st.Length; while (at > 0 && st[at - 1] == '\r') at--;
+            re.GetRange(at, at).Text = "!";
+
+            var boldCell = Typed("Bold");
+            boldCell.GetRange(0, 4).CharacterFormat.Bold = FormatEffect.On;
+            var redCell = Typed("Red");
+            redCell.GetRange(0, 3).CharacterFormat.ForegroundColor = WColor.FromArgb(255, 200, 30, 30);
+            var linkCell = Typed("see link");
+            try { linkCell.GetRange(4, 8).Link = "\"https://example.com/x\""; } catch { }
+            var segoeCell = Typed("Alpha seg");
+            segoeCell.GetRange(6, 9).CharacterFormat.Name = "Segoe UI";
+
+            var multiCases = new (string Name, RichEditTextDocument[] Docs, bool HasLink)[]
+            {
+                ("X2 reloaded-edited + Beta + Gamma", new[] { re, Typed("Beta"), Typed("Gamma") }, false),
+                ("X4 bold + Red + go", new[] { boldCell, redCell, Typed("go") }, false),
+                ("X5 link + Beta + Gamma", new[] { linkCell, Typed("Beta"), Typed("Gamma") }, true),
+                ("X7 2x2 of bold cells", new[] { boldCell, boldCell, boldCell, boldCell }, false),
+                ("Xfont Segoe-end + Red + Gamma", new[] { segoeCell, redCell, Typed("Gamma") }, false),
+                ("S1 Turkish + Cyrillic + Greek + Japanese", new[] { Typed("\u00D6\u011Frenci \u015F\u0131k \u0131\u0130"), Typed("\u0420\u0443\u0441\u0441\u043A\u0438\u0439 \u0442\u0435\u043A\u0441\u0442"), Typed("\u0395\u03BB\u03BB\u03B7\u03BD\u03B9\u03BA\u03AC \u03B1\u03B2\u03B3"), Typed("\u65E5\u672C\u8A9E\u306E\u30C6\u30AD\u30B9\u30C8") }, false),
+                ("S3 Chinese + Korean + Arabic + Hebrew", new[] { Typed("\u4E2D\u6587\u7B80\u4F53\u5B57"), Typed("\uD55C\uAD6D\uC5B4"), Typed("\u0645\u0631\u062D\u0628\u0627"), Typed("\u05E9\u05DC\u05D5\u05DD") }, false),
+            };
+
+            int ok = 0;
+            var notes = new List<string>();
+            foreach (var (name, docs, hasLink) in multiCases)
+            {
+                var rtfs = docs.Select(Rtf).ToArray();
+                var fmts = docs.Select(Fmt).ToArray();
+                var (page, table, c) = Table(1, docs.Length);
+                for (int i = 0; i < docs.Length; i++) c[0, i].Rtf = rtfs[i];
+                var list = Enumerable.Range(0, docs.Length).Select(i => c[0, i]).ToList();
+                var richTry = TableOps.TryBuildRichMerge(list);
+                var u = new UndoRedoManager();
+                TableOps.MergeCells(page, table, list, u, "Lora");
+                string merged = c[0, 0].Rtf;
+                bool usedRich = richTry != null && merged == richTry;
+                string wantReader = string.Join(" ", rtfs.Select(r => TableOps.RtfToPlainText(r).Trim()));
+                string gotReader = TableOps.RtfToPlainText(merged);
+                string wantEngine = string.Join(" ", docs.Select(d => Plain(d).Trim()));
+                string gotEngine = LoadedPlain(merged);
+                var fm = Fmt(Load(merged));
+                bool counts = hasLink
+                    ? merged.Contains("HYPERLINK \"https://example.com/x\"") && gotEngine == wantEngine
+                    : gotEngine == wantEngine && fm.Bold == fmts.Sum(x => x.Bold) && fm.Italic == fmts.Sum(x => x.Italic) && fm.Coloured == fmts.Sum(x => x.Coloured);
+                u.Undo(page);
+                bool undoExact = Enumerable.Range(0, docs.Length).All(i => c[0, i].Rtf == rtfs[i]);
+                if (usedRich && gotReader == wantReader && counts && undoExact) ok++;
+                else notes.Add($"{name}: rich={usedRich} rdr={Esc(gotReader)}/{Esc(wantReader)} eng={Esc(gotEngine)}/{Esc(wantEngine)} fm={fm} undo={undoExact}");
+            }
+            Check("[E8.multi] F1(b): 3- and 4-cell rich merges (X2, X4, X5, X7, font-end, S1, S3) all use the rich join, keep every format/link/script, and Undo byte-exact",
+                ok == multiCases.Length, $"{ok}/{multiCases.Length} {string.Join("; ", notes)}");
+        }
     }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)

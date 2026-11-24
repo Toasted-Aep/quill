@@ -684,28 +684,49 @@ public static class TableOps
                 if (mapped != baseDeff)
                     sb.Append("\\f").Append(mapped.ToString(CultureInfo.InvariantCulture)).Append(' ');
             }
+            RtfTok? lastEmitted = null;
+            bool needDelim = false;
             foreach (var t in trimmed)
             {
                 if (t.Kind == RtfTokKind.Word)
                 {
-                    if (p > 0 && RtfParagraphWords.Contains(t.Name)) continue;
+                    if (p > 0 && RtfParagraphWords.Contains(t.Name))
+                    {
+                        if (lastEmitted is { Kind: RtfTokKind.Word, Delim: false })
+                            needDelim = true;
+                        continue;
+                    }
+                    needDelim = false;
                     if (t.HasParam && t.Name == "f")
                     {
                         sb.Append("\\f").Append(MapFont(t.Param).ToString(CultureInfo.InvariantCulture));
                         if (t.Delim) sb.Append(' ');
+                        lastEmitted = t;
                         continue;
                     }
                     if (t.HasParam && RtfColourWords.Contains(t.Name))
                     {
                         sb.Append('\\').Append(t.Name).Append(MapColour(t.Param).ToString(CultureInfo.InvariantCulture));
                         if (t.Delim) sb.Append(' ');
+                        lastEmitted = t;
                         continue;
                     }
                 }
+                else
+                {
+                    if (needDelim && t.Kind == RtfTokKind.Text)
+                        sb.Append(' ');
+                    needDelim = false;
+                }
                 sb.Append(t.Raw);
+                lastEmitted = t;
             }
-            if (p == 0) sepNeedsExtra = trimmed[^1].Kind == RtfTokKind.Word && !trimmed[^1].Delim;
-            if (p > 0) sb.Append('}');
+            if (p > 0)
+            {
+                sb.Append('}');
+                lastEmitted = new RtfTok(RtfTokKind.Close, "", 0, false, false, "}");
+            }
+            sepNeedsExtra = lastEmitted is { Kind: RtfTokKind.Word, Delim: false };
             outBody.Append(sb);
         }
 
