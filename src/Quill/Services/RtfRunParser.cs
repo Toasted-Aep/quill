@@ -28,6 +28,7 @@ public static class RtfRunParser
         /// the box's answer". Null is the whole of the pre-41 behaviour, so a run
         /// that names no colour still comes out exactly as it did.</summary>
         public string? Colour;
+        public int Uc;
     }
 
     /// <summary>Paragraphs of runs. An empty inner list is a blank line: it still
@@ -47,6 +48,7 @@ public static class RtfRunParser
         // document header, before the font table, so a body text that happens to
         // spell "\deff3" (escaped as \\deff3) cannot be mistaken for it.
         var fmt = new Fmt { Size = defaultSize, FontIdx = DefaultFontIndex(rtf) };
+        fmt.Uc = 1;
         var stack = new Stack<Fmt>();
         var pendingBytes = new List<byte>();
         var sb = new StringBuilder();
@@ -54,7 +56,7 @@ public static class RtfRunParser
         void FlushPendingBytes()
         {
             if (pendingBytes.Count == 0) return;
-            int cs = fontsWithCharset.TryGetValue(fmt.FontIdx, out var fe) ? fe.Charset : 0;
+            int cs = fontsWithCharset.TryGetValue(fmt.FontIdx >= 0 ? fmt.FontIdx : 0, out var fe) ? fe.Charset : 0;
             sb.Append(EncodingFromCharset(cs).GetString(pendingBytes.ToArray()));
             pendingBytes.Clear();
         }
@@ -197,6 +199,9 @@ public static class RtfRunParser
                         // \plain resets CHARACTER formatting, colour included.
                         Flush(); fmt.Bold = false; fmt.Italic = false; fmt.Colour = null;
                         break;
+                    case "uc":
+                        if (int.TryParse(num, out int ucn) && ucn >= 0) fmt.Uc = ucn;
+                        break;
                     case "bin":
                         if (int.TryParse(num, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int bn) && bn > 0)
                             i = Math.Min(rtf.Length - 1, i + bn);
@@ -205,10 +210,14 @@ public static class RtfRunParser
                         if (int.TryParse(num, out int uc))
                         {
                             sb.Append(uc < 0 ? (char)(uc + 65536) : (char)uc);
-                            if (i + 1 < rtf.Length)
+                            for (int skip = 0; skip < fmt.Uc && i + 1 < rtf.Length; skip++)
                             {
                                 if (i + 4 < rtf.Length && rtf[i + 1] == '\\' && rtf[i + 2] == '\'')
                                     i += 4;
+                                else if (i + 2 < rtf.Length && rtf[i + 1] == '\\' && (rtf[i + 2] is '{' or '}' or '\\'))
+                                    i += 2;
+                                else if (rtf[i + 1] is '{' or '}')
+                                    break;
                                 else
                                     i++;   // skip the '?' substitute
                             }
@@ -542,20 +551,8 @@ public static class RtfRunParser
     private static Dictionary<int, string> ParseFontTable(string rtf)
     {
         var map = new Dictionary<int, string>();
-        int at = rtf.IndexOf("{\\fonttbl", StringComparison.Ordinal);
-        if (at < 0) return map;
-
-        int depth = 0, end = -1;
-        for (int i = at; i < rtf.Length; i++)
-        {
-            if (rtf[i] == '{') depth++;
-            else if (rtf[i] == '}' && --depth == 0) { end = i; break; }
-        }
-        if (end < 0) return map;
-
-        foreach (Match m in Regex.Matches(rtf[at..end], @"\\f(\d+)[^;]*?\s([^;\\{}]+);"))
-            if (int.TryParse(m.Groups[1].Value, out int idx))
-                map[idx] = m.Groups[2].Value.Trim();
+        foreach (var kv in ParseFontTableWithCharset(rtf))
+            map[kv.Key] = kv.Value.Family;
         return map;
     }
 
@@ -589,26 +586,65 @@ public static class RtfRunParser
         int at = rtf.IndexOf("{\\fonttbl", StringComparison.Ordinal);
         if (at < 0) return map;
 
-        int depth = 0, end = -1;
-        for (int i = at; i < rtf.Length; i++)
-        {
-            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
-            {
-                i++;
-                continue;
-            }
-            if (rtf[i] == '{') depth++;
-            else if (rtf[i] == '}' && --depth == 0) { end = i; break; }
-        }
+        int end = SkipGroupEnd(rtf, at);
         if (end < 0) return map;
 
-        foreach (Match m in Regex.Matches(rtf[at..end], @"\\f(\d+)([^;]*?)\s([^;\\{}]+);"))
+        int i = at + "{\\fonttbl".Length;
+        while (i < end)
         {
-            if (!int.TryParse(m.Groups[1].Value, out int idx)) continue;
-            int charset = 0;
-            var csMatch = Regex.Match(m.Groups[2].Value, @"\\fcharset(\d+)");
-            if (csMatch.Success) int.TryParse(csMatch.Groups[1].Value, out charset);
-            map[idx] = (m.Groups[3].Value.Trim(), charset);
+            if (rtf[i] == '\\' && i + 2 < end && rtf[i + 1] == 'f' && char.IsAsciiDigit(rtf[i + 2]))
+            {
+                int ds = i + 2, de = ds;
+                while (de < end && char.IsAsciiDigit(rtf[de])) de++;
+                if (!int.TryParse(rtf.AsSpan(ds, de - ds), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int idx))
+                {
+                    i = de;
+                    continue;
+                }
+                i = de;
+                if (i < end && rtf[i] == ' ') i++;
+                int charset = 0;
+                var name = new StringBuilder();
+                while (i < end)
+                {
+                    char c = rtf[i];
+                    if (c == ';') { i++; break; }
+                    if (c == '}') break;
+                    if (c == '{')
+                    {
+                        int ge = SkipGroupEnd(rtf, i);
+                        i = ge >= 0 && ge < end ? ge + 1 : end;
+                        continue;
+                    }
+                    if (c is '\r' or '\n') { i++; continue; }
+                    if (c == '\\')
+                    {
+                        if (i + 1 >= end) break;
+                        char next = rtf[i + 1];
+                        if (next is '{' or '}' or '\\') { name.Append(next); i += 2; continue; }
+                        if (!char.IsAsciiLetter(next)) { i += 2; continue; }
+                        int ws = i + 1, wi = ws;
+                        while (wi < end && char.IsAsciiLetter(rtf[wi])) wi++;
+                        string word = rtf[ws..wi];
+                        int ns = wi;
+                        if (wi < end && rtf[wi] == '-') wi++;
+                        while (wi < end && char.IsAsciiDigit(rtf[wi])) wi++;
+                        string num = rtf[ns..wi];
+                        if (wi < end && rtf[wi] == ' ') wi++;
+                        if (word == "fcharset" && int.TryParse(num, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int cs))
+                            charset = cs;
+                        i = wi;
+                        continue;
+                    }
+                    name.Append(c);
+                    i++;
+                }
+                string family = name.ToString().Trim();
+                if (family.Length > 0)
+                    map[idx] = (family, charset);
+                continue;
+            }
+            i++;
         }
         return map;
     }

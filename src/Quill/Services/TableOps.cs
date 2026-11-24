@@ -54,28 +54,65 @@ public static class TableOps
         int at = rtf.IndexOf("{\\fonttbl", StringComparison.Ordinal);
         if (at < 0) return map;
 
-        int depth = 0, end = -1;
-        for (int i = at; i < rtf.Length; i++)
-        {
-            if (rtf[i] == '\\' && i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
-            {
-                i++;
-                continue;
-            }
-            if (rtf[i] == '{') depth++;
-            else if (rtf[i] == '}' && --depth == 0) { end = i; break; }
-        }
+        int end = RtfGroupEnd(rtf, at);
         if (end < 0) return map;
 
-        foreach (Match m in Regex.Matches(rtf[at..end], @"\\f(\d+)([^;]*?)\s([^;\\{}]+);"))
+        int i = at + "{\\fonttbl".Length;
+        while (i < end)
         {
-            if (!int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
+            if (rtf[i] == '\\' && i + 2 < end && rtf[i + 1] == 'f' && char.IsAsciiDigit(rtf[i + 2]))
+            {
+                int ds = i + 2, de = ds;
+                while (de < end && char.IsAsciiDigit(rtf[de])) de++;
+                if (!int.TryParse(rtf.AsSpan(ds, de - ds), NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
+                {
+                    i = de;
+                    continue;
+                }
+                i = de;
+                if (i < end && rtf[i] == ' ') i++;
+                int charset = 0;
+                var name = new StringBuilder();
+                while (i < end)
+                {
+                    char c = rtf[i];
+                    if (c == ';') { i++; break; }
+                    if (c == '}') break;
+                    if (c == '{')
+                    {
+                        int ge = RtfGroupEnd(rtf, i);
+                        i = ge >= 0 && ge < end ? ge + 1 : end;
+                        continue;
+                    }
+                    if (c is '\r' or '\n') { i++; continue; }
+                    if (c == '\\')
+                    {
+                        if (i + 1 >= end) break;
+                        char next = rtf[i + 1];
+                        if (next is '{' or '}' or '\\') { name.Append(next); i += 2; continue; }
+                        if (!char.IsAsciiLetter(next)) { i += 2; continue; }
+                        int ws = i + 1, wi = ws;
+                        while (wi < end && char.IsAsciiLetter(rtf[wi])) wi++;
+                        string word = rtf[ws..wi];
+                        int ns = wi;
+                        if (wi < end && rtf[wi] == '-') wi++;
+                        while (wi < end && char.IsAsciiDigit(rtf[wi])) wi++;
+                        string num = rtf[ns..wi];
+                        if (wi < end && rtf[wi] == ' ') wi++;
+                        if (word == "fcharset" && int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int cs))
+                            charset = cs;
+                        i = wi;
+                        continue;
+                    }
+                    name.Append(c);
+                    i++;
+                }
+                string family = name.ToString().Trim();
+                if (family.Length > 0)
+                    map[idx] = (family, charset);
                 continue;
-            int charset = 0;
-            var csMatch = Regex.Match(m.Groups[2].Value, @"\\fcharset(\d+)");
-            if (csMatch.Success)
-                int.TryParse(csMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out charset);
-            map[idx] = (m.Groups[3].Value.Trim(), charset);
+            }
+            i++;
         }
         return map;
     }
@@ -101,7 +138,8 @@ public static class TableOps
         int defaultFontIdx = Math.Max(0, RtfRunParser.DefaultFontIndex(rtf));
 
         int currentFontIdx = defaultFontIdx;
-        var fontStack = new Stack<int>();
+        int ucCount = 1;
+        var fontStack = new Stack<(int FontIdx, int Uc)>();
         string? firstBodyCharset0Font = null;
         string? firstBodyFont = null;
         var pendingBytes = new List<byte>();
@@ -154,7 +192,7 @@ public static class TableOps
                 }
                 else
                 {
-                    fontStack.Push(currentFontIdx);
+                    fontStack.Push((currentFontIdx, ucCount));
                 }
                 continue;
             }
@@ -162,7 +200,7 @@ public static class TableOps
             {
                 FlushPendingBytes();
                 if (fontStack.Count > 0)
-                    currentFontIdx = fontStack.Pop();
+                    (currentFontIdx, ucCount) = fontStack.Pop();
                 continue;
             }
             if (c == '\\')
@@ -249,6 +287,9 @@ public static class TableOps
                         fontSize = hp / 2f;
                         sizeFound = true;
                         break;
+                    case "uc" when int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ucn) && ucn >= 0:
+                        ucCount = ucn;
+                        break;
                     case "bin":
                         if (int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int bn) && bn > 0)
                             i = Math.Min(rtf.Length - 1, i + bn);
@@ -256,10 +297,14 @@ public static class TableOps
                     case "u" when int.TryParse(num, NumberStyles.Integer, CultureInfo.InvariantCulture, out int uc):
                         RecordActiveBodyFont();
                         sb.Append(uc < 0 ? (char)(uc + 65536) : (char)uc);
-                        if (i + 1 < rtf.Length)
+                        for (int skip = 0; skip < ucCount && i + 1 < rtf.Length; skip++)
                         {
                             if (i + 4 < rtf.Length && rtf[i + 1] == '\\' && rtf[i + 2] == '\'')
                                 i += 4;
+                            else if (i + 2 < rtf.Length && rtf[i + 1] == '\\' && (rtf[i + 2] is '{' or '}' or '\\'))
+                                i += 2;
+                            else if (rtf[i + 1] is '{' or '}')
+                                break;
                             else
                                 i++;
                         }

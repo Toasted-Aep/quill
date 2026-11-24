@@ -1075,6 +1075,25 @@ internal static class Program
                     $"pict={merged.Contains(@"{\pict")} eng={Esc(eng)} rdr={Esc(rdr)} noHex={noHex} u={undoPict} r={redoPict}");
             }
         }
+
+        // F8, F9, F10 on WinUIEdit: C26 (glued font name), C2/C3 (\uc0/\uc2), C27 (no \deff) match the engine exactly
+        {
+            char bs = (char)92;
+            var segDoc = Typed("Alpha seg");
+            segDoc.GetRange(6, 9).CharacterFormat.Name = "Segoe UI";
+            string glued = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}{\f1\fnil\fcharset204Arial;}}\pard\f1\fs32 \'cf\'f0\'e8\'e2\'e5\'f2\par}";
+            string mergedC26 = TableOps.BuildMergedRtf(new[] { new TextElement { Rtf = Rtf(segDoc), TableCol = 0 }, new TextElement { Rtf = glued, TableCol = 1 } }, new TextElement { Rtf = Rtf(segDoc) }, "Lora");
+            string uc0 = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\uc0\pard\f0\fs32 A" + bs + "u1046 B\\par}";
+            string uc2 = @"{\rtf1\ansi\deff0\uc2{\fonttbl{\f0 Lora;}}\pard\f0\fs32 a" + bs + @"u12354\'82\'a0b\par}";
+            string noDeff = @"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset204 Arial;}}\pard\fs32 \'cf\'f0\par}";
+            Check("[E8.minors] F8/F9/F10: C26 glued font name merge, C2/C3 \\uc0/\\uc2, and C27 no-\\deff all agree across WinUIEdit, RtfToPlainText and RtfRunParser",
+                LoadedPlain(mergedC26) == "Alpha seg \u041F\u0440\u0438\u0432\u0435\u0442" &&
+                LoadedPlain(uc0) == "A\u0416B" && TableOps.RtfToPlainText(uc0) == "A\u0416B" &&
+                LoadedPlain(uc2) == "a\u3042b" && TableOps.RtfToPlainText(uc2) == "a\u3042b" &&
+                LoadedPlain(noDeff) == "\u041F\u0440" &&
+                string.Concat(RtfRunParser.Parse(noDeff, 16f, "Lora").SelectMany(l => l).Select(r => r.Text)) == "\u041F\u0440",
+                $"c26={Esc(LoadedPlain(mergedC26))} uc0={Esc(LoadedPlain(uc0))} uc2={Esc(LoadedPlain(uc2))} c27={Esc(LoadedPlain(noDeff))}");
+        }
     }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)

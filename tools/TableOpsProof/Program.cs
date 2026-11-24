@@ -1096,8 +1096,8 @@ internal static class Program
             Check("[7m] ...and a body text that spells '\\deff3' (escaped) does not change the default font, in either reader",
                 TableOps.RtfToPlainText(body) == @"\deff3 " + "\u015F" &&
                 string.Concat(RtfRunParser.Parse(body, 16f, "F").SelectMany(l => l).Select(r => r.Text)) == @"\deff3 " + "\u015F");
-            Check("[7m] ...a \\'xx before any \\f with no \\deff still decodes as code page 1252 and uses the caller's font",
-                string.Concat(RtfRunParser.Parse(@"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset238 A;}}\'ba\par}", 16f, "Caller").SelectMany(l => l).Select(r => r.Text)) == "\u00BA" &&
+            Check("[7m] ...a \\'xx before any \\f with no \\deff decodes through font 0's code page (F10) while keeping the caller's font",
+                string.Concat(RtfRunParser.Parse(@"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset238 A;}}\'ba\par}", 16f, "Caller").SelectMany(l => l).Select(r => r.Text)) == "\u015F" &&
                 RtfRunParser.Parse(@"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset238 A;}}\'ba\par}", 16f, "Caller")[0][0].Font == "Caller");
         }
         {
@@ -1454,6 +1454,72 @@ internal static class Program
             var mwFails = TableOpsSourceCheck.SourceCheck.MainWindowPadlockFailures(mwSrc);
             Check("[8g] Padlock: MainWindow context menu disables Delete row/column and Merge selected cells on a locked table with the existing locked-shape message",
                 mwFails.Count == 0, string.Join("; ", mwFails));
+        }
+
+        // ---------------- 8h: Minors (N5, N6, F8 glued font names, F9 \ucN, F10 RtfRunParser font-0 code page) ----------------
+        {
+            // N5: cell 1 keeps its paragraph words (\pard\qc\sl300\slmult1); cell 2's paragraph words (\qr\sl480) are stripped
+            string p1 = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}\pard\qc\sl300\slmult1\f0\fs32 First\par}";
+            string p2 = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}\pard\qr\sl480\slmult1\f0\fs32 Second\par}";
+            string? richN5 = TableOps.TryBuildRichMerge(new[] { new TextElement { Rtf = p1 }, new TextElement { Rtf = p2 } });
+            Check("[8h] N5: rich merge keeps cell 1's paragraph formatting (\\pard\\qc\\sl300\\slmult1) and drops cell 2's (\\qr\\sl480)",
+                richN5 != null && richN5.Contains(@"\pard\qc\sl300\slmult1") && !richN5.Contains(@"\qr") && !richN5.Contains(@"\sl480"),
+                richN5 ?? "(null)");
+
+            // N6: later cell relies on its own \deff1 (no \f in body) -> mapped != baseDeff emits \f1 inside its group
+            string cA = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}\pard\f0\fs32 Alpha\par}";
+            string cB = @"{\rtf1\ansi\deff1{\fonttbl{\f0\fnil\fcharset0 Lora;}{\f1\fnil\fcharset204 Arial;}}\pard\fs32 \'cf\'f0\par}";
+            var eA = new TextElement { Rtf = cA, TableRow = 0, TableCol = 0 };
+            var eB = new TextElement { Rtf = cB, TableRow = 0, TableCol = 1 };
+            string? richN6 = TableOps.TryBuildRichMerge(new[] { eA, eB });
+            string mergedN6 = TableOps.BuildMergedRtf(new[] { eA, eB }, eA, "Lora");
+            Check("[8h] N6: rich merge switches to later cell's mapped \\deff font when mapped != baseDeff (C13: Cyrillic 'Пр' kept on rich path)",
+                richN6 != null && mergedN6 == richN6 && TableOps.RtfToPlainText(mergedN6) == "Alpha \u041F\u0440" &&
+                string.Concat(RtfRunParser.Parse(mergedN6, 16f, "Lora").SelectMany(l => l).Select(r => r.Text)) == "Alpha \u041F\u0440",
+                $"same={mergedN6 == richN6} plain={Esc(TableOps.RtfToPlainText(mergedN6))}");
+
+            // F8 (C26, C15): glued font name (\fcharset204Arial;) and panose/falt font entry parsed in both readers and rich merge
+            string glued = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}{\f1\fnil\fcharset204Arial;}}\pard\f1\fs32 \'cf\'f0\'e8\'e2\'e5\'f2\par}";
+            string segoeFirst = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}{\f1\fnil\fcharset0 Segoe UI;}}\pard\f0\fs32 Alpha \f1 seg\f0\par}";
+            var g0 = new TextElement { Rtf = segoeFirst, TableRow = 0, TableCol = 0 };
+            var g1 = new TextElement { Rtf = glued, TableRow = 0, TableCol = 1 };
+            string mergedC26 = TableOps.BuildMergedRtf(new[] { g0, g1 }, g0, "Lora");
+            var fMapGlued = TableOps.ParseFontTableWithCharset(glued);
+            var fMapRrp = RtfRunParser.ParseFontTableWithCharset(glued);
+            string panose = @"{\rtf1\ansi\deff0{\fonttbl{\f0\froman\fcharset204\fprq2{\*\panose 02020603050405020304}{\*\falt Times}Times New Roman;}}\pard\f0\fs32 \'cf\'f0\'e8\par}";
+            var fMapPanose = TableOps.ParseFontTableWithCharset(panose);
+            bool hasPanose = fMapPanose.TryGetValue(0, out var fe0p);
+            Check("[8h] F8: font-table entries with glued names (\\fcharset204Arial;) and panose/falt groups parse cleanly in both readers and rich merge (C26, C15)",
+                fMapGlued.TryGetValue(1, out var fe1) && fe1.Family == "Arial" && fe1.Charset == 204 &&
+                fMapRrp.TryGetValue(1, out var fe1r) && fe1r.Family == "Arial" && fe1r.Charset == 204 &&
+                hasPanose && fe0p.Family == "Times New Roman" && fe0p.Charset == 204 &&
+                TableOps.RtfToPlainText(glued) == "\u041F\u0440\u0438\u0432\u0435\u0442" &&
+                TableOps.RtfToPlainText(mergedC26) == "Alpha seg \u041F\u0440\u0438\u0432\u0435\u0442" &&
+                mergedC26.Contains("{\\f2\\fnil\\fcharset204 Arial;}"),
+                $"glued={Esc(TableOps.RtfToPlainText(glued))} merged={Esc(TableOps.RtfToPlainText(mergedC26))} panose={fe0p}");
+
+            // F9 (C2, C3): \uc0 and \uc2 honoured in both RtfToPlainText and RtfRunParser
+            char bs = (char)92;
+            string uc0 = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\uc0\pard\f0\fs32 A" + bs + "u1046 B\\par}";
+            string uc2 = @"{\rtf1\ansi\deff0\uc2{\fonttbl{\f0 Lora;}}\pard\f0\fs32 a" + bs + @"u12354\'82\'a0b\par}";
+            string ucGroup = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 {\uc0 " + bs + "u1046 B}" + bs + @"u1046?C\par}";
+            Check("[8h] F9: \\uc0, \\uc2 and group-scoped \\ucN honoured identically by RtfToPlainText and RtfRunParser (C2, C3)",
+                TableOps.RtfToPlainText(uc0) == "A\u0416B" &&
+                string.Concat(RtfRunParser.Parse(uc0, 16f, "Lora").SelectMany(l => l).Select(r => r.Text)) == "A\u0416B" &&
+                TableOps.RtfToPlainText(uc2) == "a\u3042b" &&
+                string.Concat(RtfRunParser.Parse(uc2, 16f, "Lora").SelectMany(l => l).Select(r => r.Text)) == "a\u3042b" &&
+                TableOps.RtfToPlainText(ucGroup) == "\u0416B\u0416C" &&
+                string.Concat(RtfRunParser.Parse(ucGroup, 16f, "Lora").SelectMany(l => l).Select(r => r.Text)) == "\u0416B\u0416C",
+                $"uc0={Esc(TableOps.RtfToPlainText(uc0))} uc2={Esc(TableOps.RtfToPlainText(uc2))} grp={Esc(TableOps.RtfToPlainText(ucGroup))}");
+
+            // F10 (C27): RtfRunParser uses font 0's code page when there is no \deff
+            string noDeff = @"{\rtf1\ansi{\fonttbl{\f0\fnil\fcharset204 Arial;}}\pard\fs32 \'cf\'f0\par}";
+            var runsNoDeff = RtfRunParser.Parse(noDeff, 16f, "Caller").SelectMany(l => l).ToList();
+            Check("[8h] F10: with no \\deff, RtfRunParser decodes \\'xx using font 0's code page (C27: Cyrillic 'Пр', matching RtfToPlainText)",
+                TableOps.RtfToPlainText(noDeff) == "\u041F\u0440" &&
+                string.Concat(runsNoDeff.Select(r => r.Text)) == "\u041F\u0440" &&
+                runsNoDeff[0].Font == "Caller",
+                $"to={Esc(TableOps.RtfToPlainText(noDeff))} rrp={Esc(string.Concat(runsNoDeff.Select(r => r.Text)))}");
         }
     }
 
