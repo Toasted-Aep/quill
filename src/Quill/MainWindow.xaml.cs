@@ -2602,8 +2602,8 @@ public sealed partial class MainWindow : Window
     {
         var now = DateTime.UtcNow;
         var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
-        if (res.InvalidatedFlushNoticePageId != Guid.Empty)
-            _textFlushNotice.UntellPage(res.InvalidatedFlushNoticePageId);
+        foreach (var invalidatedPage in res.InvalidatedPageIds)
+            _textFlushNotice.UntellPage(invalidatedPage);
         if (entry.Kind == StatusEntryKind.WriteError)
             _textFlushNotice.OnWriteErrorDetected(now);
         if (res.Outcome == StatusSubmitOutcome.Dropped) return false;
@@ -4804,6 +4804,8 @@ public sealed partial class MainWindow : Window
         // cannot do it: by then _page is the NEW page and the old boxes have no
         // model to write to.)
         if (_curPage != null) SaveNow(releasing: true);
+        // Round 4c: the "Leave anyway" token (MarkPageTold) is good for THIS departure save only.
+        _textFlushNotice.ClearDepartureTokens();
         _curNb = nb;
         _curSec = sec;
         _curPage = page;
@@ -5524,6 +5526,18 @@ public sealed partial class MainWindow : Window
         BtnSidebar.Visibility = Visibility.Visible;
         BtnSettings.Visibility = Visibility.Collapsed;
         CrumbText.Visibility = Visibility.Visible;
+        RefreshOpenPageChrome();
+    }
+
+    // Round 4c (suspect d): a click on the open page no longer reloads it, so a notebook renamed or
+    // recoloured in the gallery is no longer refreshed by that reload. Refresh the crumb text and the
+    // notebook accent here, WITHOUT reloading the page (nothing on the canvas is touched).
+    private void RefreshOpenPageChrome()
+    {
+        if (_curPage == null) return;
+        RefreshCrumb();
+        if (_library.AccentFollow == "Notebook" && _curNb != null)
+            try { ApplyAccentLive(ColorUtil.Parse(_curNb.Color)); } catch { }
     }
 
     private void CloseGallery_Click(object sender, RoutedEventArgs e) => CloseGallery();

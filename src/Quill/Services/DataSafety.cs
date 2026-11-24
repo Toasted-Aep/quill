@@ -608,6 +608,7 @@ public sealed class TextFlushNoticePolicy
     public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(3);
 
     private readonly HashSet<Guid> _notifiedPages = new();
+    private readonly HashSet<Guid> _departureTokens = new();
     private readonly object _gate = new();
     private DateTime? _noticeShownUntilUtc;
     private Guid _lastNotifiedPageId;
@@ -628,6 +629,9 @@ public sealed class TextFlushNoticePolicy
     {
         lock (_gate)
         {
+            // Round 4c: a departure token (see MarkPageTold) is spent by the FIRST outcome that is
+            // recorded for its page - the releasing save on departure - whatever that outcome is.
+            bool departureSave = pageId != Guid.Empty && _departureTokens.Remove(pageId);
             if (flushSucceeded)
             {
                 _notifiedPages.Remove(pageId);
@@ -641,6 +645,7 @@ public sealed class TextFlushNoticePolicy
             }
             if (writeErrorActive) return false;
             if (!allowUiNotice || pageId == Guid.Empty) return false;
+            if (departureSave) return false;   // the user was just asked about this box; the page is NOT marked told
             return _notifiedPages.Add(pageId);
         }
     }
@@ -710,15 +715,40 @@ public sealed class TextFlushNoticePolicy
         }
     }
 
-    /// <summary>Audit 20.10 round 4b (L1): when the user chooses "Leave anyway" after the
-    /// leave-page prompt warned them, the page counts as told so the releasing save on
-    /// departure does not show a redundant <see cref="MessageKey"/> status line on arrival.</summary>
+    /// <summary>Audit 20.10 round 4b (L1), reworked in round 4c: when the user chooses "Leave
+    /// anyway" after the leave-page prompt warned them, the releasing save on departure must not
+    /// show a redundant <see cref="MessageKey"/> status line on arrival. This arms a ONE-SHOT
+    /// token for <paramref name="pageId"/>: the next <see cref="RecordOutcome(Guid,bool,bool,bool)"/>
+    /// for that page (the departure save) spends it and shows nothing. The page is NEVER added to
+    /// the told set, so while <c>LibraryStore.WriteError</c> is set nothing is left marked (R4: "Only
+    /// save-failed"), and nothing stays behind afterwards: a later failure of any box on that page,
+    /// after the user comes back, is announced again under the at-most-once-per-page rule.</summary>
     public void MarkPageTold(Guid pageId)
     {
         if (pageId == Guid.Empty) return;
         lock (_gate)
         {
-            _notifiedPages.Add(pageId);
+            _departureTokens.Add(pageId);
+        }
+    }
+
+    /// <summary>Round 4c: forgets every unspent departure token. The window calls it once the
+    /// departure save has run (or the page was deleted without one), so a token can never wait
+    /// around for a later, unrelated save of the same page.</summary>
+    public void ClearDepartureTokens()
+    {
+        lock (_gate)
+        {
+            _departureTokens.Clear();
+        }
+    }
+
+    /// <summary>True while an unspent departure token waits for <paramref name="pageId"/>.</summary>
+    public bool HasDepartureToken(Guid pageId)
+    {
+        lock (_gate)
+        {
+            return _departureTokens.Contains(pageId);
         }
     }
 
@@ -798,7 +828,17 @@ public sealed record StatusEntry(
 public readonly record struct StatusSubmitResult(
     StatusSubmitOutcome Outcome,
     StatusEntry? ToShow,
-    Guid InvalidatedFlushNoticePageId);
+    Guid InvalidatedFlushNoticePageId,
+    IReadOnlyList<Guid>? InvalidatedFlushNoticePageIds = null)
+{
+    /// <summary>Round 4c: EVERY page whose <c>TextFlushFailed</c> line a WriteError evicted
+    /// (the one on screen and each queued one), in arrival order. <see cref="InvalidatedFlushNoticePageId"/>
+    /// is the first of them, kept for callers that only know one.</summary>
+    public IReadOnlyList<Guid> InvalidatedPageIds =>
+        InvalidatedFlushNoticePageIds ?? (InvalidatedFlushNoticePageId == Guid.Empty
+            ? Array.Empty<Guid>()
+            : new[] { InvalidatedFlushNoticePageId });
+}
 
 /// <summary>Audit 20.10 round 4a (R3 &amp; R4): pure, headless status-bar queue driven by
 /// <c>MainWindow</c>.
@@ -827,6 +867,7 @@ public sealed class StatusLineQueue
     public bool HasWaiting { get { lock (_gate) return _seriousQueue.Count > 0 || _latestOrdinary != null; } }
 
     private static bool SameSerious(StatusEntry a, StatusEntry b) =>
+        a.PageId == b.PageId &&
         string.Equals(a.Message, b.Message, StringComparison.Ordinal) &&
         string.Equals(a.ActionLabel, b.ActionLabel, StringComparison.Ordinal);
 
@@ -847,7 +888,13 @@ public sealed class StatusLineQueue
                 _currentUntilUtc = null;
             }
 
-            Guid invalidatedPageId = Guid.Empty;
+            // Round 4c: every evicted TextFlushFailed page, not just one, in arrival order.
+            var invalidated = new List<Guid>();
+            void Invalidate(Guid id, bool atFront)
+            {
+                if (id == Guid.Empty || invalidated.Contains(id)) return;
+                if (atFront) invalidated.Insert(0, id); else invalidated.Add(id);
+            }
             if (entry.Kind == StatusEntryKind.WriteError)
             {
                 // R4: never show "Everything else was saved." while WriteError is set.
@@ -855,20 +902,20 @@ public sealed class StatusLineQueue
                 {
                     if (_seriousQueue[i].Kind == StatusEntryKind.TextFlushFailed)
                     {
-                        if (invalidatedPageId == Guid.Empty) invalidatedPageId = _seriousQueue[i].PageId;
+                        Invalidate(_seriousQueue[i].PageId, atFront: true);
                         _seriousQueue.RemoveAt(i);
                     }
                 }
                 if (_current?.Kind == StatusEntryKind.TextFlushFailed)
                 {
-                    invalidatedPageId = _current.PageId;
+                    Invalidate(_current.PageId, atFront: true);
                     for (int i = _seriousQueue.Count - 1; i >= 0; i--)
                     {
                         if (SameSerious(_seriousQueue[i], entry)) _seriousQueue.RemoveAt(i);
                     }
                     _current = entry;
                     _currentUntilUtc = nowUtc + entry.Duration;
-                    return new StatusSubmitResult(StatusSubmitOutcome.ShownNow, entry, invalidatedPageId);
+                    return Result(StatusSubmitOutcome.ShownNow, entry, invalidated);
                 }
             }
 
@@ -882,13 +929,13 @@ public sealed class StatusLineQueue
             {
                 _current = entry;
                 _currentUntilUtc = nowUtc + entry.Duration;
-                return new StatusSubmitResult(StatusSubmitOutcome.ShownNow, entry, invalidatedPageId);
+                return Result(StatusSubmitOutcome.ShownNow, entry, invalidated);
             }
 
             if (entry.Severity == StatusSeverity.Ordinary)
             {
                 _latestOrdinary = entry;
-                return new StatusSubmitResult(StatusSubmitOutcome.Queued, null, invalidatedPageId);
+                return Result(StatusSubmitOutcome.Queued, null, invalidated);
             }
 
             for (int i = 0; i < _seriousQueue.Count; i++)
@@ -896,13 +943,16 @@ public sealed class StatusLineQueue
                 if (SameSerious(_seriousQueue[i], entry))
                 {
                     _seriousQueue[i] = entry;
-                    return new StatusSubmitResult(StatusSubmitOutcome.Queued, null, invalidatedPageId);
+                    return Result(StatusSubmitOutcome.Queued, null, invalidated);
                 }
             }
             _seriousQueue.Add(entry);
-            return new StatusSubmitResult(StatusSubmitOutcome.Queued, null, invalidatedPageId);
+            return Result(StatusSubmitOutcome.Queued, null, invalidated);
         }
     }
+
+    private static StatusSubmitResult Result(StatusSubmitOutcome outcome, StatusEntry? toShow, List<Guid> invalidated) =>
+        new StatusSubmitResult(outcome, toShow, invalidated.Count > 0 ? invalidated[0] : Guid.Empty, invalidated.ToArray());
 
     public StatusEntry? OnTimerElapsed(DateTime nowUtc, bool closingOrSessionEnd)
     {

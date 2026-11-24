@@ -154,8 +154,8 @@ internal static class MemberPins
     {
         var now = DateTime.UtcNow;
         var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
-        if (res.InvalidatedFlushNoticePageId != Guid.Empty)
-            _textFlushNotice.UntellPage(res.InvalidatedFlushNoticePageId);
+        foreach (var invalidatedPage in res.InvalidatedPageIds)
+            _textFlushNotice.UntellPage(invalidatedPage);
         if (entry.Kind == StatusEntryKind.WriteError)
             _textFlushNotice.OnWriteErrorDetected(now);
         if (res.Outcome == StatusSubmitOutcome.Dropped) return false;
@@ -860,5 +860,164 @@ internal static class MemberPins
         }
     }
 """),
+    };
+
+    /// <summary>Round 4c: compared with comments and blank lines removed and every line trimmed. A Whole pin
+    /// must equal its whole member; otherwise the lines must appear exactly once, consecutively, INSIDE Member.</summary>
+    public sealed record FragmentPin(string Label, string File, string Member, string Fragment, bool Whole);
+
+    public static readonly FragmentPin[] Fragments =
+    {
+        new FragmentPin("MainWindow.OpenNotebookAsync (gallery 'Open first page': Stay stays, same page does nothing)", "src/Quill/MainWindow.xaml.cs", "private async Task<LeavePageResult> OpenNotebookAsync(Notebook nb)", """
+    private async Task<LeavePageResult> OpenNotebookAsync(Notebook nb)
+    {
+        var existingTarget = nb.Sections.Count > 0 && nb.Sections[0].Pages.Count > 0
+            ? nb.Sections[0].Pages[0]
+            : null;
+        var gate = await GateLeaveCurrentPageAsync(existingTarget?.Id ?? Guid.Empty);
+        if (gate != LeavePageResult.Proceed) return gate;
+        if (nb.Sections.Count == 0) nb.Sections.Add(new Section { Name = "Section 1" });
+        var sec = nb.Sections[0];
+        if (sec.Pages.Count == 0) sec.Pages.Add(NewPage("Page 1"));
+        BuildTree();
+        if (!SwitchToPageInternal(nb, sec, sec.Pages[0])) return LeavePageResult.Stay;
+        ScheduleSave();
+        return LeavePageResult.Proceed;
+    }
+""", true),
+        new FragmentPin("MainWindow.GalleryNewPageAsync (gallery '+ New page': asks before it creates anything)", "src/Quill/MainWindow.xaml.cs", "private async Task GalleryNewPageAsync(Notebook nb, Section sec, FrameworkElement? origin = null)", """
+    private async Task GalleryNewPageAsync(Notebook nb, Section sec, FrameworkElement? origin = null)
+    {
+        var name = await PromptAsync("New page", $"Page {sec.Pages.Count + 1}");
+        if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
+        var pg = NewPage(name);
+        sec.Pages.Add(pg);
+        BuildTree();
+        ScheduleSave();
+        var from = BoundsInCanvas(origin);
+        SwitchToPageInternal(nb, sec, pg);
+        CloseGallery();
+        MorphCardToPage(from, ColorUtil.Parse(nb.Color));
+    }
+""", true),
+        new FragmentPin("MainWindow.ExportFromGalleryAsync (gallery Save PDF: Stay aborts, same page goes on to stop with the Stopped line)", "src/Quill/MainWindow.xaml.cs", "private async Task ExportFromGalleryAsync(Notebook nb, Section? sec, NotePage? page)", """
+    private async Task ExportFromGalleryAsync(Notebook nb, Section? sec, NotePage? page)
+    {
+        var targetSec = sec ?? nb.Sections.FirstOrDefault();
+        var targetPage = page ?? targetSec?.Pages.FirstOrDefault();
+        if (targetSec == null || targetPage == null) { ShowStatus("Nothing to export — this notebook has no pages."); return; }
+        if (await SwitchToPageUserAsync(nb, targetSec, targetPage) == LeavePageResult.Stay) return;
+        if (page != null) ExportVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
+        else if (sec != null) ExportSectionVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
+        else ExportNotebookVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
+    }
+""", true),
+        new FragmentPin("MainWindow.MakePageChip chip.Click (Stay keeps the gallery; same page just closes it)", "src/Quill/MainWindow.xaml.cs", "private FrameworkElement MakePageChip(Notebook nb, Section sec, NotePage pg, Brush bg, Brush ink)", """
+        chip.Click += async (_, _) =>
+        {
+            var from = BoundsInCanvas(chip);
+            var res = await SwitchToPageUserAsync(nb, sec, pg, beforeSwitch: BuildTree);
+            if (res == LeavePageResult.Stay) return;
+            CloseGallery();
+            if (res == LeavePageResult.Proceed)
+                MorphCardToPage(from, ColorUtil.Parse(nb.Color));
+        };
+""", false),
+        new FragmentPin("MainWindow.BuildRecentsRow chip.Click (Stay keeps the gallery; same page just closes it)", "src/Quill/MainWindow.xaml.cs", "private void BuildRecentsRow()", """
+            chip.Click += async (_, _) =>
+            {
+                var res = await SwitchToPageUserAsync(target.nb, target.sec!, target.pg);
+                if (res == LeavePageResult.Stay) return;
+                CloseGallery();
+            };
+""", false),
+        new FragmentPin("MainWindow.ContainsCurrentPage (a delete asks only when the target holds the open page)", "src/Quill/MainWindow.xaml.cs", "private bool ContainsCurrentPage(object? target)", """
+    private bool ContainsCurrentPage(object? target)
+    {
+        if (_curPage == null || target == null) return false;
+        return target switch
+        {
+            NotePage pg => ReferenceEquals(pg, _curPage),
+            Section sec => sec.Pages.Contains(_curPage),
+            Notebook nb => nb.Sections.Any(s => s.Pages.Contains(_curPage)),
+            _ => false,
+        };
+    }
+""", true),
+        new FragmentPin("MainWindow.AskCloseAfterCancelAsync (Alt+F4 / taskbar close: the flush already failed, so it asks; session end never)", "src/Quill/MainWindow.xaml.cs", "private Task<bool> AskCloseAfterCancelAsync()", """
+    private Task<bool> AskCloseAfterCancelAsync()
+    {
+        return PageLeaveClosePolicy.GateCloseWindowAsync(
+            hasCurrentPage: _libraryReady && _curPage != null,
+            isSessionEnd: _closingOrSessionEnd || _sessionEnding,
+            tryCheckFlush: () => false,
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.CloseTitleKey,
+                PageLeaveClosePolicy.CloseBodyKey,
+                PageLeaveClosePolicy.CloseStayKey,
+                PageLeaveClosePolicy.CloseGoKey),
+            performClose: CompleteWindowClose,
+            onStay: () => Surface.FocusUnflushableTextBox());
+    }
+""", true),
+        new FragmentPin("MainWindow.CompleteWindowClose (latches the no-prompt flag before Close, so Close does not ask again)", "src/Quill/MainWindow.xaml.cs", "private void CompleteWindowClose()", """
+    private void CompleteWindowClose()
+    {
+        _allowCloseWithoutPrompt = true;
+        Close();
+    }
+""", true),
+        new FragmentPin("MainWindow.SwitchToPageInternal (refuses while a prompt is open; the departure save runs; the Leave-anyway token is dropped after it)", "src/Quill/MainWindow.xaml.cs", "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)", """
+        if (_leaveOrCloseDialogOpen) return false;
+        if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); ScheduleSave(); }
+        bool pageChanged = !ReferenceEquals(_curPage, page);
+        if (_curPage != null) SaveNow(releasing: true);
+        _textFlushNotice.ClearDepartureTokens();
+        _curNb = nb;
+""", false),
+        new FragmentPin("MainWindow.SearchResult_Click (a hit on the open page does nothing; another page asks first)", "src/Quill/MainWindow.xaml.cs", "private async void SearchResult_Click(object sender, ItemClickEventArgs e)", """
+        if (e.ClickedItem is not SearchHit hit) return;
+        if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, hit.Page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+            return;
+        if (!await EnsureUnlockedAsync(hit.Nb)) return;
+        if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)
+            return;
+""", false),
+        new FragmentPin("MainWindow.GalleryContinue_Click (Continue on the open page only closes the gallery; another page asks first)", "src/Quill/MainWindow.xaml.cs", "private async void GalleryContinue_Click(object sender, RoutedEventArgs e)", """
+    private async void GalleryContinue_Click(object sender, RoutedEventArgs e)
+    {
+        var (nb, sec, pg) = FindPageById(_library.LastPageId);
+        if (pg == null) { CloseGallery(); return; }
+        if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, pg.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+        {
+            CloseGallery();
+            return;
+        }
+        if (!await EnsureUnlockedAsync(nb!)) return;
+        var from = BoundsInCanvas(GalleryContinueBtn);
+        var res = await SwitchToPageUserAsync(nb!, sec!, pg, beforeSwitch: BuildTree);
+        if (res == LeavePageResult.Stay) return;
+        CloseGallery();
+        if (res == LeavePageResult.Proceed)
+            MorphCardToPage(from, ColorUtil.Parse(nb!.Color));
+    }
+""", true),
+        new FragmentPin("MainWindow.CloseGallery (refreshes the crumb and the notebook accent of the open page, no reload)", "src/Quill/MainWindow.xaml.cs", "private void CloseGallery()", """
+        BtnSettings.Visibility = Visibility.Collapsed;
+        CrumbText.Visibility = Visibility.Visible;
+        RefreshOpenPageChrome();
+""", false),
+        new FragmentPin("MainWindow.RefreshOpenPageChrome (crumb text and notebook accent, without reloading the page)", "src/Quill/MainWindow.xaml.cs", "private void RefreshOpenPageChrome()", """
+    private void RefreshOpenPageChrome()
+    {
+        if (_curPage == null) return;
+        RefreshCrumb();
+        if (_library.AccentFollow == "Notebook" && _curNb != null)
+            try { ApplyAccentLive(ColorUtil.Parse(_curNb.Color)); } catch { }
+    }
+""", true),
     };
 }

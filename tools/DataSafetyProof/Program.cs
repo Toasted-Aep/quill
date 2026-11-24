@@ -278,6 +278,13 @@ Run("f10 in flight", () =>
     lock (events) events.Clear();
     LibraryStore.Save(lib);
     LibraryStore.Flush();
+    // Round 4c: the writer thread may raise the closing "false" a moment after Flush returns; on a busy PC
+    // (other builds running) the unguarded read saw only "true". Wait up to 3 s for the pair; the ORDER is what is proved.
+    for (int waited = 0; waited < 300; waited++)
+    {
+        lock (events) { if (events.Count >= 2) break; }
+        Thread.Sleep(10);
+    }
     lock (events) Check("f10: an ordinary save raises the same pair", events.SequenceEqual(new[] { true, false }), string.Join(",", events));
     LibraryStore.WriteInFlightChanged -= Handler;
 });
@@ -2697,6 +2704,243 @@ Run("text-flush-safety", () =>
 });
 
 // ---------------------------------------------------------------------------
+// 8c. ROUND 4c - the answer to Carbon's REFUTED review of 9b08c2c. Every check here is a BEHAVIOUR
+//     check on the real DataSafety.cs; the controls named r4c_* and r3_queue_jump turn them red.
+// ---------------------------------------------------------------------------
+Run("round 4c: status queue, notice tokens and gates (Carbon review of 9b08c2c)", () =>
+{
+    var t0 = new DateTime(2026, 11, 24, 12, 0, 0, DateTimeKind.Utc);
+    DateTime At(double s) => t0 + TimeSpan.FromSeconds(s);
+    StatusEntry Ser(string m, Guid page = default, StatusEntryKind k = StatusEntryKind.Serious) =>
+        new StatusEntry(m, StatusSeverity.Serious, Kind: k, PageId: page);
+    StatusEntry Ord(string m) => new StatusEntry(m, StatusSeverity.Ordinary);
+
+    // --- r3_queue_jump (R4_C18): a line submitted after the current one EXPIRED but BEFORE the timer drained
+    //     must queue behind the serious lines that wait; it must not jump ahead of them.
+    var qJ = new StatusLineQueue();
+    var jA = qJ.Submit(Ser("A banner"), At(0), false);
+    var jB = qJ.Submit(Ser("B waits"), At(1), false);
+    var jO = qJ.Submit(Ord("ordinary, late"), At(3.5), false);      // A (3 s) has expired at 3.0; the timer has not fired
+    var jC = qJ.Submit(Ser("C serious, late"), At(3.6), false);
+    var jd1 = qJ.OnTimerElapsed(At(3.7), false);
+    var jd2 = qJ.OnTimerElapsed(At(6.7), false);
+    var jd3 = qJ.OnTimerElapsed(At(9.7), false);
+    var jd4 = qJ.OnTimerElapsed(At(12.7), false);
+    Check("status-queue (r3_queue_jump): a line submitted after the current one expired but before the timer drained queues BEHIND waiting serious lines",
+          jA.Outcome == StatusSubmitOutcome.ShownNow && jB.Outcome == StatusSubmitOutcome.Queued &&
+          jO.Outcome == StatusSubmitOutcome.Queued && jO.ToShow == null &&
+          jC.Outcome == StatusSubmitOutcome.Queued && jC.ToShow == null &&
+          jd1?.Message == "B waits" && jd2?.Message == "C serious, late" && jd3?.Message == "ordinary, late" && jd4 == null);
+    var qJ2 = new StatusLineQueue();
+    qJ2.Submit(Ser("A banner"), At(0), false);
+    var jShow = qJ2.Submit(Ord("after expiry, nothing waits"), At(3.5), false);
+    Check("status-queue (r3_queue_jump): with the current line expired and NOTHING waiting, a new line shows at once (no needless queueing)",
+          jShow.Outcome == StatusSubmitOutcome.ShownNow && jShow.ToShow?.Message == "after expiry, nothing waits");
+
+    // --- R4_C19: the 3 s Stopped hold against an ordinary line
+    var pS = Guid.NewGuid();
+    var qS = new StatusLineQueue();
+    var s1 = qS.Submit(Ser("Stopped 1", pS, StatusEntryKind.TextFlushStopped), At(0), false);
+    var sOrd = qS.Submit(Ord("Zoom unlocked."), At(0.5), false);
+    var sSer = qS.Submit(Ser("Export failed"), At(0.6), false);
+    var sd1 = qS.OnTimerElapsed(At(3.0), false);
+    var sd2 = qS.OnTimerElapsed(At(6.0), false);
+    Check("status-queue (R4_C19): an ordinary line cannot overwrite a Stopped line inside its 3 s hold; it waits, after the serious line",
+          s1.Outcome == StatusSubmitOutcome.ShownNow && s1.ToShow!.Duration == TimeSpan.FromSeconds(3) &&
+          sOrd.Outcome == StatusSubmitOutcome.Queued && sOrd.ToShow == null &&
+          sSer.Outcome == StatusSubmitOutcome.Queued &&
+          sd1?.Message == "Export failed" && sd2?.Message == "Zoom unlocked.");
+    var qS2 = new StatusLineQueue();
+    qS2.Submit(Ser("Stopped 1", pS, StatusEntryKind.TextFlushStopped), At(0), false);
+    var s2again = qS2.Submit(Ser("Stopped 2", pS, StatusEntryKind.TextFlushStopped), At(1.0), false);
+    var qS3 = new StatusLineQueue();
+    qS3.Submit(Ser("Stopped 1", pS, StatusEntryKind.TextFlushStopped), At(0), false);
+    qS3.Submit(Ord("waiting ordinary"), At(0.5), false);
+    var s3again = qS3.Submit(Ser("Stopped 2", pS, StatusEntryKind.TextFlushStopped), At(1.0), false);
+    var qS4 = new StatusLineQueue();
+    qS4.Submit(Ser("Stopped 1", pS, StatusEntryKind.TextFlushStopped), At(0), false);
+    var s4ord = qS4.Submit(Ord("after the hold"), At(3.0), false);
+    Check("status-queue (R4_C19): a newer Stopped line replaces the shown one only when nothing waits; an ordinary line shows once the 3 s hold has ended",
+          s2again.Outcome == StatusSubmitOutcome.ShownNow && s2again.ToShow!.Message == "Stopped 2" &&
+          s3again.Outcome == StatusSubmitOutcome.Queued &&
+          s4ord.Outcome == StatusSubmitOutcome.ShownNow);
+
+    // --- R4_C20: ReleaseHoldForPage is for ONE page only
+    var rA = Guid.NewGuid(); var rB = Guid.NewGuid();
+    var qR = new StatusLineQueue();
+    qR.Submit(Ser("failed A", rA, StatusEntryKind.TextFlushFailed), At(0), false);
+    qR.Submit(Ord("later ordinary"), At(0.5), false);
+    var relOther = qR.ReleaseHoldForPage(rB, At(1), false);
+    bool stillA = qR.Current?.PageId == rA;
+    var relEmpty = qR.ReleaseHoldForPage(Guid.Empty, At(1), false);
+    var relClosing = qR.ReleaseHoldForPage(rA, At(1), true);
+    bool stillA2 = qR.Current?.PageId == rA;
+    var relA = qR.ReleaseHoldForPage(rA, At(1.5), false);
+    Check("status-queue (R4_C20): ReleaseHoldForPage ignores another page, Guid.Empty and close; the SAME page's clean flush releases its hold and shows the next waiting line",
+          relOther == null && stillA && relEmpty == null && relClosing == null && stillA2 &&
+          relA?.Message == "later ordinary" && qR.Current?.Message == "later ordinary");
+    var qR2 = new StatusLineQueue();
+    qR2.Submit(Ser("stopped A", rA, StatusEntryKind.TextFlushStopped), At(0), false);
+    var rel2other = qR2.ReleaseHoldForPage(rB, At(1), false);
+    bool held2 = qR2.HasCurrent;
+    var rel2 = qR2.ReleaseHoldForPage(rA, At(1.2), false);
+    Check("status-queue (R4_C20): with nothing waiting, another page's clean flush keeps the hold and the same page's clears it",
+          rel2other == null && held2 && rel2 == null && !qR2.HasCurrent);
+
+    // --- R4_C21: DismissCurrent
+    var qD = new StatusLineQueue();
+    qD.Submit(Ser("could not be shown"), At(0), false);
+    qD.DismissCurrent();
+    bool dismissedAtOnce = !qD.HasCurrent;
+    var dShow = qD.Submit(Ord("shows now"), At(0.2), false);
+    Check("status-queue (R4_C21): DismissCurrent clears the current line so the next line shows at once instead of waiting out a phantom",
+          dismissedAtOnce && dShow.Outcome == StatusSubmitOutcome.ShownNow);
+
+    // --- R4_C22: Clear()
+    var qC = new StatusLineQueue();
+    qC.Submit(Ser("current"), At(0), false);
+    qC.Submit(Ser("waiting serious 1"), At(0.1), false);
+    qC.Submit(Ser("waiting serious 2"), At(0.2), false);
+    qC.Submit(Ord("waiting ordinary"), At(0.3), false);
+    bool filled = qC.PendingSeriousCount == 2 && qC.HasPendingOrdinary && qC.HasCurrent;
+    qC.Clear();
+    Check("status-queue (R4_C22): Clear() wipes the current line, every waiting serious line and the waiting ordinary line",
+          filled && !qC.HasCurrent && qC.PendingSeriousCount == 0 && !qC.HasPendingOrdinary && !qC.HasWaiting &&
+          qC.OnTimerElapsed(At(10), false) == null);
+
+    // --- R4_C16 / R4_C17: UntellPage
+    var uPol = new TextFlushNoticePolicy();
+    var uA = Guid.NewGuid(); var uB = Guid.NewGuid(); var uS = Guid.NewGuid();
+    bool toldFirst = uPol.RecordOutcome(uA, false, true);
+    bool toldAgain = uPol.RecordOutcome(uA, false, true);
+    uPol.RecordNoticeShown(uA, t0);
+    uPol.UntellPage(uB);
+    bool holdKept = !uPol.MayShowOrdinaryStatus(At(1));
+    uPol.UntellPage(Guid.Empty);
+    bool holdKeptEmpty = !uPol.MayShowOrdinaryStatus(At(1));
+    uPol.UntellPage(uA);
+    bool holdCleared = uPol.MayShowOrdinaryStatus(At(1));
+    bool rearmed = uPol.RecordOutcome(uA, false, true);
+    Check("flush-notice (R4_C16/R4_C17): UntellPage(A) clears A's own save-failed hold and re-arms A; UntellPage of another page or Guid.Empty touches nothing",
+          toldFirst && !toldAgain && holdKept && holdKeptEmpty && holdCleared && rearmed);
+    var uPol2 = new TextFlushNoticePolicy();
+    uPol2.RecordStoppedShown(uS, t0);
+    uPol2.UntellPage(uS);
+    Check("flush-notice (R4_C17): UntellPage never clears a Stopped line's hold (only a save-failed one)",
+          !uPol2.MayShowOrdinaryStatus(At(1)));
+
+    // --- R4_C07: a clean flush on close just closes (no dialog)
+    var clClean = new List<string>(); bool clOpen = false;
+    bool clCleanRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        true, false,
+        () => { clClean.Add("flush"); return true; },
+        () => clOpen, v => clOpen = v,
+        () => { clClean.Add("ask"); return Task.FromResult<bool?>(false); },
+        () => clClean.Add("performClose"),
+        () => clClean.Add("onStay")).GetAwaiter().GetResult();
+    var clNoPage = new List<string>();
+    bool clNoPageRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        false, false,
+        () => { clNoPage.Add("flush"); return false; },
+        () => clOpen, v => clOpen = v,
+        () => { clNoPage.Add("ask"); return Task.FromResult<bool?>(false); },
+        () => clNoPage.Add("performClose"),
+        () => clNoPage.Add("onStay")).GetAwaiter().GetResult();
+    Check("close-gate (R4_C07): a clean flush closes without asking (flush, then performClose); no current page closes without flushing or asking",
+          clCleanRes && !clOpen && clClean.SequenceEqual(new[] { "flush", "performClose" }) &&
+          clNoPageRes && clNoPage.SequenceEqual(new[] { "performClose" }));
+
+    // --- Finding 2 / suspect (e): "Leave anyway" is a ONE-SHOT token, never a lasting mark, never set under WriteError
+    var wA = Guid.NewGuid(); var wB = Guid.NewGuid();
+    bool wOpen = false;
+    var wPol = new TextFlushNoticePolicy();
+    var wLeave = PageLeaveClosePolicy.GateLeavePageAsync(
+        wA, wB, LeavePageRoute.User, () => false, () => wOpen, v => wOpen = v,
+        () => Task.FromResult<bool?>(true), id => wPol.MarkPageTold(id), () => { }).GetAwaiter().GetResult();
+    bool wDeparture = wPol.RecordOutcome(wA, false, true, writeErrorActive: true);
+    bool wTokenSpent = !wPol.HasDepartureToken(wA);
+    bool wLaterShown = wPol.RecordOutcome(wA, false, true, writeErrorActive: false);
+    Check("leave-token (R4 Only save-failed): Leave anyway while WriteError is set shows nothing and leaves the page NOT marked told - the next working save announces it",
+          wLeave == LeavePageResult.Proceed && !wDeparture && wTokenSpent && wLaterShown);
+
+    var oPol = new TextFlushNoticePolicy();
+    var oA = Guid.NewGuid();
+    oPol.MarkPageTold(oA);
+    bool oTokenArmed = oPol.HasDepartureToken(oA);
+    bool oDeparture = oPol.RecordOutcome(oA, false, true, false);
+    bool oSecondVisit = oPol.RecordOutcome(oA, false, true, false);
+    bool oThird = oPol.RecordOutcome(oA, false, true, false);
+    oPol.RecordOutcome(oA, true, true, false);
+    bool oAfterClean = oPol.RecordOutcome(oA, false, true, false);
+    Check("leave-token (suspect e): the departure save shows nothing; a LATER failure of any box on that page is announced again, once, and again after a clean flush",
+          oTokenArmed && !oDeparture && !oPol.HasDepartureToken(oA) && oSecondVisit && !oThird && oAfterClean);
+
+    var tPol = new TextFlushNoticePolicy();
+    var tA = Guid.NewGuid(); var tB = Guid.NewGuid();
+    tPol.MarkPageTold(tA);
+    tPol.MarkPageTold(Guid.Empty);
+    bool otherPageNotSuppressed = tPol.RecordOutcome(tB, false, true, false);
+    bool tokenWaits = tPol.HasDepartureToken(tA) && !tPol.HasDepartureToken(Guid.Empty);
+    tPol.ClearDepartureTokens();
+    bool tokenCleared = !tPol.HasDepartureToken(tA);
+    bool afterClear = tPol.RecordOutcome(tA, false, true, false);
+    var tPol2 = new TextFlushNoticePolicy();
+    tPol2.MarkPageTold(tA);
+    tPol2.RecordOutcome(tA, true, true, false);
+    bool cleanSpends = !tPol2.HasDepartureToken(tA);
+    bool afterCleanSpend = tPol2.RecordOutcome(tA, false, true, false);
+    var tPol3 = new TextFlushNoticePolicy();
+    tPol3.MarkPageTold(tA);
+    bool closingSpend = tPol3.RecordOutcome(tA, false, allowUiNotice: false, writeErrorActive: false);
+    bool afterClosing = tPol3.RecordOutcome(tA, false, true, false);
+    Check("leave-token (suspect e): a token belongs to its own page, ClearDepartureTokens drops it, a clean flush or a silent (closing) save spends it, Guid.Empty never arms",
+          otherPageNotSuppressed && tokenWaits && tokenCleared && afterClear && cleanSpends && afterCleanSpend && !closingSpend && afterClosing);
+
+    // --- Finding 4: SameSerious ignores PageId; two pages queued behind a banner, then WriteError
+    var f4Pol = new TextFlushNoticePolicy();
+    var f4q = new StatusLineQueue();
+    var fA = Guid.NewGuid(); var fB = Guid.NewGuid();
+    bool f4toldA = f4Pol.RecordOutcome(fA, false, true);
+    bool f4toldB = f4Pol.RecordOutcome(fB, false, true);
+    var banner = new StatusEntry("Layer hidden", StatusSeverity.Serious, "Show it", () => { }, StatusEntryKind.Serious);
+    f4q.Submit(banner, At(0), false);
+    var f4a = f4q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(1), false);
+    var f4b = f4q.Submit(Ser("Everything else was saved.", fB, StatusEntryKind.TextFlushFailed), At(2), false);
+    int f4Pending = f4q.PendingSeriousCount;
+    var f4we = f4q.Submit(Ser("Save failed", default, StatusEntryKind.WriteError), At(3), false);
+    foreach (var id in f4we.InvalidatedPageIds) f4Pol.UntellPage(id);
+    bool f4neitherMarked = f4Pol.RecordOutcome(fA, false, true) && f4Pol.RecordOutcome(fB, false, true);
+    var f4d1 = f4q.OnTimerElapsed(At(7), false);
+    var f4d2 = f4q.OnTimerElapsed(At(10), false);
+    Check("status-queue (finding 4): two pages queued with TextFlushFailed behind a banner are BOTH kept, and a WriteError reports BOTH so NEITHER page stays marked told",
+          f4toldA && f4toldB && f4a.Outcome == StatusSubmitOutcome.Queued && f4b.Outcome == StatusSubmitOutcome.Queued && f4Pending == 2 &&
+          f4we.InvalidatedPageIds.SequenceEqual(new[] { fA, fB }) && f4we.InvalidatedFlushNoticePageId == fA &&
+          f4neitherMarked && f4d1?.Message == "Save failed" && f4d2 == null);
+    var f5q = new StatusLineQueue();
+    f5q.Submit(banner, At(0), false);
+    f5q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(1), false);
+    f5q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(1.5), false);
+    Check("status-queue (finding 4): the SAME page's identical waiting line is still queued once (the dedupe is kept, only made page-aware)",
+          f5q.PendingSeriousCount == 1);
+    var f6q = new StatusLineQueue();
+    f6q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(0), false);
+    f6q.Submit(banner, At(0.5), false);
+    f6q.Submit(Ser("Everything else was saved.", fB, StatusEntryKind.TextFlushFailed), At(1), false);
+    var f6we = f6q.Submit(Ser("Save failed", default, StatusEntryKind.WriteError), At(1.5), false);
+    Check("status-queue (finding 4): a WriteError replacing the SHOWN TextFlushFailed also reports the queued one, shown page first",
+          f6we.Outcome == StatusSubmitOutcome.ShownNow && f6we.InvalidatedPageIds.SequenceEqual(new[] { fA, fB }) &&
+          f6q.OnTimerElapsed(At(4.5), false)?.Message == "Layer hidden" && f6q.OnTimerElapsed(At(10.5), false) == null);
+    var f7q = new StatusLineQueue();
+    f7q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(0), false);
+    f7q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(0.5), false);
+    f7q.Submit(Ser("Everything else was saved.", default, StatusEntryKind.TextFlushFailed), At(0.6), false);
+    var f7we = f7q.Submit(Ser("Save failed", default, StatusEntryKind.WriteError), At(1), false);
+    Check("status-queue (finding 4): the pages a WriteError reports are listed once each and never include Guid.Empty",
+          f7we.Outcome == StatusSubmitOutcome.ShownNow && f7we.InvalidatedPageIds.SequenceEqual(new[] { fA }) &&
+          f7q.PendingSeriousCount == 0 && f7q.OnTimerElapsed(At(4), false) == null);
+});
+
+// ---------------------------------------------------------------------------
 // 9. WHOLE-MEMBER PINS (audit item 20.10)
 // ---------------------------------------------------------------------------
 Run("pins: whole members (audit 20.10)", () =>
@@ -2751,6 +2995,90 @@ Run("pins: whole members (audit 20.10)", () =>
         pinned++;
     }
     Check("pin member: every pinned member was checked (" + pinned + ")", pinned == MemberPins.All.Length && pinned >= 4);
+
+    // ROUND 4c: fragment pins. The text is compared with COMMENTS AND BLANK LINES REMOVED and every line
+    // trimmed, so a reworded comment never trips it but a changed token does. A Whole pin must equal its whole
+    // member; a fragment must be found exactly once, as consecutive lines, INSIDE its method.
+    string StripComments(string s)
+    {
+        var sb = new System.Text.StringBuilder();
+        int i = 0;
+        while (i < s.Length)
+        {
+            char c = s[i];
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '/') { while (i < s.Length && s[i] != '\n') i++; continue; }
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '*')
+            {
+                int e = s.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = e < 0 ? s.Length : e + 2;
+                continue;
+            }
+            if (c == '"' || c == '\'')
+            {
+                bool verbatim = c == '"' && i > 0 && s[i - 1] == '@';
+                char q = c;
+                sb.Append(c); i++;
+                while (i < s.Length)
+                {
+                    char d = s[i];
+                    sb.Append(d); i++;
+                    if (verbatim)
+                    {
+                        if (d == '"')
+                        {
+                            if (i < s.Length && s[i] == '"') { sb.Append('"'); i++; continue; }
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        if (d == '\\' && i < s.Length) { sb.Append(s[i]); i++; continue; }
+                        if (d == q) break;
+                    }
+                }
+                continue;
+            }
+            sb.Append(c); i++;
+        }
+        return sb.ToString();
+    }
+    List<string> NormLines(string s) =>
+        StripComments(s.Replace("\r\n", "\n")).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+
+    int fragChecked = 0;
+    foreach (var fp in MemberPins.Fragments)
+    {
+        string text = File.ReadAllText(Path.Combine(root, fp.File.Replace('/', Path.DirectorySeparatorChar))).Replace("\r\n", "\n");
+        var member = NormLines(Extract(text, fp.Member));
+        var frag = NormLines(fp.Fragment);
+        int found = 0;
+        if (fp.Whole)
+        {
+            found = member.SequenceEqual(frag) ? 1 : 0;
+        }
+        else
+        {
+            for (int at = 0; at + frag.Count <= member.Count; at++)
+            {
+                bool all = true;
+                for (int k = 0; k < frag.Count && all; k++) all = member[at + k] == frag[k];
+                if (all) found++;
+            }
+        }
+        string detail = "";
+        if (found != 1)
+        {
+            int j = 0;
+            while (j < member.Count && j < frag.Count && member[j] == frag[j]) j++;
+            detail = fp.Whole
+                ? $"first difference at member line {j + 1}: now [{(j < member.Count ? member[j] : "(end of member)")}] pinned [{(j < frag.Count ? frag[j] : "(end of member)")}]"
+                : $"the pinned lines were found {found} time(s) inside the member (member has {member.Count} lines)";
+            if (detail.Length > 300) detail = detail.Substring(0, 300) + "...";
+        }
+        Check($"pin {(fp.Whole ? "whole member" : "fragment")} (comment-stripped): {fp.Label}", found == 1, detail);
+        fragChecked++;
+    }
+    Check("pin fragments: every fragment pin was checked (" + fragChecked + ")", fragChecked == MemberPins.Fragments.Length && fragChecked >= 10);
 });
 
 
