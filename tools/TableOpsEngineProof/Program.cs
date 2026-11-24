@@ -774,6 +774,23 @@ internal static class Program
             Check("[E7.R6] F2: 12 Undo/Redo cycles with typing in merged cell and rotating cells: exact one-line text at every step",
                 ok, string.Join("; ", notes.Take(3)));
         }
+        // F4 (R11): typing at the START of a merged cell whose first cell has bold, then Undo keeps bold (4 bold chars)
+        {
+            var d = Typed("Bold plain");
+            d.GetRange(0, 4).CharacterFormat.Bold = FormatEffect.On;
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = Rtf(d);
+            c[0, 1].Rtf = Rtf(Typed("Beta"));
+            var s = new Surface(p); s.Rebuild();
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            s.Reach(c[0, 0]);
+            s.Ui[c[0, 0].Id].GetRange(0, 0).Text = "Pre ";
+            s.Undo();
+            var f = Fmt(Load(c[0, 0].Rtf));
+            Check("[E7.R11] F4: rich A1 ('Bold' bold) merged, 'Pre ' typed at the START of the merged cell, Undo: A1 reads 'Pre Bold plain' with 'Bold' still bold (4 bold chars), B1 'Beta'",
+                LoadedPlain(c[0, 0].Rtf) == "Pre Bold plain" && LoadedPlain(c[0, 1].Rtf) == "Beta" && f.Bold == 4,
+                $"A1={Esc(LoadedPlain(c[0, 0].Rtf))} B1={Esc(LoadedPlain(c[0, 1].Rtf))} bold={f.Bold}");
+        }
         // typing after a Redo: the 2026-10-26 rule again (typing kept, added to the first cell)
         {
             var (p, t, c, s) = Setup("Alpha", "Beta");

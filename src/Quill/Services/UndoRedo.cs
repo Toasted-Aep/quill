@@ -1428,6 +1428,7 @@ public class CellMergeAction : IPageAction
     public static MergeRtfDelegate? MergeRtfHook;
     public delegate string? AppendPlainDelegate(string? rtf, string plain);
     public static AppendPlainDelegate? AppendPlainHook;
+    public static AppendPlainDelegate? PrependPlainHook;
 
     static CellMergeAction()
     {
@@ -1561,6 +1562,11 @@ public class CellMergeAction : IPageAction
         else if (plainNow.EndsWith(plainTo, StringComparison.Ordinal))
         {
             string diff = plainNow.Substring(0, plainNow.Length - plainTo.Length);
+            if (!string.IsNullOrEmpty(plainFrom) && PrependPlainHook?.Invoke(fromRtf, diff) is { } kept)
+            {
+                _cell.Rtf = kept;
+                return;
+            }
             string newPlain = string.IsNullOrEmpty(plainFrom) ? diff.TrimEnd() : diff + plainFrom;
             _cell.Rtf = BuildRtf(newPlain, font, size);
         }

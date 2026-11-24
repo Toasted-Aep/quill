@@ -1284,6 +1284,27 @@ internal static class Program
                 r12Runs.Count == 1 && r12Runs[0].Any(r => r.Text == "Alpha" && r.Bold),
                 $"r17={Esc(TableOps.RtfToPlainText(r17))} r12={Esc(TableOps.RtfToPlainText(r12))} lines={r12Runs.Count}");
         }
+
+        // ---------------- 8d: F4 PrependPlainToRtf + prefix typing Undo preserves first cell formatting (R11) ----------------
+        {
+            var (p, t, _) = BuildTablePage(1, 2);
+            var a = p.Texts.Single(x => x.TableCol == 0);
+            var b = p.Texts.Single(x => x.TableCol == 1);
+            a.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}{\colortbl ;\red20\green20\blue19;\red200\green30\blue30;}\pard\sl300\slmult1\cf1\b\f0\fs32 Bold\b0  \cf2 plain\cf1\par}";
+            b.Rtf = TableOps.PlainTextToRtf("Beta", "Lora");
+            var u = new UndoRedoManager();
+            TableOps.MergeCells(p, t, new[] { a, b }, u, "Lora");
+            a.Rtf = TableOps.PrependPlainToRtf(a.Rtf, "Pre ")!;
+            u.Undo(p);
+            var runs = RtfRunParser.Parse(a.Rtf, 16f, "Lora").SelectMany(l => l).ToList();
+            bool preNotBold = runs.Any(r => r.Text.StartsWith("Pre") && !r.Bold);
+            bool boldKept = runs.Any(r => r.Text == "Bold" && r.Bold);
+            bool redKept = runs.Any(r => r.Text == "plain" && r.Colour == "#C81E1E");
+            Check("[8d] F4: typing 'Pre ' at the start of a merged cell then Undo keeps A1's bold and red formatting intact (R11)",
+                Plain(a) == "Pre Bold plain" && Plain(b) == "Beta" && preNotBold && boldKept && redKept &&
+                TableOps.PrependPlainToRtf("plain", "Pre ") == null && TableOps.PrependPlainToRtf(null, "Pre ") == null,
+                $"a={Esc(Plain(a))} pre={!preNotBold} bold={boldKept} red={redKept}");
+        }
     }
 
 

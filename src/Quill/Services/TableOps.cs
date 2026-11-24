@@ -20,6 +20,7 @@ public static class TableOps
         CellMergeAction.PlainTextToRtfHook = PlainTextToRtf;
         CellMergeAction.MergeRtfHook = BuildMergedRtf;
         CellMergeAction.AppendPlainHook = AppendPlainToRtf;
+        CellMergeAction.PrependPlainHook = PrependPlainToRtf;
     }
 
     public static Encoding EncodingFromCharset(int fcharset) => fcharset switch
@@ -379,6 +380,21 @@ public static class TableOps
         // a control word with no delimiter at the cut would swallow the first characters typed
         string lead = Regex.IsMatch(head, @"(?<!\\)(?:\\\\)*\\[a-zA-Z]+-?\d*$") ? " " : "";
         return head + lead + EscapeRtf(plain) + s[cut..];
+    }
+
+    /// <summary>Insert-at-start twin of <see cref="AppendPlainToRtf"/>: inserts <paramref name="plain"/>
+    /// right before the first visible item of <paramref name="rtf"/>, wrapped in a group that resets
+    /// character emphasis so bold, italic, underline and colour on the first run stay intact.</summary>
+    public static string? PrependPlainToRtf(string? rtf, string plain)
+    {
+        if (SplitRtfBodySpan(rtf) is not var (bodyStart, end)) return null;
+        if (string.IsNullOrEmpty(plain)) return rtf;
+        string s = rtf!;
+        var (firstVisibleTopStart, _) = FindVisibleBodyBounds(s, bodyStart, end);
+        if (firstVisibleTopStart == -2) return null; // unbalanced groups
+        int cut = firstVisibleTopStart >= 0 ? firstVisibleTopStart : bodyStart;
+        string prefix = "{\\b0\\i0\\ulnone\\strike0\\cf0 " + EscapeRtf(plain) + "}";
+        return s[..cut] + prefix + s[cut..];
     }
 
     /// <summary>Finds the start index (at top level) of the first visible item and the end index
