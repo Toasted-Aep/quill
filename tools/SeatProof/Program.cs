@@ -89,6 +89,9 @@ Assert("ThemeSource still defaults to Manual", File.ReadAllText(Path.Combine(roo
        "public string ThemeSource { get; set; } = \"Manual\";");
 
 // The geometry the dial keeps. R, RingIn, RingOut, MarkR are private consts in a WinUI partial; they are asserted in the text.
+// Owner ruling 2026-11-25 (§60.20): 10 equal 36-degree ring segments (8 tool slots + Undo + Redo), boundary at 180 deg (9 o'clock),
+// mirrored to 0 deg (3 o'clock) on right-column docks, hit testing per segment, outer-rim satellites and pressable rim arcs gone,
+// and saved 10-slot settings loading as 8.
 {
     Assert("ToolWheel.R is still 98", wheelSrc, "private const double R = 98;");
     Assert("ToolWheel.RingOut is still 1.00 * R", wheelSrc, "private const double RingOut = 1.00 * R;");
@@ -98,6 +101,67 @@ Assert("ThemeSource still defaults to Manual", File.ReadAllText(Path.Combine(roo
     Assert("ToolWheel.ArcStroke is still 2.6", wheelSrc, "private const double ArcStroke = 2.6;");
     Assert("ToolWheel.MarkR is still RingIn + ArcStroke + 1.2 + MarkBox / 2", wheelSrc,
            "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;");
+    Assert("ToolWheel.Segments is 10", wheelSrc, "public const int Segments = 10;");
+    Assert("ToolWheel.Slots is 8", wheelSrc, "public const int Slots = 8;");
+    Assert("ToolWheel.Sector0 is 324 (segment edges at 180 +/- 36k horizon)", wheelSrc, "private const double Sector0 = 324;");
+    AssertAbsent("ToolWheel has no outer-rim SatR", wheelSrc, "SatR");
+    AssertAbsent("ToolWheel has no outer-rim SatHalf", wheelSrc, "SatHalf");
+    AssertAbsent("ToolWheel has no outer-rim UndoMid", wheelSrc, "UndoMid");
+    AssertAbsent("ToolWheel has no outer-rim RedoMid", wheelSrc, "RedoMid");
+    AssertAbsent("ToolWheel has no PlaceSatellites", wheelSrc, "PlaceSatellites");
+    AssertAbsent("DialRing has no outer-rim SatHit", dialSrc, "SatHit");
+    AssertAbsent("DialRing has no outer-rim SatBearing", dialSrc, "SatBearing");
+    Assert("ToolWheel.Aim makes the outer rim plain Grip", wheelSrc, "if (r <= PopOut + 2) return (Zone.Grip, -1);");
+
+    void CheckLayout(string label, bool ok)
+    {
+        Console.WriteLine($"  [{(ok ? "ok" : "FAIL")}] {label}");
+        if (!ok) Fail(label);
+    }
+
+    // 10 segments with 180-degree boundary (and 0-degree mirrored boundary)
+    var horizonEdges = Enumerable.Range(0, DialRing.Segments)
+        .Select(s => DialRing.BearingToHorizon(DialRing.SegmentStart(s)))
+        .OrderBy(a => a).ToArray();
+    var wantEdges = Enumerable.Range(0, 10).Select(k => 36.0 * k).ToArray();
+    CheckLayout("DialRing has 10 segments of 36 deg with edges at 180 +/- 36k (incl. 180 and 0)",
+        DialRing.Segments == 10 && DialRing.ToolSlots == 8 && Math.Abs(DialRing.SegmentSpan - 36.0) < 1e-9
+        && horizonEdges.Zip(wantEdges).All(p => Math.Abs(p.First - p.Second) < 1e-9));
+
+    // Undo above and Redo below, left/centre (180 deg) and right dock (0 deg)
+    CheckLayout("Left/centre dock: Undo is seg 9 (horizon 144..180, above 9 o'clock) and Redo is seg 8 (horizon 180..216, below 9 o'clock)",
+        !DialRing.PairOnRight(-1) && !DialRing.PairOnRight(0)
+        && DialRing.UndoSegment(false) == 9 && DialRing.RedoSegment(false) == 8
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(9)) - 180.0) < 1e-9
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(0)) - 144.0) < 1e-9
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(8)) - 216.0) < 1e-9);
+    CheckLayout("Right dock: Undo mirrors to seg 3 (horizon 0..36, above 3 o'clock) and Redo to seg 4 (horizon 324..360, below 3 o'clock)",
+        DialRing.PairOnRight(1)
+        && DialRing.UndoSegment(true) == 3 && DialRing.RedoSegment(true) == 4
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(4)) - 0.0) < 1e-9
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(3)) - 36.0) < 1e-9
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(5)) - 324.0) < 1e-9);
+
+    // Hit testing per segment across both dock sides
+    bool hitOk = DialRing.RingHit(270.1, false).Kind == DialRing.SegmentKind.Undo
+              && DialRing.RingHit(269.9, false).Kind == DialRing.SegmentKind.Redo
+              && DialRing.RingHit(89.9, true).Kind == DialRing.SegmentKind.Undo
+              && DialRing.RingHit(90.1, true).Kind == DialRing.SegmentKind.Redo;
+    for (int s = 0; s < DialRing.Segments; s++)
+    {
+        double mid = DialRing.SegmentMid(s);
+        hitOk &= DialRing.SegmentAt(mid) == s
+              && DialRing.RingHit(mid, false).Equals(DialRing.RoleOfSegment(s, false))
+              && DialRing.RingHit(mid, true).Equals(DialRing.RoleOfSegment(s, true));
+    }
+    CheckLayout("Per-segment hit testing resolves Undo, Redo, and all 8 tool slots across 180-deg and 0-deg boundaries", hitOk);
+
+    // 10-slot settings loading as 8
+    var defaults8 = Enumerable.Range(0, 8).Select(i => $"def:{i}").ToArray();
+    var tenSaved = new[] { "pen:0", "pen:1", "", "tool:Select", "pen:4", "pen:5", "tool:Text", "pen:7", "pen:removed8", "tool:removed9" };
+    var loaded8 = DialRing.ResolveStoredSlots(tenSaved, defaults8);
+    CheckLayout("10-slot WheelSlots loads as 8 slots in order and drops items in removed slots 8 and 9 without error",
+        loaded8.Length == 8 && loaded8.SequenceEqual(tenSaved.Take(8)));
 }
 Console.WriteLine();
 

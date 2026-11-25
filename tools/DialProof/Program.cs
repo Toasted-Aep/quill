@@ -71,12 +71,8 @@ static double Num(string src, string pattern, string what)
 
 // ---- the dial's geometry, READ from the shipping source ------------------
 var wheelSrc = Src("src", "Quill", "Controls", "ToolWheel.cs");
-#if NEGATIVE_UNDO
-wheelSrc = wheelSrc.Replace("UndoMid = 284", "UndoMid = 100");        // undo moved off the left side (and onto the right)
-#elif NEGATIVE_SATTARGET
-wheelSrc = wheelSrc.Replace("SatHalf = 11.85", "SatHalf = 8.0");       // shrunk back to ~29.9 DIP (< 44 DIP target)
-#elif NEGATIVE_SATSWAP
-wheelSrc = wheelSrc.Replace("UndoMid = 284, RedoMid = 256", "UndoMid = 256, RedoMid = 284"); // T17/T18 swapped
+#if NEGATIVE_SATTARGET
+wheelSrc = wheelSrc.Replace("Sector0 = 324;", "Sector0 = 306;");       // boundary shifted off 180 deg back to old 306
 #endif
 var barsSrc = Src("src", "Quill", "Controls", "ChromeBars.cs");
 var menuSrc = Src("src", "Quill", "Controls", "BottomMenu.cs");
@@ -96,6 +92,7 @@ double arcStroke = Num(wheelSrc, @"const double ArcStroke = ([\d.]+);", "ToolWhe
 double markBox = Num(wheelSrc, @"const double MarkBox = ([\d.]+);", "ToolWheel.MarkBox");
 double markR = ringIn + arcStroke + 1.2 + markBox / 2;          // pinned in section 7: MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2
 double sector0 = Num(wheelSrc, @"const double Sector0 = ([\d.]+);", "ToolWheel.Sector0");
+int segCount = (int)Num(wheelSrc, @"public const int Segments = ([\d]+);", "ToolWheel.Segments");
 int slotCount = (int)Num(wheelSrc, @"public const int Slots = ([\d]+);", "ToolWheel.Slots");
 double previewBox = Num(wheelSrc, @"const double PreviewBox = ([\d.]+);", "ToolWheel.PreviewBox");
 Console.WriteLine($"dial: R {R}  RingIn {ringIn:F1}  RingOut {ringOut:F1}  PopOut {popOut:F1}  Half {half:F1}  footprint {footprint:F1}  topInset {topInset:F1}  bottomReserve {bottomReserve:F1}  (read from source)");
@@ -298,12 +295,32 @@ bool HoverWashOf(bool hoverSlot, bool active, bool live, bool empty)
 #endif
 }
 
-static bool SatOnRightOf(int column)
+static bool PairOnRightOf(int column)
 {
 #if NEGATIVE_SATMIRROR
     return false;                                               // pre-fix bug: always on the left even when docked right
 #else
-    return DialRing.SatOnRight(column);
+    return DialRing.PairOnRight(column);
+#endif
+}
+
+static int UndoSegmentOf(bool onRight)
+{
+#if NEGATIVE_UNDO
+    return 3;                                                   // undo moved off the left side onto the right on a left dock
+#elif NEGATIVE_SATSWAP
+    return DialRing.RedoSegment(onRight);                       // undo/redo swapped
+#else
+    return DialRing.UndoSegment(onRight);
+#endif
+}
+
+static int RedoSegmentOf(bool onRight)
+{
+#if NEGATIVE_SATSWAP
+    return DialRing.UndoSegment(onRight);                       // undo/redo swapped
+#else
+    return DialRing.RedoSegment(onRight);
 #endif
 }
 
@@ -545,11 +562,11 @@ Console.WriteLine("***NEGATIVE CONTROL: pen preview cache key omits pen edit fie
 #elif NEGATIVE_PERFRAME
 Console.WriteLine("***NEGATIVE CONTROL: pen preview re-bakes every frame (zero caching)***");
 #elif NEGATIVE_SATTARGET
-Console.WriteLine("***NEGATIVE CONTROL: undo/redo touch target shrunk below 44 DIP***");
+Console.WriteLine("***NEGATIVE CONTROL: segment boundary shifted off 180 degrees (Sector0 = 306)***");
 #elif NEGATIVE_SATMIRROR
 Console.WriteLine("***NEGATIVE CONTROL: undo/redo stays on the left even when docked right***");
 #elif NEGATIVE_SATSWAP
-Console.WriteLine("***NEGATIVE CONTROL: undo/redo bearings/actions swapped (T17/T18)***");
+Console.WriteLine("***NEGATIVE CONTROL: undo/redo segments swapped (Redo above Undo)***");
 #elif NEGATIVE_T08
 Console.WriteLine("***NEGATIVE CONTROL: PageGround fallback reads PageTheme.Ground (T08)***");
 #elif NEGATIVE_T33
@@ -998,42 +1015,119 @@ Console.WriteLine("  Real pen previews (DialPenPreview -> InkSurface.RenderStrok
 }
 Console.WriteLine();
 
-// ---- D3: undo and redo on the OUTER band, 44 DIP touch targets, mirrored on right docks, transparent, dimmed ----
-double satSize = Num(wheelSrc, @"const double SatSize = ([\d.]+);", "ToolWheel.SatSize");
-double undoMid = Num(wheelSrc, @"const double UndoMid = ([\d.]+), RedoMid = [\d.]+;", "ToolWheel.UndoMid");
-double redoMid = Num(wheelSrc, @"const double UndoMid = [\d.]+, RedoMid = ([\d.]+);", "ToolWheel.RedoMid");
-double satHalf = Num(wheelSrc, @"const double SatHalf = ([\d.]+);", "ToolWheel.SatHalf");
-double satR = (ringOut + popOut) / 2;       // pinned in section 7: SatR = (RingOut + PopOut) / 2
-double chordSpan = 2 * satR * Math.Sin(satHalf * Math.PI / 180.0);
-double arcSpan = 2 * satR * (satHalf * Math.PI / 180.0);
-Console.WriteLine($"Undo and redo (read from the source): icons {satSize:0.#} DIP at r {satR:F1} ({ringOut:F1}..{popOut:F1}), undo at {undoMid:0}, redo at {redoMid:0}, +/-{satHalf:0.##} deg => {arcSpan:F1} DIP arc ({chordSpan:F1} DIP chord), gap {undoMid - satHalf - (redoMid + satHalf):F1} deg.");
+// ---- D3 (owner ruling 2026-11-25, §60.20): 10 equal 36-deg segments, 8 tools + Undo + Redo in the ring ----
+Console.WriteLine($"Undo and redo in the ring (owner ruling 2026-11-25): {segCount} segments of {360.0 / segCount:0.#} deg ({slotCount} tool slots + Undo + Redo), Sector0={sector0:0.#}, MarkBox={markBox:0.#} DIP at MarkR={markR:F1} ({ringIn:F1}..{ringOut:F1}), outer rim {ringOut:F1}..{popOut:F1} plain grip.");
 {
     (double X, double Y) P(double bearing, double r) { double t = (bearing - 90) * Math.PI / 180; return (r * Math.Cos(t), r * Math.Sin(t)); }
-    Check(DialRing.TouchTarget >= 44.0 && chordSpan >= 44.0 && arcSpan >= 44.0,
-          $"undo/redo touch targets hold the literal 44 DIP minimum (TouchTarget={DialRing.TouchTarget:0}, {arcSpan:F1} DIP arc, {chordSpan:F1} DIP chord)", $"satHalf={satHalf} at r={satR:F1}");
-    Check(!SatOnRightOf(-1) && !SatOnRightOf(0) && SatOnRightOf(1),
-          "DialRing.SatOnRight puts satellites on the left for left/centre columns and mirrors to the right for right-column docks");
 
-    foreach (var (sideLabel, onRight) in new[] { ("left/centre dock", SatOnRightOf(-1)), ("right dock", SatOnRightOf(1)) })
+    // 1. 10 equal segments of 36 degrees, 8 tool slots, boundary at 180 degrees (9 o'clock), edges at 180 +/- 36k.
+    Check(segCount == 10 && slotCount == 8 && DialRing.Segments == 10 && DialRing.ToolSlots == 8
+          && Math.Abs(DialRing.SegmentSpan - 36.0) < 1e-9 && Math.Abs(sector0 - 324.0) < 1e-9 && Math.Abs(DialRing.Sector0 - 324.0) < 1e-9,
+          "ring has 10 equal segments of 36 deg (8 tool slots + Undo + Redo) with Sector0 = 324 deg",
+          $"Segments={segCount}, Slots={slotCount}, Sector0={sector0}");
+
+    var horizonEdges = new List<double>();
+    bool spanOk = true;
+    for (int s = 0; s < DialRing.Segments; s++)
     {
-        double ub = DialRing.SatBearing(undoMid, onRight);
-        double rb = DialRing.SatBearing(redoMid, onRight);
-        var u = P(ub, satR); var rd = P(rb, satR);
-        Check(satR - satSize / 2 >= ringOut - 1e-9 && satR + satSize / 2 <= popOut + 1e-9,
-              $"{sideLabel}: both icons lie wholly on the OUTER band ({ringOut:F1}..{popOut:F1})", $"r {satR - satSize / 2:F1}..{satR + satSize / 2:F1}");
-        Check(satR + satSize / 2 <= half, $"{sideLabel}: inside the dial's footprint");
-        bool rightSideOk = onRight ? (ub > 45 && ub < 135 && rb > 45 && rb < 135 && u.X > 0 && rd.X > 0)
-                                   : (ub > 225 && ub < 315 && rb > 225 && rb < 315 && u.X < 0 && rd.X < 0);
-        Check(rightSideOk, $"{sideLabel}: both are on the {(onRight ? "RIGHT" : "LEFT")} side of the dial", $"undo {ub:F0}, redo {rb:F0}");
-        Check(u.Y < rd.Y, $"{sideLabel}: undo stays above redo (never swapped)", $"undo y {u.Y:F1}, redo y {rd.Y:F1}");
-        double gapDeg = onRight ? (rb - satHalf) - (ub + satHalf) : (ub - satHalf) - (rb + satHalf);
-        Check(gapDeg >= 4.0 - 1e-9, $"{sideLabel}: pressable spans keep a clean gap ({gapDeg:F1} deg >= 4 deg)", $"undo {ub:F1}, redo {rb:F1}");
-        Check(Math.Sqrt((u.X - rd.X) * (u.X - rd.X) + (u.Y - rd.Y) * (u.Y - rd.Y)) >= satSize + 4, $"{sideLabel}: the two icons do not overlap each other");
-        Check(DialRing.SatHit(ub, undoMid, redoMid, satHalf, onRight) == DialRing.SatZone.Undo
-              && DialRing.SatHit(rb, undoMid, redoMid, satHalf, onRight) == DialRing.SatZone.Redo
-              && DialRing.SatHit(DialRing.SatBearing(undoMid, !onRight), undoMid, redoMid, satHalf, onRight) == DialRing.SatZone.None
-              && DialRing.SatHit(180, undoMid, redoMid, satHalf, onRight) == DialRing.SatZone.None,
-              $"{sideLabel}: DialRing.SatHit matches undo/redo on the {(onRight ? "right" : "left")} and treats the opposite side as grip");
+        double b0 = ((sector0 - 18.0 + 36.0 * s) % 360.0 + 360.0) % 360.0;
+        double b1 = ((sector0 + 18.0 + 36.0 * s) % 360.0 + 360.0) % 360.0;
+        if (Math.Abs(b0 - DialRing.SegmentStart(s)) > 1e-9) spanOk = false;
+        if (Math.Abs((((b1 - b0) % 360.0) + 360.0) % 360.0 - 36.0) > 1e-9) spanOk = false;
+        horizonEdges.Add(DialRing.BearingToHorizon(b0));
+    }
+    var sortedHorizon = horizonEdges.OrderBy(a => a).ToArray();
+    var expectedHorizon = Enumerable.Range(0, 10).Select(k => 36.0 * k).ToArray();
+    bool edgesAt180Plus36k = spanOk && sortedHorizon.Zip(expectedHorizon).All(p => Math.Abs(p.First - p.Second) < 1e-9)
+        && sortedHorizon.Any(a => Math.Abs(a - 180.0) < 1e-9)
+        && sortedHorizon.Any(a => Math.Abs(a - 0.0) < 1e-9);
+    Check(edgesAt180Plus36k,
+          "all 10 segment edges fall at 180 +/- 36k horizon degrees (0, 36, 72, 108, 144, 180, 216, 252, 288, 324), putting exact boundaries at 180 deg (9 o'clock) and 0 deg (3 o'clock)");
+
+    // 2. Undo above and Redo below on left/centre docks (180 deg) and mirrored on right-column docks (0 deg).
+    Check(!PairOnRightOf(-1) && !PairOnRightOf(0) && PairOnRightOf(1),
+          "DialRing.PairOnRight keeps Undo/Redo at 9 o'clock for left/centre columns and mirrors them to 3 o'clock for right-column docks");
+
+    foreach (var (sideLabel, onRight) in new[] { ("left/centre dock", PairOnRightOf(-1)), ("right dock", PairOnRightOf(1)) })
+    {
+        int uSeg = UndoSegmentOf(onRight);
+        int rSeg = RedoSegmentOf(onRight);
+        double uMid = DialRing.SegmentMid(uSeg);
+        double rMid = DialRing.SegmentMid(rSeg);
+        var u = P(uMid, markR);
+        var rd = P(rMid, markR);
+
+        Check(markR - markBox / 2 >= ringIn - 1e-9 && markR + markBox / 2 <= ringOut + 1e-9,
+              $"{sideLabel}: Undo and Redo sit INSIDE the ring at MarkR ({markR:F1} DIP, inside {ringIn:F1}..{ringOut:F1})");
+
+        // Shared boundary between Undo and Redo: 180 deg horizon (bearing 270) on left/centre, 0 deg horizon (bearing 90) on right.
+        double sharedBearing = onRight ? DialRing.SegmentStart(rSeg) : DialRing.SegmentStart(uSeg);
+        double sharedHorizon = DialRing.BearingToHorizon(sharedBearing);
+        double wantHorizon = onRight ? 0.0 : 180.0;
+        Check(Math.Abs(sharedHorizon - wantHorizon) < 1e-9,
+              $"{sideLabel}: the dividing line between Undo and Redo is at {wantHorizon:0} degrees horizon ({(onRight ? "3 o'clock" : "9 o'clock")})",
+              $"got horizon {sharedHorizon:F1} (bearing {sharedBearing:F1})");
+
+        bool sideOk = onRight ? (u.X > 0 && rd.X > 0) : (u.X < 0 && rd.X < 0);
+        Check(sideOk, $"{sideLabel}: both segments lie on the {(onRight ? "RIGHT" : "LEFT")} side of the dial",
+              $"undo seg {uSeg} ({uMid:F0} deg), redo seg {rSeg} ({rMid:F0} deg)");
+        Check(u.Y < 0 && rd.Y > 0 && u.Y < rd.Y && Math.Abs(u.Y + rd.Y) < 1e-9 && Math.Abs(u.X - rd.X) < 1e-9,
+              $"{sideLabel}: Undo is the segment ABOVE the dividing line and Redo is the segment BELOW it (symmetric across the horizontal midline)",
+              $"undo y={u.Y:F2}, redo y={rd.Y:F2}");
+
+        // Tool slots 0..7 occupy the other 8 segments in clockwise order.
+        var toolSegs = Enumerable.Range(0, DialRing.ToolSlots).Select(i => DialRing.SlotSegment(i, onRight)).ToArray();
+        bool distinct = toolSegs.Concat(new[] { uSeg, rSeg }).Distinct().Count() == 10;
+        bool clockwise = true;
+        for (int i = 1; i < toolSegs.Length; i++) if (toolSegs[i] <= toolSegs[i - 1]) clockwise = false;
+        Check(distinct && clockwise,
+              $"{sideLabel}: the 8 tool slots occupy the remaining 8 segments in clockwise order ({string.Join(",", toolSegs)})");
+    }
+
+    // Mirror symmetry between left and right dock for Undo and Redo: X negates, Y is identical.
+    {
+        var uL = P(DialRing.SegmentMid(UndoSegmentOf(false)), markR);
+        var uR = P(DialRing.SegmentMid(UndoSegmentOf(true)), markR);
+        var rL = P(DialRing.SegmentMid(RedoSegmentOf(false)), markR);
+        var rR = P(DialRing.SegmentMid(RedoSegmentOf(true)), markR);
+        Check(Math.Abs(uL.X + uR.X) < 1e-9 && Math.Abs(uL.Y - uR.Y) < 1e-9
+              && Math.Abs(rL.X + rR.X) < 1e-9 && Math.Abs(rL.Y - rR.Y) < 1e-9,
+              "right-dock Undo and Redo are the exact horizontal mirror of left-dock Undo and Redo (Undo stays above, Redo stays below)");
+    }
+
+    // 3. Per-segment hit testing across all 360 degrees and +/-0.01 deg around every boundary.
+    {
+        int hitFailures = 0;
+        foreach (bool onRight in new[] { false, true })
+        {
+            for (int s = 0; s < DialRing.Segments; s++)
+            {
+                var want = DialRing.RoleOfSegment(s, onRight);
+                double start = DialRing.SegmentStart(s);
+                foreach (double offset in new[] { 0.01, 1.0, 18.0, 35.0, 35.99 })
+                {
+                    double b = (start + offset) % 360.0;
+                    if (DialRing.SegmentAt(b) != s || !DialRing.RingHit(b, onRight).Equals(want))
+                        hitFailures++;
+                }
+            }
+            // Explicit check either side of the Undo/Redo dividing line (bearing 270 left, bearing 90 right).
+            if (!onRight)
+            {
+                if (DialRing.RingHit(270.01, false).Kind != DialRing.SegmentKind.Undo) hitFailures++;
+                if (DialRing.RingHit(269.99, false).Kind != DialRing.SegmentKind.Redo) hitFailures++;
+            }
+            else
+            {
+                if (DialRing.RingHit(89.99, true).Kind != DialRing.SegmentKind.Undo) hitFailures++;
+                if (DialRing.RingHit(90.01, true).Kind != DialRing.SegmentKind.Redo) hitFailures++;
+            }
+        }
+        double segChord = 2 * markR * Math.Sin(18.0 * Math.PI / 180.0);
+        double segDepth = ringOut - ringIn;
+        Check(hitFailures == 0 && segChord >= 44.0 && segDepth >= 41.0,
+              $"per-segment hit testing resolves all 10 segments accurately up to +/-0.01 deg of every boundary (segment chord at MarkR={segChord:F1} DIP, depth={segDepth:F1} DIP)",
+              $"hitFailures={hitFailures}");
     }
 }
 {
@@ -1047,7 +1141,6 @@ Console.WriteLine($"Undo and redo (read from the source): icons {satSize:0.#} DI
         var back = FaceOf(pg);
         var peak = DialRing.GrainAt(pg, DialRing.Ring(pg).PeakAlpha);
         var ink = GlyphInkOf(pg);
-        // they stand on the PAGE (outside the face): full opacity must hold the glyph floor on the page, dimmed must still be there to be seen
         double on = Math.Min(Ratio(ink, back), Ratio(ink, peak));
         var dimmed = Over(PageTheme.WithAlpha(ink, (byte)Math.Round(255 * Dim)), back);
         double dim = Ratio(dimmed, back);
@@ -1055,8 +1148,8 @@ Console.WriteLine($"Undo and redo (read from the source): icons {satSize:0.#} DI
         if (gi < papers.Length) { if (dim < worstDim) { worstDim = dim; atDim = name; } }
         else if (dim < worstDimExtreme) { worstDimExtreme = dim; atDimExtreme = name; }
     }
-    Check(worstOn >= GlyphGate - 1e-9, $"an available undo / redo is at least {GlyphGate}:1 on the page on every ground", $"{worstOn:F2}:1 at {atOn}");
-    Check(worstDim >= 1.5 && worstDimExtreme >= 1.2, $"a dimmed one is still discernible: at least 1.5:1 against the page on the nine papers and the default page (worst {worstDim:F2}:1, {atDim}) and 1.2:1 on the extremes (worst {worstDimExtreme:F2}:1, {atDimExtreme}: a pure red page)");
+    Check(worstOn >= GlyphGate - 1e-9, $"an available undo / redo is at least {GlyphGate}:1 on the ring face on every ground", $"{worstOn:F2}:1 at {atOn}");
+    Check(worstDim >= 1.5 && worstDimExtreme >= 1.2, $"a dimmed one is still discernible: at least 1.5:1 against the ring face on the nine papers and the default page (worst {worstDim:F2}:1, {atDim}) and 1.2:1 on the extremes (worst {worstDimExtreme:F2}:1, {atDimExtreme}: a pure red page)");
 }
 Console.WriteLine();
 
@@ -1069,7 +1162,7 @@ var wheelArcs = CodeOf("src", "Quill", "Controls", "ToolWheel.cs");
 arcSpanFrac = 0.58;                                             // 11.2 item 9: the middle 58 % of the slice
 wheelArcs = wheelArcs.Replace("PenLineCap.Flat", "PenLineCap.Round");     // ... with round caps
 #endif
-double slice = 360.0 / slotCount;
+double slice = 360.0 / segCount;
 double arcCover = slice * arcSpanFrac + arcOverlap;             // the angular extent one arc paints, in degrees
 double labelR = ringIn + arcStroke + 1.2 + markBox + 1.4 + labelLine / 2;       // pinned in section 7
 double bandOut = ringIn + arcStroke, labelInner = labelR - labelLine / 2;
@@ -1078,14 +1171,14 @@ Console.WriteLine($"  slice {slice:0.##} deg; one arc paints {arcCover:F2} deg (
 Check(arcSpanFrac == 1.0, "the colour arc spans the whole slice: ArcSpanFrac is the literal 1.0 (it was 0.58)", $"{arcSpanFrac}");
 Check(arcCover >= slice - 1e-9 && arcCover <= slice + 1.0, "so one arc covers the slice and a hair more: neighbouring arcs meet with no gap and overlap by under a degree", $"{arcCover:F2} deg for a {slice} deg slice");
 Check(labelInner - bandOut >= 20.0, "the colour band stays at least 20 DIP clear of the size digits' line box (the reason the arc was ever shortened - a digit is centred on its slice's midline at r ~91, the band is at r 57..59)", $"{labelInner - bandOut:F1}");
-Check(PinIn(wheelArcs, "private void BuildWheel()", "double half = Span * ArcSpanFrac / 2 + ArcOverlapDeg / 2;", "StrokeStartLineCap = PenLineCap.Flat,", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[i] = p;").Ok
+Check(PinIn(wheelArcs, "private void BuildWheel()", "double half = Span * ArcSpanFrac / 2 + ArcOverlapDeg / 2;", "StrokeStartLineCap = PenLineCap.Flat,", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[s] = p;").Ok
       && AbsentIn(wheelArcs, "private void BuildWheel()", "PenLineCap.Round").Ok, "the arcs have FLAT caps (square ends) and no round cap is left in BuildWheel");
-Check(PinIn(wheelArcs, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[i] = p;", "_sep[i] = l;", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[i] = p;", "_mark[i] = g;").Ok,
+Check(PinIn(wheelArcs, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[s] = p;", "_sep[s] = l;", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[s] = p;", "_mark[s] = g;").Ok,
       "the colour arcs are built AFTER the face, its grain, the slices and the separators and BEFORE the marks, so the band is painted over the lit slice (one stripe all the way round)");
 Check(PinIn(wheelArcs, "private void BuildWheel()", "StartPoint = Pt(edge, RingIn + ArcStroke)").Ok,
       "each separator starts OUTSIDE the band (RingIn + ArcStroke): a separator never cuts the colour band");
-Check(PinIn(wheelArcs, "public void Refresh()", "var arc = SlotColour(id);", "if (live && arc is { } c)", "_rimArc[i].Opacity = 1;", "else _rimArc[i].Opacity = 0;").Ok,
-      "a slice with no colour (eraser, lasso, text, an empty cell, an unavailable one) leaves its arc invisible - nothing is painted for it");
+Check(PinIn(wheelArcs, "public void Refresh()", "var arc = SlotColour(id);", "if (live && arc is { } c)", "_rimArc[s].Opacity = 1;", "else _rimArc[s].Opacity = 0;").Ok,
+      "a slice with no colour (eraser, lasso, text, an empty cell, an unavailable one, or Undo/Redo) leaves its arc invisible - nothing is painted for it");
 Console.WriteLine();
 
 // =====================================================================
@@ -1320,20 +1413,22 @@ Console.WriteLine();
             double ox = cx - rim, oy = cy - rim;                             // _shield.Margin (ToolWheel.PlaceAt)
             var m = ShieldAnchor(s);
             worstMid = Math.Max(worstMid, Math.Sqrt((ox + m.X - cx) * (ox + m.X - cx) + (oy + m.Y - cy) * (oy + m.Y - cy)));
-            for (int k = 0; k < slotCount; k++)
-            {
-                double bearing = ((sector0 + 360.0 / slotCount * k) % 360 + 360) % 360;
-                double t = (bearing - 90) * Math.PI / 180;
-                double wx = half + markR * Math.Cos(t), wy = half + markR * Math.Sin(t);
-                var a = SlotAnchor(s, wx, wy);
-                double tx = cx + (wx - half) * s, ty = cy + (wy - half) * s;       // the oracle: the render transform
-                double e = Math.Sqrt((ox + a.X - tx) * (ox + a.X - tx) + (oy + a.Y - ty) * (oy + a.Y - ty));
-                worstSlot = Math.Max(worstSlot, e);
-                var hp = DialReach.HostPoint(cx, cy, half, s, wx, wy);
-                if (Math.Abs(hp.X - tx) > 1e-9 || Math.Abs(hp.Y - ty) > 1e-9) { Fail($"{name}: DialReach.HostPoint disagrees with the render transform at sector {k}"); bad++; }
-                // the sector's mark is inside the shield (the flyout opens on the dial)
-                if (Math.Sqrt((a.X - rim) * (a.X - rim) + (a.Y - rim) * (a.Y - rim)) > rim + 1e-9) { Fail($"{name}: sector {k}'s anchor is outside the shield"); bad++; }
-            }
+            foreach (bool onRight in new[] { false, true })
+                for (int k = 0; k < slotCount; k++)
+                {
+                    int seg = DialRing.SlotSegment(k, onRight);
+                    double bearing = ((sector0 + 360.0 / segCount * seg) % 360 + 360) % 360;
+                    double t = (bearing - 90) * Math.PI / 180;
+                    double wx = half + markR * Math.Cos(t), wy = half + markR * Math.Sin(t);
+                    var a = SlotAnchor(s, wx, wy);
+                    double tx = cx + (wx - half) * s, ty = cy + (wy - half) * s;       // the oracle: the render transform
+                    double e = Math.Sqrt((ox + a.X - tx) * (ox + a.X - tx) + (oy + a.Y - ty) * (oy + a.Y - ty));
+                    worstSlot = Math.Max(worstSlot, e);
+                    var hp = DialReach.HostPoint(cx, cy, half, s, wx, wy);
+                    if (Math.Abs(hp.X - tx) > 1e-9 || Math.Abs(hp.Y - ty) > 1e-9) { Fail($"{name}: DialReach.HostPoint disagrees with the render transform at slot {k}"); bad++; }
+                    // the sector's mark is inside the shield (the flyout opens on the dial)
+                    if (Math.Sqrt((a.X - rim) * (a.X - rim) + (a.Y - rim) * (a.Y - rim)) > rim + 1e-9) { Fail($"{name}: slot {k}'s anchor is outside the shield"); bad++; }
+                }
         }
         double oldMid = Math.Sqrt(2) * popOut * Math.Abs(1 - s);
         double oldSlot0 = 0;
@@ -1576,6 +1671,32 @@ Console.WriteLine("== 6. THE NEW LIBRARY FIELD: absent = today's size, and it ro
     var fields = Regex.Match(store, @"SettingFields\s*=\s*\{(.*?)\};", RegexOptions.Singleline).Groups[1].Value;
     Check(fields.Contains("\"DialScale\""), "LibraryStore.SettingFields lists DialScale (it rides settings.json beside the other settings)");
     Check(!Regex.IsMatch(Src("src", "Quill", "Services", "LibraryStore.cs"), "RenamedSettings[^;]*DialScale"), "no key was renamed: an older settings.json simply lacks it, and ApplySettings skips a missing key");
+
+    // Owner ruling 2026-11-25: saved settings with 10 WheelSlots load as 8; pens/tools in removed slots 8 & 9 are dropped without error.
+    var defaults8 = Enumerable.Range(0, 8).Select(i => $"def:{i}").ToArray();
+    const string tenEmptyTailJson = "{\"WheelSlots\":[\"pen:00000000-0000-0000-0000-000000000001\",\"pen:00000000-0000-0000-0000-000000000002\",\"tool:Eraser\",\"tool:Select\",\"pen:00000000-0000-0000-0000-000000000003\",\"pen:00000000-0000-0000-0000-000000000004\",\"tool:Text\",\"pen:00000000-0000-0000-0000-000000000005\",\"\",\"\"]}";
+    var lib10Empty = JsonSerializer.Deserialize<Library>(tenEmptyTailJson, opts)!;
+    var resolved10Empty = DialRing.ResolveStoredSlots(lib10Empty.WheelSlots, defaults8);
+    Check(lib10Empty.WheelSlots.Count == 10 && resolved10Empty.Length == 8 && resolved10Empty.SequenceEqual(lib10Empty.WheelSlots.Take(8)),
+          "a saved 10-slot WheelSlots with the two 9 o'clock '+' slots loads as 8 slots in their exact clockwise order");
+
+    const string tenFilledTailJson = "{\"WheelSlots\":[\"pen:00000000-0000-0000-0000-000000000001\",\"\",\"tool:Eraser\",\"tool:Select\",\"pen:00000000-0000-0000-0000-000000000003\",\"pen:00000000-0000-0000-0000-000000000004\",\"tool:Text\",\"pen:00000000-0000-0000-0000-000000000005\",\"pen:00000000-0000-0000-0000-000000000099\",\"tool:Ruler\"]}";
+    var lib10Filled = JsonSerializer.Deserialize<Library>(tenFilledTailJson, opts)!;
+    var resolved10Filled = DialRing.ResolveStoredSlots(lib10Filled.WheelSlots, defaults8);
+    Check(resolved10Filled.Length == 8
+          && resolved10Filled.SequenceEqual(lib10Filled.WheelSlots.Take(8))
+          && resolved10Filled[1] == ""
+          && !resolved10Filled.Contains("pen:00000000-0000-0000-0000-000000000099")
+          && !resolved10Filled.Contains("tool:Ruler"),
+          "a saved 10-slot WheelSlots with a pen and a tool in removed slots 8 & 9 drops them without error and does not reflow an empty slot in 0..7");
+
+    var resolvedEmpty = DialRing.ResolveStoredSlots(Array.Empty<string>(), defaults8);
+    var resolvedEight = DialRing.ResolveStoredSlots(resolved10Empty, defaults8);
+    var resolvedShort = DialRing.ResolveStoredSlots(new[] { "tool:Eraser", "tool:Text" }, defaults8);
+    Check(resolvedEmpty.SequenceEqual(defaults8)
+          && resolvedEight.SequenceEqual(resolved10Empty)
+          && resolvedShort.Length == 8 && resolvedShort[0] == "tool:Eraser" && resolvedShort[1] == "tool:Text" && resolvedShort[2] == "def:2",
+          "empty WheelSlots uses 8 defaults, 8-slot WheelSlots round-trips unchanged, and shorter lists pad trailing slots from defaults");
 }
 Console.WriteLine();
 
@@ -1589,7 +1710,6 @@ static (bool Ok, string Why) PopOutAllowlist(string code)
     var known = new (string Frag, int Uses)[]
     {
         ("private const double PopOut = 1.19 * R;", 1),
-        ("private const double SatR = (RingOut + PopOut) / 2;", 1),                // wheel-canvas geometry: the middle of the outer band, scaled by the transform
         ("private const double Half = PopOut + 16;", 1),
         ("_shield = HitCircle(PopOut * 2);", 1),                                   // the construction-time size; PlaceAt resizes it
         ("DialReach.Rim(PopOut, _scale)", 1),
@@ -1628,7 +1748,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
 #elif NEGATIVE_T24B
     wheel = wheel.Replace("_wheel.Children.Add(_face);", "_face.Shadow=newThemeShadow();_wheel.Children.Add(_face);");
 #elif NEGATIVE_T25B
-    wheel = wheel.Replace("if(art!=null)_mark[i].Children.Add(art);", "_mark[i].Children.Add(newEllipse{Width=MarkBox,Height=MarkBox,Fill=newSolidColorBrush(ring.Hover)});if(art!=null)_mark[i].Children.Add(art);");
+    wheel = wheel.Replace("if(art!=null)_mark[s].Children.Add(art);", "_mark[s].Children.Add(newEllipse{Width=MarkBox,Height=MarkBox,Fill=newSolidColorBrush(ring.Hover)});if(art!=null)_mark[s].Children.Add(art);");
 #elif NEGATIVE_VEILSTROKE
     inkSrc = inkSrc.Replace("veil:veil,layerMul:1f", "veil:true,layerMul:1f");
 #elif NEGATIVE_MAXWIDTH
@@ -1669,8 +1789,8 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                    "var ring = DialRing.Ring(pg);",
                    "_face.Fill = new SolidColorBrush(ring.Face);",
                    "_ringEdge.Stroke = new SolidColorBrush(ring.Edge);",
-                   "_sep[i].Stroke = new SolidColorBrush(ring.Separator);",
-                   "_label[i].Foreground = new SolidColorBrush(act ? DialRing.OnLit(lit) : ring.Ink);",
+                   "_sep[s].Stroke = new SolidColorBrush(ring.Separator);",
+                   "_label[s].Foreground = new SolidColorBrush(act ? DialRing.OnLit(lit) : ring.Ink);",
                    "SyncGrain(pg, ring.Grain);",
                    "_dot.Stroke = new SolidColorBrush(",
                    "ring.DotHover",
@@ -1682,32 +1802,32 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (PinIn(wheel, "public void Refresh()",
                    "bool empty = id.Length == 0;",
                    "bool hover = DialRing.HoverWash(_hoverSlot == i, act, live, empty);",
-                   "_sector[i].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);",
-                   "double a = DialRing.MarkOpacity(empty, live, ring.PlusOpacity);",
-                   "_mark[i].Opacity = a;").Ok
+                   "_sector[s].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);",
+                   "markOpacity = DialRing.MarkOpacity(empty, live, ring.PlusOpacity);",
+                   "_mark[s].Opacity = markOpacity;").Ok
              && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)",
                    "if (id.Length == 0)", "Icons.Mark(Icons.Plus, fg, MarkBox * 0.62, stroked: true, thickness: 2.2);").Ok, "empty slot + or hover wash regressed")),
         ("D6 / D7 & T23: the SELECTED slice lights up in DialRing.LightUp, nothing grows/pops/scales on selection (no _popScale, no ScaleTransform in Refresh, no mark/label transform)",
             (PinIn(wheel, "public void Refresh()", "Color lit = act ? DialRing.LightUp(pg, arc) : default;",
-                   "_sector[i].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);", "_sector[i].Opacity = 1;").Ok
-             && PinIn(wheel, "private void BuildWheel()", "Data = Sector(mid - Span / 2 + Seam, mid + Span / 2 - Seam, RingIn, RingOut),", "_sector[i] = p;").Ok
+                   "_sector[s].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);", "_sector[s].Opacity = 1;").Ok
+             && PinIn(wheel, "private void BuildWheel()", "Data = Sector(mid - Span / 2 + Seam, mid + Span / 2 - Seam, RingIn, RingOut),", "_sector[s] = p;").Ok
              && Count(wheel, "_popScale") == 0 && Count(wheel, "_flashScale") == 0 && Count(wheel, "PopGeometry") == 0 && Count(wheel, "Rise()") == 0
              && Count(wheel, "_flash") == 0 && Count(wheel, "private readonly Path _pop") == 0 && Count(wheel, "PopCorner") == 0
              && Count(wheel, "_markT") == 0 && Count(wheel, "_labelT") == 0 && Count(wheel, "_active") == 0
              && Count(wheel, "ScaleTransform") == 3 && AbsentIn(wheel, "public void Refresh()", "ScaleTransform").Ok
-             && PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "if (r <= RingOut + 2) return (Zone.Sector, slot);", "if (r <= PopOut + 2)", "return (Zone.Grip, -1);").Ok,
+             && PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "if (r <= RingOut + 2)", "var hit = DialRing.RingHit(b, _onRight);", "if (r <= PopOut + 2) return (Zone.Grip, -1);").Ok,
              "T23: a popped sector, ScaleTransform pop, flash, rise, or rim is back")),
-        ("D2 & T24/T25: no shadow under any name (Shadow, ThemeShadow, DropShadow, Translation, Blur, extra _wheel children) and no filled plate behind a mark under any name (no Ellipse/Rectangle/Border/Grid inside _mark[i], SlotArt, or PenPreviewMark)",
+        ("D2 & T24/T25: no shadow under any name (Shadow, ThemeShadow, DropShadow, Translation, Blur, extra _wheel children) and no filled plate behind a mark under any name (no Ellipse/Rectangle/Border/Grid inside _mark[s], SlotArt, or PenPreviewMark)",
             (Count(wheel, "_seat") == 0 && Count(wheel, "_disc") == 0 && Count(wheel, "SeatSize") == 0 && Count(wheel, "_shadow") == 0 && Count(wheel, "ShadowBrush") == 0
              && Count(wheel, "DropShadow") == 0 && Count(wheel, "PlateFor") == 0 && Count(wheel, "PagePlate.Seat") == 0 && Count(wheel, "PagePlate.RingFill") == 0
              && Count(wheel, "Shadow") == 0 && Count(wheel, "Translation") == 0 && Count(wheel, "Vector3") == 0
              && Count(wheel, "Blur") == 0 && Count(wheel, "GaussianBlur") == 0 && Count(wheel, "RadialGradientBrush") == 0
-             && Count(wheel, "_wheel.Children.Add(") == 14 && Count(wheel, "_mark[i].Children.Add(") == 1 && Count(wheel, "_mark[i].Background") == 0
+             && Count(wheel, "_wheel.Children.Add(") == 14 && Count(wheel, "_mark[s].Children.Add(") == 1 && Count(wheel, "_mark[s].Background") == 0
              && Count(wheel, "newEllipse") == 0 && Count(wheel, "Ellipse") == 5 && Count(wheel, "Rectangle") == 0
              && AbsentIn(wheel, "private void BuildWheel()", "Background", "Shadow", "Translation", "Blur").Ok
              && AbsentIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
              && AbsentIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
-             && PinIn(wheel, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[i] = p;").Ok
+             && PinIn(wheel, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[s] = p;").Ok
              && Count(dialSrc, "Discs(") == 0 && Count(dialSrc, "DiscLook") == 0, "T24/T25: a seat, disc, plate, or shadow is back")),
         ("the WHOLE dial is keyed to the PAGE and reads no app theme: DialRing names no shell token, and ToolWheel uses no PageTheme Surface/Ground/Accent",
             (Count(dialSrc, "PageTheme.OnSurface") == 0 && Count(dialSrc, "PageTheme.Surface") == 0 && Count(dialSrc, "PageTheme.Ground") == 0 && Count(dialSrc, "PageTheme.IsDark") == 0
@@ -1728,7 +1848,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
         ("Item 2 (60.19): pen previews are rendered ONCE through InkSurface.RenderStrokeTo(..., veil: false) into cached WriteableBitmaps via DialPenPreview; no silhouette-only PenStrokeMark primary path; root.Changed refreshes on DPI change; MaxStrokeWidth handles all Brush branches",
             (PinIn(wheel, "public void Refresh()", "Color fg = act ? DialRing.OnLit(lit) : ring.GlyphInk;",
                    "if (pen != null && arc is { } penColour) fg = DialRing.PreviewInk(penColour, act);",
-                   "var art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act);").Ok
+                   "art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act);").Ok
              && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)",
                    "if (PenOf(id) is { } pen) return PenPreviewMark(pen, fg, selected, slot) ?? PenStrokeMark(pen, fg, previewScale);").Ok
              && PinIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot)",
@@ -1765,23 +1885,48 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && AbsentIn(wheel, "public void Refresh()", "PagePlate.", "PenColourInIcon", "iconOutline").Ok, "pen previews fell back to silhouettes/outlines or uncached rendering")),
         ("the colour band and the lit slice are ONE colour: SlotColour is the opaque pen colour (SafeInk) both read",
             PinIn(wheel, "private Color? SlotColour(string id)", "if (PenOf(id) is not { } pen) return null;", "return SafeInk(pen.Color);")),
-        ("D3 & T17/T18: undo/redo are 44 DIP transparent icons on the outer band (SatR), mirrored to right on right-column docks via DialRing.SatOnRight / SatBearing / SatHit, undo->Undo() & redo->Redo() never swapped",
-            (Count(wheel, "private const double SatR = (RingOut + PopOut) / 2;") == 1
-             && Count(wheel, "SatHalf = 11.85;") == 1
-             && PinIn(wheel, "private void BuildWheel()", "var undoAt = Polar(UndoMid, SatR);", "var redoAt = Polar(RedoMid, SatR);", "Put(_undoArt, undoAt.X, undoAt.Y, SatSize);", "Put(_redoArt, redoAt.X, redoAt.Y, SatSize);").Ok
-             && PinIn(wheel, "private void PlaceSatellites()", "DialRing.SatBearing(UndoMid, _satRight)", "DialRing.SatBearing(RedoMid, _satRight)", "PlaceBox(_undoArt, u.X, u.Y, SatSize);", "PlaceBox(_redoArt, r.X, r.Y, SatSize);").Ok
+        ("OWNER RULING 2026-11-25 (§60.20): 10 ring segments (8 tool slots + Undo + Redo) with 180-deg boundary, mirrored to 0 deg on right docks, no outer-rim satellites or pressable rim arcs, hold/right-click on Undo/Redo opens nothing, and 10-slot settings load as 8",
+            (Count(wheel, "public const int Segments = 10;") == 1
+             && Count(wheel, "public const int Slots = 8;") == 1
+             && Count(wheel, "private const double Sector0 = 324;") == 1
+             && Count(wheel, "SatR") == 0 && Count(wheel, "SatHalf") == 0 && Count(wheel, "SatSize") == 0
+             && Count(wheel, "UndoMid") == 0 && Count(wheel, "RedoMid") == 0
+             && Count(wheel, "_undoArt") == 0 && Count(wheel, "_redoArt") == 0 && Count(wheel, "_satRight") == 0
+             && Count(wheel, "PlaceSatellites") == 0
+             && Count(dialSrc, "SatHit") == 0 && Count(dialSrc, "SatBearing") == 0 && Count(dialSrc, "SatZone") == 0 && Count(dialSrc, "TouchTarget") == 0
              && PinIn(wheel, "private static int DockColumn(DialAnchor a)",
                       "DialAnchor.TopLeft or DialAnchor.LeftCentre or DialAnchor.BottomLeft => -1,",
                       "DialAnchor.TopRight or DialAnchor.RightCentre or DialAnchor.BottomRight => 1,",
                       "_ => 0,").Ok
-             && PinIn(wheel, "private void PlaceAt(Point centre)", "_satRight = DialRing.SatOnRight(DockColumn(CurrentAnchor));", "PlaceSatellites();").Ok
-             && PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "if (q < 225) return (Zone.Smooth, -1);", "return (Zone.Hub, -1);", "switch (DialRing.SatHit(b, UndoMid, RedoMid, SatHalf, _satRight))", "case DialRing.SatZone.Undo: return (Zone.Undo, -1);", "case DialRing.SatZone.Redo: return (Zone.Redo, -1);", "return (Zone.Grip, -1);").Ok
-             && PinIn(wheel, "public void Refresh()", "Button(_undoArt, Icons.UndoRound, false, _surface.UndoManager.CanUndo, ring.GlyphInk);", "Button(_redoArt, Icons.UndoRound, true, _surface.UndoManager.CanRedo, ring.GlyphInk);").Ok
-             && PinIn(wheel, "private void OnReleased(object sender, PointerRoutedEventArgs e)", "if (z == Zone.Undo && tap) { _surface.Undo(); Refresh(); return; }", "if (z == Zone.Redo && tap) { _surface.Redo(); Refresh(); return; }").Ok
-             && PinIn(wheel, "private void Button(Canvas host, string icon, bool mirror, bool live, Color fg)", "host.Children.Clear();", "host.Opacity = live ? 1 : DialRing.UnavailableOpacity;", "host.Children.Add(Icons.Mark(icon, fg, SatSize, mirror: mirror));").Ok
+             && PinIn(wheel, "private void PlaceAt(Point centre)", "_onRight = DialRing.PairOnRight(DockColumn(CurrentAnchor));").Ok
+             && PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)",
+                      "if (q < 225) return (Zone.Smooth, -1);",
+                      "return (Zone.Hub, -1);",
+                      "if (r <= RingOut + 2)",
+                      "var hit = DialRing.RingHit(b, _onRight);",
+                      "DialRing.SegmentKind.Undo => (Zone.Undo, -1),",
+                      "DialRing.SegmentKind.Redo => (Zone.Redo, -1),",
+                      "_ => (Zone.Sector, hit.Slot),",
+                      "if (r <= PopOut + 2) return (Zone.Grip, -1);").Ok
+             && PinIn(wheel, "public void Refresh()",
+                      "_onRight = DialRing.PairOnRight(DockColumn(CurrentAnchor));",
+                      "var role = DialRing.RoleOfSegment(s, _onRight);",
+                      "if (role.Kind != DialRing.SegmentKind.Tool)",
+                      "_sector[s].Fill = new SolidColorBrush(Colors.Transparent);",
+                      "art = Icons.Mark(Icons.UndoRound, ring.GlyphInk, MarkBox, mirror: role.Kind == DialRing.SegmentKind.Redo);",
+                      "markOpacity = canAct ? 1 : DialRing.UnavailableOpacity;").Ok
+             && Count(wheel, "if (z == Zone.Undo || z == Zone.Redo) { e.Handled = true; return; }") == 1
+             && PinIn(wheel, "private void OnPressed(object sender, PointerRoutedEventArgs e)",
+                      "if (z == Zone.Sector && pt.Properties.IsRightButtonPressed)",
+                      "if (z == Zone.Sector) { _assignSlot = idx; _assign.Stop(); _assign.Start(); }").Ok
+             && PinIn(wheel, "private void OnReleased(object sender, PointerRoutedEventArgs e)",
+                      "if (z == Zone.Undo && tap) { _surface.Undo(); Refresh(); return; }",
+                      "if (z == Zone.Redo && tap) { _surface.Redo(); Refresh(); return; }").Ok
+             && PinIn(wheel, "private string[] ResolveSlots()", "DialRing.ResolveStoredSlots(").Ok
+             && Count(wheel, "s[8]") == 0 && Count(wheel, "s[9]") == 0
              && AbsentIn(wheel, "private static Geometry? HoverGeometry(Zone z)", "Zone.Undo", "Zone.Redo").Ok
              && Count(wheel, "SatX") == 0 && Count(wheel, "SatY") == 0 && Count(wheel, "QuadUndo") == 0 && Count(wheel, "QuadRedo") == 0
-             && Count(wheel, "_surface.UndoManager.Changed += Refresh;") == 1, "undo/redo mirroring, touch span, placement, or swap failed")),
+             && Count(wheel, "_surface.UndoManager.Changed += Refresh;") == 1, "ring-segment undo/redo, right-dock mirroring, rim grip, or 10->8 slot loading failed")),
         ("ToolWheel.BuildWheel lays the face first and the grain over it, both the dial's own size and unhittable",
             PinIn(wheel, "private void BuildWheel()", "_face.Width = _face.Height = RingOut * 2;", "_face.IsHitTestVisible = false;", "_wheel.Children.Add(_face);",
                   "_grain.Width = _grain.Height = RingOut * 2;", "_grain.Stretch = Stretch.Fill;", "_grain.IsHitTestVisible = false;", "_wheel.Children.Add(_grain);")),
@@ -1798,7 +1943,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                   "DialRing.BakeFace(ground, px)",
                   "_grain.Source = bmp;")),
         ("ToolWheel.Refresh paints a sector at full opacity (the ring is never a hole) and washes hovered inactive or empty slices",
-            PinIn(wheel, "public void Refresh()", "bool hover = DialRing.HoverWash(_hoverSlot == i, act, live, empty);", "_sector[i].Opacity = 1;")),
+            PinIn(wheel, "public void Refresh()", "bool hover = DialRing.HoverWash(_hoverSlot == i, act, live, empty);", "_sector[s].Opacity = 1;")),
         ("ToolWheel.SyncScale writes the transform whenever it is not at the size (A5), asking DialSize.NeedsDraw of the transform itself, and Drop's animation holds nothing over later writes",
             (PinIn(wheel, "private bool SyncScale()", "var st = (ScaleTransform)_wheel.RenderTransform;",
                    "if (DialSize.NeedsDraw(st.ScaleX, _scale) || DialSize.NeedsDraw(st.ScaleY, _scale))", "st.ScaleX = st.ScaleY = _scale;", "return DialSize.NeedsDraw(was, _scale);").Ok

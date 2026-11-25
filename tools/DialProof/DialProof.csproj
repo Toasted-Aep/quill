@@ -60,9 +60,9 @@
          -p:Negative=SHADOW  (source text) the drop shadow is back
          -p:Negative=POP     (source text) the popped sector is back
          -p:Negative=OUTLINE (source text) a pen preview gets an outline
-         -p:Negative=UNDO    undo moved off the left side of the outer band
+         -p:Negative=UNDO    undo moved off the left side of the ring on a left dock
 
-       Added by DIAL REVAMP STAGE 1 FIX ROUND (CONCEPTS-REF 60.19):
+       Added by DIAL REVAMP STAGE 1 FIX ROUND & 2026-11-25 RING RULING (CONCEPTS-REF 60.19, 60.20):
          -p:Negative=EMPTYPLUS   empty slot's + drops back to opacity 0 (hidden in inactive state)
          -p:Negative=EMPTYHOVER  empty slot receives no hover wash
          -p:Negative=PENDISTINCT two PenTypes render identical previews at the same size & colour
@@ -70,9 +70,9 @@
          -p:Negative=PENCOLOUR   pen preview ink ignores the pen's colour (hardcoded #000000)
          -p:Negative=PENCACHE    pen preview cache key drops pen-edit fields (stale after edit)
          -p:Negative=PERFRAME    pen preview cache re-bakes on every frame (per-frame render)
-         -p:Negative=SATTARGET   undo/redo touch target shrinks below 44 DIP
+         -p:Negative=SATTARGET   segment boundary shifted off 180 degrees (old Sector0 = 306)
          -p:Negative=SATMIRROR   undo/redo stays on the left when docked on the right column
-         -p:Negative=SATSWAP     undo/redo bearings or mirror state swapped (T17/T18)
+         -p:Negative=SATSWAP     undo/redo segments swapped (Redo above Undo)
          -p:Negative=T08         PageGround fallback reads PageTheme.Ground (T08)
          -p:Negative=T33         centre dot drops ActivePen colour for Pen tool (T33)
          -p:Negative=T34         face / grain not centred on (Half, Half) (T34)
