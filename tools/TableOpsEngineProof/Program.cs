@@ -1381,6 +1381,28 @@ internal static class Program
                 tIgn.Count == 0 && tAll.Count == 1 && LayerPick.IsTextLocked(p, c[0, 0]) && LoadedPlain(c[0, 0].Rtf) == "LockedCell typed",
                 $"ign={tIgn.Count} all={tAll.Count} locked={LayerPick.IsTextLocked(p, c[0, 0])} text={Esc(LoadedPlain(c[0, 0].Rtf))}");
         }
+
+        // m1 (soft line break ruling 2026-11-24): A1 ends with Shift+Enter (\line) -> merge, type at end, Undo -> typing lands AFTER \line
+        {
+            var fails = new List<string>();
+            foreach (var typed in new[] { " Gamma", " \U0001F600" })
+            {
+                var (p, t, c) = Table(1, 2);
+                c[0, 0].Rtf = Rtf(Typed("Alpha\u000B"));
+                c[0, 1].Rtf = Rtf(Typed("Beta"));
+                var s = new Surface(p); s.Rebuild();
+                s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+                s.Type(c[0, 0], typed);
+                s.Undo();
+                string gotA = LoadedPlain(c[0, 0].Rtf);
+                string gotB = LoadedPlain(c[0, 1].Rtf);
+                string wantA = "Alpha\u000B" + typed;
+                if (gotA != wantA || gotB != "Beta")
+                    fails.Add($"typed={Esc(typed)} gotA={Esc(gotA)} wantA={Esc(wantA)} gotB={Esc(gotB)}");
+            }
+            Check("[E8.softbreak] m1: when A1 ends with Shift+Enter (\\line), typing at the end of a merged cell then Undo puts typing AFTER the soft break",
+                fails.Count == 0, string.Join(" ; ", fails));
+        }
     }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)

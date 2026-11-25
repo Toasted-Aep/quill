@@ -460,7 +460,7 @@ public static class TableOps
                         if (k < end && s[k] == '-') k++;
                         while (k < end && char.IsAsciiDigit(s[k])) k++;
                         if (k < end && s[k] == ' ') k++;
-                        if (word is "par" or "line") break;
+                        if (word == "par") break; // owner ruling 2026-11-24: typing after a trailing \line goes AFTER that break
                         cut = k;
                         j = k;
                         continue;

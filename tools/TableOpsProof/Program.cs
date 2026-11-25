@@ -1763,6 +1763,20 @@ internal static class Program
                 !LayerPick.SparedByEraser(lockedRect),
                 $"lt={LayerPick.SparedByEraser(lockedTable)} ut={LayerPick.SparedByEraser(unlockedTable)} lr={LayerPick.SparedByEraser(lockedRect)}");
         }
+
+        // ---------------- 9e: Soft line break ruling (2026-11-24) — typing after trailing \line lands AFTER \line ----------------
+        {
+            string softBreak = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Alpha\line\par}";
+            string softBreakExtra = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\pard\\f0\\fs32 Alpha\\line\\par\r\n\\par\r\n}";
+            string? r1 = TableOps.AppendPlainToRtf(softBreak, " Gamma");
+            string? r2 = TableOps.AppendPlainToRtf(softBreakExtra, " Gamma");
+            bool order1 = r1 != null && r1.IndexOf(@"\line", StringComparison.Ordinal) < r1.IndexOf("Gamma", StringComparison.Ordinal);
+            bool order2 = r2 != null && r2.IndexOf(@"\line", StringComparison.Ordinal) < r2.IndexOf("Gamma", StringComparison.Ordinal);
+            Check("[9e] Soft line break (m1): AppendPlainToRtf inserts typing AFTER a trailing \\line (and before trailing empty paragraphs)",
+                r1 != null && TableOps.RtfToPlainText(r1) == "Alpha\n Gamma" && order1 &&
+                r2 != null && TableOps.RtfToPlainText(r2) == "Alpha\n Gamma" && order2,
+                $"r1={Esc(TableOps.RtfToPlainText(r1))} ord1={order1} r2={Esc(TableOps.RtfToPlainText(r2))} ord2={order2}");
+        }
     }
 
 
