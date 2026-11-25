@@ -958,6 +958,7 @@ public sealed partial class MainWindow : Window
             // §58.12: Select only once the shape is placed; a refused insert keeps the tool.
             InsertShape = (kind, regular) => LayerGate.CreateThen(() => Surface.InsertShape(kind, regular),
                                                                   () => SelectTool("Select")),
+            InsertTable = () => _ = InsertTableAsync(),
             CommentMode = () => Surface.CommentMode,
             SetCommentMode = v => { ToolComment.IsChecked = v; ToggleComment_Click(this, new RoutedEventArgs()); },
             ReduceMotion = () => _reduceMotion,
@@ -9739,6 +9740,11 @@ public sealed partial class MainWindow : Window
     // Phase 2: tables, typed equations, multi-page & vector PDF, touch mode
     // =======================================================================
     private async void InsertTable_Click(object sender, RoutedEventArgs e)
+    {
+        await InsertTableAsync();
+    }
+
+    private async Task InsertTableAsync()
     {
         // §58.11 R1: refuse before the dialog, not after the user has filled it.
         if (!Surface.CanCreateOnActiveLayer()) return;

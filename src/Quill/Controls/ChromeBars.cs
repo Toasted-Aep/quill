@@ -301,10 +301,14 @@ public sealed class ChromeBars
         /// implementation that could disagree with it.</summary>
         public required Func<IReadOnlyList<NotePage>, Task<List<Services.PdfVectorPage>>> CollectVectors { get; init; }
 
-        /// <summary>Place a shape on the page — the Objects library's only way of
+        /// <summary>Place a shape on the page — the Objects library's way of
         /// putting something down, and the SAME call the shape menu makes
         /// (V3 L). False when §58.11 R1 refused it.</summary>
         public required Func<ShapeKind, bool, bool> InsertShape { get; init; }
+
+        /// <summary>Open the insert-table dialog and place a table on the page
+        /// — the same path ShapeBtn's Table… menu item runs.</summary>
+        public required Action InsertTable { get; init; }
 
         /// <summary>Import: the existing "PDF as section" path.</summary>
         public required Action ImportPdf { get; init; }
@@ -937,12 +941,17 @@ public sealed class ChromeBars
                 Library = () => _h.PageOps().Library(),
                 Save = () => _h.PageOps().Save(),
                 InsertShape = _h.InsertShape,
+                InsertTable = _h.InsertTable,
                 Status = s => _h.PageOps().Status(s),
                 // 11.20 item 16: the library's preview tiles are drawn with the
                 // live pen. PageOps already carries it for the Stylus tab, so the
                 // two surfaces read one answer rather than two.
                 ActivePen = () => _h.PageOps().ActivePen?.Invoke(),
             });
+            _objects.Closed = () =>
+            {
+                if (_on) { try { Build(); } catch { } _layout.Invalidate(); }
+            };
             // K.21 covers the Objects library too. It lives in the popup layer
             // rather than the canvas Grid, so it joins as a VIRTUAL obstacle that
             // reports its own rectangle: the bare panes move out from under it,

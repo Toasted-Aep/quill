@@ -50,6 +50,9 @@ public sealed class ObjectsWindow
         /// same call, so the two can never place different geometry. False when
         /// §58.11 R1 refused it (the active layer draws nothing).</summary>
         public required Func<ShapeKind, bool, bool> InsertShape { get; init; }
+        /// <summary>Open the insert-table dialog and insert a table — the same
+        /// shared path as the shape menu's Table… item.</summary>
+        public required Action InsertTable { get; init; }
         public required Action<string> Status { get; init; }
         /// <summary>CONCEPTS-REF 11.20 item 16 - the pen that is in the user's
         /// hand right now. The preview tiles are drawn WITH IT, so a tile shows
@@ -60,9 +63,10 @@ public sealed class ObjectsWindow
     }
 
     // =====================================================================
-    // The packs. Code, never data: an object is a shape kind plus a name.
+    // The packs. Code, never data: an object is a shape kind (or null for
+    // special insert flows such as Table) plus a name.
     // =====================================================================
-    private sealed record Obj(string Name, ShapeKind Kind, bool Regular);
+    private sealed record Obj(string Name, ShapeKind? Kind, bool Regular);
 
     private sealed record Pack(string Id, string Name, string Desc, Obj[] Items, bool Builtin = true);
 
@@ -93,6 +97,12 @@ public sealed class ObjectsWindow
             {
                 new Obj("x-y plane", ShapeKind.AxesXY, false),
                 new Obj("x-y-z axes", ShapeKind.AxesXYZ, false),
+            }),
+        new("tables", "Tables",
+            "Insert a grid of editable text cells.",
+            new[]
+            {
+                new Obj("Table", null, false),
             }),
     };
 
@@ -128,6 +138,7 @@ public sealed class ObjectsWindow
     public bool IsOpen => _win.IsOpen;
     /// <summary>Its rectangle in canvas coordinates, for the panel solver.</summary>
     public Rect? Bounds => _win.Bounds;
+    public Action? Closed { get => _win.Closed; set => _win.Closed = value; }
     public void Toggle() => _win.Toggle();
     public void Show() => _win.Show();
     public void Hide() => _win.Hide();
@@ -219,7 +230,7 @@ public sealed class ObjectsWindow
         });
         title.Children.Add(new TextBlock
         {
-            Text = $"{pack.Items.Length} objects",
+            Text = pack.Items.Length == 1 ? "1 object" : $"{pack.Items.Length} objects",
             FontSize = 11,
             Opacity = 0.55,
             Foreground = new SolidColorBrush(ChromeUi.Ink),
@@ -355,9 +366,17 @@ public sealed class ObjectsWindow
         // scrolling the row dropped a shape on the page (§10.5 item 24).
         StripScroll.Tap(stack, () =>
         {
-            // §58.11 R1: a refused shape has its own message up; do not cover it.
-            if (_h.InsertShape(o.Kind, o.Regular))
-                _h.Status($"{o.Name} placed — drag it to move, drag a corner to resize.");
+            if (o.Kind is { } kind)
+            {
+                // §58.11 R1: a refused shape has its own message up; do not cover it.
+                if (_h.InsertShape(kind, o.Regular))
+                    _h.Status($"{o.Name} placed — drag it to move, drag a corner to resize.");
+            }
+            else
+            {
+                Hide();
+                _h.InsertTable();
+            }
         });
         return stack;
     }
@@ -459,6 +478,16 @@ public sealed class ObjectsWindow
         Shape shape;
         switch (o.Kind)
         {
+            case null:
+                // Outer frame with 2 inner lines each way, drawn in the current pen's stroke.
+                shape = new Path
+                {
+                    Data = Icons.Geo("M3.5 8 H36.5 V32 H3.5 Z M14.5 8 V32 M25.5 8 V32 M3.5 16 H36.5 M3.5 24 H36.5"),
+                    Width = s,
+                    Height = s,
+                    Stretch = Stretch.None,
+                };
+                break;
             case ShapeKind.Line:
                 shape = new Line { X1 = 3, Y1 = s - 5, X2 = s - 3, Y2 = 5 };
                 break;

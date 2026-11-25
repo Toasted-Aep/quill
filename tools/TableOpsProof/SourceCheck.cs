@@ -139,6 +139,87 @@ internal static class SourceCheck
         return fails;
     }
 
+    public static List<string> ObjectsWindowTableFailures(string objectsWindow, string chromeBars, string mainWindow)
+    {
+        var fails = new List<string>();
+
+        string owNorm = Regex.Replace(objectsWindow, @"\s+", " ");
+        int axesIdx = owNorm.IndexOf("new(\"axes\", \"Axes & Charts\",", StringComparison.Ordinal);
+        int tablesIdx = owNorm.IndexOf("new(\"tables\", \"Tables\",", StringComparison.Ordinal);
+        if (axesIdx < 0 || tablesIdx < 0 || tablesIdx <= axesIdx)
+            fails.Add("objects:tables-pack-order");
+        if (CountOccurrences(owNorm, "new Obj(\"Table\", null, false)") != 1)
+            fails.Add("objects:table-item-missing");
+        if (owNorm.Contains("FontIcon", StringComparison.Ordinal))
+            fails.Add("objects:fonticon-disallowed");
+
+        string? tileBody = MethodBodyNormalised(objectsWindow, "private FrameworkElement ObjectTile(Obj o)", out string? tileErr);
+        if (tileBody == null)
+        {
+            fails.Add("objectTile:" + (tileErr ?? "not-found"));
+        }
+        else
+        {
+            const string tapPin = "if (o.Kind is { } kind) { if (_h.InsertShape(kind, o.Regular)) _h.Status($\"{o.Name} placed — drag it to move, drag a corner to resize.\"); } else { Hide(); _h.InsertTable(); }";
+            int n = CountOccurrences(tileBody, tapPin);
+            if (n != 1) fails.Add($"objectTile:tap-pin:{n}x");
+            else if (HasEnclosingConditional(tileBody, tileBody.IndexOf(tapPin, StringComparison.Ordinal)))
+                fails.Add("objectTile:tap-enclosed-in-conditional");
+        }
+
+        string? previewBody = MethodBodyNormalised(objectsWindow, "private static FrameworkElement? Preview(Obj o, PenPreset? pen)", out string? prevErr);
+        if (previewBody == null)
+        {
+            fails.Add("preview:" + (prevErr ?? "not-found"));
+        }
+        else
+        {
+            const string prevPin = "case null: shape = new Path { Data = Icons.Geo(\"M3.5 8 H36.5 V32 H3.5 Z M14.5 8 V32 M25.5 8 V32 M3.5 16 H36.5 M3.5 24 H36.5\"), Width = s, Height = s, Stretch = Stretch.None, }; break;";
+            if (CountOccurrences(previewBody, prevPin) != 1)
+                fails.Add("preview:table-grid-pin-missing");
+        }
+
+        string cbNorm = Regex.Replace(chromeBars, @"\s+", " ");
+        int objAttachIdx = cbNorm.IndexOf("ObjectsWindow.Attach(_host, new ObjectsWindow.Host", StringComparison.Ordinal);
+        if (objAttachIdx < 0)
+            fails.Add("chromeBars:attach-not-found");
+        else if (CountOccurrences(cbNorm, "InsertTable = _h.InsertTable,") != 1)
+            fails.Add("chromeBars:insertTable-pin-missing");
+
+        string? attachBody = MethodBodyNormalised(mainWindow, "private void AttachChrome()", out string? attachErr);
+        if (attachBody == null)
+            fails.Add("attachChrome:" + (attachErr ?? "not-found"));
+        else if (CountOccurrences(attachBody, "InsertTable = () => _ = InsertTableAsync(),") != 1)
+            fails.Add("attachChrome:insertTable-pin-missing");
+
+        string? clickBody = MethodBodyNormalised(mainWindow, "private async void InsertTable_Click(object sender, RoutedEventArgs e)", out string? clickErr);
+        if (clickBody == null)
+            fails.Add("insertTableClick:" + (clickErr ?? "not-found"));
+        else if (!clickBody.Contains("await InsertTableAsync();", StringComparison.Ordinal) || clickBody.Contains("Surface.InsertTable(", StringComparison.Ordinal))
+            fails.Add("insertTableClick:must-delegate-to-InsertTableAsync");
+
+        string? asyncBody = MethodBodyNormalised(mainWindow, "private async Task InsertTableAsync()", out string? asyncErr);
+        if (asyncBody == null)
+        {
+            fails.Add("insertTableAsync:" + (asyncErr ?? "not-found"));
+        }
+        else
+        {
+            if (CountOccurrences(asyncBody, "if (!Surface.CanCreateOnActiveLayer()) return;") != 1)
+                fails.Add("insertTableAsync:layer-gate-missing");
+            if (CountOccurrences(asyncBody, "if (!Surface.InsertTable(r, c, Math.Max(120, fs * 11), Math.Max(44, fs * 2.4 + 14))) return;") != 1)
+                fails.Add("insertTableAsync:insert-call-missing");
+            if (CountOccurrences(asyncBody, "SelectTool(\"Text\");") != 1)
+                fails.Add("insertTableAsync:select-text-missing");
+        }
+
+        string mwNoComments = Regex.Replace(mainWindow, @"//[^\r\n]*", "");
+        if (CountOccurrences(mwNoComments, "Surface.InsertTable(") != 1)
+            fails.Add("mainWindow:duplicate-InsertTable-call");
+
+        return fails;
+    }
+
     public static List<string> Failures(string inkSurface, out int methods, out int statements)
     {
         methods = Wiring.Length;

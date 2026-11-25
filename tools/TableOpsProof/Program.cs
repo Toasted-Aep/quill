@@ -1777,6 +1777,35 @@ internal static class Program
                 r2 != null && TableOps.RtfToPlainText(r2) == "Alpha\n Gamma" && order2,
                 $"r1={Esc(TableOps.RtfToPlainText(r1))} ord1={order1} r2={Esc(TableOps.RtfToPlainText(r2))} ord2={order2}");
         }
+
+        // ---------------- 9f: Objects window Table tile wiring pin ----------------
+        {
+            string root = FindRepoRoot();
+            string objectsSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "ObjectsWindow.cs"));
+            string chromeSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "ChromeBars.cs"));
+            string mwSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "MainWindow.xaml.cs"));
+            var owFails = TableOpsSourceCheck.SourceCheck.ObjectsWindowTableFailures(objectsSrc, chromeSrc, mwSrc);
+            Check("[9f] ObjectsWindow Tables pack: Table tile closes ObjectsWindow, previews 3x3 pen-stroked grid, and reaches MainWindow.InsertTableAsync through ChromeBars without duplicating InsertTable",
+                owFails.Count == 0, string.Join("; ", owFails));
+
+            var negCases = new (string Id, string O, string C, string M)[]
+            {
+                ("O1:no-hide", objectsSrc.Replace("Hide();", ""), chromeSrc, mwSrc),
+                ("O2:no-insert-call", objectsSrc.Replace("_h.InsertTable();", ""), chromeSrc, mwSrc),
+                ("O3:no-chromebars-wire", objectsSrc, chromeSrc.Replace("InsertTable = _h.InsertTable,", ""), mwSrc),
+                ("O4:no-mainwindow-wire", objectsSrc, chromeSrc, mwSrc.Replace("InsertTable = () => _ = InsertTableAsync(),", "")),
+                ("O5:copy-pasted-insert", objectsSrc, chromeSrc, mwSrc.Replace("await InsertTableAsync();", "Surface.InsertTable(3, 3, 120, 44);")),
+            };
+            var missed = new List<string>();
+            foreach (var (nid, oMut, cMut, mMut) in negCases)
+            {
+                if (oMut == objectsSrc && cMut == chromeSrc && mMut == mwSrc) { missed.Add(nid + ":no-match"); continue; }
+                if (TableOpsSourceCheck.SourceCheck.ObjectsWindowTableFailures(oMut, cMut, mMut).Count == 0)
+                    missed.Add(nid + ":survived");
+            }
+            Check("[9f] ObjectsWindow Table SourceCheck catches all five wiring mutations O1-O5",
+                missed.Count == 0, string.Join(", ", missed));
+        }
     }
 
 
