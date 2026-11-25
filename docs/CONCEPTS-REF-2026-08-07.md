@@ -17785,3 +17785,419 @@ Six items closing the gaps left after §60.18, before the owner's maximized scre
 - **43/43 `DialProof` negative controls** (`13` new + `30` existing) built (`0` errors) and exited `1`; clean positive `DialProof` rebuilt and passed (`RESULT: PASS`) after the final line-1703 `MaxStrokeWidth` pin tightening.
 - **12/12 targeted hand source mutants** in a disposable temp copy (deleted afterwards) were caught (`M1_Item1_MarkOpacity`, `M2_Item1_HoverWash`, `M3_Item2_PenIsDab`, `M5_Item3_TouchTarget`, `M6_Item3_SatMirror`, `M7_Item5_HoopInkShell`, `M8_Item6_T08_PageGround`, `M9_Item6_T17_UndoSwap`, `M10_Item6_T23_ScalePop`, `M12_Item6_T24_DropShadow`, `M13_Item6_T33_DotColour`, `M14_Item6_T34_OffCentre`); an automated first-occurrence text replace for `M4_Item2_MaxWidthWatercolor` matched `DrawStroke` earlier in `InkSurface.cs` rather than `MaxStrokeWidth`, which led to tightening the `MaxStrokeWidth` source pin directly on `if (s.Pen == PenType.Watercolor)`.
 - **What none of this proves:** the screen. Nothing was launched.
+
+## 62 Data-safety wave A: a parked save, the autosave cap, logoff, a recording at close, a missing storage folder, and a read error - 2026-10-19
+
+Branch `data-safety`, cut from main at `eda57e2` (the finding-1 hotfix and its round 2 are in). Source:
+the cloud audit `docs/design/data-safety-audit.md` on `cloud/data-safety-audit` (read at main `0c41c7b`
+on Linux), findings 8, 10, 11, 12 and 17, plus the second trigger of KNOWN-1. **Quill was not launched
+for any of this.** Everything below that says "proved" means: run headless against the real source files
+by `tools/DataSafetyProof` (158 checks; *269 after the fix round, 329 after round 3*) on files under `%TEMP%`. Every WIRING claim (the timer, the
+window message, the veil's buttons, the recorder stop) is held by source pins, and **pins catch
+deletion, gross edits and some added calls; they do not prove the wiring. The SCREEN RUN (62.8) is the
+wiring gate.**
+
+*Round 2 (the fix round, 2026-10-19). The independent review of round 1 (Opus, "holds-with-caveats") found one
+major and six minors. All seven were re-verified and are fixed or answered here. This section is corrected in
+place and every round-2 change is in italics; the ledger is 62.10, KNOWN-1 on this branch is 62.11 and the
+measurement behind the write-queue change is 62.12. The window wiring is still unseen: the screen run is the gate.*
+
+*Round 3 (2026-10-20). The independent review of the fix round (Opus, "holds-with-caveats", 2026-10-19) reproduced round 2's numbers exactly and found six minors; on 2026-10-19 the owner ruled for one more round. All six were re-verified before anything was touched: four are fixed in code and each fix has a gate that a one-token regression turns red, the fifth (process) is fixed in how this round was run, and the sixth (counts and labels) in the documents and comments. Every round-3 change is in italics and the ledger is 62.13. The window wiring is still unseen: the screen run is the gate.*
+
+### 62.1 Whose words these are
+
+The owner's rulings of 2026-10-14/15 are binding: wave A is findings 8, 10, 11, 12, 17 and the KNOWN-1
+check, merged and pushed after review and the screen check. Where the audit's "minimal fix" left room,
+the orchestrator's defaults (`DATA-SAFETY-DEFAULTS-FOR-OWNER.md`, 2026-10-14) were used; they are
+orchestrator defaults, not the owner's words, and *the owner accepted all five on 2026-10-19, and the two round-2 defaults (items 6 and 7 below) the same day*; each is labelled
+so in the code docs
+(`DataSafety.cs`, `LibraryStore.cs`, `SessionEndHook.cs`, `MainWindow.xaml.cs`):
+
+1. **Finding 10** - a 10 s maximum delay while changes are pending, on top of the debounce; a save on
+   `WM_QUERYENDSESSION` and `WM_ENDSESSION` through an HWND subclass; `ShutdownBlockReason` only while a
+   library write is in flight. The paint store's own session-end hook is on another branch and is NOT
+   duplicated: this is the library save only.
+2. **Finding 11** - closing stops the recording and commits the take before the close save; at load, a
+   take on disk that no page points at is re-attached to its page by file name; no audio file is ever deleted.
+3. **Finding 12** - a storage folder that is set but missing (or holds no library) fails the load
+   closed: "Try again" / "Choose folder"; a fresh library is never seeded over a set folder.
+4. **Finding 8** - a parked `library.pending.json` newer than `library.json` fails the load closed with an
+   offer to adopt it; a parked file is deleted only by the session that parked it.
+5. **Finding 17** - `library.json.bak` is used only when `library.json` does not PARSE; a read (I/O)
+   error fails closed with "Try again"; the user is told whenever a backup was loaded; the settings
+   getter obeys the same rule.
+6. *Round 2, NEW; the owner accepted it on 2026-10-19: a page whose saved audio path no longer exists
+   but whose same file name is in this library's `audio` folder is re-pointed there with its start tick kept
+   (62.3, 62.10 item 1).*
+7. *Round 2, NEW; the owner accepted it on 2026-10-19: library writes coalesce to one in flight plus the latest snapshot (62.12).*
+
+### 62.2 The audit, re-verified against this branch
+
+| Finding | Verdict on this branch | Where the audit was wrong or out of date |
+|---|---|---|
+| 8 parked save never loaded, deleted by the next good save | **CONFIRMED by reading, then reproduced** by the controls `parked` and `pendingdelete` (the real-park scenarios: a library.json held open, a save, a release, a relaunch: without the fix the older file opens and the first good save deletes the parked one). | Line numbers moved (the hotfix). One thing the audit did not say (by reading): with no library.json at all and a pending file, the old code SEEDED a new library beside it. Also true and now fixed as a side effect: "a second instance's successful save deletes this instance's parked file". |
+| 10 continuous work never autosaves; nothing at logoff | **CONFIRMED by reading.** `ScheduleSave` restarted the timer on every change; there was no `WM_QUERYENDSESSION`, `WM_ENDSESSION`, `AppWindow.Closing` or `ShutdownBlockReason` anywhere in `src/`. The paint heartbeat claim (30 s, `PaintStore.cs:213-216`) is exact. | **Whether `Window.Closed` fires at logoff is still NOT ESTABLISHED** (Windows only). The fix does not depend on it. |
+| 11 closing while recording loses the take | **CONFIRMED by reading.** The Closed handler never touched the recorder; `CommitRecordedTake` ran only on Stop and on a page switch. | The audit's minimal fix ("record the pending take path on the page when recording starts") was not taken; the default (commit at close, adopt orphans at load) was. **Whether an unfinalised `.m4a` plays is NOT ESTABLISHED.** *Round 2: the load-time adoption of round 1 was wrong where a page's saved path was merely stale (62.3, 62.10 item 1).* |
+| 12 a missing data folder is seeded | **CONFIRMED by reading, then reproduced** (negative control `folder`: the load returns a seeded library, and a log line then creates the folder and a `crash.log` in it). | Not mentioned by the audit, and found while testing the screen route: under `QUILL_DATA_FOLDER` the process **ignores** `DataFolder` in the scratch `settings.json`, so the screen plan's "a scratch settings.json whose DataFolder is a missing folder" could not have reproduced the state on main. The existence check now reads that key under the variable too (existence only), which is what makes the screen test possible without touching the owner's own settings. |
+| 17 a read error loads the older `.bak` | **CONFIRMED, and no longer only PLAUSIBLE**: the harness holds `library.json` with `FileShare.None` and `File.ReadAllText` throws `IOException`, exactly the path the audit could not observe on Linux. The `.bak` was loaded (control `iofallback` hands it over) and, by reading, saved over the newer file. | **The audit missed that "Try again" could never work for a settings problem**: `settings.json` is read once and cached, the failure flags were never cleared, so the veil's "Try again" re-ran the load against the same cached failure until the app was restarted. Fixed (`ResetPendingLoad` now forgets the settings). |
+| KNOWN-1, second trigger | **The screen-defects fix (`TextFlushPolicy.StoredToRestore` / `StoredIsWhatTheBoxShows`) is NOT on this branch, so nothing was added.** On this branch's own `TextFlushPolicy.ShouldWriteBack` the trigger is real: stored = the typed text, the box shows the as-built text again, the result is `false` (the deletion is not written). The harness prints that as a NOTE, not a check. *Round 2: 62.11 says what this branch does and what the 10 s cap changes.* | - |
+
+### 62.3 What changed
+
+**Finding 10.** `AutosavePolicy.NextDelay(debounce, pendingFor)` (`DataSafety.cs`): the wait is the
+debounce or what is left of a 10 s cap measured from the FIRST unsaved change, never below 1 ms.
+`MainWindow.ScheduleSave` keeps a monotonic timestamp of the oldest unsaved change (`_pendingSinceTs`),
+`SaveNow` clears it after queuing the write. `SessionEnd.Decide` maps the two Windows messages:
+`WM_QUERYENDSESSION` saves (the session may still be cancelled, so a recording is NOT stopped there);
+`WM_ENDSESSION` with `wParam` set finishes a running recording (bounded 2 s) and saves what is still
+unsaved; with `wParam` zero nothing happens. `Helpers/SessionEndHook.cs` subclasses the HWND with
+`SetWindowSubclass` (own id, forwards to `DefSubclassProc` so another hook still sees the messages) and
+owns the `ShutdownBlockReason`, registered only while `LibraryStore.WriteInFlight` is true (*round 2: the
+flag is set when a snapshot is handed to the writer and dropped when the writer has drained, 62.12;* the
+handler re-reads the state each time so racing notifications cannot leave the reason up). *Round 2: the Win32
+calls are documented to work only on the window's own thread; round 1 made the Destroy call from the writer
+thread and recorded the new state whether or not the call succeeded. Now `OnLibraryWriteInFlight` posts the
+writer's notification to the window's dispatcher, and `ShutdownBlockState` (`DataSafety.cs`) records a change
+only when the call reported success, retries a failed one on the next notification, and refuses a call made
+off the window's thread. The `WM_ENDSESSION` recording commit and the `WM_QUERYENDSESSION` save are now pinned
+in order.* *Round 3: the inline-or-post decision is `UiThreadCall.Dispatch` (`DataSafety.cs`), a pure function the harness drives with a fake dispatcher and then on a real window it owns, asking Windows itself what is registered (`ShutdownBlockReasonQuery`); the real hook's thread guard is tested on a real window too (the round-2 check used a handle Windows refuses from every thread, so it passed without the guard). Screen step 10 now observes the reason from another process.*
+
+**Finding 11.** The Closed handler calls `CommitRecordingForShutdown(4000)` BEFORE `SaveNow`: the stop runs
+on a worker with a bounded wait; a take that did not stop in time is left on disk and NOT committed.
+`AudioTakeAdoption.Adopt` (run inside `LibraryStore.Load`, only for a real library): a take file named like
+`NextTakePath`'s (`{pageId}.m4a`, `-take{n}`, `-take{timestamp}`) with content is attached to its page ONLY
+where the page names NO recording at all (*round 2; round 1 also attached it when the pointer named a
+file that was not on disk, which was wrong, see below*); the highest take wins; a NEWER unattached take on
+a page that already has a recording is **reported to `crash.log` and left alone** (an older replaced take
+and an interrupted newer one look the same on disk); a zero-length placeholder is skipped. It cannot delete,
+move or write (pinned). *Round 2, how a page's `AudioFile` is really used: it is an ABSOLUTE path (the model's
+own comment says "relative"; the recorder stores the full path), and playback opens exactly that path
+(`File.Exists(_curPage.AudioFile)` in `MainWindow`, identically on main `eda57e2` and on this branch): a path that no
+longer exists does not play, and nothing looks the file up by name. So "the file the page names is not on disk"
+is not "the page has no recording": it is what a moved data folder looks like (a OneDrive folder move, the
+owner's second PC with another user name, a copied folder). Round 1 read it as "nothing to replace" and, for such
+a page, zeroed `AudioStartTicks` and could switch the page to an uncommitted newer take (the reviewer's K1-K3;
+the zero was then saved to `library.json`). The rules now: (1) a page that names no recording gets its highest
+take, tick 0; (2) a page whose named file exists is left alone, a newer take beside it is only reported; (3) a
+page whose named path is gone and whose SAME FILE NAME is in this library's `audio` folder with content is
+re-pointed at that file and **keeps its `AudioStartTicks`** (an orchestrator default, new in round 2; the
+owner accepted it on 2026-10-19); (4) anything else - the name is not in the audio folder, or only an empty file of that
+name is - is left exactly as it is, logged to `crash.log`, and parked (62.9). `AudioStartTicks` of a page that
+names a recording is never zeroed, and a page is never switched from the take it names. The status line says
+which happened: "Recovered" (rule 1) or "Re-linked ... (its saved location no longer existed)" (rule 3).* An adopted take has
+`AudioStartTicks = 0`, and `SyncAudioPlaybackStateForCurrentPage` now hands the surface `null` for 0 (a
+literal 0 would read every stroke as "in the future" and hide the ink on playback).
+
+**Finding 12.** `LibraryStore.CheckConfiguredFolder` runs first in `Load`: `DataFolder` set and the
+folder missing, or (outside `QUILL_DATA_FOLDER`) present with no `library.json`, `.bak` or pending file,
+is `LoadIssueKind.FolderNotFound`. It runs before anything is read, migrated or created, and `LogProblem`
+no longer creates a directory for a failed load (it would have created the very folder the stop is
+about). `UseDataFolderAfterFailure` records the user's pick (verified by reading `settings.json` back)
+and is the only thing that lets a fresh library be seeded in a folder that holds none. A genuine first
+run (no `DataFolder`) is unchanged. *Round 2 (K6): `HasLibraryIn` still does not count `backups\library-*.json`
+(Quill never opens a snapshot by itself, and counting one would let the confirmation be skipped and a new library
+be seeded), but a folder that holds only snapshots is now reported as such ("its backups folder does hold N saved
+copies ... copy one to library.json, then Try again", with Open the folder offered because the folder exists), and
+the confirmation before a new library is created there (`NewLibraryHereText`) no longer says the notebooks "are
+not touched": the snapshot rotation keeps the 12 newest, so as the new library saves, older copies including those
+are removed (measured: 12 snapshots in, one save, the oldest gone, 12 kept).*
+
+**Finding 8.** `ParkedCopy.Inspect` (strictly later last-write time, or no library.json; unreadable
+times count as newer). `CheckParkedCopy` stops the load; `AdoptParkedCopy` verifies the parked file reads
+as a library, then `File.Replace`s it in, keeping the file it replaces as `library.before-adopt-*.json`
+(never `.bak`, which may hold the only good copy); `KeepLibraryOverParkedCopy` opens library.json and
+leaves the parked file alone ("keep" is not offered when there is no library.json). A good save deletes
+`library.pending.json` only when `_parkedThisSession`; a park by a session that did not park the
+existing file first sets that file aside as `library.pending-{stamp}.json`. Parking is also logged to
+`crash.log` (the on-screen message cannot appear at close). *Round 2 (K4): a parked copy that is not a readable
+library AND stands beside no `library.json` (`ParkedCopyUnreadable`) used to leave the veil with no way in. It now
+has a way forward that writes nothing: "Use the newer copy" is hidden (it would be refused), "Keep library.json" has
+nothing to keep, Try again and Open the folder are shown, and the text names `library.json.bak` and the newest
+backup and says what to do by hand (copy one to `library.json`; if Quill then asks about the parked file, choose
+Keep library.json). The one-click alternatives would write and are parked (62.9, 10).* *Round 3 (K28): the probe that reads the parked copy to see whether it is a library no longer notes the load-time page-size repair to `crash.log` (`Read(..., noteRepairs: false)`); before, a readable parked copy beside no `library.json` whose page needed the repair appended to `crash.log` in the user's folder at the stop, before the user had chosen. The repair is noted once, when the chosen copy is really loaded (62.13, 1).*
+
+**Finding 17.** `Read` returns Ok / Missing / Unparsable / IoError. `.bak` is tried only for Missing and
+Unparsable; an I/O error on `library.json`, or on the `.bak` after `library.json` failed to parse, is
+`LoadIssueKind.ReadError` ("Try again", nothing written, no `.corrupt` copy of a file that is not
+corrupt). `LoadNotice` is set whenever a backup was opened (library or settings) and shown in a dialog.
+The settings getter separates the two failures the same way (`SettingsReadError`, `SettingsFromBackup`).
+`ResetPendingLoad` forgets the cached settings and flags. *Round 2 (K7, K8): when the primary file is MISSING
+(not unparsable) the read-error text says "library.json is missing", and `SettingsPrimaryMissing` makes the
+settings notice say "was not found" instead of "could not be read as settings".*
+
+### 62.4 The stops the user can see (Startup veil)
+
+| Why the load stopped | Title | Buttons |
+|---|---|---|
+| folder missing / no library in it | Quill could not find your notebooks folder | Try again, Choose folder..., *Open the folder (only when the folder exists but holds no library)*, Close Quill |
+| a newer parked copy | A newer saved copy was found | Use the newer copy *(not when the copy is unreadable)*, Keep library.json (only if one exists), *Try again (only when there is no library.json to keep)*, Open the folder, Close Quill |
+| library.json or settings.json cannot be read | Quill could not read your library right now | Try again, Open the folder, Close Quill |
+| settings / library unparseable, nothing else | Quill could not open your library | as before |
+
+"Choose folder..." opens the folder picker; a folder with no library asks first ("Create a new library
+here" / Cancel). Nothing is written to the library until the user chooses; the veil's focus gate lets
+the new buttons and the dialog take focus. *Round 2: the dialog's words come from `LibraryStore.NewLibraryHereText`;
+for a folder with saved copies in `backups` it names them and says Quill keeps only the 12 newest.* *Round 3: which title, hint and buttons each row shows is `LibraryStore.VeilFor` (`LoadStopVeil.Decide`), driven by the harness over ten real load-stop states and 48 combinations of the facts; `MainWindow.ShowLibraryError` only maps the answer onto its controls and words. Two rows the screen plan did not reach are now steps 15 and 16 (an unreadable newer copy beside an older library.json; a readable one with no library.json).*
+
+### 62.5 Proved headless (`tools/DataSafetyProof`, 158 checks, exit 0; *269 after round 2, 329 after round 3*)
+
+Scenarios: the cap (a 60 s simulation: the old rule makes NO save, the new one saves every ~10 s; a hard
+kill at any instant between 10 s and 60 s finds a save at most 10 s old), the session-end table, the
+write-in-flight signal on a real held file, the missing / empty / chosen / first-run / env folder cases,
+parked copy newer / older / unreadable / absent library / adopt / keep / a real park under `FileShare.None`
+and under `FileShare.Read` (the audit's own recipe), a held `library.json`, a corrupt one, a stub, a
+missing one, an unreadable backup, a held `settings.json` and a corrupt one, take adoption (six pages plus stray
+file names, no file deleted, byte-compared), and the KNOWN-1 note. Isolation: the store's anchor is redirected into
+`%TEMP%` through its private seam (`IsIsolated` now includes it, so the legacy folders of the real user
+are never read), the harness aborts if the resolved anchor is outside its folder, and it checks that
+`%LOCALAPPDATA%\Quill\synccursors.json` is byte-identical. Neither of the owner's `library.json` files, and not
+`%LOCALAPPDATA%\Quill\paint`, was touched or read.
+
+*Round 2 adds (net +111 checks): K1, K2, K3 and K5-K9 with a real ink-sync tick, K3 through the real `Load`, `Save` and the
+file on disk, a data folder moved twice, the status line variants (re-linked / recovered / both / none); the
+`ShutdownBlockState` checks against fakes that refuse, two real threads and the real Win32 call with a window handle
+that does not exist; the unreadable parked copy (K4) with a byte-compared "writes nothing", both hand-made ways out and
+the no-backup wording; a folder holding 12 snapshots (K6), including the rotation measured; K7, K8; the write queue
+(8 saves against a held file, one writer, *6* superseded (round 2 said 7: the first snapshot is written and the last is written afterwards, so 6 is the most there can be of 8, and it was 6 in every run), the parked copy holds the last state, Flush drains it, a later
+save starts a new writer); and new source pins for the session-end order, the marshalling, the veil buttons and the write queue.*
+
+*Round 3 adds (net +60 checks): K28 with a byte-compared tree (listing, every file's bytes and last-write time) before and after the stop, both variants, and the choice that follows (+14); the real `SessionEndHook` on a real message-only window the harness owns, Windows asked what it holds (+5); `UiThreadCall.Dispatch` with a fake dispatcher and the whole chain on a real window against a held `library.json` (+9); the veil's title, hint and buttons over ten real load-stop states, `Other`, and 48 combinations of the facts (+25); `AudioTakeAdoption.Announce` (+5, one of them on the result the real Load produced for a moved folder); and the pins re-aimed at the new shape (+2). The run of 8 saves now says "at least 5 of the 6 possible" superseded.*
+
+Negative controls (`-p:Control=`; a mutated COPY in `obj/`, the shipping file is never edited; each
+compiled, 0 warnings 0 errors, and turned the named checks red):
+
+| control | mutated file | the fix switched off | checks red (*round 2 in italics where it changed*) |
+|---|---|---|---|
+| `folder` | LibraryStore.cs | finding 12: `CheckConfiguredFolder` never stops a load | *16* (12) |
+| `parked` | LibraryStore.cs | finding 8: `CheckParkedCopy` never stops a load | *15* (7) |
+| `pendingdelete` | LibraryStore.cs | finding 8: a good save deletes a parked copy it did not park | 2 |
+| `aside` | LibraryStore.cs | finding 8: a new park overwrites a declined parked copy from an earlier session | 1 |
+| `iofallback` | LibraryStore.cs | finding 17: a READ error is treated as a parse error again | *7* (4) |
+| `settingsio` | LibraryStore.cs | finding 17: a settings.json READ error falls to settings.json.bak again | 3 |
+| `noreset` | LibraryStore.cs | "Try again" no longer forgets the cached settings | 1 |
+| `noadopt` | LibraryStore.cs | finding 11: Load no longer re-attaches orphaned takes | *6* (3) |
+| `nocap` | DataSafety.cs | finding 10: no maximum delay on the autosave debounce | 7 |
+| `sessionend` | DataSafety.cs | finding 10: a CANCELLED session end is acted on | 1 |
+| `parkedorder` | DataSafety.cs | finding 8: "newer" compares the wrong way round | 10 |
+| `adoptany` | DataSafety.cs | finding 11: *the adoption rule for a page that names no recording is applied to every page (a take replaces the recording a page already has)* | *30* (5) |
+| `adoptempty` | DataSafety.cs | finding 11: a zero-length placeholder is adopted | 2 |
+| *`zerotick`* | *DataSafety.cs* | *finding 11 round 2: a re-pointed page loses its `AudioStartTicks` (the reviewer's K1/K3)* | *7* |
+| *`switchdangling`* | *DataSafety.cs* | *finding 11 round 2: a page naming a take that is not here is switched to another take (K2/K5)* | *7* |
+| *`statusrecovered`* | *DataSafety.cs* | *finding 11 round 2: a re-pointed page is announced as "Recovered"* | *2* |
+| *`blockstate`* | *DataSafety.cs* | *finding 10 round 2: the block-reason state is recorded although the Win32 call failed* | *7* |
+| *`blockthread`* | *DataSafety.cs* | *finding 10 round 2: the block-reason call is made from any thread* | *3* |
+| *`k4stop`* | *LibraryStore.cs* | *K4: an unreadable parked copy beside no library.json is not recognised (the dead end)* | *6* |
+| *`snapwording`* | *LibraryStore.cs* | *K6: the new-library dialog keeps its "not touched" promise for a folder with snapshots* | *3* |
+| *`snapstop`* | *LibraryStore.cs* | *K6: the "no library in it" stop does not mention the saved copies* | *1* |
+| *`readerrtext`* | *LibraryStore.cs* | *K7: the read-error text says "did not parse" although library.json is missing* | *1* |
+| *`settingsmissing`* | *LibraryStore.cs* | *K8: the settings notice says "could not be read as settings" although settings.json is missing* | *1* |
+| *`chain`* | *LibraryStore.cs* | *item 7: every queued snapshot is written, as the old chain did (no in-flight flag either)* | *8* |
+| *`oldestwins`* | *LibraryStore.cs* | *item 7: a waiting snapshot is not replaced by a newer one (the file ends stale)* | *2* |
+
+*Round 3 adds fourteen controls (same method; each compiled 0 warnings 0 errors in a disposable copy under `%TEMP%` and went red):*
+
+| control | mutated file | the fix switched off | checks red |
+|---|---|---|---|
+| *`k28call`* | *LibraryStore.cs* | *K28: the parked-copy stop notes the load-time repair (`crash.log`) before the user has chosen* | *4* |
+| *`k28read`* | *LibraryStore.cs* | *K28: `Read` ignores its `noteRepairs` switch* | *4* |
+| *`hookthread`* | *SessionEndHook.cs* | *the real hook no longer refuses a call from another thread (`onOwnThread: () => true`)* | *2* |
+| *`dispatchinline`* | *DataSafety.cs* | *the block-reason call runs inline on every thread, never posted (`onOwnerThread || true`, in the helper)* | *5* |
+| *`dispatchnever`* | *DataSafety.cs* | *the block-reason call is always posted, even on the owner thread* | *4* |
+| *`veilunreadable`* | *LibraryStore.cs* | *the veil is told the OPPOSITE of "the parked copy is unreadable" (the reviewer's `parked && !ParkedCopyUnreadable`)* | *4* |
+| *`veilhaslib`* | *LibraryStore.cs* | *the veil is told the opposite of "a library.json sits beside the parked copy"* | *4* |
+| *`veilkind`* | *LibraryStore.cs* | *the veil takes a parked-copy stop for anything but a parked-copy stop* | *11* |
+| *`veiladopt`* | *DataSafety.cs* | *"Use the newer copy" is offered for an unreadable copy* | *2* |
+| *`veilretry`* | *DataSafety.cs* | *Try again is hidden when there is NO library.json to keep (and shown when there is)* | *5* |
+| *`veilkeep`* | *DataSafety.cs* | *"Keep library.json" is offered with no library.json to keep* | *3* |
+| *`veilfolder`* | *DataSafety.cs* | *Open the folder is hidden for an existing folder and shown for a missing one* | *2* |
+| *`veilhint`* | *DataSafety.cs* | *the unreadable-copy hint is shown for a readable copy* | *9* |
+| *`announcemute`* | *DataSafety.cs* | *the Re-linked / Recovered status is never shown (the reviewer's `said.Length < 0`)* | *4* |
+
+*Round 3 also re-ran the 25 controls above against the 329-check harness, in a disposable copy under `%TEMP%` (round 2's builder had built them inside the worktree's `obj`). The counts in the table are round 2's; some are higher now because the new scenarios (the veil over every load-stop state, the parked-copy stop) go red as well, and every one still compiles 0/0 and goes red. Measured now: `folder` 20, `parked` 29, `pendingdelete` 2, `aside` 1, `iofallback` 9, `settingsio` 5, `noreset` 1, `noadopt` 6, `nocap` 7, `sessionend` 1, `parkedorder` 17, `adoptany` 31, `adoptempty` 2, `zerotick` 7, `switchdangling` 7, `statusrecovered` 4, `blockstate` 6, `blockthread` 5, `k4stop` 7, `snapwording` 3, `snapstop` 1, `readerrtext` 1, `settingsmissing` 1, `chain` 10, `oldestwins` 2. `k28call` and `k28read` go red only on the "no library.json" variant of K28; the "beside an older library.json" variant guards the round-1 path, where the parked copy is never read, and stays green under both, as it should.*
+
+The hotfix harness's own eight controls were re-run on this branch (its `LibraryStore.cs` changed): `silent` 14, `surface` 2, `structs` 10, `ownwrite` 2, `parse` 22, `apply` 7, `repair` 12, `finite` 7 failing checks, every one compiled and red. *Re-run in round 2: the same counts.*
+
+Wiring controls (a disposable copy of `src/Quill` + the harness under `%TEMP%`, deleted afterwards; each
+mutant built the APP with 0 errors (0 warnings except where noted; round 1 on commit c96c361, *round 2 on `89f2c75`, the source of the final gate*) and turned the named PIN red - the pins, not the behaviour,
+because the wiring cannot be run from a console):
+
+| mutant | the wiring switched off | pin that went red (and only it) |
+|---|---|---|
+| `closeorder` | the Closed handler saves BEFORE it commits the recording | pin f11: commit before the close save |
+| `nocommit` | the Closed handler no longer commits the recording at all | pin f11: commit before the close save |
+| `nocapwire` | `ScheduleSave` restarts the cap on every change (`_pendingSinceTs = now`) | pin f10: ScheduleSave keeps the oldest pending change |
+| `nohook` | the window ignores `SessionEnd.Decide` (4 unreachable-code warnings, 0 errors) | pin f10: the window hands both messages to SessionEnd.Decide |
+| `blockalways` | the shutdown block reason is requested whether or not a write is in flight | pin f10: ShutdownBlockReason only for WriteInFlight *(round 2: and the marshalling pin, two pins, because the same call text is now in the posted lambda)* |
+| `noreset` | Try again no longer calls `ResetPendingLoad` | pin f17: Try again forgets the cached settings |
+| *`nocommitend`* | *`WM_ENDSESSION` no longer finishes a running recording before it saves (the reviewer's W1)* | *pin f10 (W1): commit, save, flush in order* |
+| *`nomarshal`* | *the writer thread's notification calls the hook directly instead of being posted to the dispatcher* | *pin f10 (round 2): posted to the window's dispatcher, and the "one place" pin (two pins)* |
+| *`veilretry`* | *Try again hidden for every parked copy, including one with no library.json* | *pin k4* |
+| *`veiladopt`* | *"Use the newer copy" shown for an unreadable copy* | *pin k4* |
+| *`dialogtext`* | *the new-library dialog goes back to its fixed words* | *pin k6* |
+
+*Round 3: the wiring controls whose text moved were re-aimed at the new shape of the code, and new ones added. Each of the 18 was built in its own disposable copy under `%TEMP%`; the APP built with 0 errors (`nohook` with its 4 CS0162 warnings, as before) and only the named pin(s) went red. Re-aimed: `nomarshal` became `marshal_or_true` (the reviewer's `HasThreadAccess || true`, now the first argument of `UiThreadCall.Dispatch`), `marshal_never` (`false` instead) and `marshal_nopost` (the post does nothing); `veilretry` became `veil_retry_hidden` and `veiladopt` `veil_adopt_always`. New: `veil_adopt_keep` (the Adopt button reads the Keep answer), `veil_kind_arg` (`VeilFor` asked about `Other` instead of the real stop), `veil_issue_arg` (`ShowLibraryError` handed `Other` instead of `LoadIssue`), `status_mute` (the announce lambda does nothing), `status_nocall` (the announce call replaced by a bare `StatusLine`).*
+
+| mutant | the wiring switched off | pin that went red (and only it) |
+|---|---|---|
+| *`marshal_or_true`, `marshal_never`, `marshal_nopost`* | *the writer thread's notification: `HasThreadAccess \|\| true`, `false`, or a post that does nothing* | *pin f10 (round 2, round 3): goes through `UiThreadCall.Dispatch` with the window's own `HasThreadAccess` and a post to its dispatcher* |
+| *`veil_retry_hidden`, `veil_adopt_always`, `veil_adopt_keep`, `veil_kind_arg`, `veil_issue_arg`* | *the window's mapping of the veil's answer onto its buttons, or the question it asks* | *pin k4 (round 3): the veil takes its title, hint and every button from `LibraryStore.VeilFor(kind)`* |
+| *`status_mute`, `status_nocall`* | *the Re-linked / Recovered line is not shown* | *pin f11 (e)* |
+
+*These are pins: they catch the one-token regressions the reviewer named, in the window, but they are text. The DECISIONS behind them (where the call runs, which buttons a stop shows, whether the status is shown) are driven by the harness and have the behavioural controls above; what the window does with the answers on screen is still the screen run's (steps 5, 8, 10, 11, 15, 16).*
+
+### 62.6 Regression gate
+
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors, on the final code. Every negative control above was built and run, then all 13 harnesses were built fresh (`--no-incremental`) and run from that output, `DataSafetyProof` last from a clean `bin`/`obj`. Every one exited 0:
+
+| Harness | Result |
+|---|---|
+| CloneRoundTrip | exit 0; 37 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| ExportRotRoundTrip | exit 0; 37 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| HandleProof | exit 0; 1 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| LayerRoundTrip | exit 0; 231 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| PanelProof | exit 0; 6 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| PaperProof | exit 0; 5 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| SaveRepairProof | exit 0; 175 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| SeatProof | exit 0; 2 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| TextColourRoundTrip | exit 0; 74 PASS lines, 0 FAIL lines; build 120 Warning(s), 0 Error(s) (its own Shim.cs raises 120 CS0436 warnings, as recorded in 58.12.7) |
+| TextRotRoundTrip | exit 0; 25 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| TrimEngineProof | exit 0; 20 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| VeilRoundTrip | exit 0; 29 PASS lines, 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+| DataSafetyProof | exit 0; *329* PASS lines (158 in round 1, 269 in round 2), 0 FAIL lines; build 0 Warning(s), 0 Error(s) |
+
+(The "FAIL" counts of a harness that prints its own reproduced defects inside PASS lines are described in 58.12.7.)
+
+*Round 2: the same gate again, from fresh output, on `89f2c75` (the final commit changes documents only): the app
+0 warnings 0 errors; the 25 DataSafetyProof controls above (each compiled 0/0 and went red); the 11 wiring controls (each
+built the app, 0 errors, and turned only its named pin(s) red; `nohook` builds with its 4 CS0162 warnings, as in round 1); the
+8 SaveRepairProof controls; then the 13 harnesses built fresh with `--no-incremental` and run from that output,
+DataSafetyProof last from a clean `bin`/`obj`. All exit 0; the table above is the result. Disk stayed above 27 GB; the
+disposable copy for the wiring controls was deleted (logs kept); no `Quill.exe` was launched; both `library.json`
+files and `%LOCALAPPDATA%\Quill\paint` were not touched (the harness checks `synccursors.json` byte-identical).*
+
+*Round 3: the same gate again on the round-3 code (`1aa3a2e`; the commits after it change documents only): the app 0 warnings 0 errors; all 39 DataSafetyProof controls and the 8 SaveRepairProof controls (every one compiled 0/0 and went red, in a disposable copy under `%TEMP%`; round 2's builder had built the harness controls inside the worktree's `obj`); the 18 wiring controls (one disposable copy each); then the 13 harnesses built fresh with `--no-incremental` and run from that output, DataSafetyProof last from a clean `bin`/`obj` (329 PASS, 0 FAIL, exit 0). **Process, owner files:** CloneRoundTrip, LayerRoundTrip and TextRotRoundTrip rewrite the owner's `%LOCALAPPDATA%\Quill\synccursors.json` and `deviceid.txt` in a `finally` even when unchanged (the fix is on branch `harness-quiet-restore`, not here). They were therefore run ONCE, from a disposable copy of this branch's tree with only those restore calls switched off; both files' SHA-256 and last-write times were identical before and after the whole gate, and a byte copy taken first still matched. Disk stayed above 19 GB; the copies were deleted (logs kept); no `Quill.exe` was launched; both `library.json` files and `%LOCALAPPDATA%\Quill\paint` were not touched. The gate's first full attempt had run on `a17f9b4` and was stopped: it showed that SaveRepairProof's `silent` control no longer compiled, which is fixed in `02bc55d`, and the second attempt then showed that `k28read` followed the renamed line only after `1aa3a2e` (62.13).*
+
+### 62.7 NOT ESTABLISHED (needs Windows, a window, or a microphone)
+
+- That `Window.Closed` does not fire at logoff/shutdown (the hook makes the answer irrelevant).
+- That the HWND subclass receives the two messages on a real window, and that `ShutdownBlockReason`
+  shows Quill by name during a long write. Nothing here has seen the Windows shutdown screen.
+- That the recorder stops and finalises within 4 s on a worker thread, and that an unfinalised `.m4a`
+  (a kill mid-recording) plays. Only the re-attachment is proved.
+- That a real OneDrive / Defender hold behaves like `FileShare.None` / `FileShare.Read`.
+- That the new veil states look right, are reachable with the keyboard, and that the folder picker and the
+  confirmation dialog work over the veil.
+- The cost of a library save every 10 s on a 53 MB library (serialisation is on the UI thread). *Round 2: measured
+  headless on a synthetic 58 MB library, Debug build: `Save()` costs the caller about 1 s (62.12). How it feels on
+  screen, and in a Release build, is still NOT ESTABLISHED.*
+- *That the posted `ShutdownBlockReason` call actually runs on the UI thread once the writer is done, and that
+  Windows lists Quill by name during a real shutdown (the thread rule is held by a pin and by the harness; the
+  rest needs a real shutdown, which is not forced).* *Round 3: the decision where the call runs, and the whole chain on a real window the harness owns, are proved headless; Quill's own window is observed from another process by screen step 10. Windows naming Quill at a real shutdown stays NOT ESTABLISHED.*
+- *That `WM_ENDSESSION` finishes a running recording before the save (needs a microphone; the order is pinned,
+  screen step 9).*
+- *That a re-pointed recording plays, and that the ink follows it with the kept tick (screen step 8); that the
+  unreadable-parked-copy and snapshot-only veils look right and their buttons work (steps 11, 12); that the write
+  queue keeps memory bounded in the real app (step 14).*
+
+### 62.8 Screen plan (maximized; scratch libraries only; `QUILL_DATA_FOLDER`)
+
+Rules for every step: the window MAXIMIZED (the app default); a scratch data folder per step via `QUILL_DATA_FOLDER=<scratch>` (never the owner's library or `%LOCALAPPDATA%\Quill\paint`); fingerprints of both protected libraries taken before and after the whole run (must match); keep-awake running. Steps 1-6 need a build of this branch; "on main" lines are optional controls.
+
+1. **Continuous typing, then a hard kill (finding 10, the cap).** Scratch library with one empty page, Settings autosave at its default (1.5 s). Text tool, click the page, then type without a pause longer than 0.5 s for 30 s, the text being a counter that advances once per second (`t01 t02 t03 ...`). At 30 s plus 1 s taskkill /F the process. **Expected:** `library.json` exists with a last-write time inside the typing window and the box holds the counter up to at least `t20` (a save at most ~10 s old, so the missing tail is at most ~10 s of typing: the last counter in the file is >= t(K-11) for a kill at second K); there were at least 2 saves during the 30 s (watch the file's write time, or `library.json.bak`'s appearance). On main the same run leaves the box absent from the file (nothing is ever saved while typing continues).
+2. **A simulated session end saves (finding 10).** Settings autosave raised to 10 s so the debounce cannot explain the result. Type `SESSIONEND-ONE` in a box and, within 1 s, `SendMessage` `WM_QUERYENDSESSION` (0x0011, wParam 0, lParam 0) to the main window, read the result as the message-return value. **Expected:** return value is 1; within 3 s `library.json`'s write time moves and the box text is in the file; the process is still running (the session did not really end). Then type `SESSIONEND-TWO`, send `WM_ENDSESSION` (0x0016) with wParam 0 (cancelled): **expected: library.json does not change for the next 3 s**. Then `WM_ENDSESSION` with wParam 1: **expected: library.json now holds `SESSIONEND-TWO` within 3 s.** `ShutdownBlockReason` itself: NOT ESTABLISHED by this step (a real shutdown is the only thing that shows it).
+3. **Closing while recording (finding 11)** - **NOT ESTABLISHED if the machine has no microphone** (record the fact, do not fake it). With one: record 5 s on page 1, then close with the window's own X. **Expected:** relaunch the same scratch folder; page 1 has its recording (the play control is enabled and plays), `audio\{pageId}.m4a` is non-empty, and `library.json` names that file. Second run: record 5 s, `taskkill /F`; relaunch: the status line says a recording was recovered and the page has audio (whether a killed, unfinalised file PLAYS is NOT ESTABLISHED; report what is seen).
+4. **A storage folder that is set but missing (finding 12).** Under `QUILL_DATA_FOLDER=S` the library itself lives in `S`; the process now ALSO reads `DataFolder` from `S\settings.json` and checks that folder EXISTS (existence only; this is the route a scratch run has to the state, the owner's own settings are never touched; the real path where `Dir` IS the `DataFolder`, and the "exists but empty" state, are proved headless only). 4a: `S` holds `settings.json` (`"DataFolder": "S\gone"`, `"ImportedLegacy": true`) and a seeded `library.json` (notebook `REAL-NOTES`); `S\gone` does not exist. **Expected:** the startup veil reads "Quill could not find your notebooks folder", names `S\gone`, offers Try again / Choose folder... / Close Quill and NOT "Open the folder"; `S\gone` is still absent; `S\library.json` is byte-identical (fingerprint it) and no new file appeared in `S`. Create `S\gone`, press Try again: **the app opens with REAL-NOTES and the file's SHA-256 is unchanged until an edit is made.** 4b: the same but `S` holds no `library.json`: the veil as above; Choose folder... and pick an empty scratch folder `C`: the dialog "No library in that folder" appears; Cancel keeps the veil; choose again and "Create a new library here": the app opens with a new library named `My Notebook` (created in `S`, because the variable decides where the library lives), and `S\settings.json` now names `C`. Without the variable (never on the owner's settings): not run.
+
+5. **A parked save newer than library.json (finding 8).** Scratch folder with `library.json` (notebook `OLD`), `library.json.bak`, and a newer `library.pending.json` (notebook `NEWER`; set the last-write time later). **Expected:** the veil reads "A newer saved copy was found", offers Use the newer copy / Keep library.json / Open the folder / Close Quill (no Try again), and nothing on disk changes. "Use the newer copy": the app opens with `NEWER`, the folder holds `library.before-adopt-*.json` with the OLD bytes, no `library.pending.json`, and `library.json.bak` is byte-identical to before. Reset the folder; "Keep library.json": the app opens with `OLD`; make an edit, wait 3 s, close: **`library.pending.json` is still there, byte-identical**; relaunch: it opens `OLD` with no question. A real hold: a PowerShell `FileStream` on `library.json` with `FileShare.Read` while editing and closing the app, release, relaunch: the veil above, then "Use the newer copy" brings the edit back.
+6. **A library or settings file that cannot be read (finding 17).** Scratch folder with a newer `library.json` and an older `library.json.bak`; hold `library.json` with a `FileShare.None` stream and launch. **Expected:** the veil reads "Quill could not read your library right now" and says the older backup was NOT opened; no `.corrupt` file; release the hold and press Try again: the NEWER library opens, with no backup dialog. Then corrupt `library.json` (garbage text) beside a valid `.bak`: the app opens the backup and shows a dialog "Quill opened a backup copy" naming `library.json.bak`; `library.json.corrupt` exists. Settings: hold `settings.json` with `FileShare.None` and launch: the veil reads "could not read its settings file"; release and press Try again: the app opens (this proves the cache is forgotten).
+7. **Ordinary use is unchanged.** A normal launch against a seeded scratch library with a valid `DataFolder` opens with no veil state and no dialog; draw nothing, type a word, wait 3 s: it saves; close: it saves; no `library.pending.json`, no `.corrupt`. Watch typing and inking for any new hitch every 10 s (the save runs on the UI thread) and report it. *Measured headless in round 2: about 1 s per save for a 58 MB library in the Debug build (62.12); say how it feels.*
+
+*Round 2 adds steps 8-14 below; steps 1-7 are kept as they were. The same rules apply to every one: window MAXIMIZED, a scratch folder per step through `QUILL_DATA_FOLDER`, both protected `library.json` files and `%LOCALAPPDATA%\Quill\paint` fingerprinted before and after the whole run, keep-awake running. Nothing here needs the owner's data. A step that cannot be run is reported NOT ESTABLISHED with the reason, never faked.*
+
+8. *Moved folder: recordings whose saved path no longer exists (round 2, the reviewer's K1-K3; no microphone needed).* Scratch folder `S`. Launch once, quit, read page 1's and page 2's ids from `S\library.json`. Then, with a script outside the app, edit `S\library.json` so that page 1 has `AudioFile` = `C:\old-pc-user\Documents\Quill\audio\{id1}.m4a` (a path that does not exist), `AudioStartTicks` = `639264420000000000`, and page 2 has `AudioFile` = `C:\old-pc-user\Documents\Quill\audio\{id2}-take2.m4a`, `AudioStartTicks` = `639264420000000001`. Put non-empty `{id1}.m4a`, `{id2}.m4a`, `{id2}-take2.m4a` and `{id2}-take3.m4a` in `S\audio` (a short playable m4a, copied four times, is best; fingerprint all four). **Expected:** (a) the app opens normally and the status line says "Re-linked 2 recordings to this notebooks folder (their saved locations no longer existed)." (it does NOT say "Recovered"); (b) page 1's audio controls (play, slider) are enabled; (c) wait 3 s, close, and read `S\library.json`: page 1 `AudioStartTicks` is exactly `639264420000000000`, page 2's exactly `639264420000000001`, `AudioFile` of page 1 ends `audio\{id1}.m4a`, page 2's ends `-take2.m4a` and NOT `-take3.m4a`, both under `S\audio`; (d) `S\crash.log` has a line saying `{id2}-take3.m4a` is newer than page 2's recording and was left unattached; (e) all four m4a files are byte-identical and none was deleted. If the m4a plays: with a real tick the ink is synced to the audio (strokes created after the recording started are hidden at 0:00 and appear as the playhead passes them); report what is seen. Optional controls: on main `eda57e2` page 1's play control is DISABLED (the dangling path, nothing re-points it); on the round-1 build `0e4beab` `S\library.json` holds `AudioStartTicks` 0 after the close.
+9. *`WM_ENDSESSION` while a recording is running (round 2, the reviewer's W1) - NOT ESTABLISHED if the machine has no microphone.* With one: scratch library, start a recording on page 1, wait 4 s, then `SendMessage` `WM_ENDSESSION` (0x0016) with wParam 1 to the main window (as in step 2). **Expected:** within 4 s `S\library.json` has page 1's `AudioFile` = `S\audio\{pageId}.m4a` and that file is non-empty; the recording indicator has stopped; the process is still alive (the session did not really end). Then close the window normally and relaunch: no "Recovered" status (it was committed, not re-attached). A build without the commit would leave `AudioFile` empty here and say "Recovered a recording" at the next launch.
+10. *`ShutdownBlockReason` on the window's own thread: now OBSERVED from another process (round 2, item 3; rewritten in round 3 after the fix-round reviewer's minor 2).* A real shutdown is the only thing that shows Windows naming Quill, and the PC is not shut down to find out. But `ShutdownBlockReasonQuery` can be called from ANOTHER process on Quill's main window handle (the reviewer probed it on a hidden window: registered after Create, none after Destroy), and that is what this step does. Scratch library `S` (the longer a write takes, the easier it is to see: a generated 20-50 MB library is better than a tiny one; never a copy of the owner's). A PowerShell script outside the app finds `Quill.exe`'s `MainWindowHandle`, declares `[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool ShutdownBlockReasonQuery(IntPtr h, StringBuilder b, ref uint cch)`, and polls it every 20 ms, writing one timestamped line at every CHANGE (`registered: <text>` or `none`). (a) Idle for 5 s: **expected `none` throughout, and the text of any reason is never present.** (b) Hold `S\library.json` with a PowerShell `FileStream` (`FileShare.Read`), type one character in the scratch library and wait for the autosave. The write retries against the hold for about a second (sleeps of 150, 300 and 450 ms) and then parks. **Expected: the poller logs `registered: Quill is saving your notes.` while the write retries, and logs `none` when the write has parked (that is the writer thread's "write over" signal, posted to the UI thread and run there); the LAST line is `none`.** (c) Release the hold, type again, wait 5 s: the write lands at once, the reason may flash by too quickly for a 20 ms poll to see (say so if it is not seen), and **the last line is `none`**. (d) Repeat (b) and (c) five times, then leave Quill idle for 30 s: **expected `none` at the end every time.** A reason still `registered` with no write in flight is exactly what the regression `HasThreadAccess || true` causes (the writer thread's "write over" call is refused off the window's thread and the Destroy never runs), and it is what a headless run cannot see on Quill's own window. Also expected, as in round 2: Quill keeps running with no error dialog, and `S\crash.log` has the "library save parked" line and nothing about `ShutdownBlockReason`. Whether Windows lists Quill by name at a real shutdown stays NOT ESTABLISHED.
+11. *An unreadable parked copy beside no `library.json` (round 2, the reviewer's K4).* Scratch folder `S`: no `library.json`; `library.pending.json` containing `this is not json`; a valid `library.json.bak` (notebook `THE-BAK`) and one valid `backups\library-20261001-100000.json`. Launch. **Expected:** the veil titled "A newer saved copy was found" whose text begins "Quill found a saved copy of your library that it cannot read, and there is no library.json beside it", names `library.json.bak` and says the backups folder holds 1 saved copy; the buttons are exactly Try again, Open the folder and Close Quill (NO "Use the newer copy", NO "Keep library.json"); `S` is byte-identical afterwards (no `.corrupt`, nothing new); Open the folder opens `S` in Explorer. Then copy `library.json.bak` to `library.json` in Explorer and press Try again: **either `THE-BAK` opens, or the veil asks about the parked file with Keep library.json offered; choose it and `THE-BAK` opens; `library.pending.json` is byte-identical throughout.**
+12. *A folder that holds only snapshots (round 2, the reviewer's K6).* Scratch folder `F` holding only `backups\library-20261001-100000.json`, `-100100.json`, `-100200.json` (valid libraries) and nothing else. `S` holds `settings.json` with `"DataFolder": "F"` and no library; launch with `QUILL_DATA_FOLDER=S`. **Expected:** the veil "Quill could not find your notebooks folder" says the folder exists but has no library in it and that its backups folder does hold 3 saved copies (the newest from the files' last-write time), with Try again / Choose folder... / Open the folder / Close Quill; Open the folder opens `F`; `F` is untouched. Choose folder... and pick `F`: the dialog "No library in that folder" names the 3 saved copies and says Quill keeps only the 12 newest copies and that older ones are removed as the new library saves (it must NOT say the notebooks "are not touched"); Cancel leaves the veil and `F` byte-identical. Under the variable a confirmed "Create a new library here" creates the new library in `S` (the variable decides where the library lives), so `F` stays untouched; the rotation claim is proved headless only.
+13. *The wording when the primary file is missing (round 2, K7 and K8).* Scratch folder `S`: no `library.json`, a valid `library.json.bak` held open with `FileShare.None` (PowerShell) at launch. **Expected:** "Quill could not read your library right now"; the text says "library.json is missing, and its backup could not be read" and does NOT say library.json "did not parse". Release and press Try again: the backup opens with the dialog "Quill opened a backup copy" saying library.json was not found. Then a scratch folder with no `settings.json` and a valid `settings.json.bak` naming a folder that holds a library: the dialog says settings.json "was not found" (not "could not be read as settings").
+14. *Library writes under pressure (round 2, item 7).* A scratch library of about 50 MB (generated for the purpose; never a copy of the owner's), autosave interval 0.5 s, `S\library.json` held open with `FileShare.None` (PowerShell) while text is typed continuously for 30 s; watch the working set of `Quill.exe`. **Expected (a threshold from the 62.12 measurement, not a spec: a snapshot of this library is about 116 MB, the queue now holds at most two):** the working set stays under its starting value plus roughly 600 MB and does not grow with the number of saves; Quill keeps responding (report any freeze per save: about 1 s was measured for a 58 MB library in the Debug build); release the hold: within about 5 s `S\library.json` holds the LAST text typed and `library.pending.json` is gone; no `.tmp` is left. Report the numbers seen.
+
+*Round 3 rewrites step 10 (above) and adds steps 15 and 16 below. Steps 1-9 and 11-14 are kept as they were; the same rules apply: window MAXIMIZED, a scratch folder per step through `QUILL_DATA_FOLDER`, both protected `library.json` files and `%LOCALAPPDATA%\Quill\paint` fingerprinted before and after the whole run, keep-awake running, a step that cannot be run reported NOT ESTABLISHED with the reason.*
+15. *The parked-copy stop writes nothing, not even `crash.log` (round 3, the fix-round reviewer's K28).* Scratch folder `S`: NO `library.json`; `library.pending.json` a valid library (take one Quill saved) in which one page has been edited to a Custom page size whose width overflows: `PageSize` Custom (spelled as that file spells it), `PageWidth` `1e308`, `PageHeight` `100`, `PageUnit` inches. FIRST fingerprint `S`: the listing, and every file's size, last-write time and SHA-256. Launch. **Expected:** the veil "A newer saved copy was found" with Use the newer copy, Try again and Open the folder (NO Keep library.json: there is none); leave it up for 10 s and fingerprint `S` again: **identical, no `crash.log`, nothing new.** Press Use the newer copy: the app opens with the notebook, `library.pending.json` is gone (it became `library.json`), and **now** `S\crash.log` holds exactly ONE `library repair (on load)` line naming the page; report whether the status line says Quill repaired 1 invalid number (the window's use of `RepairNotice` at load is not proved headless). Variant: the same pending file beside an OLDER `library.json` (set its last-write time earlier): the same veil but with Keep library.json and no Try again, and the same unchanged fingerprint before any choice. On the round-2 build `71cfd0c`, optional control: a `crash.log` with the repair line appears in `S` while the veil is still up.
+16. *The two parked-copy veils the other steps do not reach (round 3, the veil's buttons now come from `LibraryStore.VeilFor`).* (a) An UNREADABLE newer `library.pending.json` (`this is not json {{{`) BESIDE an older, valid `library.json` (notebook `OLD`): **expected** the veil "A newer saved copy was found" offers Use the newer copy, Keep library.json and Open the folder, and NOT Try again; Use the newer copy is refused with the words "The saved copy is not a readable library. Nothing was changed; it was left where it is." and the folder is byte-identical afterwards; Keep library.json opens `OLD` and leaves the pending file where it is. (b) A READABLE newer `library.pending.json` (notebook `NEWER`) with NO `library.json`: **expected** Use the newer copy, Try again and Open the folder, and NOT Keep library.json; Use the newer copy opens `NEWER` (the file is moved to `library.json`, nothing is kept beside it because there was nothing to replace). Together with steps 4, 5, 6, 11 and 12 every row of 62.4 is then seen once on screen; the headless proof of which buttons each stop shows is in 62.5.
+
+### 62.9 Parked questions for the owner (new design choices, not guessed)
+
+These are NEW design choices the wave needed and did not make. Each has a safe interim behaviour, named.
+
+1. **An adopted recording's ink-sync start tick.** Nothing but the page stores it, so a take re-attached at load comes back with `AudioStartTicks = 0`: the audio plays, the ink does not follow it. Deriving it from the file's creation time (within about a second of the real start) was considered and NOT done. Interim: no ink sync, no guess.
+2. **A newer unattached take on a page that already has a recording.** An older take that was replaced and a newer one that was interrupted look identical on disk, so the page is not switched; the take is logged to `crash.log` and left. Should the app offer "use the newer recording"? Interim: left alone, reported in the log only.
+3. **Stale parked copies.** Since a good save now deletes `library.pending.json` only when THIS session parked it, a 50-70 MB parked copy left by an older build (older than `library.json`, so never asked about) stays on disk for ever; so does a copy the user declined. Should Quill offer to clear them? Interim: kept, never deleted (a later park sets a foreign one aside as `library.pending-{stamp}.json`, so it is not overwritten either).
+4. **The 10 s save runs on the UI thread** (serialisation is synchronous by design, the model must not change under it). On a 53 MB library that may show as a hitch every 10 s of continuous work. *Round 2: measured headless, `Save()` costs the caller about 1 s for a 58 MB library in the Debug build (62.12); see also 12 below.* If the screen run sees one, the choices are a longer cap or moving serialisation off the UI thread (a design change).
+5. **"Choose folder..." into an empty folder creates a new, empty library there after a confirmation.** Is a confirmation enough, or should an empty folder be refused? Interim: confirm, then create.
+6. **Under `QUILL_DATA_FOLDER` the scratch `settings.json`'s `DataFolder` is now READ for the existence check** (it was ignored). Only the existence is checked; the library still lives in the variable's folder. It is what makes finding 12 reproducible on screen without the owner's settings. Say if that should not be so.
+7. **Session end does not stop the paint store** (another branch owns that hook); until both are merged, a logoff saves the library but not unsaved paint tiles beyond that store's own timers.
+
+
+*8. **Re-pointing a moved recording (orchestrator default, new in round 2; ACCEPTED by the owner on 2026-10-19).** Rule 3 of 62.3: a page whose saved audio path is gone and whose same file name is in this library's `audio` folder is re-pointed there, its start tick kept. Nothing was decided beyond that. Should Quill instead store audio paths relative to the data folder (a model change that touches sync), or look a missing recording up by page id when the name is gone? Interim: re-point on the same file name only; anything else is left untouched and logged to `crash.log` (this is also what the load does for a page that names a recording and has no file by that name).*
+
+*9. **The same library on two PCs.** `AudioFile` is an absolute path, so a `library.json` shared between two PCs with different user names has each launch re-point the page (ticks kept) and save the path of the PC that opened it last. Harmless to the audio and the ink sync, but `library.json` changes on every launch on each PC. Related to 8.*
+
+*10. **K4, a way out that writes.** The unreadable-parked-copy stop (62.3, finding 8) is text and Open the folder only, because the one-click alternatives (a button that copies `library.json.bak`, or the newest file in `backups`, over `library.json`) would write to the user's folder. Which, if any? Interim: nothing is written until the user has put a `library.json` there.*
+
+*11. **K6, old snapshots in a folder where a new library is created.** The snapshot rotation keeps the 12 newest, so a new library created in a folder that holds saved copies slowly removes them. The dialog now says so. Should Quill protect them (never prune a snapshot it did not write), or offer to restore the newest as `library.json` instead? Interim: truthful words only.*
+
+*12. **The 10 s save costs the UI thread about 1 s on a 58 MB library (measured, Debug build, 62.12)** - `Save()` is 0.42 s of serialisation plus about 0.55 s of settings mirror and op-log diff, all on the UI thread by design. That is a hitch every 10 s of continuous work on a big library. Needs the screen run (and a Release build) to see how it feels; the choices are to accept it, to lengthen the cap, or to move serialisation and the diff off the UI thread (a design change, since the model must not change under it).*
+
+*13. **The write queue (orchestrator default, new in round 2, 62.12):** one write in flight plus the latest snapshot waiting; an older waiting snapshot is dropped. **Accepted by the owner on 2026-10-19.***
+
+### 62.10 Round 2: the review's findings and what was done
+
+The review of round 1 (Opus, verdict *holds-with-caveats*, 2026-10-19) reproduced the round-1 evidence exactly and found one major and six minors. Every one was re-checked before it was touched. Branch `data-safety` had no fix-round commits when this round started (nothing was kept from an earlier attempt). Commits (six WIP commits, then the final one, `71cfd0c`): `8f6c232` (item 1), `9790de3` (2, 3), `bb79c2e` (4, 5, 6), `5cc7074` (7), `99513cf` (labels), `89f2c75` (documents and two comments corrected to the measured retry time); the gate in 62.6 ran on `89f2c75`, and the final commit (subject "Data-safety wave A, fix round ...") changes documents only. The gate was also run once on `99513cf` with the same numbers.
+
+| # | Finding (severity) | Re-verified | Fix | Proof |
+|---|---|---|---|---|
+| 1 | Load-time audio adoption zeroes `AudioStartTicks` and can switch a page to an uncommitted newer take when the page's absolute path is gone (**major**, K1-K3) | **Yes, by reading and by the harness.** Playback opens `File.Exists(page.AudioFile)` on the exact absolute path, identically on main `eda57e2` and on this branch; nothing resolves a dangling path by file name, so a stale path does NOT play today. Rule (a) of the brief therefore did not apply, rule (b) did. | 62.3: a take is attached only to a page that names no recording; a page whose path is gone and whose same file name is in this audio folder is re-pointed there with its tick KEPT (orchestrator default, accepted by the owner on 2026-10-19); anything else is left untouched and logged; the status line says "Re-linked" or "Recovered". | K1, K2, K3 (real tick `639264420000000000`, through `Load`, `Save` and the file on disk), K5-K9, a data folder moved twice, the status line variants; controls `zerotick`, `switchdangling`, `statusrecovered`, `adoptany` (re-aimed), `adoptempty` |
+| 2 | The `WM_ENDSESSION` "finish a running recording, then save" step has no gate (minor, mutant W1) | **Yes**: the reviewer's mutant stayed 158/158. | A pin of the order (commit, save, flush) in the EndSession case, and of the QUERYENDSESSION case (saves, does NOT stop a recording); screen step 9 (needs a microphone, else NOT ESTABLISHED) | wiring control `nocommitend` (one pin red) |
+| 3 | `ShutdownBlockReasonDestroy` is called from the writer thread, and the state is recorded even when the call fails (minor) | **Yes** (the Win32 documentation: the calls work only on the window's thread, otherwise `ERROR_ACCESS_DENIED`; on build 26300 the cross-thread call happened to work). | `ShutdownBlockState` (`DataSafety.cs`): the state changes only on success, a failed call is retried by the next notification, a call off the window's thread is refused; `OnLibraryWriteInFlight` posts the notification to the window's dispatcher. | 17 state checks (fakes that refuse, two real threads, the real API with a window handle that does not exist), the marshalling pinned; controls `blockstate`, `blockthread`, wiring `nomarshal` |
+| 4 | An unreadable `library.pending.json` beside no `library.json` leaves the veil with no way in (minor, K4) | **Yes.** | `ParkedCopyUnreadable`: the veil hides "Use the newer copy" (it would be refused), shows Try again and Open the folder, and the text names `library.json.bak` and the newest backup and says what to do by hand. **Writes nothing.** The one-click alternatives write and are parked (62.9, 10). | K4 (writes nothing byte-compared, the hand-made way out both ways, no-backup wording); controls `k4stop`, wiring `veilretry`, `veiladopt` |
+| 5 | A folder that holds only `backups\library-*.json` is reported as "no library in it", and the dialog's "existing notebooks are not touched" is not quite true (minor, K6) | **Yes**, and measured: with 12 snapshots in, one save of the new library removes the oldest. | `SnapshotsIn`; the stop names the saved copies and offers Open the folder; `NewLibraryHereText` says the truth (12 newest kept, older removed as the new library saves). `HasLibraryIn` still does not count snapshots on purpose: counting them would let the confirmation be skipped and a new library be seeded. Protecting old snapshots from the rotation is a product choice and is parked (62.9, 11). | K6 (count, newest, empty file not counted, the stop text, the dialog words, the rotation measured); controls `snapstop`, `snapwording`, wiring `dialogtext` |
+| 6 | Two messages describe the wrong failure when the primary file is missing (minor, K7, K8) | **Yes.** | The read-error text says "library.json is missing" when it is; `SettingsPrimaryMissing` makes the settings notice say "was not found" | K7, K8; controls `readerrtext`, `settingsmissing` |
+| 7 | The 10 s cap brings the write queue and the second KNOWN-1 trigger into continuous work (minor, not measured) | **Measured (62.12): the queue can pile up.** | One write in flight plus the latest snapshot (orchestrator default, accepted by the owner on 2026-10-19). KNOWN-1: 62.11, not fixed here. | write-queue checks (8 saves against a held file: one writer, 6 superseded, the parked copy holds the last state, Flush waits for the drain, a later save starts a new writer); controls `chain`, `oldestwins` |
+
+### 62.11 KNOWN-1, second trigger: what this branch does (item 7, second half)
+
+The screen-defects fix (`TextFlushPolicy.StoredToRestore` / `StoredIsWhatTheBoxShows`) is **not on this branch** (grep over `src`, `tools`, `docs`: not found), so nothing was added. On this branch's `TextFlushPolicy.ShouldWriteBack` the trigger is real: stored = the typed text, the box shows the as-built text again, the result is `false`, so the deletion is not written (the harness prints it as a NOTE). **What the cap changes:** a forced save now happens during continuous typing, so "type, a save stores the text, backspace back to the as-built text, close with the box focused" is reachable without a pause at all. The fix belongs to the screen-defects branch; when it merges, the engine proof has to be run on the merged tree (TODO 12.6).
+
+### 62.12 The library write path, measured and changed (item 7)
+
+Measured by a throwaway console tool outside the repository (`scratchpad\dsA2\measure`, never committed) that compiles the real `LibraryStore.cs` against a synthetic library under `%TEMP%` (created and removed by the run): 140 pages of random 200-point strokes, **58.0 MB** of JSON (116 MB as a .NET string; plain `Serialize` 0.42 s), Debug build, this laptop, a local SSD.
+
+| What | Round-1 queue (a chain of writes) | Round-2 queue (one in flight + the latest) |
+|---|---|---|
+| `Save()` on the caller's (UI) thread, one at a time | 0.93-1.0 s (the first 2.1 s): 0.42 s serialising, the rest the settings mirror and the op-log diff | the same (unchanged) |
+| the write itself, `Flush()` after one save | 0.13-0.58 s (the first save, which also writes the rolling snapshot, up to 1.15 s) | 0.13-0.32 s (the first 0.32 s) |
+| a save every 500 ms for 20 s (healthy disk) | up to **3 writes queued**, peak working set **1.87 GB** | 1 in flight, peak 1.52 GB, drained 145 ms after the last call |
+| a save every 100 ms for 20 s | 1 queued, peak working set **3.03 GB** (116 MB string per call) | 1 in flight, peak 1.40 GB |
+| `library.json` held open, one save a second for 20 s | 1 queued (each `Save` itself takes 1 s, so the cadence was 2 s) | 1 in flight, peak 1.40 GB |
+
+**Can writes pile up under continuous change?** Under the 10 s cap alone, no, on a healthy disk: the cadence (10 s) is far above a write (0.1-0.6 s) plus the 1 s the caller spends. They can, in two cases, and both are real: (1) *measured* above, the old queue reached 3 and held multi-gigabyte snapshots at a fast cadence (a user's autosave interval can be set to 0.5 s); (2) *deterministic, in the harness*: a write against a held `library.json` spends about 1 s in its retries before it parks (measured 1.05-1.1 s for the 58 MB library: 0.9 s of sleeps plus the temp write), so any run of saves faster than that builds a queue in which each entry is a whole-library string (a 58 MB library is 116 MB per entry), and a networked or slow drive does the same. The old queue had no bound, so the answer is yes and the coalescing default was implemented (**orchestrator default, new in round 2; accepted by the owner on 2026-10-19**): `LibraryStore.EnqueueWrite` hands the snapshot to one writer; a snapshot that has not started writing is replaced by a newer one (`SupersededWrites` counts them); the writer drains until nothing is waiting; `Flush` waits for the writer. The file still only ever ends up holding the latest state, an older snapshot can never land after a newer one, and the in-flight signal (the shutdown block) is true from the first hand-over until the writer has drained. Parking, the conflict guard and the rolling snapshot are the write path's own and are unchanged. *Round 3: this also touches the first bullet of audit finding 20 ("write backlog on close ... no coalescing"); the fix-round claim that findings 13-20 were untouched was wrong on that point.*
+
+**Honest limits.** One machine, one build type (Debug), synthetic strokes, a local disk; no antivirus or OneDrive in the loop. The roughly 1 s that `Save()` costs the UI thread is the larger cost and is NOT changed here (62.9, 12). Screen step 14 is the wiring check.
+
+### 62.13 Round 3: the fix-round review's minors and what was done
+
+The review of the fix round (Opus, verdict *holds-with-caveats*, 2026-10-19) reproduced round 2's evidence exactly, held K1-K27, and found six minors. The owner ruled on 2026-10-19 for one more round, and accepted the two round-2 defaults the same day. Every minor was re-checked before it was touched. **Earlier attempt:** when this round started, branch `data-safety` already carried five round-3 WIP commits of an earlier attempt that was cut off before its gate and before any document was written. They were diffed against the review's findings rather than trusted, and kept, because each was right: `571447a` (K28), `f198e42` (the hook's thread guard), `c9b7705` (the marshalling helper), `841aa91` (the veil and the status line), `a17f9b4` (labels and counts in the code comments). The clean worktree and the absence of a half-applied mutant were checked first. A gate of that attempt was still running (it had been in the wiring controls) and was stopped; its copy under `%TEMP%` was deleted. This round's own gate then found one fault in the earlier attempt's work, fixed in `02bc55d` and `1aa3a2e`: the K28 change added a second line identical to one that `tools/SaveRepairProof`'s `silent` control matches by its text, so that control no longer compiled, and renaming the local to cure it broke the text that DataSafetyProof's own `k28read` control matches (a control that does not compile is not a control; the earlier gate printed `build=1` and carried on). The local in `Read` was renamed (`02bc55d`) and `k28read` follows it (`1aa3a2e`). The gate script now gives every control a verdict and fails the gate on one that does not compile. The final commit changes documents only.
+
+| # | Finding (severity) | Re-verified | Fix | Proof |
+|---|---|---|---|---|
+| 1 | K28: with no `library.json` and a READABLE `library.pending.json` whose page needs the load-time repair, the parked-copy stop appended to `crash.log` in the user's folder before the user chose (`CheckParkedCopy` -> `Read` -> `NoteRepairs` -> `LogProblem`; `LoadFailed` is still false at that moment) (minor) | **Yes, by the harness**: the stop created `crash.log` and set `RepairNotice`. The round-2 "writes nothing, byte-compared" had been measured for the unreadable copy only. | `Read` has a `noteRepairs` switch; the stop's probe passes `false`. The repair is not lost: the chosen copy is loaded through the ordinary `Load`, which notes it once. (Suppressed rather than deferred: nothing has to be remembered across the choice.) | K28, both variants (no `library.json`; beside an older one): a tree listing with every file's size, bytes (SHA-256) and last-write time and every folder's last-write time is byte-identical before and after the stop; no `crash.log`; `RepairNotice` null; then the choice writes no `crash.log` either, and only the reload logs the repair, once (14 checks); controls `k28call` 4, `k28read` 4 |
+| 2 | The marshalling of the block reason (`MainWindow.OnLibraryWriteInFlight`) has no gate: `if (DispatcherQueue.HasThreadAccess \|\| true)` builds and stays green, and leaves the reason registered for ever; screen step 10 does not observe it (minor) | **Yes** (the reviewer's mutant stayed green; the writer thread's "write over" call is refused off the window's thread and the Destroy never runs). | The post-or-call decision is `UiThreadCall.Dispatch(onOwnerThread, call, post)` (`DataSafety.cs`), a pure function. Screen step 10 is rewritten to OBSERVE the reason from another process with `ShutdownBlockReasonQuery`. | `UiThreadCall.Dispatch` driven with a fake dispatcher (inline on the owner thread, posted and not run on the writer thread, run once on the owner when pumped, a refused post reported); then the whole chain on a real window the harness owns, against a real held `library.json`, asking Windows what it holds: registered while the write retries, gone after, gone after `Flush` (9 checks); controls `dispatchinline` 5, `dispatchnever` 4; wiring `marshal_or_true`, `marshal_never`, `marshal_nopost` turn the window's pin red |
+| 3 | The harness check that the real `SessionEndHook` refuses a call from another thread passes for the wrong reason: it used `IntPtr.Zero`, which `ShutdownBlockReasonCreate` refuses from every thread; `onOwnThread: () => true` stayed green (minor) | **Yes** (the reviewer's mutant stayed green). | None in the hook. The check now uses a REAL window the harness owns (a message-only `STATIC` window created on the test thread), so a call on the right thread succeeds and the off-thread refusal is what is tested. Probed on this build (26300): Create, Query and Destroy all work on that window from its own thread, and a Create or Destroy from ANOTHER thread succeeds too, so only the hook's own guard can refuse. | six checks on the real hook (own thread creates and Windows reports the text; an off-thread Destroy is refused, the reason stays; an own-thread Destroy lands; an off-thread Create is refused) replace the one weak check (net +5); control `hookthread` 2 |
+| 4 | Two one-token veil regressions stay green: `bool parkedUnreadable = parked && !LibraryStore.ParkedCopyUnreadable;` and muting the status (`said.Length < 0`) (minor) | **Yes** (both stayed green). | The veil's title, hint and buttons are `LoadStopVeil.Decide`, asked through `LibraryStore.VeilFor(kind)` (the store's own facts, un-negated); `MainWindow.ShowLibraryError` only maps the answer onto controls and words. Whether the status is shown is `AudioTakeAdoption.Announce(result, show)`. Neither decision is an inline test in the window any more. | the real `Load` driven into ten load-stop states (folder missing; folder with no library; readable parked copy beside an older library; unreadable parked copy beside an older library; readable parked copy and no library; unreadable parked copy and no library; library that does not parse; library held; settings held; settings that do not parse) plus `Other`, each asserting the title, the hint and all five buttons, and all 48 combinations of the facts (a way forward always; Use the newer copy never for an unreadable copy; Keep never without a library.json; Choose folder only for the folder stop) (25 checks); `Announce` for Re-linked, Recovered, both, and the quiet cases, and on the result the real Load produces for a moved folder (5); controls `veilunreadable` 4, `veilhaslib` 4, `veilkind` 11, `veiladopt` 2, `veilretry` 5, `veilkeep` 3, `veilfolder` 2, `veilhint` 9, `announcemute` 4; wiring `veil_retry_hidden`, `veil_adopt_always`, `veil_adopt_keep`, `veil_kind_arg`, `veil_issue_arg`, `status_mute`, `status_nocall` |
+| 5 | Process: three older harnesses rewrite the owner's real `%LOCALAPPDATA%\Quill\synccursors.json` and `deviceid.txt` in a `finally`, and round 2 ran the harness mutants inside the worktree's `obj` (minor) | **Yes.** The fix for the three harnesses is on its own branch `harness-quiet-restore` and is NOT on this one. | This round: every mutant (39 + 8 + 18) ran in a disposable copy under `%TEMP%`, and the three older harnesses ran ONCE, from a disposable copy of this branch's tree with only their unconditional restore calls switched off (the reviewer ran them the same way). A byte copy of both owner files was taken first. | both files' SHA-256 and last-write times identical before and after the whole gate (62.6); the copies were deleted |
+| 6 | Claims: `7 superseded` is 6 in every run, `7 WIP commits` were 6; the two round-2 defaults were implemented and labelled "the owner may overrule"; the write queue touches audit finding 20 (minor) | **Yes** (27 runs measured 6). | `6` in 62.5, 62.10 and TODO 12.8 and in the harness bound (">= 5 of the 6 possible": the first snapshot is written and the last is written afterwards, so 6 is the most there can be of 8). Six WIP commits in 62.10. Both round-2 defaults are labelled **accepted by the owner on 2026-10-19** in the code comments (`DataSafety.cs` header and `AudioTakeAdoption`, `LibraryStore.EnqueueWrite`) and in 62.1, 62.9, 62.10, 62.12 and TODO. The finding-20 overlap is stated in 62.12. | the pins and the harness line above; no new design choice was made in this round |
+
+**What this round did not change, and why.** No decision beyond the six minors. The owner's acceptance of the two round-2 defaults is recorded, not extended: re-pointing by the same file name is still the only re-pointing, and relative audio paths and the two-PC rewrite (62.9, 8-9) are still open questions. Nothing was added to the save path, the read path, the audio folder or the settings.
+
+**Honest limits of the new gates.** The window's own expression (`DispatcherQueue.HasThreadAccess`) and its mapping of the veil's answers onto controls are text; a pin catches `|| true` and a swapped argument, and the screen run (steps 8, 10, 15, 16) is the wiring gate. The thread rule of the hook is proved on a message-only window that is never shown; that Windows lists Quill at a real shutdown is still NOT ESTABLISHED. The step-10 observation needs a Windows build on which `ShutdownBlockReasonQuery` works across processes (it did on 26300).

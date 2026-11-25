@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>PigmentMixProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <PigmentMixSrc Condition="'$(PigmentMixSrc)' == ''">..\..\src\Quill\Helpers\PigmentMix.cs</PigmentMixSrc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="$(PigmentMixSrc)" Link="PigmentMix.cs" />
+  </ItemGroup>
+
+</Project>

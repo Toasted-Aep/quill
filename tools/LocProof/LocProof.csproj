@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>LocProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <LocSrc Condition="'$(LocSrc)' == ''">..\..\src\Quill\Helpers\Loc.cs</LocSrc>
+    <EnResw Condition="'$(EnResw)' == ''">..\..\src\Quill\Strings\en-US\Resources.resw</EnResw>
+    <TrResw Condition="'$(TrResw)' == ''">..\..\src\Quill\Strings\tr\Resources.resw</TrResw>
+    <ItResw Condition="'$(ItResw)' == ''">..\..\src\Quill\Strings\it\Resources.resw</ItResw>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="$(LocSrc)" Link="Loc.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(EnResw)" LogicalName="Quill.Strings.en-US.resw" />
+    <EmbeddedResource Include="$(TrResw)" LogicalName="Quill.Strings.tr.resw" />
+    <EmbeddedResource Include="$(ItResw)" LogicalName="Quill.Strings.it.resw" />
+  </ItemGroup>
+
+</Project>

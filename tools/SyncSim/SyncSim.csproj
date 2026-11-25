@@ -1,0 +1,161 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SYNC STAGE 0: the tools/SyncSim harness (docs/design/sync-v2.md section 14,
+       stage 0 in section 12; docs/design/syncsim-stage0.md).
+
+       A HEADLESS console harness, in the pattern of tools/LayerRoundTrip and
+       tools/DataSafetyProof. No WinUI, no Windows App SDK, no window, no mouse.
+
+       WHAT IS COMPILED
+         * the REAL model files (NoteModels.cs, LayerModels.cs) and the REAL
+           UndoRedo.cs, <Compile Include>d straight out of src/Quill: the harness
+           draws, erases, types and undoes through the same classes the app does;
+         * a FROZEN COPY of today's sync code under tools/SyncSim/Legacy, in the
+           namespace SyncSim.Legacy (SyncLog.cs, LibraryStore.cs, DataSafety.cs). The
+           only edit to each file is its namespace line. This is the LegacyDevice
+           driver's code: old-build behaviour is the real code, not a model of it. It
+           is a copy so that the stage-1 hotfixes to src/Quill/Services/SyncLog.cs can
+           land without moving the baseline these tests were written against.
+           Legacy/FROZEN.txt records the source commit and the SHA-256 of each file,
+           and the harness checks them (row FROZEN-1).
+
+       NOTHING under src/ is changed by this project. The only src/ files it reads
+       are the three model/undo files above, at build time.
+
+       NEGATIVE CONTROLS. Build with -p:Control=<name> and the project compiles a
+       MUTATED COPY of one frozen file (written to obj/mutant, the frozen file itself
+       is never touched) with exactly one line changed. Each mutant must COMPILE and
+       then move the matching rows; the target fails the build if the text to change
+       was not found exactly once, so a control that does not apply proves nothing.
+       A mutant is never committed: obj/ is git-ignored and is removed at the end.
+
+         Fix controls (an expected failure must turn into an unexpected PASS):
+           fixtomb     - SyncLog.Apply finds an element by id when its tombstone has no
+                         Parent (the stage-1 hotfix, in one line)
+           fixglob     - SyncLog.MergeForeign reads only oplog.[12 hex].jsonl, so a sync
+                         client's conflict copy is not taken for a new actor
+           fixshadow   - SyncLog.MergeForeign stops rebuilding its whole shadow after a merge
+                         (it only adds keys it has not seen)
+           fixseen     - SyncLog.MergeForeign always re-reads a peer's log from offset 0
+                         (the lamport high-water mark still filters). Written under the
+                         control name 'plantseen' because it began as a planted fault.
+         Plant controls (a PASS must turn into FAIL):
+           plantpgdel  - SyncLog.Apply never removes a page on a page tombstone
+           plantlamp   - SyncLog.OnSaved stops bumping its per-device counter
+           plantdelop  - SyncLog.OnSaved never writes a delete op
+           planttrash  - LibraryStore.DeletePage files the page in the trash as a notebook
+
+       Results of each: docs/design/syncsim-stage0.md. The output folder is separate for
+       a control build: pass -o to a scratch folder.
+      -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SyncSim</RootNamespace>
+    <AssemblyName>SyncSim</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SyncLogSrc>Legacy\SyncLog.cs</SyncLogSrc>
+    <StoreSrc>Legacy\LibraryStore.cs</StoreSrc>
+    <SyncLogMut>$(MSBuildProjectDirectory)\obj\mutant\SyncLog.cs</SyncLogMut>
+    <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
+    <SyncLogMutated Condition="'$(Control)' == 'fixtomb' Or '$(Control)' == 'fixglob' Or '$(Control)' == 'fixshadow' Or '$(Control)' == 'plantpgdel' Or '$(Control)' == 'plantlamp' Or '$(Control)' == 'plantdelop' Or '$(Control)' == 'plantseen'">true</SyncLogMutated>
+    <StoreMutated Condition="'$(Control)' == 'planttrash'">true</StoreMutated>
+    <DefineConstants Condition="'$(Control)' != ''">$(DefineConstants);SYNCSIM_CONTROL</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="Sim\*.cs" />
+    <Compile Include="Scenarios\*.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Services\UndoRedo.cs" Link="UndoRedo.cs" />
+    <Compile Include="Legacy\DataSafety.cs" />
+    <Compile Include="$(SyncLogSrc)" Link="Legacy\SyncLog.cs" Condition="'$(SyncLogMutated)' != 'true'" />
+    <Compile Include="$(StoreSrc)" Link="Legacy\LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
+    <Compile Include="$(SyncLogMut)" Link="Legacy\SyncLog.cs" Condition="'$(SyncLogMutated)' == 'true'" />
+    <Compile Include="$(StoreMut)" Link="Legacy\LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>LegacyDir</_Parameter1>
+      <_Parameter2>$(MSBuildProjectDirectory)\Legacy</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="'$(Control)' != ''">
+      <_Parameter1>Control</_Parameter1>
+      <_Parameter2>$(Control)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Dest ParameterType="System.String" Required="true" />
+      <Find ParameterType="System.String" Required="true" />
+      <Replace ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        // Line endings are normalised for the match only; the frozen files are CRLF
+        // and the mutant keeps CRLF, so a mutant differs from the original by the
+        // one replaced span and nothing else.
+        var raw = System.IO.File.ReadAllText(Source);
+        bool crlf = raw.Contains("\r\n");
+        var text = raw.Replace("\r\n", "\n");
+        var find = Find.Replace("\r\n", "\n");
+        var replace = Replace.Replace("\r\n", "\n");
+        int at = text.IndexOf(find, System.StringComparison.Ordinal);
+        if (at < 0 || text.IndexOf(find, at + 1, System.StringComparison.Ordinal) >= 0)
+        {
+            Log.LogError("negative control: the text to mutate was not found exactly once in " + Source + ": " + Find);
+            return false;
+        }
+        var outText = text.Replace(find, replace);
+        if (crlf) outText = outText.Replace("\n", "\r\n");
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Dest));
+        System.IO.File.WriteAllText(Dest, outText, new System.Text.UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="MutateSources" BeforeTargets="CoreCompile" Condition="'$(Control)' != ''">
+    <!-- SyncLog.cs: the two FIX controls -->
+    <MutateFile Condition="'$(Control)' == 'fixtomb'" Source="$(SyncLogSrc)" Dest="$(SyncLogMut)"
+                Find="var pg = FindPage(lib, op.Parent);&#13;&#10;                if (pg == null) return null;"
+                Replace="var pg = FindPage(lib, op.Parent) ?? lib.Notebooks.SelectMany(n =&gt; n.Sections).SelectMany(s =&gt; s.Pages).FirstOrDefault(p =&gt; p.Strokes.Any(x =&gt; x.Id == op.Id) || p.Shapes.Any(x =&gt; x.Id == op.Id) || p.Texts.Any(x =&gt; x.Id == op.Id) || p.Comments.Any(x =&gt; x.Id == op.Id));&#13;&#10;                if (pg == null) return null;" />
+    <MutateFile Condition="'$(Control)' == 'fixglob'" Source="$(SyncLogSrc)" Dest="$(SyncLogMut)"
+                Find="try { files = Directory.GetFiles(LibraryStore.Dir, &quot;oplog.*.jsonl&quot;).ToList(); }"
+                Replace="try { files = Directory.GetFiles(LibraryStore.Dir, &quot;oplog.*.jsonl&quot;).Where(f =&gt; System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(f), @&quot;^oplog\.[0-9a-f]{12}\.jsonl$&quot;)).ToList(); }" />
+    <MutateFile Condition="'$(Control)' == 'fixshadow'" Source="$(SyncLogSrc)" Dest="$(SyncLogMut)"
+                Find="_shadow.Clear();&#13;&#10;                foreach (var (key, _, _, _, json) in Entities(lib)) _shadow[key] = Fnv(json);&#13;&#10;            }&#13;&#10;        }&#13;&#10;        return changedPages;"
+                Replace="foreach (var (key, _, _, _, json) in Entities(lib)) if (changedPages.Count &gt; 0 &amp;&amp; !_shadow.ContainsKey(key)) _shadow[key] = Fnv(json);&#13;&#10;            }&#13;&#10;        }&#13;&#10;        return changedPages;" />
+    <!-- SyncLog.cs: the PLANT controls -->
+    <MutateFile Condition="'$(Control)' == 'plantpgdel'" Source="$(SyncLogSrc)" Dest="$(SyncLogMut)"
+                Find="foreach (var s in lib.Notebooks.SelectMany(n =&gt; n.Sections)) s.Pages.Remove(pg);"
+                Replace="foreach (var s in lib.Notebooks.SelectMany(n =&gt; n.Sections)) if (false) s.Pages.Remove(pg);" />
+    <MutateFile Condition="'$(Control)' == 'plantlamp'" Source="$(SyncLogSrc)" Dest="$(SyncLogMut)"
+                Find="N = ++_cursors.Lamport, A = DeviceId, Ts = ts }, Opts));&#13;&#10;            }&#13;&#10;            foreach (var gone"
+                Replace="N = _cursors.Lamport, A = DeviceId, Ts = ts }, Opts));&#13;&#10;            }&#13;&#10;            foreach (var gone" />
+    <MutateFile Condition="'$(Control)' == 'plantdelop'" Source="$(SyncLogSrc)" Dest="$(SyncLogMut)"
+                Find="foreach (var gone in _shadow.Keys.Where(k =&gt; !seen.Contains(k)).ToList())"
+                Replace="foreach (var gone in _shadow.Keys.Where(k =&gt; !seen.Contains(k) &amp;&amp; false).ToList())" />
+    <MutateFile Condition="'$(Control)' == 'plantseen'" Source="$(SyncLogSrc)" Dest="$(SyncLogMut)"
+                Find="_cursors.Offsets[actor] = fs.Length;"
+                Replace="_cursors.Offsets[actor] = 0;" />
+    <!-- LibraryStore.cs -->
+    <MutateFile Condition="'$(Control)' == 'planttrash'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="Kind = TrashItemKind.Page,&#13;&#10;            Name = page.Name,"
+                Replace="Kind = TrashItemKind.Notebook,&#13;&#10;            Name = page.Name," />
+  </Target>
+
+</Project>

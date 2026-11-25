@@ -1,0 +1,9 @@
+# The frozen legacy copy: a snapshot of src/Quill/Services at commit 8864285 (main, 2026-10-21),
+# with ONE edit per file: the namespace line 'namespace Quill.Services;' became
+# 'namespace SyncSim.Legacy;' (same length). Nothing else differs from that commit.
+# The harness checks these hashes (row FROZEN-1). If you must change a frozen file, change this
+# list in the same commit and say why in docs/design/syncsim-stage0.md.
+# sha256 (lower case) and file name:
+95bf3faefc0fc6756f37eda3f15a22b26f8b4cd57f8478637ae8ffa721c9b220 DataSafety.cs
+c1dc12f43f76fc8dabf57ff9700469acc002efadde5c06dc4a26922c447afc3f LibraryStore.cs
+ed2a85ced1e5a2fc0262e115042a60c93591423ceeb8182d95fd5e87c6de5870 SyncLog.cs

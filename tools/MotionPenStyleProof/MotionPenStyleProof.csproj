@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>MotionPenStyleProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <MotionSrc Condition="'$(MotionSrc)' == ''">..\..\src\Quill\Helpers\Motion.cs</MotionSrc>
+    <PenStyleSrc Condition="'$(PenStyleSrc)' == ''">..\..\src\Quill\Helpers\PenStyle.cs</PenStyleSrc>
+    <ModelsSrc Condition="'$(ModelsSrc)' == ''">..\..\src\Quill\Models\NoteModels.cs</ModelsSrc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="$(MotionSrc)" Link="Motion.cs" />
+    <Compile Include="$(PenStyleSrc)" Link="PenStyle.cs" />
+    <Compile Include="$(ModelsSrc)" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>ThumbnailCacheProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ThumbSrc Condition="'$(ThumbSrc)' == ''">..\..\src\Quill\Services\ThumbnailCache.cs</ThumbSrc>
+    <StampSrc Condition="'$(StampSrc)' == ''">..\..\src\Quill\Services\ThumbnailStamp.cs</StampSrc>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="$(ThumbSrc)" Link="ThumbnailCache.cs" />
+    <Compile Include="$(StampSrc)" Link="ThumbnailStamp.cs" />
+  </ItemGroup>
+
+</Project>
