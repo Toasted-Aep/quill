@@ -299,7 +299,7 @@ public sealed class ChromeBars
         /// already use, so the export pane's Current Section / Current Notebook
         /// regions (V3 K.22) are the real multi-page path rather than a second
         /// implementation that could disagree with it.</summary>
-        public required Func<IReadOnlyList<NotePage>, Task<List<Services.PdfVectorPage>>> CollectVectors { get; init; }
+        public required Func<IReadOnlyList<NotePage>, Task<List<Services.PdfVectorPage>?>> CollectVectors { get; init; }
 
         /// <summary>Place a shape on the page — the Objects library's only way of
         /// putting something down, and the SAME call the shape menu makes
@@ -1325,7 +1325,7 @@ public sealed class ChromeBars
         }
         catch (Exception ex)
         {
-            _h.PageOps().Status("Could not import that file: " + ex.Message);
+            _h.PageOps().StatusProblem("Could not import that file: " + ex.Message);
         }
     }
 
@@ -1342,6 +1342,7 @@ public sealed class ChromeBars
             Section = _h.Section,
             PickSave = _h.PickSave,
             Status = s => _h.PageOps().Status(s),
+            StatusProblem = s => _h.PageOps().StatusProblem(s),
             CollectVectors = _h.CollectVectors,
         });
         _export.Toggle();

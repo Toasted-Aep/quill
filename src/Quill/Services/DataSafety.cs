@@ -468,3 +468,751 @@ public static class AudioTakeAdoption
         return false;
     }
 }
+
+/// <summary>Audit item 20.10 round 3: classifies an operation that flushes live text
+/// before proceeding, so the abort-vs-continue decision lives in one pure, harness-driven place.</summary>
+public enum TextFlushOp
+{
+    /// <summary>Persisting the library or reloading a merged/switched page: keep going on flush failure
+    /// (everything else is saved or reloaded; the failing box keeps its last good model text).</summary>
+    SaveOrForcedReload,
+    /// <summary>In-page operation that rebuilds/tears down the text layer, snapshots model text for undo,
+    /// or deletes/clones/moves boxes: stop before teardown or snapshot when flush fails, leaving the live
+    /// box and its typed text untouched on screen.</summary>
+    InPageRebuildOrSnapshot,
+    /// <summary>Export or AI action that switches pages or reads flushed text: stop before switching
+    /// pages or running the action when the current page's flush fails.</summary>
+    ExportOrAiSwitch,
+}
+
+/// <summary>Audit item 20.10 (2026-11-02 hotfix): text flush safety before saving.
+///
+/// <para><b>The defect.</b> <c>MainWindow.SaveNow</c> ran <c>Surface.FlushTexts(releasing)</c>
+/// directly in front of <c>LibraryStore.Save(_library)</c> with no guard. An exception
+/// from the RichEdit text flush (such as a disposed COM pointer or invalid text range)
+/// aborted <c>SaveNow</c> before the save could run, skipping the library save, paint flush,
+/// and file flush. At window close or OS session end, all unsaved work of the session was lost.</para>
+///
+/// <para><b>The decision.</b> Run the flush; if it throws, log it once through the log
+/// action and STILL run the save. If a flush throws half-way, the save writes what the
+/// model holds. A save that itself throws keeps today's behaviour (propagates to the caller).</para></summary>
+public static class TextFlushSafety
+{
+    public const string FlushFailedNoticeKey = "Status.TextFlushFailed";
+    public const string FlushStoppedNoticeKey = "Status.TextFlushStopped";
+
+    /// <param name="flush">The text flush action (e.g. Surface.FlushTexts).</param>
+    /// <param name="save">The save action (e.g. LibraryStore.Save).</param>
+    /// <param name="logProblem">Logs an exception thrown by flush (e.g. to crash.log).</param>
+    public static void FlushAndSave(Action flush, Action save, Action<Exception> logProblem) =>
+        FlushAndSave(flush, save, logProblem, null);
+
+    /// <summary>Runs <paramref name="flush"/>, logs any exception through <paramref name="logProblem"/>
+    /// without letting a logger throw skip <paramref name="save"/> or escape, runs <paramref name="save"/>,
+    /// and reports whether the flush succeeded via <paramref name="onFlushOutcome"/>.</summary>
+    public static void FlushAndSave(Action flush, Action save, Action<Exception> logProblem, Action<bool>? onFlushOutcome)
+    {
+        bool flushOk = true;
+        try { flush(); }
+        catch (Exception ex)
+        {
+            flushOk = false;
+            try { logProblem(ex); } catch { }
+        }
+        save();
+        try { onFlushOutcome?.Invoke(flushOk); } catch { }
+    }
+
+    /// <summary>Runs <paramref name="flush"/>, logs any exception through <paramref name="logProblem"/>
+    /// without letting a logger throw escape, reports the outcome through
+    /// <paramref name="onFlushOutcome"/> without letting an outcome throw escape,
+    /// and returns whether the flush succeeded.</summary>
+    public static bool TryFlush(Action flush, Action<Exception> logProblem, Action<bool>? onFlushOutcome = null)
+    {
+        bool flushOk = true;
+        try { flush(); }
+        catch (Exception ex)
+        {
+            flushOk = false;
+            try { logProblem.Invoke(ex); } catch { }
+        }
+        try { onFlushOutcome?.Invoke(flushOk); } catch { }
+        return flushOk;
+    }
+
+    /// <summary>Audit item 20.10 round 3: whether an operation of kind <paramref name="op"/> may
+    /// proceed after a text flush returned <paramref name="flushOk"/>. Saves and forced page
+    /// reloads keep going so everything else is saved or reloaded; in-page rebuild/snapshot
+    /// operations and page-switching exports/AI actions stop on failure so unflushable live
+    /// text stays intact on screen.</summary>
+    public static bool ShouldProceed(TextFlushOp op, bool flushOk) => op switch
+    {
+        TextFlushOp.SaveOrForcedReload => true,
+        TextFlushOp.InPageRebuildOrSnapshot => flushOk,
+        TextFlushOp.ExportOrAiSwitch => flushOk,
+        _ => flushOk,
+    };
+
+    /// <summary>Runs <paramref name="flush"/> via <see cref="TryFlush"/>, then runs
+    /// <paramref name="operation"/> only when <see cref="ShouldProceed"/> permits it.
+    /// Returns whether <paramref name="operation"/> ran.</summary>
+    public static bool FlushThen(
+        TextFlushOp op,
+        Action flush,
+        Action operation,
+        Action<Exception> logProblem,
+        Action<bool>? onFlushOutcome = null)
+    {
+        bool flushOk = TryFlush(flush, logProblem, onFlushOutcome);
+        if (!ShouldProceed(op, flushOk)) return false;
+        operation();
+        return true;
+    }
+
+    /// <summary>Flushes every box in <paramref name="items"/> even if one or more throw.
+    /// Collects any per-box failures and throws one <see cref="AggregateException"/>
+    /// naming how many boxes failed after the loop completes.</summary>
+    public static void FlushAll<T>(IEnumerable<T> items, Action<T> flushOne)
+    {
+        List<Exception>? failures = null;
+        foreach (var item in items)
+        {
+            try
+            {
+                flushOne(item);
+            }
+            catch (Exception ex)
+            {
+                failures ??= new List<Exception>();
+                failures.Add(ex);
+            }
+        }
+        if (failures != null)
+            throw new AggregateException(
+                $"{failures.Count} text box{(failures.Count == 1 ? "" : "es")} failed to flush.",
+                failures);
+    }
+}
+
+/// <summary>Audit item 20.10: decides whether to announce a text flush failure
+/// via the status line. Announces at most once per page until a later flush
+/// of that page succeeds, never during close or shutdown, and never from a
+/// background thread (routes through <see cref="UiThreadCall.Dispatch"/>).</summary>
+public sealed class TextFlushNoticePolicy
+{
+    public const string MessageKey = TextFlushSafety.FlushFailedNoticeKey;
+    public const string StoppedMessageKey = TextFlushSafety.FlushStoppedNoticeKey;
+
+    /// <summary>Duration during which a just-shown text-flush notice or stopped line
+    /// is held on screen before waiting lines drain (matches the 3 s status timeout).</summary>
+    public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(3);
+
+    private readonly HashSet<Guid> _notifiedPages = new();
+    private readonly HashSet<Guid> _departureTokens = new();
+    private readonly object _gate = new();
+    private DateTime? _noticeShownUntilUtc;
+    private Guid _lastNotifiedPageId;
+    private bool _activeNoticeIsSaveFailed;
+
+    /// <summary>Records a page's flush outcome and returns true when one status notice
+    /// should be shown. A succeeding flush clears the page's notified state so a future
+    /// failure on that page notifies again. Closing/shutdown suppresses the UI notice
+    /// without blocking the succeeding reset.</summary>
+    public bool RecordOutcome(Guid pageId, bool flushSucceeded, bool allowUiNotice) =>
+        RecordOutcome(pageId, flushSucceeded, allowUiNotice, writeErrorActive: false);
+
+    /// <summary>Audit 20.10 round 4a (R4): when <paramref name="writeErrorActive"/> is true
+    /// (the save itself failed), <see cref="MessageKey"/> ("Everything else was saved.") is
+    /// NOT shown and the page is NOT counted as told, so it appears at the first later save
+    /// that succeeds if the box still fails.</summary>
+    public bool RecordOutcome(Guid pageId, bool flushSucceeded, bool allowUiNotice, bool writeErrorActive)
+    {
+        lock (_gate)
+        {
+            // Round 4c: a departure token (see MarkPageTold) is spent by the FIRST outcome that is
+            // recorded for its page - the releasing save on departure - whatever that outcome is.
+            bool departureSave = pageId != Guid.Empty && _departureTokens.Remove(pageId);
+            if (flushSucceeded)
+            {
+                _notifiedPages.Remove(pageId);
+                if (pageId != Guid.Empty && pageId == _lastNotifiedPageId)
+                {
+                    _noticeShownUntilUtc = null;
+                    _lastNotifiedPageId = Guid.Empty;
+                    _activeNoticeIsSaveFailed = false;
+                }
+                return false;
+            }
+            if (writeErrorActive) return false;
+            if (!allowUiNotice || pageId == Guid.Empty) return false;
+            if (departureSave) return false;   // the user was just asked about this box; the page is NOT marked told
+            return _notifiedPages.Add(pageId);
+        }
+    }
+
+    /// <summary>Audit 20.10 round 4a (R2): an action that stops on a failed flush shows
+    /// <see cref="StoppedMessageKey"/> EVERY time it stops (except at close or session end)
+    /// and does NOT consume the page's once-per-page <see cref="MessageKey"/> slot.</summary>
+    public bool RecordStopped(bool allowUiNotice) => allowUiNotice;
+
+    /// <summary>Records that <see cref="MessageKey"/> was just shown on the status bar for
+    /// <paramref name="pageId"/>, opening <see cref="NoticeHoldWindow"/>.</summary>
+    public void RecordNoticeShown(Guid pageId, DateTime nowUtc)
+    {
+        lock (_gate)
+        {
+            _lastNotifiedPageId = pageId;
+            _noticeShownUntilUtc = nowUtc + NoticeHoldWindow;
+            _activeNoticeIsSaveFailed = true;
+        }
+    }
+
+    /// <summary>Records that <see cref="StoppedMessageKey"/> was just shown on the status bar
+    /// for <paramref name="pageId"/>, opening <see cref="NoticeHoldWindow"/> without marking
+    /// the screen as holding the save-succeeded claim.</summary>
+    public void RecordStoppedShown(Guid pageId, DateTime nowUtc)
+    {
+        lock (_gate)
+        {
+            _lastNotifiedPageId = pageId;
+            _noticeShownUntilUtc = nowUtc + NoticeHoldWindow;
+            _activeNoticeIsSaveFailed = false;
+        }
+    }
+
+    /// <summary>Audit 20.10 round 4a (R4): when Quill learns that <c>LibraryStore.WriteError</c>
+    /// is set while <see cref="MessageKey"/> ("Everything else was saved.") is on screen, the
+    /// claim is no longer true — clear the hold immediately and untell that page so it can be
+    /// told on the next working save. Returns true when an active save notice was invalidated.</summary>
+    public bool OnWriteErrorDetected(DateTime nowUtc)
+    {
+        lock (_gate)
+        {
+            if (!_activeNoticeIsSaveFailed || _noticeShownUntilUtc == null || nowUtc >= _noticeShownUntilUtc.Value)
+                return false;
+            if (_lastNotifiedPageId != Guid.Empty) _notifiedPages.Remove(_lastNotifiedPageId);
+            _noticeShownUntilUtc = null;
+            _lastNotifiedPageId = Guid.Empty;
+            _activeNoticeIsSaveFailed = false;
+            return true;
+        }
+    }
+
+    /// <summary>Reverses a page's told state when a <see cref="MessageKey"/> notice could not
+    /// be shown or was evicted by a write error before reaching the screen.</summary>
+    public void UntellPage(Guid id)
+    {
+        if (id == Guid.Empty) return;
+        lock (_gate)
+        {
+            _notifiedPages.Remove(id);
+            if (_lastNotifiedPageId == id && _activeNoticeIsSaveFailed)
+            {
+                _noticeShownUntilUtc = null;
+                _lastNotifiedPageId = Guid.Empty;
+                _activeNoticeIsSaveFailed = false;
+            }
+        }
+    }
+
+    /// <summary>Audit 20.10 round 4b (L1), reworked in round 4c: when the user chooses "Leave
+    /// anyway" after the leave-page prompt warned them, the releasing save on departure must not
+    /// show a redundant <see cref="MessageKey"/> status line on arrival. This arms a ONE-SHOT
+    /// token for <paramref name="pageId"/>: the next <see cref="RecordOutcome(Guid,bool,bool,bool)"/>
+    /// for that page (the departure save) spends it and shows nothing. The page is NEVER added to
+    /// the told set, so while <c>LibraryStore.WriteError</c> is set nothing is left marked (R4: "Only
+    /// save-failed"), and nothing stays behind afterwards: a later failure of any box on that page,
+    /// after the user comes back, is announced again under the at-most-once-per-page rule.</summary>
+    public void MarkPageTold(Guid pageId)
+    {
+        if (pageId == Guid.Empty) return;
+        lock (_gate)
+        {
+            _departureTokens.Add(pageId);
+        }
+    }
+
+    /// <summary>Round 4c: forgets every unspent departure token. The window calls it once the
+    /// departure save has run (or the page was deleted without one), so a token can never wait
+    /// around for a later, unrelated save of the same page.</summary>
+    public void ClearDepartureTokens()
+    {
+        lock (_gate)
+        {
+            _departureTokens.Clear();
+        }
+    }
+
+    /// <summary>True while an unspent departure token waits for <paramref name="pageId"/>.</summary>
+    public bool HasDepartureToken(Guid pageId)
+    {
+        lock (_gate)
+        {
+            return _departureTokens.Contains(pageId);
+        }
+    }
+
+    /// <summary>Returns false while a just-shown text-flush warning is within its hold window,
+    /// preventing ordinary status lines from immediately overwriting it.</summary>
+    public bool MayShowOrdinaryStatus(DateTime nowUtc)
+    {
+        lock (_gate)
+        {
+            return _noticeShownUntilUtc == null || nowUtc >= _noticeShownUntilUtc.Value;
+        }
+    }
+
+    /// <summary>Routes the UI status notice through <see cref="UiThreadCall.Dispatch"/>
+    /// so it never touches XAML off the UI thread and skips if the window is closing
+    /// or shutting down by the time it executes.</summary>
+    public static UiRoute DispatchNotice(
+        bool onOwnerThread,
+        Func<bool> isClosingOrEnding,
+        Action showStatus,
+        Func<Action, bool> post)
+    {
+        return UiThreadCall.Dispatch(
+            onOwnerThread,
+            () => { if (!isClosingOrEnding()) showStatus(); },
+            post);
+    }
+}
+
+/// <summary>Audit 20.10 round 4a (R3): explicit severity of every status line.</summary>
+public enum StatusSeverity
+{
+    Ordinary,
+    Serious,
+}
+
+/// <summary>Audit 20.10 round 4a (R2/R3/R4): distinguishes special data-safety status lines
+/// that interact with the hold window and <c>LibraryStore.WriteError</c>.</summary>
+public enum StatusEntryKind
+{
+    Ordinary,
+    Serious,
+    TextFlushFailed,
+    TextFlushStopped,
+    WriteError,
+}
+
+/// <summary>Outcome of submitting a line to <see cref="StatusLineQueue"/>. Callers may latch
+/// one-shot state (such as <c>_shownRepair</c>, <c>_shownConflict</c>, <c>_shownWriteError</c>)
+/// ONLY when the outcome is <see cref="ShownNow"/> or <see cref="Queued"/> (never <see cref="Dropped"/>).</summary>
+public enum StatusSubmitOutcome
+{
+    Dropped,
+    ShownNow,
+    Queued,
+}
+
+/// <summary>One status bar message, its severity, optional action button (6 s), and kind.</summary>
+public sealed record StatusEntry(
+    string Message,
+    StatusSeverity Severity,
+    string? ActionLabel = null,
+    Action? Action = null,
+    StatusEntryKind Kind = StatusEntryKind.Ordinary,
+    Guid PageId = default)
+{
+    public bool HasAction => Action != null && !string.IsNullOrEmpty(ActionLabel);
+
+    public TimeSpan Duration => HasAction
+        ? TimeSpan.FromSeconds(6)
+        : Kind is StatusEntryKind.TextFlushFailed or StatusEntryKind.TextFlushStopped
+            ? TextFlushNoticePolicy.NoticeHoldWindow
+            : TimeSpan.FromSeconds(3);
+}
+
+/// <summary>Result of <see cref="StatusLineQueue.Submit"/>.</summary>
+public readonly record struct StatusSubmitResult(
+    StatusSubmitOutcome Outcome,
+    StatusEntry? ToShow,
+    Guid InvalidatedFlushNoticePageId,
+    IReadOnlyList<Guid>? InvalidatedFlushNoticePageIds = null)
+{
+    /// <summary>Round 4c: EVERY page whose <c>TextFlushFailed</c> line a WriteError evicted
+    /// (the one on screen and each queued one), in arrival order. <see cref="InvalidatedFlushNoticePageId"/>
+    /// is the first of them, kept for callers that only know one.</summary>
+    public IReadOnlyList<Guid> InvalidatedPageIds =>
+        InvalidatedFlushNoticePageIds ?? (InvalidatedFlushNoticePageId == Guid.Empty
+            ? Array.Empty<Guid>()
+            : new[] { InvalidatedFlushNoticePageId });
+}
+
+/// <summary>Audit 20.10 round 4a (R3 &amp; R4): pure, headless status-bar queue driven by
+/// <c>MainWindow</c>.
+///
+/// <para>While a flush notice (<c>Status.TextFlushFailed</c> or <c>Status.TextFlushStopped</c>)
+/// or any serious line is on screen — or while lines are still waiting — NO status line is
+/// thrown away: serious lines wait in FIFO arrival order (without duplicating an identical
+/// waiting serious line), and ordinary lines keep only the latest one to show after the
+/// serious lines drain. Every action line keeps its 6 s duration and working callback.
+/// A <see cref="StatusEntryKind.WriteError"/> arriving while <see cref="StatusEntryKind.TextFlushFailed"/>
+/// is on screen replaces it at once (and evicts any queued <c>TextFlushFailed</c>), reporting
+/// the page id so <see cref="TextFlushNoticePolicy"/> untells that page. The queue is dropped
+/// at window close and OS session end; nothing else may drop a serious line.</para></summary>
+public sealed class StatusLineQueue
+{
+    private readonly object _gate = new();
+    private readonly List<StatusEntry> _seriousQueue = new();
+    private StatusEntry? _current;
+    private DateTime? _currentUntilUtc;
+    private StatusEntry? _latestOrdinary;
+
+    public StatusEntry? Current { get { lock (_gate) return _current; } }
+    public bool HasCurrent { get { lock (_gate) return _current != null; } }
+    public int PendingSeriousCount { get { lock (_gate) return _seriousQueue.Count; } }
+    public bool HasPendingOrdinary { get { lock (_gate) return _latestOrdinary != null; } }
+    public bool HasWaiting { get { lock (_gate) return _seriousQueue.Count > 0 || _latestOrdinary != null; } }
+
+    private static bool SameSerious(StatusEntry a, StatusEntry b) =>
+        a.PageId == b.PageId &&
+        string.Equals(a.Message, b.Message, StringComparison.Ordinal) &&
+        string.Equals(a.ActionLabel, b.ActionLabel, StringComparison.Ordinal);
+
+    private static bool IsProtected(StatusEntry entry) =>
+        entry.Severity == StatusSeverity.Serious ||
+        entry.Kind is StatusEntryKind.TextFlushFailed or StatusEntryKind.TextFlushStopped or StatusEntryKind.WriteError;
+
+    public StatusSubmitResult Submit(StatusEntry entry, DateTime nowUtc, bool closingOrSessionEnd)
+    {
+        lock (_gate)
+        {
+            if (closingOrSessionEnd)
+                return new StatusSubmitResult(StatusSubmitOutcome.Dropped, null, Guid.Empty);
+
+            if (_current != null && _currentUntilUtc != null && nowUtc >= _currentUntilUtc.Value)
+            {
+                _current = null;
+                _currentUntilUtc = null;
+            }
+
+            // Round 4c: every evicted TextFlushFailed page, not just one, in arrival order.
+            var invalidated = new List<Guid>();
+            void Invalidate(Guid id, bool atFront)
+            {
+                if (id == Guid.Empty || invalidated.Contains(id)) return;
+                if (atFront) invalidated.Insert(0, id); else invalidated.Add(id);
+            }
+            if (entry.Kind == StatusEntryKind.WriteError)
+            {
+                // R4: never show "Everything else was saved." while WriteError is set.
+                for (int i = _seriousQueue.Count - 1; i >= 0; i--)
+                {
+                    if (_seriousQueue[i].Kind == StatusEntryKind.TextFlushFailed)
+                    {
+                        Invalidate(_seriousQueue[i].PageId, atFront: true);
+                        _seriousQueue.RemoveAt(i);
+                    }
+                }
+                if (_current?.Kind == StatusEntryKind.TextFlushFailed)
+                {
+                    Invalidate(_current.PageId, atFront: true);
+                    for (int i = _seriousQueue.Count - 1; i >= 0; i--)
+                    {
+                        if (SameSerious(_seriousQueue[i], entry)) _seriousQueue.RemoveAt(i);
+                    }
+                    _current = entry;
+                    _currentUntilUtc = nowUtc + entry.Duration;
+                    return Result(StatusSubmitOutcome.ShownNow, entry, invalidated);
+                }
+            }
+
+            bool nothingWaiting = _seriousQueue.Count == 0 && _latestOrdinary == null;
+            bool canShowNow = nothingWaiting && (
+                _current == null ||
+                !IsProtected(_current) ||
+                (_current.Kind == StatusEntryKind.TextFlushStopped && entry.Kind == StatusEntryKind.TextFlushStopped));
+
+            if (canShowNow)
+            {
+                _current = entry;
+                _currentUntilUtc = nowUtc + entry.Duration;
+                return Result(StatusSubmitOutcome.ShownNow, entry, invalidated);
+            }
+
+            if (entry.Severity == StatusSeverity.Ordinary)
+            {
+                _latestOrdinary = entry;
+                return Result(StatusSubmitOutcome.Queued, null, invalidated);
+            }
+
+            for (int i = 0; i < _seriousQueue.Count; i++)
+            {
+                if (SameSerious(_seriousQueue[i], entry))
+                {
+                    _seriousQueue[i] = entry;
+                    return Result(StatusSubmitOutcome.Queued, null, invalidated);
+                }
+            }
+            _seriousQueue.Add(entry);
+            return Result(StatusSubmitOutcome.Queued, null, invalidated);
+        }
+    }
+
+    private static StatusSubmitResult Result(StatusSubmitOutcome outcome, StatusEntry? toShow, List<Guid> invalidated) =>
+        new StatusSubmitResult(outcome, toShow, invalidated.Count > 0 ? invalidated[0] : Guid.Empty, invalidated.ToArray());
+
+    public StatusEntry? OnTimerElapsed(DateTime nowUtc, bool closingOrSessionEnd)
+    {
+        lock (_gate)
+        {
+            if (closingOrSessionEnd)
+            {
+                ClearLocked();
+                return null;
+            }
+            if (_seriousQueue.Count > 0)
+            {
+                var next = _seriousQueue[0];
+                _seriousQueue.RemoveAt(0);
+                _current = next;
+                _currentUntilUtc = nowUtc + next.Duration;
+                return next;
+            }
+            if (_latestOrdinary != null)
+            {
+                var next = _latestOrdinary;
+                _latestOrdinary = null;
+                _current = next;
+                _currentUntilUtc = nowUtc + next.Duration;
+                return next;
+            }
+            _current = null;
+            _currentUntilUtc = null;
+            return null;
+        }
+    }
+
+    /// <summary>When a later flush on <paramref name="pageId"/> succeeds, release an active
+    /// hold for that same page early and return the next waiting line (if any).</summary>
+    public StatusEntry? ReleaseHoldForPage(Guid pageId, DateTime nowUtc, bool closingOrSessionEnd)
+    {
+        lock (_gate)
+        {
+            if (closingOrSessionEnd || pageId == Guid.Empty) return null;
+            if (_current != null &&
+                (_current.Kind == StatusEntryKind.TextFlushFailed || _current.Kind == StatusEntryKind.TextFlushStopped) &&
+                _current.PageId == pageId)
+            {
+                if (_seriousQueue.Count > 0 || _latestOrdinary != null)
+                    return OnTimerElapsed(nowUtc, closingOrSessionEnd);
+                _current = null;
+                _currentUntilUtc = null;
+            }
+            return null;
+        }
+    }
+
+    public void DismissCurrent()
+    {
+        lock (_gate)
+        {
+            _current = null;
+            _currentUntilUtc = null;
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate) ClearLocked();
+    }
+
+    private void ClearLocked()
+    {
+        _current = null;
+        _currentUntilUtc = null;
+        _seriousQueue.Clear();
+        _latestOrdinary = null;
+    }
+}
+
+/// <summary>Audit 20.10 round 4b (L1/L2): distinguishes user-initiated page navigation/teardown
+/// from Quill's own internal page loads (startup, foreign merge, export walk, recovery).</summary>
+public enum LeavePageRoute
+{
+    User,
+    Internal,
+}
+
+/// <summary>Audit 20.10 round 4b (L1/L2): pure decision for leaving or switching the current page.</summary>
+public enum LeavePageDecision
+{
+    /// <summary>L2: user clicked the page already open — do nothing (no save-and-reload, no prompt).</summary>
+    Nothing,
+    /// <summary>Proceed to leave or switch without prompting.</summary>
+    Proceed,
+    /// <summary>L1: ask the user ("Stay on page" / "Leave anyway") before anything changes.</summary>
+    Ask,
+}
+
+/// <summary>Audit 20.10 round 4b (L3): pure decision for closing the window.</summary>
+public enum CloseWindowDecision
+{
+    /// <summary>Proceed to close without prompting.</summary>
+    Proceed,
+    /// <summary>L3: ask the user ("Stay in Quill" / "Close anyway") before any save, recording stop or teardown.</summary>
+    Ask,
+}
+
+/// <summary>Audit 20.10 round 4b: outcome of running <see cref="PageLeaveClosePolicy.GateLeavePageAsync"/>.</summary>
+public enum LeavePageResult
+{
+    /// <summary>L2: user clicked the page already open — nothing changed, no save/reload, no prompt.</summary>
+    Nothing,
+    /// <summary>Allowed to proceed (flush OK, internal route, or user clicked "Leave anyway").</summary>
+    Proceed,
+    /// <summary>User chose "Stay on page", pressed Esc, another prompt was open, or the dialog could not open.</summary>
+    Stay,
+}
+
+/// <summary>Audit 20.10 round 4b (L1/L2/L3): pure decision and gate coordinators for leaving a page
+/// and closing the window while a text box on the current page cannot be flushed. The window only
+/// carries out these decisions.</summary>
+public static class PageLeaveClosePolicy
+{
+    public const string LeaveTitleKey = "Dialog.TextFlushLeave.Title";
+    public const string LeaveBodyKey  = "Dialog.TextFlushLeave.Body";
+    public const string LeaveStayKey  = "Dialog.TextFlushLeave.Stay";
+    public const string LeaveGoKey    = "Dialog.TextFlushLeave.Leave";
+
+    public const string CloseTitleKey = "Dialog.TextFlushClose.Title";
+    public const string CloseBodyKey  = "Dialog.TextFlushClose.Body";
+    public const string CloseStayKey  = "Dialog.TextFlushClose.Stay";
+    public const string CloseGoKey    = "Dialog.TextFlushClose.Close";
+
+    /// <summary>L1 &amp; L2 pure decision for leaving/switching away from <paramref name="currentPageId"/>
+    /// toward <paramref name="targetPageId"/> (<see cref="Guid.Empty"/> when tearing down without a specific
+    /// target page, e.g. deleting the current page or creating a new one).</summary>
+    public static LeavePageDecision DecideLeavePage(
+        Guid currentPageId,
+        Guid targetPageId,
+        bool flushOk,
+        LeavePageRoute route)
+    {
+        if (currentPageId == Guid.Empty) return LeavePageDecision.Proceed;
+        if (route == LeavePageRoute.Internal) return LeavePageDecision.Proceed;
+        if (currentPageId == targetPageId) return LeavePageDecision.Nothing;
+        return flushOk ? LeavePageDecision.Proceed : LeavePageDecision.Ask;
+    }
+
+    /// <summary>L3 pure decision for closing the window. Windows shutdown/sign-out
+    /// (<paramref name="isSessionEnd"/>) NEVER asks and always proceeds.</summary>
+    public static CloseWindowDecision DecideCloseWindow(
+        bool hasCurrentPage,
+        bool flushOk,
+        bool isSessionEnd)
+    {
+        if (isSessionEnd) return CloseWindowDecision.Proceed;
+        if (!hasCurrentPage) return CloseWindowDecision.Proceed;
+        return flushOk ? CloseWindowDecision.Proceed : CloseWindowDecision.Ask;
+    }
+
+    /// <summary>Safe prompt-result interpreter: ONLY an explicit confirmation (<c>true</c>)
+    /// leaves or closes; Stay (<c>false</c>), Esc, cancel, or inability to show (<c>null</c>)
+    /// ALWAYS stays.</summary>
+    public static bool InterpretPromptAnswer(bool? confirmedLeaveOrClose) =>
+        confirmedLeaveOrClose == true;
+
+    /// <summary>Coordinates a leave-page request: enforces L2 same-page no-op before flushing,
+    /// enforces single-dialog re-entrancy, catches any dialog failure as Stay, marks the page
+    /// told ONLY on explicit Leave anyway, and invokes <paramref name="onStay"/> on Stay.</summary>
+    public static async Task<LeavePageResult> GateLeavePageAsync(
+        Guid currentPageId,
+        Guid targetPageId,
+        LeavePageRoute route,
+        Func<bool> tryCheckFlush,
+        Func<bool> isPromptOpen,
+        Action<bool> setPromptOpen,
+        Func<Task<bool?>> askUser,
+        Action<Guid> markPageTold,
+        Action onStay)
+    {
+        if (isPromptOpen()) return LeavePageResult.Stay;
+
+        var pre = DecideLeavePage(currentPageId, targetPageId, flushOk: false, route);
+        if (pre == LeavePageDecision.Nothing) return LeavePageResult.Nothing;
+        if (pre == LeavePageDecision.Proceed) return LeavePageResult.Proceed;
+
+        bool flushOk = tryCheckFlush();
+        var decision = DecideLeavePage(currentPageId, targetPageId, flushOk, route);
+        if (decision == LeavePageDecision.Nothing) return LeavePageResult.Nothing;
+        if (decision == LeavePageDecision.Proceed) return LeavePageResult.Proceed;
+
+        setPromptOpen(true);
+        bool leave = false;
+        try
+        {
+            leave = InterpretPromptAnswer(await askUser());
+        }
+        catch
+        {
+            leave = false;
+        }
+        finally
+        {
+            setPromptOpen(false);
+        }
+
+        if (leave)
+        {
+            markPageTold(currentPageId);
+            return LeavePageResult.Proceed;
+        }
+        try { onStay(); } catch { }
+        return LeavePageResult.Stay;
+    }
+
+    /// <summary>Coordinates a window-close request: session end proceeds immediately without
+    /// asking; otherwise checks flush and asks FIRST before <paramref name="performClose"/>
+    /// (which runs save, recording stop, and teardown). Stay, Esc, already-open prompt, or
+    /// inability to show the dialog cancels the close and invokes <paramref name="onStay"/>.</summary>
+    public static async Task<bool> GateCloseWindowAsync(
+        bool hasCurrentPage,
+        bool isSessionEnd,
+        Func<bool> tryCheckFlush,
+        Func<bool> isPromptOpen,
+        Action<bool> setPromptOpen,
+        Func<Task<bool?>> askUser,
+        Action performClose,
+        Action onStay)
+    {
+        if (DecideCloseWindow(hasCurrentPage, flushOk: false, isSessionEnd) == CloseWindowDecision.Proceed)
+        {
+            performClose();
+            return true;
+        }
+        if (isPromptOpen()) return false;
+
+        bool flushOk = tryCheckFlush();
+        if (DecideCloseWindow(hasCurrentPage, flushOk, isSessionEnd) == CloseWindowDecision.Proceed)
+        {
+            performClose();
+            return true;
+        }
+
+        setPromptOpen(true);
+        bool close = false;
+        try
+        {
+            close = InterpretPromptAnswer(await askUser());
+        }
+        catch
+        {
+            close = false;
+        }
+        finally
+        {
+            setPromptOpen(false);
+        }
+
+        if (close)
+        {
+            performClose();
+            return true;
+        }
+        try { onStay(); } catch { }
+        return false;
+    }
+}

@@ -66,6 +66,7 @@ public sealed class SettingsWindow
         /// <summary>Fills the given panel with the pre-existing settings controls.</summary>
         public required Action<Panel> FillLegacySettings { get; init; }
         public required Action<string> Status { get; init; }
+        public required Action<string> StatusProblem { get; init; }
 
         // ---- optional, so an existing host construction still compiles -----
         /// <summary>The ground the WHOLE SHELL derives from — which is not always
@@ -712,7 +713,7 @@ public sealed class SettingsWindow
                     });
                 });
             }
-            catch { _h.Status("The colour picker could not be opened here."); }
+            catch { _h.StatusProblem("The colour picker could not be opened here."); }
         }, fill: stored is { } sc ? B(sc) : null);
 
         ToolTipService.SetToolTip(cell, stored == null
@@ -1596,7 +1597,7 @@ public sealed class SettingsWindow
                     CommitGrid();
                 });
             }
-            catch { _h.Status("The colour picker could not be opened here."); }
+            catch { _h.StatusProblem("The colour picker could not be opened here."); }
         }, fill: CustomFill(), bind: p => paintCustom = p);
         strip.Children.Add(custom);
 
