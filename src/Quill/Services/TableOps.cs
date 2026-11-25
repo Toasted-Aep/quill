@@ -127,6 +127,14 @@ public static class TableOps
     /// including DBCS pairs), and <c>\uN?</c>, preserving leading/trailing spaces,
     /// and ignoring NUL (<c>'\0'</c>).</summary>
     public static string RtfToPlainText(string? rtf, out float fontSize, out string fontFamily)
+        => RtfToPlainTextCore(rtf, includePictSentinel: false, pictGroups: null, out fontSize, out fontFamily);
+
+    private static string RtfToPlainTextCore(
+        string? rtf,
+        bool includePictSentinel,
+        List<(int SbIndex, string Raw)>? pictGroups,
+        out float fontSize,
+        out string fontFamily)
     {
         fontSize = 16f;
         fontFamily = "Lora";
@@ -172,8 +180,44 @@ public static class TableOps
             if (c == '{')
             {
                 FlushPendingBytes();
-                bool skippedHeader = IsRtfPictGroup(rtf, i, rtf.Length) ||
-                                     IsRtfWordGroup(rtf, i, rtf.Length, "{\\nonshppict");
+                if (IsRtfPictGroup(rtf, i, rtf.Length))
+                {
+                    int ge = RtfGroupEnd(rtf, i);
+                    if (includePictSentinel && ge >= 0)
+                    {
+                        RecordActiveBodyFont();
+                        pictGroups?.Add((sb.Length, rtf[i..(ge + 1)]));
+                        sb.Append('\uFFFC');
+                    }
+                    i = ge >= 0 ? ge : rtf.Length - 1;
+                    continue;
+                }
+                if (includePictSentinel && IsRtfWordGroup(rtf, i, rtf.Length, "{\\*\\shppict"))
+                {
+                    if (pictGroups != null)
+                    {
+                        int ge = RtfGroupEnd(rtf, i);
+                        if (ge >= 0 && HasPictGroupInRange(rtf, i + 1, ge))
+                        {
+                            int endRaw = ge;
+                            int nxt = ge + 1;
+                            while (nxt < rtf.Length && rtf[nxt] is '\r' or '\n') nxt++;
+                            if (nxt < rtf.Length && IsRtfWordGroup(rtf, nxt, rtf.Length, "{\\nonshppict"))
+                            {
+                                int nge = RtfGroupEnd(rtf, nxt);
+                                if (nge >= 0) endRaw = nge;
+                            }
+                            RecordActiveBodyFont();
+                            pictGroups.Add((sb.Length, rtf[i..(endRaw + 1)]));
+                            sb.Append('\uFFFC');
+                            i = endRaw;
+                            continue;
+                        }
+                    }
+                    fontStack.Push((currentFontIdx, ucCount));
+                    continue;
+                }
+                bool skippedHeader = IsRtfWordGroup(rtf, i, rtf.Length, "{\\nonshppict");
                 if (!skippedHeader)
                 {
                     foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
@@ -591,9 +635,24 @@ public static class TableOps
     /// inside its body (including <c>{\*\shppict{\pict ...}}</c>).</summary>
     public static bool HasPicture(string? rtf)
     {
-        if (SplitRtfBodySpan(rtf) is not var (bodyStart, end)) return false;
-        string s = rtf!;
-        for (int i = bodyStart; i < end; i++)
+        if (string.IsNullOrEmpty(rtf) || !rtf.StartsWith(@"{\rtf", StringComparison.Ordinal)) return false;
+        int start, end;
+        if (SplitRtfBodySpan(rtf) is var (bodyStart, bodyEnd))
+        {
+            start = bodyStart;
+            end = bodyEnd;
+        }
+        else
+        {
+            start = 1;
+            end = rtf.Length;
+        }
+        return HasPictGroupInRange(rtf, start, end);
+    }
+
+    private static bool HasPictGroupInRange(string s, int start, int end)
+    {
+        for (int i = start; i < end; i++)
         {
             if (s[i] == '\\' && i + 1 < end)
             {
@@ -611,9 +670,46 @@ public static class TableOps
                     continue;
                 }
             }
-            if (s[i] == '{' && IsRtfPictGroup(s, i, end)) return true;
+            if (s[i] == '{' && IsRtfPictGroup(s, i, end) && RtfGroupEnd(s, i) >= 0) return true;
         }
         return false;
+    }
+
+    /// <summary>Owner ruling 2026-11-24 (merge safety net): fallback plain-text join
+    /// that still keeps every cell's <c>{\pict ...}</c> groups next to that cell's
+    /// text, in cell order, byte-identical.</summary>
+    private static string BuildPlainFallbackWithPictures(
+        IReadOnlyList<TextElement> cells,
+        string fontFamily,
+        float fontSize)
+    {
+        var pieces = new List<string>(cells.Count);
+        foreach (var c in cells)
+        {
+            var picts = new List<(int SbIndex, string Raw)>();
+            string raw = RtfToPlainTextCore(c.Rtf, includePictSentinel: true, picts, out _, out _);
+            int lead = 0;
+            while (lead < raw.Length && char.IsWhiteSpace(raw[lead])) lead++;
+            int tail = raw.Length;
+            while (tail > lead && char.IsWhiteSpace(raw[tail - 1])) tail--;
+            if (lead >= tail && picts.Count == 0) continue;
+
+            var sb = new StringBuilder();
+            int pos = lead;
+            foreach (var (sbIdx, pictRaw) in picts)
+            {
+                if (sbIdx < pos || sbIdx >= tail) continue;
+                if (sbIdx > pos) sb.Append(EscapeRtf(raw[pos..sbIdx]));
+                sb.Append(pictRaw);
+                pos = sbIdx + 1;
+            }
+            if (pos < tail) sb.Append(EscapeRtf(raw[pos..tail]));
+            if (sb.Length > 0) pieces.Add(sb.ToString());
+        }
+        if (pieces.Count == 0) return "";
+        string safeFont = string.IsNullOrWhiteSpace(fontFamily) ? "Lora" : fontFamily;
+        int halfPoints = Math.Max(8, (int)Math.Round(fontSize * 2f));
+        return $@"{{\rtf1\ansi\deff0{{\fonttbl{{\f0 {safeFont};}}}}\fs{halfPoints} {string.Join(" ", pieces)}\par}}";
     }
 
     private static bool IsSkippedBodyGroup(string s, int at, int limit)
@@ -646,18 +742,21 @@ public static class TableOps
             .OrderBy(c => c.TableRow)
             .ThenBy(c => c.TableCol)
             .ToList();
-        var nonEmpty = new List<(TextElement Cell, string Plain, float FontSize, string FontFamily, bool HasPict)>();
+        var nonEmpty = new List<(TextElement Cell, string Plain, string PlainWithPict, float FontSize, string FontFamily, bool HasPict)>();
         foreach (var c in ordered)
         {
             bool hasFontTbl = !string.IsNullOrEmpty(c.Rtf) && c.Rtf.Contains("{\\fonttbl", StringComparison.Ordinal);
             string plain = RtfToPlainText(c.Rtf, out float cellFs, out string cellFont).Trim();
             bool hasPict = HasPicture(c.Rtf);
+            string plainWithPict = hasPict
+                ? RtfToPlainTextCore(c.Rtf, includePictSentinel: true, pictGroups: null, out _, out _).Trim()
+                : plain;
             if (!string.IsNullOrWhiteSpace(plain) || hasPict)
-                nonEmpty.Add((c, plain, cellFs, hasFontTbl ? cellFont : fontFamily, hasPict));
+                nonEmpty.Add((c, plain, plainWithPict, cellFs, hasFontTbl ? cellFont : fontFamily, hasPict));
         }
         if (nonEmpty.Count > 1)
         {
-            string expectedRichPlain = string.Join(" ", nonEmpty.Select(p => p.Plain));
+            string expectedRichPlain = string.Join(" ", nonEmpty.Select(p => p.PlainWithPict));
             string joined = string.Join(" ", nonEmpty.Where(p => p.Plain.Length > 0).Select(p => p.Plain));
             bool anyPict = nonEmpty.Any(p => p.HasPict);
             var richInputs = anyPict
@@ -666,13 +765,17 @@ public static class TableOps
                         ? p.Cell
                         : new TextElement { Rtf = PlainTextToRtf(p.Plain, p.FontFamily, p.FontSize) }).ToList()
                 : nonEmpty.Select(p => p.Cell).ToList();
-            // Owner ruling 2026-11-23 (merge style & pictures): every cell keeps its own bold, italic,
-            // colour, links and inline pictures. The rich join is accepted only when the engine-free
-            // plain-text reading of it matches the expected join; any doubt falls back to the flat join.
+            // Owner rulings 2026-11-23 & 2026-11-24 (merge style, pictures & safety net):
+            // every cell keeps its own bold, italic, colour, links and inline pictures.
+            // The rich join is accepted only when its plain-text + picture-sentinel reading
+            // matches expectedRichPlain; any fallback still keeps every {\pict ...} group
+            // next to its cell's text, in cell order, byte-identical.
             string? rich = TryBuildRichMerge(richInputs);
-            if (rich != null && string.Equals(RtfToPlainText(rich), expectedRichPlain, StringComparison.Ordinal))
+            if (rich != null && string.Equals(RtfToPlainTextCore(rich, includePictSentinel: anyPict, pictGroups: null, out _, out _), expectedRichPlain, StringComparison.Ordinal))
                 return rich;
             string chosenFont = string.IsNullOrWhiteSpace(nonEmpty[0].FontFamily) ? fontFamily : nonEmpty[0].FontFamily;
+            if (anyPict)
+                return BuildPlainFallbackWithPictures(nonEmpty.Select(p => p.Cell).ToList(), chosenFont, nonEmpty[0].FontSize);
             return PlainTextToRtf(joined, chosenFont, nonEmpty[0].FontSize);
         }
         if (nonEmpty.Count == 1)
@@ -865,36 +968,182 @@ public static class TableOps
         return list;
     }
 
-    private static bool IsBlankText(RtfTok t) => t.Kind == RtfTokKind.Text && (t.Raw == " " || t.Raw == "\t");
+    private enum TokRole { Format, Blank, Visible }
 
-    private static bool IsLineWord(RtfTok t) => t.Kind == RtfTokKind.Word && t.Name is "par" or "line" or "tab";
-
-    private static bool IsVisibleTok(RtfTok t) => t.Kind switch
+    private static int FindMatchingCloseToken(List<RtfTok> toks, int openIndex)
     {
-        RtfTokKind.Text => !IsBlankText(t),
-        RtfTokKind.Hex => true,
-        RtfTokKind.Pict => true,
-        RtfTokKind.Word => RtfVisibleWords.Contains(t.Name),
-        RtfTokKind.Symbol => t.Name is "{" or "}" or "\\" or "~" or "_",
-        _ => false
-    };
-
-    /// <summary>Drops leading and trailing blanks and paragraph ends, the same
-    /// edges <c>RtfToPlainText(...).Trim()</c> drops from the plain reading.</summary>
-    private static List<RtfTok>? TrimRtfTokens(List<RtfTok> toks)
-    {
-        var res = new List<RtfTok>(toks.Count);
-        bool seen = false;
-        foreach (var t in toks)
+        int depth = 0;
+        for (int i = openIndex; i < toks.Count; i++)
         {
-            if (!seen && (IsBlankText(t) || IsLineWord(t))) continue;
-            if (IsVisibleTok(t)) seen = true;
-            res.Add(t);
+            if (toks[i].Kind == RtfTokKind.Open) depth++;
+            else if (toks[i].Kind == RtfTokKind.Close && --depth == 0) return i;
         }
-        int last = res.FindLastIndex(IsVisibleTok);
-        if (last < 0) return null;
-        for (int k = res.Count - 1; k > last; k--)
-            if (IsBlankText(res[k]) || IsLineWord(res[k])) res.RemoveAt(k);
+        return -1;
+    }
+
+    private static bool IsSkippedDestGroup(List<RtfTok> toks, int openIndex)
+    {
+        if (openIndex + 1 >= toks.Count) return false;
+        var next = toks[openIndex + 1];
+        if (next.Kind == RtfTokKind.Word && next.Name is "nonshppict" or "fonttbl" or "colortbl" or "stylesheet")
+            return true;
+        if (next.Kind == RtfTokKind.Symbol && next.Name == "*")
+        {
+            bool isShppict = openIndex + 2 < toks.Count &&
+                             toks[openIndex + 2].Kind == RtfTokKind.Word &&
+                             toks[openIndex + 2].Name == "shppict";
+            return !isShppict;
+        }
+        return false;
+    }
+
+    /// <summary>Drops leading and trailing whitespace tokens — every <see cref="char.IsWhiteSpace(char)"/>
+    /// character in any RTF form (literal whitespace, <c>\~</c>, <c>\par</c>, <c>\line</c>, <c>\tab</c>,
+    /// whitespace <c>\uN</c> with its <c>\uc</c> fallback tokens, and single- or multi-byte <c>\'xx</c>
+    /// sequences decoding to whitespace in the active font's code page) — outside the first and last
+    /// visible items (including inline <c>{\pict ...}</c> groups), matching
+    /// <c>RtfToPlainTextCore(..., includePictSentinel: true).Trim()</c>.</summary>
+    private static List<RtfTok>? TrimRtfTokens(
+        List<RtfTok> toks,
+        Dictionary<int, (string Family, int Charset)> pieceFonts,
+        int pieceDeff,
+        int baseUc)
+    {
+        var units = new List<(int Start, int Length, TokRole Role)>(toks.Count);
+        int fontIdx = pieceDeff;
+        int uc = baseUc;
+        var stateStack = new Stack<(int FontIdx, int Uc)>();
+        var oneByte = new byte[1];
+        var charBuf = new char[4];
+
+        for (int i = 0; i < toks.Count;)
+        {
+            var t = toks[i];
+            switch (t.Kind)
+            {
+                case RtfTokKind.Open:
+                    if (IsSkippedDestGroup(toks, i))
+                    {
+                        int close = FindMatchingCloseToken(toks, i);
+                        if (close >= 0)
+                        {
+                            units.Add((i, close - i + 1, TokRole.Format));
+                            i = close + 1;
+                            break;
+                        }
+                    }
+                    stateStack.Push((fontIdx, uc));
+                    units.Add((i, 1, TokRole.Format));
+                    i++;
+                    break;
+                case RtfTokKind.Close:
+                    if (stateStack.Count > 0) (fontIdx, uc) = stateStack.Pop();
+                    units.Add((i, 1, TokRole.Format));
+                    i++;
+                    break;
+                case RtfTokKind.Pict:
+                    units.Add((i, 1, TokRole.Visible));
+                    i++;
+                    break;
+                case RtfTokKind.Bin:
+                    units.Add((i, 1, TokRole.Format));
+                    i++;
+                    break;
+                case RtfTokKind.Text:
+                    units.Add((i, 1, t.Raw.Length > 0 && char.IsWhiteSpace(t.Raw[0]) ? TokRole.Blank : TokRole.Visible));
+                    i++;
+                    break;
+                case RtfTokKind.Symbol:
+                    if (t.Name == "~")
+                        units.Add((i, 1, TokRole.Blank));
+                    else if (t.Name is "{" or "}" or "\\" or "_")
+                        units.Add((i, 1, TokRole.Visible));
+                    else
+                        units.Add((i, 1, TokRole.Format));
+                    i++;
+                    break;
+                case RtfTokKind.Word:
+                    if (t.Name == "f" && t.HasParam) fontIdx = t.Param;
+                    else if (t.Name == "uc" && t.HasParam && t.Param >= 0) uc = t.Param;
+
+                    if (t.Name is "par" or "line" or "tab")
+                    {
+                        units.Add((i, 1, TokRole.Blank));
+                        i++;
+                    }
+                    else if (t.Name == "u" && t.HasParam)
+                    {
+                        char decoded = t.Param < 0 ? (char)(t.Param + 65536) : (char)t.Param;
+                        int end = i + 1;
+                        for (int skip = 0; skip < uc && end < toks.Count; skip++)
+                        {
+                            if (toks[end].Kind is RtfTokKind.Open or RtfTokKind.Close) break;
+                            end++;
+                        }
+                        units.Add((i, end - i, char.IsWhiteSpace(decoded) ? TokRole.Blank : TokRole.Visible));
+                        i = end;
+                    }
+                    else if (RtfVisibleWords.Contains(t.Name))
+                    {
+                        units.Add((i, 1, TokRole.Visible));
+                        i++;
+                    }
+                    else
+                    {
+                        units.Add((i, 1, TokRole.Format));
+                        i++;
+                    }
+                    break;
+                case RtfTokKind.Hex:
+                {
+                    int runEnd = i;
+                    while (runEnd < toks.Count && toks[runEnd].Kind == RtfTokKind.Hex) runEnd++;
+                    int cs = pieceFonts.TryGetValue(fontIdx, out var fe) ? fe.Charset : 0;
+                    var dec = EncodingFromCharset(cs).GetDecoder();
+                    int unitStart = i;
+                    for (int k = i; k < runEnd; k++)
+                    {
+                        oneByte[0] = byte.Parse(toks[k].Raw.AsSpan(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                        int chars = dec.GetChars(oneByte, 0, 1, charBuf, 0, flush: k == runEnd - 1);
+                        if (chars > 0)
+                        {
+                            bool allWs = true;
+                            for (int ci = 0; ci < chars; ci++)
+                                if (!char.IsWhiteSpace(charBuf[ci])) { allWs = false; break; }
+                            units.Add((unitStart, k - unitStart + 1, allWs ? TokRole.Blank : TokRole.Visible));
+                            unitStart = k + 1;
+                        }
+                    }
+                    if (unitStart < runEnd)
+                        units.Add((unitStart, runEnd - unitStart, TokRole.Visible));
+                    i = runEnd;
+                    break;
+                }
+                default:
+                    units.Add((i, 1, TokRole.Format));
+                    i++;
+                    break;
+            }
+        }
+
+        int firstVisible = -1, lastVisible = -1;
+        for (int ui = 0; ui < units.Count; ui++)
+        {
+            if (units[ui].Role == TokRole.Visible)
+            {
+                if (firstVisible < 0) firstVisible = ui;
+                lastVisible = ui;
+            }
+        }
+        if (firstVisible < 0) return null;
+
+        var res = new List<RtfTok>(toks.Count);
+        for (int ui = 0; ui < units.Count; ui++)
+        {
+            var u = units[ui];
+            if (u.Role == TokRole.Blank && (ui < firstVisible || ui > lastVisible)) continue;
+            for (int k = u.Start; k < u.Start + u.Length; k++) res.Add(toks[k]);
+        }
         return res;
     }
 
@@ -966,8 +1215,11 @@ public static class TableOps
         {
             string pieceHeader = splits[p].Header;
             if (RtfHeaderParam(pieceHeader, "uc", 1) != baseUc) return null;
+            var pieceFonts = ParseFontTableWithCharset(pieceHeader);
+            var pieceColours = ParseColourEntries(pieceHeader);
+            int pieceDeff = RtfHeaderParam(pieceHeader, "deff", 0);
             var toks = TokeniseRtf(splits[p].Body);
-            var trimmed = TrimRtfTokens(toks);
+            var trimmed = TrimRtfTokens(toks, pieceFonts, pieceDeff, baseUc);
             if (trimmed == null) return null;
             int balance = 0;
             foreach (var t in trimmed)
@@ -977,8 +1229,6 @@ public static class TableOps
             }
             if (balance != 0) return null;
 
-            var pieceFonts = ParseFontTableWithCharset(pieceHeader);
-            var pieceColours = ParseColourEntries(pieceHeader);
             var fontMap = new Dictionary<int, int>();
             int MapFont(int idx)
             {
@@ -1010,7 +1260,6 @@ public static class TableOps
                 // One literal space between cells. After a bare control word (no delimiter of its
                 // own) the first space is that word's delimiter, so a second one is needed.
                 sb.Append(sepNeedsExtra ? "  " : " ").Append('{');
-                int pieceDeff = RtfHeaderParam(pieceHeader, "deff", 0);
                 int mapped = MapFont(pieceDeff);
                 if (mapped != baseDeff)
                     sb.Append("\\f").Append(mapped.ToString(CultureInfo.InvariantCulture)).Append(' ');

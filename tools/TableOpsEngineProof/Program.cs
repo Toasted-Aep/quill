@@ -1094,6 +1094,275 @@ internal static class Program
                 string.Concat(RtfRunParser.Parse(noDeff, 16f, "Lora").SelectMany(l => l).Select(r => r.Text)) == "\u041F\u0440",
                 $"c26={Esc(LoadedPlain(mergedC26))} uc0={Esc(LoadedPlain(uc0))} uc2={Esc(LoadedPlain(uc2))} c27={Esc(LoadedPlain(noDeff))}");
         }
+
+        // Round 5 B1 & B2 on WinUIEdit: edge pictures, P2g Redo, NBSP/U+3000/\~ edges, legacy partner, fallback safety net, and P2j/P2k/P2l + leading spaces
+        E8_Round5PicturesAndTrims();
+    }
+
+    static List<string> ExtractPictGroups(string? rtf)
+    {
+        var list = new List<string>();
+        if (string.IsNullOrEmpty(rtf)) return list;
+        for (int i = 0; i < rtf.Length; i++)
+        {
+            if (rtf[i] == '\\' && i + 1 < rtf.Length)
+            {
+                if (rtf[i + 1] is '{' or '}' or '\\') { i++; continue; }
+                if (i + 4 <= rtf.Length && string.CompareOrdinal(rtf, i + 1, "bin", 0, 3) == 0 &&
+                    (i + 4 == rtf.Length || !char.IsAsciiLetter(rtf[i + 4])))
+                {
+                    int j = i + 4;
+                    if (j < rtf.Length && rtf[j] == '-') j++;
+                    int ds = j;
+                    while (j < rtf.Length && char.IsAsciiDigit(rtf[j])) j++;
+                    int n = j > ds && int.TryParse(rtf.AsSpan(i + 4, j - (i + 4)), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int v) ? Math.Max(0, v) : 0;
+                    if (j < rtf.Length && rtf[j] == ' ') j++;
+                    i = Math.Min(rtf.Length - 1, j + n - 1);
+                    continue;
+                }
+            }
+            if (rtf[i] == '{' && i + 6 <= rtf.Length && string.CompareOrdinal(rtf, i, "{\\pict", 0, 6) == 0 &&
+                (i + 6 == rtf.Length || !char.IsAsciiLetter(rtf[i + 6])))
+            {
+                int depth = 0, ge = -1;
+                for (int k = i; k < rtf.Length; k++)
+                {
+                    if (rtf[k] == '\\' && k + 1 < rtf.Length)
+                    {
+                        if (rtf[k + 1] is '{' or '}' or '\\') { k++; continue; }
+                        if (k + 4 <= rtf.Length && string.CompareOrdinal(rtf, k + 1, "bin", 0, 3) == 0 &&
+                            (k + 4 == rtf.Length || !char.IsAsciiLetter(rtf[k + 4])))
+                        {
+                            int j = k + 4;
+                            if (j < rtf.Length && rtf[j] == '-') j++;
+                            int ds = j;
+                            while (j < rtf.Length && char.IsAsciiDigit(rtf[j])) j++;
+                            int n = j > ds && int.TryParse(rtf.AsSpan(k + 4, j - (k + 4)), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int v) ? Math.Max(0, v) : 0;
+                            if (j < rtf.Length && rtf[j] == ' ') j++;
+                            k = Math.Min(rtf.Length - 1, j + n - 1);
+                            continue;
+                        }
+                    }
+                    if (rtf[k] == '{') depth++;
+                    else if (rtf[k] == '}' && --depth == 0) { ge = k; break; }
+                }
+                if (ge >= 0) { list.Add(rtf[i..(ge + 1)]); i = ge; }
+            }
+        }
+        return list;
+    }
+
+    static int CountEnginePics(string rtf) => LoadedPlain(rtf).Count(ch => ch == '\uFFFC');
+
+    static void E8_Round5PicturesAndTrims()
+    {
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+        string MakePicRtf(string text, int insertAt, int boldStart = -1, int boldEnd = -1)
+        {
+            var doc = Typed(text);
+            if (boldStart >= 0 && boldEnd > boldStart)
+                doc.GetRange(boldStart, boldEnd).CharacterFormat.Bold = FormatEffect.On;
+            var ras = new MemoryStream(png).AsRandomAccessStream();
+            doc.GetRange(insertAt, insertAt).InsertImage(10, 10, 8, VerticalCharacterAlignment.Baseline, "img", ras);
+            return Rtf(doc);
+        }
+
+        string picCaptionRtf = MakePicRtf(" caption", 0, 1, 8);   // [pic] caption (caption bold)
+        string figPicRtf = MakePicRtf("Figure 1 ", 9, 0, 6);      // Figure 1 [pic] (Figure bold)
+        string picOnlyRtf = MakePicRtf("", 0);                    // [pic]
+        string betaRtf = Rtf(Typed("Beta"));
+        string nbspEndRtf = Rtf(Typed("Beta\u00A0"));
+        string nbspStartRtf = Rtf(Typed("\u00A0Beta"));
+        string u3000EndRtf = Rtf(Typed("Beta\u3000"));
+        string tildeEndRtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\~\par}";
+
+        bool VerifyPicMerge(string label, string r0, string r1, string wantEng, bool requireRich, int wantBold, out string detail)
+        {
+            var srcPicts = ExtractPictGroups(r0).Concat(ExtractPictGroups(r1)).ToList();
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = r0;
+            c[0, 1].Rtf = r1;
+            var s = new Surface(p); s.Rebuild();
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            string merged = c[0, 0].Rtf;
+            var mPicts = ExtractPictGroups(merged);
+            int mEngPics = CountEnginePics(merged);
+            string mEng = LoadedPlain(merged);
+            int mBold = Fmt(Load(merged)).Bold;
+
+            var re = SaveReload(p);
+            var rc = re.Texts.Single(x => x.Id == c[0, 0].Id);
+            var rePicts = ExtractPictGroups(rc.Rtf);
+            int reEngPics = CountEnginePics(rc.Rtf);
+
+            s.Undo();
+            var uPicts = ExtractPictGroups(c[0, 0].Rtf).Concat(ExtractPictGroups(c[0, 1].Rtf)).ToList();
+            bool undoExact = c[0, 0].Rtf == r0 && c[0, 1].Rtf == r1 && uPicts.SequenceEqual(srcPicts);
+
+            s.Redo();
+            string redoMerged = c[0, 0].Rtf;
+            var redoPicts = ExtractPictGroups(redoMerged);
+            int redoEngPics = CountEnginePics(redoMerged);
+            var re2 = SaveReload(p);
+            var rc2 = re2.Texts.Single(x => x.Id == c[0, 0].Id);
+            var re2Picts = ExtractPictGroups(rc2.Rtf);
+
+            bool ok = srcPicts.Count > 0 &&
+                      mPicts.SequenceEqual(srcPicts) && mEngPics == srcPicts.Count && mEng == wantEng &&
+                      (!requireRich || mBold >= wantBold) &&
+                      rePicts.SequenceEqual(srcPicts) && reEngPics == srcPicts.Count &&
+                      undoExact &&
+                      redoPicts.SequenceEqual(srcPicts) && redoEngPics == srcPicts.Count &&
+                      re2Picts.SequenceEqual(srcPicts);
+            detail = $"{label}: pics={mEngPics}/{srcPicts.Count} same={mPicts.SequenceEqual(srcPicts)} eng={Esc(mEng)}/{Esc(wantEng)} bold={mBold}/{wantBold} save={rePicts.SequenceEqual(srcPicts)} u={undoExact} r={redoPicts.SequenceEqual(srcPicts)}";
+            return ok;
+        }
+
+        // B1(a): [pic] caption and Figure 1 [pic], picture cell first and second
+        {
+            var fails = new List<string>();
+            var cases = new[]
+            {
+                ("P2a [pic] caption + Beta", picCaptionRtf, betaRtf, "\uFFFC caption Beta", true, 7),
+                ("P2b Figure 1 [pic] + Beta", figPicRtf, betaRtf, "Figure 1 \uFFFC Beta", true, 6),
+                ("P2c Beta + [pic] caption", betaRtf, picCaptionRtf, "Beta \uFFFC caption", true, 7),
+                ("P2d Beta + Figure 1 [pic]", betaRtf, figPicRtf, "Beta Figure 1 \uFFFC", true, 6),
+            };
+            foreach (var (lbl, r0, r1, want, rich, b) in cases)
+                if (!VerifyPicMerge(lbl, r0, r1, want, rich, b, out string d)) fails.Add(d);
+            Check("[E8.pict.edge] B1: '[pic] caption' and 'Figure 1 [pic]' (first and second) keep rich bold, picture count, and byte-identical {\\pict} across merge, Undo, Redo, and save+reload",
+                fails.Count == 0, string.Join(" | ", fails));
+        }
+
+        // B1(b): picture next to NBSP, U+3000, and \~ edges (PF1-PF4, PF7)
+        {
+            var fails = new List<string>();
+            var cases = new[]
+            {
+                ("PF1 pic + NBSP-end", picCaptionRtf, nbspEndRtf, "\uFFFC caption Beta", true, 7),
+                ("PF2 pic + U+3000-end", picCaptionRtf, u3000EndRtf, "\uFFFC caption Beta", true, 7),
+                ("PF3 pic + NBSP-start", picCaptionRtf, nbspStartRtf, "\uFFFC caption Beta", true, 7),
+                ("PF4 NBSP-end + pic-only", nbspEndRtf, picOnlyRtf, "Beta \uFFFC", true, 0),
+                ("PF7 pic + tilde-end", picCaptionRtf, tildeEndRtf, "\uFFFC caption Beta", true, 7),
+            };
+            foreach (var (lbl, r0, r1, want, rich, b) in cases)
+                if (!VerifyPicMerge(lbl, r0, r1, want, rich, b, out string d)) fails.Add(d);
+            Check("[E8.pict.ws] B1: picture cell merged with NBSP, U+3000, or \\~ edge keeps picture count and byte-identical {\\pict} across merge, Undo, Redo, and save+reload",
+                fails.Count == 0, string.Join(" | ", fails));
+        }
+
+        // B1(c): picture cell + legacy plain-text cell in either order (A2L, kills V10 & V13)
+        {
+            var fails = new List<string>();
+            if (!VerifyPicMerge("A2L pic + legacy", picCaptionRtf, "LegacyBeta", "\uFFFC caption LegacyBeta", true, 7, out string d1)) fails.Add(d1);
+            if (!VerifyPicMerge("A2L legacy + pic", "LegacyAlpha", figPicRtf, "LegacyAlpha Figure 1 \uFFFC", true, 6, out string d2)) fails.Add(d2);
+            Check("[E8.pict.legacy] B1/V10: picture cell + legacy plain-text cell (either order) keeps rich bold, picture count, and byte-identical {\\pict} across merge, Undo, Redo, and save+reload",
+                fails.Count == 0, string.Join(" | ", fails));
+        }
+
+        // B1(d): P2g — picture-only + Beta -> merge -> type ' Gamma' -> toolbar Undo -> toolbar REDO -> Undo -> save+reload
+        {
+            var srcPicts = ExtractPictGroups(picOnlyRtf);
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = picOnlyRtf;
+            c[0, 1].Rtf = betaRtf;
+            var s = new Surface(p); s.Rebuild();
+            s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
+            var m1Picts = ExtractPictGroups(c[0, 0].Rtf);
+            int m1Eng = CountEnginePics(c[0, 0].Rtf);
+            var re1 = SaveReload(p);
+            var re1Picts = ExtractPictGroups(re1.Texts.Single(x => x.Id == c[0, 0].Id).Rtf);
+
+            s.Type(c[0, 0], " Gamma");
+            s.Undo();
+            var u1Picts = ExtractPictGroups(c[0, 0].Rtf);
+            int u1Eng = CountEnginePics(c[0, 0].Rtf);
+            string u1Text = LoadedPlain(c[0, 0].Rtf);
+
+            s.Redo();
+            var r1Picts = ExtractPictGroups(c[0, 0].Rtf);
+            int r1Eng = CountEnginePics(c[0, 0].Rtf);
+            string r1Text = LoadedPlain(c[0, 0].Rtf);
+            var re2 = SaveReload(p);
+            var re2Picts = ExtractPictGroups(re2.Texts.Single(x => x.Id == c[0, 0].Id).Rtf);
+            int re2Eng = CountEnginePics(re2.Texts.Single(x => x.Id == c[0, 0].Id).Rtf);
+
+            s.Undo();
+            var u2Picts = ExtractPictGroups(c[0, 0].Rtf);
+            int u2Eng = CountEnginePics(c[0, 0].Rtf);
+
+            Check("[E8.pict.P2g] B1: picture-only + Beta -> merge -> type ' Gamma' -> Undo -> Redo -> save+reload keeps picture count=1 and byte-identical {\\pict} at every step",
+                srcPicts.Count == 1 &&
+                m1Eng == 1 && m1Picts.SequenceEqual(srcPicts) && re1Picts.SequenceEqual(srcPicts) &&
+                u1Eng == 1 && u1Picts.SequenceEqual(srcPicts) && u1Text == "\uFFFC Gamma" &&
+                r1Eng == 1 && r1Picts.SequenceEqual(srcPicts) && r1Text == "\uFFFC Gamma Beta" &&
+                re2Eng == 1 && re2Picts.SequenceEqual(srcPicts) &&
+                u2Eng == 1 && u2Picts.SequenceEqual(srcPicts),
+                $"m1={m1Eng} u1={u1Eng}({Esc(u1Text)}) r1={r1Eng}({Esc(r1Text)}) re2={re2Eng} u2={u2Eng}");
+        }
+
+        // B1(e): Merge safety net on real WinUIEdit picture cell when rich merge is refused (\uc2 mismatch, unbalanced braces, bad header)
+        {
+            var fails = new List<string>();
+            string uc2Partner = @"{\rtf1\ansi\deff0\uc2{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}";
+            string unbalPartner = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 {Beta\par}";
+            string badHdrPartner = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta";
+            if (!VerifyPicMerge("fallback uc2", picCaptionRtf, uc2Partner, "\uFFFC caption Beta", false, 0, out string df1)) fails.Add(df1);
+            if (!VerifyPicMerge("fallback unbal", picCaptionRtf, unbalPartner, "\uFFFC caption Beta", false, 0, out string df2)) fails.Add(df2);
+            if (!VerifyPicMerge("fallback badHdr", picCaptionRtf, badHdrPartner, "\uFFFC caption Beta", false, 0, out string df3)) fails.Add(df3);
+            Check("[E8.pict.fallback] B1 safety net: WinUIEdit picture cell + \\ucN mismatch / unbalanced braces / unsplit header keeps picture count=1 and byte-identical {\\pict} through merge, Undo, Redo, and save+reload",
+                fails.Count == 0, string.Join(" | ", fails));
+        }
+
+        // B2: P2j, P2k, P2l + NBSP and U+3000 at START of cell (and U+2003) — all take rich path and keep every bold, colour and link char
+        {
+            var red = WColor.FromArgb(255, 200, 30, 30);
+            RichEditTextDocument StyledWord(string text, int boldStart, int boldEnd, bool withRed = true)
+            {
+                var d = Typed(text);
+                d.GetRange(boldStart, boldEnd).CharacterFormat.Bold = FormatEffect.On;
+                if (withRed) d.GetRange(boldStart, boldEnd).CharacterFormat.ForegroundColor = red;
+                return d;
+            }
+            var dLinkEndNbsp = Typed("see link\u00A0");
+            try { dLinkEndNbsp.GetRange(4, 8).Link = "\"https://example.com/x\""; } catch { }
+            var dLinkStartNbsp = Typed("\u00A0see link");
+            try { dLinkStartNbsp.GetRange(5, 9).Link = "\"https://example.com/y\""; } catch { }
+
+            var trimCases = new (string Name, RichEditTextDocument A, RichEditTextDocument B, string WantPlain, int WantBold, int WantCol, string? WantLink)[]
+            {
+                ("P2j bold+NBSP-end + Beta", StyledWord("Bold\u00A0", 0, 4), Typed("Beta"), "Bold Beta", 4, 4, null),
+                ("P2k bold+U+3000-end + Beta", StyledWord("Bold\u3000", 0, 4), Typed("Beta"), "Bold Beta", 4, 4, null),
+                ("P2l Beta + link+NBSP-end", Typed("Beta"), dLinkEndNbsp, "Beta see link", 0, 0, "https://example.com/x"),
+                ("NBSP-start+bold + Beta", StyledWord("\u00A0Bold", 1, 5), Typed("Beta"), "Bold Beta", 4, 4, null),
+                ("U+3000-start+bold + Beta", StyledWord("\u3000Bold", 1, 5), Typed("Beta"), "Bold Beta", 4, 4, null),
+                ("U+2003-edges+bold + Beta", StyledWord("\u2003Bold\u2003", 1, 5), Typed("Beta"), "Bold Beta", 4, 4, null),
+                ("Beta + NBSP-start+link", Typed("Beta"), dLinkStartNbsp, "Beta see link", 0, 0, "https://example.com/y"),
+            };
+
+            var bad = new List<string>();
+            foreach (var (name, da, db, wantPlain, wantBold, wantCol, wantLink) in trimCases)
+            {
+                string ra = Rtf(da), rb = Rtf(db);
+                var (p, t, c) = Table(1, 2);
+                c[0, 0].Rtf = ra; c[0, 1].Rtf = rb;
+                string? richTry = TableOps.TryBuildRichMerge(new[] { c[0, 0], c[0, 1] });
+                var u = new UndoRedoManager();
+                TableOps.MergeCells(p, t, new[] { c[0, 0], c[0, 1] }, u, "Lora");
+                string merged = c[0, 0].Rtf;
+                bool usedRich = richTry != null && merged == richTry;
+                var fm = Fmt(Load(merged));
+                string gotPlain = TableOps.RtfToPlainText(merged);
+                bool linkOk = wantLink == null || merged.Contains($"HYPERLINK \"{wantLink}\"");
+                bool fmtOk = wantLink != null ? linkOk : (fm.Bold == wantBold && fm.Coloured == wantCol);
+                u.Undo(p);
+                bool undoOk = c[0, 0].Rtf == ra && c[0, 1].Rtf == rb;
+                if (!usedRich || gotPlain != wantPlain || !fmtOk || !undoOk)
+                    bad.Add($"{name}(rich={usedRich},plain={Esc(gotPlain)}/{Esc(wantPlain)},fm={fm},link={linkOk},u={undoOk})");
+            }
+            Check("[E8.trim] B2: P2j/P2k/P2l plus NBSP, U+3000 and U+2003 at cell start/end all take the rich path and keep every bold, colour and link character",
+                bad.Count == 0, string.Join(" ; ", bad));
+        }
     }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)

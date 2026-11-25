@@ -142,6 +142,8 @@ internal static class Program
             TestFixRound3();
             Console.WriteLine("=== 8. Fix Round 4: Multi-Paragraph & 3/4-Cell Rich Merge, Trailing Paras, Prefix Undo, Pictures, Padlock, Minors ===");
             TestFixRound4();
+            Console.WriteLine("=== 9. Fix Round 5: Picture Safety Net, Agreeing Trims, Padlock Cells, Eraser Ruling, Soft Line Break ===");
+            TestFixRound5();
 
         }
         finally
@@ -1531,6 +1533,177 @@ internal static class Program
             Check("[8h] N7: plain-reading safety check refuses a rich merge whose reading disagrees (C14) and falls back cleanly to 'aП café'",
                 TableOps.RtfToPlainText(mergedC14) == "a\u041F caf\u00E9",
                 Esc(TableOps.RtfToPlainText(mergedC14)));
+        }
+    }
+
+    private static List<string> ExtractPictGroups(string? rtf)
+    {
+        var list = new List<string>();
+        if (string.IsNullOrEmpty(rtf)) return list;
+        for (int i = 0; i < rtf.Length; i++)
+        {
+            if (rtf[i] == '\\' && i + 1 < rtf.Length)
+            {
+                if (rtf[i + 1] is '{' or '}' or '\\') { i++; continue; }
+                if (i + 4 <= rtf.Length && string.CompareOrdinal(rtf, i + 1, "bin", 0, 3) == 0 &&
+                    (i + 4 == rtf.Length || !char.IsAsciiLetter(rtf[i + 4])))
+                {
+                    int j = i + 4;
+                    if (j < rtf.Length && rtf[j] == '-') j++;
+                    int ds = j;
+                    while (j < rtf.Length && char.IsAsciiDigit(rtf[j])) j++;
+                    int n = j > ds && int.TryParse(rtf.AsSpan(i + 4, j - (i + 4)), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int v) ? Math.Max(0, v) : 0;
+                    if (j < rtf.Length && rtf[j] == ' ') j++;
+                    i = Math.Min(rtf.Length - 1, j + n - 1);
+                    continue;
+                }
+            }
+            if (rtf[i] == '{' && i + 6 <= rtf.Length && string.CompareOrdinal(rtf, i, "{\\pict", 0, 6) == 0 &&
+                (i + 6 == rtf.Length || !char.IsAsciiLetter(rtf[i + 6])))
+            {
+                int depth = 0, ge = -1;
+                for (int k = i; k < rtf.Length; k++)
+                {
+                    if (rtf[k] == '\\' && k + 1 < rtf.Length)
+                    {
+                        if (rtf[k + 1] is '{' or '}' or '\\') { k++; continue; }
+                        if (k + 4 <= rtf.Length && string.CompareOrdinal(rtf, k + 1, "bin", 0, 3) == 0 &&
+                            (k + 4 == rtf.Length || !char.IsAsciiLetter(rtf[k + 4])))
+                        {
+                            int j = k + 4;
+                            if (j < rtf.Length && rtf[j] == '-') j++;
+                            int ds = j;
+                            while (j < rtf.Length && char.IsAsciiDigit(rtf[j])) j++;
+                            int n = j > ds && int.TryParse(rtf.AsSpan(k + 4, j - (k + 4)), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int v) ? Math.Max(0, v) : 0;
+                            if (j < rtf.Length && rtf[j] == ' ') j++;
+                            k = Math.Min(rtf.Length - 1, j + n - 1);
+                            continue;
+                        }
+                    }
+                    if (rtf[k] == '{') depth++;
+                    else if (rtf[k] == '}' && --depth == 0) { ge = k; break; }
+                }
+                if (ge >= 0)
+                {
+                    list.Add(rtf[i..(ge + 1)]);
+                    i = ge;
+                }
+            }
+        }
+        return list;
+    }
+
+    private static void TestFixRound5()
+    {
+        // ---------------- 9a: B1 Pictures safety net (fallback & all rich-join refusals) + edge blanks next to Pict ----------------
+        {
+            const string pictRaw = "{\\pict\\pngblip\\picw10\\pich10 \r\n89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489\r\n}";
+            string picCaption = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\viewkind4\\uc1 \\pard\\f0\\fs32 " + pictRaw + " \\b caption\\b0\\par}";
+            string figPic = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\viewkind4\\uc1 \\pard\\f0\\fs32 \\b Figure 1\\b0  " + pictRaw + "\\par}";
+            string picOnly = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\viewkind4\\uc1 \\pard\\f0\\fs32 " + pictRaw + "\\par}";
+            string betaBold = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\viewkind4\uc1 \pard\f0\fs32 \b Beta\b0\par}";
+
+            // Rich path succeeds for [pic] caption, Figure 1 [pic], picture-only + bold, keeping byte-identical pict + bold
+            var eCap = new TextElement { Rtf = picCaption, TableRow = 0, TableCol = 0 };
+            var eFig = new TextElement { Rtf = figPic, TableRow = 0, TableCol = 0 };
+            var eOnly = new TextElement { Rtf = picOnly, TableRow = 0, TableCol = 0 };
+            var eBeta = new TextElement { Rtf = betaBold, TableRow = 0, TableCol = 1 };
+
+            string mCap = TableOps.BuildMergedRtf(new[] { eCap, eBeta }, eCap, "Lora");
+            string? rCap = TableOps.TryBuildRichMerge(new[] { eCap, eBeta });
+            string mFig = TableOps.BuildMergedRtf(new[] { eFig, eBeta }, eFig, "Lora");
+            string? rFig = TableOps.TryBuildRichMerge(new[] { eFig, eBeta });
+            string mOnly = TableOps.BuildMergedRtf(new[] { eOnly, eBeta }, eOnly, "Lora");
+            string? rOnly = TableOps.TryBuildRichMerge(new[] { eOnly, eBeta });
+
+            var pCap = ExtractPictGroups(mCap);
+            var pFig = ExtractPictGroups(mFig);
+            var pOnly = ExtractPictGroups(mOnly);
+            Check("[9a] B1: '[pic] caption', 'Figure 1 [pic]', and picture-only + bold all take the rich path, keep bold, and keep {\\pict} byte-identical (incl. CRLF)",
+                mCap == rCap && pCap.Count == 1 && pCap[0] == pictRaw && mCap.Contains(@"\b caption\b0") && mCap.Contains(@"\b Beta\b0") &&
+                mFig == rFig && pFig.Count == 1 && pFig[0] == pictRaw && mFig.Contains(@"\b Figure 1\b0") &&
+                mOnly == rOnly && pOnly.Count == 1 && pOnly[0] == pictRaw && mOnly.Contains(@"\b Beta\b0"),
+                $"cap={mCap == rCap}/{pCap.Count} fig={mFig == rFig}/{pFig.Count} only={mOnly == rOnly}/{pOnly.Count}");
+
+            // Picture cell (with bold) + legacy plain-text cell in BOTH orders -> rich path, bold & byte-identical pict kept (kills V10 & V13)
+            var legA = new TextElement { Rtf = "LegacyAlpha", TableRow = 0, TableCol = 0 };
+            var legB = new TextElement { Rtf = "LegacyBeta", TableRow = 0, TableCol = 1 };
+            var eCap2 = new TextElement { Rtf = picCaption, TableRow = 0, TableCol = 1 };
+            string mPicLeg = TableOps.BuildMergedRtf(new[] { eCap, legB }, eCap, "Lora");
+            string mLegPic = TableOps.BuildMergedRtf(new[] { legA, eCap2 }, legA, "Lora");
+            var pPL = ExtractPictGroups(mPicLeg);
+            var pLP = ExtractPictGroups(mLegPic);
+            Check("[9a] B1/V10: picture cell + legacy plain-text cell (either order) stays on the rich path, preserves bold, and keeps {\\pict} byte-identical",
+                pPL.Count == 1 && pPL[0] == pictRaw && mPicLeg.Contains(@"\b caption\b0") && TableOps.RtfToPlainText(mPicLeg).Trim() == "caption LegacyBeta" &&
+                pLP.Count == 1 && pLP[0] == pictRaw && mLegPic.Contains(@"\b caption\b0") && TableOps.RtfToPlainText(mLegPic).Trim() == "LegacyAlpha  caption",
+                $"pl={pPL.Count}/{mPicLeg.Contains(@"\b caption\b0")} lp={pLP.Count}/{mLegPic.Contains(@"\b caption\b0")}");
+
+            // Merge safety net (2026-11-24): EVERY refusal of TryBuildRichMerge still keeps {\pict} byte-identical in cell order!
+            // (1) \ucN mismatch (line 968)
+            string uc2Cell = @"{\rtf1\ansi\deff0\uc2{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}";
+            var eUc2 = new TextElement { Rtf = uc2Cell, TableRow = 0, TableCol = 1 };
+            string? rUc2 = TableOps.TryBuildRichMerge(new[] { eCap, eUc2 });
+            string mUc2 = TableOps.BuildMergedRtf(new[] { eCap, eUc2 }, eCap, "Lora");
+            var pUc2 = ExtractPictGroups(mUc2);
+            // (2) Unbalanced braces (line 976-978)
+            string unbalCell = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 {unclosed Beta\par}";
+            var eUnbal = new TextElement { Rtf = unbalCell, TableRow = 0, TableCol = 1 };
+            string? rUnbal = TableOps.TryBuildRichMerge(new[] { eCap, eUnbal });
+            string mUnbal = TableOps.BuildMergedRtf(new[] { eCap, eUnbal }, eCap, "Lora");
+            var pUnbal = ExtractPictGroups(mUnbal);
+            // (3) Header doesn't split (line 943: missing outer closing brace on picture cell itself AND on partner cell)
+            string badHdrPic = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\pard\\f0\\fs32 " + pictRaw + " A";
+            var eBadHdr = new TextElement { Rtf = badHdrPic, TableRow = 0, TableCol = 0 };
+            string? rBadHdr = TableOps.TryBuildRichMerge(new[] { eBadHdr, eBeta });
+            string mBadHdr = TableOps.BuildMergedRtf(new[] { eBadHdr, eBeta }, eBadHdr, "Lora");
+            var pBadHdr = ExtractPictGroups(mBadHdr);
+            // (4) Plain-reading safety refusal (C14 charset leak + picture)
+            string c14Pic = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fnil\\fcharset0 Lora;}{\\f1\\fnil\\fcharset204 Lora;}}\\pard\\f0\\fs32 " + pictRaw + " a\\f1\\'cf}";
+            string c14Partner = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}\pard\fs32 caf\'e9\par}";
+            var eC14a = new TextElement { Rtf = c14Pic, TableRow = 0, TableCol = 0 };
+            var eC14b = new TextElement { Rtf = c14Partner, TableRow = 0, TableCol = 1 };
+            string mC14Pic = TableOps.BuildMergedRtf(new[] { eC14a, eC14b }, eC14a, "Lora");
+            var pC14 = ExtractPictGroups(mC14Pic);
+            bool orderOk = mUc2.IndexOf(pictRaw, StringComparison.Ordinal) < mUc2.IndexOf("caption", StringComparison.Ordinal) &&
+                           mUc2.IndexOf("caption", StringComparison.Ordinal) < mUc2.IndexOf("Beta", StringComparison.Ordinal);
+            Check("[9a] B1 safety net: \\ucN mismatch, unbalanced braces, unsplit header, and plain-check refusal all keep {\\pict} byte-identical in cell order",
+                rUc2 == null && pUc2.Count == 1 && pUc2[0] == pictRaw && orderOk &&
+                rUnbal == null && pUnbal.Count == 1 && pUnbal[0] == pictRaw && TableOps.RtfToPlainText(mUnbal).Trim() == "caption unclosed Beta" &&
+                rBadHdr == null && pBadHdr.Count == 1 && pBadHdr[0] == pictRaw && TableOps.RtfToPlainText(mBadHdr).Trim() == "A Beta" &&
+                pC14.Count == 1 && pC14[0] == pictRaw && TableOps.RtfToPlainText(mC14Pic).Trim() == "a\u041F caf\u00E9",
+                $"uc2={pUc2.Count} unbal={pUnbal.Count} badHdr={pBadHdr.Count} c14={pC14.Count}");
+        }
+
+        // ---------------- 9b: B2 Agreeing trims — every char.IsWhiteSpace form in TrimRtfTokens ----------------
+        {
+            char bs = (char)92;
+            var cases = new (string Name, string A, string B, string WantPlain)[]
+            {
+                ("trailing \\~", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 \b Bold\b0\~\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "Bold Beta"),
+                ("leading \\~", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 \~\b Bold\b0\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "Bold Beta"),
+                ("trailing \\'a0 (NBSP)", @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}\pard\f0\fs32 \b caf\'e9\b0\'a0\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "caf\u00E9 Beta"),
+                ("leading \\'a0 (NBSP)", @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}}\pard\f0\fs32 \'a0\b caf\'e9\b0\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "caf\u00E9 Beta"),
+                ("trailing U+3000 cp936 \\'a1\\'a1", @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}{\f1\fnil\fcharset134 SimSun;}}\pard\f0\fs32 \b Bold\b0\f1\'a1\'a1\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "Bold Beta"),
+                ("leading U+3000 cp936 \\'a1\\'a1", @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}{\f1\fnil\fcharset134 SimSun;}}\pard\f1\fs32 \'a1\'a1\f0\b Bold\b0\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "Bold Beta"),
+                ("adjacent DBCS + U+3000 cp936", @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset134 SimSun;}}\pard\f0\fs32 \b \'d6\'d0\'a1\'a1\b0\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "\u4E2D Beta"),
+                ("trailing U+3000 cp932 \\'81\\'40", @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Lora;}{\f1\fnil\fcharset128 MS Gothic;}}\pard\f0\fs32 \b Bold\b0\f1\'81\'40\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "Bold Beta"),
+                ("trailing \\u12288? & \\u8195?", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 \b Bold\b0" + bs + "u12288?" + bs + @"u8195?\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "Bold Beta"),
+                ("leading \\u160? & \\u8192?", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 " + bs + "u160?" + bs + @"u8192?\b Bold\b0\par}", @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\pard\f0\fs32 Beta\par}", "Bold Beta"),
+            };
+            var bad = new List<string>();
+            foreach (var (name, a, b, want) in cases)
+            {
+                var c0 = new TextElement { Rtf = a, TableRow = 0, TableCol = 0 };
+                var c1 = new TextElement { Rtf = b, TableRow = 0, TableCol = 1 };
+                string? rich = TableOps.TryBuildRichMerge(new[] { c0, c1 });
+                string merged = TableOps.BuildMergedRtf(new[] { c0, c1 }, c0, "Lora");
+                string plain = TableOps.RtfToPlainText(merged);
+                bool hasBold = merged.Contains(@"\b ");
+                if (rich == null || merged != rich || plain != want || !hasBold)
+                    bad.Add($"{name}(rich={rich != null},same={merged == rich},plain={Esc(plain)},bold={hasBold})");
+            }
+            Check("[9b] B2: TrimRtfTokens matches RtfToPlainText.Trim() on \\~, \\'a0, cp936/cp932 U+3000, \\u160/\\u12288/\\u2000-200A at both edges (rich path, bold kept)",
+                bad.Count == 0, string.Join("; ", bad));
         }
     }
 
