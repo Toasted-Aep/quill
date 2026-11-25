@@ -845,6 +845,20 @@ public sealed class DrawPlan
 /// </summary>
 public static class LayerPick
 {
+    /// <summary>True when <paramref name="text"/> is locked itself, or belongs to a
+    /// padlocked table (owner ruling 2026-11-24: cells follow the padlock).</summary>
+    public static bool IsTextLocked(NotePage? page, TextElement text)
+    {
+        if (text.Locked) return true;
+        if (page == null || text.TableId is not Guid tid) return false;
+        for (int i = 0; i < page.Shapes.Count; i++)
+        {
+            var sh = page.Shapes[i];
+            if (sh.Id == tid) return sh.Locked;
+        }
+        return false;
+    }
+
     /// <summary>The selection gestures' gate: may this element be caught by a
     /// click, a lasso or a rectangle right now? The element padlock binds only
     /// when the padlock control says IGNORE (<paramref name="ignoreLocked"/>);
@@ -856,6 +870,12 @@ public static class LayerPick
         if (ignoreLocked && elementLocked) return false;
         return PageLayers.CanSelect(page, layerKey, scope);
     }
+
+    /// <summary>Text-element overload of <see cref="Catchable(NotePage, int, bool, bool, LayerScope)"/>
+    /// that treats cells of a padlocked table as locked.</summary>
+    public static bool Catchable(NotePage page, TextElement text,
+                                 bool ignoreLocked, LayerScope scope)
+        => Catchable(page, text.LayerKey, IsTextLocked(page, text), ignoreLocked, scope);
 
     /// <summary>
     /// The topmost element of one kind under a pointer, by the draw plan
@@ -932,7 +952,7 @@ public static class LayerPick
         }
         foreach (var t in page.Texts)
         {
-            if (!Catchable(page, t.LayerKey, t.Locked, ignoreLocked, scope)) continue;
+            if (!Catchable(page, t, ignoreLocked, scope)) continue;
             if (textIn(t)) textsOut.Add(t);
         }
     }

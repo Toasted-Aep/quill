@@ -68,7 +68,26 @@ internal static class SourceCheck
             ("delcol", "public void TableDeleteColumn(ShapeElement table, int col)", new[] {
                 "if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TCols <= 1) return;" },
                 new[] { ("FlushTexts(", 1) }),
+            ("delsel", "public bool DeleteSelection()", new[] {
+                "if (_page == null || AnyLocked) return false;" },
+                new[] { ("RemoveMixedAction(", 1) }),
+            ("move", "private void BeginSelectionMove(Vector2 pos)", new[] {
+                "if (AnyLocked) return;" },
+                Array.Empty<(string, int)>()),
+            ("scale", "private bool TryBeginSelectionScale(Vector2 pos, float tol)", new[] {
+                "if (!HasMultiSelection || _selBounds.IsEmpty || AnyLocked) return false;" },
+                Array.Empty<(string, int)>()),
         };
+
+    public static List<string> InkSurfacePropertyPins(string inkSurface)
+    {
+        var fails = new List<string>();
+        string norm = Regex.Replace(inkSurface, @"\s+", " ");
+        const string anyLockedPin = "private bool AnyLocked => _selected.Any(s => s.Locked) || _selShapes.Any(s => s.Locked) || _selTexts.Any(t => LayerPick.IsTextLocked(_page, t)) || (_activeShape?.Locked ?? false);";
+        if (CountOccurrences(norm, anyLockedPin) != 1)
+            fails.Add("anyLocked:pin-missing");
+        return fails;
+    }
 
     public static List<string> MainWindowPadlockFailures(string mainWindow)
     {
@@ -81,12 +100,37 @@ internal static class SourceCheck
             "AddItem(\"Delete this row\", () => Surface.TableDeleteRow(table, cr), !table.Locked && table.TRows > 1, lockedTip);",
             "AddItem(\"Delete this column\", () => Surface.TableDeleteColumn(table, cc), !table.Locked && table.TCols > 1, lockedTip);",
             "AddItem(\"Merge selected cells\", () => Surface.TableMergeSelectedCells(table), !table.Locked && selectedCells.Count > 1, lockedTip);",
+            "del.Click += (_, _) => { if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus(\"The selection is locked\"); };",
         };
         foreach (var e in expect)
         {
             int n = CountOccurrences(body, e);
             if (n != 1) fails.Add($"menu:{n}x:{e[..Math.Min(30, e.Length)]}");
         }
+
+        void CheckMethod(string tag, string sig, params string[] pins)
+        {
+            string? m = MethodBodyNormalised(mainWindow, sig, out string? e2);
+            if (m == null) { fails.Add($"{tag}:{e2 ?? "not-found"}"); return; }
+            foreach (var p in pins)
+                if (CountOccurrences(m, p) != 1) fails.Add($"{tag}:{CountOccurrences(m, p)}x:{p[..Math.Min(30, p.Length)]}");
+        }
+
+        CheckMethod("cutAccel", "private async void CutAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
+            "if (Surface.SelectionLocked) { ShowStatus(\"The selection is locked\"); args.Handled = true; return; }",
+            "if (Surface.DeleteSelection()) ShowStatus(\"Cut.\"); else if (Surface.SelectionLocked) ShowStatus(\"The selection is locked\");");
+        CheckMethod("ctxCut", "private async void ContextCut()",
+            "if (Surface.SelectionLocked) { ShowStatus(\"The selection is locked\"); return; }",
+            "if (Surface.DeleteSelection()) ShowStatus(\"Cut — right-click where you want to paste.\"); else if (Surface.SelectionLocked) ShowStatus(\"The selection is locked\");");
+        CheckMethod("delAccel", "private void DeleteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
+            "if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus(\"The selection is locked\");");
+        CheckMethod("convert", "private async Task ConvertSelectionAsync(bool math)",
+            "if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowStatus(\"The selection is locked\"); return; }");
+        string mwNorm = Regex.Replace(mainWindow, @"\s+", " ");
+        const string chromeDelPin = "Delete = () => { if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus(\"The selection is locked\"); },";
+        if (CountOccurrences(mwNorm, chromeDelPin) != 1)
+            fails.Add("chromeDel:pin-missing");
+
         return fails;
     }
 

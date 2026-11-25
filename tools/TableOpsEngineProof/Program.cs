@@ -1363,6 +1363,24 @@ internal static class Program
             Check("[E8.trim] B2: P2j/P2k/P2l plus NBSP, U+3000 and U+2003 at cell start/end all take the rich path and keep every bold, colour and link character",
                 bad.Count == 0, string.Join(" ; ", bad));
         }
+
+        // B3: Padlocked table cell is skipped by LayerPick.Lasso (ignoreLocked=true), counts as locked when caught (ignoreLocked=false), and typing in it still works
+        {
+            var (p, t, c) = Table(1, 2);
+            c[0, 0].Rtf = Rtf(Typed("LockedCell"));
+            c[0, 1].Rtf = Rtf(Typed("Other"));
+            t.Locked = true;
+            var tIgn = new List<TextElement>();
+            var tAll = new List<TextElement>();
+            LayerPick.Lasso(p, true, LayerScope.AllLayers, null, _ => false, null, _ => false, x => ReferenceEquals(x, c[0, 0]), new List<PenStroke>(), new List<ShapeElement>(), tIgn);
+            LayerPick.Lasso(p, false, LayerScope.AllLayers, null, _ => false, null, _ => false, x => ReferenceEquals(x, c[0, 0]), new List<PenStroke>(), new List<ShapeElement>(), tAll);
+            var s = new Surface(p); s.Rebuild();
+            s.Type(c[0, 0], " typed");
+            s.FlushTexts();
+            Check("[E8.padlock.cell] B3: padlocked table cell is skipped by lasso (ignoreLocked=true), counts as locked when caught (ignoreLocked=false), and typing in it still works",
+                tIgn.Count == 0 && tAll.Count == 1 && LayerPick.IsTextLocked(p, c[0, 0]) && LoadedPlain(c[0, 0].Rtf) == "LockedCell typed",
+                $"ign={tIgn.Count} all={tAll.Count} locked={LayerPick.IsTextLocked(p, c[0, 0])} text={Esc(LoadedPlain(c[0, 0].Rtf))}");
+        }
     }
     // ---------------- E5 ----------------
     static string Signature(NotePage p, ShapeElement table)

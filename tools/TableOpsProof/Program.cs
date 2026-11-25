@@ -1705,6 +1705,48 @@ internal static class Program
             Check("[9b] B2: TrimRtfTokens matches RtfToPlainText.Trim() on \\~, \\'a0, cp936/cp932 U+3000, \\u160/\\u12288/\\u2000-200A at both edges (rich path, bold kept)",
                 bad.Count == 0, string.Join("; ", bad));
         }
+
+        // ---------------- 9c: B3 & M1 — Cells follow the padlock (PAD5 pure-layer + SourceCheck pins) ----------------
+        {
+            var (p, t, cells) = BuildTablePage(2, 2);
+            var cell = cells[0];
+            cell.Rtf = TableOps.PlainTextToRtf("Cell0", "Lora");
+            var freeUnlocked = new TextElement { X = 10, Y = 10, Width = 80, Rtf = TableOps.PlainTextToRtf("Free", "Lora"), Locked = false };
+            var freeLocked = new TextElement { X = 10, Y = 60, Width = 80, Rtf = TableOps.PlainTextToRtf("FreeL", "Lora"), Locked = true };
+            p.Texts.Add(freeUnlocked);
+            p.Texts.Add(freeLocked);
+
+            // Padlock the table (cells keep cell.Locked == false, as LockMixedAction does)
+            t.Locked = true;
+            var sOut = new List<PenStroke>();
+            var shOut = new List<ShapeElement>();
+            var tOutIgnore = new List<TextElement>();
+            LayerPick.Lasso(p, ignoreLocked: true, LayerScope.AllLayers, null, _ => false, null, _ => false, x => ReferenceEquals(x, cell), sOut, shOut, tOutIgnore);
+
+            var tOutCatch = new List<TextElement>();
+            LayerPick.Lasso(p, ignoreLocked: false, LayerScope.AllLayers, null, _ => false, null, _ => false, x => ReferenceEquals(x, cell), sOut, shOut, tOutCatch);
+
+            bool cellCountsLocked = LayerPick.IsTextLocked(p, cell) && !LayerPick.Catchable(p, cell, ignoreLocked: true, LayerScope.AllLayers) &&
+                                    LayerPick.Catchable(p, cell, ignoreLocked: false, LayerScope.AllLayers);
+            bool freeChecks = !LayerPick.IsTextLocked(p, freeUnlocked) && LayerPick.IsTextLocked(p, freeLocked);
+
+            // Unlock table -> cell is catchable again
+            t.Locked = false;
+            var tOutUnlocked = new List<TextElement>();
+            LayerPick.Lasso(p, ignoreLocked: true, LayerScope.AllLayers, null, _ => false, null, _ => false, x => ReferenceEquals(x, cell), sOut, shOut, tOutUnlocked);
+
+            Check("[9c] B3 (PAD5): cells of a padlocked table are skipped by LayerPick.Lasso/Catchable when ignoreLocked=true, caught-as-locked when ignoreLocked=false, and normal when unlocked",
+                !cell.Locked && tOutIgnore.Count == 0 && tOutCatch.Count == 1 && ReferenceEquals(tOutCatch[0], cell) &&
+                cellCountsLocked && freeChecks && tOutUnlocked.Count == 1 && !LayerPick.IsTextLocked(p, cell),
+                $"ign={tOutIgnore.Count} catch={tOutCatch.Count} locked={cellCountsLocked} unl={tOutUnlocked.Count}");
+
+            string inkSrc = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Quill", "Controls", "InkSurface.cs"));
+            var propFails = TableOpsSourceCheck.SourceCheck.InkSurfacePropertyPins(inkSrc);
+            string mwSrc = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Quill", "MainWindow.xaml.cs"));
+            var mwFails = TableOpsSourceCheck.SourceCheck.MainWindowPadlockFailures(mwSrc);
+            Check("[9c] B3/M1: InkSurface AnyLocked/DeleteSelection/drag/scale and all 6 MainWindow DeleteSelection/Cut callers honour padlocked cells and show 'The selection is locked'",
+                propFails.Count == 0 && mwFails.Count == 0, string.Join("; ", propFails.Concat(mwFails)));
+        }
     }
 
 

@@ -1345,12 +1345,12 @@ public sealed class InkSurface : UserControl
     /// the active shape/image.</summary>
     public bool HasDeletable => HasMultiSelection || _activeShape != null;
 
-    public void DeleteSelection()
+    public bool DeleteSelection()
     {
         // 16.2's padlock. A lock that stops a drag but not a delete is not a
         // lock; the waste bin greys instead, so the refusal is visible before it
         // is attempted rather than after.
-        if (_page == null || AnyLocked) return;
+        if (_page == null || AnyLocked) return false;
         if (_activeShape != null)
         {
             int idx = _page.Shapes.IndexOf(_activeShape);
@@ -1358,9 +1358,9 @@ public sealed class InkSurface : UserControl
             _activeShape = null;
             _canvas.Invalidate();
             ContentChanged?.Invoke();
-            return;
+            return true;
         }
-        if (!HasMultiSelection) return;
+        if (!HasMultiSelection) return false;
         FlushTexts();
         var strokes = _selected.ToList();
         var shapes = _selShapes.ToList();
@@ -1369,6 +1369,7 @@ public sealed class InkSurface : UserControl
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();
+        return true;
     }
 
     public void DuplicateSelection()
@@ -4278,7 +4279,7 @@ public sealed class InkSurface : UserControl
 
     private bool AnyLocked =>
         _selected.Any(s => s.Locked) || _selShapes.Any(s => s.Locked) ||
-        _selTexts.Any(t => t.Locked) || (_activeShape?.Locked ?? false);
+        _selTexts.Any(t => LayerPick.IsTextLocked(_page, t)) || (_activeShape?.Locked ?? false);
 
     /// <summary>True while any part of the selection is locked - the padlock
     /// shows its closed state and the move / scale paths refuse to start.</summary>

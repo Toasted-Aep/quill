@@ -989,7 +989,7 @@ public sealed partial class MainWindow : Window
         _selChrome = SelectionChrome.Attach(CanvasArea, Surface, new SelectionChrome.Host
         {
             Duplicate = () => Surface.DuplicateSelection(),
-            Delete = () => Surface.DeleteSelection(),
+            Delete = () => { if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus("The selection is locked"); },
             ToggleLock = () => Surface.ToggleSelectionLock(),
             Flip = horizontal => Surface.FlipSelection(horizontal),
             Rotate = () => Surface.RotateSelectionQuarter(),
@@ -5038,7 +5038,11 @@ public sealed partial class MainWindow : Window
             // been hidden meanwhile. Never delete the handwriting and then have
             // the text refused.
             if (!Surface.CanCreateOnActiveLayer()) return;
-            Surface.DeleteSelection();   // undoable
+            if (!Surface.DeleteSelection())
+            {
+                if (Surface.SelectionLocked) ShowStatus("The selection is locked");
+                return;
+            }
             double x = bounds.IsEmpty ? 100 : bounds.X;
             double y = bounds.IsEmpty ? 100 : bounds.Y;
             double w = bounds.IsEmpty ? 320 : Math.Max(220, bounds.Width + 60);
@@ -7698,7 +7702,8 @@ public sealed partial class MainWindow : Window
         }
         if (Surface.HasDeletable)
         {
-            Surface.DeleteSelection();
+            if (!Surface.DeleteSelection() && Surface.SelectionLocked)
+                ShowStatus("The selection is locked");
             args.Handled = true;
         }
         else
@@ -11274,7 +11279,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (Surface.HasCanvasSelection)
         {
             var del = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "" } };
-            del.Click += (_, _) => Surface.DeleteSelection();
+            del.Click += (_, _) => { if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus("The selection is locked"); };
             menu.Items.Add(del);
         }
 
@@ -11419,10 +11424,17 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             Surface.CommitActiveSelection();
             if (Surface.HasCanvasSelection)
             {
+                if (Surface.SelectionLocked)
+                {
+                    ShowStatus("The selection is locked");
+                    return;
+                }
                 Surface.CopySelection();
                 await PushSelectionToClipboardAsync();
-                Surface.DeleteSelection();
-                ShowStatus("Cut — right-click where you want to paste.");
+                if (Surface.DeleteSelection())
+                    ShowStatus("Cut — right-click where you want to paste.");
+                else if (Surface.SelectionLocked)
+                    ShowStatus("The selection is locked");
             }
         }
     }
@@ -12272,10 +12284,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
+            if (Surface.SelectionLocked)
+            {
+                ShowStatus("The selection is locked");
+                args.Handled = true;
+                return;
+            }
             Surface.CopySelection();
             await PushSelectionToClipboardAsync();
-            Surface.DeleteSelection();
-            ShowStatus("Cut.");
+            if (Surface.DeleteSelection())
+                ShowStatus("Cut.");
+            else if (Surface.SelectionLocked)
+                ShowStatus("The selection is locked");
             args.Handled = true;
         }
         else args.Handled = false;
