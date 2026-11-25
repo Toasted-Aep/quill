@@ -98,44 +98,112 @@ public static class DialRing
     /// the face, in L*: clear, and still a light-up and not a second ground.</summary>
     public const double ToolLightFloor = 15.0;
 
-    /// <summary>Undo / redo on the outer ring when that action is not available: the
+    /// <summary>Undo / redo in the ring when that action is not available: the
     /// same icon at this opacity. Literal 0.35 (it was 30% inside the disc).</summary>
     public const double UnavailableOpacity = 0.35;
 
     // ---------------------------------------------------------------------
-    // Undo and redo on the outer band (stage 1 fix round, owner answer 2026-11-02)
+    // Ring layout: 10 equal 36-degree segments (8 tool slots + Undo + Redo)
+    // Owner ruling 2026-11-25 (supersedes 2026-11-02 outer-rim satellites)
     // ---------------------------------------------------------------------
 
-    /// <summary>The touch target undo and redo grow to along the band, in DIP ("about 44 DIP"; the
-    /// icon stays 18 DIP, the PRESS SPAN grows). At the band's middle radius a span of this chord is
-    /// <c>2 asin(TouchTarget / 2 / r)</c> degrees; <c>ToolWheel.SatHalf</c> is half of that.</summary>
-    public const double TouchTarget = 44.0;
+    /// <summary>Total equal segments around the ring (36 degrees each).</summary>
+    public const int Segments = 10;
 
-    /// <summary>Which of undo, redo, or neither a bearing on the band presses.</summary>
-    public enum SatZone { None, Undo, Redo }
+    /// <summary>Customisable tool slots in the ring (the other two segments are Undo and Redo).</summary>
+    public const int ToolSlots = 8;
 
-    /// <summary>A bearing on the dial's LEFT, as it stands when the dial is docked on the right: the
-    /// mirror image about the vertical axis (bearings run clockwise from twelve o'clock, so
-    /// <c>b -> 360 - b</c>). Undo stays the upper of the pair and redo the lower.</summary>
-    public static double SatBearing(double leftBearing, bool onRight) =>
-        onRight ? (360.0 - leftBearing) % 360.0 : leftBearing;
+    /// <summary>Angular width of one ring segment, in degrees (36.0).</summary>
+    public const double SegmentSpan = 360.0 / Segments;
 
-    /// <summary>The dock puts undo and redo on the dial's right when the dial sits in the right column
-    /// (<c>col</c> is the dock's column, -1 left, 0 centre, 1 right); every other dock leaves them on the left.</summary>
-    public static bool SatOnRight(int col) => col > 0;
+    /// <summary>Compass bearing (0 at twelve o'clock, clockwise) of segment 0's midline (324 degrees:
+    /// edges 306..342 bearing = 108..144 horizon). Every segment edge falls at bearing 270 + 36k,
+    /// which is 180 +/- 36k in horizon degrees (0 at 3 o'clock, 180 at 9 o'clock).</summary>
+    public const double Sector0 = 324.0;
 
-    private static bool Within(double b, double mid, double half) =>
-        Math.Abs((((b - mid + 180.0) % 360.0) + 360.0) % 360.0 - 180.0) <= half;
+    /// <summary>Compass bearing where segment 0 starts clockwise (306 degrees = 144 horizon).</summary>
+    public const double Segment0Start = Sector0 - SegmentSpan / 2.0;
 
-    /// <summary>What a press at bearing <paramref name="b"/> on the outer band hits: undo within
-    /// <paramref name="half"/> degrees of its bearing, redo within <paramref name="half"/> of its own, else
-    /// neither (the rest of the band is the drag grip). <paramref name="undoLeft"/> and <paramref name="redoLeft"/>
-    /// are the bearings on the left-hand dock; <paramref name="onRight"/> mirrors both.</summary>
-    public static SatZone SatHit(double b, double undoLeft, double redoLeft, double half, bool onRight)
+    /// <summary>What occupies one of the 10 ring segments.</summary>
+    public enum SegmentKind { Tool, Undo, Redo }
+
+    /// <summary>Resolution of a ring segment: either a tool slot (0..7) or Undo / Redo (Slot = -1).</summary>
+    public readonly record struct SegmentRole(SegmentKind Kind, int Slot);
+
+    private static double Norm360(double d) => ((d % 360.0) + 360.0) % 360.0;
+
+    /// <summary>Converts a compass bearing (0 at twelve o'clock, clockwise) to the horizon angle
+    /// (0 at 3 o'clock, counter-clockwise, 180 at 9 o'clock).</summary>
+    public static double BearingToHorizon(double bearing) => Norm360(90.0 - bearing);
+
+    /// <summary>Converts a horizon angle (0 at 3 o'clock, counter-clockwise) to a compass bearing
+    /// (0 at twelve o'clock, clockwise).</summary>
+    public static double HorizonToBearing(double horizon) => Norm360(90.0 - horizon);
+
+    /// <summary>Clockwise start bearing of segment <paramref name="seg"/> (0..9).</summary>
+    public static double SegmentStart(int seg) => Norm360(Segment0Start + SegmentSpan * seg);
+
+    /// <summary>Midline compass bearing of segment <paramref name="seg"/> (0..9).</summary>
+    public static double SegmentMid(int seg) => Norm360(Sector0 + SegmentSpan * seg);
+
+    /// <summary>The dock puts Undo and Redo at 3 o'clock (0 degrees horizon) when the dial sits in
+    /// the right column (<c>col</c> is -1 left, 0 centre, 1 right); every other dock keeps them at
+    /// 9 o'clock (180 degrees horizon).</summary>
+    public static bool PairOnRight(int col) => col > 0;
+
+    /// <summary>Segment index (0..9) for Undo: above the 180-degree line on left/centre docks
+    /// (seg 9, bearing 270..306, horizon 144..180), mirrored to above the 0-degree line on right docks
+    /// (seg 3, bearing 54..90, horizon 0..36).</summary>
+    public static int UndoSegment(bool onRight) => onRight ? 3 : 9;
+
+    /// <summary>Segment index (0..9) for Redo: below the 180-degree line on left/centre docks
+    /// (seg 8, bearing 234..270, horizon 180..216), mirrored to below the 0-degree line on right docks
+    /// (seg 4, bearing 90..126, horizon 324..360).</summary>
+    public static int RedoSegment(bool onRight) => onRight ? 4 : 8;
+
+    /// <summary>Which ring segment (0..9) holds tool <paramref name="slot"/> (0..7). The 8 tool slots
+    /// keep their clockwise order from segment 0, stepping over Undo and Redo.</summary>
+    public static int SlotSegment(int slot, bool onRight)
     {
-        if (Within(b, SatBearing(undoLeft, onRight), half)) return SatZone.Undo;
-        if (Within(b, SatBearing(redoLeft, onRight), half)) return SatZone.Redo;
-        return SatZone.None;
+        if (slot < 0 || slot >= ToolSlots) throw new ArgumentOutOfRangeException(nameof(slot));
+        if (!onRight) return slot;
+        return slot < 3 ? slot : slot + 2;
+    }
+
+    /// <summary>What occupies segment <paramref name="seg"/> (0..9) for the given dock side.</summary>
+    public static SegmentRole RoleOfSegment(int seg, bool onRight)
+    {
+        int s = ((seg % Segments) + Segments) % Segments;
+        if (s == UndoSegment(onRight)) return new SegmentRole(SegmentKind.Undo, -1);
+        if (s == RedoSegment(onRight)) return new SegmentRole(SegmentKind.Redo, -1);
+        if (!onRight) return new SegmentRole(SegmentKind.Tool, s);
+        return new SegmentRole(SegmentKind.Tool, s < 3 ? s : s - 2);
+    }
+
+    /// <summary>Which segment (0..9) a compass bearing <paramref name="bearing"/> falls in.</summary>
+    public static int SegmentAt(double bearing) =>
+        (int)Math.Floor(Norm360(bearing - Segment0Start) / SegmentSpan) % Segments;
+
+    /// <summary>What a press in the ring at compass bearing <paramref name="bearing"/> hits.</summary>
+    public static SegmentRole RingHit(double bearing, bool onRight) =>
+        RoleOfSegment(SegmentAt(bearing), onRight);
+
+    /// <summary>Loads persisted <c>Library.WheelSlots</c> into the 8 tool slots. Empty uses
+    /// <paramref name="defaults"/>; a 10-slot list (or any list longer than 8) keeps slots 0..7 in
+    /// order and drops anything saved in removed slots 8+ without error; a shorter non-empty list
+    /// fills trailing slots from <paramref name="defaults"/>.</summary>
+    public static string[] ResolveStoredSlots(System.Collections.Generic.IReadOnlyList<string?>? stored,
+                                              System.Collections.Generic.IReadOnlyList<string> defaults)
+    {
+        var outp = new string[ToolSlots];
+        if (stored == null || stored.Count == 0)
+        {
+            for (int i = 0; i < ToolSlots; i++) outp[i] = defaults[i];
+            return outp;
+        }
+        for (int i = 0; i < ToolSlots; i++)
+            outp[i] = i < stored.Count ? (stored[i] ?? "") : defaults[i];
+        return outp;
     }
 
     /// <summary>A pen preview's smallest size, as a share of the mark box: the size

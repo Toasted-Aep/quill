@@ -54,15 +54,16 @@ public enum DialAnchor
 ///     ring outer edge         1.00 R    one hairline: the only edge
 ///     ring inner              0.58 R    where the colour band sits
 ///     centre colour dot       0.195 R   the active pen's colour
-///     the rim                 1.19 R    the drag band; undo and redo sit in it
+///     the rim                 1.19 R    the drag band
 ///
-/// TEN slots of 36 degrees, slot 0 centred up-and-left and running clockwise.
+/// TEN equal segments of 36 degrees (edges at 180 +/- 36k horizon degrees = 270 +/- 36k
+/// compass bearings): EIGHT tool slots plus Undo and Redo (owner ruling 2026-11-25).
 /// Angles are COMPASS BEARINGS - 0 at twelve o'clock, positive clockwise - and
 /// every public number in this file is stated that way, because mixing the two
 /// conventions is what put the old build's sectors 45 degrees out.
 /// <see cref="Pt"/> is the single place a bearing becomes a screen point.
 ///
-/// ── §60.18: ONE FACE, PENS BY THEMSELVES, LIGHT UP ───────────────────────
+/// ── §60.18 / §60.20: ONE FACE, PENS BY THEMSELVES, LIGHT UP, UNDO/REDO IN RING ──
 /// The WHOLE dial - ring and centre - is one face in the page's EXACT colour
 /// with the page's fine grain over it (<see cref="DialRing"/>), no drop shadow.
 /// There is no disc, circle or plate under any pen or tool. A pen is its
@@ -70,8 +71,9 @@ public enum DialAnchor
 /// the face (white ink on a white page is invisible, on purpose). Selecting a
 /// slot LIGHTS IT UP - the slice fills with the selected pen's colour and the
 /// preview turns black or white, whichever contrasts more - and nothing moves:
-/// no pop-out, no bigger sector. Undo and redo are two transparent icons on the
-/// outer band, left side, dimmed when there is nothing to undo or redo.
+/// no pop-out, no bigger sector. Undo and redo occupy the two 36-degree ring
+/// segments meeting at 9 o'clock (mirrored to 3 o'clock on a right-column dock),
+/// at the tools' icon radius, transparent, dimmed when unavailable, never lit up.
 ///
 /// ── THEME ────────────────────────────────────────────────────────────────
 /// Nothing here reads the app theme. The theme colours the top bar only; the dial
@@ -104,31 +106,16 @@ public sealed class ToolWheel
     // pays for item 5's larger marks and item 8's colour bar.
     private const double RingIn = 0.58 * R;        // 56.8  ring inner = disc edge
     private const double RingOut = 1.00 * R;       // 98.0  ring outer edge
-    private const double PopOut = 1.19 * R;        // 116.6 the rim: the drag band's outer edge (undo and redo sit in the band)
+    private const double PopOut = 1.19 * R;        // 116.6 the rim: the drag band's outer edge
     private const double DotR = 0.195 * R;         // 19.1  centre colour dot - UNCHANGED
 
-    // §60.18 (D3, owner's test 2026-11-01) SUPERSEDES 10.2 item 5 AND 11.22 item 1:
-    // undo and redo are OFF the inner disc and ON THE OUTER BAND, as in the reference
-    // picture - two transparent icons, no plate behind either, dimmed
-    // (DialRing.UnavailableOpacity) while there is nothing to undo or redo.
-    // The band is the rim between the ring's edge and PopOut, 18.6 DIP deep; an
-    // 18 DIP icon fits it, centred on the band's middle (SatR). Undo is the upper
-    // of the pair (bearing 284, up and left of nine o'clock), redo the lower (256).
-    //
-    // STAGE 1 FIX ROUND (owner answer 2026-11-02): the PRESS SPAN grows to about 44 DIP
-    // (the icon stays 18): each is pressable over SatHalf degrees either side of its
-    // bearing - 2 R sin(11.85 deg) = 44.1 DIP of arc at the band's middle - and the two
-    // spans leave a gap of 28 - 2 x 11.85 = 4.3 degrees between them (the comment said
-    // "4 degrees" over spans of +-10, which is a gap of 8; both are now measured by
-    // DialProof). The depth of the target is the band's (20.6 DIP with Aim's slop): a
-    // deeper one would need a wider shield, and every DIP of shield stops taking ink.
-    // They MIRROR to the right-hand side of the dial (bearing b -> 360 - b) when the dial
-    // is docked on the right (_satRight, set by PlaceAt from the dock), and stay on the left
-    // for every other dock. The rest of the band stays the grip.
-    private const double SatSize = 18;             // the two icons, on the outer band
-    private const double SatR = (RingOut + PopOut) / 2;     // 107.3 the middle of the band
-    private const double UndoMid = 284, RedoMid = 256;      // bearings, on the left-hand dock
-    private const double SatHalf = 11.85;          // degrees either side: 44.1 DIP of arc at SatR
+    // OWNER RULING 2026-11-25 (CONCEPTS-REF §60.20, superseding 2026-11-02 outer-rim
+    // satellites): Undo and Redo sit INSIDE THE RING as two of its 10 equal 36-degree
+    // segments, at MarkR with transparent backgrounds, dimmed (DialRing.UnavailableOpacity)
+    // when unavailable. The dividing line between Undo (above) and Redo (below) is at
+    // 180 degrees horizon (9 o'clock, bearing 270), mirrored to 0 degrees horizon
+    // (3 o'clock, bearing 90) on right-column docks. The outer rim (RingOut..PopOut)
+    // is plain grip again all the way round.
     private const double Half = PopOut + 16;       // 132.6
     private const double Footprint = Half * 2;
 
@@ -300,13 +287,14 @@ public sealed class ToolWheel
     private const double ArcSpanFrac = 1.0;
     private const double ArcOverlapDeg = 0.3;
 
-    // 11.2 item 11. Undo and redo moved inside the hollow centre (item 10), so
-    // the two sectors they used to be worth come back as CUSTOMISABLE CELLS -
-    // the user's own decision, and they ship EMPTY with a + mark rather than
-    // pre-filled, which is what the reference shows for an unassigned cell.
-    public const int Slots = 10;                   // was 8; 36° each
-    private const double Span = 360.0 / Slots;
-    private const double Sector0 = 306;            // §1.1 sector 0 up-and-left, at 36°
+    // OWNER RULING 2026-11-25 (§60.20, superseding 11.2 item 11): 10 equal segments
+    // of 36 degrees, 8 tool slots + Undo + Redo. Segment edges fall at horizon 180 +/- 36k
+    // (compass bearings 270 +/- 36k), putting the Undo/Redo boundary on 180 degrees (9 o'clock)
+    // and, mirrored on right-column docks, on 0 degrees (3 o'clock).
+    public const int Segments = 10;                // 10 equal ring segments, 36° each
+    public const int Slots = 8;                    // 8 customisable tool slots (the other 2 are Undo and Redo)
+    private const double Span = 360.0 / Segments;
+    private const double Sector0 = 324;            // segment 0 midline bearing (edges 306..342 = horizon 108..144)
     // 9.2: NO gap. The sectors used to be inset by a hairline each side, which
     // rendered as eight detached wedges with dead page showing between them. The
     // reference ring is a continuous annulus DIVIDED BY LINES: neighbours share
@@ -474,23 +462,23 @@ public sealed class ToolWheel
     private readonly List<(uint Colour, int Px, WriteableBitmap Bmp)> _grains = new();
     private (uint Colour, int Px) _grainNow;
     private bool _rootChangedHooked;
-    // The slices: transparent at rest, the hover wash under the pointer, the
-    // LIGHT-UP (the selected pen's colour) on the selected one. They never move.
-    private readonly Path[] _sector = new Path[Slots];
-    private readonly Path[] _sep = new Path[Slots];
+    // The ten slices: transparent at rest, the hover wash under the pointer on a tool
+    // slot, the LIGHT-UP (the selected pen's colour) on the selected tool slot; Undo
+    // and Redo stay transparent and never light up. Nothing ever moves.
+    private readonly Path[] _sector = new Path[Segments];
+    private readonly Path[] _sep = new Path[Segments];
     private readonly Ellipse _ringEdge = new();
-    private readonly Canvas[] _mark = new Canvas[Slots];
-    private readonly TextBlock[] _label = new TextBlock[Slots];
+    private readonly Canvas[] _mark = new Canvas[Segments];
+    private readonly TextBlock[] _label = new TextBlock[Segments];
     // 11.2 item 13: ONE plate, moved to whichever of the five inner controls is
     // under the pointer. One element rather than five because only one can be
     // hovered at a time, and five would each need their own theme sync.
     // 11.20 item 10: it is a PATH now, not a rectangle - see HoverGeometry.
     private readonly Path _hoverPlate = new();
-    private readonly Path[] _rimArc = new Path[Slots];
+    private readonly Path[] _rimArc = new Path[Segments];
     private readonly Ellipse _dot = new();
     private readonly Canvas _sizeGlyph = new(), _smoothGlyph = new(), _opacGlyph = new();
     private readonly TextBlock _sizeText = new(), _smoothText = new(), _opacText = new();
-    private readonly Canvas _undoArt = new(), _redoArt = new();
     // Stage 1 fix round (60.19): each pen's preview is RENDERED BY ITS OWN BRUSH ENGINE once, into a cached
     // bitmap (DialPenPreview.Cache, keyed on every input of the drawing), and a repaint only looks it up.
     private readonly DialPenPreview.Cache<WriteableBitmap> _penPreviews = new();
@@ -499,7 +487,7 @@ public sealed class ToolWheel
 
     private bool _on;
     private bool _mirrored;
-    private bool _satRight;        // undo and redo on the dial's right: the dock is in the right column
+    private bool _onRight;         // Undo and Redo mirrored to 3 o'clock when docked in the right column
     private double _scale = 1;
     private Point _centre;
     private int _hoverSlot = -1;
@@ -631,6 +619,7 @@ public sealed class ToolWheel
         _shield.RightTapped += (_, e) =>
         {
             var (z, idx) = Aim(e.GetPosition(_host));
+            if (z == Zone.Undo || z == Zone.Redo) { e.Handled = true; return; }
             if (z != Zone.Sector) return;
             PickForSlot(idx);
             e.Handled = true;
@@ -1210,9 +1199,8 @@ public sealed class ToolWheel
         // takes the left-hand reading, matching its resting dock.
         _mirrored = centre.X > w / 2;
         // Undo and redo follow the DOCK, not the live centre, so a drag across the window's middle does
-        // not flip them mid-gesture: they change sides when the dial lands on a right-hand dock.
-        _satRight = DialRing.SatOnRight(DockColumn(CurrentAnchor));
-        PlaceSatellites();
+        // not flip them mid-gesture: they mirror to 3 o'clock when the dial lands on a right-hand dock.
+        _onRight = DialRing.PairOnRight(DockColumn(CurrentAnchor));
         double cx = centre.X, cy = centre.Y;
         _centre = new Point(cx, cy);
 
@@ -1282,6 +1270,7 @@ public sealed class ToolWheel
         _ringEdge.Stroke = new SolidColorBrush(ring.Edge);
         _ringEdge.Fill = null;
 
+        _onRight = DialRing.PairOnRight(DockColumn(CurrentAnchor));
         var ids = ResolveSlots();
         int active = -1;
         for (int i = 0; i < Slots; i++) if (IsActive(ids[i])) { active = i; break; }
@@ -1289,67 +1278,76 @@ public sealed class ToolWheel
         var taken = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < Slots; i++)
         {
-            string id = ids[i];
-            bool live = Available(id);
-            bool act = i == active;
-            // 11.2 item 11: an EMPTY cell is not a dead cell. It carries a muted +
-            // and answers a tap by opening the same assignment list a press-hold
-            // does, which is the only way a user could ever fill it. Stage 1 fix round
-            // (review major 1): it also gets the hover wash a live cell gets, and its +
-            // is DRAWN (DialRing.MarkOpacity) - an empty id is never "live", and the old
-            // `live ? (empty ? plus : 1) : 0` therefore hid it on every paper.
-            bool empty = id.Length == 0;
-            bool hover = DialRing.HoverWash(_hoverSlot == i, act, live, empty);
-            var pen = PenOf(id);
-            var arc = SlotColour(id);
+            string? bar = TopBarKey(ids[i]);
+            if (bar != null) taken.Add(bar);
+        }
 
-            // ---- §60.18 (D6, D7): THE SELECTED SLOT LIGHTS UP, IT DOES NOT MOVE ----
-            // The slice is transparent at rest (the page-coloured face shows), the hover
-            // wash under the pointer, and on the selected slot it fills with the
-            // selected PEN'S OWN COLOUR - or, for a tool with no colour of its own, with
-            // DialRing.ToolLight. It never grows or travels.
-            Color lit = act ? DialRing.LightUp(pg, arc) : default;
-            _sector[i].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);
-            _sector[i].Opacity = 1;
-
+        for (int s = 0; s < Segments; s++)
+        {
+            var role = DialRing.RoleOfSegment(s, _onRight);
             // §1.1: separators are hairlines between the slices. §60.18: about 30% as
             // opaque as they were, held to a floor on every paper (DialRing.Ring).
-            _sep[i].Stroke = new SolidColorBrush(ring.Separator);
+            _sep[s].Stroke = new SolidColorBrush(ring.Separator);
+            _mark[s].Children.Clear();
 
-            // ---- §60.18 (D1, D2, D6): WHAT STANDS ON THE FACE ----------------------
-            // A PEN is its PREVIEW: the mark that pen makes, in the pen's own colour,
-            // drawn straight on the face with NO outline (white ink on a white page is
-            // invisible, on purpose), scaled by the pen's size; when selected it is
-            // black or white, whichever contrasts more with the pen's colour, because
-            // the slice behind it is that colour. A neutral glyph (eraser, lasso, text,
-            // a command, the +) is the page's ink at 3:1; on a lit slice it is black
-            // or white by the slice.
-            Color fg = act ? DialRing.OnLit(lit) : ring.GlyphInk;
-            if (pen != null && arc is { } penColour) fg = DialRing.PreviewInk(penColour, act);
-            _mark[i].Children.Clear();
-            var art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act);
-            if (art != null) _mark[i].Children.Add(art);
-
-            _label[i].Text = pen != null ? SizeLabel(pen.Size) : "";
-            // a label stands on the face (the dial's ink, 4.5:1 at both ends of the
-            // grain) or, on the lit slice, black or white by the slice.
-            _label[i].Foreground = new SolidColorBrush(act ? DialRing.OnLit(lit) : ring.Ink);
-
-            double a = DialRing.MarkOpacity(empty, live, ring.PlusOpacity);       // the + holds 3:1 on the face on every paper
-            _mark[i].Opacity = a;
-            _label[i].Opacity = live ? 1 : 0;
-
-            // §1.5: a band along the ring's inner edge, in the pen's colour, filling
-            // the slice edge to edge. Neutral tools paint nothing at all.
-            if (live && arc is { } c)
+            FrameworkElement? art;
+            double markOpacity;
+            if (role.Kind != DialRing.SegmentKind.Tool)
             {
-                _rimArc[i].Stroke = new SolidColorBrush(c);
-                _rimArc[i].Opacity = 1;
+                // OWNER RULING 2026-11-25 (§60.20): Undo and Redo sit in the ring at
+                // MarkR with no disc, no background of their own, and never light up;
+                // dimmed to DialRing.UnavailableOpacity when unavailable.
+                bool canAct = role.Kind == DialRing.SegmentKind.Undo
+                    ? _surface.UndoManager.CanUndo
+                    : _surface.UndoManager.CanRedo;
+                _sector[s].Fill = new SolidColorBrush(Colors.Transparent);
+                _sector[s].Opacity = 1;
+                art = Icons.Mark(Icons.UndoRound, ring.GlyphInk, MarkBox,
+                    mirror: role.Kind == DialRing.SegmentKind.Redo);
+                markOpacity = canAct ? 1 : DialRing.UnavailableOpacity;
+                _label[s].Text = "";
+                _label[s].Opacity = 0;
+                _rimArc[s].Opacity = 0;
             }
-            else _rimArc[i].Opacity = 0;
+            else
+            {
+                int i = role.Slot;
+                string id = ids[i];
+                bool live = Available(id);
+                bool act = i == active;
+                bool empty = id.Length == 0;
+                bool hover = DialRing.HoverWash(_hoverSlot == i, act, live, empty);
+                var pen = PenOf(id);
+                var arc = SlotColour(id);
 
-            string? bar = TopBarKey(id);
-            if (bar != null) taken.Add(bar);
+                // ---- §60.18 (D6, D7): THE SELECTED SLOT LIGHTS UP, IT DOES NOT MOVE ----
+                Color lit = act ? DialRing.LightUp(pg, arc) : default;
+                _sector[s].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);
+                _sector[s].Opacity = 1;
+
+                // ---- §60.18 (D1, D2, D6): WHAT STANDS ON THE FACE ----------------------
+                Color fg = act ? DialRing.OnLit(lit) : ring.GlyphInk;
+                if (pen != null && arc is { } penColour) fg = DialRing.PreviewInk(penColour, act);
+                art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act);
+
+                _label[s].Text = pen != null ? SizeLabel(pen.Size) : "";
+                _label[s].Foreground = new SolidColorBrush(act ? DialRing.OnLit(lit) : ring.Ink);
+
+                markOpacity = DialRing.MarkOpacity(empty, live, ring.PlusOpacity);
+                _label[s].Opacity = live ? 1 : 0;
+
+                // §1.5: a band along the ring's inner edge, in the pen's colour, filling
+                // the slice edge to edge. Neutral tools paint nothing at all.
+                if (live && arc is { } c)
+                {
+                    _rimArc[s].Stroke = new SolidColorBrush(c);
+                    _rimArc[s].Opacity = 1;
+                }
+                else _rimArc[s].Opacity = 0;
+            }
+
+            if (art != null) _mark[s].Children.Add(art);
+            _mark[s].Opacity = markOpacity;
         }
         if (!taken.SetEquals(_taken)) { _taken = taken; SlotsChanged?.Invoke(_taken); }
 
@@ -1432,14 +1430,6 @@ public sealed class ToolWheel
         // ---- 11.2 item 13: hover indicators ------------------------------
         PlaceHover(ring.Hover);
 
-        // ---- §60.18 (D3): undo and redo, on the OUTER band, left side ----
-        // Two transparent icons in the page's glyph ink (they stand on the page, not
-        // on the face), dimmed to DialRing.UnavailableOpacity while there is nothing
-        // to undo or redo, and repainted live (the undo manager's Changed event calls
-        // Refresh).
-        Button(_undoArt, Icons.UndoRound, false, _surface.UndoManager.CanUndo, ring.GlyphInk);
-        Button(_redoArt, Icons.UndoRound, true, _surface.UndoManager.CanRedo, ring.GlyphInk);
-
         BuildToolOptions(ring.OptionsInk, ring.OptionsEdge, ring.OptionsPlate);
         _popover.Sync();
         // 10.2 item 9: the preview follows the POPOVER, not the drag.
@@ -1449,8 +1439,8 @@ public sealed class ToolWheel
     /// <summary>11.2 item 13: "hover indicators on opacity, size and stability." A
     /// soft plate behind whichever of the three the pointer is over. The colour dot
     /// keeps its own accent ring, which it already had and which reads better on a
-    /// filled circle than a plate behind it would. (§60.18: undo and redo are on the
-    /// outer band now and have no plate; they are transparent.)
+    /// filled circle than a plate behind it would. (§60.20: undo and redo are ring
+    /// segments with no plate and no hover wash; they stay transparent.)
     ///
     /// <para>11.20 item 10: the plate is now the HIT REGION, drawn exactly.
     /// Rebuilt each paint rather than cached - WinUI's one-parent rule covers
@@ -1487,17 +1477,6 @@ public sealed class ToolWheel
         Zone.Smooth => Sector(QuadHub, QuadSmooth, DotR, DiscR),
         _ => null,
     };
-
-    /// <summary>§60.18: one of the outer band's two icons - the mark in the page's
-    /// glyph ink, at full opacity while its action is available and at
-    /// <see cref="DialRing.UnavailableOpacity"/> while it is not. No plate, no
-    /// background: the icon stands straight on the page.</summary>
-    private void Button(Canvas host, string icon, bool mirror, bool live, Color fg)
-    {
-        host.Children.Clear();
-        host.Opacity = live ? 1 : DialRing.UnavailableOpacity;
-        host.Children.Add(Icons.Mark(icon, fg, SatSize, mirror: mirror));
-    }
 
     private static void Glyph(Canvas host, string data, Color fg, bool stroked)
     {
@@ -1553,9 +1532,11 @@ public sealed class ToolWheel
     private static double Norm360(double d) => ((d % 360) + 360) % 360;
     private static double Norm01(double v, double lo, double hi) => Math.Clamp((v - lo) / (hi - lo), 0, 1);
 
-    /// <summary>The bearing of sector <paramref name="i"/>'s midline. §1.1:
-    /// sector 0 is centred up-and-left, and they run clockwise from there.</summary>
-    private static double SlotMid(int i) => Norm360(Sector0 + Span * i);
+    /// <summary>The bearing of ring segment <paramref name="seg"/>'s midline (0..9).</summary>
+    private static double SegmentMid(int seg) => Norm360(Sector0 + Span * seg);
+
+    /// <summary>The bearing of tool <paramref name="slot"/>'s midline (0..7) on the current dock.</summary>
+    private double SlotMid(int slot) => SegmentMid(DialRing.SlotSegment(slot, _onRight));
 
     /// <summary>A true annular sector, bearings sweeping clockwise from
     /// <paramref name="b0"/> to <paramref name="b1"/>.</summary>
@@ -1606,30 +1587,30 @@ public sealed class ToolWheel
         _wheel.Children.Add(_grain);
 
         // The ten slices, over the face and its grain: transparent at rest, the hover
-        // wash under the pointer, the light-up on the selected one (Refresh).
-        for (int i = 0; i < Slots; i++)
+        // wash under the pointer on a tool slot, the light-up on the selected one (Refresh).
+        for (int s = 0; s < Segments; s++)
         {
-            double mid = SlotMid(i);
+            double mid = SegmentMid(s);
             var p = new Path
             {
                 Data = Sector(mid - Span / 2 + Seam, mid + Span / 2 - Seam, RingIn, RingOut),
                 IsHitTestVisible = false
             };
-            _sector[i] = p;
+            _sector[s] = p;
             _wheel.Children.Add(p);
         }
 
         // Separators AFTER the slices, so they show over a lit one too.
-        for (int i = 0; i < Slots; i++)
+        for (int s = 0; s < Segments; s++)
         {
-            double edge = SlotMid(i) - Span / 2;
+            double edge = SegmentMid(s) - Span / 2;
             // 60.15 (U2): starts OUTSIDE the colour band, so a separator never cuts it.
             var fig = new PathFigure { StartPoint = Pt(edge, RingIn + ArcStroke), IsClosed = false, IsFilled = false };
             fig.Segments.Add(new LineSegment { Point = Pt(edge, RingOut) });
             var geo = new PathGeometry();
             geo.Figures.Add(fig);
             var l = new Path { Data = geo, StrokeThickness = 1, IsHitTestVisible = false };
-            _sep[i] = l;
+            _sep[s] = l;
             _wheel.Children.Add(l);
         }
 
@@ -1642,9 +1623,9 @@ public sealed class ToolWheel
 
         // 60.15 (U2): the colour bands, over the slices and under the marks. The whole
         // slice, edge to edge, FLAT caps, a hair of overlap each side.
-        for (int i = 0; i < Slots; i++)
+        for (int s = 0; s < Segments; s++)
         {
-            double mid = SlotMid(i);
+            double mid = SegmentMid(s);
             double half = Span * ArcSpanFrac / 2 + ArcOverlapDeg / 2;
             var p = new Path
             {
@@ -1654,7 +1635,7 @@ public sealed class ToolWheel
                 StrokeEndLineCap = PenLineCap.Flat,
                 IsHitTestVisible = false
             };
-            _rimArc[i] = p;
+            _rimArc[s] = p;
             _wheel.Children.Add(p);
         }
 
@@ -1664,15 +1645,15 @@ public sealed class ToolWheel
         // 10.2 explicitly leaves standing: labels below the horizontal midline still
         // read upside-down, and that is correct. §60.18: neither of them ever moves
         // (no pop), so neither carries a translate any more.
-        for (int i = 0; i < Slots; i++)
+        for (int s = 0; s < Segments; s++)
         {
-            double mid = SlotMid(i);
+            double mid = SegmentMid(s);
 
             var at = Pt(mid, MarkR);
             var g = new Canvas { Width = MarkBox, Height = MarkBox, IsHitTestVisible = false };
             Canvas.SetLeft(g, at.X - MarkBox / 2);
             Canvas.SetTop(g, at.Y - MarkBox / 2);
-            _mark[i] = g;
+            _mark[s] = g;
             _wheel.Children.Add(g);
 
             var lp = Pt(mid, LabelR);
@@ -1694,7 +1675,7 @@ public sealed class ToolWheel
             };
             Canvas.SetLeft(t, lp.X - LabelW / 2);
             Canvas.SetTop(t, lp.Y - LabelLine / 2);
-            _label[i] = t;
+            _label[s] = t;
             _wheel.Children.Add(t);
         }
 
@@ -1730,13 +1711,6 @@ public sealed class ToolWheel
         Canvas.SetTop(_dot, Half - DotR);
         _wheel.Children.Add(_dot);
 
-        // §60.18 (D3): undo and redo on the OUTER band, left side - the middle of the
-        // band, undo above redo. They stand on the page, outside the face.
-        var undoAt = Polar(UndoMid, SatR);
-        var redoAt = Polar(RedoMid, SatR);
-        Put(_undoArt, undoAt.X, undoAt.Y, SatSize);
-        Put(_redoArt, redoAt.X, redoAt.Y, SatSize);
-
         void Put(Canvas c, double dx, double dy, double box)
         {
             c.Width = c.Height = box;
@@ -1754,16 +1728,6 @@ public sealed class ToolWheel
             PlaceValue(t, dx, dy);
             _wheel.Children.Add(t);
         }
-    }
-
-    /// <summary>Undo and redo's icons on the band's middle (SatR) at their bearings: the left-hand ones, or
-    /// their mirror images on a right-hand dock. Two canvas offsets; called from PlaceAt.</summary>
-    private void PlaceSatellites()
-    {
-        var u = Polar(DialRing.SatBearing(UndoMid, _satRight), SatR);
-        var r = Polar(DialRing.SatBearing(RedoMid, _satRight), SatR);
-        PlaceBox(_undoArt, u.X, u.Y, SatSize);
-        PlaceBox(_redoArt, r.X, r.Y, SatSize);
     }
 
     /// <summary>A square box centred at (dx, dy) from the wheel's centre.</summary>
@@ -1840,37 +1804,16 @@ public sealed class ToolWheel
 
     /// <summary>The eight slot ids. An empty persisted list means "use the spec
     /// defaults", so an existing library.json costs nothing until the user
-    /// actually customises the dial.</summary>
+    /// actually customises the dial. Saved 10-slot settings load as 8 (slots 0..7
+    /// kept in order; anything saved in the two removed 9 o'clock slots is dropped
+    /// without error, owner ruling 2026-11-25).</summary>
     private string[] ResolveSlots()
     {
         var lib = _h.Library();
         var stored = lib.WheelSlots;
-        string[] outp;
-        if (stored.Count == 0) outp = DefaultSlots(lib);
-        else if (stored.Count == Slots)
-        {
-            outp = new string[Slots];
-            for (int i = 0; i < Slots; i++) outp[i] = stored[i] ?? "";
-        }
-        else
-        {
-            // MIGRATION. The dial used to have TEN sectors and the spec now says
-            // eight. Undo and redo are satellites in the new shape (§1.6), so
-            // dropping those two from a ten-slot list is usually the whole
-            // difference - and it keeps the user's own tools in their own order,
-            // which is the only part of the layout muscle memory cares about.
-            var kept = new List<string>();
-            foreach (var s in stored)
-            {
-                if (kept.Count >= Slots) break;
-                if (string.IsNullOrEmpty(s)) { kept.Add(""); continue; }
-                if (s is KindCmd + "Undo" or KindCmd + "Redo") continue;
-                kept.Add(s);
-            }
-            var fill = DefaultSlots(lib);
-            outp = new string[Slots];
-            for (int i = 0; i < Slots; i++) outp[i] = i < kept.Count ? kept[i] : fill[i];
-        }
+        var outp = stored.Count == 0
+            ? DefaultSlots(lib)
+            : DialRing.ResolveStoredSlots(stored, stored.Count < Slots ? DefaultSlots(lib) : Array.Empty<string>());
         // A deleted preset empties its slot - it never reflows, because muscle
         // memory is the whole payoff.
         for (int i = 0; i < Slots; i++)
@@ -1879,15 +1822,9 @@ public sealed class ToolWheel
         return outp;
     }
 
-    /// <summary>§1.3's reference order, clockwise from sector 0 (up-and-left):
-    /// pen, smudge, eraser, selection, pen, pen, text, marker. Quill has no
-    /// smudge tool, so that sector carries the pencil - the reference's own
-    /// grainy-silhouette slot - and the fill tool takes the spare.
-    ///
-    /// <para>11.2 item 11 adds two more. They are deliberately EMPTY: the user
-    /// was offered the eyedropper, the ruler and the mix tool pre-placed here
-    /// and chose blank instead, so the two new cells carry a + and wait to be
-    /// assigned, exactly as the reference shows an unassigned cell.</para></summary>
+    /// <summary>§1.3's reference order, clockwise from slot 0 (up-and-left):
+    /// pen, smudge (pencil), eraser, selection, pen, pen, text, marker. The two
+    /// 9 o'clock segments are Undo and Redo (owner ruling 2026-11-25).</summary>
     private string[] DefaultSlots(Library lib)
     {
         var s = new string[Slots];
@@ -1899,8 +1836,6 @@ public sealed class ToolWheel
         s[5] = KindPen + EnsurePen(lib, PenType.FeltTip, "Felt-tip", "#D97757", 5f);
         s[6] = KindTool + "Text";
         s[7] = KindPen + EnsurePen(lib, PenType.Marker, "Marker", "#141413", 8f);
-        s[8] = "";
-        s[9] = "";
         return s;
     }
 
@@ -2021,23 +1956,20 @@ public sealed class ToolWheel
             return (Zone.Hub, -1);
         }
 
-        int slot = (int)Math.Round(Norm360(b - Sector0) / Span) % Slots;
-        if (r <= RingOut + 2) return (Zone.Sector, slot);
-        // Beyond the ring is the RIM, 18.6 DIP deep. §60.18: undo and redo are two
-        // pressable spans of it (SatHalf degrees either side of UndoMid / RedoMid, on
-        // the left of the dial, mirrored when the dial is docked right), and the rest
-        // of the rim is 17.17's GRIP - see the Zone.Grip case in OnPressed for why the
-        // rim is what moves the dial. Nothing pops out any more, so no slice has a rim
-        // of its own.
-        if (r <= PopOut + 2)
+        if (r <= RingOut + 2)
         {
-            switch (DialRing.SatHit(b, UndoMid, RedoMid, SatHalf, _satRight))
+            var hit = DialRing.RingHit(b, _onRight);
+            return hit.Kind switch
             {
-                case DialRing.SatZone.Undo: return (Zone.Undo, -1);
-                case DialRing.SatZone.Redo: return (Zone.Redo, -1);
-            }
-            return (Zone.Grip, -1);
+                DialRing.SegmentKind.Undo => (Zone.Undo, -1),
+                DialRing.SegmentKind.Redo => (Zone.Redo, -1),
+                _ => (Zone.Sector, hit.Slot),
+            };
         }
+        // Beyond the ring is the RIM, 18.6 DIP deep: plain grip all the way round
+        // (owner ruling 2026-11-25: Undo and Redo moved into the ring; outer-rim
+        // satellites and pressable rim arcs are gone).
+        if (r <= PopOut + 2) return (Zone.Grip, -1);
         return (Zone.None, -1);
     }
 
@@ -2121,28 +2053,19 @@ public sealed class ToolWheel
 
         // ---- 17.17: WHAT IS DRAGGED ------------------------------------
         //
-        // The rim. The band between the ring's outer edge and PopOut, everywhere
-        // except under the two icons undo and redo hold (§60.18).
+        // The rim: the unbroken band between the ring's outer edge and PopOut
+        // (owner ruling 2026-11-25: Undo and Redo moved into the ring, so the
+        // whole rim is plain grip again).
         //
         // The section names the two candidates it expects and rules both out:
-        // the ring "would fight the ring's own controls" - all ten sectors are
-        // live and one of them is a press away from switching tool - and the hub
-        // "would fight the colour dot". The hub is in fact WORSE than that reads:
-        // its four other quadrants are size, opacity, stability and the undo /
-        // redo pair, and three of those already interpret a DRAG as a scrub, so a
-        // drag begun there would have to be taken away from a gesture that exists.
+        // the ring "would fight the ring's own controls" - all ten segments are
+        // live (eight tool slots plus Undo and Redo) - and the hub
+        // "would fight the colour dot".
         //
-        // The rim is the one part of the dial no control owns. Aim has always
-        // returned nothing for it, OnPressed has always refused to claim it -
-        // "the empty band: never claim it" - and it rings the dial, so it can be
-        // grabbed from whichever side happens to face the middle of the screen.
-        //
-        // It is 18.6 DIP deep (RingOut 98 to PopOut 116.6, plus the 2 DIP of
-        // slop Aim already allows either side), 20.5 in touch mode, and BROKEN
-        // for the two 20 degree spans undo and redo hold (§60.18). That is a small target
-        // and it is worth saying so plainly rather than discovering it - but the
-        // landing is a SNAP, so unlike a free drag it needs no precision at all
-        // once it has started: the grab is the only accurate part of the gesture.
+        // The rim is the one part of the dial no control owns. It rings the dial
+        // continuously (18.6 DIP deep, RingOut 98 to PopOut 116.6, plus Aim's 2 DIP
+        // slop; 20.5 in touch mode), so it can be grabbed from any angle, and the
+        // landing is a SNAP onto the nearest of the eight docks.
         //
         // The shield is deliberately NOT widened to make it bigger. It already
         // swallows presses inside PopOut, and every DIP added to it is a DIP of

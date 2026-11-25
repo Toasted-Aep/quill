@@ -744,7 +744,7 @@ public class Library
     // rides settings.json; Controls/DialSize.FromStored reads it back through a
     // clamp, so a hand-edited 0, a negative or 400 can never size the dial.
     public double DialScale { get; set; } = 1.0;
-    // Which ten tools occupy the dial's outer ring, as "pen:<guid>",
+    // Which eight tools occupy the dial's tool slots, as "pen:<guid>",
     // "tool:<tag>", "cmd:<name>" or "" for an empty slot. EMPTY means "use the
     // defaults": the list is only written once the user actually customises the
     // dial, so an untouched library gains nothing at all.
