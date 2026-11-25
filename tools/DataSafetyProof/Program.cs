@@ -1869,6 +1869,14 @@ Run("pins", () =>
           main.Contains("PrimaryButtonText = Loc.T(proceedKey),\n                CloseButtonText = Loc.T(stayKey),\n                DefaultButton = ContentDialogButton.Close,") &&
           main.Contains("onStay: () => Surface.FocusUnflushableTextBox()") &&
           main.Contains("_sessionEnding = true;"));
+    Check("pin 20.10 (gallery stay): GateLeaveCurrentPageAsync onStay closes the gallery if visible before focusing the unflushable text box, and every gallery leave route goes through GateLeaveCurrentPageAsync",
+          main.Contains("onStay: () =>\n            {\n                if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();\n                Surface.FocusUnflushableTextBox();\n            }") &&
+          main.Contains("var res = await OpenNotebookAsync(nb);\n            if (res == LeavePageResult.Stay) return;") &&
+          main.Contains("var res = await SwitchToPageUserAsync(nb, sec, pg, beforeSwitch: BuildTree);\n            if (res == LeavePageResult.Stay) return;") &&
+          main.Contains("var res = await SwitchToPageUserAsync(target.nb, target.sec!, target.pg);\n                if (res == LeavePageResult.Stay) return;") &&
+          main.Contains("var res = await SwitchToPageUserAsync(nb!, sec!, pg, beforeSwitch: BuildTree);\n        if (res == LeavePageResult.Stay) return;") &&
+          main.Contains("if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var pg = NewPage(name);"));
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
           main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",

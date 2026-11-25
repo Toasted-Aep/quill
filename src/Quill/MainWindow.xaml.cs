@@ -4776,7 +4776,11 @@ public sealed partial class MainWindow : Window
                 PageLeaveClosePolicy.LeaveStayKey,
                 PageLeaveClosePolicy.LeaveGoKey),
             markPageTold: id => _textFlushNotice.MarkPageTold(id),
-            onStay: () => Surface.FocusUnflushableTextBox());
+            onStay: () =>
+            {
+                if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+                Surface.FocusUnflushableTextBox();
+            });
     }
 
     private async Task<bool> ConfirmLeaveForDeleteAsync(object? target)

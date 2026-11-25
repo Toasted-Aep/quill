@@ -814,7 +814,11 @@ internal static class MemberPins
                 PageLeaveClosePolicy.LeaveStayKey,
                 PageLeaveClosePolicy.LeaveGoKey),
             markPageTold: id => _textFlushNotice.MarkPageTold(id),
-            onStay: () => Surface.FocusUnflushableTextBox());
+            onStay: () =>
+            {
+                if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+                Surface.FocusUnflushableTextBox();
+            });
     }
 """),
         new Pin("MainWindow.ConfirmLeaveForDeleteAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<bool> ConfirmLeaveForDeleteAsync(object? target)", """
@@ -913,7 +917,7 @@ internal static class MemberPins
         else ExportNotebookVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
     }
 """, true),
-        new FragmentPin("MainWindow.MakePageChip chip.Click (Stay keeps the gallery; same page just closes it)", "src/Quill/MainWindow.xaml.cs", "private FrameworkElement MakePageChip(Notebook nb, Section sec, NotePage pg, Brush bg, Brush ink)", """
+        new FragmentPin("MainWindow.MakePageChip chip.Click (Stay closes gallery via GateLeaveCurrentPageAsync and skips MorphCardToPage; same page just closes it)", "src/Quill/MainWindow.xaml.cs", "private FrameworkElement MakePageChip(Notebook nb, Section sec, NotePage pg, Brush bg, Brush ink)", """
         chip.Click += async (_, _) =>
         {
             var from = BoundsInCanvas(chip);
@@ -924,7 +928,7 @@ internal static class MemberPins
                 MorphCardToPage(from, ColorUtil.Parse(nb.Color));
         };
 """, false),
-        new FragmentPin("MainWindow.BuildRecentsRow chip.Click (Stay keeps the gallery; same page just closes it)", "src/Quill/MainWindow.xaml.cs", "private void BuildRecentsRow()", """
+        new FragmentPin("MainWindow.BuildRecentsRow chip.Click (Stay closes gallery via GateLeaveCurrentPageAsync; same page just closes it)", "src/Quill/MainWindow.xaml.cs", "private void BuildRecentsRow()", """
             chip.Click += async (_, _) =>
             {
                 var res = await SwitchToPageUserAsync(target.nb, target.sec!, target.pg);
