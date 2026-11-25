@@ -1022,13 +1022,20 @@ internal static class MemberPins
         _textFlushNotice.ClearDepartureTokens();
         _curNb = nb;
 """, false),
-        new FragmentPin("MainWindow.SearchResult_Click (a hit on the open page does nothing; another page asks first)", "src/Quill/MainWindow.xaml.cs", "private async void SearchResult_Click(object sender, ItemClickEventArgs e)", """
+        new FragmentPin("MainWindow.SearchResult_Click (a hit on the open page only puts the flyout and gallery away; another page asks first; Stay hides the flyout)", "src/Quill/MainWindow.xaml.cs", "private async void SearchResult_Click(object sender, ItemClickEventArgs e)", """
         if (e.ClickedItem is not SearchHit hit) return;
         if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, hit.Page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+        {
+            SearchBtn.Flyout?.Hide();
+            if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
             return;
+        }
         if (!await EnsureUnlockedAsync(hit.Nb)) return;
         if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)
+        {
+            SearchBtn.Flyout?.Hide();
             return;
+        }
 """, false),
         new FragmentPin("MainWindow.GalleryContinue_Click (Continue on the open page only closes the gallery; another page asks first)", "src/Quill/MainWindow.xaml.cs", "private async void GalleryContinue_Click(object sender, RoutedEventArgs e)", """
     private async void GalleryContinue_Click(object sender, RoutedEventArgs e)
