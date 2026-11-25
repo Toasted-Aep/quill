@@ -821,6 +821,46 @@ internal static class MemberPins
             });
     }
 """),
+        new Pin("MainWindow.SearchResult_Click", "src/Quill/MainWindow.xaml.cs", "private async void SearchResult_Click(object sender, ItemClickEventArgs e)", """
+    private async void SearchResult_Click(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not SearchHit hit) return;
+        if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, hit.Page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+        {
+            // the page is already open: just put the gallery and the flyout away, no reload
+            SearchBtn.Flyout?.Hide();
+            if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+            return;
+        }
+        if (!await EnsureUnlockedAsync(hit.Nb)) return;
+        if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)
+        {
+            SearchBtn.Flyout?.Hide();   // Stay: the gallery close already happened in onStay
+            return;
+        }
+
+        // the search flyout is anchored to the gallery's button when the gallery is up: put both away
+        // BEFORE the jump so the page is on screen when it centres
+        SearchBtn.Flyout?.Hide();
+        if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+
+        // jump to the exact spot the text was found (#46)
+        try
+        {
+            if (hit.TextHit != null)
+            {
+                Surface.CenterOnWorld(hit.TextHit.X + hit.TextHit.Width / 2, hit.TextHit.Y + 30);
+            }
+            else if (hit.OcrHit)
+            {
+                var rect = await FindInkWordRectAsync(hit.Page, hit.Query);
+                if (rect is Rect r)
+                    Surface.CenterOnWorld(r.X + r.Width / 2, r.Y + r.Height / 2);
+            }
+        }
+        catch { /* navigation is best-effort */ }
+    }
+"""),
         new Pin("MainWindow.ConfirmLeaveForDeleteAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<bool> ConfirmLeaveForDeleteAsync(object? target)", """
     private async Task<bool> ConfirmLeaveForDeleteAsync(object? target)
     {

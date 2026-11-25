@@ -5275,10 +5275,23 @@ public sealed partial class MainWindow : Window
     {
         if (e.ClickedItem is not SearchHit hit) return;
         if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, hit.Page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+        {
+            // the page is already open: just put the gallery and the flyout away, no reload
+            SearchBtn.Flyout?.Hide();
+            if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
             return;
+        }
         if (!await EnsureUnlockedAsync(hit.Nb)) return;
         if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)
+        {
+            SearchBtn.Flyout?.Hide();   // Stay: the gallery close already happened in onStay
             return;
+        }
+
+        // the search flyout is anchored to the gallery's button when the gallery is up: put both away
+        // BEFORE the jump so the page is on screen when it centres
+        SearchBtn.Flyout?.Hide();
+        if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
 
         // jump to the exact spot the text was found (#46)
         try

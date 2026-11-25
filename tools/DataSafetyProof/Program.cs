@@ -1877,6 +1877,11 @@ Run("pins", () =>
           main.Contains("var res = await SwitchToPageUserAsync(nb!, sec!, pg, beforeSwitch: BuildTree);\n        if (res == LeavePageResult.Stay) return;") &&
           main.Contains("if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)") &&
           main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var pg = NewPage(name);"));
+    Check("pin 20.10 (gallery search): SearchResult_Click hides the search flyout and calls CloseGallery() when the gallery is visible on the already-open (Nothing) path and on the Proceed path, the Proceed path before the jump-to-hit code; Stay hides the flyout only",
+          main.Contains("== LeavePageDecision.Nothing)\n        {\n            // the page is already open: just put the gallery and the flyout away, no reload\n            SearchBtn.Flyout?.Hide();\n            if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();\n            return;\n        }") &&
+          main.Contains("!= LeavePageResult.Proceed)\n        {\n            SearchBtn.Flyout?.Hide();   // Stay: the gallery close already happened in onStay\n            return;\n        }") &&
+          main.IndexOf("SearchBtn.Flyout?.Hide();\n        if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();\n\n        // jump to the exact spot", StringComparison.Ordinal) is int jp && jp > 0 &&
+          main.IndexOf("// jump to the exact spot the text was found (#46)", StringComparison.Ordinal) > jp);
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
           main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
