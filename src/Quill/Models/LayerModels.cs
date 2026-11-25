@@ -966,10 +966,17 @@ public static class LayerPick
     /// erase leaves alone, in every eraser mode and style, and for shapes.
     ///
     /// <para>No lock and no scope, as before: the eraser has never asked
-    /// either, and the ruling is about visibility only. Oil paint is not an
-    /// element and not on a layer (58.2), so it is not asked here.</para>
+    /// either, and the ruling is about visibility only — with the single
+    /// 2026-11-24 exception below (<see cref="SparedByEraser"/>). Oil paint is
+    /// not an element and not on a layer (58.2), so it is not asked here.</para>
     /// </summary>
     public static bool Erasable(DrawPlan plan, int layerKey) => plan.IsDrawn(layerKey);
+
+    /// <summary>Owner ruling 2026-11-24 (exception to CONCEPTS-REF 58.11.5):
+    /// the eraser spares pictures and padlocked tables. Unlocked tables and all
+    /// other drawn shapes (and ink over a padlocked table) are still erased.</summary>
+    public static bool SparedByEraser(ShapeElement shape)
+        => shape.Kind == ShapeKind.Image || (shape.Kind == ShapeKind.Table && shape.Locked);
 }
 
 /// <summary>

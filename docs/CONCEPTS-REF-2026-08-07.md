@@ -13064,7 +13064,15 @@ goes through `LayerPick.Topmost`, which tests `IsDrawn` first. So the preview
 can name a stroke exactly when the erase would remove it (checked, 58.11.10).
 Oil paint is not on a layer (58.2) and is still rubbed as before, whatever
 the active layer's visibility. The eraser still asks no lock and no scope, as
-it never has.
+it never has — with one exception:
+
+- **Owner ruling (2026-11-24) — padlocked tables:** the eraser spares a
+  padlocked table (`ShapeKind.Table && sh.Locked`, checked by
+  `LayerPick.SparedByEraser`), just as it spares pictures (`ShapeKind.Image`).
+  Ink over the table is still erased; the table shape and its cells are not
+  removed. An unlocked table is erased as before, and every other locked shape
+  or stroke is still erased without asking the padlock. Split and Header row
+  stay allowed on a padlocked table.
 
 #### 58.11.6 R4 — undo mid-stroke cancels the stroke and touches no history
 

@@ -86,6 +86,11 @@ internal static class SourceCheck
         const string anyLockedPin = "private bool AnyLocked => _selected.Any(s => s.Locked) || _selShapes.Any(s => s.Locked) || _selTexts.Any(t => LayerPick.IsTextLocked(_page, t)) || (_activeShape?.Locked ?? false);";
         if (CountOccurrences(norm, anyLockedPin) != 1)
             fails.Add("anyLocked:pin-missing");
+        string? eraseBody = MethodBodyNormalised(inkSurface, "private void EraseAt(Vector2 from, Vector2 to)", out string? err);
+        if (eraseBody == null)
+            fails.Add("eraseAt:" + (err ?? "not-found"));
+        else if (CountOccurrences(eraseBody, "if (LayerPick.SparedByEraser(sh)) continue; if (sh.Kind == ShapeKind.Image) continue;") != 1)
+            fails.Add("eraseAt:spared-pin-missing");
         return fails;
     }
 

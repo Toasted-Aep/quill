@@ -3548,12 +3548,14 @@ public sealed class InkSurface : UserControl
         // via LayerPick.Topmost) already refuses on. So the preview and the
         // erase agree. Paint is not layered (58.2) and is rubbed as before.
         var plan = CurrentDrawPlan(_page);
-        // shapes are erased whole in either mode — but images are never erased
-        // (move/delete them with the selection tools instead)
+        // shapes are erased whole in either mode — but images and padlocked tables
+        // are never erased (move/delete them with the selection tools instead;
+        // owner ruling 2026-11-24, exception to CONCEPTS-REF 58.11.5)
         for (int i = _page.Shapes.Count - 1; i >= 0; i--)
         {
             var sh = _page.Shapes[i];
             if (shCand != null && !shCand.Contains(sh)) continue;
+            if (LayerPick.SparedByEraser(sh)) continue;
             if (sh.Kind == ShapeKind.Image) continue;
             if (!LayerPick.Erasable(plan, sh.LayerKey)) continue;
             float tolS = sh.Size + 8f;

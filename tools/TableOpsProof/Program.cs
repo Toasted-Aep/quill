@@ -1747,6 +1747,22 @@ internal static class Program
             Check("[9c] B3/M1: InkSurface AnyLocked/DeleteSelection/drag/scale and all 6 MainWindow DeleteSelection/Cut callers honour padlocked cells and show 'The selection is locked'",
                 propFails.Count == 0 && mwFails.Count == 0, string.Join("; ", propFails.Concat(mwFails)));
         }
+
+        // ---------------- 9d: Eraser ruling (2026-11-24) — eraser spares padlocked tables, erases unlocked tables and other locked shapes ----------------
+        {
+            var lockedTable = new ShapeElement { Kind = ShapeKind.Table, Locked = true };
+            var unlockedTable = new ShapeElement { Kind = ShapeKind.Table, Locked = false };
+            var imgUnlocked = new ShapeElement { Kind = ShapeKind.Image, Locked = false };
+            var imgLocked = new ShapeElement { Kind = ShapeKind.Image, Locked = true };
+            var lockedRect = new ShapeElement { Kind = ShapeKind.Rect, Locked = true };
+            Check("[9d] Eraser ruling: LayerPick.SparedByEraser spares padlocked tables and images, while unlocked tables and other locked shapes remain erasable",
+                LayerPick.SparedByEraser(lockedTable) &&
+                !LayerPick.SparedByEraser(unlockedTable) &&
+                LayerPick.SparedByEraser(imgUnlocked) &&
+                LayerPick.SparedByEraser(imgLocked) &&
+                !LayerPick.SparedByEraser(lockedRect),
+                $"lt={LayerPick.SparedByEraser(lockedTable)} ut={LayerPick.SparedByEraser(unlockedTable)} lr={LayerPick.SparedByEraser(lockedRect)}");
+        }
     }
 
 
