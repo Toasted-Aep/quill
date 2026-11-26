@@ -54,8 +54,11 @@ int boxTrims = Regex.Matches(trimCode, @"= TrimTrailingEmptyParagraphs\(doc\);")
 bool latchRead = inkCode.Contains("_trimRefused.TryGetValue(id, out string? refusedLive);", StringComparison.Ordinal)
                  && inkCode.Contains("ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);", StringComparison.Ordinal);
 bool latchKept = inkCode.Contains("else _trimRefused[id] = refusedLive;", StringComparison.Ordinal);
-int rebuildAt = inkCode.IndexOf("public void RebuildTextLayer()", StringComparison.Ordinal);
-int rebuildFlush = rebuildAt < 0 ? -1 : inkCode.IndexOf("FlushTexts(releasing: true);", rebuildAt, StringComparison.Ordinal);
+int rebuildAt = inkCode.IndexOf("private void RebuildTextLayer(bool notifyFlushOutcome, bool forceTeardown)", StringComparison.Ordinal);
+if (rebuildAt < 0) rebuildAt = inkCode.IndexOf("private void RebuildTextLayer(bool notifyFlushOutcome)", StringComparison.Ordinal);
+if (rebuildAt < 0) rebuildAt = inkCode.IndexOf("public void RebuildTextLayer()", StringComparison.Ordinal);
+int rebuildFlush = rebuildAt < 0 ? -1 : inkCode.IndexOf("FlushTextsGuarded(releasing: true", rebuildAt, StringComparison.Ordinal);
+if (rebuildFlush < 0 && rebuildAt >= 0) rebuildFlush = inkCode.IndexOf("FlushTexts(releasing: true);", rebuildAt, StringComparison.Ordinal);
 int rebuildClear = rebuildAt < 0 ? -1 : inkCode.IndexOf("_trimRefused.Clear();", rebuildAt, StringComparison.Ordinal);
 bool clearAfterFlush = rebuildFlush > rebuildAt && rebuildClear > rebuildFlush;
 // 59.41 (round 6): the same hand-over for the model's pre-edit text, which is

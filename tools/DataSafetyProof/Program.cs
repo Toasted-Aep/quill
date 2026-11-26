@@ -59,6 +59,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Quill.Models;
 using Quill.Services;
+using Quill.Tools;
 
 int failures = 0;
 var log = new List<string>();
@@ -277,6 +278,13 @@ Run("f10 in flight", () =>
     lock (events) events.Clear();
     LibraryStore.Save(lib);
     LibraryStore.Flush();
+    // Round 4c: the writer thread may raise the closing "false" a moment after Flush returns; on a busy PC
+    // (other builds running) the unguarded read saw only "true". Wait up to 3 s for the pair; the ORDER is what is proved.
+    for (int waited = 0; waited < 300; waited++)
+    {
+        lock (events) { if (events.Count >= 2) break; }
+        Thread.Sleep(10);
+    }
     lock (events) Check("f10: an ordinary save raises the same pair", events.SequenceEqual(new[] { true, false }), string.Join(",", events));
     LibraryStore.WriteInFlightChanged -= Handler;
 });
@@ -1651,7 +1659,10 @@ Run("pins", () =>
     Check("pin f10: ScheduleSave asks AutosavePolicy.NextDelay and keeps the oldest pending change",
           main.Contains("AutosavePolicy.NextDelay(") && main.Contains("_pendingSinceTs ??= now;"));
     Check("pin f10: ...SaveNow clears it only after LibraryStore.Save(_library)",
-          main.Contains("LibraryStore.Save(_library);\n        _pendingSinceTs = null;"));
+          main.Contains("LibraryStore.Save(_library)") &&
+          main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("_pendingSinceTs = null;", StringComparison.Ordinal));
+    Check("pin 20.10: SaveNow uses TextFlushSafety.FlushAndSave",
+          main.Contains("TextFlushSafety.FlushAndSave(\n            () => Surface.FlushTexts(releasing),\n            () => LibraryStore.Save(_library),"));
     Check("pin f10: the subclass forwards to DefSubclassProc (so another hook still sees the messages)",
           hook.Contains("return DefSubclassProc(hWnd, msg, wParam, lParam);") && hook.Contains("SetWindowSubclass(hwnd, _proc,"));
     Check("pin f10: the window hands both messages to SessionEnd.Decide",
@@ -1673,16 +1684,16 @@ Run("pins", () =>
     int sc0 = main.IndexOf("case SessionEndAction.SaveLibrary:", StringComparison.Ordinal);
     int sc1 = sc0 < 0 ? -1 : main.IndexOf("break;", sc0, StringComparison.Ordinal);
     string saveCase = sc0 < 0 || sc1 < 0 ? "" : main.Substring(sc0, sc1 - sc0);
-    Check("pin f10: WM_QUERYENDSESSION saves and flushes, and does NOT stop a recording (the session may still be cancelled)",
-          saveCase.Contains("SaveNow();") && saveCase.Contains("LibraryStore.Flush();") && !saveCase.Contains("CommitRecordingForShutdown"), saveCase.Length + " chars");
+    Check("pin f10: WM_QUERYENDSESSION saves (with notice suppressed) and flushes, and does NOT stop a recording (the session may still be cancelled)",
+          saveCase.Contains("SaveNow(allowNotice: false);") && saveCase.Contains("LibraryStore.Flush();") && !saveCase.Contains("CommitRecordingForShutdown"), saveCase.Length + " chars");
     int ec0 = main.IndexOf("case SessionEndAction.EndSession:", StringComparison.Ordinal);
     int ec1 = ec0 < 0 ? -1 : main.IndexOf("break;", ec0, StringComparison.Ordinal);
     string endCase = ec0 < 0 || ec1 < 0 ? "" : main.Substring(ec0, ec1 - ec0);
     int ecCommit = endCase.IndexOf("CommitRecordingForShutdown(2000);", StringComparison.Ordinal);
-    int ecSave = endCase.IndexOf("SaveNow();", StringComparison.Ordinal);
+    int ecSave = endCase.IndexOf("SaveNow(allowNotice: false);", StringComparison.Ordinal);
     int ecFlush = endCase.IndexOf("LibraryStore.Flush();", StringComparison.Ordinal);
-    Check("pin f10 (W1): WM_ENDSESSION (session ending) finishes a running recording FIRST, then saves what is unsaved, then flushes",
-          ecCommit >= 0 && ecSave > ecCommit && ecFlush > ecSave && endCase.Contains("if (_pendingSinceTs != null) SaveNow();"),
+    Check("pin f10 (W1): WM_ENDSESSION (session ending) finishes a running recording FIRST, then saves what is unsaved (with notice suppressed), then flushes",
+          ecCommit >= 0 && ecSave > ecCommit && ecFlush > ecSave && endCase.Contains("if (_pendingSinceTs != null) SaveNow(allowNotice: false);"),
           $"commit {ecCommit}, save {ecSave}, flush {ecFlush}");
     Check("pin f10 (W1): ...the recording commit is bounded (2000 ms) and can never throw out of the message handler",
           main.Contains("private void CommitRecordingForShutdown(int timeoutMs)") && main.Contains("if (!stop.Wait(timeoutMs))") &&
@@ -1707,9 +1718,170 @@ Run("pins", () =>
 
     // finding 11
     int c = main.IndexOf("CommitRecordingForShutdown(4000);", StringComparison.Ordinal);
-    int s = main.IndexOf("SaveNow(releasing: true);", Math.Max(c, 0), StringComparison.Ordinal);
+    int s = main.IndexOf("SaveNow(releasing: true, allowNotice: false);", Math.Max(c, 0), StringComparison.Ordinal);
     Check("pin f11: the Closed handler commits the recording BEFORE the close save, in the same handler",
           c > 0 && s > c && !main.Substring(c, s - c).Contains("Closed +="), $"commit at {c}, save at {s}");
+
+    // audit 20.10 fix round (B2 / B3 pins & .resw key presence)
+    string ink = Src("src", "Quill", "Controls", "InkSurface.cs");
+    Check("pin 20.10 (B2): InkSurface.FlushTexts iterates every box via TextFlushSafety.FlushAll",
+          ink.Contains("TextFlushSafety.FlushAll(_textUi, entry =>"));
+    Check("pin 20.10 (B3 / R3 / R4): NotifyTextFlushOutcome passes WriteError to RecordOutcome, drives StatusLineQueue, and ReportStorageProblems latches only when shown or queued",
+          main.Contains("_textFlushNotice.RecordOutcome(\n            pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd, writeErrorActive)") &&
+          main.Contains("TextFlushNoticePolicy.DispatchNotice(") &&
+          main.Contains("_textFlushNotice.RecordNoticeShown(pageId, now);") &&
+          main.Contains("_textFlushNotice.RecordStoppedShown(pageId, now);") &&
+          main.Contains("var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);") &&
+          main.Contains("if (rn != null && rn != _shownRepair && ShowProblem(rn.Replace(\"\\n\", \" \")))\n            _shownRepair = rn;") &&
+          main.Contains("ShowWriteError(we.Replace(\"\\n\", \" \"))") &&
+          main.Contains("if (cw != null && cw != _shownConflict && ShowProblem(cw.Replace(\"\\n\", \" \")))\n            _shownConflict = cw;") &&
+          main.Contains("_statusQueue.Clear();"));
+    foreach (var (lang, expectedStopped) in new[]
+    {
+        ("en-US", "Stopped: some text on this page could not be saved. Nothing on screen was changed."),
+        ("tr", "Durduruldu: bu sayfadaki baz\u0131 metinler kaydedilemedi. Ekranda hi\u00e7bir \u015fey de\u011fi\u015ftirilmedi."),
+        ("it", "Interrotto: non \u00e8 stato possibile salvare parte del testo in questa pagina. Sullo schermo non \u00e8 cambiato nulla."),
+    })
+    {
+        string resw = Src("src", "Quill", "Strings", lang, "Resources.resw");
+        bool hasFailed = resw.Contains("<data name=\"Status.TextFlushFailed\" xml:space=\"preserve\">");
+        bool hasStopped = resw.Contains($"<data name=\"Status.TextFlushStopped\" xml:space=\"preserve\">\n    <value>{expectedStopped}</value>");
+        Check($"pin 20.10 (B3): {lang} Resources.resw contains Status.TextFlushFailed", hasFailed);
+        Check($"pin 20.10 (R2): {lang} Resources.resw contains Status.TextFlushStopped with owner-approved wording", hasStopped);
+    }
+    // audit 20.10 fix rounds 2-4a (RunForeignMerge, RebuildTextLayer, abort-on-fail callers, R2 Stopped, Minor 3 & Minor 4)
+    Check("pin 20.10 (round 4a): MainWindow wires Surface.TextFlushOutcome and Surface.TextFlushStopped",
+          main.Contains("Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);") &&
+          main.Contains("Surface.TextFlushStopped += pageId => NotifyTextFlushStopped(pageId);"));
+    Check("pin 20.10 (round 4a): InkSurface.LoadPage forces teardown without notice and RebuildTextLayer checks ShouldProceed with stopOnFail: !forceTeardown",
+          ink.Contains("RebuildTextLayer(notifyFlushOutcome: false, forceTeardown: true);") &&
+          ink.Contains("var op = forceTeardown ? TextFlushOp.SaveOrForcedReload : TextFlushOp.InPageRebuildOrSnapshot;") &&
+          ink.Contains("if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome, stopOnFail: !forceTeardown))) return;"));
+    static int CountOccurrences(string text, string needle)
+    {
+        int n = 0;
+        for (int i = text.IndexOf(needle, StringComparison.Ordinal); i >= 0; i = text.IndexOf(needle, i + needle.Length, StringComparison.Ordinal)) n++;
+        return n;
+    }
+    // In MainWindow.xaml.cs only SaveNow, TryFlushSurfaceTexts, and changeBtn.Click call Surface.FlushTexts( directly (3 total).
+    // In InkSurface.cs only FlushTexts() forwarding (2 occurrences on one line), FlushTexts(bool) declaration, and FlushTextsGuarded call FlushTexts( directly (4 total).
+    Check("pin 20.10 (round 2): MainWindow.xaml.cs has no unguarded Surface.FlushTexts calls outside TextFlushSafety wrappers",
+          CountOccurrences(main, "Surface.FlushTexts(") == 3 &&
+          main.Contains("() => Surface.FlushTexts(releasing),\n            () => LibraryStore.Save(_library),") &&
+          main.Contains("() => Surface.FlushTexts(releasing),\n            ex => LibraryStore.LogProblemOnce(") &&
+          main.Contains("() => Surface.FlushTexts(),\n                () => LibraryStore.SetDataFolder(f, _library),"));
+    Check("pin 20.10 (round 2): InkSurface.cs has no direct FlushTexts calls outside FlushTextsGuarded",
+          CountOccurrences(ink, "FlushTexts(") == 4 &&
+          ink.Contains("public void FlushTexts() => FlushTexts(releasing: false);") &&
+          ink.Contains("public void FlushTexts(bool releasing)") &&
+          ink.Contains("() => FlushTexts(releasing),"));
+    Check("pin 20.10 (round 4a / R3_A09-A17): InkSurface.cs uses exact negated ShouldProceed + return guards with stopOnFail: true on all 18 in-page mutating callers, BuildVectorPageAsync, RebuildTextLayer, and TryFlushForExport, leaving exactly 5 bare FlushTextsGuarded() calls",
+          CountOccurrences(ink, "FlushTextsGuarded(") == 27 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;") == 13 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;") == 3 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { _rotating = false; return; }") == 1 &&
+          CountOccurrences(ink, "if (texts.Count > 0 && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return;") == 1 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, FlushTextsGuarded(stopOnFail: true))) return null;") == 1 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome, stopOnFail: !forceTeardown))) return;") == 1 &&
+          CountOccurrences(ink, "public bool TryFlushForExport() => FlushTextsGuarded(stopOnFail: true);") == 1 &&
+          CountOccurrences(ink, "FlushTextsGuarded();") == 5);
+    string exportWin = Src("src", "Quill", "Controls", "ExportWindow.cs");
+    Check("pin 20.10 (round 4a / R3_A18 / R2): MainWindow (2 export-vector guards) and ExportWindow (0 raw FlushTexts, 3 TryFlushForExport guards, serious Export failed) abort cleanly with Status.TextFlushStopped",
+          CountOccurrences(main, "if (vpages == null) return;") == 3 &&
+          CountOccurrences(main, "if (ctx == null) return;") == 4 &&
+          CountOccurrences(main, "!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts(\"export vector\", stopOnFail: true))") == 2 &&
+          CountOccurrences(exportWin, "if (vps == null) return;") == 2 &&
+          CountOccurrences(exportWin, "FlushTexts(") == 0 &&
+          CountOccurrences(exportWin, "ShouldProceed(TextFlushOp.ExportOrAiSwitch,") == 3 &&
+          exportWin.Contains("_h.StatusProblem(\"Export failed: \" + ex.Message);"));
+    Check("pin 20.10 (round 4a / Minor 4): every MainWindow caller of Surface.DeleteSelection() and Surface.CopySelection() checks the bool return and stops on false",
+          CountOccurrences(main, "Surface.DeleteSelection()") == 6 &&
+          CountOccurrences(main, "if (!Surface.DeleteSelection())") == 6 &&
+          CountOccurrences(main, "Surface.CopySelection()") == 4 &&
+          CountOccurrences(main, "if (!Surface.CopySelection())") == 4);
+    // audit 20.10 round 4b (L1 leave-page ask, L2 same-page no-op, L3 close-window ask, resw wording, structure pins)
+    foreach (var (lang, lTitle, lBody, lStay, lLeave, cTitle, cBody, cStay, cClose) in new[]
+    {
+        ("en-US",
+         "Some text could not be saved",
+         "One text box on this page could not be saved. If you leave now, what you typed in it since it was last saved will be gone. Stay to copy it first.",
+         "Stay on page", "Leave anyway",
+         "Some text could not be saved",
+         "One text box on this page could not be saved. If you close Quill now, what you typed in it since it was last saved will be gone. Stay to copy it first.",
+         "Stay in Quill", "Close anyway"),
+        ("tr",
+         "Baz\u0131 metinler kaydedilemedi",
+         "Bu sayfadaki bir metin kutusu kaydedilemedi. \u015eimdi ayr\u0131l\u0131rsan\u0131z, son kay\u0131ttan beri bu kutuya yazd\u0131klar\u0131n\u0131z kaybolur. \u00d6nce kopyalamak i\u00e7in sayfada kal\u0131n.",
+         "Sayfada kal", "Yine de ayr\u0131l",
+         "Baz\u0131 metinler kaydedilemedi",
+         "Bu sayfadaki bir metin kutusu kaydedilemedi. Quill'i \u015fimdi kapat\u0131rsan\u0131z, son kay\u0131ttan beri bu kutuya yazd\u0131klar\u0131n\u0131z kaybolur. \u00d6nce kopyalamak i\u00e7in Quill'de kal\u0131n.",
+         "Quill'de kal", "Yine de kapat"),
+        ("it",
+         "Non \u00e8 stato possibile salvare parte del testo",
+         "Non \u00e8 stato possibile salvare una casella di testo in questa pagina. Se esci ora, quello che hai scritto nella casella dall'ultimo salvataggio andr\u00e0 perso. Resta per copiarlo prima.",
+         "Resta nella pagina", "Esci comunque",
+         "Non \u00e8 stato possibile salvare parte del testo",
+         "Non \u00e8 stato possibile salvare una casella di testo in questa pagina. Se chiudi Quill ora, quello che hai scritto nella casella dall'ultimo salvataggio andr\u00e0 perso. Resta per copiarlo prima.",
+         "Resta in Quill", "Chiudi comunque"),
+    })
+    {
+        string resw = Src("src", "Quill", "Strings", lang, "Resources.resw");
+        bool okResw =
+            resw.Contains($"<data name=\"Dialog.TextFlushLeave.Title\" xml:space=\"preserve\">\n    <value>{lTitle}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushLeave.Body\" xml:space=\"preserve\">\n    <value>{lBody}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushLeave.Stay\" xml:space=\"preserve\">\n    <value>{lStay}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushLeave.Leave\" xml:space=\"preserve\">\n    <value>{lLeave}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushClose.Title\" xml:space=\"preserve\">\n    <value>{cTitle}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushClose.Body\" xml:space=\"preserve\">\n    <value>{cBody}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushClose.Stay\" xml:space=\"preserve\">\n    <value>{cStay}</value>") &&
+            resw.Contains($"<data name=\"Dialog.TextFlushClose.Close\" xml:space=\"preserve\">\n    <value>{cClose}</value>");
+        Check($"pin 20.10 (round 4b L1/L3): {lang} Resources.resw contains all 8 leave/close dialog keys with exact owner-approved wording", okResw);
+    }
+    Check("pin 20.10 (round 4b L1/L2): zero bare SwitchToPage( calls remain; every user navigation, create, import, and delete route goes through the leave gate BEFORE mutating or deleting",
+          CountOccurrences(main, "SwitchToPage(") == 0 &&
+          CountOccurrences(main, "SwitchToPageUserAsync(") == 9 &&
+          CountOccurrences(main, "GateLeaveCurrentPageAsync(") == 9 &&
+          CountOccurrences(main, "ConfirmLeaveForDeleteAsync(") == 7 &&
+          CountOccurrences(main, "SwitchToPageInternal(") == 17 &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(nb)) return;\n                if (!LibraryStore.DeleteNotebook(_library, nb))") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(sec)) return;\n                var owner =") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(pg)) return;\n                var (nb2, sec2) =") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(nb)) return;\n            if (!LibraryStore.DeleteNotebook(_library, nb))") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(s0)) return;\n                if (!LibraryStore.DeleteSection(_library, nb, s0))") &&
+          main.Contains("if (!await ConfirmLeaveForDeleteAsync(pg)) return;\n            var (delNb, _) = FindContext(pg);") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var nb = new Notebook") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var sec = new Section") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var pg = NewPage(name);") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n\n            ShowStatus(\"Importing PDF") &&
+          main.Contains("await dlg.ShowAsync();\n        if (chosen != null)"));
+    Check("pin 20.10 (round 4b L1/L3): SwitchToPageInternal and RunForeignMerge block page switch/teardown while a leave/close dialog is open; export loops stop with Stopped if SwitchToPageInternal returns false",
+          main.Contains("private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)\n    {\n        if (_leaveOrCloseDialogOpen) return false;") &&
+          main.Contains("if (_curPage != null && changed.Contains(_curPage.Id) && !_leaveOrCloseDialogOpen)") &&
+          CountOccurrences(main, "if (!SwitchToPageInternal(") == 4 &&
+          CountOccurrences(main, "NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);") == 3);
+    Check("pin 20.10 (round 4b L3): every close route (AppWindow.Closing, WinClose_Click, LoadQuit_Click) goes through the L3 gate BEFORE any save, recording stop, or Closed teardown; Stay is DefaultButton=Close (Esc stays); OnSessionEndMessage sets _sessionEnding",
+          main.Contains("try { AppWindow.Closing += OnAppWindowClosing; } catch { }") &&
+          main.Contains("private async void LoadQuit_Click(object sender, RoutedEventArgs e) => await RequestWindowCloseAsync();") &&
+          main.Contains("private async void WinClose_Click(object sender, RoutedEventArgs e) => await RequestWindowCloseAsync();") &&
+          CountOccurrences(main, "Close();") == 4 &&
+          main.Contains("web?.Close();") &&
+          main.Contains("_audioPlayer.Close();") &&
+          main.Contains("PrimaryButtonText = Loc.T(proceedKey),\n                CloseButtonText = Loc.T(stayKey),\n                DefaultButton = ContentDialogButton.Close,") &&
+          main.Contains("onStay: () => Surface.FocusUnflushableTextBox()") &&
+          main.Contains("_sessionEnding = true;"));
+    Check("pin 20.10 (gallery stay): GateLeaveCurrentPageAsync onStay closes the gallery if visible before focusing the unflushable text box, and every gallery leave route goes through GateLeaveCurrentPageAsync",
+          main.Contains("onStay: () =>\n            {\n                if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();\n                Surface.FocusUnflushableTextBox();\n            }") &&
+          main.Contains("var res = await OpenNotebookAsync(nb);\n            if (res == LeavePageResult.Stay) return;") &&
+          main.Contains("var res = await SwitchToPageUserAsync(nb, sec, pg, beforeSwitch: BuildTree);\n            if (res == LeavePageResult.Stay) return;") &&
+          main.Contains("var res = await SwitchToPageUserAsync(target.nb, target.sec!, target.pg);\n                if (res == LeavePageResult.Stay) return;") &&
+          main.Contains("var res = await SwitchToPageUserAsync(nb!, sec!, pg, beforeSwitch: BuildTree);\n        if (res == LeavePageResult.Stay) return;") &&
+          main.Contains("if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)") &&
+          main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var pg = NewPage(name);"));
+    Check("pin 20.10 (gallery search): SearchResult_Click hides the search flyout and calls CloseGallery() when the gallery is visible on the already-open (Nothing) path and on the Proceed path, the Proceed path before the jump-to-hit code; Stay hides the flyout only",
+          main.Contains("== LeavePageDecision.Nothing)\n        {\n            // the page is already open: just put the gallery and the flyout away, no reload\n            SearchBtn.Flyout?.Hide();\n            if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();\n            return;\n        }") &&
+          main.Contains("!= LeavePageResult.Proceed)\n        {\n            SearchBtn.Flyout?.Hide();   // Stay: the gallery close already happened in onStay\n            return;\n        }") &&
+          main.IndexOf("SearchBtn.Flyout?.Hide();\n        if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();\n\n        // jump to the exact spot", StringComparison.Ordinal) is int jp && jp > 0 &&
+          main.IndexOf("// jump to the exact spot the text was found (#46)", StringComparison.Ordinal) > jp);
     Check("pin f11: the stop is bounded, runs off the UI thread, and does not commit a take that did not stop",
           main.Contains("Task.Run(() => _audioRecorder.StopRecordingAsync())") && main.Contains("if (!stop.Wait(timeoutMs))"));
     Check("pin f11: Load re-attaches orphaned takes and only for a real (non-seeded) library",
@@ -1721,7 +1893,7 @@ Run("pins", () =>
           !adoptCode.Contains("File.Replace") && !adoptCode.Contains("WriteAll") && !adoptCode.Contains("FileMode.Create") &&
           !adoptCode.Contains("FileStream"));
     Check("pin f11 (e): the window says what the load really did (StatusLine) and logs re-pointed and left-alone pages",
-          main.Contains("AudioTakeAdoption.Announce(rec, said => ShowStatus(said));") && main.Contains("foreach (var r in rec.Repointed)") && main.Contains("foreach (var l in rec.LeftAlone)") &&
+          main.Contains("AudioTakeAdoption.Announce(rec, said => ShowProblem(said));") && main.Contains("foreach (var r in rec.Repointed)") && main.Contains("foreach (var l in rec.LeftAlone)") &&
           store.Contains("if (RecoveredTakes.ChangedModel) PendingImportSave = true;"));
     Check("pin f11: an adopted take is not given a made-up ink-sync tick",
           main.Contains("Surface.RecordingStartTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;"));
@@ -1771,6 +1943,1157 @@ Run("pins", () =>
           main.Contains("ReferenceEquals(f, LoadChooseBtn)") && main.Contains("ReferenceEquals(f, LoadAdoptBtn)") && main.Contains("ReferenceEquals(f, LoadKeepBtn)"));
     Check("pin f17: the window shows the backup notice in a dialog", main.Contains("_ = ShowLoadNoticeAsync(notice);"));
 });
+
+// ---------------------------------------------------------------------------
+// 8. TEXT FLUSH SAFETY (audit item 20.10)
+// ---------------------------------------------------------------------------
+Run("text-flush-safety", () =>
+{
+    // flush ok -> save runs, problem not logged
+    int flushCalls = 0;
+    bool saved = false;
+    Exception? loggedEx = null;
+    TextFlushSafety.FlushAndSave(
+        () => flushCalls++,
+        () => saved = true,
+        ex => loggedEx = ex);
+    Check("flush-save: flush ok calls flush once", flushCalls == 1);
+    Check("flush-save: flush ok calls save", saved);
+    Check("flush-save: flush ok does not log problem", loggedEx == null);
+
+    // flush throws -> problem logged, save STILL runs, exception does NOT escape
+    flushCalls = 0;
+    saved = false;
+    loggedEx = null;
+    bool flushEscaped = false;
+    var flushBoom = new InvalidOperationException("RichEdit COM failure");
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => { flushCalls++; throw flushBoom; },
+            () => saved = true,
+            ex => loggedEx = ex);
+    }
+    catch (Exception ex) when (ReferenceEquals(ex, flushBoom))
+    {
+        flushEscaped = true;
+    }
+    Check("flush-save: flush throws called flush once", flushCalls == 1);
+    Check("flush-save: flush throws does not let exception escape", !flushEscaped);
+    Check("flush-save: flush throws logged problem once", ReferenceEquals(loggedEx, flushBoom));
+    Check("flush-save: flush throws STILL runs save", saved);
+
+    // save throws -> exception propagates to caller, logProblem not called
+    flushCalls = 0;
+    loggedEx = null;
+    var saveBoom = new IOException("Disk write failure");
+    bool saveThrew = false;
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => flushCalls++,
+            () => throw saveBoom,
+            ex => loggedEx = ex);
+    }
+    catch (IOException ex) when (ReferenceEquals(ex, saveBoom))
+    {
+        saveThrew = true;
+    }
+    Check("flush-save: save throws keeps today's behaviour (propagates)", saveThrew);
+    Check("flush-save: save throws does not call logProblem", loggedEx == null);
+
+    // flush throws AND save throws -> problem logged, save runs, save exception propagates
+    loggedEx = null;
+    saveThrew = false;
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => throw flushBoom,
+            () => throw saveBoom,
+            ex => loggedEx = ex);
+    }
+    catch (IOException ex) when (ReferenceEquals(ex, saveBoom))
+    {
+        saveThrew = true;
+    }
+    catch (Exception ex) when (ReferenceEquals(ex, flushBoom))
+    {
+        // mutant let flush exception escape instead of running save
+    }
+    Check("flush-save: flush throws and save throws logs flush problem", ReferenceEquals(loggedEx, flushBoom));
+    Check("flush-save: flush throws and save throws propagates save exception", saveThrew);
+
+    // B1: logProblem itself throwing must NOT skip save and must NOT escape
+    saved = false;
+    bool loggerEscaped = false;
+    bool? loggerThrowOutcome = null;
+    int loggerThrowOutcomeCalls = 0;
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => throw flushBoom,
+            () => saved = true,
+            _ => throw new IOException("crash.log full"),
+            ok => { loggerThrowOutcome = ok; loggerThrowOutcomeCalls++; });
+    }
+    catch
+    {
+        loggerEscaped = true;
+    }
+    Check("flush-save (B1): throwing logProblem does not escape", !loggerEscaped);
+    Check("flush-save (B1): throwing logProblem STILL runs save", saved);
+    Check("flush-save (B1): throwing logProblem still reports flushOk == false once (R2_M02)", loggerThrowOutcome == false && loggerThrowOutcomeCalls == 1);
+
+    // Round 2 (M02 / M07): 4-arg FlushAndSave on a clean flush reports flushOk == true in order flush -> save -> outcome
+    var cleanOrder = new List<string>();
+    bool? cleanOutcome = null;
+    TextFlushSafety.FlushAndSave(
+        () => cleanOrder.Add("flush"),
+        () => cleanOrder.Add("save"),
+        _ => cleanOrder.Add("log"),
+        ok => { cleanOutcome = ok; cleanOrder.Add("outcome"); });
+    Check("flush-save (B1): 4-arg FlushAndSave on clean flush reports flushOk == true", cleanOutcome == true);
+    Check("flush-save (B1): 4-arg FlushAndSave on clean flush runs flush, then save, then outcome", string.Join(",", cleanOrder) == "flush,save,outcome");
+
+    // Round 2 (Minor 3): throwing onFlushOutcome must NOT escape after save()
+    bool outcomeThrowSaved = false, outcomeEscaped = false;
+    try
+    {
+        TextFlushSafety.FlushAndSave(
+            () => { },
+            () => outcomeThrowSaved = true,
+            _ => { },
+            _ => throw new InvalidOperationException("dispatcher dead"));
+    }
+    catch
+    {
+        outcomeEscaped = true;
+    }
+    Check("flush-save (round 2): throwing onFlushOutcome does not escape after save", !outcomeEscaped && outcomeThrowSaved);
+
+    // Round 2 (Item 2): TryFlush for non-save flush paths (export, merge, undo, text layer rebuild, AI context)
+    var tfCleanOrder = new List<string>();
+    Exception? tfCleanLogged = null;
+    bool? tfCleanOutcome = null;
+    bool tfCleanRet = TextFlushSafety.TryFlush(
+        () => tfCleanOrder.Add("flush"),
+        ex => tfCleanLogged = ex,
+        ok => { tfCleanOutcome = ok; tfCleanOrder.Add("outcome"); });
+    Check("try-flush: clean flush returns true and reports true without logging",
+          tfCleanRet && tfCleanLogged == null && tfCleanOutcome == true && string.Join(",", tfCleanOrder) == "flush,outcome");
+
+    Exception? tfBoomLogged = null;
+    int tfBoomLogCalls = 0;
+    bool? tfBoomOutcome = null;
+    int tfBoomOutcomeCalls = 0;
+    bool tfBoomEscaped = false;
+    bool tfBoomRet = true;
+    try
+    {
+        tfBoomRet = TextFlushSafety.TryFlush(
+            () => throw flushBoom,
+            ex => { tfBoomLogged = ex; tfBoomLogCalls++; },
+            ok => { tfBoomOutcome = ok; tfBoomOutcomeCalls++; });
+    }
+    catch { tfBoomEscaped = true; }
+    Check("try-flush: throwing flush does not escape", !tfBoomEscaped);
+    Check("try-flush: throwing flush logs problem once (R2_M08)", ReferenceEquals(tfBoomLogged, flushBoom) && tfBoomLogCalls == 1);
+    Check("try-flush: throwing flush returns false and reports false once (R2_M18)", !tfBoomRet && tfBoomOutcome == false && tfBoomOutcomeCalls == 1);
+
+    bool tfLogEscaped = false;
+    bool? tfLogOutcome = null;
+    bool tfLogRet = true;
+    try
+    {
+        tfLogRet = TextFlushSafety.TryFlush(
+            () => throw flushBoom,
+            _ => throw new IOException("crash.log locked"),
+            ok => tfLogOutcome = ok);
+    }
+    catch { tfLogEscaped = true; }
+    Check("try-flush: throwing logProblem does not escape and still reports false", !tfLogEscaped && !tfLogRet && tfLogOutcome == false);
+
+    bool tfOutcomeEscaped = false;
+    bool tfOutcomeRet = true;
+    try
+    {
+        tfOutcomeRet = TextFlushSafety.TryFlush(
+            () => throw flushBoom,
+            _ => { },
+            _ => throw new InvalidOperationException("notice callback threw"));
+    }
+    catch { tfOutcomeEscaped = true; }
+    Check("try-flush: throwing onFlushOutcome does not escape", !tfOutcomeEscaped && !tfOutcomeRet);
+
+    // B2: FlushAll keeps flushing every box on failure, keeps failing boxes' previous values, and throws AggregateException naming count
+    var rtfMap = new Dictionary<int, string> { [0] = "before-0", [1] = "before-1", [2] = "before-2", [3] = "before-3" };
+    AggregateException? agg = null;
+    try
+    {
+        TextFlushSafety.FlushAll(new[] { 0, 1, 2, 3 }, i =>
+        {
+            if (i == 0 || i == 2) throw new InvalidOperationException($"box-{i}-boom");
+            rtfMap[i] = $"after-{i}";
+        });
+    }
+    catch (Exception ex)
+    {
+        agg = ex as AggregateException;
+    }
+    Check("flush-all (B2): throwing boxes produce AggregateException", agg != null);
+    Check("flush-all (B2): AggregateException names how many boxes failed", agg?.Message.Contains("2 text boxes failed", StringComparison.Ordinal) == true);
+    Check("flush-all (B2): AggregateException collects all box exceptions", agg?.InnerExceptions.Count == 2);
+    Check("flush-all (B2): subsequent box after throwing box still flushes", rtfMap[1] == "after-1" && rtfMap[3] == "after-3");
+    Check("flush-all (B2): failing boxes keep their previous Rtf (never emptied)", rtfMap[0] == "before-0" && rtfMap[2] == "before-2");
+
+    // Round 2 (M13): singular failure wording + healthy boxes on both sides still flush
+    var singleMap = new Dictionary<int, string> { [0] = "before-0", [1] = "before-1", [2] = "before-2" };
+    AggregateException? singleAgg = null;
+    try
+    {
+        TextFlushSafety.FlushAll(new[] { 0, 1, 2 }, i =>
+        {
+            if (i == 1) throw new InvalidOperationException("box-1-boom");
+            singleMap[i] = $"after-{i}";
+        });
+    }
+    catch (Exception ex)
+    {
+        singleAgg = ex as AggregateException;
+    }
+    Check("flush-all (B2): 1 throwing box formats singular '1 text box failed to flush.' and still flushes healthy boxes",
+          singleAgg != null &&
+          singleAgg.InnerExceptions.Count == 1 &&
+          singleAgg.Message.Contains("1 text box failed to flush.", StringComparison.Ordinal) &&
+          singleMap[0] == "after-0" && singleMap[1] == "before-1" && singleMap[2] == "after-2");
+
+    Exception? cleanEx = null;
+    var cleanMap = new Dictionary<int, string> { [0] = "a", [1] = "b" };
+    try
+    {
+        TextFlushSafety.FlushAll(new[] { 0, 1 }, i => cleanMap[i] = cleanMap[i] + "-ok");
+    }
+    catch (Exception ex) { cleanEx = ex; }
+    Check("flush-all (B2): clean flush throws nothing and updates all boxes", cleanEx == null && cleanMap[0] == "a-ok" && cleanMap[1] == "b-ok");
+
+    // B3: TextFlushNoticePolicy & DispatchNotice (once per page until flush succeeds, never on close/shutdown, never from background thread)
+    Check("flush-notice (R2_M19): FlushFailedNoticeKey and MessageKey equal Status.TextFlushFailed",
+          TextFlushSafety.FlushFailedNoticeKey == "Status.TextFlushFailed" &&
+          TextFlushNoticePolicy.MessageKey == "Status.TextFlushFailed");
+    var notice = new TextFlushNoticePolicy();
+    var pA = Guid.NewGuid();
+    var pB = Guid.NewGuid();
+    Check("flush-notice (B3): first failure on page A notifies", notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): repeat failure on page A suppresses second notice", !notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): failure on page B notifies independently", notice.RecordOutcome(pB, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): clean flush on page A clears notified flag without notifying", !notice.RecordOutcome(pA, flushSucceeded: true, allowUiNotice: true));
+    Check("flush-notice (B3): clean flush on page A does NOT clear page B's suppression (M15)", !notice.RecordOutcome(pB, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): failure on page A after succeeding flush notifies again", notice.RecordOutcome(pA, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (B3): Guid.Empty never notifies on failure (M18)", !notice.RecordOutcome(Guid.Empty, flushSucceeded: false, allowUiNotice: true));
+
+    var pQuietReset = Guid.NewGuid();
+    Check("flush-notice (R2_M20): first failure on page notifies before quiet clean flush", notice.RecordOutcome(pQuietReset, flushSucceeded: false, allowUiNotice: true));
+    Check("flush-notice (R2_M20): clean flush with allowUiNotice=false still clears notified state", !notice.RecordOutcome(pQuietReset, flushSucceeded: true, allowUiNotice: false));
+    Check("flush-notice (R2_M20): failure after quiet clean flush notifies again", notice.RecordOutcome(pQuietReset, flushSucceeded: false, allowUiNotice: true));
+
+    var pClose = Guid.NewGuid();
+    Check("flush-notice (B3): closing/shutdown suppresses notice", !notice.RecordOutcome(pClose, flushSucceeded: false, allowUiNotice: false));
+    Check("flush-notice (B3): close suppression did not consume page's notice slot if session continues", notice.RecordOutcome(pClose, flushSucceeded: false, allowUiNotice: true));
+
+    int shownOnUi = 0;
+    bool closingFlag = false;
+    var routeUi = TextFlushNoticePolicy.DispatchNotice(
+        onOwnerThread: true,
+        () => closingFlag,
+        () => shownOnUi++,
+        _ => true);
+    Check("flush-notice (B3): DispatchNotice runs inline on UI thread when not closing", routeUi == UiRoute.RanHere && shownOnUi == 1);
+
+    Action? queuedNotice = null;
+    var routeBg = TextFlushNoticePolicy.DispatchNotice(
+        onOwnerThread: false,
+        () => closingFlag,
+        () => shownOnUi++,
+        work => { queuedNotice = work; return true; });
+    Check("flush-notice (B3): DispatchNotice off UI thread posts and does NOT invoke ShowStatus immediately", routeBg == UiRoute.Posted && shownOnUi == 1 && queuedNotice != null);
+    queuedNotice?.Invoke();
+    Check("flush-notice (B3): posted notice invokes ShowStatus on UI pump when still open", shownOnUi == 2);
+
+    closingFlag = true;
+    queuedNotice = null;
+    TextFlushNoticePolicy.DispatchNotice(
+        onOwnerThread: false,
+        () => closingFlag,
+        () => shownOnUi++,
+        work => { queuedNotice = work; return true; });
+    queuedNotice?.Invoke();
+    Check("flush-notice (B3): posted notice is skipped if window started closing before pump", shownOnUi == 2);
+
+    // Round 3: abort decisions for each class of operation (in-page, save/forced-reload, export/AI) & Major 2 notice hold
+    Check("flush-abort (round 3): ShouldProceed aborts InPageRebuildOrSnapshot on failed flush and continues on clean flush",
+          !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, flushOk: false) &&
+          TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, flushOk: true));
+    Check("flush-abort (round 3): ShouldProceed aborts ExportOrAiSwitch on failed flush and continues on clean flush",
+          !TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, flushOk: false) &&
+          TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, flushOk: true));
+    Check("flush-abort (round 3): ShouldProceed continues SaveOrForcedReload on both failed and clean flush",
+          TextFlushSafety.ShouldProceed(TextFlushOp.SaveOrForcedReload, flushOk: false) &&
+          TextFlushSafety.ShouldProceed(TextFlushOp.SaveOrForcedReload, flushOk: true));
+
+    // Behavioural proof: in-page operation stops on failed flush (live text kept, no teardown, no stale undo snapshot, notice once)
+    var r3Notice = new TextFlushNoticePolicy();
+    var r3Page = Guid.NewGuid();
+    string liveBox = "v2-live-typed";
+    string modelBox = "v1-last-good";
+    string? undoSnapshot = null;
+    bool toreDown = false;
+    int r3NoticeCount = 0;
+    bool inPageRan = TextFlushSafety.FlushThen(
+        TextFlushOp.InPageRebuildOrSnapshot,
+        () => TextFlushSafety.FlushAll(new[] { "broken" }, _ => throw new InvalidOperationException("COM gone")),
+        () => { undoSnapshot = modelBox; toreDown = true; liveBox = modelBox; },
+        _ => { },
+        ok => { if (r3Notice.RecordOutcome(r3Page, ok, allowUiNotice: true)) r3NoticeCount++; });
+    Check("flush-abort (round 3): in-page op stops on failed flush — live text kept, no teardown, no stale undo snapshot, notice once",
+          !inPageRan && liveBox == "v2-live-typed" && modelBox == "v1-last-good" && undoSnapshot == null && !toreDown && r3NoticeCount == 1);
+
+    // Second failing in-page op on same page still stops and does NOT repeat the notice
+    bool inPageRan2 = TextFlushSafety.FlushThen(
+        TextFlushOp.InPageRebuildOrSnapshot,
+        () => throw new InvalidOperationException("COM still gone"),
+        () => { toreDown = true; },
+        _ => { },
+        ok => { if (r3Notice.RecordOutcome(r3Page, ok, allowUiNotice: true)) r3NoticeCount++; });
+    Check("flush-abort (round 3): repeat failed in-page op still stops and suppresses repeat notice", !inPageRan2 && !toreDown && r3NoticeCount == 1);
+
+    // Behavioural proof: export / AI page-switch stops on failed flush before switching pages
+    bool switchedPage = false;
+    bool exportRan = TextFlushSafety.FlushThen(
+        TextFlushOp.ExportOrAiSwitch,
+        () => throw new InvalidOperationException("COM gone"),
+        () => { switchedPage = true; liveBox = modelBox; },
+        _ => { },
+        ok => { if (r3Notice.RecordOutcome(r3Page, ok, allowUiNotice: true)) r3NoticeCount++; });
+    Check("flush-abort (round 3): export/AI op stops before page switch on failed flush and keeps live text",
+          !exportRan && !switchedPage && liveBox == "v2-live-typed");
+
+    // Behavioural proof: save / forced reload keeps going on failed flush (healthy boxes flush, broken keeps v1, save still runs)
+    var saveModels = new Dictionary<string, string> { ["healthy"] = "h-v1", ["broken"] = "b-v1" };
+    bool saveRan = false;
+    var savePage = Guid.NewGuid();
+    int saveNoticeCount = 0;
+    bool saveProceeded = TextFlushSafety.FlushThen(
+        TextFlushOp.SaveOrForcedReload,
+        () => TextFlushSafety.FlushAll(new[] { "broken", "healthy" }, k =>
+        {
+            if (k == "broken") throw new InvalidOperationException("COM gone");
+            saveModels[k] = "h-v2";
+        }),
+        () => { saveRan = true; },
+        _ => { },
+        ok => { if (r3Notice.RecordOutcome(savePage, ok, allowUiNotice: true)) saveNoticeCount++; });
+    Check("flush-abort (round 3): save/forced reload still runs on failed flush, saves healthy box, keeps broken v1, notices once",
+          saveProceeded && saveRan && saveModels["healthy"] == "h-v2" && saveModels["broken"] == "b-v1" && saveNoticeCount == 1);
+
+    // Clean flush lets both in-page and export operations run
+    bool cleanInPageOpRan = false, cleanExportOpRan = false;
+    bool cleanInPageRan = TextFlushSafety.FlushThen(TextFlushOp.InPageRebuildOrSnapshot, () => { }, () => cleanInPageOpRan = true, _ => { });
+    bool cleanExportRan = TextFlushSafety.FlushThen(TextFlushOp.ExportOrAiSwitch, () => { }, () => cleanExportOpRan = true, _ => { });
+    Check("flush-abort (round 3): clean flush allows in-page and export ops to proceed", cleanInPageRan && cleanInPageOpRan && cleanExportRan && cleanExportOpRan);
+
+    // Major 2: status notice hold window prevents same-moment overwrite by ordinary status
+    var holdPolicy = new TextFlushNoticePolicy();
+    var t0 = new DateTime(2026, 11, 19, 12, 0, 0, DateTimeKind.Utc);
+    var pHoldA = Guid.NewGuid();
+    var pHoldB = Guid.NewGuid();
+    Check("flush-notice (Major 2): ordinary status allowed before any flush warning", holdPolicy.MayShowOrdinaryStatus(t0));
+    Check("flush-notice (Major 2): failure on page A notifies", holdPolicy.RecordOutcome(pHoldA, flushSucceeded: false, allowUiNotice: true));
+    holdPolicy.RecordNoticeShown(pHoldA, t0);
+    Check("flush-notice (Major 2): ordinary status suppressed at same moment (t0) and inside hold window",
+          !holdPolicy.MayShowOrdinaryStatus(t0) &&
+          !holdPolicy.MayShowOrdinaryStatus(t0 + TextFlushNoticePolicy.NoticeHoldWindow - TimeSpan.FromMilliseconds(1)));
+    holdPolicy.RecordOutcome(pHoldB, flushSucceeded: true, allowUiNotice: true);
+    Check("flush-notice (Major 2): clean flush on OTHER page B does not clear page A's active notice hold",
+          !holdPolicy.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(1)));
+    Check("flush-notice (Major 2): ordinary status allowed again once NoticeHoldWindow elapses",
+          holdPolicy.MayShowOrdinaryStatus(t0 + TextFlushNoticePolicy.NoticeHoldWindow));
+    holdPolicy.RecordNoticeShown(pHoldA, t0 + TimeSpan.FromSeconds(10));
+    holdPolicy.RecordOutcome(pHoldA, flushSucceeded: true, allowUiNotice: true);
+    Check("flush-notice (Major 2): clean flush on SAME page A immediately clears page A's notice hold",
+          holdPolicy.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(10.5)));
+
+    // Round 4a (Argon Minor 3: R3_A01..R3_A04 by behaviour)
+    var holdPin = new TextFlushNoticePolicy();
+    holdPin.RecordNoticeShown(pHoldA, t0);
+    Check("flush-notice (R3_A01/R3_A02): NoticeHoldWindow is pinned at exactly 3 s by behaviour (held at 2.5 s and 2.999 s, open at 3.0 s)",
+          !holdPin.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(2.5)) &&
+          !holdPin.MayShowOrdinaryStatus(t0 + TimeSpan.FromMilliseconds(2999)) &&
+          holdPin.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(3)));
+    Check("flush-abort (R3_A03): ShouldProceed default arm fails safe (returns flushOk for unknown TextFlushOp)",
+          !TextFlushSafety.ShouldProceed((TextFlushOp)999, flushOk: false) &&
+          TextFlushSafety.ShouldProceed((TextFlushOp)999, flushOk: true));
+    var emptyHold = new TextFlushNoticePolicy();
+    emptyHold.RecordNoticeShown(Guid.Empty, t0);
+    emptyHold.RecordOutcome(Guid.Empty, flushSucceeded: true, allowUiNotice: true);
+    Check("flush-notice (R3_A04): RecordOutcome(Guid.Empty, true, true) does NOT clear hold via Guid.Empty match",
+          !emptyHold.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(1)));
+
+    // Round 4a (R2: Status.TextFlushStopped — every stop, not once per page, does not count as TextFlushFailed)
+    Check("flush-stopped (R2): FlushStoppedNoticeKey and StoppedMessageKey equal Status.TextFlushStopped",
+          TextFlushSafety.FlushStoppedNoticeKey == "Status.TextFlushStopped" &&
+          TextFlushNoticePolicy.StoppedMessageKey == "Status.TextFlushStopped");
+    var stopPol = new TextFlushNoticePolicy();
+    var pStop = Guid.NewGuid();
+    Check("flush-stopped (R2): RecordStopped notifies EVERY time when open and suppresses on close/session end",
+          stopPol.RecordStopped(allowUiNotice: true) &&
+          stopPol.RecordStopped(allowUiNotice: true) &&
+          stopPol.RecordStopped(allowUiNotice: true) &&
+          !stopPol.RecordStopped(allowUiNotice: false));
+    stopPol.RecordStoppedShown(pStop, t0);
+    Check("flush-stopped (R2): stopped line does NOT consume page's TextFlushFailed slot and holds for 3 s",
+          !stopPol.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(2.5)) &&
+          stopPol.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(3)) &&
+          !stopPol.OnWriteErrorDetected(t0 + TimeSpan.FromSeconds(1)) &&
+          stopPol.RecordOutcome(pStop, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false));
+
+    // Round 4a (R4: Save failed / WriteError — never show "Everything else was saved." while WriteError is set)
+    var r4Pol = new TextFlushNoticePolicy();
+    var pR4 = Guid.NewGuid();
+    Check("flush-r4: when WriteError is set, TextFlushFailed is NOT shown and page is NOT counted as told",
+          !r4Pol.RecordOutcome(pR4, flushSucceeded: false, allowUiNotice: true, writeErrorActive: true) &&
+          r4Pol.RecordOutcome(pR4, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false));
+    var r4Pol2 = new TextFlushNoticePolicy();
+    var pR4b = Guid.NewGuid();
+    Check("flush-r4: first clean-disk failed flush tells page once",
+          r4Pol2.RecordOutcome(pR4b, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false));
+    r4Pol2.RecordNoticeShown(pR4b, t0);
+    Check("flush-r4: learning WriteError while TextFlushFailed is up invalidates hold immediately and untells page for next working save",
+          r4Pol2.OnWriteErrorDetected(t0 + TimeSpan.FromSeconds(1)) &&
+          r4Pol2.MayShowOrdinaryStatus(t0 + TimeSpan.FromSeconds(1)) &&
+          r4Pol2.RecordOutcome(pR4b, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false));
+
+    // Round 4a (R3: StatusLineQueue — wait-then-show, FIFO serious, latest ordinary, dedup, no jumping, 6 s action button, R4 replacement, close drop)
+    var q = new StatusLineQueue();
+    var pQ = Guid.NewGuid();
+    var qFlush = new StatusEntry("TextFlushFailed", StatusSeverity.Serious, Kind: StatusEntryKind.TextFlushFailed, PageId: pQ);
+    var res0 = q.Submit(qFlush, t0, closingOrSessionEnd: false);
+    Check("status-queue (R3): initial TextFlushFailed shows immediately for 3 s",
+          res0.Outcome == StatusSubmitOutcome.ShownNow && res0.ToShow == qFlush && qFlush.Duration == TimeSpan.FromSeconds(3));
+
+    int actionClicks = 0;
+    var sRepair = new StatusEntry("RepairNotice", StatusSeverity.Serious, Kind: StatusEntryKind.Serious);
+    var sConflict = new StatusEntry("ConflictWarning", StatusSeverity.Serious, Kind: StatusEntryKind.Serious);
+    var sLayer = new StatusEntry("Layer hidden", StatusSeverity.Serious, "Show it", () => actionClicks++, StatusEntryKind.Serious);
+    var oFirst = new StatusEntry("Synced changes.", StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary);
+    var oLatest = new StatusEntry("Dark mode on.", StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary);
+
+    var rRep = q.Submit(sRepair, t0 + TimeSpan.FromSeconds(0.5), false);
+    var rRepDup = q.Submit(new StatusEntry("RepairNotice", StatusSeverity.Serious, Kind: StatusEntryKind.Serious), t0 + TimeSpan.FromSeconds(0.6), false);
+    var rOrd1 = q.Submit(oFirst, t0 + TimeSpan.FromSeconds(0.7), false);
+    var rConf = q.Submit(sConflict, t0 + TimeSpan.FromSeconds(1.0), false);
+    var rLay = q.Submit(sLayer, t0 + TimeSpan.FromSeconds(1.2), false);
+    var rOrd2 = q.Submit(oLatest, t0 + TimeSpan.FromSeconds(2.5), false);
+
+    Check("status-queue (R3): lines during 3 s hold wait (none dropped), duplicate waiting serious line not queued twice, ordinary keeps latest only",
+          rRep.Outcome == StatusSubmitOutcome.Queued &&
+          rRepDup.Outcome == StatusSubmitOutcome.Queued &&
+          rConf.Outcome == StatusSubmitOutcome.Queued &&
+          rLay.Outcome == StatusSubmitOutcome.Queued &&
+          rOrd1.Outcome == StatusSubmitOutcome.Queued &&
+          rOrd2.Outcome == StatusSubmitOutcome.Queued &&
+          q.PendingSeriousCount == 3 &&
+          q.HasPendingOrdinary);
+
+    // At t0 + 3 s, serious lines drain in FIFO arrival order; a new line arriving while lines are still waiting joins the queue rather than jumping it.
+    var pop1 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(3), false);
+    var sLater = new StatusEntry("Export failed: disk full", StatusSeverity.Serious, Kind: StatusEntryKind.Serious);
+    var rJumpAttempt = q.Submit(sLater, t0 + TimeSpan.FromSeconds(3.5), false);
+    var oAfter = new StatusEntry("Zoom unlocked.", StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary);
+    var rOrdAfter = q.Submit(oAfter, t0 + TimeSpan.FromSeconds(3.6), false);
+    var pop2 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(6), false);
+    var pop3 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(9), false);
+    pop3?.Action?.Invoke();
+    var pop4 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(15), false);
+    var pop5 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(18), false);
+    var pop6 = q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(21), false);
+
+    Check("status-queue (R3): serious lines drain in arrival order, waiting queue is never jumped, action keeps 6 s and working button, latest ordinary shows last",
+          pop1?.Message == "RepairNotice" && pop1.Duration == TimeSpan.FromSeconds(3) &&
+          rJumpAttempt.Outcome == StatusSubmitOutcome.Queued &&
+          rOrdAfter.Outcome == StatusSubmitOutcome.Queued &&
+          pop2?.Message == "ConflictWarning" &&
+          pop3?.Message == "Layer hidden" && pop3.ActionLabel == "Show it" && pop3.Duration == TimeSpan.FromSeconds(6) && actionClicks == 1 &&
+          pop4?.Message == "Export failed: disk full" &&
+          pop5?.Message == "Zoom unlocked." &&
+          pop6 == null);
+
+    // R4 in StatusLineQueue: WriteError replaces active TextFlushFailed at once and preserves waiting serious lines
+    var qR4 = new StatusLineQueue();
+    var pQ4 = Guid.NewGuid();
+    qR4.Submit(new StatusEntry("TextFlushFailed", StatusSeverity.Serious, Kind: StatusEntryKind.TextFlushFailed, PageId: pQ4), t0, false);
+    qR4.Submit(sRepair, t0 + TimeSpan.FromSeconds(0.5), false);
+    var wErr = new StatusEntry("WriteError: disk locked", StatusSeverity.Serious, Kind: StatusEntryKind.WriteError);
+    var rWe = qR4.Submit(wErr, t0 + TimeSpan.FromSeconds(1.0), false);
+    var afterWe = qR4.OnTimerElapsed(t0 + TimeSpan.FromSeconds(4.0), false);
+    Check("status-queue (R4): WriteError replaces active TextFlushFailed at once, reports pageId to untell, and preserves waiting serious lines",
+          rWe.Outcome == StatusSubmitOutcome.ShownNow &&
+          rWe.ToShow?.Message == "WriteError: disk locked" &&
+          rWe.InvalidatedFlushNoticePageId == pQ4 &&
+          afterWe?.Message == "RepairNotice");
+
+    // R4 queued TextFlushFailed evicted if WriteError arrives before it reaches screen
+    var qR4q = new StatusLineQueue();
+    qR4q.Submit(new StatusEntry("Could not capture the page.", StatusSeverity.Serious, Kind: StatusEntryKind.Serious), t0, false);
+    qR4q.Submit(new StatusEntry("TextFlushFailed", StatusSeverity.Serious, Kind: StatusEntryKind.TextFlushFailed, PageId: pQ4), t0 + TimeSpan.FromSeconds(0.2), false);
+    var rWeQ = qR4q.Submit(wErr, t0 + TimeSpan.FromSeconds(0.4), false);
+    var afterCap = qR4q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(3.0), false);
+    var afterCap2 = qR4q.OnTimerElapsed(t0 + TimeSpan.FromSeconds(6.0), false);
+    Check("status-queue (R4): WriteError evicts queued TextFlushFailed and untells its page so it never appears",
+          rWeQ.Outcome == StatusSubmitOutcome.Queued &&
+          rWeQ.InvalidatedFlushNoticePageId == pQ4 &&
+          afterCap?.Message == "WriteError: disk locked" &&
+          afterCap2 == null);
+
+    // Close / session end drops queue and returns Dropped so nothing latches
+    var qClose = new StatusLineQueue();
+    qClose.Submit(qFlush, t0, false);
+    qClose.Submit(sConflict, t0 + TimeSpan.FromSeconds(0.5), false);
+    var rClose = qClose.Submit(sRepair, t0 + TimeSpan.FromSeconds(1.0), closingOrSessionEnd: true);
+    var afterClose = qClose.OnTimerElapsed(t0 + TimeSpan.FromSeconds(3.0), closingOrSessionEnd: true);
+    Check("status-queue (R3/latch): close/session-end returns Dropped (so callers do not latch) and clears waiting queue",
+          rClose.Outcome == StatusSubmitOutcome.Dropped && afterClose == null && !qClose.HasWaiting && !qClose.HasCurrent);
+
+    // Latching proof (Major 2 / Suspect a): RepairNotice + ConflictWarning arriving during hold latch only because Queued and ARE shown after hold
+    var qLatch = new StatusLineQueue();
+    string? latchedRepair = null, latchedConflict = null;
+    var shownLog = new List<string>();
+    void SimReportStorage(string? rn, string? cw, DateTime now, bool closing)
+    {
+        if (rn != null && rn != latchedRepair)
+        {
+            var r = qLatch.Submit(new StatusEntry(rn, StatusSeverity.Serious, Kind: StatusEntryKind.Serious), now, closing);
+            if (r.Outcome != StatusSubmitOutcome.Dropped) latchedRepair = rn;
+            if (r.ToShow != null) shownLog.Add(r.ToShow.Message);
+        }
+        if (cw != null && cw != latchedConflict)
+        {
+            var r = qLatch.Submit(new StatusEntry(cw, StatusSeverity.Serious, Kind: StatusEntryKind.Serious), now, closing);
+            if (r.Outcome != StatusSubmitOutcome.Dropped) latchedConflict = cw;
+            if (r.ToShow != null) shownLog.Add(r.ToShow.Message);
+        }
+    }
+    var rInit = qLatch.Submit(qFlush, t0, false);
+    if (rInit.ToShow != null) shownLog.Add(rInit.ToShow.Message);
+    SimReportStorage("Repaired 1 number", "Another Quill instance changed library.json", t0 + TimeSpan.FromSeconds(1), closing: true);
+    bool notLatchedOnClose = latchedRepair == null && latchedConflict == null;
+    SimReportStorage("Repaired 1 number", "Another Quill instance changed library.json", t0 + TimeSpan.FromSeconds(1.5), closing: false);
+    bool latchedWhenQueued = latchedRepair == "Repaired 1 number" && latchedConflict == "Another Quill instance changed library.json";
+    for (int step = 1; step <= 3; step++)
+    {
+        var n = qLatch.OnTimerElapsed(t0 + TimeSpan.FromSeconds(3 * step), false);
+        if (n != null) shownLog.Add(n.Message);
+    }
+    Check("status-queue (Major 2 / latching): storage notices never latch when Dropped, latch when Queued, and actually appear after hold",
+          notLatchedOnClose && latchedWhenQueued &&
+          shownLog.SequenceEqual(new[] { "TextFlushFailed", "Repaired 1 number", "Another Quill instance changed library.json" }));
+
+    // Round 4b (L1 / L2 / L3): pure leave-page and close-window decisions (every input) & gate coordinators
+    var pgA = Guid.NewGuid();
+    var pgB = Guid.NewGuid();
+    Check("leave-close (4b keys): all 8 approved dialog string keys match resw names",
+          PageLeaveClosePolicy.LeaveTitleKey == "Dialog.TextFlushLeave.Title" &&
+          PageLeaveClosePolicy.LeaveBodyKey == "Dialog.TextFlushLeave.Body" &&
+          PageLeaveClosePolicy.LeaveStayKey == "Dialog.TextFlushLeave.Stay" &&
+          PageLeaveClosePolicy.LeaveGoKey == "Dialog.TextFlushLeave.Leave" &&
+          PageLeaveClosePolicy.CloseTitleKey == "Dialog.TextFlushClose.Title" &&
+          PageLeaveClosePolicy.CloseBodyKey == "Dialog.TextFlushClose.Body" &&
+          PageLeaveClosePolicy.CloseStayKey == "Dialog.TextFlushClose.Stay" &&
+          PageLeaveClosePolicy.CloseGoKey == "Dialog.TextFlushClose.Close");
+
+    // Exhaustive 24-combo sweep of DecideLeavePage + unknown enum fail-safe
+    bool leaveMatrixOk = true;
+    int leaveCombos = 0;
+    foreach (var cur in new[] { Guid.Empty, pgA })
+        foreach (var tgt in new[] { Guid.Empty, pgA, pgB })
+            foreach (var ok in new[] { true, false })
+                foreach (var route in new[] { LeavePageRoute.User, LeavePageRoute.Internal })
+                {
+                    leaveCombos++;
+                    var expected =
+                        cur == Guid.Empty ? LeavePageDecision.Proceed :
+                        route == LeavePageRoute.Internal ? LeavePageDecision.Proceed :
+                        cur == tgt ? LeavePageDecision.Nothing :
+                        ok ? LeavePageDecision.Proceed : LeavePageDecision.Ask;
+                    if (PageLeaveClosePolicy.DecideLeavePage(cur, tgt, ok, route) != expected)
+                        leaveMatrixOk = false;
+                }
+    bool unknownRouteFailSafe =
+        PageLeaveClosePolicy.DecideLeavePage(pgA, pgB, false, (LeavePageRoute)99) == LeavePageDecision.Ask &&
+        PageLeaveClosePolicy.DecideLeavePage(pgA, pgA, false, (LeavePageRoute)99) == LeavePageDecision.Nothing &&
+        PageLeaveClosePolicy.DecideLeavePage(pgA, pgB, true, (LeavePageRoute)99) == LeavePageDecision.Proceed;
+    Check("leave-page (L1/L2): DecideLeavePage holds for all 24 input combinations and fails safe on unknown route",
+          leaveCombos == 24 && leaveMatrixOk && unknownRouteFailSafe);
+
+    // Exhaustive 8-combo sweep of DecideCloseWindow
+    bool closeMatrixOk = true;
+    int closeCombos = 0;
+    foreach (var hasPage in new[] { false, true })
+        foreach (var ok in new[] { true, false })
+            foreach (var sess in new[] { false, true })
+            {
+                closeCombos++;
+                var expected = (hasPage && !ok && !sess) ? CloseWindowDecision.Ask : CloseWindowDecision.Proceed;
+                if (PageLeaveClosePolicy.DecideCloseWindow(hasPage, ok, sess) != expected)
+                    closeMatrixOk = false;
+            }
+    Check("close-window (L3): DecideCloseWindow holds for all 8 combinations (asks ONLY when hasPage && !flushOk && !isSessionEnd; session end NEVER asks)",
+          closeCombos == 8 && closeMatrixOk);
+
+    Check("leave-close (L1/L3): InterpretPromptAnswer proceeds ONLY on explicit true (false and null both Stay)",
+          PageLeaveClosePolicy.InterpretPromptAnswer(true) &&
+          !PageLeaveClosePolicy.InterpretPromptAnswer(false) &&
+          !PageLeaveClosePolicy.InterpretPromptAnswer(null));
+
+    // GateLeavePageAsync: L2 same-page click does NOTHING (no flush, no ask, no markTold, no onStay)
+    bool promptOpen = false;
+    int flushChecks = 0, asks = 0, marks = 0, stays = 0;
+    var rSame = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgA, LeavePageRoute.User,
+        () => { flushChecks++; return false; },
+        () => promptOpen, v => promptOpen = v,
+        () => { asks++; return Task.FromResult<bool?>(true); },
+        _ => marks++,
+        () => stays++).GetAwaiter().GetResult();
+    Check("leave-gate (L2): same-page user click returns Nothing without flushing, asking, marking told, or running onStay",
+          rSame == LeavePageResult.Nothing && flushChecks == 0 && asks == 0 && marks == 0 && stays == 0 && !promptOpen);
+
+    // GateLeavePageAsync: clean flush proceeds without asking
+    var rClean = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgB, LeavePageRoute.User,
+        () => { flushChecks++; return true; },
+        () => promptOpen, v => promptOpen = v,
+        () => { asks++; return Task.FromResult<bool?>(false); },
+        _ => marks++,
+        () => stays++).GetAwaiter().GetResult();
+    Check("leave-gate (L1): clean flush on user route proceeds without asking or marking told",
+          rClean == LeavePageResult.Proceed && flushChecks == 1 && asks == 0 && marks == 0 && stays == 0);
+
+    // GateLeavePageAsync: failed flush + Stay (false / Esc) stays, focuses box, does NOT mark page told, blocks re-entrant leave while open
+    bool sawOpenDuringAsk = false;
+    LeavePageResult reentrantRes = LeavePageResult.Proceed;
+    var rStay = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgB, LeavePageRoute.User,
+        () => { flushChecks++; return false; },
+        () => promptOpen, v => promptOpen = v,
+        () =>
+        {
+            asks++;
+            sawOpenDuringAsk = promptOpen;
+            reentrantRes = PageLeaveClosePolicy.GateLeavePageAsync(
+                pgA, pgB, LeavePageRoute.User,
+                () => { flushChecks++; return false; },
+                () => promptOpen, v => promptOpen = v,
+                () => { asks++; return Task.FromResult<bool?>(true); },
+                _ => marks++,
+                () => stays++).GetAwaiter().GetResult();
+            return Task.FromResult<bool?>(false);
+        },
+        _ => marks++,
+        () => stays++).GetAwaiter().GetResult();
+    Check("leave-gate (L1): failed flush + Stay keeps page untouched, calls onStay, does not mark told, and blocks a second dialog while open",
+          rStay == LeavePageResult.Stay && sawOpenDuringAsk && !promptOpen &&
+          reentrantRes == LeavePageResult.Stay && asks == 1 && marks == 0 && stays == 1);
+
+    // GateLeavePageAsync: failed flush + Leave anyway proceeds AND marks page told so SaveNow on departure shows NO TextFlushFailed on arrival
+    var toldPol = new TextFlushNoticePolicy();
+    var rLeave = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgB, LeavePageRoute.User,
+        () => false,
+        () => promptOpen, v => promptOpen = v,
+        () => Task.FromResult<bool?>(true),
+        id => { marks++; toldPol.MarkPageTold(id); },
+        () => stays++).GetAwaiter().GetResult();
+    bool noticeOnArrival = toldPol.RecordOutcome(pgA, flushSucceeded: false, allowUiNotice: true, writeErrorActive: false);
+    Check("leave-gate (L1): Leave anyway proceeds, calls MarkPageTold(pgA), and suppresses TextFlushFailed on arrival without calling onStay",
+          rLeave == LeavePageResult.Proceed && marks == 1 && stays == 1 && !noticeOnArrival && !promptOpen);
+
+    // GateLeavePageAsync: dialog cannot open (null) or throws -> catches and STAYS (never throws, never leaves without asking)
+    var rNull = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgB, LeavePageRoute.User,
+        () => false,
+        () => promptOpen, v => promptOpen = v,
+        () => Task.FromResult<bool?>(null),
+        _ => marks++,
+        () => stays++).GetAwaiter().GetResult();
+    bool leaveThrew = false;
+    LeavePageResult rThrow = LeavePageResult.Proceed;
+    try
+    {
+        rThrow = PageLeaveClosePolicy.GateLeavePageAsync(
+            pgA, pgB, LeavePageRoute.User,
+            () => false,
+            () => promptOpen, v => promptOpen = v,
+            () => Task.FromException<bool?>(new InvalidOperationException("ContentDialog already open")),
+            _ => marks++,
+            () => stays++).GetAwaiter().GetResult();
+    }
+    catch { leaveThrew = true; }
+    Check("leave-gate (L1/safety): unable to show dialog (null or exception) never throws, resets open flag, and STAYS",
+          rNull == LeavePageResult.Stay && rThrow == LeavePageResult.Stay && !leaveThrew && !promptOpen && marks == 1 && stays == 3);
+
+    // GateLeavePageAsync: Internal route proceeds without flushing or asking
+    int intFlush = 0, intAsk = 0;
+    var rInt = PageLeaveClosePolicy.GateLeavePageAsync(
+        pgA, pgA, LeavePageRoute.Internal,
+        () => { intFlush++; return false; },
+        () => false, _ => { },
+        () => { intAsk++; return Task.FromResult<bool?>(false); },
+        _ => { },
+        () => { }).GetAwaiter().GetResult();
+    Check("leave-gate (L2 internal): Internal route (including same-page reload) proceeds without flushing or asking",
+          rInt == LeavePageResult.Proceed && intFlush == 0 && intAsk == 0);
+
+    // GateCloseWindowAsync: ask comes STRICTLY BEFORE performClose (save / recording stop / teardown); Stay cancels close
+    var closeOrder = new List<string>();
+    bool cOpen = false;
+    bool cStayRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        hasCurrentPage: true, isSessionEnd: false,
+        tryCheckFlush: () => { closeOrder.Add("flush"); return false; },
+        isPromptOpen: () => cOpen, setPromptOpen: v => cOpen = v,
+        askUser: () =>
+        {
+            closeOrder.Add("ask");
+            // Second close attempt while box is open must NOT open another or close
+            bool dup = PageLeaveClosePolicy.GateCloseWindowAsync(
+                true, false, () => { closeOrder.Add("dup-flush"); return false; },
+                () => cOpen, v => cOpen = v,
+                () => { closeOrder.Add("dup-ask"); return Task.FromResult<bool?>(true); },
+                () => closeOrder.Add("dup-close"),
+                () => closeOrder.Add("dup-stay")).GetAwaiter().GetResult();
+            if (dup) closeOrder.Add("dup-returned-true");
+            return Task.FromResult<bool?>(false);
+        },
+        performClose: () => closeOrder.Add("performClose"),
+        onStay: () => closeOrder.Add("onStay")).GetAwaiter().GetResult();
+    Check("close-gate (L3): Stay cancels close BEFORE any save/recording/teardown, blocks second close dialog, and calls onStay",
+          !cStayRes && !cOpen && closeOrder.SequenceEqual(new[] { "flush", "ask", "onStay" }));
+
+    var closeGoOrder = new List<string>();
+    bool cGoRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        hasCurrentPage: true, isSessionEnd: false,
+        tryCheckFlush: () => { closeGoOrder.Add("flush"); return false; },
+        isPromptOpen: () => cOpen, setPromptOpen: v => cOpen = v,
+        askUser: () => { closeGoOrder.Add("ask"); return Task.FromResult<bool?>(true); },
+        performClose: () => closeGoOrder.Add("performClose"),
+        onStay: () => closeGoOrder.Add("onStay")).GetAwaiter().GetResult();
+    Check("close-gate (L3): Close anyway asks strictly BEFORE performClose (save/recording/teardown)",
+          cGoRes && !cOpen && closeGoOrder.SequenceEqual(new[] { "flush", "ask", "performClose" }));
+
+    // GateCloseWindowAsync: dialog cannot show (throw) -> stays, never closes without asking
+    int cThrowClose = 0, cThrowStay = 0;
+    bool cThrew = false, cThrowRes = true;
+    try
+    {
+        cThrowRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+            true, false, () => false, () => cOpen, v => cOpen = v,
+            () => Task.FromException<bool?>(new InvalidOperationException("dialog busy")),
+            () => cThrowClose++, () => cThrowStay++).GetAwaiter().GetResult();
+    }
+    catch { cThrew = true; }
+    Check("close-gate (L3/safety): unable to show close dialog never throws, never closes, and stays",
+          !cThrew && !cThrowRes && !cOpen && cThrowClose == 0 && cThrowStay == 1);
+
+    // GateCloseWindowAsync: session end NEVER asks and STILL closes even if flush fails and even if a prompt was open
+    int seAsk = 0, seClose = 0;
+    bool seRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        hasCurrentPage: true, isSessionEnd: true,
+        tryCheckFlush: () => false,
+        isPromptOpen: () => true, setPromptOpen: _ => { },
+        askUser: () => { seAsk++; return Task.FromResult<bool?>(false); },
+        performClose: () => seClose++,
+        onStay: () => { }).GetAwaiter().GetResult();
+    Check("close-gate (L3 session end): Windows shutdown/sign-out NEVER asks and still closes",
+          seRes && seAsk == 0 && seClose == 1);
+});
+
+// ---------------------------------------------------------------------------
+// 8c. ROUND 4c - the answer to Carbon's REFUTED review of 9b08c2c. Every check here is a BEHAVIOUR
+//     check on the real DataSafety.cs; the controls named r4c_* and r3_queue_jump turn them red.
+// ---------------------------------------------------------------------------
+Run("round 4c: status queue, notice tokens and gates (Carbon review of 9b08c2c)", () =>
+{
+    var t0 = new DateTime(2026, 11, 24, 12, 0, 0, DateTimeKind.Utc);
+    DateTime At(double s) => t0 + TimeSpan.FromSeconds(s);
+    StatusEntry Ser(string m, Guid page = default, StatusEntryKind k = StatusEntryKind.Serious) =>
+        new StatusEntry(m, StatusSeverity.Serious, Kind: k, PageId: page);
+    StatusEntry Ord(string m) => new StatusEntry(m, StatusSeverity.Ordinary);
+
+    // --- r3_queue_jump (R4_C18): a line submitted after the current one EXPIRED but BEFORE the timer drained
+    //     must queue behind the serious lines that wait; it must not jump ahead of them.
+    var qJ = new StatusLineQueue();
+    var jA = qJ.Submit(Ser("A banner"), At(0), false);
+    var jB = qJ.Submit(Ser("B waits"), At(1), false);
+    var jO = qJ.Submit(Ord("ordinary, late"), At(3.5), false);      // A (3 s) has expired at 3.0; the timer has not fired
+    var jC = qJ.Submit(Ser("C serious, late"), At(3.6), false);
+    var jd1 = qJ.OnTimerElapsed(At(3.7), false);
+    var jd2 = qJ.OnTimerElapsed(At(6.7), false);
+    var jd3 = qJ.OnTimerElapsed(At(9.7), false);
+    var jd4 = qJ.OnTimerElapsed(At(12.7), false);
+    Check("status-queue (r3_queue_jump): a line submitted after the current one expired but before the timer drained queues BEHIND waiting serious lines",
+          jA.Outcome == StatusSubmitOutcome.ShownNow && jB.Outcome == StatusSubmitOutcome.Queued &&
+          jO.Outcome == StatusSubmitOutcome.Queued && jO.ToShow == null &&
+          jC.Outcome == StatusSubmitOutcome.Queued && jC.ToShow == null &&
+          jd1?.Message == "B waits" && jd2?.Message == "C serious, late" && jd3?.Message == "ordinary, late" && jd4 == null);
+    var qJ2 = new StatusLineQueue();
+    qJ2.Submit(Ser("A banner"), At(0), false);
+    var jShow = qJ2.Submit(Ord("after expiry, nothing waits"), At(3.5), false);
+    Check("status-queue (r3_queue_jump): with the current line expired and NOTHING waiting, a new line shows at once (no needless queueing)",
+          jShow.Outcome == StatusSubmitOutcome.ShownNow && jShow.ToShow?.Message == "after expiry, nothing waits");
+
+    // --- R4_C19: the 3 s Stopped hold against an ordinary line
+    var pS = Guid.NewGuid();
+    var qS = new StatusLineQueue();
+    var s1 = qS.Submit(Ser("Stopped 1", pS, StatusEntryKind.TextFlushStopped), At(0), false);
+    var sOrd = qS.Submit(Ord("Zoom unlocked."), At(0.5), false);
+    var sSer = qS.Submit(Ser("Export failed"), At(0.6), false);
+    var sd1 = qS.OnTimerElapsed(At(3.0), false);
+    var sd2 = qS.OnTimerElapsed(At(6.0), false);
+    Check("status-queue (R4_C19): an ordinary line cannot overwrite a Stopped line inside its 3 s hold; it waits, after the serious line",
+          s1.Outcome == StatusSubmitOutcome.ShownNow && s1.ToShow!.Duration == TimeSpan.FromSeconds(3) &&
+          sOrd.Outcome == StatusSubmitOutcome.Queued && sOrd.ToShow == null &&
+          sSer.Outcome == StatusSubmitOutcome.Queued &&
+          sd1?.Message == "Export failed" && sd2?.Message == "Zoom unlocked.");
+    var qS2 = new StatusLineQueue();
+    qS2.Submit(Ser("Stopped 1", pS, StatusEntryKind.TextFlushStopped), At(0), false);
+    var s2again = qS2.Submit(Ser("Stopped 2", pS, StatusEntryKind.TextFlushStopped), At(1.0), false);
+    var qS3 = new StatusLineQueue();
+    qS3.Submit(Ser("Stopped 1", pS, StatusEntryKind.TextFlushStopped), At(0), false);
+    qS3.Submit(Ord("waiting ordinary"), At(0.5), false);
+    var s3again = qS3.Submit(Ser("Stopped 2", pS, StatusEntryKind.TextFlushStopped), At(1.0), false);
+    var qS4 = new StatusLineQueue();
+    qS4.Submit(Ser("Stopped 1", pS, StatusEntryKind.TextFlushStopped), At(0), false);
+    var s4ord = qS4.Submit(Ord("after the hold"), At(3.0), false);
+    Check("status-queue (R4_C19): a newer Stopped line replaces the shown one only when nothing waits; an ordinary line shows once the 3 s hold has ended",
+          s2again.Outcome == StatusSubmitOutcome.ShownNow && s2again.ToShow!.Message == "Stopped 2" &&
+          s3again.Outcome == StatusSubmitOutcome.Queued &&
+          s4ord.Outcome == StatusSubmitOutcome.ShownNow);
+
+    // --- R4_C20: ReleaseHoldForPage is for ONE page only
+    var rA = Guid.NewGuid(); var rB = Guid.NewGuid();
+    var qR = new StatusLineQueue();
+    qR.Submit(Ser("failed A", rA, StatusEntryKind.TextFlushFailed), At(0), false);
+    qR.Submit(Ord("later ordinary"), At(0.5), false);
+    var relOther = qR.ReleaseHoldForPage(rB, At(1), false);
+    bool stillA = qR.Current?.PageId == rA;
+    var relEmpty = qR.ReleaseHoldForPage(Guid.Empty, At(1), false);
+    var relClosing = qR.ReleaseHoldForPage(rA, At(1), true);
+    bool stillA2 = qR.Current?.PageId == rA;
+    var relA = qR.ReleaseHoldForPage(rA, At(1.5), false);
+    Check("status-queue (R4_C20): ReleaseHoldForPage ignores another page, Guid.Empty and close; the SAME page's clean flush releases its hold and shows the next waiting line",
+          relOther == null && stillA && relEmpty == null && relClosing == null && stillA2 &&
+          relA?.Message == "later ordinary" && qR.Current?.Message == "later ordinary");
+    var qR2 = new StatusLineQueue();
+    qR2.Submit(Ser("stopped A", rA, StatusEntryKind.TextFlushStopped), At(0), false);
+    var rel2other = qR2.ReleaseHoldForPage(rB, At(1), false);
+    bool held2 = qR2.HasCurrent;
+    var rel2 = qR2.ReleaseHoldForPage(rA, At(1.2), false);
+    Check("status-queue (R4_C20): with nothing waiting, another page's clean flush keeps the hold and the same page's clears it",
+          rel2other == null && held2 && rel2 == null && !qR2.HasCurrent);
+
+    // --- R4_C21: DismissCurrent
+    var qD = new StatusLineQueue();
+    qD.Submit(Ser("could not be shown"), At(0), false);
+    qD.DismissCurrent();
+    bool dismissedAtOnce = !qD.HasCurrent;
+    var dShow = qD.Submit(Ord("shows now"), At(0.2), false);
+    Check("status-queue (R4_C21): DismissCurrent clears the current line so the next line shows at once instead of waiting out a phantom",
+          dismissedAtOnce && dShow.Outcome == StatusSubmitOutcome.ShownNow);
+
+    // --- R4_C22: Clear()
+    var qC = new StatusLineQueue();
+    qC.Submit(Ser("current"), At(0), false);
+    qC.Submit(Ser("waiting serious 1"), At(0.1), false);
+    qC.Submit(Ser("waiting serious 2"), At(0.2), false);
+    qC.Submit(Ord("waiting ordinary"), At(0.3), false);
+    bool filled = qC.PendingSeriousCount == 2 && qC.HasPendingOrdinary && qC.HasCurrent;
+    qC.Clear();
+    Check("status-queue (R4_C22): Clear() wipes the current line, every waiting serious line and the waiting ordinary line",
+          filled && !qC.HasCurrent && qC.PendingSeriousCount == 0 && !qC.HasPendingOrdinary && !qC.HasWaiting &&
+          qC.OnTimerElapsed(At(10), false) == null);
+
+    // --- R4_C16 / R4_C17: UntellPage
+    var uPol = new TextFlushNoticePolicy();
+    var uA = Guid.NewGuid(); var uB = Guid.NewGuid(); var uS = Guid.NewGuid();
+    bool toldFirst = uPol.RecordOutcome(uA, false, true);
+    bool toldAgain = uPol.RecordOutcome(uA, false, true);
+    uPol.RecordNoticeShown(uA, t0);
+    uPol.UntellPage(uB);
+    bool holdKept = !uPol.MayShowOrdinaryStatus(At(1));
+    uPol.UntellPage(Guid.Empty);
+    bool holdKeptEmpty = !uPol.MayShowOrdinaryStatus(At(1));
+    uPol.UntellPage(uA);
+    bool holdCleared = uPol.MayShowOrdinaryStatus(At(1));
+    bool rearmed = uPol.RecordOutcome(uA, false, true);
+    Check("flush-notice (R4_C16/R4_C17): UntellPage(A) clears A's own save-failed hold and re-arms A; UntellPage of another page or Guid.Empty touches nothing",
+          toldFirst && !toldAgain && holdKept && holdKeptEmpty && holdCleared && rearmed);
+    var uPol2 = new TextFlushNoticePolicy();
+    uPol2.RecordStoppedShown(uS, t0);
+    uPol2.UntellPage(uS);
+    Check("flush-notice (R4_C17): UntellPage never clears a Stopped line's hold (only a save-failed one)",
+          !uPol2.MayShowOrdinaryStatus(At(1)));
+
+    // --- R4_C07: a clean flush on close just closes (no dialog)
+    var clClean = new List<string>(); bool clOpen = false;
+    bool clCleanRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        true, false,
+        () => { clClean.Add("flush"); return true; },
+        () => clOpen, v => clOpen = v,
+        () => { clClean.Add("ask"); return Task.FromResult<bool?>(false); },
+        () => clClean.Add("performClose"),
+        () => clClean.Add("onStay")).GetAwaiter().GetResult();
+    var clNoPage = new List<string>();
+    bool clNoPageRes = PageLeaveClosePolicy.GateCloseWindowAsync(
+        false, false,
+        () => { clNoPage.Add("flush"); return false; },
+        () => clOpen, v => clOpen = v,
+        () => { clNoPage.Add("ask"); return Task.FromResult<bool?>(false); },
+        () => clNoPage.Add("performClose"),
+        () => clNoPage.Add("onStay")).GetAwaiter().GetResult();
+    Check("close-gate (R4_C07): a clean flush closes without asking (flush, then performClose); no current page closes without flushing or asking",
+          clCleanRes && !clOpen && clClean.SequenceEqual(new[] { "flush", "performClose" }) &&
+          clNoPageRes && clNoPage.SequenceEqual(new[] { "performClose" }));
+
+    // --- Finding 2 / suspect (e): "Leave anyway" is a ONE-SHOT token, never a lasting mark, never set under WriteError
+    var wA = Guid.NewGuid(); var wB = Guid.NewGuid();
+    bool wOpen = false;
+    var wPol = new TextFlushNoticePolicy();
+    var wLeave = PageLeaveClosePolicy.GateLeavePageAsync(
+        wA, wB, LeavePageRoute.User, () => false, () => wOpen, v => wOpen = v,
+        () => Task.FromResult<bool?>(true), id => wPol.MarkPageTold(id), () => { }).GetAwaiter().GetResult();
+    bool wDeparture = wPol.RecordOutcome(wA, false, true, writeErrorActive: true);
+    bool wTokenSpent = !wPol.HasDepartureToken(wA);
+    bool wLaterShown = wPol.RecordOutcome(wA, false, true, writeErrorActive: false);
+    Check("leave-token (R4 Only save-failed): Leave anyway while WriteError is set shows nothing and leaves the page NOT marked told - the next working save announces it",
+          wLeave == LeavePageResult.Proceed && !wDeparture && wTokenSpent && wLaterShown);
+
+    var oPol = new TextFlushNoticePolicy();
+    var oA = Guid.NewGuid();
+    oPol.MarkPageTold(oA);
+    bool oTokenArmed = oPol.HasDepartureToken(oA);
+    bool oDeparture = oPol.RecordOutcome(oA, false, true, false);
+    bool oSecondVisit = oPol.RecordOutcome(oA, false, true, false);
+    bool oThird = oPol.RecordOutcome(oA, false, true, false);
+    oPol.RecordOutcome(oA, true, true, false);
+    bool oAfterClean = oPol.RecordOutcome(oA, false, true, false);
+    Check("leave-token (suspect e): the departure save shows nothing; a LATER failure of any box on that page is announced again, once, and again after a clean flush",
+          oTokenArmed && !oDeparture && !oPol.HasDepartureToken(oA) && oSecondVisit && !oThird && oAfterClean);
+
+    var tPol = new TextFlushNoticePolicy();
+    var tA = Guid.NewGuid(); var tB = Guid.NewGuid();
+    tPol.MarkPageTold(tA);
+    tPol.MarkPageTold(Guid.Empty);
+    bool otherPageNotSuppressed = tPol.RecordOutcome(tB, false, true, false);
+    bool tokenWaits = tPol.HasDepartureToken(tA) && !tPol.HasDepartureToken(Guid.Empty);
+    tPol.ClearDepartureTokens();
+    bool tokenCleared = !tPol.HasDepartureToken(tA);
+    bool afterClear = tPol.RecordOutcome(tA, false, true, false);
+    var tPol2 = new TextFlushNoticePolicy();
+    tPol2.MarkPageTold(tA);
+    tPol2.RecordOutcome(tA, true, true, false);
+    bool cleanSpends = !tPol2.HasDepartureToken(tA);
+    bool afterCleanSpend = tPol2.RecordOutcome(tA, false, true, false);
+    var tPol3 = new TextFlushNoticePolicy();
+    tPol3.MarkPageTold(tA);
+    bool closingSpend = tPol3.RecordOutcome(tA, false, allowUiNotice: false, writeErrorActive: false);
+    bool afterClosing = tPol3.RecordOutcome(tA, false, true, false);
+    Check("leave-token (suspect e): a token belongs to its own page, ClearDepartureTokens drops it, a clean flush or a silent (closing) save spends it, Guid.Empty never arms",
+          otherPageNotSuppressed && tokenWaits && tokenCleared && afterClear && cleanSpends && afterCleanSpend && !closingSpend && afterClosing);
+
+    // --- Finding 4: SameSerious ignores PageId; two pages queued behind a banner, then WriteError
+    var f4Pol = new TextFlushNoticePolicy();
+    var f4q = new StatusLineQueue();
+    var fA = Guid.NewGuid(); var fB = Guid.NewGuid();
+    bool f4toldA = f4Pol.RecordOutcome(fA, false, true);
+    bool f4toldB = f4Pol.RecordOutcome(fB, false, true);
+    var banner = new StatusEntry("Layer hidden", StatusSeverity.Serious, "Show it", () => { }, StatusEntryKind.Serious);
+    f4q.Submit(banner, At(0), false);
+    var f4a = f4q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(1), false);
+    var f4b = f4q.Submit(Ser("Everything else was saved.", fB, StatusEntryKind.TextFlushFailed), At(2), false);
+    int f4Pending = f4q.PendingSeriousCount;
+    var f4we = f4q.Submit(Ser("Save failed", default, StatusEntryKind.WriteError), At(3), false);
+    foreach (var id in f4we.InvalidatedPageIds) f4Pol.UntellPage(id);
+    bool f4neitherMarked = f4Pol.RecordOutcome(fA, false, true) && f4Pol.RecordOutcome(fB, false, true);
+    var f4d1 = f4q.OnTimerElapsed(At(7), false);
+    var f4d2 = f4q.OnTimerElapsed(At(10), false);
+    Check("status-queue (finding 4): two pages queued with TextFlushFailed behind a banner are BOTH kept, and a WriteError reports BOTH so NEITHER page stays marked told",
+          f4toldA && f4toldB && f4a.Outcome == StatusSubmitOutcome.Queued && f4b.Outcome == StatusSubmitOutcome.Queued && f4Pending == 2 &&
+          f4we.InvalidatedPageIds.SequenceEqual(new[] { fA, fB }) && f4we.InvalidatedFlushNoticePageId == fA &&
+          f4neitherMarked && f4d1?.Message == "Save failed" && f4d2 == null);
+    var f5q = new StatusLineQueue();
+    f5q.Submit(banner, At(0), false);
+    f5q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(1), false);
+    f5q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(1.5), false);
+    Check("status-queue (finding 4): the SAME page's identical waiting line is still queued once (the dedupe is kept, only made page-aware)",
+          f5q.PendingSeriousCount == 1);
+    var f6q = new StatusLineQueue();
+    f6q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(0), false);
+    f6q.Submit(banner, At(0.5), false);
+    f6q.Submit(Ser("Everything else was saved.", fB, StatusEntryKind.TextFlushFailed), At(1), false);
+    var f6we = f6q.Submit(Ser("Save failed", default, StatusEntryKind.WriteError), At(1.5), false);
+    Check("status-queue (finding 4): a WriteError replacing the SHOWN TextFlushFailed also reports the queued one, shown page first",
+          f6we.Outcome == StatusSubmitOutcome.ShownNow && f6we.InvalidatedPageIds.SequenceEqual(new[] { fA, fB }) &&
+          f6q.OnTimerElapsed(At(4.5), false)?.Message == "Layer hidden" && f6q.OnTimerElapsed(At(10.5), false) == null);
+    var f7q = new StatusLineQueue();
+    f7q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(0), false);
+    f7q.Submit(Ser("Everything else was saved.", fA, StatusEntryKind.TextFlushFailed), At(0.5), false);
+    f7q.Submit(Ser("Everything else was saved.", default, StatusEntryKind.TextFlushFailed), At(0.6), false);
+    var f7we = f7q.Submit(Ser("Save failed", default, StatusEntryKind.WriteError), At(1), false);
+    Check("status-queue (finding 4): the pages a WriteError reports are listed once each and never include Guid.Empty",
+          f7we.Outcome == StatusSubmitOutcome.ShownNow && f7we.InvalidatedPageIds.SequenceEqual(new[] { fA }) &&
+          f7q.PendingSeriousCount == 0 && f7q.OnTimerElapsed(At(4), false) == null);
+});
+
+// ---------------------------------------------------------------------------
+// 9. WHOLE-MEMBER PINS (audit item 20.10)
+// ---------------------------------------------------------------------------
+Run("pins: whole members (audit 20.10)", () =>
+{
+    string? FindRoot(string? from)
+    {
+        while (from != null && !File.Exists(Path.Combine(from, "Quill.sln"))) from = Path.GetDirectoryName(from);
+        return from;
+    }
+    string? root = FindRoot(AppContext.BaseDirectory) ?? FindRoot(Directory.GetCurrentDirectory());
+    if (root == null) { Note("whole-member pins", "Quill.sln not found above the output folder; skipped"); return; }
+
+    string Extract(string src, string sig)
+    {
+        int count = 0, at = -1;
+        for (int i = src.IndexOf(sig, StringComparison.Ordinal); i >= 0; i = src.IndexOf(sig, i + 1, StringComparison.Ordinal)) { count++; at = i; }
+        if (count != 1) return "(the signature was found " + count + " times)";
+        int ls = src.LastIndexOf('\n', at) + 1;
+        int le = src.IndexOf('\n', ls);
+        string first = src.Substring(ls, le - ls);
+        string ind = new string(' ', first.Length - first.TrimStart(' ').Length);
+        if (first.TrimEnd().EndsWith(';')) return first;
+        int pos = le + 1;
+        while (pos < src.Length)
+        {
+            int nl = src.IndexOf('\n', pos);
+            if (nl < 0) break;
+            string line = src.Substring(pos, nl - pos);
+            if (line == ind + "}" || line == ind + "};") return src.Substring(ls, nl - ls);
+            pos = nl + 1;
+        }
+        return "(no closing brace found)";
+    }
+
+    int pinned = 0;
+    foreach (var pin in MemberPins.All)
+    {
+        string text = File.ReadAllText(Path.Combine(root, pin.File.Replace('/', Path.DirectorySeparatorChar))).Replace("\r\n", "\n");
+        string actual = Extract(text, pin.Signature);
+        if (args.Contains("--members")) Console.WriteLine("// ---- " + pin.Label + "\n" + actual + "\n");
+        string expected = pin.Expected.Replace("\r\n", "\n");
+        string detail = "";
+        if (actual != expected)
+        {
+            var a = actual.Split('\n'); var e = expected.Split('\n');
+            int i = 0;
+            while (i < a.Length && i < e.Length && a[i] == e[i]) i++;
+            detail = $"first difference at line {i + 1} of the member: now [{(i < a.Length ? a[i].Trim() : "(end of member)")}] pinned [{(i < e.Length ? e[i].Trim() : "(end of member)")}]";
+            if (detail.Length > 300) detail = detail.Substring(0, 300) + "...";
+        }
+        Check($"pin member: {pin.Label}: the whole member is exactly the pinned text", actual == expected, detail);
+        pinned++;
+    }
+    Check("pin member: every pinned member was checked (" + pinned + ")", pinned == MemberPins.All.Length && pinned >= 4);
+
+    // ROUND 4c: fragment pins. The text is compared with COMMENTS AND BLANK LINES REMOVED and every line
+    // trimmed, so a reworded comment never trips it but a changed token does. A Whole pin must equal its whole
+    // member; a fragment must be found exactly once, as consecutive lines, INSIDE its method.
+    string StripComments(string s)
+    {
+        var sb = new System.Text.StringBuilder();
+        int i = 0;
+        while (i < s.Length)
+        {
+            char c = s[i];
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '/') { while (i < s.Length && s[i] != '\n') i++; continue; }
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '*')
+            {
+                int e = s.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = e < 0 ? s.Length : e + 2;
+                continue;
+            }
+            if (c == '"' || c == '\'')
+            {
+                bool verbatim = c == '"' && i > 0 && s[i - 1] == '@';
+                char q = c;
+                sb.Append(c); i++;
+                while (i < s.Length)
+                {
+                    char d = s[i];
+                    sb.Append(d); i++;
+                    if (verbatim)
+                    {
+                        if (d == '"')
+                        {
+                            if (i < s.Length && s[i] == '"') { sb.Append('"'); i++; continue; }
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        if (d == '\\' && i < s.Length) { sb.Append(s[i]); i++; continue; }
+                        if (d == q) break;
+                    }
+                }
+                continue;
+            }
+            sb.Append(c); i++;
+        }
+        return sb.ToString();
+    }
+    List<string> NormLines(string s) =>
+        StripComments(s.Replace("\r\n", "\n")).Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+
+    int fragChecked = 0;
+    foreach (var fp in MemberPins.Fragments)
+    {
+        string text = File.ReadAllText(Path.Combine(root, fp.File.Replace('/', Path.DirectorySeparatorChar))).Replace("\r\n", "\n");
+        var member = NormLines(Extract(text, fp.Member));
+        var frag = NormLines(fp.Fragment);
+        int found = 0;
+        if (fp.Whole)
+        {
+            found = member.SequenceEqual(frag) ? 1 : 0;
+        }
+        else
+        {
+            for (int at = 0; at + frag.Count <= member.Count; at++)
+            {
+                bool all = true;
+                for (int k = 0; k < frag.Count && all; k++) all = member[at + k] == frag[k];
+                if (all) found++;
+            }
+        }
+        string detail = "";
+        if (found != 1)
+        {
+            int j = 0;
+            while (j < member.Count && j < frag.Count && member[j] == frag[j]) j++;
+            detail = fp.Whole
+                ? $"first difference at member line {j + 1}: now [{(j < member.Count ? member[j] : "(end of member)")}] pinned [{(j < frag.Count ? frag[j] : "(end of member)")}]"
+                : $"the pinned lines were found {found} time(s) inside the member (member has {member.Count} lines)";
+            if (detail.Length > 300) detail = detail.Substring(0, 300) + "...";
+        }
+        Check($"pin {(fp.Whole ? "whole member" : "fragment")} (comment-stripped): {fp.Label}", found == 1, detail);
+        fragChecked++;
+    }
+    Check("pin fragments: every fragment pin was checked (" + fragChecked + ")", fragChecked == MemberPins.Fragments.Length && fragChecked >= 10);
+});
+
 
 }
 finally

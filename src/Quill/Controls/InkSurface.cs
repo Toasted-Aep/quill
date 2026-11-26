@@ -254,6 +254,8 @@ public sealed class InkSurface : UserControl
     public RichEditBox? LastTextBox { get; private set; }
 
     public event Action? ContentChanged;
+    public event Action<Guid, bool>? TextFlushOutcome;
+    public event Action<Guid>? TextFlushStopped;
     public event Action<RichEditBox?>? ActiveTextChanged;
     public event Action? ReplayEnded;
     public event Action? TitleClicked;
@@ -882,6 +884,7 @@ public sealed class InkSurface : UserControl
         EndOilGesture(GestureEnd.PageSwitch);
         StopReplay();
         CancelPendingText();
+        _lastFailedFlushBoxId = null;
         _page = page;
         // Evict decoded image bitmaps the new page doesn't reference — the cache
         // previously only ever grew, keeping every pasted image of the whole
@@ -944,7 +947,7 @@ public sealed class InkSurface : UserControl
             }
         }
         catch { }
-        RebuildTextLayer();
+        RebuildTextLayer(notifyFlushOutcome: false, forceTeardown: true);
         OnViewChanged();
         // Self-heal corrupt saved views (#inkfix): the palm-fling bug SAVED
         // runaway offsets with the page, so on open the ink looked gone. If the
@@ -1121,46 +1124,100 @@ public sealed class InkSurface : UserControl
     /// one has focus) would bring the paragraphs back. A released box has
     /// neither a caret nor an undo history anyone can reach again. Every other
     /// flush behaves exactly as §50 left it.</summary>
+    private Guid? _lastFailedFlushBoxId;
+
     public void FlushTexts(bool releasing)
     {
         if (_page == null) return;
-        foreach (var (id, ui) in _textUi)
+        var page = _page;
+        _lastFailedFlushBoxId = null;
+        TextFlushSafety.FlushAll(_textUi, entry =>
         {
-            var model = _page.Texts.FirstOrDefault(t => t.Id == id);
-            if (model == null) continue;
-            bool reached = _textReached.ContainsKey(id);
-            bool touched = _textTouched.Contains(id);
-            _textReached.TryGetValue(id, out string? baseline);
-            _trimRefused.TryGetValue(id, out string? refusedLive);
-            _textStoredBeforeEdit.TryGetValue(id, out string? storedBeforeEdit);
-            // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
-            // UNTRIMMED document (so the trim can never be the difference that
-            // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
-            // trim. 56.9: the whole per-box step lives in Services/TextTrim.cs
-            // so that tools/TrimEngineProof can compile it and replay this
-            // flush order against the RichEdit engine this box is built on.
-            var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
-                                            ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
-            if (refusedLive is null) _trimRefused.Remove(id);
-            else _trimRefused[id] = refusedLive;
-            if (storedBeforeEdit is null) _textStoredBeforeEdit.Remove(id);
-            else _textStoredBeforeEdit[id] = storedBeforeEdit;
-            // §46.2: this is where a flattened document is written OVER the
-            // model, so the probe records what is about to be saved.
-            if (GeometryProbe.On && live != null)
+            var (id, ui) = entry;
+            var model = page.Texts.FirstOrDefault(t => t.Id == id);
+            if (model == null) return;
+            try
             {
-                GeometryProbe.Write("[3.3]", $"flush id={id} -> {ProbeCtbl(live)}");
-                if (outcome == TextTrim.FlushOutcome.NotWritten)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} SKIPPED reached={reached} touched={touched}");
-                else if (outcome == TextTrim.FlushOutcome.RefusalKept)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
-                else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
-                else if (outcome == TextTrim.FlushOutcome.Restored)
-                    GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED: the box is back at its reach baseline and the model gets what it shows (the pre-edit text if that is its words, else the box's own serialisation)");
+                bool reached = _textReached.ContainsKey(id);
+                bool touched = _textTouched.Contains(id);
+                _textReached.TryGetValue(id, out string? baseline);
+                _trimRefused.TryGetValue(id, out string? refusedLive);
+                _textStoredBeforeEdit.TryGetValue(id, out string? storedBeforeEdit);
+                // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
+                // UNTRIMMED document (so the trim can never be the difference that
+                // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
+                // trim. 56.9: the whole per-box step lives in Services/TextTrim.cs
+                // so that tools/TrimEngineProof can compile it and replay this
+                // flush order against the RichEdit engine this box is built on.
+                var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
+                                                ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
+                if (refusedLive is null) _trimRefused.Remove(id);
+                else _trimRefused[id] = refusedLive;
+                if (storedBeforeEdit is null) _textStoredBeforeEdit.Remove(id);
+                else _textStoredBeforeEdit[id] = storedBeforeEdit;
+                // §46.2: this is where a flattened document is written OVER the
+                // model, so the probe records what is about to be saved.
+                if (GeometryProbe.On && live != null)
+                {
+                    GeometryProbe.Write("[3.3]", $"flush id={id} -> {ProbeCtbl(live)}");
+                    if (outcome == TextTrim.FlushOutcome.NotWritten)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} SKIPPED reached={reached} touched={touched}");
+                    else if (outcome == TextTrim.FlushOutcome.RefusalKept)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
+                    else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
+                    else if (outcome == TextTrim.FlushOutcome.Restored)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED: the box is back at its reach baseline and the model gets what it shows (the pre-edit text if that is its words, else the box's own serialisation)");
+                }
+                if (toStore != null) model.Rtf = toStore;
             }
-            if (toStore != null) model.Rtf = toStore;
+            catch
+            {
+                _lastFailedFlushBoxId ??= id;
+                throw;
+            }
+        });
+    }
+
+    /// <summary>Audit 20.10 round 4b (L1/L3): when the user chooses Stay after a flush
+    /// failure, returns keyboard focus to the unflushable text box if it is still live
+    /// so they can copy its live text right away.</summary>
+    public bool FocusUnflushableTextBox()
+    {
+        try
+        {
+            RichEditBox? target = null;
+            if (_lastFailedFlushBoxId is Guid id && _textUi.TryGetValue(id, out var ui))
+                target = ui.Box;
+            target ??= ActiveTextBox ?? LastTextBox;
+            if (target == null) return false;
+            bool ok = target.Focus(FocusState.Programmatic);
+            if (ok)
+            {
+                ActiveTextBox = target;
+                ActiveTextChanged?.Invoke(target);
+            }
+            return ok;
         }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public bool TryFlushForExport() => FlushTextsGuarded(stopOnFail: true);
+
+    private bool FlushTextsGuarded(bool releasing = false, bool notify = true, bool stopOnFail = false)
+    {
+        var pageId = _page?.Id ?? Guid.Empty;
+        return TextFlushSafety.TryFlush(
+            () => FlushTexts(releasing),
+            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed: {ex.GetType().Name}: {ex.Message}"),
+            notify ? ok =>
+            {
+                if (!ok && stopOnFail) TextFlushStopped?.Invoke(pageId);
+                else TextFlushOutcome?.Invoke(pageId, ok);
+            } : null);
     }
 
     // =======================================================================
@@ -1182,7 +1239,7 @@ public sealed class InkSurface : UserControl
         }
         var act = UndoManager.PeekUndo;
         bool touchesText = act?.TouchesText ?? true;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it
         UndoManager.Undo(_page);
         _gridDirty = true;
@@ -1216,7 +1273,7 @@ public sealed class InkSurface : UserControl
         }
         var act = UndoManager.PeekRedo;
         bool touchesText = act?.TouchesText ?? true;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         UndoManager.Redo(_page);
         _gridDirty = true;
         ClearSelection();
@@ -1367,12 +1424,12 @@ public sealed class InkSurface : UserControl
     /// the active shape/image.</summary>
     public bool HasDeletable => HasMultiSelection || _activeShape != null;
 
-    public void DeleteSelection()
+    public bool DeleteSelection()
     {
         // 16.2's padlock. A lock that stops a drag but not a delete is not a
         // lock; the waste bin greys instead, so the refusal is visible before it
         // is attempted rather than after.
-        if (_page == null || AnyLocked) return;
+        if (_page == null || AnyLocked) return false;
         if (_activeShape != null)
         {
             int idx = _page.Shapes.IndexOf(_activeShape);
@@ -1380,10 +1437,10 @@ public sealed class InkSurface : UserControl
             _activeShape = null;
             _canvas.Invalidate();
             ContentChanged?.Invoke();
-            return;
+            return true;
         }
-        if (!HasMultiSelection) return;
-        FlushTexts();
+        if (!HasMultiSelection) return false;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         var strokes = _selected.ToList();
         var shapes = _selShapes.ToList();
         var texts = _selTexts.ToList();
@@ -1391,12 +1448,13 @@ public sealed class InkSurface : UserControl
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();
+        return true;
     }
 
     public void DuplicateSelection()
     {
         if (_page == null) return;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
 
         const float offset = 40f;
 
@@ -4028,7 +4086,7 @@ public sealed class InkSurface : UserControl
     public void ApplyLayerAction(IPageAction action)
     {
         if (_page == null) return;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         PushAction(action, _page);
         // A deleted layer can take the selected element with it, and a selection
         // box drawn around something no longer on the page is the shape of bug
@@ -4568,7 +4626,7 @@ public sealed class InkSurface : UserControl
         // restore leaves the live box one paragraph longer; _trimRefused keeps
         // that second flush from storing the restored document over the
         // untrimmed edit stored here (TextTrim.FlushBox).
-        if (texts.Count > 0) FlushTexts(releasing: true);
+        if (texts.Count > 0 && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return;
 
         var parts = new List<IPageAction>();
         if (strokes.Count > 0)
@@ -4650,11 +4708,11 @@ public sealed class InkSurface : UserControl
             var t = id == Guid.Empty ? null : _page.Texts.FirstOrDefault(x => x.Id == id);
             if (t != null)
             {
-                FlushTexts();                                  // capture the words as they stand
+                if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return; // capture the words as they stand
                 PushAction(new RecolourTextsAction(new List<TextElement> { t }, hex), _page);
                 StampTextColour(box, c);
                 NoteTextTouched(t.Id);                         // §50: the stamp is an edit
-                FlushTexts();                                  // and store the stamped RTF
+                FlushTextsGuarded();                           // and store the stamped RTF
                 ContentChanged?.Invoke();
             }
         }
@@ -4780,7 +4838,7 @@ public sealed class InkSurface : UserControl
     public void CancelTextEditing()
     {
         if (ActiveTextBox == null) return;
-        FlushTexts();                 // commit the live RTF into the model first
+        FlushTextsGuarded();          // commit the live RTF into the model first
         bool tab = IsTabStop;
         IsTabStop = true;
         Focus(FocusState.Programmatic);
@@ -4795,7 +4853,7 @@ public sealed class InkSurface : UserControl
     public void DuplicateEditingText()
     {
         if (_page == null || EditingText is not { } t) return;
-        FlushTexts();                 // the clone must carry what has just been typed
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return; // the clone must carry what has just been typed
         const double offset = 40;
         // The sixth clone path, and it dropped the same two things the other five
         // did: the padlock and the LAYER (CONCEPTS-REF 18.10). CloneAsFreeBox
@@ -4834,7 +4892,7 @@ public sealed class InkSurface : UserControl
     public void DeleteEditingText()
     {
         if (_page == null || EditingText is not { } t || t.Locked) return;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         PushAction(new RemoveTextAction(t), _page);
         RebuildTextLayer();           // clears ActiveTextBox
         ActiveTextChanged?.Invoke(null);
@@ -5124,7 +5182,7 @@ public sealed class InkSurface : UserControl
         if (b.IsEmpty) return;
         var (s, h, t) = SelectionParts();
         if (s.Count + h.Count + t.Count == 0) return;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         PushAction(new MirrorMixedAction(s, h, t, horizontal ? b.Left + b.Width / 2 : b.Top + b.Height / 2,
                                          horizontal), _page);
         AfterSelectionTransform(t.Count > 0);
@@ -5142,7 +5200,7 @@ public sealed class InkSurface : UserControl
         var (s, h, t) = SelectionParts();
         if (s.Count + h.Count + t.Count == 0) return;
         t = RotatableTexts(t);
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         PushAction(new RotateQuarterMixedAction(s, h, t, b.Left + b.Width / 2, b.Top + b.Height / 2,
                                                 clockwise), _page);
         AfterSelectionTransform(t.Count > 0);
@@ -5435,7 +5493,7 @@ public sealed class InkSurface : UserControl
         t = RotatableTexts(t);
         // The typed text has to be in the model before it is turned, or a box
         // still holding unflushed keystrokes rotates and then reverts them.
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { _rotating = false; return; }
         _rotateInk = s;
         _rotateShapes = h;
         // Measure every box ONCE, here. A text box's height is its wrapped
@@ -5593,24 +5651,28 @@ public sealed class InkSurface : UserControl
     private static TextElement CloneText(TextElement t) => t.CloneAsFreeBox();
 
     /// <summary>Copies the current multi-selection (strokes, shapes, text) or active shape.</summary>
-    public void CopySelection()
+    public bool CopySelection()
     {
         CommitActiveSelection();
-        FlushTexts();
+        if (!HasMultiSelection && _activeShape == null) return false;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         if (HasMultiSelection)
         {
             _clipStrokes = _selected.Select(CloneStroke).ToList();
             _clipShapes = _selShapes.Select(CloneShape).ToList();
             _clipTexts = _selTexts.Select(CloneText).ToList();
             CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
+            return true;
         }
-        else if (_activeShape != null)
+        if (_activeShape != null)
         {
             _clipShapes = new List<ShapeElement> { CloneShape(_activeShape) };
             _clipStrokes = null;
             _clipTexts = null;
             CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
+            return true;
         }
+        return false;
     }
 
     /// <summary>Renders the current selection into an image buffer so it can be pasted elsewhere as an image.</summary>
@@ -8646,7 +8708,7 @@ public sealed class InkSurface : UserControl
     public IReadOnlyList<string> TextLinksAt(Vector2 pos)
     {
         if (_page == null) return Array.Empty<string>();
-        FlushTexts();
+        FlushTextsGuarded();
         foreach (var (id, ui) in _textUi)
         {
             double l = Canvas.GetLeft(ui.Container), tp = Canvas.GetTop(ui.Container);
@@ -8887,7 +8949,7 @@ public sealed class InkSurface : UserControl
         // here. Until now a visible, focused, typeable box appeared on a layer
         // that draws nothing. Refused: no box, no action, one message.
         if (!CanCreateOnActiveLayer()) return null;
-        FlushTexts(); // save other boxes' live edits before adding a new one
+        FlushTextsGuarded(); // save other boxes' live edits before adding a new one
         // 25.5: a new box is created in the remembered text colour. Null leaves
         // it following the page's ink, which is what every box did before 25.
         var t = new TextElement
@@ -9330,7 +9392,7 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return false;
         if (!CanCreateOnActiveLayer()) return false;   // §58.11 R1
-        FlushTexts();
+        FlushTextsGuarded();
         var t = new TextElement { X = x, Y = y, Width = Math.Max(60, width), Rtf = rtf,
                                  LayerKey = ActiveLayerKey };   // 18.9 seam 5
         PushAction(new AddTextAction(t), _page);
@@ -9348,7 +9410,7 @@ public sealed class InkSurface : UserControl
         if (!CanCreateOnActiveLayer()) return false;   // §58.11 R1: the table and its cells
         rows = Math.Clamp(rows, 1, 20);
         cols = Math.Clamp(cols, 1, 12);
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         var centre = ToWorld(new Vector2((float)ActualWidth / 2, (float)ActualHeight / 2));
         double x0 = centre.X - cols * cellW / 2, y0 = centre.Y - rows * cellH / 2;
 
@@ -9726,7 +9788,7 @@ public sealed class InkSurface : UserControl
     public void TableInsertColumn(ShapeElement table, int at)
     {
         if (_page == null || table.Kind != ShapeKind.Table) return;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         int rows = Math.Max(1, table.TRows), cols = Math.Max(1, table.TCols);
         at = Math.Clamp(at, 0, cols);
         var colW = TableColWidths(table).ToList();
@@ -9759,7 +9821,7 @@ public sealed class InkSurface : UserControl
     public void TableInsertRow(ShapeElement table, int at)
     {
         if (_page == null || table.Kind != ShapeKind.Table) return;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         int rows = Math.Max(1, table.TRows), cols = Math.Max(1, table.TCols);
         at = Math.Clamp(at, 0, rows);
         var colW = TableColWidths(table).ToList();
@@ -9791,7 +9853,7 @@ public sealed class InkSurface : UserControl
     public void TableDeleteRow(ShapeElement table, int row)
     {
         if (_page == null || table.Kind != ShapeKind.Table || table.TRows <= 1) return;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         int rows = Math.Max(1, table.TRows), cols = Math.Max(1, table.TCols);
         row = Math.Clamp(row, 0, rows - 1);
         var colW = TableColWidths(table).ToList();
@@ -9817,7 +9879,7 @@ public sealed class InkSurface : UserControl
     public void TableDeleteColumn(ShapeElement table, int col)
     {
         if (_page == null || table.Kind != ShapeKind.Table || table.TCols <= 1) return;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         int rows = Math.Max(1, table.TRows), cols = Math.Max(1, table.TCols);
         col = Math.Clamp(col, 0, cols - 1);
         var colW = TableColWidths(table).ToList();
@@ -9932,7 +9994,7 @@ public sealed class InkSurface : UserControl
     public async Task<PdfVectorPage?> BuildVectorPageAsync(double marginPx)
     {
         if (_page == null) return null;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, FlushTextsGuarded(stopOnFail: true))) return null;
         var content = ContentBoundsWorld() ?? new Rect(0, 0, 800, 600);
         // make sure text boxes are inside the exported area too
         foreach (var t in _page.Texts)
@@ -10362,12 +10424,18 @@ public sealed class InkSurface : UserControl
         }
     }
 
-    public void RebuildTextLayer()
+    public void RebuildTextLayer() => RebuildTextLayer(notifyFlushOutcome: true, forceTeardown: false);
+
+    private void RebuildTextLayer(bool notifyFlushOutcome, bool forceTeardown)
     {
         // persist any live edits before tearing boxes down (prevents resets).
         // §56: RELEASING - every box below is destroyed on the next line, so an
         // edited box may have its trailing empty paragraphs dropped here.
-        FlushTexts(releasing: true);
+        // Audit 20.10: on an in-page rebuild, stop BEFORE clearing _textLayer/_textUi
+        // when a box cannot flush so its live typed text stays on screen; only LoadPage
+        // (forceTeardown: true) tears down unconditionally for a new or merged page.
+        var op = forceTeardown ? TextFlushOp.SaveOrForcedReload : TextFlushOp.InPageRebuildOrSnapshot;
+        if (!TextFlushSafety.ShouldProceed(op, FlushTextsGuarded(releasing: true, notify: notifyFlushOutcome, stopOnFail: !forceTeardown))) return;
         _textLayer.Children.Clear();
         _textUi.Clear();
         // §50: the reach baselines and the touch latches belong to the boxes

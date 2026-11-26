@@ -1064,7 +1064,7 @@ public static class LibraryStore
     /// <summary>For a catch on a path that runs every autosave: the same problem is
     /// written once, then again no sooner than five minutes later, so a standing
     /// fault cannot fill crash.log at one line per 1.5 s.</summary>
-    private static void LogProblemOnce(string key, string msg)
+    public static void LogProblemOnce(string key, string msg)
     {
         lock (_loggedAt)
         {

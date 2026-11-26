@@ -1712,7 +1712,7 @@ if (oplogs.Length == 1)
         "UndoManager.Redo(_page);");
     Pin("item 3 - the refusal's action label is ShowActionFor(the number of layers named)",
         main, "public MainWindow()",
-        "Surface.CreationRefused += (page, message, keys) => ShowStatus(message, LayerGate.ShowActionFor(keys.Length), () =>",
+        "Surface.CreationRefused += (page, message, keys) => ShowProblem(message, LayerGate.ShowActionFor(keys.Length), () =>",
         "var shown = Surface.ShowLayers(page, keys); if (shown != null) ShowStatus(shown);");
     Pin("item 3 - ShowLayers shows every named layer and names every one it showed",
         inkSrc, "public string? ShowLayers(NotePage page, IReadOnlyList<int> keys)",

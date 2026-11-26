@@ -88,6 +88,7 @@ public sealed class BrushesWindow
         public required Action<string> SelectTool { get; init; }
         public required Action Save { get; init; }
         public required Action<string> Status { get; init; }
+        public required Action<string> StatusProblem { get; init; }
         /// <summary>The eraser's behaviour, which §4's Tools row is mostly made
         /// of. Optional so an older host construction still compiles.</summary>
         public Action<EraserStyle>? SetEraserStyle { get; init; }
@@ -318,7 +319,7 @@ public sealed class BrushesWindow
         // After Show, for the reason Rebuild records: refreshing a window that
         // is not yet up clears the built cache and then Show puts the stale tree
         // straight back on screen.
-        if (!_win.SelectTab("Colors")) _h.Status("The Colors tab could not be found.");
+        if (!_win.SelectTab("Colors")) _h.StatusProblem("The Colors tab could not be found.");
     }
 
     // =======================================================================
