@@ -43,6 +43,7 @@ static string RepoRoot()
 }
 var root = RepoRoot();
 string wheelSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "ToolWheel.cs"));
+string dialSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "DialRing.cs"));
 string mainSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "MainWindow.xaml.cs"));
 
 Console.WriteLine("== 0. THE UNLINKABLE FOUR, ASSERTED AGAINST THE SOURCE TEXT ==");
@@ -52,24 +53,30 @@ void Assert(string label, string haystack, string needle)
     Console.WriteLine($"  [{(ok ? "ok" : "MOVED")}] {label}");
     if (!ok) Fail($"{label} - the source no longer contains: {needle.Trim()}");
 }
+void AssertAbsent(string label, string haystack, string needle)
+{
+    bool ok = !haystack.Contains(needle, StringComparison.Ordinal);
+    Console.WriteLine($"  [{(ok ? "ok" : "BACK")}] {label}");
+    if (!ok) Fail($"{label} - the source contains again: {needle.Trim()}");
+}
 
-// (a) BestInk, transcribed above.
-Assert("ToolWheel.BestInk is still white-or-black by ratio", wheelSrc,
-       "Contrast(Colors.White, plate) > Contrast(Colors.Black, plate) ? Colors.White : Colors.Black;");
-// (b) The ring's fill is the linked constant, not a second copy of 0.62.
-Assert("ToolWheel.Refresh takes its ring fill from PagePlate.RingFill", wheelSrc,
-       "var ringFill = dark ? Colors.Transparent : PagePlate.RingFill(surface, PageTheme.Ground);");
-// (c) The shadow's alpha is the linked constant, and its gradient is still
-//     SOLID out to solid*0.98 - which is what makes the wash under a seat flat.
-Assert("ToolWheel.ShadowBrush takes its alpha from PagePlate.ShadowAlpha", wheelSrc,
-       "var wash = Color.FromArgb(PagePlate.ShadowAlpha, 0, 0, 0);");
-Assert("ToolWheel.ShadowBrush is still solid out to solid * 0.98", wheelSrc,
-       "b.GradientStops.Add(new GradientStop { Offset = solid * 0.98, Color = wash });");
-Assert("ToolWheel's shadow still spans (RingOut + 14) * 2", wheelSrc,
-       "_shadow.Width = _shadow.Height = (RingOut + 14) * 2;");
-Assert("ToolWheel's shadow is still offset y+2", wheelSrc,
-       "Canvas.SetTop(_shadow, Half - RingOut - 14 + 2);");
-Assert("ToolWheel's shadow still goes in FIRST", wheelSrc, "_wheel.Children.Add(_shadow);");
+// (a) BestInk, transcribed above. DIAL REVAMP STAGE 1 (60.18) moved it out of the WinUI partial into DialRing, where tools/DialProof links it.
+Assert("DialRing.BestInk is still white-or-black by ratio", dialSrc,
+       "return PagePlate.Contrast(White, opaque) > PagePlate.Contrast(Black, opaque) ? White : Black;");
+// (b) The ring's fill. §60 (2026-09-29) SUPERSEDES §7 / §1.1 FOR THE RING'S
+//     FILL: it is the page's own colour on every paper (DialRing.Fill, measured
+//     in tools/DialProof), no longer transparent on a dark ground and no longer
+//     PagePlate.RingFill's shell grey on a light one. PagePlate.RingFill and the
+//     "ring gone" columns below are KEPT as the record of what §34 measured; the
+//     seats' own arithmetic (PagePlate.Seat against SeatBackdrop) did not move.
+// STAGE 1 (60.18, the owner's test of 2026-11-01): the WHOLE dial is the page's exact colour (DialRing.Face) and has NO drop shadow and NO seats, so the
+// shadow / seat assertions this file used to make about ToolWheel are now assertions that they are GONE. The PagePlate arithmetic below is kept as
+// the record of what section 34 measured; the dial no longer stands on any of it.
+Assert("ToolWheel.Refresh paints the dial from DialRing.Ring(page ground) (60.18), not PagePlate.RingFill", wheelSrc,
+       "var ring = DialRing.Ring(pg);");
+AssertAbsent("ToolWheel has no drop shadow any more (the owner: remove the dial's shadow)", wheelSrc, "_shadow");
+AssertAbsent("ToolWheel has no ShadowBrush any more", wheelSrc, "ShadowBrush");
+AssertAbsent("ToolWheel no longer reads PagePlate.ShadowAlpha", wheelSrc, "PagePlate.ShadowAlpha");
 // (d) The three shell grounds MainWindow.ResolveGround can return. There is no
 //     way to link this method; the literals are asserted instead.
 Assert("MainWindow.ResolveGround still returns #0F0E10 / #000000 for dark", mainSrc,
@@ -81,28 +88,80 @@ Assert("Theme still defaults to Dark", File.ReadAllText(Path.Combine(root, "src"
 Assert("ThemeSource still defaults to Manual", File.ReadAllText(Path.Combine(root, "src", "Quill", "Models", "NoteModels.cs")),
        "public string ThemeSource { get; set; } = \"Manual\";");
 
-// The geometry claim PagePlate.ShadowAlpha's remarks make: every seat lies
-// wholly inside the SOLID part of the shadow, so the wash under it is flat.
-// R, RingIn, RingOut, MarkR, SeatSize are private consts in a WinUI partial;
-// they are re-derived here from the same expressions and asserted in the text.
+// The geometry the dial keeps. R, RingIn, RingOut, MarkR are private consts in a WinUI partial; they are asserted in the text.
+// Owner ruling 2026-11-25 (§60.20): 10 equal 36-degree ring segments (8 tool slots + Undo + Redo), boundary at 180 deg (9 o'clock),
+// mirrored to 0 deg (3 o'clock) on right-column docks, hit testing per segment, outer-rim satellites and pressable rim arcs gone,
+// and saved 10-slot settings loading as 8.
 {
     Assert("ToolWheel.R is still 98", wheelSrc, "private const double R = 98;");
     Assert("ToolWheel.RingOut is still 1.00 * R", wheelSrc, "private const double RingOut = 1.00 * R;");
     Assert("ToolWheel.RingIn is still 0.58 * R", wheelSrc, "private const double RingIn = 0.58 * R;");
     Assert("ToolWheel.MarkBox is still 23", wheelSrc, "private const double MarkBox = 23;");
-    Assert("ToolWheel.SeatSize is still 26", wheelSrc, "private const double SeatSize = 26;");
+    AssertAbsent("ToolWheel has no seat under a mark any more (SeatSize is gone)", wheelSrc, "SeatSize");
     Assert("ToolWheel.ArcStroke is still 2.6", wheelSrc, "private const double ArcStroke = 2.6;");
     Assert("ToolWheel.MarkR is still RingIn + ArcStroke + 1.2 + MarkBox / 2", wheelSrc,
            "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;");
-    const double r = 98, ringIn = 0.58 * r, ringOut = 1.00 * r;
-    const double markR = ringIn + 2.6 + 1.2 + 23 / 2.0, seatSize = 26;
-    double shadowR = ringOut + 14;
-    double solidR = shadowR * (ringOut / shadowR) * 0.98;
-    double seatFar = markR + seatSize / 2 + 2;      // +2 for the shadow's y offset
-    Console.WriteLine($"  shadow solid to {solidR:F2} DIP | seat band {markR - seatSize / 2:F2}..{markR + seatSize / 2:F2} DIP" +
-                      $" | farthest seat point from the shadow's centre {seatFar:F2} DIP" +
-                      $" -> {(seatFar <= solidR ? "wholly inside the solid part" : "**CROSSES THE GRADIENT**")}");
-    if (seatFar > solidR) Fail("a seat reaches the shadow's gradient; the wash under it is not flat");
+    Assert("ToolWheel.Segments is 10", wheelSrc, "public const int Segments = 10;");
+    Assert("ToolWheel.Slots is 8", wheelSrc, "public const int Slots = 8;");
+    Assert("ToolWheel.Sector0 is 324 (segment edges at 180 +/- 36k horizon)", wheelSrc, "private const double Sector0 = 324;");
+    AssertAbsent("ToolWheel has no outer-rim SatR", wheelSrc, "SatR");
+    AssertAbsent("ToolWheel has no outer-rim SatHalf", wheelSrc, "SatHalf");
+    AssertAbsent("ToolWheel has no outer-rim UndoMid", wheelSrc, "UndoMid");
+    AssertAbsent("ToolWheel has no outer-rim RedoMid", wheelSrc, "RedoMid");
+    AssertAbsent("ToolWheel has no PlaceSatellites", wheelSrc, "PlaceSatellites");
+    AssertAbsent("DialRing has no outer-rim SatHit", dialSrc, "SatHit");
+    AssertAbsent("DialRing has no outer-rim SatBearing", dialSrc, "SatBearing");
+    Assert("ToolWheel.Aim makes the outer rim plain Grip", wheelSrc, "if (r <= PopOut + 2) return (Zone.Grip, -1);");
+
+    void CheckLayout(string label, bool ok)
+    {
+        Console.WriteLine($"  [{(ok ? "ok" : "FAIL")}] {label}");
+        if (!ok) Fail(label);
+    }
+
+    // 10 segments with 180-degree boundary (and 0-degree mirrored boundary)
+    var horizonEdges = Enumerable.Range(0, DialRing.Segments)
+        .Select(s => DialRing.BearingToHorizon(DialRing.SegmentStart(s)))
+        .OrderBy(a => a).ToArray();
+    var wantEdges = Enumerable.Range(0, 10).Select(k => 36.0 * k).ToArray();
+    CheckLayout("DialRing has 10 segments of 36 deg with edges at 180 +/- 36k (incl. 180 and 0)",
+        DialRing.Segments == 10 && DialRing.ToolSlots == 8 && Math.Abs(DialRing.SegmentSpan - 36.0) < 1e-9
+        && horizonEdges.Zip(wantEdges).All(p => Math.Abs(p.First - p.Second) < 1e-9));
+
+    // Undo above and Redo below, left/centre (180 deg) and right dock (0 deg)
+    CheckLayout("Left/centre dock: Undo is seg 9 (horizon 144..180, above 9 o'clock) and Redo is seg 8 (horizon 180..216, below 9 o'clock)",
+        !DialRing.PairOnRight(-1) && !DialRing.PairOnRight(0)
+        && DialRing.UndoSegment(false) == 9 && DialRing.RedoSegment(false) == 8
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(9)) - 180.0) < 1e-9
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(0)) - 144.0) < 1e-9
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(8)) - 216.0) < 1e-9);
+    CheckLayout("Right dock: Undo mirrors to seg 3 (horizon 0..36, above 3 o'clock) and Redo to seg 4 (horizon 324..360, below 3 o'clock)",
+        DialRing.PairOnRight(1)
+        && DialRing.UndoSegment(true) == 3 && DialRing.RedoSegment(true) == 4
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(4)) - 0.0) < 1e-9
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(3)) - 36.0) < 1e-9
+        && Math.Abs(DialRing.BearingToHorizon(DialRing.SegmentStart(5)) - 324.0) < 1e-9);
+
+    // Hit testing per segment across both dock sides
+    bool hitOk = DialRing.RingHit(270.1, false).Kind == DialRing.SegmentKind.Undo
+              && DialRing.RingHit(269.9, false).Kind == DialRing.SegmentKind.Redo
+              && DialRing.RingHit(89.9, true).Kind == DialRing.SegmentKind.Undo
+              && DialRing.RingHit(90.1, true).Kind == DialRing.SegmentKind.Redo;
+    for (int s = 0; s < DialRing.Segments; s++)
+    {
+        double mid = DialRing.SegmentMid(s);
+        hitOk &= DialRing.SegmentAt(mid) == s
+              && DialRing.RingHit(mid, false).Equals(DialRing.RoleOfSegment(s, false))
+              && DialRing.RingHit(mid, true).Equals(DialRing.RoleOfSegment(s, true));
+    }
+    CheckLayout("Per-segment hit testing resolves Undo, Redo, and all 8 tool slots across 180-deg and 0-deg boundaries", hitOk);
+
+    // 10-slot settings loading as 8
+    var defaults8 = Enumerable.Range(0, 8).Select(i => $"def:{i}").ToArray();
+    var tenSaved = new[] { "pen:0", "pen:1", "", "tool:Select", "pen:4", "pen:5", "tool:Text", "pen:7", "pen:removed8", "tool:removed9" };
+    var loaded8 = DialRing.ResolveStoredSlots(tenSaved, defaults8);
+    CheckLayout("10-slot WheelSlots loads as 8 slots in order and drops items in removed slots 8 and 9 without error",
+        loaded8.Length == 8 && loaded8.SequenceEqual(tenSaved.Take(8)));
 }
 Console.WriteLine();
 

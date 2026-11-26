@@ -80,6 +80,8 @@
          here cannot be passing against a re-typed copy of the decision. It has
          no WinUI reference for exactly this reason. -->
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <!-- Round 7: StoredToRestore compares words (RtfPlainText) so it never puts an empty or older text over a box that shows something else. -->
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
   </ItemGroup>
 
 </Project>

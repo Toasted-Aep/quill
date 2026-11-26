@@ -736,7 +736,15 @@ public class Library
     // enum name Quill does not know degrades to that default rather than making
     // the whole library.json undeserializable.
     public string DialAnchor { get; set; } = "";
-    // Which ten tools occupy the dial's outer ring, as "pen:<guid>",
+    // §60: the radial dial's own size, 0.70 to 1.60 of today's (a pinch with two
+    // fingers that both start on the dial, or Settings > Tool Setup's slider).
+    // ABSENT MEANS 1.0 - the property's initialiser is what an older library.json
+    // (which carries no such key) deserialises to, so the dial is exactly the size
+    // it was. Services/LibraryStore lists it with the other settings so it also
+    // rides settings.json; Controls/DialSize.FromStored reads it back through a
+    // clamp, so a hand-edited 0, a negative or 400 can never size the dial.
+    public double DialScale { get; set; } = 1.0;
+    // Which eight tools occupy the dial's tool slots, as "pen:<guid>",
     // "tool:<tag>", "cmd:<name>" or "" for an empty slot. EMPTY means "use the
     // defaults": the list is only written once the user actually customises the
     // dial, so an untouched library gains nothing at all.

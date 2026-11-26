@@ -678,7 +678,7 @@ public sealed class ChromeBars
         if (_fullscreen && Metrics.ProBadgeVisible) right.Children.Add(ProBadge());
         // K.18: the AI button sits immediately to the LEFT of Import. It carries
         // the top bar's own flyout rather than a second copy of the menu.
-        var ai = BarButton(Icons.Ai, "AI assistant — summarise, tag, ask, improve", () => { });
+        var ai = BarButton(Icons.Ai, "AI assistant — summarise, tag, ask, improve", () => { }, menu: true);
         try { ai.Flyout = _h.AiMenu(); } catch { }
         right.Children.Add(ai);
         right.Children.Add(BarMenuButton(Icons.Import, "Import", BuildImportMenu()));
@@ -705,7 +705,7 @@ public sealed class ChromeBars
 
     /// <summary>One status-bar glyph on its measured 42 DIP hit target, with the
     /// 40 x 2 DIP underline slot beneath it. Bare: no background, no border.</summary>
-    private Grid Slot(FrameworkElement? art, string tip, bool underline)
+    private Grid Slot(FrameworkElement? art, string tip, bool underline, bool menu = false)
     {
         var cell = new Grid
         {
@@ -733,6 +733,12 @@ public sealed class ChromeBars
             art.VerticalAlignment = VerticalAlignment.Center;
             cell.Children.Add(art);
         }
+        // §60.8: a square button that opens a dropdown carries the menu triangle
+        // in its PLATE's bottom-right corner (not the 42 DIP target's), after the
+        // glyph so it is drawn over the plate and never in the way of a click.
+        if (menu)
+            cell.Children.Add(MenuMark.OnPlate(Metrics.IconPitch, Metrics.GroundDiameter,
+                PageTheme.MenuMark(PagePlate.Of(PageGround(), PagePlate.Full), BarInk())));
         if (underline)
             cell.Children.Add(new Border
             {
@@ -772,20 +778,20 @@ public sealed class ChromeBars
         return b;
     }
 
-    private Button BarButton(string geometry, string tip, Action click, bool stroked = false)
+    private Button BarButton(string geometry, string tip, Action click, bool stroked = false, bool menu = false)
     {
         var ink = BarInk();
         var art = stroked
             ? Icons.Stroked(geometry, ink, Metrics.GlyphSize, 1.6)
             : Icons.Filled(geometry, ink, Metrics.GlyphSize);
-        var b = Bare(Slot(art, tip, underline: false), tip);
+        var b = Bare(Slot(art, tip, underline: false, menu: menu), tip);
         b.Click += (_, _) => click();
         return b;
     }
 
     private Button BarMenuButton(string geometry, string tip, FlyoutBase flyout)
     {
-        var b = BarButton(geometry, tip, () => { });
+        var b = BarButton(geometry, tip, () => { }, menu: true);
         b.Flyout = flyout;
         return b;
     }
@@ -966,21 +972,57 @@ public sealed class ChromeBars
     private CanvasPane Comments => _commentsPane ??= MakePane(
         "Comments", "Comments", BuildCommentsPanel, PanelLayout.Anchor.BottomLeft, order: 23, width: 320);
 
+    /// <summary>§59.2: the strip at a pane's right edge its content keeps clear
+    /// for the overlay scrollbar - wider than WinUI's expanded bar (12 DIP plus
+    /// its inset), so no control's thumb or text is under it.</summary>
+    private const double PaneScrollGutter = 16;
+
+    /// <summary>§59.2: the shortest a pane may be made to keep it off the dial -
+    /// the header and about five rows of body.</summary>
+    private const double PaneMinHeight = 200;
+
     private CanvasPane MakePane(string id, string title, Func<FrameworkElement> build,
                                 PanelLayout.Anchor home, int order, double width)
     {
         // A long panel scrolls inside itself rather than growing past the canvas;
         // the scroller is chrome-free too, so the pane stays bare.
-        FrameworkElement Wrapped() => new ScrollViewer
+        //
+        // §59.2 (TODO 8.21): the content stands in from the scroller's right edge
+        // by PaneScrollGutter. WinUI's scrollbar is an OVERLAY that widens under
+        // the pointer, and over the Layers panel it lay across the opacity
+        // sliders' thumbs (a slider at 100% has its thumb at the right end), so
+        // the thumb could not be dragged - screen run 26 had to set the value by
+        // clicking the track. The gutter is where the scrollbar lives now.
+        //
+        // §59.12 (screen run 27): the gutter is made by LAYING THE CONTENT OUT
+        // narrower, not by a margin. Round 1 wrapped content that the builders
+        // sized to the full pane width in a Border with a 16 DIP right margin;
+        // the content measured at the full width and was arranged 16 DIP
+        // narrower, so every row was clipped at the gutter. No builder sets a
+        // width of its own now: this is the one place a pane's content width is
+        // decided, for every anchored pane (Layers, Precision, Comments).
+        //
+        // §59.27: the pane now stands on a padded plate (CanvasPane), so the
+        // content is narrower by the plate's padding too.
+        FrameworkElement Wrapped()
         {
-            MaxHeight = 460,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Background = new SolidColorBrush(Colors.Transparent),
-            Content = build(),
-        };
+            var body = build();
+            body.Width = PanelPlacement.PaneContentWidth(width, PaneScrollGutter, CanvasPane.PlateInsetX);
+            body.HorizontalAlignment = HorizontalAlignment.Left;
+            return new ScrollViewer
+            {
+                MaxHeight = 460,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Background = new SolidColorBrush(Colors.Transparent),
+                Content = body,
+            };
+        }
         var pane = new CanvasPane(_host, _layout, id, title, Wrapped, home, order, width);
+        // §59.2: a pane scrolls inside itself, so it may open shorter rather than
+        // under the dial.
+        _layout.AllowShrink(id, pane.NaturalHeight, pane.FitHeight, PaneMinHeight);
         // The underline under the toggle is the only feedback the bar gives, so
         // it has to follow the pane rather than the click.
         pane.StateChanged = () => { try { Build(); } catch { } };
@@ -1374,7 +1416,7 @@ public sealed class ChromeBars
         // which doubles as its drag handle, so a heading with the same word
         // stacks "Layers" on "Layers". Seen on screen, invisible in the code -
         // the stub this replaced had the same duplication.
-        var panel = new StackPanel { Spacing = 4, Width = 320 };
+        var panel = new StackPanel { Spacing = 4 };  // width: ChromeBars.MakePane (§59.12)
 
         if (page == null)
         {
@@ -1494,6 +1536,7 @@ public sealed class ChromeBars
             _h.Surface().LayersChanged(visibilityChanged: false);
             ops.Save();
         };
+        ChromeUi.PaneSlider(opacity);   // §59.44: a track that reaches 3:1 on the plate
         row.Children.Add(opacity);
         return row;
     }
@@ -1572,7 +1615,7 @@ public sealed class ChromeBars
     {
         var ops = _h.PageOps();
         var page = ops.Page();
-        var panel = new StackPanel { Spacing = 2, Width = 340 };
+        var panel = new StackPanel { Spacing = 2 };  // width: ChromeBars.MakePane (§59.12)
 
         // ---- Grid (real) -------------------------------------------------
         panel.Children.Add(Row(Icons.Grid, "Grid"));
@@ -1606,6 +1649,7 @@ public sealed class ChromeBars
             Margin = new Thickness(0, 4, 0, 0),
         };
         spacing.ValueChanged += (_, e) => ops.SetGridSpacing(e.NewValue);
+        ChromeUi.PaneSlider(spacing);   // §59.44
         panel.Children.Add(spacing);
 
         // ---- Snap (designed, not built) ----------------------------------
@@ -1633,6 +1677,7 @@ public sealed class ChromeBars
             Value = Math.Clamp(page?.UnitsPerInch > 0 ? page!.UnitsPerInch : 96, 48, 300),
         };
         upi.ValueChanged += (_, e) => ops.SetUnitsPerInch(e.NewValue);
+        ChromeUi.PaneSlider(upi);   // §59.44
         panel.Children.Add(upi);
         if (page != null)
         {
@@ -1695,7 +1740,7 @@ public sealed class ChromeBars
         var ops = _h.PageOps();
         var page = ops.Page();
         var s = _h.Surface();
-        var panel = new StackPanel { Spacing = 2, Width = 300 };
+        var panel = new StackPanel { Spacing = 2 };  // width: ChromeBars.MakePane (§59.12)
 
         panel.Children.Add(ChromeUi.ToggleRow("Comment mode", _h.CommentMode(), v =>
         {
@@ -1730,15 +1775,22 @@ public sealed class ChromeBars
             var head = new Grid();
             var when = new DateTime(comment.CreatedTicks, DateTimeKind.Utc).ToLocalTime();
             head.Children.Add(ChromeUi.Label(when.ToString("d MMM HH:mm"), strong: true));
-            var mark = ChromeUi.Label(comment.Resolved ? "Resolved" : "Open");
+            // §59.27 (TODO 8.27): no Opacity on words. The state mark was the
+            // caption ink at 0.6 and a comment's text the caption ink at 0.78
+            // (open) or 0.4 (resolved) - a caption already sits near 4.5:1, so
+            // every one of them was under it, a resolved comment far under.
+            // Open and resolved now differ by INK, both on the plate's floor:
+            // an open comment reads in the row ink, a resolved one in the
+            // caption ink, and the mark says which.
+            var mark = ChromeUi.Caption(comment.Resolved ? "Resolved" : "Open");
             mark.HorizontalAlignment = HorizontalAlignment.Right;
-            mark.Opacity = 0.6;
-            mark.FontSize = 11.5;
+            mark.VerticalAlignment = VerticalAlignment.Center;
+            mark.Margin = new Thickness(0);
             head.Children.Add(mark);
             row.Children.Add(head);
 
             var text = ChromeUi.Caption(string.IsNullOrWhiteSpace(comment.Text) ? "(empty)" : comment.Text);
-            text.Opacity = comment.Resolved ? 0.4 : 0.78;
+            if (!comment.Resolved) text.Foreground = new SolidColorBrush(ChromeUi.Ink);
             row.Children.Add(text);
 
             var actions = ChromeUi.Row(6);

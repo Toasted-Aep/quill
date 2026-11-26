@@ -248,6 +248,7 @@ public sealed partial class MainWindow : Window
         // switches them on only when GlowMode == "Comet".
         AttachCometRim(PenRow);
         AttachCometRim(NotebookPanel);   // floating panels only — never the docked top bar
+        AttachMenuMarks();
         // the rims stay idle until FinishStartup reads the saved GlowMode
 
         // nothing that escapes the canvas row (unclipped text-box overlays) may
@@ -300,6 +301,9 @@ public sealed partial class MainWindow : Window
             });
         Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);
         Surface.TextFlushStopped += pageId => NotifyTextFlushStopped(pageId);
+        // §59.4 (TODO 8.20): a focused box's own Paste event is the ONE owner of
+        // a paste into it - Ctrl+V, Shift+Insert and the box's context menu.
+        Surface.TextBoxPasting += OnTextBoxPaste;
         _audioRecorder.ElapsedChanged += elapsed => { DispatcherQueue.TryEnqueue(() => AudioTimeText.Text = elapsed.ToString(@"m\:ss")); };
         // when playback finishes, restore the play icon and un-hide the ink (#55)
         _audioPlayer.PlaybackEnded += () => DispatcherQueue.TryEnqueue(() =>
@@ -350,12 +354,18 @@ public sealed partial class MainWindow : Window
             _statusTimer.Stop();
             var next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
             if (next != null && DisplayQueuedStatusEntry(next)) return;
-            FadeOut(StatusText, 220);
+            // §59.1: the PLATE fades, not just the words - a plate left behind
+            // with nothing on it would be an empty grey pill on the page.
+            FadeOut(StatusPlate, 220);
             // §58.11: an action belongs to the message it came with and goes
             // with it.
             _statusAction = null;
             StatusAction.Visibility = Visibility.Collapsed;
         };
+        // §59.1: a page turn under a message that is still up re-resolves the
+        // line against the new page's plate. Marshalled because Changed is
+        // raised from whichever thread moved the ground.
+        PageTheme.Changed += () => DispatcherQueue.TryEnqueue(PaintStatusLine);
         _zoomTimer.Tick += (_, _) => { _zoomTimer.Stop(); FadeOut(ZoomBorder, 180); };
         // §56: closing releases every live text box, so the last SaveNow's flush
         // is a releasing one (trim on next edit only).
@@ -1099,7 +1109,17 @@ public sealed partial class MainWindow : Window
         _chromeBars.Layout.Register("notebooks", NotebookPanel, PanelLayout.Anchor.TopLeft, movable: true, order: 10);
         _chromeBars.Layout.Register("penrow", PenRow);
         _chromeBars.Layout.Register("calc", CalcPanel);
-        _chromeBars.Layout.RegisterByAutomationId("dial", CanvasArea, "ToolWheel");
+        // §59.2 (TODO 8.21): "Panels open clear of the dial". The dial joins as a
+        // DISC the solver reads on every pass, and announces its own moves -
+        // it used to join by automation id as a rectangle whose Visibility never
+        // changes (the dial hides by collapsing its parent layer), so a panel
+        // could be placed, and left, on top of it.
+        if (_toolWheel != null)
+        {
+            var wheel = _toolWheel;
+            _chromeBars.Layout.RegisterDial(() => wheel.Disc);
+            wheel.DiscChanged += () => _chromeBars?.Layout.Invalidate();
+        }
         _chromeBars.Layout.RegisterByAutomationId("penbar", CanvasArea, "PenBar");
         // Section 9.3 asks for the floating bars and any open pane to be pushed
         // aside while the COPIC wheel is up. The wheel reports itself as an
@@ -1183,7 +1203,11 @@ public sealed partial class MainWindow : Window
                 // exemption is lifted for that mode and only that mode.
                 if (id == "dial" && !ColorPickerService.DimIncludesDial) continue;
                 if (id != "dial" && Array.IndexOf(DimExempt, id) >= 0) continue;
-                if (layout.Element(id) is { Visibility: Visibility.Visible } el)
+                // §59.2: the dial no longer joins the solver as an element (it is
+                // a disc there now), so its element comes from the dial itself -
+                // the same canvas the old automation-id lookup found.
+                var found = id == "dial" ? _toolWheel?.DialCanvas : layout.Element(id);
+                if (found is { Visibility: Visibility.Visible } el)
                     yield return (id, el);
             }
 
@@ -2660,14 +2684,53 @@ public sealed partial class MainWindow : Window
         StatusText.Text = message;
         bool withAction = action != null && !string.IsNullOrEmpty(actionLabel);
         _statusAction = withAction ? action : null;
-        StatusAction.Content = withAction ? actionLabel : null;
+        // §59.1: the label is a TextBlock with its OWN foreground rather than a
+        // string. A string content takes the HyperlinkButton template's
+        // theme-resource foreground, which changes per visual state and was
+        // measured at 1.77:1 on screen; an explicit Foreground on the TextBlock
+        // outranks the inherited one in every state. The automation name is set
+        // explicitly so UIA still reads "Show it".
+        StatusAction.Content = withAction ? new TextBlock { Text = actionLabel } : null;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(StatusAction, withAction ? actionLabel : "");
         StatusAction.Visibility = withAction ? Visibility.Visible : Visibility.Collapsed;
+        PaintStatusLine();
         // slide-fade entrance instead of an instant text swap (#anim-roadmap)
-        if (StatusText.Visibility != Visibility.Visible || StatusText.Opacity < 0.99)
-            FadeIn(StatusText, 150, pop: false, slideY: 10);
+        if (StatusPlate.Visibility != Visibility.Visible || StatusPlate.Opacity < 0.99)
+            FadeIn(StatusPlate, 150, pop: false, slideY: 10);
         _statusTimer.Stop();
         _statusTimer.Interval = duration ?? TimeSpan.FromSeconds(withAction ? 6 : 3);
         _statusTimer.Start();
+    }
+
+    /// <summary>§59.1 (TODO 8.19): EVERY COLOUR ON THE STATUS LINE, RESOLVED
+    /// AGAINST THE PLATE IT IS DRAWN ON.
+    ///
+    /// <para>The plate is <see cref="PageTheme.StatusPlate"/> (the page-derived
+    /// panel fill), the words <see cref="PageTheme.StatusInk"/> and the action
+    /// <see cref="PageTheme.StatusAction"/> - both judged against that plate
+    /// and held to 4.5:1 by <c>tools/PanelProof</c> section 12 over every
+    /// shipped paper, both app themes and every accent preset. Nothing here
+    /// reads the app theme: the old <c>{ThemeResource InkBrush}</c> is what put
+    /// #F4F2EC on a #FAF9F5 page.</para>
+    ///
+    /// <para>The element theme follows the PLATE, so the HyperlinkButton's own
+    /// pointer-over fill is the one <see cref="PageTheme.HoverOver"/> assumed
+    /// when the action colour was resolved.</para>
+    ///
+    /// <para>Run on every message (so a changed accent is always current) and on
+    /// <see cref="PageTheme.Changed"/> (a page turn under a message that is
+    /// still up).</para></summary>
+    private void PaintStatusLine()
+    {
+        try
+        {
+            StatusPlateFill.Background = new SolidColorBrush(PageTheme.StatusPlate);
+            StatusText.Foreground = new SolidColorBrush(PageTheme.StatusInk);
+            if (StatusAction.Content is TextBlock label)
+                label.Foreground = new SolidColorBrush(PageTheme.StatusAction);
+            StatusPlate.RequestedTheme = PageTheme.PanelIsDark ? ElementTheme.Dark : ElementTheme.Light;
+        }
+        catch { }
     }
 
     private void StatusAction_Click(object sender, RoutedEventArgs e)
@@ -3453,6 +3516,44 @@ public sealed partial class MainWindow : Window
     }
 
     // =======================================================================
+    // §60.8: THE MENU TRIANGLE on every square XAML button that opens a
+    // dropdown. One statement per site, so tools/MenuMarkProof can pin each by
+    // name and COUNT them against the flyout-owning buttons in MainWindow.xaml
+    // (it fails on one that is neither here nor excluded with a reason). The two
+    // code-built bars (ChromeBars' AI and Import) and Settings' page-size
+    // ellipsis draw theirs where they build the button. Not here, with the
+    // reason: ZoomBtn (a DropDownButton - wide, with its own chevron), the
+    // gallery's text buttons (GallerySaveBtn "Save...", CalcConstBtn "Const").
+    // The colour is the shell's (ShellPlate / ShellInk) because these buttons
+    // stand on the shell's glass (CardBrush, whose real colour is PageTheme.ShellPlate -
+    // the screen run measured the triangle against PageTheme.Surface and it was
+    // 1.96:1 and, under ThemeSource Page, 8.8:1); the accent "+" stands on the accent.
+    // Whether a button carries one is decided on its MEASURED size by MenuMarkModel,
+    // on every layout, so touch mode's 44 x 42 keeps the mark; since the screen run
+    // (orchestrator default 12) every button that opens a menu carries it unless it
+    // is round, which takes in Search, Order, Highlight, the gallery buttons and the +.
+    // =======================================================================
+    private static (Color Plate, Color Ink) ShellGrounds() => (PageTheme.ShellPlate(PageTheme.IsDark), PageTheme.ShellInk(PageTheme.IsDark));
+    private static (Color Plate, Color Ink) AccentGrounds() => (PageTheme.Accent, Colors.White);
+
+    private void AttachMenuMarks()
+    {
+        MenuMark.Attach(TopBarAppMenuBtn, ShellGrounds);
+        MenuMark.Attach(ShapeBtn, ShellGrounds);
+        MenuMark.Attach(BtnAi, ShellGrounds);
+        MenuMark.Attach(PageSettingsBtn, ShellGrounds);
+        MenuMark.Attach(ExportBtn, ShellGrounds);
+        MenuMark.Attach(TextColourBtn, ShellGrounds);
+        MenuMark.Attach(HighlightBtn, ShellGrounds);
+        MenuMark.Attach(SymbolBtn, ShellGrounds);
+        MenuMark.Attach(SearchBtn, ShellGrounds);
+        MenuMark.Attach(OrderBtn, ShellGrounds);
+        MenuMark.Attach(AddMenuBtn, AccentGrounds);
+        MenuMark.Attach(GalleryAppMenuBtn, ShellGrounds);
+        MenuMark.Attach(GallerySearchBtn, ShellGrounds);
+    }
+
+    // =======================================================================
     // Pen panel docking
     // =======================================================================
     private void ApplyPenDock()
@@ -3498,6 +3599,7 @@ public sealed partial class MainWindow : Window
                 break;
         }
         PenRow.RenderTransform = null;
+        PenTrayApply(dock);   // [tray]
     }
 
     private void SetShowBtn(HorizontalAlignment h, VerticalAlignment v, Thickness m)
@@ -3638,6 +3740,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, TranslateTransform> _toolLifts = new();
     private void RefreshPenSelection()
     {
+        if (PenTrayRefresh()) return;   // [tray]
         bool penMode = Surface.Tool == ToolType.Pen;
         foreach (var kv in _penLifts)
             kv.Value.Y = (penMode && kv.Key == _activePresetId) ? -8 : 0;
@@ -3672,6 +3775,7 @@ public sealed partial class MainWindow : Window
 
     private void BuildPenStrip()
     {
+        if (PenTrayBuild()) return;   // [tray]
         PresetPanel.Children.Clear();
         // 17.21: the eraser chip is ToolOrder[0] and stays exactly where it has
         // always been - first cell, immediately before the shelf. It is not
@@ -5472,30 +5576,11 @@ public sealed partial class MainWindow : Window
                "\\f0\\cf1\\fs" + halfPts + " " + body + "}";
     }
 
-    private static string RtfToText(string rtf)
-    {
-        if (string.IsNullOrEmpty(rtf)) return "";
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{' || c == '}') continue;
-            if (c == '\\')
-            {
-                // skip a control word and an optional trailing space
-                i++;
-                while (i < rtf.Length && (char.IsLetter(rtf[i]))) i++;
-                if (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i])))
-                    while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                if (i < rtf.Length && rtf[i] != ' ') i--; // step back if not the trailing space
-                sb.Append(' ');
-                continue;
-            }
-            if (c is '\r' or '\n') { sb.Append(' '); continue; }
-            sb.Append(c);
-        }
-        return sb.ToString();
-    }
+    // §59.5 (TODO 8.22): search, the Markdown export and the AI page context.
+    // This was the gallery card's leaky walker a second time - it kept the font
+    // names, colour-table semicolons and generator string of every box - so it
+    // now reads the RTF the same way the card does.
+    private static string RtfToText(string rtf) => RtfPlainText.Extract(rtf);
 
     // =======================================================================
     // Notebook gallery (#16)
@@ -6798,6 +6883,11 @@ public sealed partial class MainWindow : Window
             DialDock = () => _toolWheel?.Dock ?? DialAnchor.TopLeft,
             SetDialDock = a => _toolWheel?.SetDock(a),
             DialDockChanged = cb => { if (_toolWheel != null) _toolWheel.DockChanged += cb; },
+            // §60: the dial's size, through the dial - the slider here and a
+            // two-finger pinch on the dial are two writers of one field.
+            DialScale = () => _toolWheel?.UserScale ?? DialSize.Default,
+            SetDialScale = v => _toolWheel?.SetUserScale(v),
+            DialScaleChanged = cb => { if (_toolWheel != null) _toolWheel.ScaleChanged += cb; },
             ApplyTheme = ApplyTheme,
             Save = ScheduleSave,
             TouchDraw = () => TouchDrawToggle.IsChecked == true,
@@ -8158,36 +8248,63 @@ public sealed partial class MainWindow : Window
         args.Handled = true;
     }
 
+    /// <summary>§59.10 (TODO 8.20, screen run 27: Ctrl+Shift+V typed "yy"): the
+    /// paste-as-plain-text key. It used to type the text itself AND the box
+    /// pasted as well. The box's own Paste event now owns the plain paste too
+    /// (<see cref="OnTextBoxPaste"/> reads the chord); this handler may also
+    /// paste, in case the box does not raise its event for this key, and the
+    /// two share one <see cref="PasteOnce"/> claim so exactly one of them
+    /// inserts, in either order. The decision is
+    /// <see cref="PasteRoute.ForPlainAccelerator"/>.</summary>
     private void PastePlainTextAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        var box = Surface.ActiveTextBox;
+        var clip = ReadClipboardShape();
+        bool fresh = TextBoxFocused && _pasteOnce.TryClaim(Environment.TickCount64);
+        switch (PasteRoute.ForPlainAccelerator(TextBoxFocused, clip, fresh))
         {
-            args.Handled = true;
-            PastePlainText();
-        }
-        else
-        {
-            args.Handled = false;
+            case PasteAction.TextIntoBox:
+                args.Handled = true;
+                _ = PasteTextIntoBoxAsync(box, clip, plain: true);
+                return;
+            case PasteAction.Swallow:
+                args.Handled = true;    // this key press already pasted
+                return;
+            default:
+                args.Handled = false;
+                return;
         }
     }
 
-    private async void PastePlainText()
+    /// <summary>The canvas menu's "Paste as plain text" (a click, one
+    /// request): through the same one inserter as every other paste, into the
+    /// box that was focused when the menu OPENED (§59.19).</summary>
+    private void PastePlainText(MenuBox? opened)
     {
-        var activeBox = Surface.ActiveTextBox;
-        if (activeBox == null) return;
-        try
-        {
-            var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
-            if (content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
-            {
-                var text = await content.GetTextAsync();
-                activeBox.Document.Selection.TypeText(text);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowProblem("Failed to paste plain text: " + ex.Message);
-        }
+        var box = ReclaimMenuBox(opened);
+        var clip = ReadClipboardShape();
+        if (PasteRoute.ForContextMenuPlain(box != null, clip) == PasteAction.TextIntoBox)
+            _ = PasteTextIntoBoxAsync(box, clip, plain: true);
+    }
+
+    /// <summary>§59.19 (older bug): the box that had the keyboard when the
+    /// canvas menu opened, and its selection. A <c>MenuFlyout</c> takes the
+    /// focus as it opens, and the box gives up being the active box on the
+    /// next tick, so by the time an item is clicked the box no longer looks
+    /// focused - the menu's Paste went to the canvas and its Paste as plain
+    /// text did nothing.</summary>
+    private sealed record MenuBox(RichEditBox Box, int Start, int End);
+
+    /// <summary>§59.19: the menu's box, focused again with its selection put
+    /// back, if it is still on the page (<see cref="PasteRoute.MenuBoxFocused"/>);
+    /// otherwise null and the canvas routes as before.</summary>
+    private RichEditBox? ReclaimMenuBox(MenuBox? opened)
+    {
+        if (!PasteRoute.MenuBoxFocused(opened != null, opened != null && Surface.IsLiveTextBox(opened.Box))) return null;
+        var box = opened!.Box;
+        try { box.Focus(FocusState.Programmatic); } catch { }
+        try { box.Document.Selection.SetRange(opened.Start, opened.End); } catch { }
+        return box;
     }
 
     // =======================================================================
@@ -8838,6 +8955,7 @@ public sealed partial class MainWindow : Window
         _penBar?.SetVisible(conceptsBar);
         _chromeBars?.SetVisible(surfaceOn);   // the floating bars are chrome for both (V3 I)
         // slide in from the bottom edge the dock lives on, like the other bars
+        if (PenTrayFadeIn(showRow)) { } else   // [tray]
         if (showRow) FadeIn(PenRow, slideY: 24); else FadeOut(PenRow);
         if (showChip) FadeIn(PenRowShowBtn); else FadeOut(PenRowShowBtn);
         // 15.3's fold depends on whether the floating clusters are up, and this
@@ -11725,6 +11843,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         bool textSel = box != null && box.FocusState != FocusState.Unfocused &&
                        HasTextSelection(box);
         var world = Surface.ScreenToWorld(pos);
+        // §59.19: remembered NOW - the menu takes the focus as it opens.
+        MenuBox? opened = null;
+        if (box != null && box.FocusState != FocusState.Unfocused)
+        {
+            try { var s = box.Document.Selection; opened = new MenuBox(box, s.StartPosition, s.EndPosition); }
+            catch { opened = new MenuBox(box, 0, 0); }
+        }
 
         var copy = new MenuFlyoutItem { Text = "Copy", Icon = new FontIcon { Glyph = "" } };
         copy.IsEnabled = textSel || Surface.HasCanvasSelection;
@@ -11737,13 +11862,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         menu.Items.Add(cut);
 
         var paste = new MenuFlyoutItem { Text = "Paste", Icon = new FontIcon { Glyph = "" } };
-        paste.Click += (_, _) => ContextPaste(world);
+        paste.Click += (_, _) => ContextPaste(world, opened);
         menu.Items.Add(paste);
 
-        if (box != null && box.FocusState != FocusState.Unfocused)
+        if (opened != null)
         {
             var pastePlain = new MenuFlyoutItem { Text = "Paste as plain text" };
-            pastePlain.Click += (_, _) => PastePlainText();
+            pastePlain.Click += (_, _) => PastePlainText(opened);
             menu.Items.Add(pastePlain);
         }
         // right-clicked a typed equation -> reopen it in the editor with its
@@ -11903,8 +12028,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (Surface.HasCanvasSelection)
             {
                 if (!Surface.CopySelection()) return;
-                await PushSelectionToClipboardAsync();
-                ShowStatus("Copied — right-click where you want to paste.");
+                ShowStatus(await PushSelectionToClipboardAsync() ? "Copied — right-click where you want to paste." : ClipboardBusyCopy);
             }
         }
     }
@@ -11922,49 +12046,162 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (Surface.HasCanvasSelection)
             {
                 if (!Surface.CopySelection()) return;
-                await PushSelectionToClipboardAsync();
+                if (!await PushSelectionToClipboardAsync()) { ShowStatus(ClipboardBusyCut); return; }   // §59.45
                 if (!Surface.DeleteSelection()) return;
                 ShowStatus("Cut — right-click where you want to paste.");
             }
         }
     }
 
-    private async void ContextPaste(System.Numerics.Vector2 world)
+    private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)
     {
-        var box = Surface.ActiveTextBox;
-        if (box != null && box.FocusState != FocusState.Unfocused)
+        // §59.4: the same decision as Ctrl+V and the box's own Paste event, so a
+        // focused box gets markdown conversion and one paste here too.
+        // §59.19: "focused" means focused when the menu OPENED, and that box
+        // is given the focus back.
+        var box = ReclaimMenuBox(opened);
+        bool boxFocused = box != null;
+        var clip = ReadClipboardShape();
+        switch (PasteRoute.ForContextMenu(boxFocused, clip))
         {
-            try { box.Document.Selection.Paste(0); } catch { }
-            return;
+            case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;
+            case PasteAction.CanvasImage: await PasteImageAsync(world); return;
+            case PasteAction.TextIntoNewBox:
+                // §59.35 (owner's ruling): text from elsewhere is a NEW box at the click point
+                await PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(world, null, Surface.ViewCentreWorld));
+                return;
+            default: ShowStatus("Nothing to paste."); return;
         }
-        bool hasBitmap = false;
-        try
-        {
-            hasBitmap = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent()
-                .Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap);
-        }
-        catch { }
-        if (hasBitmap) { await PasteImageAsync(world); return; }
-        if (InkSurface.HasCanvasClipboard) { Surface.PasteCanvasAt(world); return; }
-        ShowStatus("Nothing to paste.");
     }
 
-    private async Task PushSelectionToClipboardAsync()
+    /// <summary>§59.45: what a copy says when the system clipboard could not be
+    /// written (another program held it for the whole retry): the copy is in
+    /// Quill's memory but nothing on the clipboard says so, so a paste could not
+    /// bring the ink back.</summary>
+    private const string ClipboardBusyCopy = "Copied, but another program is holding the clipboard - press Ctrl+C again.";
+    private const string ClipboardBusyCut = "Not cut: another program is holding the clipboard - try again.";
+
+    /// <summary>A canvas copy on the system clipboard: a PNG for other apps,
+    /// and (§59.19) Quill's private mark with this copy's token, so Quill's
+    /// own paste can bring back the editable ink and shapes instead of the
+    /// PNG. The token is read before the first await: it is the copy that
+    /// asked for this push. A selection too large to render still gets the
+    /// mark alone, so the clipboard never goes on holding an older picture
+    /// that a paste would take for this copy.
+    ///
+    /// <para>§59.45 (round 6): returns whether the clipboard now holds this
+    /// copy (or a NEWER copy took over while this one was being drawn: its own
+    /// push is the one that matters). Setting the content threw silently
+    /// before, whatever the reason - another process holding the clipboard
+    /// (clipboard history opens it right after a change) - and the clipboard
+    /// then went on holding the PREVIOUS copy's picture and mark: "Copied."
+    /// was said, and the next Ctrl+V pasted that older picture as a picture,
+    /// because its token is not the current one. It is tried again for up to
+    /// 600 ms (<see cref="CanvasCopyMark.RetryDelayMs"/>), and a copy that never
+    /// lands says so (a cut then deletes nothing).</para></summary>
+    private async Task<bool> PushSelectionToClipboardAsync()
     {
+        string? token = InkSurface.CanvasClipboardToken;
         try
         {
             var cap = await Surface.CaptureSelectionAsync();
-            if (cap == null) return;
-            var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
-            var enc = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
-            enc.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
-                (uint)cap.Value.Width, (uint)cap.Value.Height, 96, 96, cap.Value.Pixels);
-            await enc.FlushAsync();
-            var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
+            Windows.Storage.Streams.InMemoryRandomAccessStream? stream = null;
+            if (cap != null)
+            {
+                stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+                var enc = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
+                enc.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                    (uint)cap.Value.Width, (uint)cap.Value.Height, 96, 96, cap.Value.Pixels);
+                await enc.FlushAsync();
+            }
+            // a package for each try: the mark must never cost other apps the PNG
+            Windows.ApplicationModel.DataTransfer.DataPackage Package(out bool marked)
+            {
+                var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                marked = false;
+                try { if (token != null) { dp.SetData(CanvasCopyMark.Format, CanvasCopyMark.Payload(token)); marked = true; } } catch { }
+                if (stream != null)
+                    dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));
+                return dp;
+            }
+            var first = Package(out bool markedFirst);
+            // §59.19 (round 4): the decision is CanvasCopyMark.ShouldPush,
+            // which tools/PasteProof checks; with no picture the mark alone.
+            if (!CanvasCopyMark.ShouldPush(markedFirst, cap != null)) return true;
+            for (int attempt = 0; ; attempt++)
+            {
+                if (token != InkSurface.CanvasClipboardToken) return true;   // a newer copy's push owns the clipboard
+                try
+                {
+                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(attempt == 0 ? first : Package(out _));
+                    return true;
+                }
+                catch { }
+                int wait = CanvasCopyMark.RetryDelayMs(attempt);
+                if (wait < 0) return false;
+                await Task.Delay(wait);
+            }
         }
-        catch { }
+        catch { return false; }
+    }
+
+    /// <summary>§59.19: does the system clipboard hold Quill's own CURRENT
+    /// canvas copy? Reads the private mark, however the clipboard stored the
+    /// string, and asks <see cref="CanvasCopyMark.IsOurs"/>.
+    ///
+    /// <para>§59.45 (round 6): a read that THROWS, or that finds no mark when
+    /// the shape read at the same key press saw one, is tried again (40, 80,
+    /// 160, 320 ms, with a fresh view of the clipboard each time) instead of
+    /// being taken for "not ours" - which pasted Quill's own fresh copy as a
+    /// PICTURE in screen run 29. A mark that is read and carries ANOTHER token
+    /// is final at once: pasting old ink for a stale mark is never the retry's
+    /// outcome (<see cref="CanvasCopyMark.ShouldRetry"/>). When every try fails
+    /// the answer is still "not ours" - the picture, as before.</para></summary>
+    /// <param name="shapeSawMark">The synchronous shape read found the mark's
+    /// format (<see cref="ClipboardShape.HasCanvasMark"/>).</param>
+    private static async Task<bool> ClipboardIsOwnCanvasCopyAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content, bool shapeSawMark)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            string? token = InkSurface.CanvasClipboardToken;   // asked afresh: a copy made while we wait is the current one
+            if (token == null) return false;
+            var read = await ReadMarkAsync(content, token);
+            if (!CanvasCopyMark.ShouldRetry(read, shapeSawMark)) return read == CanvasCopyMark.MarkRead.Ours;
+            int wait = CanvasCopyMark.RetryDelayMs(attempt);
+            if (wait < 0) return false;
+            await Task.Delay(wait);
+            try { content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent(); } catch { }
+        }
+    }
+
+    /// <summary>One read of the mark: no mark, Quill's current token, another
+    /// token, or a read that threw (<see cref="CanvasCopyMark.MarkRead"/>).</summary>
+    private static async Task<CanvasCopyMark.MarkRead> ReadMarkAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content, string token)
+    {
+        try
+        {
+            if (!content.Contains(CanvasCopyMark.Format)) return CanvasCopyMark.MarkRead.NoMark;
+            object data = await content.GetDataAsync(CanvasCopyMark.Format);
+            string? mark = data switch
+            {
+                string s => s,
+                byte[] b => CanvasCopyMark.FromBytes(b),
+                Windows.Storage.Streams.IRandomAccessStream st => CanvasCopyMark.FromBytes(await ReadAllAsync(st)),
+                Windows.Storage.Streams.IRandomAccessStreamReference r => CanvasCopyMark.FromBytes(await ReadAllAsync(await r.OpenReadAsync())),
+                Windows.Storage.Streams.IBuffer buf => CanvasCopyMark.FromBytes(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(buf)),
+                _ => data?.ToString(),
+            };
+            return CanvasCopyMark.Judge(true, mark, token);
+        }
+        catch { return CanvasCopyMark.MarkRead.Busy; }
+
+        static async Task<byte[]> ReadAllAsync(Windows.Storage.Streams.IRandomAccessStream st)
+        {
+            using var s = st.AsStreamForRead();
+            using var ms = new MemoryStream();
+            await s.CopyToAsync(ms);
+            return ms.ToArray();
+        }
     }
 
     private void SetSelectionFont(string font)
@@ -12754,6 +12991,21 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private bool TextBoxFocused =>
         Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused;
 
+    /// <summary>§59.35 / §59.37: a text control that is not the active canvas
+    /// box has the keyboard - Settings, the calculator, the chat. It pastes
+    /// into itself; Ctrl+V must not also paste onto the canvas by any route
+    /// (<see cref="PasteRoute.ForAccelerator"/>). A canvas box that has the
+    /// focus without being the active box counts here too: its own Paste event
+    /// (<see cref="OnTextBoxPaste"/>) is then the one paste.</summary>
+    private bool OtherTextInputFocused
+    {
+        get
+        {
+            try { return FocusManager.GetFocusedElement(RootGrid.XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox; }
+            catch { return false; }
+        }
+    }
+
     private async void CopyAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (TextBoxFocused) { args.Handled = false; return; } // text box keeps its own Ctrl+C
@@ -12761,8 +13013,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (Surface.HasCanvasSelection)
         {
             if (!Surface.CopySelection()) { args.Handled = true; return; }
-            await PushSelectionToClipboardAsync();
-            ShowStatus("Copied.");
+            ShowStatus(await PushSelectionToClipboardAsync() ? "Copied." : ClipboardBusyCopy);
             args.Handled = true;
         }
         else args.Handled = false;
@@ -12775,7 +13026,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (Surface.HasCanvasSelection)
         {
             if (!Surface.CopySelection()) { args.Handled = true; return; }
-            await PushSelectionToClipboardAsync();
+            // §59.45: a cut whose copy did not reach the clipboard is not made -
+            // nothing could paste the ink back, so deleting it would lose it.
+            if (!await PushSelectionToClipboardAsync()) { ShowStatus(ClipboardBusyCut); args.Handled = true; return; }
             if (!Surface.DeleteSelection()) { args.Handled = true; return; }
             ShowStatus("Cut.");
             args.Handled = true;
@@ -12783,184 +13036,182 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         else args.Handled = false;
     }
 
-    private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    // §59.4 / §59.10 (TODO 8.20): what the clipboard holds, read synchronously -
+    // the box's Paste event must decide before its first await. RTF and HTML
+    // are read so that rich text from Word or a browser keeps its own
+    // formatting instead of being converted from its plain form.
+    private static ClipboardShape ReadClipboardShape()
     {
-        bool hasBitmap = false, hasText = false;
+        bool hasBitmap = false, hasText = false, hasRtf = false, hasHtml = false, hasMark = false;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             hasBitmap = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap);
             hasText = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text);
+            hasRtf = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf);
+            hasHtml = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Html);
+            // §59.35: Quill's own canvas-copy mark is on the clipboard (presence only)
+            hasMark = content.Contains(CanvasCopyMark.Format);
         }
         catch { }
-
-        if (hasBitmap)
-        {
-            // images always become resizable canvas objects
-            args.Handled = true;
-            _ = PasteImageAsync();
-            return;
-        }
-        // A blinking Text caret is not yet a focused box, but paste must still
-        // land there — materialise it and paste into it (#5, VERY IMPORTANT).
-        if (TextBoxFocused || (Surface.HasPendingText && hasText))
-        {
-            args.Handled = true;
-            _ = HandleTextPasteAsync(args);
-            return;
-        }
-        if (InkSurface.HasCanvasClipboard)
-        {
-            // paste copied / cut writings or shapes near the centre of the view
-            Surface.PasteCanvasAtViewCenter();
-            args.Handled = true;
-            return;
-        }
-        args.Handled = false;
+        return new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark);
     }
 
-    private async Task HandleTextPasteAsync(KeyboardAcceleratorInvokedEventArgs args)
+    /// <summary>§59.4 (TODO 8.20): ONE CTRL+V, ONE PASTE. The decision is
+    /// <see cref="PasteRoute.ForAccelerator"/>. With a text box focused this
+    /// does NOTHING: the RichEditBox pastes on its own whatever this handler
+    /// says (the old code set Handled and pasted a second time, which is the
+    /// double paste run 26 saw and the owner confirmed), so the box's own
+    /// Paste event, <see cref="OnTextBoxPaste"/>, is the one owner.</summary>
+    private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
+        var clip = ReadClipboardShape();
+        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip, OtherTextInputFocused))
+        {
+            case PasteAction.CanvasImage:
+                // no box focused: images become resizable canvas objects
+                args.Handled = true;
+                _ = PasteImageAsync();
+                return;
+            case PasteAction.TextIntoBox:
+                // A blinking Text caret is not yet a focused box, but paste must
+                // still land there — materialise it and paste into it (#5, VERY
+                // IMPORTANT). No box has the key, so nothing else pastes.
+                args.Handled = true;
+                _ = PasteTextIntoBoxAsync(null, clip, plain: false);
+                return;
+            case PasteAction.TextIntoNewBox:
+                // §59.35 (owner's ruling): text from elsewhere, no box, no caret:
+                // a NEW box at the pointer (the view centre if it is off the
+                // page). Quill's old canvas copy is not pasted over it.
+                args.Handled = true;
+                _ = PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(null, Surface.PointerWorld, Surface.ViewCentreWorld));
+                return;
+            case PasteAction.NothingToPaste:
+                // §59.37: no box, no other text control, nothing pasteable:
+                // the words the canvas menu's Paste says for the same clipboard.
+                args.Handled = true;
+                ShowStatus("Nothing to paste.");
+                return;
+            default:
+                // LeaveToBox and NotMine: not this handler's paste (NotMine
+                // is also another text control owning the key, §59.37)
+                args.Handled = false;
+                return;
+        }
+    }
+
+    /// <summary>§59.10: one claim per key press, shared by the box's Paste
+    /// event and the plain-paste accelerator.</summary>
+    private readonly PasteOnce _pasteOnce = new();
+
+    /// <summary>§59.10: is the paste-as-plain-text chord (Ctrl+Shift+V unless
+    /// the user rebound it) held right now? Read from the keyboard state, so it
+    /// is right whichever handler of the key press runs first.</summary>
+    private bool PlainPasteChordHeld()
+    {
+        try
+        {
+            var down = Windows.UI.Core.CoreVirtualKeyStates.Down;
+            bool Down(VKey k) => (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k) & down) == down;
+            var mods = VMod.None;
+            if (Down(VKey.Control)) mods |= VMod.Control;
+            if (Down(VKey.Shift)) mods |= VMod.Shift;
+            if (Down(VKey.Menu)) mods |= VMod.Menu;
+            foreach (var b in EffectiveBinds(KeyPresetId(_library.KeyPreset)))
+                if (b.Id == "PastePlain" && PasteRoute.ChordHeld(Down(b.Key), (int)b.Mods, (int)mods))
+                    return true;
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>§59.4 / §59.10 (TODO 8.20): the focused box's own Paste event -
+    /// raised before anything is inserted, for Ctrl+V, Shift+Insert, the box's
+    /// context menu, and Ctrl+Shift+V if the box treats that as a paste. The
+    /// decision is <see cref="PasteRoute.ForBoxPasteEvent"/>; <c>Handled</c> is
+    /// set, before any await, whenever this handler does the paste itself or
+    /// the key press has already pasted, and then the box's own paste does not
+    /// run.</summary>
+    private void OnTextBoxPaste(RichEditBox box, TextControlPasteEventArgs e)
+    {
+        var clip = ReadClipboardShape();
+        bool plain = PlainPasteChordHeld();
+        bool fresh = _pasteOnce.TryClaim(Environment.TickCount64);
+        switch (PasteRoute.ForBoxPasteEvent(clip, fresh, plain))
+        {
+            case PasteAction.CanvasImage:
+                e.Handled = true;
+                _ = PasteImageAsync();
+                return;
+            case PasteAction.TextIntoBox:
+                e.Handled = true;
+                _ = PasteTextIntoBoxAsync(box, clip, plain);
+                return;
+            case PasteAction.Swallow:
+                e.Handled = true;       // this key press already pasted
+                return;
+            default:
+                return;   // BoxDefault: the box's own paste runs, once
+        }
+    }
+
+    /// <summary>§59.4 / §59.10 / §59.19: THE one place clipboard text goes into
+    /// a box. Null target: the pending Text caret is materialised AFTER the
+    /// clipboard read, so the key that asked for it has finished routing
+    /// first. <see cref="PasteRoute.ForText"/> chooses the format and
+    /// <see cref="BoxPaste.Insert"/> inserts it, once - RTF with its own
+    /// formatting, markdown converted (a block on lines of its own, the
+    /// caret's look put back), anything else as words in the box's own format.
+    /// §59.19: Quill no longer calls <c>Selection.Paste</c>, which took a
+    /// clipboard's bitmap over its text; tools/PasteEngineProof runs
+    /// <c>BoxPaste</c> against the engine.</summary>
+    private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)
+    {
+        string? text = null, rtf = null;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             if (content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
-            {
-                var text = await content.GetTextAsync();
-
-                // a pending Text caret becomes the paste target (#5-batch4)
-                var target = Surface.ActiveTextBox;
-                if (target == null && Surface.HasPendingText) target = Surface.MaterializePendingText();
-
-                // Check if it looks like markdown
-                bool isMarkdown = text.Contains("**") || text.Contains("~~") || text.Contains("`") ||
-                                  text.Split('\n').Any(l => l.StartsWith("#") || l.StartsWith("- ") || l.StartsWith("* "));
-
-                if (isMarkdown && target != null)
-                {
-                    string rtf = MarkdownToRtf(text);
-                    target.Document.Selection.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf, rtf);
-                    ShowStatus("Markdown pasted as rich text.");
-                }
-                else
-                {
-                    target?.Document.Selection.Paste(0);
-                }
-            }
+                text = await content.GetTextAsync();
+            if (!plain && clip.HasRtf && content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf))
+                rtf = await content.GetRtfAsync();
         }
         catch { }
-    }
 
-    private string MarkdownToRtf(string md)
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.Append(@"{\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fnil\fcharset0 " + _library.DefaultFont + @";}{\f1\fnil\fcharset0 Courier New;}}");
-        sb.Append(@"{\colortbl ;\red26\green26\blue26;}");
-        sb.Append(@"\viewkind4\uc1\pars ");
-
-        var lines = md.Split('\n');
-        foreach (var rawLine in lines)
+        // a pending Text caret becomes the paste target (#5-batch4). §59.35:
+        // with no caret and a point (text from elsewhere, no box), a NEW box
+        // there, made the way the Text tool makes one. §59.46: a point wins over
+        // a pending caret - the canvas menu is the only route that passes one,
+        // and a right-click removes the caret before the menu opens (screen run
+        // 29, steps 18 and E4), so no caret is pending when it does.
+        bool madeHere = false;
+        if (target == null)
         {
-            var line = rawLine.TrimEnd('\r');
-            if (string.IsNullOrWhiteSpace(line))
+            if (text == null)
             {
-                sb.Append(@"\par ");
-                continue;
+                if (newBoxAt != null) ShowStatus("Could not paste that text.");
+                return;
             }
-
-            // Headings
-            if (line.StartsWith("# "))
-            {
-                sb.Append(@"\fs40\b ");
-                sb.Append(EscapeRtf(line[2..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-            if (line.StartsWith("## "))
-            {
-                sb.Append(@"\fs32\b ");
-                sb.Append(EscapeRtf(line[3..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-            if (line.StartsWith("### "))
-            {
-                sb.Append(@"\fs28\b ");
-                sb.Append(EscapeRtf(line[4..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-
-            // List items
-            bool isList = false;
-            string content = line;
-            if (line.StartsWith("- "))
-            {
-                isList = true;
-                content = line[2..];
-            }
-            else if (line.StartsWith("* "))
-            {
-                isList = true;
-                content = line[2..];
-            }
-
-            if (isList)
-            {
-                sb.Append(@"{\pntext\f0\'B7\tab}{\*\pn\pnlvlblt\pnf0\pnindent0{\pntxtb\'B7}}\fi-360\li360 ");
-            }
-
-            string formatted = FormatInlineRtf(content);
-            sb.Append(formatted);
-            sb.Append(@"\par ");
+            target = newBoxAt is { } at ? Surface.SpawnTextBoxAt(at)
+                   : Surface.HasPendingText ? Surface.MaterializePendingText() : null;
+            if (target == null) return;   // §58.11 R1 refused it, and said so
+            madeHere = true;
+            // §59.42: the box is a moment old and has not been through its
+            // template; the paste goes in after it has (an existing box's
+            // heading is 20 pt, a new box's was 12).
+            await Surface.WhenBoxLoadedAsync(target);
+            if (!Surface.IsLiveTextBox(target)) return;
         }
-        sb.Append("}");
-        return sb.ToString();
-    }
 
-    private string EscapeRtf(string s)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var c in s)
-        {
-            if (c == '\\' || c == '{' || c == '}') sb.Append('\\').Append(c);
-            else if (c > 127) sb.Append(@"\u" + (int)c + "?");
-            else sb.Append(c);
-        }
-        return sb.ToString();
-    }
-
-    private string FormatInlineRtf(string s)
-    {
-        string r = EscapeRtf(s);
-        r = ReplacePattern(r, "**", @"\b ", @"\b0 ");
-        r = ReplacePattern(r, "__", @"\b ", @"\b0 ");
-        r = ReplacePattern(r, "*", @"\i ", @"\i0 ");
-        r = ReplacePattern(r, "_", @"\i ", @"\i0 ");
-        r = ReplacePattern(r, "~~", @"\strike ", @"\strike0 ");
-        r = ReplacePattern(r, "`", @"{\f1 ", @" }");
-        return r;
-    }
-
-    private string ReplacePattern(string text, string pattern, string startRtf, string endRtf)
-    {
-        var sb = new System.Text.StringBuilder();
-        int pos = 0;
-        bool state = false;
-        while (pos < text.Length)
-        {
-            int idx = text.IndexOf(pattern, pos);
-            if (idx < 0)
-            {
-                sb.Append(text[pos..]);
-                break;
-            }
-            sb.Append(text[pos..idx]);
-            sb.Append(state ? endRtf : startRtf);
-            state = !state;
-            pos = idx + pattern.Length;
-        }
-        return sb.ToString();
+        var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf,
+                                   _library.DefaultFont, _library.DefaultFontSize);
+        // §59.42: a box this paste made is taken off whole by the one Ctrl+Z.
+        if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);
+        if (done == BoxPasteOutcome.Markdown) ShowStatus("Markdown pasted as rich text.");
+        // §59.19 (round 4): nothing went in - no words, an RTF that was not
+        // RTF or inserted nothing and no words beside it - is always said.
+        else if (done == BoxPasteOutcome.Nothing) ShowStatus("Could not paste that text.");
     }
 
     /// <summary>CONCEPTS-REF 16.2's paperclip. The bar offers it only when the
@@ -13009,11 +13260,26 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
+    /// <summary>Every route's image answer (<see cref="PasteAction.CanvasImage"/>)
+    /// lands here. §59.19 (older bug): when the clipboard holds Quill's own
+    /// current canvas copy, the canvas clipboard - editable ink and shapes -
+    /// is pasted where the image would have gone (<see cref="PasteRoute.ForImage"/>);
+    /// any other picture is a picture.</summary>
     private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)
     {
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+            // §59.45: did the routing key press see the mark? (the same moment)
+            bool sawMark = false;
+            try { sawMark = content.Contains(CanvasCopyMark.Format); } catch { }
+            bool own = await ClipboardIsOwnCanvasCopyAsync(content, sawMark);
+            if (PasteRoute.ForImage(own, InkSurface.HasCanvasClipboard) == PasteAction.CanvasClipboard)
+            {
+                bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();
+                if (pasted) ShowStatus("Pasted.");
+                return;
+            }
             if (!content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
             {
                 ShowStatus("Clipboard has no image to paste.");

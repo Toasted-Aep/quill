@@ -1,0 +1,93 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- §59.4 / §59.5's acceptance harness (docs/CONCEPTS-REF-2026-08-07.md §59).
+
+       IT LINKS THE SHIPPING SOURCE. PasteRoute.cs is the decision the window's
+       Ctrl+V accelerator, the text box's own Paste event and the canvas menu
+       make; MarkdownRtf.cs is the markdown conversion; RtfPlainText.cs is how
+       the gallery card, search, the Markdown export and the AI context read a
+       box's words. All three are pure managed code with no WinUI and no Win2D,
+       which is what lets this be a plain net8.0 console app.
+
+       Negative controls (each must build and then exit non-zero):
+         -p:Negative=PASTE     the pre-fix routing: the accelerator pastes into
+                               a focused box as well (TODO 8.20)
+         -p:Negative=MARKDOWN  the pre-fix MarkdownToRtf: every line ENDED by \par
+         -p:Negative=CARD      the pre-fix StripRtf: destinations kept (TODO 8.22)
+         -p:Negative=PLAINDOUBLE  round 1's Ctrl+Shift+V: the accelerator types
+                               the text itself and the box pastes too (run 27's "yy")
+         -p:Negative=BITMAPWINS   round 1's box event: a bitmap beside the text
+                               wins, so an Excel range loses its text
+         -p:Negative=RICHLOST  round 1's text decision: markdown converted even
+                               with RTF on the clipboard
+         -p:Negative=LOOSEMD   round 1's markdown test: a lone "#" counts
+         -p:Negative=HTMLMD    round 2's text decision: HTML beside real
+                               markdown stops the conversion (59.19, ruling)
+         -p:Negative=CARETBITMAP  round 2's accelerator: the bitmap before a
+                               pending Text caret (59.19)
+         -p:Negative=OWNCOPY   before round 3: Quill's own canvas copy pastes
+                               back as a picture (59.19)
+         -p:Negative=MENUFOCUS before round 3: the canvas menu asks at click
+                               time whether the box is focused (59.19)
+         -p:Negative=STALECANVAS  rounds 3 and 4 before the owner's "Stale
+                               canvas copy" ruling (2026-09-29): with no box
+                               and no caret, Quill's old canvas clipboard is
+                               pasted over text copied after it (59.35)
+         -p:Negative=OTHERIMAGE | OTHERINK | OTHERCARET | OTHERNEWBOX
+                               round 5 (59.37): another text control (a
+                               Settings field, the calculator, the chat) has
+                               the keyboard and every canvas route for Ctrl+V
+                               is guarded EXCEPT one - the picture, Quill's
+                               own ink, the pending caret, the new box - which
+                               still pastes onto the page
+         -p:Negative=NOTHINGSTATUS  round 4: Ctrl+V with nothing pasteable
+                               (files, an emptied clipboard) shows no status
+                               (59.37)
+         -p:Negative=MARKBUSY  rounds 3 to 5: one read of Quill's mark, and a
+                               read that failed is "not ours" - Quill's own
+                               fresh copy then pastes as a picture (59.45,
+                               screen run 29 step 16)
+         -p:Negative=NEWBOXEARLY  round 5's order: a box a paste makes is pasted
+                               into before it has loaded - the pin on the order
+                               is run against that member (59.42)
+         -p:Negative=TABSTOP   round 6's hand-off of the keyboard after a pasted
+                               box comes off: Focus on a surface that is not a
+                               tab stop, no IsTabStop flip - the pin on the
+                               flip is run against that member (59.42, round 7)
+
+       59.19: this harness models "the text went in". What the engine does
+       with each kind of insert is tools/PasteEngineProof's.
+
+       Source pins come from ../Shared/SourcePins.cs (comments and #if false
+       stripped, anchored to the calling member). They catch deletion and gross
+       edits only; the screen run is the wiring gate.
+
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/PasteProof/PasteProof.csproj -c Release [-p:Negative=X]
+       and run bin/Release/net8.0/PasteProof.exe. A build failure exits
+       non-zero exactly like a failing check, so read the build's own result
+       first: a control that does not compile is not a control. -->
+
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>PasteProof</RootNamespace>
+    <AssemblyName>PasteProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Services\PasteRoute.cs" Link="PasteRoute.cs" />
+    <Compile Include="..\..\src\Quill\Services\MarkdownRtf.cs" Link="MarkdownRtf.cs" />
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+  </ItemGroup>
+
+</Project>

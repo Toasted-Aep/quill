@@ -340,6 +340,11 @@ public static class PagePlate
     /// <summary>§34: WHAT A TOOL SEAT ACTUALLY STANDS ON where §7 has taken the
     /// ring's fill away - the page seen through the dial's own drop shadow.
     ///
+    /// <para><b>§60 (2026-09-29): the ring is never transparent any more</b>, so
+    /// no seat stands on this - it stands on the ring, the page's own colour plus
+    /// a grain. The floor below was NOT moved (the ruling leaves the seats alone);
+    /// what a seat is now measured against is CONCEPTS-REF 60.2's table.</para>
+    ///
     /// <para>Not a paper, and that is the honest cost of §34: this file's whole
     /// thesis is that a chrome ground is derived from the PAGE, and a shadow is
     /// not a page. It is here because the alternative was worse. §29 judged the
@@ -365,7 +370,12 @@ public static class PagePlate
     /// the seat's backdrop wherever §7 has NOT taken the ring away.
     ///
     /// <para>Moved here unchanged so the harness can link it. Both operands are
-    /// the SHELL's tokens; see <see cref="RingTint"/>.</para></summary>
+    /// the SHELL's tokens; see <see cref="RingTint"/>.</para>
+    ///
+    /// <para><b>§60 (2026-09-29) SUPERSEDES THIS AS THE RING'S FILL.</b> The app no
+    /// longer paints it: every tool sector is the PAGE's own colour plus a fine
+    /// grain, on every paper (<c>DialRing.Fill</c>). It is kept because
+    /// <c>tools/SeatProof</c> still measures §34's "before" columns off it.</para></summary>
     public static Color RingFill(Color surface, Color shellGround) =>
         Mix(surface, shellGround, RingTint);
 

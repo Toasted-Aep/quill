@@ -1,0 +1,116 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CONCEPTS-REF 59.19: the paste, run against the RichEdit engine Quill ships.
+
+       tools/PasteProof checks the DECISIONS (PasteRoute) against a model in
+       which "the text went in" is an assumption. Round 2 passed 1824 of its
+       scenarios while the real engine put a picture in the box instead of
+       the text. This project links the code that INSERTS -
+       src/Quill/Services/BoxPaste.cs, with MarkdownRtf.cs and PasteRoute.cs -
+       compiled exactly as the app compiles it, and drives it through
+       Microsoft.UI.Text against WinUIEdit.dll, the engine behind every
+       RichEditBox, from the Windows App SDK version Quill.csproj pins. It
+       reads back the story text, every paragraph's list type, character
+       formats and whether a picture went in.
+
+       NO SCREEN, NO CLIPBOARD. The engine is hosted by a MESSAGE-ONLY window
+       (parent HWND_MESSAGE), never shown, never focused, given no input -
+       the tools/TrimEngineProof pattern. Where RichEdit's own paste is the
+       thing compared against, a System.Windows.Forms.DataObject is handed
+       straight to IRichEditOle::ImportDataObject (what Selection.Paste runs
+       on the clipboard's data object); the system clipboard is never read or
+       written. Quill.exe is not launched. What this cannot see is everything
+       XAML adds on top: the RichEditBox template, focus, the key routing, the
+       real clipboard, and MainWindow's glue (pinned in tools/PasteProof
+       part D; the screen run is the wiring gate).
+
+       Negative controls (each must build and then exit 1):
+         -p:Negative=PASTE0    round 2's inserter: Selection.Paste(0) for
+                               non-markdown text (a text + bitmap clipboard
+                               with no RTF becomes a picture)
+         -p:Negative=LASTLINE  round 2's markdown insert and conversion: lines
+                               separated, the last line loses its bullet, the
+                               user's own line is turned into one
+         -p:Negative=USERLINE  round 3's conversion inserted at the caret with
+                               no line of its own
+         -p:Negative=OVERTYPE  round 2's plain paste: TypeText, which overtype
+                               turns into overwriting
+         -p:Negative=HTMLMD    round 2's text rule: HTML beside the text stops
+                               markdown conversion (VS Code)
+         -p:Negative=UNDOMERGE round 3's merge (2cac661): the block's own last
+                               mark deleted over an empty line, the format set
+                               after - one Undo leaves an empty bullet line
+                               (part G, round 4)
+         -p:Negative=RTFRAW    round 3's RTF insert: any payload through
+                               SetText(FormatRtf), outcome Rtf - words offered
+                               as RTF go in as literal text, an empty RTF
+                               loses the words (part H, round 4)
+         -p:Negative=STALESAVE  the flush before round 6 (TextTrim.FlushBox
+                               without the pre-edit text): a paste that is
+                               undone stays in the model, so the save keeps
+                               the text the box no longer shows (part J,
+                               round 6, screen run 29 step 6)
+         -p:Negative=EMPTYSAVE  round 6's flush (1019021): the remembered text
+                               goes back whenever the box is at its reach
+                               baseline - an empty one too, an older one too -
+                               so a new box that shows 'k' is saved as the
+                               empty string (part J, round 7, the round 6
+                               review's P1 and P2)
+         -p:Negative=BOXHAND    the removal of a pasted box without the redo
+                               test: a box a user emptied by hand (select
+                               all, Delete) is taken off the page as if its
+                               paste had been undone (part K, round 6)
+         -p:Negative=RTFLITERAL round 4's RTF insert (76d0de0): a payload that
+                               starts {\rtf is handed to the engine, which
+                               inserts {\rtf, {\rtfx some words, {\rtf2 words}
+                               and {\rtf some code in text} as literal text;
+                               the box gets the raw payload and the words are
+                               dropped (part H, round 5)
+
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/PasteEngineProof/PasteEngineProof.csproj -c Release [-p:Negative=X]
+       and run the PasteEngineProof.exe under bin/Release. A build failure
+       exits non-zero exactly like a failing check, so read the build's own
+       result first: a control that does not compile is not a control. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>PasteEngineProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The version Quill.csproj pins, so WinUIEdit.dll is the same binary;
+         the run prints both hashes and fails if they differ. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260529003" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\src\Quill\Services\BoxPaste.cs" Link="BoxPaste.cs" />
+    <Compile Include="..\..\src\Quill\Services\MarkdownRtf.cs" Link="MarkdownRtf.cs" />
+    <Compile Include="..\..\src\Quill\Services\PasteRoute.cs" Link="PasteRoute.cs" />
+    <!-- Round 6 (59.41): the flush InkSurface.FlushTexts runs per box, so part J
+         can replay a paste, an Undo and the saves around them. -->
+    <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <!-- Round 7: StoredToRestore compares words (RtfPlainText) so it never puts an empty or older text over a box that shows something else. -->
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
+    <Compile Include="..\..\src\Quill\Services\TextTrim.cs" Link="TextTrim.cs" />
+  </ItemGroup>
+
+</Project>

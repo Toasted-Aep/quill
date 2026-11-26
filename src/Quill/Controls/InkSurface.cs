@@ -239,6 +239,17 @@ public sealed class InkSurface : UserControl
     public UndoRedoManager UndoManager { get; } = new();
     public NotePage? Page => _page;
     public RichEditBox? ActiveTextBox { get; private set; }
+
+    /// <summary>§59.19: is this box still one of the page's live text boxes?
+    /// An empty box is torn down when it loses the focus (to a menu, say), and
+    /// a page switch rebuilds them all; a paste must not go into a box that is
+    /// no longer on the page.</summary>
+    public bool IsLiveTextBox(RichEditBox box)
+    {
+        foreach (var ui in _textUi.Values)
+            if (ReferenceEquals(ui.Box, box)) return true;
+        return false;
+    }
     // survives focus loss — menus steal focus before their click lands (#12-batch4)
     public RichEditBox? LastTextBox { get; private set; }
 
@@ -427,7 +438,14 @@ public sealed class InkSurface : UserControl
     private Vector2 _rectStart, _rectCur;
 
     private readonly Dictionary<string, CanvasBitmap?> _bitmaps = new();
-    private readonly HashSet<string> _bitmapLoading = new();
+    /// <summary>§59.6 (TODO 8.23): when an image may load, be kept and ask to
+    /// draw. Replaces the bare "loading" set.</summary>
+    private readonly BitmapLoadGate _bitmapGate = new();
+    /// <summary>§59.6: bumped whenever the control's device is not the one the
+    /// cached bitmaps were made on, so a load that straddles it is not kept.</summary>
+    private int _deviceGeneration;
+    private CanvasDevice? _lastDevice;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _repaintRetry;
 
     // Last view that was numerically valid, kept so OnViewChanged can refuse a
     // non-finite one (16.1). Not a bound - see the note there.
@@ -520,7 +538,12 @@ public sealed class InkSurface : UserControl
             }
             if (reason != Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesReason.FirstTime)
                 PaperTextures.SetDisplayDpi(_canvas.Dpi);
+            // §59.6 (TODO 8.23): images made on another device are dropped,
+            // and a repaint an image load was owed is paid now.
+            OnCanvasDeviceReady();
         };
+        // §59.6: the other ready moment - back in the tree.
+        _canvas.Loaded += (_, _) => OnCanvasDeviceReady();
         // FirstTime fires before the control has its real DPI in some shells, so
         // the initial value is taken from the XamlRoot once we are in the tree.
         Loaded += (_, _) =>
@@ -873,7 +896,7 @@ public sealed class InkSurface : UserControl
             {
                 _bitmaps[stale]?.Dispose();
                 _bitmaps.Remove(stale);
-                _bitmapLoading.Remove(stale);
+                _bitmapGate.Forget(stale);
             }
         }
         catch { }
@@ -1037,6 +1060,17 @@ public sealed class InkSurface : UserControl
     /// reach latches, by every path that clears them.</summary>
     private readonly Dictionary<Guid, string> _trimRefused = new();
 
+    /// <summary>59.41 (round 6): per box, the model's text from BEFORE the first
+    /// edit this reach wrote over it (<c>TextTrim.FlushBox</c>); an empty string
+    /// records that the model WAS empty (a new box). When the live box returns to
+    /// the document it was reached with - an Undo of a paste, a typed character
+    /// deleted - the model gets back what the box shows: this text when it has
+    /// the box's words, else the box's own serialisation (round 7,
+    /// <c>TextFlushPolicy.StoredToRestore</c>), so that library.json never keeps
+    /// text the box no longer shows and never an empty or older text over words
+    /// it does. Cleared with the reach latches, by every path that clears them.</summary>
+    private readonly Dictionary<Guid, string> _textStoredBeforeEdit = new();
+
     /// <summary>§50: the box has been reached, so record what its document looked
     /// like at that moment. Once per build — a second focus must not move the
     /// baseline forward over an edit made during the first.</summary>
@@ -1108,6 +1142,7 @@ public sealed class InkSurface : UserControl
                 bool touched = _textTouched.Contains(id);
                 _textReached.TryGetValue(id, out string? baseline);
                 _trimRefused.TryGetValue(id, out string? refusedLive);
+                _textStoredBeforeEdit.TryGetValue(id, out string? storedBeforeEdit);
                 // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
                 // UNTRIMMED document (so the trim can never be the difference that
                 // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
@@ -1115,9 +1150,11 @@ public sealed class InkSurface : UserControl
                 // so that tools/TrimEngineProof can compile it and replay this
                 // flush order against the RichEdit engine this box is built on.
                 var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
-                                                ref refusedLive, out string? live, out string? toStore);
+                                                ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
                 if (refusedLive is null) _trimRefused.Remove(id);
                 else _trimRefused[id] = refusedLive;
+                if (storedBeforeEdit is null) _textStoredBeforeEdit.Remove(id);
+                else _textStoredBeforeEdit[id] = storedBeforeEdit;
                 // §46.2: this is where a flattened document is written OVER the
                 // model, so the probe records what is about to be saved.
                 if (GeometryProbe.On && live != null)
@@ -1129,6 +1166,8 @@ public sealed class InkSurface : UserControl
                         GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
                     else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
                         GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
+                    else if (outcome == TextTrim.FlushOutcome.Restored)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED: the box is back at its reach baseline and the model gets what it shows (the pre-edit text if that is its words, else the box's own serialisation)");
                 }
                 if (toStore != null) model.Rtf = toStore;
             }
@@ -1201,6 +1240,7 @@ public sealed class InkSurface : UserControl
         var act = UndoManager.PeekUndo;
         bool touchesText = act?.TouchesText ?? true;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
+        _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it
         UndoManager.Undo(_page);
         _gridDirty = true;
         ClearSelection();
@@ -3971,7 +4011,8 @@ public sealed class InkSurface : UserControl
     /// layer it would land on draws nothing. The page, the message (verbatim,
     /// <see cref="LayerGate.RefusalMessage"/>) and the keys of the layers the
     /// one-tap action should show. MainWindow puts it on the status line with
-    /// <see cref="LayerGate.ShowAction"/>.</summary>
+    /// <see cref="LayerGate.ShowActionFor"/> - "Show it" for one layer, "Show
+    /// them" for several (58.12).</summary>
     public event Action<NotePage, string, int[]>? CreationRefused;
 
     /// <summary>
@@ -5577,6 +5618,13 @@ public sealed class InkSurface : UserControl
     public static bool HasCanvasClipboard =>
         _clipStrokes is { Count: > 0 } || _clipShapes is { Count: > 0 } || _clipTexts is { Count: > 0 };
 
+    /// <summary>§59.19 (older bug): a token made fresh each time the canvas
+    /// clipboard is filled. <c>MainWindow</c> puts it beside the PNG it gives
+    /// the system clipboard (<see cref="Services.CanvasCopyMark"/>), so a paste
+    /// can tell Quill's own CURRENT copy from any other picture. Null until
+    /// the first copy.</summary>
+    public static string? CanvasClipboardToken { get; private set; }
+
     private static PenStroke CloneStroke(PenStroke s) =>
         s.CloneWithPoints(s.Points.Select(p => new StrokePoint(p.X, p.Y, p.Pressure)).ToList());
 
@@ -5613,6 +5661,7 @@ public sealed class InkSurface : UserControl
             _clipStrokes = _selected.Select(CloneStroke).ToList();
             _clipShapes = _selShapes.Select(CloneShape).ToList();
             _clipTexts = _selTexts.Select(CloneText).ToList();
+            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
             return true;
         }
         if (_activeShape != null)
@@ -5620,6 +5669,7 @@ public sealed class InkSurface : UserControl
             _clipShapes = new List<ShapeElement> { CloneShape(_activeShape) };
             _clipStrokes = null;
             _clipTexts = null;
+            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
             return true;
         }
         return false;
@@ -7314,8 +7364,12 @@ public sealed class InkSurface : UserControl
     /// built to show a pen setting, not an element off the page, so it carries
     /// LayerKey 0 by construction - and looking that up would blank the dial's
     /// preview whenever the base layer happened to be hidden.</para></summary>
+    /// <remarks>Stage 1 fix round: <paramref name="veil"/> is for a caller that keeps what it draws. The
+    /// default (true) is what every caller had; the dial's pen previews are baked ONCE into a cached
+    /// bitmap and pass false, or whatever page fade was running at that moment (16.7: an attachment is
+    /// selected and the page is going grey) would be frozen into the preview for good.</remarks>
     public void RenderStrokeTo(CanvasDrawingSession ds, ICanvasResourceCreator rc,
-        PenStroke s, Vector2 offset = default) => DrawStroke(ds, rc, s, offset, null, layerMul: 1f);
+        PenStroke s, Vector2 offset = default, bool veil = true) => DrawStroke(ds, rc, s, offset, null, veil: veil, layerMul: 1f);
 
     /// <summary>The widest this stroke will actually be drawn, in DIP.
     ///
@@ -7329,8 +7383,29 @@ public sealed class InkSurface : UserControl
     /// the ink down.</para></summary>
     public float MaxStrokeWidth(PenStroke s)
     {
+        int n = s.Points.Count;
+        if (n == 0) return 0f;
+        if (s.Pen == PenType.Highlighter) return s.Size * 2.4f;
+        if (s.Pen == PenType.Monoline) return Math.Max(0.6f, s.Size);
+        if (s.Pen == PenType.Watercolor)
+        {
+            float ww = Math.Max(1.5f, s.Size * 2.2f);
+            return n == 1 ? ww : ww * 1.5f;
+        }
+        if (s.Pen == PenType.Pencil || s.Pen == PenType.Crayon)
+        {
+            float prAvg = 0f;
+            for (int i = 0; i < n; i++) prAvg += s.Points[i].Pressure;
+            prAvg /= n;
+            if (prAvg <= 0.01f) prAvg = 0.5f;
+            float sens = s.Sens <= 0.01f ? 1f : s.Sens;
+            return s.Pen == PenType.Pencil
+                ? Math.Max(0.6f, s.Size * (0.45f + 0.7f * sens * prAvg))
+                : Math.Max(1.2f, s.Size * (0.9f + 0.7f * sens * prAvg));
+        }
+        if (n == 1) return Math.Max(1.2f, SegmentWidth(s, s.Points[0], s.Points[0], 0));
         float max = 0f;
-        for (int i = 1; i < s.Points.Count; i++)
+        for (int i = 1; i < n; i++)
             max = Math.Max(max, SegmentWidth(s, s.Points[i - 1], s.Points[i], i));
         return max;
     }
@@ -8455,21 +8530,139 @@ public sealed class InkSurface : UserControl
         }
     }
 
+    /// <summary>§59.6: the control has a device and is in the tree - the
+    /// only state in which a bitmap can be made for it or a repaint asked of it.</summary>
+    private bool CanvasReady
+    {
+        get
+        {
+            try { return _canvas.IsLoaded && _canvas.Device != null; }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>§59.6 (TODO 8.23): loads an image the draw found missing. The
+    /// decisions are <see cref="BitmapLoadGate"/>'s. The old version called
+    /// <c>_canvas.Invalidate()</c> outside its try, in an <c>async void</c>:
+    /// when that threw at launch (run 26, <c>crash.log</c>) the exception went
+    /// to <c>App.UnhandledException</c> and the repaint that would have drawn
+    /// the just-loaded image was lost. Now nothing can leave this method, and
+    /// the repaint is owed until it goes through.</summary>
     private async void RequestBitmap(string path)
     {
-        if (_bitmapLoading.Contains(path) || _bitmaps.ContainsKey(path)) return;
-        _bitmapLoading.Add(path);
+        int generation = _deviceGeneration;
+        // Called from INSIDE the draw handler, so nothing here may Invalidate
+        // synchronously (§27.1: that re-enters the handler). WaitForDevice's
+        // repaint is paid by OnCanvasDeviceReady.
+        if (_bitmapGate.Request(path, _bitmaps.ContainsKey(path), CanvasReady, generation)
+            != BitmapLoadGate.Start.Load)
+            return;
+        CanvasBitmap? b = null;
+        bool ok = false;
         try
         {
-            var b = await CanvasBitmap.LoadAsync(_canvas, path);
-            _bitmaps[path] = b;
+            b = await CanvasBitmap.LoadAsync(_canvas, path);
+            ok = true;
         }
-        catch
+        catch { }
+        try
         {
-            _bitmaps[path] = null;
+            switch (_bitmapGate.Finished(path, ok, CanvasReady, _deviceGeneration))
+            {
+                case BitmapLoadGate.Outcome.Keep:
+                    _bitmaps[path] = b;
+                    break;
+                case BitmapLoadGate.Outcome.KeepFailure:
+                    _bitmaps[path] = null;   // the FILE failed on a live device
+                    break;
+                default:
+                    b?.Dispose();            // made on a device that is gone: ask again later
+                    break;
+            }
         }
-        _bitmapLoading.Remove(path);
-        _canvas.Invalidate();
+        catch { }
+        // Through the dispatcher, never inline: if the load completed
+        // synchronously this continuation is still inside the draw handler,
+        // and an Invalidate there re-enters it (§27.1) - one candidate for the
+        // E_FAIL run 26 logged, not an established one (§59.6).
+        try { DispatcherQueue.TryEnqueue(RepaintIfOwed); } catch { }
+    }
+
+    /// <summary>§59.6 / §59.14: pays an owed repaint if the control can take
+    /// one now, and never throws. A failed Invalidate is retried until it goes
+    /// through - every 100 ms for the first 20 attempts, then every second
+    /// (<see cref="BitmapLoadGate.RetryDelayMs"/>) - and the next ready moment
+    /// (a new device, the control loading; both call this) pays it too. Round 1
+    /// gave up after about 2 s and logged every attempt; now a run of failures
+    /// writes ONE crash.log line, at its first failure.</summary>
+    private void RepaintIfOwed()
+    {
+        // Not ready: the debt stands, and the next ready moment (CreateResources
+        // or Loaded, through OnCanvasDeviceReady) pays it - no timer runs
+        // against a control that is out of the tree or has no device.
+        if (!_bitmapGate.TakeRepaint(CanvasReady)) return;
+        try
+        {
+            _canvas.Invalidate();
+            _bitmapGate.RepaintDone();
+        }
+        catch (Exception ex)
+        {
+            if (_bitmapGate.RepaintFailed())
+            {
+                try
+                {
+                    System.IO.File.AppendAllText(
+                        System.IO.Path.Combine(LibraryStore.Dir, "crash.log"),
+                        $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] image repaint deferred (retrying until drawn; " +
+                        $"logged once): {DescribeRenderFailure(ex)}" + Environment.NewLine);
+                }
+                catch { }
+            }
+            ScheduleRepaintRetry();
+        }
+    }
+
+    /// <summary>§59.14: one retry of an owed repaint after the gate's current
+    /// delay. The timer is one-shot and re-armed by each failure.</summary>
+    private void ScheduleRepaintRetry()
+    {
+        try
+        {
+            if (_repaintRetry == null)
+            {
+                _repaintRetry = DispatcherQueue.CreateTimer();
+                _repaintRetry.IsRepeating = false;
+                _repaintRetry.Tick += (_, _) => RepaintIfOwed();
+            }
+            _repaintRetry.Stop();
+            _repaintRetry.Interval = TimeSpan.FromMilliseconds(_bitmapGate.RetryDelayMs);
+            _repaintRetry.Start();
+        }
+        catch { }
+    }
+
+    /// <summary>§59.6: the control has (or has again) a device. A device other
+    /// than the one the cached bitmaps were made on - Win2D's NewDevice after a
+    /// loss, or a fresh device after the control was taken out of the tree and
+    /// put back - makes every cached bitmap unusable: they are dropped and
+    /// reloaded by the next draw, which this asks for.</summary>
+    private void OnCanvasDeviceReady()
+    {
+        CanvasDevice? now = null;
+        try { now = _canvas.Device; } catch { }
+        if (now != null && _lastDevice != null && !ReferenceEquals(now, _lastDevice))
+        {
+            _deviceGeneration++;
+            foreach (var bmp in _bitmaps.Values)
+            {
+                try { bmp?.Dispose(); } catch { }
+            }
+            _bitmaps.Clear();
+            _bitmapGate.DeviceReplaced();
+        }
+        if (now != null) _lastDevice = now;
+        try { DispatcherQueue.TryEnqueue(RepaintIfOwed); } catch { }
     }
 
     /// <summary>False when §58.11 R1 refused it (the active layer draws
@@ -9001,6 +9194,32 @@ public sealed class InkSurface : UserControl
 
     public bool HasPendingText => _pendingTextPos != null;
 
+    /// <summary>§59.35: the pointer's place on the page, in world coordinates;
+    /// null while the pointer is off the canvas.</summary>
+    public Vector2? PointerWorld => _hover;
+
+    /// <summary>§59.35: the centre of the visible page, in world coordinates.</summary>
+    public Vector2 ViewCentreWorld => ToWorld(new Vector2((float)ActualWidth / 2, (float)ActualHeight / 2));
+
+    /// <summary>§59.35 (owner's "Stale canvas copy" ruling): a new, empty,
+    /// focused text box with its caret at <paramref name="world"/> - made by
+    /// the same <c>SpawnTextBox</c> a Text-tool tap and a first typed
+    /// character use, so it has the box's default format and its creation is
+    /// one history step. Null when §58.11 R1 refused it (the layer draws
+    /// nothing; the refusal is already said). A pending caret is dropped.</summary>
+    public RichEditBox? SpawnTextBoxAt(Vector2 world)
+    {
+        if (_page == null) return null;
+        CancelPendingText();
+        return SpawnTextBox(world, null);
+    }
+
+    /// <summary>§59.4 (TODO 8.20): a text box's own <c>Paste</c> event, raised
+    /// before anything is inserted. MainWindow decides with
+    /// <see cref="Quill.Services.PasteRoute.ForBoxPasteEvent"/> and sets
+    /// <c>Handled</c> only when it does the paste itself.</summary>
+    public event Action<RichEditBox, TextControlPasteEventArgs>? TextBoxPasting;
+
     /// <summary>Turns a pending Text-tool caret into a real empty box so
     /// dictation and paste land at the tapped spot without needing a typed
     /// character first (#5-batch4). A bare tap alone still creates nothing.</summary>
@@ -9011,6 +9230,136 @@ public sealed class InkSurface : UserControl
         CancelPendingText();
         return SpawnTextBox(at, null);
     }
+
+    // =======================================================================
+    // 59.42: a box that a PASTE made
+    // =======================================================================
+
+    /// <summary>The box a paste made (a new box at the pointer or the click
+    /// point, or a pending Text caret materialised for the paste), the model it
+    /// belongs to, and its RTF as the paste left it - what Redo has to bring
+    /// back, because the control's own undo has emptied the live box by the
+    /// time the box is taken off the page.</summary>
+    private sealed record PasteBorn(TextElement Text, RichEditBox Box, string PastedRtf);
+
+    private PasteBorn? _pasteBorn;
+
+    /// <summary>One-shot, set only around <see cref="RemovePastedBoxIfUndone"/>'s
+    /// call of <see cref="Undo"/>: run after the flush, before the history pop,
+    /// so the model holds the pasted text when the page history takes the box
+    /// off - the flush itself would have stored the emptied box.</summary>
+    private Action? _afterUndoFlush;
+
+    /// <summary>59.42: the text a paste put in <paramref name="box"/> is in; the
+    /// box is the one that paste made. From now until it is undone away, the
+    /// control's undo back to empty takes the whole box off the page.</summary>
+    public void NotePastedNewBox(RichEditBox box)
+    {
+        if (_page == null) return;
+        foreach (var (id, ui) in _textUi)
+        {
+            if (!ReferenceEquals(ui.Box, box)) continue;
+            var t = _page.Texts.FirstOrDefault(x => x.Id == id);
+            if (t == null) return;
+            try
+            {
+                box.Document.GetText(TextGetOptions.FormatRtf, out string rtf);
+                _pasteBorn = new PasteBorn(t, box, rtf);
+            }
+            catch { _pasteBorn = null; }
+            return;
+        }
+    }
+
+    /// <summary>59.42: the box's own undo has run (its <c>TextChanged</c>). If it
+    /// left the box empty with the undone paste still to redo, and the box's
+    /// creation is the last page action, the box goes through page history -
+    /// <see cref="Undo"/> - as if the paste had never happened; the next Ctrl+Z
+    /// then undoes what came before. The decision is
+    /// <see cref="PasteRoute.PastedBoxUndone"/>.</summary>
+    private void RemovePastedBoxIfUndone(PasteBorn pb)
+    {
+        if (!ReferenceEquals(_pasteBorn, pb) || _page == null) return;
+        if (!IsLiveTextBox(pb.Box)) { _pasteBorn = null; return; }
+        bool empty, canRedo;
+        try
+        {
+            pb.Box.Document.GetText(TextGetOptions.None, out string plain);
+            empty = PasteRoute.StoryIsEmpty(plain);
+            canRedo = pb.Box.Document.CanRedo();
+        }
+        catch { return; }
+        bool creationOnTop = UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);
+        if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;
+        _pasteBorn = null;
+        try
+        {
+            _afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;
+            Undo();
+        }
+        finally { _afterUndoFlush = null; }
+        // The box had the keyboard and is gone: the surface takes it, so the
+        // next Ctrl+Z / Ctrl+Y reach the page history (the ruling's second
+        // press) and not a rebuilt box WinUI focused (MainWindow's accelerators
+        // hand the key to ActiveTextBox whenever one has focus).
+        if (!TakeKeyboardForSurface())
+        {
+            // Not taken: try once more when the focus move the removal started
+            // has settled, and say so if that fails too (the screen run reads it).
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!TakeKeyboardForSurface() && GeometryProbe.On)
+                    GeometryProbe.Write("[8.7]", "pasted box removed: the surface could not take the keyboard");
+            });
+        }
+    }
+
+    /// <summary>Round 7 (the round 6 review's finding 1): puts the keyboard on
+    /// this surface and says whether it took. The surface is NOT a tab stop
+    /// except while a Text caret is pending (constructor, SetPendingText), and a
+    /// control that is not a tab stop cannot take focus - <c>Focus</c> returns
+    /// false and does nothing, which is what round 6's bare call did. So the flip
+    /// around the call is the whole of it, the same two lines
+    /// <see cref="CancelTextEditing"/> and <see cref="SetPendingText"/> run, and
+    /// the returned value is what a caller has to look at.</summary>
+    private bool TakeKeyboardForSurface()
+    {
+        bool tab = IsTabStop;
+        IsTabStop = true;
+        bool took = false;
+        try { took = Focus(FocusState.Programmatic); } catch { }
+        IsTabStop = tab;
+        return took;
+    }
+
+    /// <summary>59.42 (run 29 step 16: a markdown heading pasted as a NEW box was
+    /// 12 pt bold, 20 pt inside an existing box): completes once the box has been
+    /// through its template - its <c>Loaded</c> - or after
+    /// <see cref="BoxLoadWaitMs"/>. A box built a moment ago has not had its
+    /// template applied, and 40.5 and 46.1 measured what the template does to a
+    /// document at that point (<c>Foreground</c> pushed in, run colours
+    /// flattened, already done by the first <c>Loaded</c>); text inserted before
+    /// that is formatted by the flatten, not by the paste. Waiting is what an
+    /// existing box has already done.</summary>
+    public async Task WhenBoxLoadedAsync(RichEditBox box)
+    {
+        if (box.IsLoaded) return;
+        var loaded = new TaskCompletionSource();
+        RoutedEventHandler? h = null;
+        h = (_, _) => { box.Loaded -= h; loaded.TrySetResult(); };
+        box.Loaded += h;
+        await Task.WhenAny(loaded.Task, Task.Delay(BoxLoadWaitMs));
+        box.Loaded -= h;
+        // ...and one idle tick more, so layout after Loaded has run too (46.2
+        // read the document at a Low-priority tick for the same reason).
+        var settled = new TaskCompletionSource();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => settled.TrySetResult());
+        await Task.WhenAny(settled.Task, Task.Delay(BoxLoadWaitMs));
+    }
+
+    /// <summary>How long <see cref="WhenBoxLoadedAsync"/> waits for a box that
+    /// never loads (a hidden layer): the paste then goes in anyway.</summary>
+    public const int BoxLoadWaitMs = 750;
 
     /// <summary>Rotates the focused text box by the given delta in degrees (#20).</summary>
     public void RotateActiveText(double deltaDeg)
@@ -9320,7 +9669,10 @@ public sealed class InkSurface : UserControl
             }
         }
 
-        topLeft.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pars " + sb.ToString() + "}";
+        // §59.5: the merged words are now words (StripRtf no longer leaks the
+        // font table into them) and are RTF-escaped, so a backslash or brace in
+        // a cell cannot break the merged cell's document.
+        topLeft.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pars " + MarkdownRtf.Escape(sb.ToString()) + "}";
 
         int toColSpan = maxCol - minCol + 1;
         int toRowSpan = maxRow - minRow + 1;
@@ -10094,6 +10446,7 @@ public sealed class InkSurface : UserControl
         _textReached.Clear();
         _textTouched.Clear();
         _trimRefused.Clear();   // 56.9: the release is over
+        _textStoredBeforeEdit.Clear();   // 59.41
         ActiveTextBox = null;
         LastTextBox = null;
         if (_page == null) return;
@@ -10149,6 +10502,7 @@ public sealed class InkSurface : UserControl
         _textReached.Remove(t.Id);
         _textTouched.Remove(t.Id);
         _trimRefused.Remove(t.Id);
+        _textStoredBeforeEdit.Remove(t.Id);   // 59.41
 
         var container = new Grid();
         container.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -10559,12 +10913,19 @@ public sealed class InkSurface : UserControl
             LastTextBox = box;
             ActiveTextChanged?.Invoke(box);
         };
+        // §59.4 (TODO 8.20): the box's own Paste event goes to MainWindow, which
+        // is the one owner of a paste into a focused box.
+        box.Paste += (_, e) => TextBoxPasting?.Invoke(box, e);
         box.TextChanged += (_, _) =>
         {
             // typing never moves ink: raise the change without nuking the
             // ink cache, which stuttered text entry on big pages (#13-batch4)
             _inkCacheTextOnly = true;
             try { ContentChanged?.Invoke(); } finally { _inkCacheTextOnly = false; }
+            // 59.42: a box a paste made, undone back to empty, goes whole. Only
+            // that box, and only after the control's own undo has run.
+            if (_pasteBorn is { } pb && ReferenceEquals(pb.Box, box))
+                DispatcherQueue.TryEnqueue(() => RemovePastedBoxIfUndone(pb));
         };
         box.LostFocus += (_, _) =>
         {
@@ -10592,6 +10953,7 @@ public sealed class InkSurface : UserControl
                 _textReached.Remove(t.Id);   // §50: the box is gone with its baseline
                 _textTouched.Remove(t.Id);
                 _trimRefused.Remove(t.Id);
+                _textStoredBeforeEdit.Remove(t.Id);   // 59.41
                 ContentChanged?.Invoke();
             }
         };
@@ -10806,28 +11168,11 @@ public sealed class InkSurface : UserControl
         }
     }
 
-    private static string StripRtf(string rtf)
-    {
-        if (string.IsNullOrEmpty(rtf)) return "";
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{' || c == '}') continue;
-            if (c == '\\')
-            {
-                i++;
-                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
-                if (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i])))
-                    while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                if (i < rtf.Length && rtf[i] != ' ') i--;
-                continue;
-            }
-            if (c is '\r' or '\n') { sb.Append(' '); continue; }
-            sb.Append(c);
-        }
-        return sb.ToString().Trim();
-    }
+    // §59.5 (TODO 8.22): the words on one line. This walker used to keep every
+    // character that was not a brace or a control word, so the font table, the
+    // colour table and the generator string came out as words - the gallery
+    // card run 26 saw, the table fit's measure and the cell merge's text.
+    private static string StripRtf(string rtf) => RtfPlainText.OneLine(rtf);
 
     private void OnCanvasDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -11017,7 +11362,9 @@ public sealed class InkSurface : UserControl
                         }
                         case TextElement t:
                         {
-                            string txt = StripRtf(t.Rtf);
+                            // §59.5: the box's words, one line per paragraph
+                            // as on the page - never its RTF (TODO 8.22).
+                            string txt = RtfPlainText.Extract(t.Rtf);
                             if (string.IsNullOrEmpty(txt)) continue;
                             using var layout = new CanvasTextLayout(device, txt,
                                 new CanvasTextFormat { FontSize = 16f },

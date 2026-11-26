@@ -11,8 +11,9 @@ using Windows.UI;
 namespace Quill.Controls;
 
 /// <summary>
-/// A BARE canvas panel — the Layers / Precision / Objects / Comments surfaces
-/// (UI-SPEC-V3 K.19, K.20).
+/// A canvas panel on a solid plate — the Layers / Precision / Comments
+/// surfaces (UI-SPEC-V3 K.19, K.20). It was BARE until §59.27; see "What it
+/// looks like" below.
 ///
 /// <para><b>Why it exists at all.</b> These three panels used to be
 /// <see cref="Flyout"/>s hung off the status-bar buttons, and they never opened.
@@ -25,12 +26,20 @@ namespace Quill.Controls;
 /// a popup: the measured reference is explicit that these surfaces carry NO
 /// chrome (docs/CONCEPTS-UI-REFERENCE.md §1.1 — sampling behind Layers and
 /// Precision returns pure canvas), which a FlyoutPresenter can only ever
-/// approximate. So they are ordinary children of the canvas layer.</para>
+/// approximate. So they are ordinary children of the canvas layer. *(§59.27:
+/// the owner has since ruled against the bare look - the reference's "no
+/// chrome" no longer decides the fill.)*</para>
 ///
-/// <para><b>What it looks like.</b> Nothing but ink: no background, no border,
-/// no blur, no corner radius, no shadow. A title in the app's ink colour doubles
-/// as the drag handle, a small authored cross closes it, and the content sits
-/// directly beneath. Concepts' panels are drag-relocatable
+/// <para><b>What it looks like.</b> A SOLID PLATE in the panel colour
+/// (<see cref="PageTheme.PaneFill"/>), rounded, with no border, blur or
+/// shadow. §59.27, the owner's ruling of 2026-09-28: "Panes get a solid panel
+/// colour ... so nothing on the page shows through". It used to be bare - ink
+/// straight on the paper, on the measured reference quoted above - and the
+/// page's own drawing ran through its words (screen run 27: a seeded black bar
+/// hid the Layers Z row's label). A title doubles as the drag handle, a small
+/// authored cross closes it, and the content sits directly beneath; every word
+/// is inked from the pane tokens, resolved against the plate at 4.5:1
+/// (tools/PanelProof section 15). Concepts' panels are drag-relocatable
 /// (docs/CONCEPTS-UI-REFERENCE.md §35) and so is this one; dropping it re-homes
 /// it with <see cref="PanelLayout.Pin"/>.</para>
 ///
@@ -49,6 +58,19 @@ public sealed class CanvasPane
 
     public string Id { get; }
     public bool IsOpen => _root.Visibility == Visibility.Visible;
+
+    /// <summary>§59.27: the plate's padding. The pane's outer width is
+    /// unchanged, so the plate is where the content STOOD, and the content is
+    /// laid out that much narrower (<see cref="PlateInsetX"/>, read by
+    /// <see cref="ChromeBars"/> and by tools/PlacementProof part D) - round 1's
+    /// clip was a pane whose content was not told about an inset.</summary>
+    public const double PlatePadLeft = 12, PlatePadTop = 8, PlatePadRight = 6, PlatePadBottom = 12;
+
+    /// <summary>§59.27: the width the plate's padding takes from the content.</summary>
+    public const double PlateInsetX = PlatePadLeft + PlatePadRight;
+
+    /// <summary>§59.27: the plate's corners.</summary>
+    public const double PlateRadius = 12;
     /// <summary>Raised whenever the pane opens or closes, so the bar can light
     /// (or drop) the 40 x 2 DIP underline under its toggle.</summary>
     public Action? StateChanged { get; set; }
@@ -102,8 +124,13 @@ public sealed class CanvasPane
         _root = new Grid
         {
             Width = width,
-            // BARE. Every one of these is deliberate and measured: no
-            // Background, no BorderBrush, no CornerRadius, no shadow.
+            // §59.27: a SOLID plate (its Background is painted in Repaint,
+            // from PageTheme.PaneFill), padded and rounded. No border, no
+            // shadow. Being opaque it also takes the pointer over its whole
+            // rectangle, so a press between two rows no longer reaches the
+            // canvas under the pane.
+            Padding = new Thickness(PlatePadLeft, PlatePadTop, PlatePadRight, PlatePadBottom),
+            CornerRadius = new CornerRadius(PlateRadius),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             Visibility = Visibility.Collapsed,
@@ -149,16 +176,17 @@ public sealed class CanvasPane
     /// chrome, so a theme change rebuilds rather than repaints.</summary>
     public void Rebuild()
     {
-        // 2.1: built inside the on-page scope. This pane is BARE by the measured
-        // reference quoted at the top of this file, so everything the builder
-        // makes is standing on the PAPER and must take the paper's ink. Before
-        // this the Precision panel drew #F2F2F2 on a #FCFCFC page - 1.091:1,
-        // headings, chips and descriptions all invisible on the default paper of
-        // a default install.
+        // §59.27: built inside the PANE scope. Everything the builder makes
+        // stands on this pane's plate (PageTheme.PaneFill) and takes the pane's
+        // tokens, each resolved against that plate. (2.1 built it in an
+        // on-page scope, when the pane was bare and its words stood on the
+        // paper; before that the Precision panel drew #F2F2F2 on a #FCFCFC page,
+        // 1.091:1. Neither the shell's ink nor the page's is the right one on a
+        // plate.)
         //
         // The scope wraps the CATCH's caption too: a failure message inked from
         // the shell would be the one thing in the panel nobody could read.
-        using (ChromeUi.PageInk())
+        using (ChromeUi.PaneInk())
         {
             try { _slot.Child = _build(); }
             catch { _slot.Child = ChromeUi.Caption("This panel could not be built."); }
@@ -166,19 +194,61 @@ public sealed class CanvasPane
         Repaint();
     }
 
-    /// <summary>Re-inks the chrome-free parts after a theme change.</summary>
+    /// <summary>Repaints the plate and re-inks the pane's own title and cross
+    /// after a theme or page change (<see cref="ChromeBars.Refresh"/> calls it
+    /// on <see cref="PageTheme.Changed"/>).</summary>
     public void Repaint()
     {
-        using var _ = ChromeUi.PageInk();
+        using var _ = ChromeUi.PaneInk();
+        // §59.27: the plate. A brush-level write, never a mutation of a shared
+        // brush, like every other surface here.
+        _root.Background = new SolidColorBrush(PageTheme.PaneFill);
         _title.Foreground = new SolidColorBrush(ChromeUi.Ink);
         var mark = Icons.Stroked(Icons.Close, ChromeUi.Ink, 12, 1.6);
         if (mark != null) { mark.Opacity = 0.55; _close.Content = mark; }
-        // The stock WinUI controls a pane hosts - the Precision panel's two
-        // Sliders - resolve their own brushes from ElementTheme, not from
-        // PageTheme, so the element theme has to be told which ground they are
-        // on as well. Exactly what §27 did for a panel with PanelIsDark; this is
-        // the same move for a pane with no panel.
-        _root.RequestedTheme = PageTheme.PageIsDark ? ElementTheme.Dark : ElementTheme.Light;
+        // The stock WinUI controls a pane hosts - the Sliders in Layers and
+        // Precision - resolve their own brushes (the "Opacity" header, the
+        // track) from ElementTheme, not from PageTheme, so the element theme has
+        // to be told which ground they are on as well: the plate's, exactly as
+        // §27 does for a floating panel with PanelIsDark.
+        _root.RequestedTheme = PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light;
+    }
+
+    // =====================================================================
+    // §59.2 (TODO 8.21): a pane may be placed SHORTER than it wants, so that
+    // it can open clear of the dial in a window too short to hold it beside
+    // the dial at full height. The body is a ScrollViewer (ChromeBars wraps
+    // every pane's content in one), so a shorter pane scrolls rather than
+    // clips.
+    // =====================================================================
+
+    /// <summary>The height the pane WANTS, however it is currently fitted: the
+    /// header plus the scroller's full content, capped at the scroller's own
+    /// MaxHeight.</summary>
+    public double NaturalHeight()
+    {
+        double header = Math.Max(0, _root.ActualHeight - _slot.ActualHeight);
+        if (double.IsPositiveInfinity(_slot.MaxHeight)) return _root.ActualHeight;
+        double body = _slot.Child is ScrollViewer sv
+            ? Math.Min(sv.ExtentHeight, double.IsPositiveInfinity(sv.MaxHeight) ? sv.ExtentHeight : sv.MaxHeight)
+            : _slot.ActualHeight;
+        return header + body;
+    }
+
+    /// <summary>Applies a height the solver chose, or the natural height for
+    /// null. Only the BODY is limited; the header - the drag handle and the
+    /// close button - always keeps its size.</summary>
+    public void FitHeight(double? height)
+    {
+        double want = double.PositiveInfinity;
+        if (height is { } h)
+        {
+            double header = Math.Max(0, _root.ActualHeight - _slot.ActualHeight);
+            want = Math.Max(0, h - header);
+        }
+        if (double.IsPositiveInfinity(want) && double.IsPositiveInfinity(_slot.MaxHeight)) return;
+        if (Math.Abs(want - _slot.MaxHeight) < 0.5) return;
+        _slot.MaxHeight = want;
     }
 
     /// <summary>Only rebuilds if it is actually on screen — a closed pane costs

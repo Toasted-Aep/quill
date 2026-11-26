@@ -161,9 +161,11 @@ public static class GestureRules
                                         bool shapeAdjust, bool oilActive)
         => oilActive || (pointerDown && penGesture && (hasWet || shapeAdjust));
 
-    /// <summary>R4: what Undo (or Redo) does. With a stroke in progress it
-    /// cancels that stroke and runs NO history - nothing pushed, nothing
-    /// popped, the redo stack kept. Otherwise it runs, as always.</summary>
+    /// <summary>R4: what UNDO does. With a stroke in progress it cancels that
+    /// stroke and runs NO history - nothing pushed, nothing popped, the redo
+    /// stack kept. Otherwise it runs, as always. Redo does not ask this: it
+    /// asks <see cref="OnRedoKey"/>, which also knows whether there is
+    /// anything to redo (58.12.2).</summary>
     public static HistoryKeyOutcome OnHistoryKey(bool strokeInProgress)
         => strokeInProgress ? HistoryKeyOutcome.CancelStroke : HistoryKeyOutcome.RunHistory;
 

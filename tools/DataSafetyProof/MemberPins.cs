@@ -588,6 +588,7 @@ internal static class MemberPins
             _clipStrokes = _selected.Select(CloneStroke).ToList();
             _clipShapes = _selShapes.Select(CloneShape).ToList();
             _clipTexts = _selTexts.Select(CloneText).ToList();
+            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
             return true;
         }
         if (_activeShape != null)
@@ -595,6 +596,7 @@ internal static class MemberPins
             _clipShapes = new List<ShapeElement> { CloneShape(_activeShape) };
             _clipStrokes = null;
             _clipTexts = null;
+            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
             return true;
         }
         return false;
@@ -624,6 +626,7 @@ internal static class MemberPins
         _textReached.Clear();
         _textTouched.Clear();
         _trimRefused.Clear();   // 56.9: the release is over
+        _textStoredBeforeEdit.Clear();   // 59.41
         ActiveTextBox = null;
         LastTextBox = null;
         if (_page == null) return;
@@ -664,6 +667,7 @@ internal static class MemberPins
                 bool touched = _textTouched.Contains(id);
                 _textReached.TryGetValue(id, out string? baseline);
                 _trimRefused.TryGetValue(id, out string? refusedLive);
+                _textStoredBeforeEdit.TryGetValue(id, out string? storedBeforeEdit);
                 // §50 and §56, in order: NeedsTheDocument, ShouldWriteBack on the
                 // UNTRIMMED document (so the trim can never be the difference that
                 // makes a box look edited), 56.9's refused-trim latch, MayTrim, the
@@ -671,9 +675,11 @@ internal static class MemberPins
                 // so that tools/TrimEngineProof can compile it and replay this
                 // flush order against the RichEdit engine this box is built on.
                 var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
-                                                ref refusedLive, out string? live, out string? toStore);
+                                                ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
                 if (refusedLive is null) _trimRefused.Remove(id);
                 else _trimRefused[id] = refusedLive;
+                if (storedBeforeEdit is null) _textStoredBeforeEdit.Remove(id);
+                else _textStoredBeforeEdit[id] = storedBeforeEdit;
                 // §46.2: this is where a flattened document is written OVER the
                 // model, so the probe records what is about to be saved.
                 if (GeometryProbe.On && live != null)
@@ -685,6 +691,8 @@ internal static class MemberPins
                         GeometryProbe.Write("[8.7]", $"flush id={id} KEPT the untrimmed edit over a refused trim's restore");
                     else if (outcome == TextTrim.FlushOutcome.Trimmed && toStore != null)
                         GeometryProbe.Write("[8.7]", $"flush id={id} TRIMMED {live.Length} -> {toStore.Length}");
+                    else if (outcome == TextTrim.FlushOutcome.Restored)
+                        GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED: the box is back at its reach baseline and the model gets what it shows (the pre-edit text if that is its words, else the box's own serialisation)");
                 }
                 if (toStore != null) model.Rtf = toStore;
             }

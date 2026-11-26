@@ -120,6 +120,83 @@ public static class TextFlushPolicy
         return !string.Equals(documentWhenReached, live, System.StringComparison.Ordinal);
     }
 
+    /// <summary>CONCEPTS-REF 59.41 (round 6, screen run 29 step 6): WHAT TO STORE
+    /// WHEN A BOX IS BACK AT THE DOCUMENT IT WAS REACHED WITH, AFTER AN EARLIER
+    /// FLUSH WROTE AN EDIT OVER IT.
+    ///
+    /// <para><b>The defect.</b> <see cref="ShouldWriteBack"/> refuses a reached
+    /// box whose live document is the one it was reached with, because then
+    /// "nothing was edited" and the stored copy is already right. That reasoning
+    /// holds only while the stored copy still IS what the box was reached with.
+    /// A box that is pasted into, flushed (the autosave runs 0.2 s later), and
+    /// then undone is back at the reach baseline while the model already holds
+    /// the pasted text: the flush that follows the undo, and the one on close,
+    /// both read "unedited" and write nothing, so library.json keeps text the
+    /// user took back and the next launch shows it again. Run 29 saw it with a
+    /// markdown paste and with a plain one, 0.2 s after the Ctrl+Z and again on
+    /// a polite close. Typing a character and deleting it does the same. It is
+    /// older than this branch: main's <c>ShouldWriteBack</c> and
+    /// <c>FlushTexts</c> are the same code.</para>
+    ///
+    /// <para><b>The answer.</b> The model's text from BEFORE the first write of
+    /// this reach (<paramref name="storedBeforeEdit"/>) is remembered, and when
+    /// the live document is the baseline again - byte for byte, the same
+    /// comparison <see cref="ShouldWriteBack"/> makes - the model gets back a
+    /// text that IS what the box shows. Null when nothing was written yet, when
+    /// there is no baseline to compare with, when the document is not the
+    /// baseline, or when the model already holds that text.</para>
+    ///
+    /// <para><b>THE INVARIANT (round 7, the round 6 review's P1 and P2): what is
+    /// written is always what the box shows.</b> Round 6 restored the remembered
+    /// text whenever the live document was the baseline, and that is right only
+    /// while the remembered text is what the box was reached with. It is not for
+    /// a new box: its model is EMPTY at the first write
+    /// (<c>TextElement.Rtf</c> defaults to the empty string), yet a box the Text
+    /// tool made (<c>SpawnTextBox(at, "k")</c> types "k" in the same pass as it
+    /// focuses) or a box a paste made is reached with its words already in it.
+    /// Back at that baseline the restore wrote the EMPTY string over a box that
+    /// showed "k" or the pasted text. So the remembered text is restored only
+    /// when <see cref="StoredIsWhatTheBoxShows"/> says it has the words the box
+    /// shows now; otherwise the box's own serialisation is written (the one
+    /// paragraph the control adds is section 50's cost for a box that has been
+    /// edited, and the box was edited - the earlier flush wrote it). An empty or
+    /// older text is never put over a box that shows something else.</para></summary>
+    public static string? StoredToRestore(string? storedBeforeEdit, string? stored, string? documentWhenReached, string live)
+    {
+        if (storedBeforeEdit is null || documentWhenReached is null) return null;
+        if (!string.Equals(documentWhenReached, live, System.StringComparison.Ordinal)) return null;
+        string shown = StoredIsWhatTheBoxShows(storedBeforeEdit, live) ? storedBeforeEdit : live;
+        return string.Equals(stored, shown, System.StringComparison.Ordinal) ? null : shown;
+    }
+
+    /// <summary>Round 7: whether <paramref name="candidate"/> - a stored RTF -
+    /// has the same WORDS as the box's live serialisation
+    /// (<paramref name="live"/>), compared through <see cref="RtfPlainText.Extract"/>
+    /// on both, so an RTF writer's quirks (the font table, the extra final
+    /// paragraph section 50 measured) cancel. An empty or missing candidate is
+    /// never "what the box shows": it is what a new box's model holds before its
+    /// first write, whatever the box has in it since.
+    ///
+    /// <para><b>What it does not see, said plainly.</b> Words only. A box whose
+    /// words are the same but whose FORMAT changed between its build and its
+    /// reach is not told apart. The paths that change a box without focus mark
+    /// it touched, and a touched box is always written (never refused, so never
+    /// restored); the paths that change it just before the reach (the Text tool's
+    /// first key, a paste into a new box) add words to a box whose model is
+    /// empty. A false "not the same" costs only the stored run colours of that
+    /// one undo - the box's own serialisation is written, which is what the box
+    /// shows. A false "the same" would restore older words, and the words are
+    /// compared.</para></summary>
+    public static bool StoredIsWhatTheBoxShows(string? candidate, string live)
+    {
+        if (string.IsNullOrEmpty(candidate)) return false;
+        // This runs inside every flush that finds a box back at its baseline: a
+        // document the walker cannot read is simply not "what the box shows", and
+        // the box's own serialisation is written - never an exception out of a save.
+        try { return string.Equals(RtfPlainText.Extract(candidate), RtfPlainText.Extract(live), System.StringComparison.Ordinal); }
+        catch { return false; }
+    }
+
     // =======================================================================
     // CONCEPTS-REF 56: TRIM ON NEXT EDIT ONLY
     // =======================================================================

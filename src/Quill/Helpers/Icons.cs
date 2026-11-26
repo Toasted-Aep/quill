@@ -463,6 +463,13 @@ public static class Icons
     /// does not, and that difference is the whole of 17.9's last clause.</para></summary>
     public const string ChevronLeft = "M15.5 4.5 L8 12 L15.5 19.5";
 
+    /// <summary>The same chevron turned to the other three sides: the pen tray's
+    /// hide arrow points at the edge it hides into (right dock: right), and its
+    /// end arrows point at the pens that are cut off (CONCEPTS-REF 60.9).
+    /// Stroked.</summary>
+    public const string ChevronRight = "M8.5 4.5 L16 12 L8.5 19.5";
+    public const string ChevronUp = "M5 15.5 L12 8.5 L19 15.5";
+
     // ---- fullscreen chrome (CONCEPTS-REF 15.3) ---------------------------
     // Both literals below are DELIBERATELY ONE LINE EACH, however wide that
     // makes them. A C# path literal split with `+` renders BLANK if a break
@@ -931,12 +938,53 @@ public static class Icons
     /// shipped marks sat in. A stroke that leaves the grid therefore overflows
     /// harmlessly instead of being erased, and every mark keeps the weight and
     /// the position the 24 grid gave it.</para></summary>
+    /// <summary>60.15 (U1, from branch penicon-outline-contrast 9267a9e):
+    /// <paramref name="outline"/> is null for every caller except a pen glyph whose
+    /// own colour is under 3:1 on its disc - every other mark in the app paints
+    /// pixel-for-pixel what it painted before. When set, a second copy of the SAME
+    /// silhouette is stroked in it and placed BEHIND the fill, centred on the
+    /// fill's own edge, so it reads as a thin ring around the mark and not as a
+    /// border box around its bounds.</summary>
     public static FrameworkElement Mark(string data, Color colour, double size,
-                                        bool stroked = false, double thickness = 2, bool mirror = false)
+                                        bool stroked = false, double thickness = 2, bool mirror = false,
+                                        Color? outline = null, double? outlineThickness = null)
     {
         var host = new Canvas { Width = size, Height = size, IsHitTestVisible = false };
         try
         {
+            double k = size / 24.0;
+            TransformGroup Tg()
+            {
+                var tg = new TransformGroup();
+                // Mirror about the grid's own centre line FIRST, so redo lands exactly
+                // where undo does rather than off to the left by 24 units.
+                if (mirror)
+                {
+                    tg.Children.Add(new ScaleTransform { ScaleX = -1 });
+                    tg.Children.Add(new TranslateTransform { X = 24 });
+                }
+                tg.Children.Add(new ScaleTransform { ScaleX = k, ScaleY = k });
+                return tg;
+            }
+
+            if (outline is { } oc)
+            {
+                var o = new Shape
+                {
+                    Data = Geo(data),
+                    Stretch = Stretch.None,
+                    Stroke = new SolidColorBrush(oc),
+                    StrokeThickness = outlineThickness ?? thickness,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    RenderTransform = Tg(),
+                };
+                Canvas.SetLeft(o, 0);
+                Canvas.SetTop(o, 0);
+                host.Children.Add(o);
+            }
+
             var p = new Shape { Data = Geo(data), Stretch = Stretch.None };
             if (stroked)
             {
@@ -949,17 +997,7 @@ public static class Icons
             }
             else p.Fill = new SolidColorBrush(colour);
 
-            double k = size / 24.0;
-            var tg = new TransformGroup();
-            // Mirror about the grid's own centre line FIRST, so redo lands exactly
-            // where undo does rather than off to the left by 24 units.
-            if (mirror)
-            {
-                tg.Children.Add(new ScaleTransform { ScaleX = -1 });
-                tg.Children.Add(new TranslateTransform { X = 24 });
-            }
-            tg.Children.Add(new ScaleTransform { ScaleX = k, ScaleY = k });
-            p.RenderTransform = tg;
+            p.RenderTransform = Tg();
             Canvas.SetLeft(p, 0);
             Canvas.SetTop(p, 0);
             host.Children.Add(p);

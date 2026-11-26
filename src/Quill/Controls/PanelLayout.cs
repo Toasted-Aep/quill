@@ -24,14 +24,20 @@ namespace Quill.Controls;
 /// panel is placed in registration order, always starting from its own HOME
 /// position (its corner region, or wherever the user last dragged it — a drag
 /// re-homes it, so the layout never fights the user). If the home rectangle is
-/// clear it stays there. If it is not, the solver generates at most four
-/// candidates per blocker — flush right of it, flush left, flush below, flush
-/// above — clamps each into the host, and takes the nearest one to home that is
-/// clear. If no single move clears everything it tries one more level, and if
-/// that fails too it leaves the panel where it is rather than hiding it or
-/// pushing it off-screen. With six participants that is a few dozen rectangle
-/// intersections: microseconds, and the same input always yields the same
-/// layout.</para>
+/// clear it stays there. If it is not, the nearest clear position is chosen by
+/// <see cref="PanelPlacement.Place"/> - pure, WinUI-free and linked by
+/// <c>tools/PlacementProof</c>.</para>
+///
+/// <para><b>§59.2 (TODO 8.21), the owner's ruling: "Panels open clear of the
+/// dial".</b> The dial is registered as a DISC through
+/// <see cref="RegisterDial"/>, not as one more rectangle, and a panel is never
+/// left on it while any position in the window keeps it off: it may get
+/// shorter (<see cref="AllowShrink"/>), then overlap another movable panel,
+/// then overlap the chrome, before it may sit under the dial. The dial itself
+/// is never moved. The old solver's "if nothing clears, leave the panel where
+/// it is" is what left the Layers panel on the dial in screen run 26; see
+/// <see cref="PanelPlacement"/> for the three holes and what replaced
+/// them.</para>
 ///
 /// <para><b>The animation</b> is a 170 ms slide, done with a
 /// <see cref="TranslateTransform"/> from the OLD position to zero after the new
@@ -45,12 +51,9 @@ public sealed class PanelLayout
     /// prefers to leave a panel in its own region.</summary>
     public enum Anchor { TopLeft, TopRight, BottomLeft, BottomRight }
 
-    /// <summary>Breathing room left between two rectangles, in DIPs.</summary>
-    private const double Gap = 10;
-    /// <summary>Overlaps smaller than this are not worth moving for (a hairline
-    /// of antialiasing, a 1 DIP divider).</summary>
-    private const double Slack = 2;
-    private const double EdgeMargin = 14;
+    /// <summary>§59.2: the margins, gap and slack live in
+    /// <see cref="PanelPlacement"/> now, beside the solver that uses them.</summary>
+    private const double EdgeMargin = PanelPlacement.EdgeMargin;
 
     private sealed class Entry
     {
@@ -70,6 +73,12 @@ public sealed class PanelLayout
         public Point? Pinned { get; set; }
         public double LastX, LastY;
         public bool Placed;
+        /// <summary>§59.2: a panel that scrolls inside itself may be placed
+        /// SHORTER than its natural height rather than under the dial. Null for
+        /// a panel that cannot.</summary>
+        public Func<double>? NaturalHeight { get; set; }
+        public Action<double?>? FitHeight { get; set; }
+        public double MinHeight { get; set; }
     }
 
     private readonly Panel _host;
@@ -169,6 +178,38 @@ public sealed class PanelLayout
         return null;
     }
 
+    /// <summary>§59.2 (TODO 8.21): THE DIAL, AS A DISC. Panels are placed clear of
+    /// it; it is never moved. Read on every reflow, so it only has to be right
+    /// when asked: <c>ToolWheel.Disc</c> answers null while the dial is off
+    /// screen and its centre and painted radius while it is on. The dial raises
+    /// its own event when that answer changes and the host calls
+    /// <see cref="Invalidate"/> on it - the old automation-id registration
+    /// listened to the dial canvas's own Visibility, which never changes (the
+    /// dial hides by collapsing its PARENT layer and moves by changing a
+    /// margin), so a dial that appeared or moved after a panel opened was never
+    /// routed around.</summary>
+    public void RegisterDial(Func<PanelPlacement.Disc?> disc)
+    {
+        _dial = disc;
+        Invalidate();
+    }
+    private Func<PanelPlacement.Disc?>? _dial;
+
+    /// <summary>§59.2: lets a registered movable panel be placed shorter than its
+    /// natural height (down to <paramref name="minHeight"/>) when that is what
+    /// it takes to keep it off the dial. <paramref name="naturalHeight"/> reports
+    /// the height it WANTS, however it is currently fitted, and
+    /// <paramref name="fit"/> applies a height (null = natural).</summary>
+    public void AllowShrink(string id, Func<double> naturalHeight, Action<double?> fit, double minHeight)
+    {
+        var e = _entries.FirstOrDefault(x => x.Id == id);
+        if (e == null) return;
+        e.NaturalHeight = naturalHeight;
+        e.FitHeight = fit;
+        e.MinHeight = minHeight;
+        Invalidate();
+    }
+
     /// <summary>Re-homes a panel to where the user just dropped it, in host
     /// coordinates. From then on that is the position the solver defends.</summary>
     public void Pin(string id, Point where)
@@ -222,94 +263,43 @@ public sealed class PanelLayout
         double hostW = _host.ActualWidth, hostH = _host.ActualHeight;
         if (hostW < 80 || hostH < 80) return;
 
-        var taken = new List<Rect>();
-
         // Obstacles first: they own their own placement, so everything else
         // routes around them.
+        var chrome = new List<PanelPlacement.Box>();
         foreach (var e in _entries.Where(x => !x.Movable))
         {
             var r = RectOf(e);
-            if (r != null) taken.Add(r.Value);
+            if (r != null) chrome.Add(new PanelPlacement.Box(r.Value.X, r.Value.Y, r.Value.Width, r.Value.Height));
         }
+        // §59.2: the dial is not one more rectangle. It is the one thing a panel
+        // must not sit under, and it is a disc.
+        PanelPlacement.Disc? dial = null;
+        try { dial = _dial?.Invoke(); } catch { }
 
+        var panels = new List<PanelPlacement.Box>();
         foreach (var e in _entries.Where(x => x.Movable).OrderBy(x => x.Order))
         {
             if (e.El == null || !IsShown(e.El)) { e.Placed = false; continue; }
-            var size = SizeOf(e.El);
-            if (size.Width < 4 || size.Height < 4) continue;
+            double w = e.El.ActualWidth;
+            double h = e.El.ActualHeight;
+            if (e.NaturalHeight != null)
+            {
+                try { h = Math.Max(h, e.NaturalHeight()); } catch { }
+            }
+            if (w < 4 || h < 4) continue;
 
-            var home = HomePoint(e, size, hostW, hostH);
-            var want = new Rect(home.X, home.Y, size.Width, size.Height);
-            var placed = Solve(want, taken, hostW, hostH);
+            var home = HomePoint(e, new Size(w, h), hostW, hostH);
+            var want = new PanelPlacement.Box(home.X, home.Y, w, h);
+            double min = e.FitHeight != null ? Math.Min(h, e.MinHeight) : h;
+            var placed = PanelPlacement.Place(want, hostW, hostH, chrome, panels, dial, min).Box;
+            if (e.FitHeight != null)
+            {
+                try { e.FitHeight(placed.H < h - 0.5 ? placed.H : null); } catch { }
+            }
             MoveTo(e, placed.X, placed.Y);
-            taken.Add(placed);
+            panels.Add(placed);
         }
     }
-
-    /// <summary>The nearest clear rectangle to <paramref name="want"/>. Returns
-    /// <paramref name="want"/> itself when it is already clear, and also when
-    /// nothing clear could be found — a panel left overlapping is a great deal
-    /// better than a panel flung off the canvas.</summary>
-    private static Rect Solve(Rect want, List<Rect> taken, double hostW, double hostH)
-    {
-        if (!Hits(want, taken)) return want;
-
-        var first = Candidates(want, taken, hostW, hostH);
-        foreach (var c in first)
-            if (!Hits(c, taken)) return c;
-
-        // One more level: a candidate that cleared its blocker but landed on a
-        // second one usually only needs a single further nudge (the classic case
-        // is the Notebooks window clearing the dial and then meeting the status
-        // bar above it).
-        foreach (var c in first)
-            foreach (var d in Candidates(c, taken, hostW, hostH))
-                if (!Hits(d, taken)) return d;
-
-        return want;
-    }
-
-    private static List<Rect> Candidates(Rect r, List<Rect> taken, double hostW, double hostH)
-    {
-        var outp = new List<Rect>(taken.Count * 4);
-        foreach (var o in taken)
-        {
-            if (!Overlaps(r, o)) continue;
-            Add(o.Right + Gap, r.Y);
-            Add(o.Left - r.Width - Gap, r.Y);
-            Add(r.X, o.Bottom + Gap);
-            Add(r.X, o.Top - r.Height - Gap);
-        }
-        // nearest to where it wanted to be, first
-        outp.Sort((a, b) => Dist2(a, r).CompareTo(Dist2(b, r)));
-        return outp;
-
-        void Add(double x, double y)
-        {
-            // Never off the canvas: a panel the user cannot reach is worse than
-            // one that overlaps.
-            if (x < EdgeMargin - 0.5 || y < EdgeMargin - 0.5) return;
-            if (x + r.Width > hostW - EdgeMargin + 0.5) return;
-            if (y + r.Height > hostH - EdgeMargin + 0.5) return;
-            outp.Add(new Rect(x, y, r.Width, r.Height));
-        }
-    }
-
-    private static double Dist2(Rect a, Rect b)
-    {
-        double dx = a.X - b.X, dy = a.Y - b.Y;
-        return dx * dx + dy * dy;
-    }
-
-    private static bool Hits(Rect r, List<Rect> taken)
-    {
-        foreach (var o in taken) if (Overlaps(r, o)) return true;
-        return false;
-    }
-
-    private static bool Overlaps(Rect a, Rect b) =>
-        a.Left < b.Right - Slack && b.Left < a.Right - Slack &&
-        a.Top < b.Bottom - Slack && b.Top < a.Bottom - Slack;
 
     // =====================================================================
     // Reading and writing positions
