@@ -799,7 +799,7 @@ bool pinsFailed = false;
                "if (StatusAction.Content is TextBlock label) label.Foreground = new SolidColorBrush(PageTheme.StatusAction);",
                "StatusPlate.RequestedTheme = PageTheme.PanelIsDark ? ElementTheme.Dark : ElementTheme.Light;")),
         ("ShowStatus gives the action a TextBlock label and then paints the line",
-            In(cs, "private void ShowStatus(string message, string? actionLabel, Action? action)",
+            In(cs, "private void ShowStatusCore(string message, string? actionLabel, Action? action, TimeSpan? duration = null)",
                "StatusAction.Content = withAction ? new TextBlock { Text = actionLabel } : null;",
                "PaintStatusLine();")),
         ("the constructor repaints the line on PageTheme.Changed",
