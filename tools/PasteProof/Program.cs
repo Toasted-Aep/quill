@@ -1140,7 +1140,7 @@ Check("D (round 6, 59.42) the wait for a box's Loaded is 750 ms at most (a value
       Count(ink, "public const int BoxLoadWaitMs = 750;") == 1);
 Pin("(round 6, 59.42) Undo runs the one-shot hook AFTER the flush and BEFORE the history pop, so the model holds the pasted text when the box comes off",
     ink, "public void Undo()",
-    "FlushTexts();", "_afterUndoFlush?.Invoke();", "UndoManager.Undo(_page);");
+    "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;", "_afterUndoFlush?.Invoke();", "UndoManager.Undo(_page);");
 Check("D (round 6, 59.42) nothing but RemovePastedBoxIfUndone sets the one-shot hook, and it is set once",
       Count(ink, "_afterUndoFlush=") == 2 && CountIn(ink, "private void RemovePastedBoxIfUndone(PasteBorn pb)", "_afterUndoFlush=") == 2,
       $"{Count(ink, "_afterUndoFlush=")} assignments");
@@ -1223,7 +1223,7 @@ Fingerprint("the one inserter", mw, insSig,
 Fingerprint("every image answer", mw, imgSig,
     "AsRandomAccessStream CanCreateOnActiveLayer Combine Combine Contains Contains CreateAsync CreateAsync CreateDirectory FlushAsync ForImage GetBitmapAsync GetContent "
     + "GetSoftwareBitmapAsync InsertImage InsertImageAt NewGuid OpenReadAsync PasteCanvasAt PasteCanvasAtViewCenter SelectTool SetMouseMode SetSoftwareBitmap "
-    + "ShowStatus ShowStatus ShowStatus ShowStatus awaitClipboardIsOwnCanvasCopyAsync if if if if if if if if newFileStream privateasyncTaskPasteImageAsync using",
+    + "ShowProblem ShowStatus ShowStatus ShowStatus awaitClipboardIsOwnCanvasCopyAsync if if if if if if if if newFileStream privateasyncTaskPasteImageAsync using",
     ("own", 2), ("worldTopLeft", 3), ("sawMark", 3));
 Fingerprint("the canvas copy's clipboard push", mw, pushSig,
     "CaptureSelectionAsync CreateAsync CreateFromStream DataPackage DataPackagePackage Delay FlushAsync InMemoryRandomAccessStream Package Package Payload PushSelectionToClipboardAsync RetryDelayMs SetBitmap SetContent SetData SetPixelData ShouldPush for if if if if if if",
@@ -1300,11 +1300,11 @@ Pin("a canvas copy puts the mark with its token beside the PNG, tries SetContent
 Pin("(round 6, 59.45) a cut whose copy did not reach the clipboard deletes nothing, on both routes",
     mw, "private async void CutAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
     "if (!await PushSelectionToClipboardAsync()) { ShowStatus(ClipboardBusyCut); args.Handled = true; return; }",
-    "Surface.DeleteSelection();");
+    "if (!Surface.DeleteSelection()) { args.Handled = true; return; }");
 Pin("(round 6, 59.45) the menu's cut deletes nothing when the copy did not land",
     mw, "private async void ContextCut()",
     "if (!await PushSelectionToClipboardAsync()) { ShowStatus(ClipboardBusyCut); return; }",
-    "Surface.DeleteSelection();");
+    "if (!Surface.DeleteSelection()) return;");
 Pin("every image answer reads the mark first, and pastes the canvas clipboard for Quill's own copy",
     mw, "private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)",
     "bool own = await ClipboardIsOwnCanvasCopyAsync(content, sawMark);",
@@ -1339,8 +1339,8 @@ Pin("(round 6, 59.45) one read of the mark: no mark, the token judged by CanvasC
     "return CanvasCopyMark.Judge(true, mark, token);",
     "catch { return CanvasCopyMark.MarkRead.Busy; }");
 Check("D (A4) CopySelection makes a fresh token each time it fills the canvas clipboard (both branches)",
-      CountIn(ink, "public void CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();") == 2,
-      CountIn(ink, "public void CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();").ToString());
+      CountIn(ink, "public bool CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();") == 2,
+      CountIn(ink, "public bool CopySelection()", "CanvasClipboardToken=Services.CanvasCopyMark.NewToken();").ToString());
 Check("D (A4) nothing else sets the token", Count(ink, "CanvasClipboardToken=") == 2 && Count(mw, "CanvasClipboardToken=") == 0);
 Pin("the constructor subscribes the box's Paste event", mw, "public MainWindow()", "Surface.TextBoxPasting += OnTextBoxPaste;");
 Pin("the Ctrl+Shift+V command runs PastePlainTextAccel_Invoked", mw,
