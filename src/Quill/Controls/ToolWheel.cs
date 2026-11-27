@@ -2098,6 +2098,28 @@ public sealed class ToolWheel
     // ===================================================================
     // Pointer state machine - all of it on the shield, none on the host
     // ===================================================================
+    private static DialZoneKind ToZoneKind(Zone z) => z switch
+    {
+        Zone.Dot => DialZoneKind.Dot,
+        Zone.Size => DialZoneKind.Size,
+        Zone.Opacity => DialZoneKind.Opacity,
+        Zone.Smooth => DialZoneKind.Smooth,
+        Zone.Sector => DialZoneKind.Sector,
+        Zone.Undo => DialZoneKind.Undo,
+        Zone.Redo => DialZoneKind.Redo,
+        Zone.Grip => DialZoneKind.Grip,
+        Zone.Hub => DialZoneKind.Hub,
+        _ => DialZoneKind.None,
+    };
+
+    private static DialPointerKind ToPointerKind(Microsoft.UI.Input.PointerDeviceType t) => t switch
+    {
+        Microsoft.UI.Input.PointerDeviceType.Touch => DialPointerKind.Touch,
+        Microsoft.UI.Input.PointerDeviceType.Mouse => DialPointerKind.Mouse,
+        Microsoft.UI.Input.PointerDeviceType.Pen => DialPointerKind.Pen,
+        _ => DialPointerKind.Other,
+    };
+
     private void OnPressed(object sender, PointerRoutedEventArgs e)
     {
         if (!_on || e.Handled) return;
@@ -2124,56 +2146,65 @@ public sealed class ToolWheel
         if (finger) _pinch.Register(_pointer.Value, pt.Position.X, pt.Position.Y);
         _pressPt = pt.Position;
         _pressMs = Environment.TickCount64;
+        _pressZone = z;
+
+        _dragHoldTimer.Stop();
+        _dragArmed = false;
 
         _hoverSlot = z == Zone.Sector ? idx : -1;
         _hoverZone = z;
 
-        // ---- 17.17: WHAT IS DRAGGED ------------------------------------
-        //
-        // The rim: the unbroken band between the ring's outer edge and PopOut
-        // (owner ruling 2026-11-25: Undo and Redo moved into the ring, so the
-        // whole rim is plain grip again).
-        //
-        // The section names the two candidates it expects and rules both out:
-        // the ring "would fight the ring's own controls" - all ten segments are
-        // live (eight tool slots plus Undo and Redo) - and the hub
-        // "would fight the colour dot".
-        //
-        // The rim is the one part of the dial no control owns. It rings the dial
-        // continuously (18.6 DIP deep, RingOut 98 to PopOut 116.6, plus Aim's 2 DIP
-        // slop; 20.5 in touch mode), so it can be grabbed from any angle, and the
-        // landing is a SNAP onto the nearest of the eight docks.
-        //
-        // The shield is deliberately NOT widened to make it bigger. It already
-        // swallows presses inside PopOut, and every DIP added to it is a DIP of
-        // canvas that stops taking ink.
-        if (z == Zone.Grip)
+        // §60.20 (owner ruling 2026-11-25): Undo and Redo are tap-only ring segments;
+        // holding or right-clicking them opens nothing and starts no drag.
+        if ((z == Zone.Undo || z == Zone.Redo) && pt.Properties.IsRightButtonPressed)
         {
-            _dragging = true;
-            _dragMoved = false;
-            _dragFrom = _centre;
-            // The card is docked to the dial and does not ride with it, so it
-            // would be left standing where the dial used to be.
-            _popover.Close();
+            _pressed = false; _pointer = null; _pressZone = Zone.None;
+            try { _shield.ReleasePointerCapture(e.Pointer); } catch { }
+            Refresh();
             e.Handled = true;
             return;
         }
 
-        if (z == Zone.Sector && pt.Properties.IsRightButtonPressed) { Refresh(); PickForSlot(idx); e.Handled = true; return; }
+        if (z == Zone.Sector && pt.Properties.IsRightButtonPressed)
+        {
+            _pressed = false; _pointer = null; _pressZone = Zone.None;
+            try { _shield.ReleasePointerCapture(e.Pointer); } catch { }
+            Refresh();
+            PickForSlot(idx);
+            e.Handled = true;
+            return;
+        }
         if (z == Zone.Sector) { _assignSlot = idx; _assign.Stop(); _assign.Start(); }
 
-        var prop = PropOf(z);
-        if (prop is { } pr && Enabled(pr))
+        // §60.21 (stage 2, owner decisions 2026-11-02): holding the rim or centre
+        // with one finger or left mouse button arms a dial drag; the pen never drags.
+        var lib = _h.Library();
+        bool leftMouse = pt.Properties.IsLeftButtonPressed;
+        bool otherMouse = pt.Properties.IsRightButtonPressed || pt.Properties.IsMiddleButtonPressed
+                          || pt.Properties.IsXButton1Pressed || pt.Properties.IsXButton2Pressed;
+        if (DialDrag.CanArmDrag(lib.DialDragEnabled, ToZoneKind(z),
+                                ToPointerKind(e.Pointer.PointerDeviceType), leftMouse, otherMouse))
         {
-            // A TAP OPENS THE POPOVER AND CHANGES NOTHING; a DRAG scrubs. The
-            // press deliberately does not scrub here: it used to, so merely
-            // reaching for the popover jumped the setting to whatever the finger
-            // landed on. Scrubbing begins in OnMoved, once the gesture is
-            // unambiguously a drag.
+            _dragArmed = true;
+            _dragHoldTimer.Interval = TimeSpan.FromMilliseconds(DialDrag.ClampHoldMs(lib.DialHoldTime));
+            _dragHoldTimer.Start();
+        }
+
+        var prop = PropOf(z);
+        if (prop is { } pr && Enabled(pr) && !pt.Properties.IsRightButtonPressed)
+        {
+            // A TAP OPENS THE POPOVER AND CHANGES NOTHING; a DRAG scrubs; a HOLD
+            // on the centre lifts the dial. When hold-to-drag is armed, defer
+            // opening the card until either a tap completes or a scrub moves past
+            // TapSlop so holding the centre never flashes a popover before lifting.
             _dragProp = pr;
             _scrubbing = false;
-            OpenPopover(pr);
-            SyncPreview();
+            if (!_dragArmed)
+            {
+                OpenPopover(pr);
+                SyncPreview();
+            }
+            else Refresh();
         }
         else { Refresh(); }
         e.Handled = true;
