@@ -832,7 +832,8 @@ public sealed partial class MainWindow : Window
         _toolWheel.ColourPickerHook =
             (pt, current, changed, closed, clearance) =>
                 ColorPickerService.Open(pt, current, changed, closed,
-                                        centreOnPoint: true, hubClearance: clearance);
+                                        centreOnPoint: true, hubClearance: clearance,
+                                        scale: _toolWheel.UserScale);
         // V3 K.1 and K.6. The dial belongs over a PAGE: never over the notebook
         // gallery, and never underneath the floating Notebooks window it shares
         // the top-left dock with. ApplyPenRowVisibility recomputes the dial from

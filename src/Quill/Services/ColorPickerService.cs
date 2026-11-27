@@ -151,7 +151,7 @@ public static class ColorPickerService
     /// </summary>
     public static void Open(Point rootPoint, Color current,
         Action<Color> onChanged, Action? onClosed = null, bool centreOnPoint = false,
-        double hubClearance = 0)
+        double hubClearance = 0, double scale = 1.0)
     {
         if (_host == null) return;   // not yet configured — safe no-op
         // Re-opened while a previous exit is still playing: drop that animation
@@ -181,6 +181,9 @@ public static class ColorPickerService
         // 9.3: how much of the hole the caller itself occupies, so the wheel
         // keeps its hub chrome clear of the control it opened on.
         wheel.HubClearance = (float)Math.Max(0, hubClearance);
+        // §60.21: scales with the dial size only when opened from the dial;
+        // defaults to 1.0 for the pen row and every other caller.
+        wheel.UserScale = double.IsFinite(scale) && scale > 0 ? (float)scale : 1f;
         wheel.Anchor = new Vector2((float)rootPoint.X, (float)rootPoint.Y);
 
         var overlay = _overlay ??= BuildOverlay(wheel);
