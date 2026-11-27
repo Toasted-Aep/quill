@@ -1806,6 +1806,17 @@ internal static class Program
             Check("[9f] ObjectsWindow Table SourceCheck catches all five wiring mutations O1-O5",
                 missed.Count == 0, string.Join(", ", missed));
         }
+
+        // ---------------- 9g: Objects window Equation tile wiring pin ----------------
+        {
+            string root = FindRepoRoot();
+            string objectsSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "ObjectsWindow.cs"));
+            string chromeSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "ChromeBars.cs"));
+            string mwSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "MainWindow.xaml.cs"));
+            var eqFails = TableOpsSourceCheck.SourceCheck.ObjectsWindowEquationFailures(objectsSrc, chromeSrc, mwSrc);
+            Check("[9g] ObjectsWindow Equations pack: Equation tile closes ObjectsWindow, previews pen-stroked Path, and reaches MainWindow.InsertEquationAsync through ChromeBars without duplicating InsertOrEditEquationAsync(null)",
+                eqFails.Count == 0, string.Join("; ", eqFails));
+        }
     }
 
 

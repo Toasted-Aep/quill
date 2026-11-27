@@ -53,6 +53,9 @@ public sealed class ObjectsWindow
         /// <summary>Open the insert-table dialog and insert a table — the same
         /// shared path as the shape menu's Table… item.</summary>
         public required Action InsertTable { get; init; }
+        /// <summary>Open the insert-equation dialog and insert a typed equation —
+        /// the same shared path as the shape menu's Equation (typed)… item.</summary>
+        public required Action InsertEquation { get; init; }
         public required Action<string> Status { get; init; }
         /// <summary>CONCEPTS-REF 11.20 item 16 - the pen that is in the user's
         /// hand right now. The preview tiles are drawn WITH IT, so a tile shows
@@ -62,11 +65,14 @@ public sealed class ObjectsWindow
         public Func<PenPreset?>? ActivePen { get; init; }
     }
 
+    private enum SpecialTile { None, Table, Equation }
+
     // =====================================================================
-    // The packs. Code, never data: an object is a shape kind (or null for
-    // special insert flows such as Table) plus a name.
+    // The packs. Code, never data: an object is a shape kind (or a
+    // SpecialTile marker for special insert flows such as Table/Equation)
+    // plus a name.
     // =====================================================================
-    private sealed record Obj(string Name, ShapeKind? Kind, bool Regular);
+    private sealed record Obj(string Name, ShapeKind? Kind, bool Regular, SpecialTile Special = SpecialTile.None);
 
     private sealed record Pack(string Id, string Name, string Desc, Obj[] Items, bool Builtin = true);
 
@@ -102,7 +108,13 @@ public sealed class ObjectsWindow
             "Insert a grid of editable text cells.",
             new[]
             {
-                new Obj("Table", null, false),
+                new Obj("Table", null, false, SpecialTile.Table),
+            }),
+        new("equations", "Equations",
+            "Insert a typed maths equation.",
+            new[]
+            {
+                new Obj("Equation", null, false, SpecialTile.Equation),
             }),
     };
 
@@ -372,10 +384,15 @@ public sealed class ObjectsWindow
                 if (_h.InsertShape(kind, o.Regular))
                     _h.Status($"{o.Name} placed — drag it to move, drag a corner to resize.");
             }
-            else
+            else if (o.Special == SpecialTile.Table)
             {
                 Hide();
                 _h.InsertTable();
+            }
+            else if (o.Special == SpecialTile.Equation)
+            {
+                Hide();
+                _h.InsertEquation();
             }
         });
         return stack;
@@ -476,18 +493,30 @@ public sealed class ObjectsWindow
         const double s = 40, c = s / 2, r = 17;
 
         Shape shape;
-        switch (o.Kind)
+        if (o.Special == SpecialTile.Table)
         {
-            case null:
-                // Outer frame with 2 inner lines each way, drawn in the current pen's stroke.
-                shape = new Path
-                {
-                    Data = Icons.Geo("M3.5 8 H36.5 V32 H3.5 Z M14.5 8 V32 M25.5 8 V32 M3.5 16 H36.5 M3.5 24 H36.5"),
-                    Width = s,
-                    Height = s,
-                    Stretch = Stretch.None,
-                };
-                break;
+            // Outer frame with 2 inner lines each way, drawn in the current pen's stroke.
+            shape = new Path
+            {
+                Data = Icons.Geo("M3.5 8 H36.5 V32 H3.5 Z M14.5 8 V32 M25.5 8 V32 M3.5 16 H36.5 M3.5 24 H36.5"),
+                Width = s,
+                Height = s,
+                Stretch = Stretch.None,
+            };
+        }
+        else if (o.Special == SpecialTile.Equation)
+        {
+            // Square-root sign with x, drawn in the current pen's stroke.
+            shape = new Path
+            {
+                Data = Icons.Geo("M4 22 L8 22 L13 32 L20 9 L36 9 M23 17 L33 27 M33 17 L23 27"),
+                Width = s,
+                Height = s,
+                Stretch = Stretch.None,
+            };
+        }
+        else switch (o.Kind)
+        {
             case ShapeKind.Line:
                 shape = new Line { X1 = 3, Y1 = s - 5, X2 = s - 3, Y2 = 5 };
                 break;

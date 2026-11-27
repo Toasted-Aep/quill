@@ -148,7 +148,7 @@ internal static class SourceCheck
         int tablesIdx = owNorm.IndexOf("new(\"tables\", \"Tables\",", StringComparison.Ordinal);
         if (axesIdx < 0 || tablesIdx < 0 || tablesIdx <= axesIdx)
             fails.Add("objects:tables-pack-order");
-        if (CountOccurrences(owNorm, "new Obj(\"Table\", null, false)") != 1)
+        if (CountOccurrences(owNorm, "new Obj(\"Table\", null, false, SpecialTile.Table)") != 1)
             fails.Add("objects:table-item-missing");
         if (owNorm.Contains("FontIcon", StringComparison.Ordinal))
             fails.Add("objects:fonticon-disallowed");
@@ -160,7 +160,7 @@ internal static class SourceCheck
         }
         else
         {
-            const string tapPin = "if (o.Kind is { } kind) { if (_h.InsertShape(kind, o.Regular)) _h.Status($\"{o.Name} placed — drag it to move, drag a corner to resize.\"); } else { Hide(); _h.InsertTable(); }";
+            const string tapPin = "if (o.Kind is { } kind) { if (_h.InsertShape(kind, o.Regular)) _h.Status($\"{o.Name} placed — drag it to move, drag a corner to resize.\"); } else if (o.Special == SpecialTile.Table) { Hide(); _h.InsertTable(); }";
             int n = CountOccurrences(tileBody, tapPin);
             if (n != 1) fails.Add($"objectTile:tap-pin:{n}x");
             else if (HasEnclosingConditional(tileBody, tileBody.IndexOf(tapPin, StringComparison.Ordinal)))
@@ -174,7 +174,7 @@ internal static class SourceCheck
         }
         else
         {
-            const string prevPin = "case null: shape = new Path { Data = Icons.Geo(\"M3.5 8 H36.5 V32 H3.5 Z M14.5 8 V32 M25.5 8 V32 M3.5 16 H36.5 M3.5 24 H36.5\"), Width = s, Height = s, Stretch = Stretch.None, }; break;";
+            const string prevPin = "if (o.Special == SpecialTile.Table) { shape = new Path { Data = Icons.Geo(\"M3.5 8 H36.5 V32 H3.5 Z M14.5 8 V32 M25.5 8 V32 M3.5 16 H36.5 M3.5 24 H36.5\"), Width = s, Height = s, Stretch = Stretch.None, }; }";
             if (CountOccurrences(previewBody, prevPin) != 1)
                 fails.Add("preview:table-grid-pin-missing");
         }
@@ -216,6 +216,90 @@ internal static class SourceCheck
         string mwNoComments = Regex.Replace(mainWindow, @"//[^\r\n]*", "");
         if (CountOccurrences(mwNoComments, "Surface.InsertTable(") != 1)
             fails.Add("mainWindow:duplicate-InsertTable-call");
+
+        return fails;
+    }
+
+    public static List<string> ObjectsWindowEquationFailures(string objectsWindow, string chromeBars, string mainWindow)
+    {
+        var fails = new List<string>();
+
+        string owNorm = Regex.Replace(objectsWindow, @"\s+", " ");
+        int tablesIdx = owNorm.IndexOf("new(\"tables\", \"Tables\",", StringComparison.Ordinal);
+        int equationsIdx = owNorm.IndexOf("new(\"equations\", \"Equations\",", StringComparison.Ordinal);
+        if (tablesIdx < 0 || equationsIdx < 0 || equationsIdx <= tablesIdx)
+            fails.Add("objects:equations-pack-order");
+        else
+        {
+            int itemsIdx = owNorm.IndexOf("new Obj(\"Equation\", null, false, SpecialTile.Equation)", equationsIdx, StringComparison.Ordinal);
+            if (itemsIdx < 0 || !owNorm[equationsIdx..itemsIdx].Contains("maths", StringComparison.OrdinalIgnoreCase))
+                fails.Add("objects:equations-desc-maths-missing");
+        }
+        if (CountOccurrences(owNorm, "new Obj(\"Equation\", null, false, SpecialTile.Equation)") != 1)
+            fails.Add("objects:equation-item-missing");
+        if (owNorm.Contains("FontIcon", StringComparison.Ordinal))
+            fails.Add("objects:fonticon-disallowed");
+        if (CountOccurrences(owNorm, "public required Action InsertEquation { get; init; }") != 1)
+            fails.Add("objects:host-insertEquation-missing");
+
+        string? tileBody = MethodBodyNormalised(objectsWindow, "private FrameworkElement ObjectTile(Obj o)", out string? tileErr);
+        if (tileBody == null)
+        {
+            fails.Add("objectTile:" + (tileErr ?? "not-found"));
+        }
+        else
+        {
+            const string tapPin = "else if (o.Special == SpecialTile.Equation) { Hide(); _h.InsertEquation(); }";
+            int n = CountOccurrences(tileBody, tapPin);
+            if (n != 1) fails.Add($"objectTile:equation-tap-pin:{n}x");
+            else if (HasEnclosingConditional(tileBody, tileBody.IndexOf(tapPin, StringComparison.Ordinal)))
+                fails.Add("objectTile:equation-tap-enclosed-in-conditional");
+        }
+
+        string? previewBody = MethodBodyNormalised(objectsWindow, "private static FrameworkElement? Preview(Obj o, PenPreset? pen)", out string? prevErr);
+        if (previewBody == null)
+        {
+            fails.Add("preview:" + (prevErr ?? "not-found"));
+        }
+        else
+        {
+            const string prevPin = "else if (o.Special == SpecialTile.Equation) { shape = new Path { Data = Icons.Geo(\"M4 22 L8 22 L13 32 L20 9 L36 9 M23 17 L33 27 M33 17 L23 27\"), Width = s, Height = s, Stretch = Stretch.None, }; }";
+            if (CountOccurrences(previewBody, prevPin) != 1)
+                fails.Add("preview:equation-path-pin-missing");
+            if (CountOccurrences(previewBody, "PreviewInk(pen)") != 1 || CountOccurrences(previewBody, "shape.Stroke = ink;") != 1)
+                fails.Add("preview:equation-pen-stroke-missing");
+        }
+
+        string cbNorm = Regex.Replace(chromeBars, @"\s+", " ");
+        if (CountOccurrences(cbNorm, "public required Action InsertEquation { get; init; }") != 1)
+            fails.Add("chromeBars:host-insertEquation-missing");
+        int objAttachIdx = cbNorm.IndexOf("ObjectsWindow.Attach(_host, new ObjectsWindow.Host", StringComparison.Ordinal);
+        if (objAttachIdx < 0)
+            fails.Add("chromeBars:attach-not-found");
+        else if (CountOccurrences(cbNorm, "InsertEquation = _h.InsertEquation,") != 1)
+            fails.Add("chromeBars:insertEquation-pin-missing");
+
+        string? attachBody = MethodBodyNormalised(mainWindow, "private void AttachChrome()", out string? attachErr);
+        if (attachBody == null)
+            fails.Add("attachChrome:" + (attachErr ?? "not-found"));
+        else if (CountOccurrences(attachBody, "InsertEquation = () => _ = InsertEquationAsync(),") != 1)
+            fails.Add("attachChrome:insertEquation-pin-missing");
+
+        string? clickBody = MethodBodyNormalised(mainWindow, "private async void InsertEquation_Click(object sender, RoutedEventArgs e)", out string? clickErr);
+        if (clickBody == null)
+            fails.Add("insertEquationClick:" + (clickErr ?? "not-found"));
+        else if (!clickBody.Contains("await InsertEquationAsync();", StringComparison.Ordinal) || clickBody.Contains("InsertOrEditEquationAsync(", StringComparison.Ordinal))
+            fails.Add("insertEquationClick:must-delegate-to-InsertEquationAsync");
+
+        string? asyncBody = MethodBodyNormalised(mainWindow, "private async Task InsertEquationAsync()", out string? asyncErr);
+        if (asyncBody == null)
+            fails.Add("insertEquationAsync:" + (asyncErr ?? "not-found"));
+        else if (CountOccurrences(asyncBody, "await InsertOrEditEquationAsync(null);") != 1)
+            fails.Add("insertEquationAsync:insert-call-missing");
+
+        string mwNoComments = Regex.Replace(mainWindow, @"//[^\r\n]*", "");
+        if (CountOccurrences(mwNoComments, "InsertOrEditEquationAsync(null)") != 1)
+            fails.Add("mainWindow:duplicate-InsertOrEditEquation-null-call");
 
         return fails;
     }

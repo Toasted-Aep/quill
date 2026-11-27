@@ -310,6 +310,10 @@ public sealed class ChromeBars
         /// — the same path ShapeBtn's Table… menu item runs.</summary>
         public required Action InsertTable { get; init; }
 
+        /// <summary>Open the insert-equation dialog and place a typed equation on
+        /// the page — the same path ShapeBtn's Equation (typed)… menu item runs.</summary>
+        public required Action InsertEquation { get; init; }
+
         /// <summary>Import: the existing "PDF as section" path.</summary>
         public required Action ImportPdf { get; init; }
         /// <summary>Import: the existing clipboard-image paste path.</summary>
@@ -942,6 +946,7 @@ public sealed class ChromeBars
                 Save = () => _h.PageOps().Save(),
                 InsertShape = _h.InsertShape,
                 InsertTable = _h.InsertTable,
+                InsertEquation = _h.InsertEquation,
                 Status = s => _h.PageOps().Status(s),
                 // 11.20 item 16: the library's preview tiles are drawn with the
                 // live pen. PageOps already carries it for the Stylus tab, so the

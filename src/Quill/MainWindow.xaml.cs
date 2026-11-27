@@ -959,6 +959,7 @@ public sealed partial class MainWindow : Window
             InsertShape = (kind, regular) => LayerGate.CreateThen(() => Surface.InsertShape(kind, regular),
                                                                   () => SelectTool("Select")),
             InsertTable = () => _ = InsertTableAsync(),
+            InsertEquation = () => _ = InsertEquationAsync(),
             CommentMode = () => Surface.CommentMode,
             SetCommentMode = v => { ToolComment.IsChecked = v; ToggleComment_Click(this, new RoutedEventArgs()); },
             ReduceMotion = () => _reduceMotion,
@@ -9799,7 +9800,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 """;
 
     private async void InsertEquation_Click(object sender, RoutedEventArgs e)
-        => await InsertOrEditEquationAsync(null);
+    {
+        await InsertEquationAsync();
+    }
+
+    private async Task InsertEquationAsync()
+    {
+        await InsertOrEditEquationAsync(null);
+    }
 
     // Insert a new equation, or reopen an existing one with its LaTeX already
     // in the editor so the user tweaks instead of retyping (#27-batch2).
