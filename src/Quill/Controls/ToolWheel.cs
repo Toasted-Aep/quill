@@ -927,6 +927,7 @@ public sealed class ToolWheel
         get
         {
             var raw = _h.Library().DialAnchor;
+            if (DialDrag.IsFree(raw)) return DialAnchor.TopLeft;
             if (!string.IsNullOrWhiteSpace(raw)
                 && Enum.TryParse<DialAnchor>(raw.Trim(), ignoreCase: true, out var v)
                 && Enum.IsDefined(typeof(DialAnchor), v))
