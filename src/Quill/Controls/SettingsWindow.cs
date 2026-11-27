@@ -114,6 +114,12 @@ public sealed class SettingsWindow
         /// if open, shows it. Handed the dial's own <c>ScaleChanged</c>.</summary>
         public Action<Action<double>>? DialScaleChanged { get; init; }
 
+        // ---- §60.21: hold-to-drag on the radial dial ------------------------
+        public Func<bool>? DialDragEnabled { get; init; }
+        public Action<bool>? SetDialDragEnabled { get; init; }
+        public Func<int>? DialHoldTime { get; init; }
+        public Action<int>? SetDialHoldTime { get; init; }
+
         // ---- §11.11's Stylus and Gestures tabs -----------------------------
         /// <summary>Push the eraser's behaviour and width at the live surface, and
         /// the shape recogniser's switch. Optional only so an older host
@@ -2265,6 +2271,55 @@ public sealed class SettingsWindow
             box.Children.Add(reset);
         }
 
+        // ---- §60.21: hold-to-drag switch and hold time (200..1200 ms, step 50, default 500) ----
+        {
+            var lib = _h.Library();
+            bool dialActive = cur == ToolSurface.Wheel;
+            bool dragOn = _h.DialDragEnabled != null ? _h.DialDragEnabled() : lib.DialDragEnabled;
+            int holdMs = DialDrag.ClampHoldMs(_h.DialHoldTime != null ? _h.DialHoldTime() : lib.DialHoldTime);
+
+            box.Children.Add(Spacer(6));
+            box.Children.Add(SubHead(Loc.T("Settings.DialDrag.Header")));
+
+            Slider holdSlider = null!;
+            box.Children.Add(ToggleRow(
+                Loc.T("Settings.DialDrag.Enable"),
+                dragOn,
+                v =>
+                {
+                    if (_h.SetDialDragEnabled != null) _h.SetDialDragEnabled(v);
+                    else { lib.DialDragEnabled = v; _h.Save(); }
+                    if (holdSlider != null) holdSlider.IsEnabled = dialActive && v;
+                },
+                enabled: dialActive,
+                tip: Loc.T("Settings.DialDrag.Tip")));
+
+            box.Children.Add(Spacer(4));
+            box.Children.Add(SubHead(Loc.T("Settings.DialHold.Header")));
+            var holdNote = Caption(Loc.T("Settings.DialHold.Desc"));
+            holdNote.Foreground = B(PageTheme.OnPanelCaption);
+            box.Children.Add(holdNote);
+
+            var holdLabel = Label(holdMs + " ms");
+            box.Children.Add(holdLabel);
+
+            holdSlider = ChromeUi.PaneSlider(new Slider
+            {
+                Minimum = DialDrag.MinHoldMs, Maximum = DialDrag.MaxHoldMs,
+                StepFrequency = DialDrag.HoldStepMs, SmallChange = DialDrag.HoldStepMs, LargeChange = 100,
+                Value = holdMs, IsEnabled = dialActive && dragOn,
+            });
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(holdSlider, Loc.T("Settings.DialHold.Header"));
+            holdSlider.ValueChanged += (_, e) =>
+            {
+                int ms = DialDrag.SnapHoldMs(e.NewValue);
+                holdLabel.Text = ms + " ms";
+                if (_h.SetDialHoldTime != null) _h.SetDialHoldTime(ms);
+                else { lib.DialHoldTime = ms; _h.Save(); }
+            };
+            box.Children.Add(holdSlider);
+        }
+
         // ---- §17.17: which pen row "Bar" means ---------------------------
         //
         // A SWITCH, NOT A THIRD CIRCLE. The row above stays two-valued because
@@ -2646,6 +2701,10 @@ public sealed class SettingsWindow
         lib.Theme = "Dark";
 
         ToolSurfaceService.Set(ToolSurface.Wheel);
+        if (_h.SetDialDragEnabled != null) _h.SetDialDragEnabled(true);
+        else lib.DialDragEnabled = true;
+        if (_h.SetDialHoldTime != null) _h.SetDialHoldTime(DialDrag.DefaultHoldMs);
+        else lib.DialHoldTime = DialDrag.DefaultHoldMs;
         _h.SetTouchDraw(false);
 
         var p = _h.Page();
