@@ -1830,7 +1830,7 @@ Console.WriteLine("  NEGATIVE CONTROL SWEEPNOSAVE (round 11): the record is set 
 mw = Mut(mw, "if (swept) LibraryStore.Save(_library);", "");
 #elif NEGATIVE_SWEEPONMERGE
 Console.WriteLine("  NEGATIVE CONTROL SWEEPONMERGE (round 11): the window runs the sweep again whenever a sync merge reloads the current page");
-mw = Mut(mw, "Surface.FlushTexts();\n        Surface.LoadPage(_curPage);", "Surface.FlushTexts();\n        Surface.LoadPage(_curPage);\n        RunEmptyBoxSweep();");
+mw = Mut(mw, "flushOk = TryFlushSurfaceTexts(\"foreign merge\", releasing: true, notify: false);\n                Surface.LoadPage(_curPage);", "flushOk = TryFlushSurfaceTexts(\"foreign merge\", releasing: true, notify: false);\n                Surface.LoadPage(_curPage);\n                RunEmptyBoxSweep();");
 #elif NEGATIVE_SWEEPCRASHLOG
 Console.WriteLine("  NEGATIVE CONTROL SWEEPCRASHLOG (round 11): the sweep's removals are logged into crash.log (they are not a fault)");
 mw = Mut(mw, "System.IO.Path.Combine(LibraryStore.Dir, \"removed-empty-boxes.log\")", "System.IO.Path.Combine(LibraryStore.Dir, \"crash.log\")");
