@@ -350,17 +350,11 @@ public sealed class ToolWheel
     /// completes in the opposite direction.</summary>
     public event Action<DialAnchor>? DockChanged;
 
-    /// <summary>Reference 11.22 item 4: right-clicking a sector, and tapping an
-    /// empty + cell, hand the slot to the Brushes library rather than to the
-    /// flyout. The host owns that library, so it owns this; returning false
-    /// falls back to <c>ShowAssign</c>, which is also what happens when the
-    /// library cannot be opened at all.
-    ///
-    /// <para>PRESS-AND-HOLD IS DELIBERATELY NOT ROUTED HERE. The flyout is the
-    /// only surface that can put a COMMAND or a named pen in a slot, or empty
-    /// it, and 11.24 item 1 is explicit that the + cells' assignment route must
-    /// survive this change - so the flyout keeps an entry point of its own, and
-    /// <see cref="ShowSlotMenu"/> gives the library a way back to it.</para></summary>
+    /// <summary>§60.21 (owner decision 2026-11-02, superseding 11.22 item 4's
+    /// hold exclusion): holding a pen or tool slot, right-clicking it, or tapping
+    /// an empty + cell opens the Brushes window aimed at that slot. Returning
+    /// false falls back to <c>ShowAssign</c>, and <see cref="ShowSlotMenu"/>
+    /// gives the Brushes window's "More..." action a route back to the flyout.</summary>
     public Func<int, bool>? BrushPickerHook { get; set; }
 
     private const string KindPen = "pen:", KindTool = "tool:", KindCmd = "cmd:";
@@ -633,7 +627,14 @@ public sealed class ToolWheel
             _assign.Stop();
             if (_assignSlot < 0) return;
             int s = _assignSlot; _assignSlot = -1;
-            ShowAssign(s);
+            // Disarm the active press before opening the floating Brushes window so
+            // lifting the finger afterwards does not also Commit(s) and change tools.
+            _pressed = false;
+            _pointer = null;
+            _pressZone = Zone.None;
+            try { _shield.ReleasePointerCaptures(); } catch { }
+            ClearHover();
+            PickForSlot(s);
         };
         _dragHoldTimer.Tick += (_, _) =>
         {
@@ -1349,7 +1350,7 @@ public sealed class ToolWheel
         if (!_rootChangedHooked)
         {
             _rootChangedHooked = true;
-            try { root.Changed += (_, _) => { if (_on) { var g = PageGround; int wasPx = _penPx; SyncGrain(g, DialRing.HasGrain(g)); if (PreviewPx() != wasPx) Refresh(); } }; } catch { }
+            try { root.Changed += (_, _) => { if (_on) { Place(); var g = PageGround; int wasPx = _penPx; SyncGrain(g, DialRing.HasGrain(g)); if (PreviewPx() != wasPx) Refresh(); } }; } catch { }
         }
         if (!grain) { _grain.Visibility = Visibility.Collapsed; return; }
         double rs = 1.0;
