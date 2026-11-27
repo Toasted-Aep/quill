@@ -532,4 +532,19 @@
   <data name="Picker.MixTip" xml:space="preserve">
     <value>Mix the next colour you pick into the current one, as paint</value>
   </data>
+  <data name="Settings.DialDrag.Header" xml:space="preserve">
+    <value>Dial drag</value>
+  </data>
+  <data name="Settings.DialDrag.Enable" xml:space="preserve">
+    <value>Move dial by holding</value>
+  </data>
+  <data name="Settings.DialDrag.Tip" xml:space="preserve">
+    <value>Hold the rim or centre with one finger or left click to move the dial. The pen never drags it.</value>
+  </data>
+  <data name="Settings.DialHold.Header" xml:space="preserve">
+    <value>Hold time</value>
+  </data>
+  <data name="Settings.DialHold.Desc" xml:space="preserve">
+    <value>How long to hold before the dial lifts to move (200 to 1200 ms).</value>
+  </data>
 </root>

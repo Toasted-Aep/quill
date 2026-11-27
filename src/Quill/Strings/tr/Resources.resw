@@ -532,4 +532,19 @@
   <data name="Picker.MixTip" xml:space="preserve">
     <value>Seçeceğiniz sonraki rengi, geçerli renkle boya gibi karıştırın</value>
   </data>
+  <data name="Settings.DialDrag.Header" xml:space="preserve">
+    <value>Kadran sürükleme</value>
+  </data>
+  <data name="Settings.DialDrag.Enable" xml:space="preserve">
+    <value>Basılı tutarak kadranı taşı</value>
+  </data>
+  <data name="Settings.DialDrag.Tip" xml:space="preserve">
+    <value>Kadranı taşımak için kenarına veya ortasına tek parmakla ya da sol tıkla basılı tutun. Kalem kadranı sürüklemez.</value>
+  </data>
+  <data name="Settings.DialHold.Header" xml:space="preserve">
+    <value>Basılı tutma süresi</value>
+  </data>
+  <data name="Settings.DialHold.Desc" xml:space="preserve">
+    <value>Kadranın taşınmak üzere kalkması için basılı tutulacak süre (200 ile 1200 ms arası).</value>
+  </data>
 </root>
