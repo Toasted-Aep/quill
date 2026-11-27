@@ -503,8 +503,12 @@ public sealed class ToolWheel
     private uint? _pointer;
     private Point _pressPt;
     private long _pressMs;
+    private Zone _pressZone = Zone.None;
     private int _assignSlot = -1;
     private readonly DispatcherTimer _assign = new() { Interval = TimeSpan.FromMilliseconds(AssignMs) };
+    private bool _dragArmed;
+    private readonly DispatcherTimer _dragHoldTimer = new() { Interval = TimeSpan.FromMilliseconds(DialDrag.DefaultHoldMs) };
+    private Storyboard? _liftSb;
     private UIElement? _keyTarget;
     private HashSet<string> _taken = new(StringComparer.Ordinal);
 
@@ -630,6 +634,27 @@ public sealed class ToolWheel
             if (_assignSlot < 0) return;
             int s = _assignSlot; _assignSlot = -1;
             ShowAssign(s);
+        };
+        _dragHoldTimer.Tick += (_, _) =>
+        {
+            _dragHoldTimer.Stop();
+            if (!_dragArmed || !_pressed || !_on || !_h.Library().DialDragEnabled)
+            {
+                _dragArmed = false;
+                return;
+            }
+            _dragArmed = false;
+            _assign.Stop();
+            _assignSlot = -1;
+            _dragProp = null;
+            _scrubbing = false;
+            _popover.Close();
+            if (ColorPickerService.IsOpen) ColorPickerService.Close();
+            SyncPreview();
+            _dragging = true;
+            _dragMoved = false;
+            _dragFrom = _centre;
+            LiftPulse();
         };
         _host.Loaded += (_, _) => { Place(); HookKeys(); if (_on) Refresh(); };      // Refresh: the previews need the display's scale, known only once rooted
         if (_host.IsLoaded) { Place(); HookKeys(); }
@@ -807,6 +832,58 @@ public sealed class ToolWheel
             sb.Begin();
         }
         catch { }
+    }
+
+    /// <summary>§60.21 (owner decision 2026-11-02): when the hold completes, a 3%
+    /// grow pulse on the whole dial shows it is lifted to move. No elevation
+    /// shadow, and no slice or selection ever pops; FillBehavior.Stop ensures the
+    /// transform returns cleanly to <see cref="_scale"/> afterwards.</summary>
+    private void LiftPulse()
+    {
+        StopLiftPulse();
+        var st = (ScaleTransform)_wheel.RenderTransform;
+        st.ScaleX = st.ScaleY = _scale;
+        if (_h.ReduceMotion()) return;
+        try
+        {
+            double peak = DialDrag.LiftScale(_scale);
+            var peakTime = TimeSpan.FromMilliseconds(DialDrag.LiftPeakMs);
+            var endTime = TimeSpan.FromMilliseconds(DialDrag.LiftTotalMs);
+            var sb = new Storyboard();
+            void PulseAxis(string prop)
+            {
+                var anim = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true, FillBehavior = FillBehavior.Stop };
+                anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = _scale });
+                anim.KeyFrames.Add(new SplineDoubleKeyFrame
+                {
+                    KeyTime = peakTime,
+                    Value = peak,
+                    KeySpline = new KeySpline { ControlPoint1 = new Point(0.2, 0.9), ControlPoint2 = new Point(0.3, 1) }
+                });
+                anim.KeyFrames.Add(new SplineDoubleKeyFrame
+                {
+                    KeyTime = endTime,
+                    Value = _scale,
+                    KeySpline = new KeySpline { ControlPoint1 = new Point(0.4, 0), ControlPoint2 = new Point(0.2, 1) }
+                });
+                Storyboard.SetTarget(anim, st);
+                Storyboard.SetTargetProperty(anim, prop);
+                sb.Children.Add(anim);
+            }
+            PulseAxis("ScaleX");
+            PulseAxis("ScaleY");
+            _liftSb = sb;
+            sb.Begin();
+        }
+        catch { }
+    }
+
+    private void StopLiftPulse()
+    {
+        if (_liftSb == null) return;
+        try { _liftSb.Stop(); } catch { }
+        _liftSb = null;
+        SyncScale();
     }
 
     // ===================================================================
