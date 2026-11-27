@@ -10,6 +10,12 @@ internal static class MemberPins
     private void SaveNow(bool releasing = false, bool allowNotice = true)
     {
         if (!_libraryReady) return;
+        // round 8 (59.61): a release never raises a box's LostFocus, so a box THIS PAGE VISIT made
+        // (the Text tool's, or a paste's) that is empty NOW is discarded here, as LostFocus would
+        // have done it. NOT "empty when first reached": a Text-tool box is reached after its first
+        // key, so that baseline is never empty (the first round 8 attempt's rule, 59.61). A box that
+        // was on the page when it was loaded is kept, emptied by hand or not (open question 59.67).
+        if (releasing) { try { Surface.DiscardEmptyBoxesOnRelease(); } catch { } }   // never lets the save fail
         // Audit 20.10: if a text flush throws (e.g. disposed COM RichEdit pointer),
         // log it once to crash.log but STILL save the library so an exit or close
         // never discards the user's unsaved notes. If one box throws, the rest of the
@@ -581,25 +587,19 @@ internal static class MemberPins
     public bool CopySelection()
     {
         CommitActiveSelection();
+        _lastCopied = CanvasSubject.None;   // a copy that does not happen leaves no subject for a cut
+        // save-flush: a copy that cannot flush its live text boxes copies nothing (the clones would carry a
+        // broken box's stale stored text) and says so (false); nothing selected is false as well
         if (!HasMultiSelection && _activeShape == null) return false;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
-        if (HasMultiSelection)
-        {
-            _clipStrokes = _selected.Select(CloneStroke).ToList();
-            _clipShapes = _selShapes.Select(CloneShape).ToList();
-            _clipTexts = _selTexts.Select(CloneText).ToList();
-            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
-            return true;
-        }
-        if (_activeShape != null)
-        {
-            _clipShapes = new List<ShapeElement> { CloneShape(_activeShape) };
-            _clipStrokes = null;
-            _clipTexts = null;
-            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
-            return true;
-        }
-        return false;
+        _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
+        var held = _lastCopied.Copy();
+        if (held == null) return false;
+        _clipStrokes = held.Strokes;
+        _clipShapes = held.Shapes;
+        _clipTexts = held.Texts;
+        CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
+        return true;
     }
 """),
         new Pin("InkSurface.RebuildTextLayer", "src/Quill/Controls/InkSurface.cs", "public void RebuildTextLayer()", """

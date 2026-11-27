@@ -12055,7 +12055,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 // round 8 (59.58): only the copy that is the current one says anything
                 var pushed = await PushSelectionToClipboardAsync();
                 if (pushed == PushOutcome.Landed) ShowStatus("Copied — right-click where you want to paste.");
-                else if (pushed == PushOutcome.Failed) ShowStatus(ClipboardBusyCopy);
+                else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);
             }
         }
     }
@@ -12080,8 +12080,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 // the flush's own notice) when a text box cannot be flushed - then nothing was cut
                 var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));
                 if (cut == CutResult.Cut) ShowStatus("Cut — right-click where you want to paste.");
-                else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);
-                else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowStatus(CutNothingRemoved);
+                else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);
+                else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);
             }
         }
     }
@@ -12099,7 +12099,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         // round 8 (59.58): a clipboard another program holds is read again (the first read is made
         // before anything is awaited) and, if it stays held, is a busy clipboard - not an empty one
         var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);
-        if (read.Failed) { ShowStatus(ClipboardBusyPaste); return; }
+        if (read.Failed) { ShowProblem(ClipboardBusyPaste); return; }
         var clip = read.Value;
         switch (PasteRoute.ForContextMenu(boxFocused, clip))
         {
@@ -13074,7 +13074,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (!Surface.CopySelection()) return;   // save-flush: a copy that did not happen (failed guarded flush) says so itself
             var pushed = await PushSelectionToClipboardAsync();
             if (pushed == PushOutcome.Landed) ShowStatus("Copied.");
-            else if (pushed == PushOutcome.Failed) ShowStatus(ClipboardBusyCopy);
+            else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);
         }
         else args.Handled = false;
     }
@@ -13096,8 +13096,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             // save-flush: DeleteCutTarget stops (false, and the flush's own notice) when a text box cannot be flushed
             var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));
             if (cut == CutResult.Cut) ShowStatus("Cut.");
-            else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);
-            else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowStatus(CutNothingRemoved);
+            else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);
+            else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);
         }
         else args.Handled = false;
     }
@@ -13239,7 +13239,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         try
         {
             var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);
-            if (read.Failed) { ShowStatus(ClipboardBusyPaste); return; }
+            if (read.Failed) { ShowProblem(ClipboardBusyPaste); return; }
             RunAcceleratorPaste(read.Value, false);
         }
         finally { _pasteRetrying = false; }
@@ -13450,7 +13450,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             // §59.45: <paramref name="shapeSawMark"/> is whether the routing key press's own shape
             // read saw the mark (the same moment).
             var answer = await ClipboardFlow.ImageAnswerAsync(shapeSawMark, InkSurface.HasCanvasClipboard, ReadMarkOnceAsync, Task.Delay);
-            if (answer == ClipboardFlow.ImageAnswer.Busy) { ShowStatus(ClipboardBusyPaste); return; }
+            if (answer == ClipboardFlow.ImageAnswer.Busy) { ShowProblem(ClipboardBusyPaste); return; }
             if (answer == ClipboardFlow.ImageAnswer.CanvasInk)
             {
                 bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();

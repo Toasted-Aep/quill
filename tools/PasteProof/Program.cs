@@ -1759,12 +1759,12 @@ string Mut(string code, string old, string repl)
 }
 #if NEGATIVE_CUTPINADD
 Console.WriteLine("  NEGATIVE CONTROL CUTPINADD: Ctrl+X also calls the Delete key's handler when the copy did NOT land (the round 8 review's mutant R6, which passed every check)");
-mw = Mut(mw, "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n        }\n        else args.Handled = false;",
-            "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n            if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);\n        }\n        else args.Handled = false;");
+mw = Mut(mw, "else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);\n        }\n        else args.Handled = false;",
+            "else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);\n            if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);\n        }\n        else args.Handled = false;");
 #elif NEGATIVE_MENUCUTADD
 Console.WriteLine("  NEGATIVE CONTROL MENUCUTADD: the canvas menu's Cut also calls the Delete key's handler when the copy did NOT land");
-mw = Mut(mw, "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);\n                else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n            }\n        }\n    }",
-            "else if (cut == CutResult.NotCut) { ShowStatus(ClipboardBusyCut); DeleteAccel_Invoked(null, null); }\n                else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n            }\n        }\n    }");
+mw = Mut(mw, "else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);\n                else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);\n            }\n        }\n    }",
+            "else if (cut == CutResult.NotCut) { ShowProblem(ClipboardBusyCut); DeleteAccel_Invoked(null, null); }\n                else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);\n            }\n        }\n    }");
 #elif NEGATIVE_PALETTEFAILED
 Console.WriteLine("  NEGATIVE CONTROL PALETTEFAILED: the command palette's paste image forgets that the shape read failed (the round 8 review's mutant R5)");
 mw = Mut(mw, "await PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);", "await PasteImageAsync(null, read.Shape.HasCanvasMark);");
@@ -1836,7 +1836,7 @@ Console.WriteLine("  NEGATIVE CONTROL SWEEPCRASHLOG (round 11): the sweep's remo
 mw = Mut(mw, "System.IO.Path.Combine(LibraryStore.Dir, \"removed-empty-boxes.log\")", "System.IO.Path.Combine(LibraryStore.Dir, \"crash.log\")");
 #elif NEGATIVE_CUTSAYSCUT
 Console.WriteLine("  NEGATIVE CONTROL CUTSAYSCUT (round 11): a cut that removed nothing still says 'Cut.' (round 10's status)");
-mw = Mut(mw, "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);\n        }\n        else args.Handled = false;", "else if (cut == CutResult.NothingRemoved) ShowStatus(\"Cut.\");\n        }\n        else args.Handled = false;");
+mw = Mut(mw, "else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);\n        }\n        else args.Handled = false;", "else if (cut == CutResult.NothingRemoved) ShowStatus(\"Cut.\");\n        }\n        else args.Handled = false;");
 #endif
 void Pin(string label, string code, string member, params string[] inOrder)
 {
@@ -1886,7 +1886,7 @@ Pin("(round 8, 59.58) a clipboard that could not be read is read AGAIN whole, on
     mw, "private async Task PasteAfterBusyClipboardAsync()",
     "if (_pasteRetrying) return;", "_pasteRetrying = true;",
     "var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);",
-    "if (read.Failed) { ShowStatus(ClipboardBusyPaste); return; }",
+    "if (read.Failed) { ShowProblem(ClipboardBusyPaste); return; }",
     "RunAcceleratorPaste(read.Value, false);",
     "finally { _pasteRetrying = false; }");
 Check("D (round 8, 59.58) the busy words are 'Another program is holding the clipboard - try again.' and Ctrl+V's 'Nothing to paste.' is said in exactly one place",
@@ -2158,7 +2158,7 @@ Fingerprint("the canvas menu's Paste as plain text", mw, menuPlainSig,
     "ForContextMenuPlain PasteTextIntoBoxAsync ReadClipboardShape ReclaimMenuBox if privatevoidPastePlainText",
     ("box", 3));
 Fingerprint("the canvas menu's Paste", mw, ctxSig,
-    "ForContextMenu NewBoxAt ReadWithRetryAsync ReclaimMenuBox ShowStatus ShowStatus WaitForCopyAsync awaitPasteImageAsync awaitPasteTextIntoBoxAsync awaitPasteTextIntoBoxAsync if if privateasyncvoidContextPaste switch",
+    "ForContextMenu NewBoxAt ReadWithRetryAsync ReclaimMenuBox ShowProblem ShowStatus WaitForCopyAsync awaitPasteImageAsync awaitPasteTextIntoBoxAsync awaitPasteTextIntoBoxAsync if if privateasyncvoidContextPaste switch",
     ("box", 5), ("world", 3), ("clip", 5), ("read", 3), ("CopyIsLanding", 1));
 Fingerprint("the one inserter", mw, insSig,
     "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert IsLiveTextBox MaterializePendingText NotePastedNewBox ShowStatus ShowStatus ShowStatus SpawnTextBoxAt WhenBoxLoadedAsync elseif if if if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
@@ -2166,7 +2166,7 @@ Fingerprint("the one inserter", mw, insSig,
 Fingerprint("every image answer", mw, imgSig,
     "AsRandomAccessStream CanCreateOnActiveLayer Combine Combine Contains CreateAsync CreateAsync CreateDirectory FlushAsync GetBitmapAsync GetContent "
     + "GetSoftwareBitmapAsync ImageAnswerAsync InsertImage InsertImageAt NewGuid OpenReadAsync PasteCanvasAt PasteCanvasAtViewCenter SelectTool SetMouseMode SetSoftwareBitmap "
-    + "ShowStatus ShowStatus ShowStatus ShowStatus ShowStatus if if if if if if if if if newFileStream privateasyncTaskPasteImageAsync using",
+    + "ShowProblem ShowProblem ShowStatus ShowStatus ShowStatus if if if if if if if if if newFileStream privateasyncTaskPasteImageAsync using",
     ("answer", 3), ("worldTopLeft", 3), ("shapeSawMark", 2));
 Fingerprint("the canvas copy's clipboard push", mw, pushSig,
     "CaptureSelectionAsync CreateAsync CreateFromStream DataPackage DataPackagePackage FlushAsync InMemoryRandomAccessStream Package Package Payload PushAsync SetBitmap SetContent SetData SetPixelData ShouldPush WriteSelectionToClipboardAsync if if if if",
@@ -2194,7 +2194,7 @@ Pin("the canvas menu's Paste uses ForContextMenu, with the box focused when the 
     "var box = ReclaimMenuBox(opened);",
     "bool boxFocused = box != null;",
     "var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);",
-    "if (read.Failed) { ShowStatus(ClipboardBusyPaste); return; }",
+    "if (read.Failed) { ShowProblem(ClipboardBusyPaste); return; }",
     "var clip = read.Value;",
     "switch (PasteRoute.ForContextMenu(boxFocused, clip))",
     "case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;",
@@ -2258,13 +2258,13 @@ const string cutMenuSig = "private async void ContextCut()";
 Pin("(round 8, 59.58) Ctrl+X claims the key press before its first await, takes the copy, and deletes the selection ONLY through ClipboardFlow.CutAsync - after its own push LANDED - then says 'Cut.' or 'Not cut' for the copy that is the current one",
     cutAccelCode, cutAccelSig,
     "args.Handled = true;",
-    "Surface.CopySelection();",
+    "if (!Surface.CopySelection()) return;",
     "var cutTarget = Surface.CaptureCutTarget();",
     "string? cutToken = InkSurface.CanvasClipboardToken;",
     "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));",
     "if (cut == CutResult.Cut) ShowStatus(\"Cut.\");",
-    "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);",
-    "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);");
+    "else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);",
+    "else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);");
 Check("D (round 10, 59.68; round 8, 59.58) Ctrl+X's member captures WHAT it copied (CaptureCutTarget, once, right after the copy and before the push), names the deletion once, only as DeleteCutTarget(cutTarget) handed to CutAsync inside a lambda (never called by itself, and never the Delete key's DeleteSelection), and awaits once",
       CountIn(cutAccelCode, cutAccelSig, "Surface.DeleteCutTarget(cutTarget)") == 1 && CountIn(cutAccelCode, cutAccelSig, "DeleteCutTarget") == 1
       && CountIn(cutAccelCode, cutAccelSig, "DeleteSelection") == 0 && CountIn(cutAccelCode, cutAccelSig, "CaptureCutTarget(") == 1
@@ -2272,13 +2272,13 @@ Check("D (round 10, 59.68; round 8, 59.58) Ctrl+X's member captures WHAT it copi
       $"DeleteCutTarget {CountIn(cutAccelCode, cutAccelSig, "DeleteCutTarget")}, DeleteSelection {CountIn(cutAccelCode, cutAccelSig, "DeleteSelection")}, captures {CountIn(cutAccelCode, cutAccelSig, "CaptureCutTarget(")}, awaits {CountIn(cutAccelCode, cutAccelSig, "await")}");
 Pin("(round 8, 59.58) the canvas menu's Cut takes the copy and deletes the selection ONLY through ClipboardFlow.CutAsync - after its own push LANDED",
     mw, cutMenuSig,
-    "Surface.CopySelection();",
+    "if (!Surface.CopySelection()) return;",
     "var cutTarget = Surface.CaptureCutTarget();",
     "string? cutToken = InkSurface.CanvasClipboardToken;",
     "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));",
     "if (cut == CutResult.Cut) ShowStatus(",
-    "else if (cut == CutResult.NotCut) ShowStatus(ClipboardBusyCut);",
-    "else if (cut == CutResult.NothingRemoved) ShowStatus(CutNothingRemoved);");
+    "else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);",
+    "else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);");
 Check("D (round 10, 59.68; round 8, 59.58) the canvas menu's Cut captures what it copied once, names the deletion once, only as DeleteCutTarget(cutTarget) handed to CutAsync inside a lambda, and awaits once",
       CountIn(mw, cutMenuSig, "Surface.DeleteCutTarget(cutTarget)") == 1 && CountIn(mw, cutMenuSig, "DeleteCutTarget") == 1
       && CountIn(mw, cutMenuSig, "DeleteSelection") == 0 && CountIn(mw, cutMenuSig, "CaptureCutTarget(") == 1 && CountIn(mw, cutMenuSig, "await") == 1);
@@ -2304,7 +2304,7 @@ Pin("(round 10, 59.69) the canvas menu binds Copy, Cut and Paste each to its OWN
     "copy.Click += (_, _) => ContextCopy();",
     "cut.Click += (_, _) => ContextCut();",
     "paste.Click += (_, _) => ContextPaste(world, opened);",
-    "del.Click += (_, _) => Surface.DeleteSelection();");
+    "del.Click += (_, _) => { if (!Surface.DeleteSelection()) return; };");
 Check("D (round 10, 59.69) ContextCut and ContextCopy are named exactly twice each (signature and menu item)",
       Count(mw, "ContextCut(") == 2 && Count(mw, "ContextCopy(") == 2, $"ContextCut {Count(mw, "ContextCut(")}, ContextCopy {Count(mw, "ContextCopy(")}");
 // Round 9 (59.65): the review's mutant R6 added `if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);` to
@@ -2315,10 +2315,10 @@ Check("D (round 10, 59.69) ContextCut and ContextCopy are named exactly twice ea
 // members (a changed operator or a callee that deletes on its own), and nothing runs the code - the screen
 // run's cut with a held clipboard (59.66 step 1) is the gate.
 Fingerprint("Ctrl+X's accelerator", mw, cutAccelSig,
-    "CaptureCutTarget CommitActiveSelection CopySelection CutAsync DeleteCutTarget ShowStatus ShowStatus ShowStatus elseif elseif if if if privateasyncvoidCutAccel_Invoked",
+    "CaptureCutTarget CommitActiveSelection CopySelection CutAsync DeleteCutTarget ShowProblem ShowProblem ShowStatus elseif elseif if if if if privateasyncvoidCutAccel_Invoked",
     ("cut", 8), ("cutToken", 2), ("cutTarget", 2), ("CutResult", 3), ("ClipboardBusyCut", 1), ("CutNothingRemoved", 1), ("args", 4));
 Fingerprint("the canvas menu's Cut", mw, cutMenuSig,
-    "CaptureCutTarget CommitActiveSelection CopySelection Cut CutAsync DeleteCutTarget HasTextSelection ShowStatus ShowStatus ShowStatus elseif elseif if if if privateasyncvoidContextCut",
+    "CaptureCutTarget CommitActiveSelection CopySelection Cut CutAsync DeleteCutTarget HasTextSelection ShowProblem ShowProblem ShowStatus elseif elseif if if if if privateasyncvoidContextCut",
     ("cut", 8), ("cutToken", 2), ("cutTarget", 2), ("CutResult", 3), ("ClipboardBusyCut", 1), ("CutNothingRemoved", 1));
 Check("D (round 9, 59.65) neither cut route mentions anything that deletes besides the one Surface.DeleteCutTarget handed to CutAsync (round 10; no call of the Delete key's handler, no second deletion)",
       CountIn(mw, cutAccelSig, "Delete") == 1 && CountIn(mw, cutMenuSig, "Delete") == 1,
@@ -2330,10 +2330,10 @@ Check("D (round 11, 59.72) the words of a cut that removed nothing (orchestrator
       && Count(mw, "CutNothingRemoved") == 3, $"{Count(mw, "CutNothingRemoved")} mentions");
 Pin("(round 8, 59.58) Ctrl+C claims the key press before its first await; only the copy that is the current one says anything (a stood-down push is silent)",
     mw, "private async void CopyAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
-    "args.Handled = true;", "Surface.CopySelection();",
+    "args.Handled = true;", "if (!Surface.CopySelection()) return;",
     "var pushed = await PushSelectionToClipboardAsync();",
     "if (pushed == PushOutcome.Landed) ShowStatus(\"Copied.\");",
-    "else if (pushed == PushOutcome.Failed) ShowStatus(ClipboardBusyCopy);");
+    "else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);");
 // Round 9 (59.65): the command palette's "paste image" is routed by no key press, so it reads the shape
 // itself; a shape that could not be read counts as having seen the mark (the review's mutant R5 dropped
 // `read.Failed ||` and passed every check: the mark is then not retried and a held clipboard can paste
@@ -2363,7 +2363,7 @@ var imgPinCode = mw;
 Pin("every image answer reads the mark first with the bounded retries (ClipboardFlow.ImageAnswerAsync, round 8); a mark that stays unreadable says the clipboard is held - never a picture of Quill's own copy - and Quill's own copy pastes the canvas clipboard",
     imgPinCode, imgSig,
     "var answer = await ClipboardFlow.ImageAnswerAsync(shapeSawMark, InkSurface.HasCanvasClipboard, ReadMarkOnceAsync, Task.Delay);",
-    "if (answer == ClipboardFlow.ImageAnswer.Busy) { ShowStatus(ClipboardBusyPaste); return; }",
+    "if (answer == ClipboardFlow.ImageAnswer.Busy) { ShowProblem(ClipboardBusyPaste); return; }",
     "if (answer == ClipboardFlow.ImageAnswer.CanvasInk)",
     "bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();",
     "return; }",
@@ -2410,19 +2410,19 @@ Check("D TextWalker is '-t59'", thumbs.Contains(Squash("public const string Text
 // on the engine; these pins are the wiring, which only the screen run proves.
 #if NEGATIVE_SAVENOWUNWIRED
 Console.WriteLine("  NEGATIVE CONTROL SAVENOWUNWIRED: SaveNow without the release's discard (round 7)");
-var saveNowCode = Code("private void SaveNow(bool releasing = false) { if (!_libraryReady) return; Surface.FlushTexts(releasing); LibraryStore.Save(_library); }");
+var saveNowCode = Code("private void SaveNow(bool releasing = false, bool allowNotice = true) { if (!_libraryReady) return; TextFlushSafety.FlushAndSave(() => Surface.FlushTexts(releasing), () => LibraryStore.Save(_library), null, null); }");
 #else
 var saveNowCode = mw;
 #endif
 Pin("(round 8, 59.61) a RELEASE (SaveNow(releasing: true): the window closing, a page switch) discards the empty boxes LostFocus would have discarded BEFORE the releasing flush stores the page, and a failure of the discard cannot stop the save",
-    saveNowCode, "private void SaveNow(bool releasing = false)",
+    saveNowCode, "private void SaveNow(bool releasing = false, bool allowNotice = true)",
     "if (!_libraryReady) return;",
     "if (releasing) { try { Surface.DiscardEmptyBoxesOnRelease(); } catch { } }",
-    "Surface.FlushTexts(releasing);",
-    "LibraryStore.Save(_library);");
+    "() => Surface.FlushTexts(releasing),",
+    "() => LibraryStore.Save(_library),");
 Check("D (round 8, 59.61) nothing but SaveNow calls the release discard, and SaveNow(releasing: true) is made by the window closing and the page switch only",
-      Count(mw, "DiscardEmptyBoxesOnRelease()") == 1 && Count(mw, "SaveNow(releasing: true)") == 2,
-      $"{Count(mw, "DiscardEmptyBoxesOnRelease()")} calls, {Count(mw, "SaveNow(releasing: true)")} releasing saves");
+      Count(mw, "DiscardEmptyBoxesOnRelease()") == 1 && Count(mw, "SaveNow(releasing: true") == 2,
+      $"{Count(mw, "DiscardEmptyBoxesOnRelease()")} calls, {Count(mw, "SaveNow(releasing: true")} releasing saves");
 Pin("(round 8, 59.61) a box's LostFocus still discards an empty box (a table cell never) - through the one DiscardEmptyTextBox a release shares",
     ink, "private void BuildTextUi(TextElement t)",
     "box.LostFocus += (_, _) =>",
@@ -2473,29 +2473,33 @@ void Exact(string label, string code, string signature, string expected)
     string? body = Member(code, signature);
     Check("D " + label, body != null && body == Squash(expected), body == null ? "member missing or not unique" : "the member's text is not the expected one");
 }
-Exact("(round 11, 59.72) CopySelection is EXACTLY this: commit and flush, ONE subject (CanvasSubject.Of over the multi-selection and the active shape), kept as the last copy's subject, cloned by the subject's own Copy, the canvas clipboard filled from those clones with a fresh token - nothing else, no second reading of the selection (the review's mutant X9 is red)",
-    ink, "public void CopySelection()",
-    @"public void CopySelection()
+Exact("(round 11, 59.72) CopySelection is EXACTLY this: commit, forget the last subject, refuse when nothing is selected or the GUARDED flush fails (save-flush: false, nothing copied), ONE subject (CanvasSubject.Of over the multi-selection and the active shape), kept as the last copy's subject, cloned by the subject's own Copy, the canvas clipboard filled from those clones with a fresh token - nothing else, no second reading of the selection (the review's mutant X9 is red)",
+    ink, "public bool CopySelection()",
+    @"public bool CopySelection()
     {
         CommitActiveSelection();
-        FlushTexts();
+        _lastCopied = CanvasSubject.None;
+        if (!HasMultiSelection && _activeShape == null) return false;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
         var held = _lastCopied.Copy();
-        if (held == null) return;
+        if (held == null) return false;
         _clipStrokes = held.Strokes;
         _clipShapes = held.Shapes;
         _clipTexts = held.Texts;
         CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
+        return true;
     }");
 Exact("(round 11, 59.72) the cut's capture is the subject the last copy cloned from, by identity - not a second reading of the live selection in another order (round 10's mutant, red)",
     ink, "public CutTarget CaptureCutTarget()",
     "public CutTarget CaptureCutTarget() => CutTarget.Capture(_lastCopied);");
-Exact("(round 11, 59.72; round 10, 59.68) the deletion of a cut is EXACTLY this: the plan (CutTarget.Plan) of the captured target, pushed as the one undoable action, the live selection letting go of exactly those elements, any other selection left alone, and whether anything was removed returned - no other line (the review's mutant X1, which re-captured the live selection at landing, is red)",
+Exact("(round 11, 59.72; round 10, 59.68) the deletion of a cut is EXACTLY this: stopped (false, nothing deleted) when the GUARDED flush fails (save-flush), then the plan (CutTarget.Plan) of the captured target, pushed as the one undoable action, the live selection letting go of exactly those elements, any other selection left alone, and whether anything was removed returned - no other line (the review's mutant X1, which re-captured the live selection at landing, is red)",
     ink, "public bool DeleteCutTarget(CutTarget target)",
     @"public bool DeleteCutTarget(CutTarget target)
     {
+        LastCutStoppedByFlush = false;
         if (_page == null) return false;
-        FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }
         var plan = target.Plan(_page);
         if (plan == null) return false;
         PushAction(plan.Action, _page);
@@ -2516,8 +2520,8 @@ Exact("(round 11, 59.72; round 10, 59.68) the deletion of a cut is EXACTLY this:
         ContentChanged?.Invoke();
         return true;
     }");
-Check("D (round 11, 59.72) the subject is decided in InkSurface in exactly two places - the copy and the picture of the copy - and the cut target is made from it in exactly one (CaptureCutTarget); the last copy's subject is mentioned exactly four times (its field, its assignment, its clone, its capture)",
-      Count(ink, "CanvasSubject.Of(") == 2 && Count(ink, "CutTarget.Capture(") == 1 && Count(ink, "_lastCopied") == 4,
+Check("D (round 11, 59.72) the subject is decided in InkSurface in exactly two places - the copy and the picture of the copy - and the cut target is made from it in exactly one (CaptureCutTarget); the last copy's subject is mentioned exactly five times (its field, its reset when nothing is copied, its assignment, its clone, its capture)",
+      Count(ink, "CanvasSubject.Of(") == 2 && Count(ink, "CutTarget.Capture(") == 1 && Count(ink, "_lastCopied") == 5,
       $"Of {Count(ink, "CanvasSubject.Of(")}, Capture {Count(ink, "CutTarget.Capture(")}, _lastCopied {Count(ink, "_lastCopied")}");
 Pin("(round 11, 59.72) the picture of the copy (the PNG on the system clipboard) is made of the SAME subject: with a table active and its row selected it is the row, as the copy is",
     ink, "public async Task<(byte[] Pixels, int Width, int Height)?> CaptureSelectionAsync()",
@@ -2533,7 +2537,7 @@ Absent("(round 11, 59.72) the picture of the copy does not read the active shape
 Pin("(round 11, 59.72) a page load removes nothing: it clears the history and the selection, resets the view and heals the table cells, as before round 10 - and names no leftover box",
     ink, "public void LoadPage(NotePage page)",
     "UndoManager.Clear();", "ClearSelection();", "_activeShape = null;",
-    "ViewOffset = new Vector2((float)page.ViewX, (float)page.ViewY);", "RebuildTextLayer();");
+    "ViewOffset = new Vector2((float)page.ViewX, (float)page.ViewY);", "RebuildTextLayer(notifyFlushOutcome: false, forceTeardown: true);");
 Absent("(round 11, 59.72) LoadPage does not mention the leftover boxes, the sweep, or any removal of a text element (round 10 removed them here, and LoadPage runs on a sync tick, in the export loops and on a tree click)",
     ink, "public void LoadPage(NotePage page)", "Leftover", "SweepOnce", "RemoveLeftover", "Texts.Remove", "removed-empty-boxes", "HoldsNothing");
 Check("D (round 11, 59.72) InkSurface does not know the leftover boxes at all, and its page load has no private removal method either (round 10's RemoveLeftoverEmptyBoxes and its log write are gone)",

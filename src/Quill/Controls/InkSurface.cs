@@ -1498,7 +1498,6 @@ public sealed class InkSurface : UserControl
     {
         LastCutStoppedByFlush = false;
         if (_page == null) return false;
-        if (_page == null) return false;
         // save-flush: a cut that cannot flush its live text boxes deletes nothing (a broken box's stale
         // stored text would be deleted with the box); the flush says so itself
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }
@@ -5730,10 +5729,11 @@ public sealed class InkSurface : UserControl
     public bool CopySelection()
     {
         CommitActiveSelection();
+        _lastCopied = CanvasSubject.None;   // a copy that does not happen leaves no subject for a cut
         // save-flush: a copy that cannot flush its live text boxes copies nothing (the clones would carry a
         // broken box's stale stored text) and says so (false); nothing selected is false as well
-        if (!HasMultiSelection && _activeShape == null) { _lastCopied = CanvasSubject.None; return false; }
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { _lastCopied = CanvasSubject.None; return false; }
+        if (!HasMultiSelection && _activeShape == null) return false;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
         var held = _lastCopied.Copy();
         if (held == null) return false;
