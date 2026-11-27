@@ -939,10 +939,21 @@ public sealed class ToolWheel
         }
     }
 
-    /// <summary>Public face of <see cref="CurrentAnchor"/> (§21). A picker
-    /// outside the dial needs to show where the dial ACTUALLY is - including the
-    /// honest PenDock-derived default before the first drag - never a blank.</summary>
-    public DialAnchor Dock => CurrentAnchor;
+    /// <summary>Public face of <see cref="CurrentAnchor"/> (§21, §60.21). Returns
+    /// <c>(DialAnchor)(-1)</c> when the dial sits at an un-snapped free position
+    /// so the Settings dock picker leaves all eight dock markers unlit.</summary>
+    public DialAnchor Dock => IsFreePlacement() ? (DialAnchor)(-1) : CurrentAnchor;
+
+    private bool IsFreePlacement() => DialDrag.IsFree(_h.Library().DialAnchor);
+
+    private Point FreePoint()
+    {
+        var lib = _h.Library();
+        var (cx, cy) = DialDrag.FromRelative(lib.DialRelX, lib.DialRelY,
+                                             _host.ActualWidth, _host.ActualHeight,
+                                             Half * _scale, _topInset, BottomReserve);
+        return new Point(cx, cy);
+    }
 
     /// <summary>The column of a dock: -1 left, 0 centre, 1 right (the same split AnchorPoint hands to
     /// PanelPlacement.DialDockCentre).</summary>
@@ -1009,9 +1020,11 @@ public sealed class ToolWheel
     {
         var lib = _h.Library();
         string name = a.ToString();
-        if (!string.Equals(lib.DialAnchor, name, StringComparison.Ordinal))
+        if (!string.Equals(lib.DialAnchor, name, StringComparison.Ordinal) || lib.DialRelX != -1 || lib.DialRelY != -1)
         {
             lib.DialAnchor = name;
+            lib.DialRelX = -1;
+            lib.DialRelY = -1;
             try { _h.Save(); } catch { }
         }
         Place();
@@ -1021,6 +1034,37 @@ public sealed class ToolWheel
         // same way Refresh() above always repaints regardless of whether
         // anything moved.
         DockChanged?.Invoke(a);
+    }
+
+    private void SetFreePosition(double relX, double relY)
+    {
+        var lib = _h.Library();
+        bool changed = !string.Equals(lib.DialAnchor, DialDrag.FreeAnchor, StringComparison.Ordinal)
+                       || Math.Abs(lib.DialRelX - relX) > 1e-6
+                       || Math.Abs(lib.DialRelY - relY) > 1e-6;
+        if (changed)
+        {
+            lib.DialAnchor = DialDrag.FreeAnchor;
+            lib.DialRelX = relX;
+            lib.DialRelY = relY;
+            try { _h.Save(); } catch { }
+        }
+        Place();
+        Refresh();
+        DockChanged?.Invoke((DialAnchor)(-1));
+    }
+
+    /// <summary>§60.21 (owner decision 2026-11-02): snaps to a corner or side dock
+    /// when released within 48 DIP of one; anywhere else stays where it was left
+    /// (clamped inside the host's safe area).</summary>
+    private void SetDialPosition(Point droppedCentre)
+    {
+        var (snapped, _, _, relX, relY) = DialDrag.ResolveDrop(
+            droppedCentre.X, droppedCentre.Y,
+            _host.ActualWidth, _host.ActualHeight,
+            Half * _scale, _topInset, BottomReserve);
+        if (snapped is { } dock) SetAnchor(dock);
+        else SetFreePosition(relX, relY);
     }
 
     /// <summary>Public face of <see cref="SetAnchor"/> (§21): the SAME semantics
@@ -1033,7 +1077,8 @@ public sealed class ToolWheel
     private void Place()
     {
         SyncScale();
-        PlaceAt(AnchorPoint(CurrentAnchor));
+        if (IsFreePlacement()) PlaceAt(FreePoint());
+        else PlaceAt(AnchorPoint(CurrentAnchor));
         AnnounceDisc();
     }
 
@@ -1164,7 +1209,7 @@ public sealed class ToolWheel
     private void UpdatePinch(double scale)
     {
         _pinchUser = scale;
-        if (SyncScale()) PlaceAt(AnchorPoint(CurrentAnchor));
+        if (SyncScale()) PlaceAt(IsFreePlacement() ? FreePoint() : AnchorPoint(CurrentAnchor));
     }
 
     /// <summary>A finger of the pinch lifted (or its pointer was lost): the size
@@ -1203,6 +1248,38 @@ public sealed class ToolWheel
     /// Settings slider can show it. Not raised by <see cref="SetUserScale"/>:
     /// the slider that called it already shows it.</summary>
     public event Action<double>? ScaleChanged;
+
+    /// <summary>§60.21: whether hold-to-drag is enabled on the dial.</summary>
+    public bool DragEnabled => _h.Library().DialDragEnabled;
+
+    /// <summary>§60.21: turns hold-to-drag on or off; switching off mid-drag or
+    /// mid-hold immediately cancels the gesture and restores the dial's position.</summary>
+    public void SetDragEnabled(bool on)
+    {
+        var lib = _h.Library();
+        if (lib.DialDragEnabled != on)
+        {
+            lib.DialDragEnabled = on;
+            try { _h.Save(); } catch { }
+        }
+        if (!on && (_dragging || _dragArmed)) CancelActiveDrag();
+    }
+
+    /// <summary>§60.21: hold duration in ms (clamped to 200..1200).</summary>
+    public int HoldTime => DialDrag.ClampHoldMs(_h.Library().DialHoldTime);
+
+    /// <summary>§60.21: sets the hold duration in ms, writing only when changed.</summary>
+    public void SetHoldTime(int ms)
+    {
+        var lib = _h.Library();
+        var (v, changed) = DialDrag.CommitHoldMs(lib.DialHoldTime, ms);
+        if (changed)
+        {
+            lib.DialHoldTime = v;
+            try { _h.Save(); } catch { }
+        }
+        _dragHoldTimer.Interval = TimeSpan.FromMilliseconds(v);
+    }
 
     /// <summary>The size from Settings' slider and its reset: written to the
     /// library only when it changes, then the dial is re-laid out live - the same
@@ -2357,7 +2434,11 @@ public sealed class ToolWheel
         if (wasDragging)
         {
             if (!_h.Library().DialDragEnabled) { Place(); Refresh(); return; }
-            if (wasDragMoved) SetAnchor(NearestAnchor(_centre));
+            if (wasDragMoved || Dist(p, _pressPt) > TapSlop)
+            {
+                var dropPt = new Point(_dragFrom.X + (p.X - _pressPt.X), _dragFrom.Y + (p.Y - _pressPt.Y));
+                SetDialPosition(dropPt);
+            }
             else Refresh();
             return;
         }
