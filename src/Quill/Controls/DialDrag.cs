@@ -2,6 +2,28 @@ using System;
 
 namespace Quill.Controls;
 
+/// <summary>The eight places the radial dial may sit (CONCEPTS-REF-2026-08-07
+/// §17.17): the four corners, and the midpoint of each side.
+///
+/// <para>The order is CLOCKWISE FROM THE TOP LEFT, so a neighbour in the list is
+/// a neighbour on screen. Nothing depends on the numbering, but a table that
+/// reads round the window is easier to check against a screenshot than one that
+/// groups the corners together.</para>
+///
+/// <para>Persisted by NAME in <c>Library.DialAnchor</c>, so a value written by a
+/// build with a different member order still means the same corner.</para></summary>
+public enum DialAnchor
+{
+    TopLeft = 0,
+    TopCentre = 1,
+    TopRight = 2,
+    RightCentre = 3,
+    BottomRight = 4,
+    BottomCentre = 5,
+    BottomLeft = 6,
+    LeftCentre = 7,
+}
+
 /// <summary>What a press-and-hold on a dial zone does (§60.21, stage 2).</summary>
 public enum DialZoneHold
 {

@@ -1697,6 +1697,206 @@ Console.WriteLine("== 6. THE NEW LIBRARY FIELD: absent = today's size, and it ro
           && resolvedEight.SequenceEqual(resolved10Empty)
           && resolvedShort.Length == 8 && resolvedShort[0] == "tool:Eraser" && resolvedShort[1] == "tool:Text" && resolvedShort[2] == "def:2",
           "empty WheelSlots uses 8 defaults, 8-slot WheelSlots round-trips unchanged, and shorter lists pad trailing slots from defaults");
+
+    // Stage 2 (§60.21): drag switch, hold time, and free relative coordinates round-trip and ride settings.json.
+    Check(lib.DialDragEnabled && lib.DialHoldTime == 500 && lib.DialRelX == -1 && lib.DialRelY == -1,
+          "an older library.json without stage-2 fields loads with DialDragEnabled=true, DialHoldTime=500, DialRelX=-1, DialRelY=-1");
+    Check(fresh.DialDragEnabled && fresh.DialHoldTime == DialDrag.DefaultHoldMs && fresh.DialRelX == -1 && fresh.DialRelY == -1,
+          "a fresh Library starts with DialDragEnabled=true, DialHoldTime=500 ms, and docked (-1, -1) relative coords");
+    var stage2Lib = new Library { DialDragEnabled = false, DialHoldTime = 750, DialAnchor = DialDrag.FreeAnchor, DialRelX = 0.375, DialRelY = 0.625 };
+    var stage2Back = JsonSerializer.Deserialize<Library>(JsonSerializer.Serialize(stage2Lib, opts), opts)!;
+    Check(!stage2Back.DialDragEnabled && stage2Back.DialHoldTime == 750
+          && stage2Back.DialAnchor == "Free" && Math.Abs(stage2Back.DialRelX - 0.375) < 1e-9 && Math.Abs(stage2Back.DialRelY - 0.625) < 1e-9,
+          "DialDragEnabled, DialHoldTime, DialAnchor=\"Free\", DialRelX, and DialRelY round-trip through JSON serialization");
+    Check(fields.Contains("\"DialDragEnabled\"") && fields.Contains("\"DialHoldTime\"")
+          && fields.Contains("\"DialAnchor\"") && fields.Contains("\"DialRelX\"") && fields.Contains("\"DialRelY\""),
+          "LibraryStore.SettingFields lists DialDragEnabled, DialHoldTime, DialAnchor, DialRelX, and DialRelY");
+}
+Console.WriteLine();
+
+// =====================================================================
+// 6b. STAGE 2 (§60.21): HOLD-TO-DRAG, ZONES, 48 DIP SNAP, FREE PLACEMENT, AND COPIC SCALING
+// =====================================================================
+Console.WriteLine("== 6b. STAGE 2 (§60.21): zones, who may drag, hold limits, 3% lift, 48 DIP snap, free clamp/restore, Copic scaling ==");
+{
+    // 1. Zone-to-action mapping (owner decisions 2026-11-02 & 2026-11-25).
+    var dragZones = new[] { DialZoneKind.Grip, DialZoneKind.Dot, DialZoneKind.Size, DialZoneKind.Opacity, DialZoneKind.Smooth, DialZoneKind.Hub };
+    Check(dragZones.All(z => DialDrag.HoldAction(z) == DialZoneHold.DragDial),
+          "holding the rim (Grip) or any centre zone (Dot, Size, Opacity, Smooth, Hub) resolves to DragDial");
+    Check(DialDrag.HoldAction(DialZoneKind.Sector) == DialZoneHold.OpenBrushes
+          && DialDrag.CanArmSlotHold(DialZoneKind.Sector, rightButtonPressed: false)
+          && !DialDrag.CanArmSlotHold(DialZoneKind.Sector, rightButtonPressed: true),
+          "holding a pen/tool slot (Sector) resolves to OpenBrushes (BrushesWindow), and right-click takes its immediate path instead of arming the timer");
+    Check(DialDrag.HoldAction(DialZoneKind.Undo) == DialZoneHold.None
+          && DialDrag.HoldAction(DialZoneKind.Redo) == DialZoneHold.None
+          && DialDrag.HoldAction(DialZoneKind.None) == DialZoneHold.None
+          && !DialDrag.CanArmSlotHold(DialZoneKind.Undo, false)
+          && !DialDrag.CanArmSlotHold(DialZoneKind.Redo, false),
+          "2026-11-25 ring ruling: Undo and Redo never start a drag and never arm slot-hold (HoldAction == None)");
+    Check(DialDrag.TapAction(DialZoneKind.Dot) == DialZoneTap.ColourPicker
+          && DialDrag.TapAction(DialZoneKind.Size) == DialZoneTap.ValuePopover
+          && DialDrag.TapAction(DialZoneKind.Opacity) == DialZoneTap.ValuePopover
+          && DialDrag.TapAction(DialZoneKind.Smooth) == DialZoneTap.ValuePopover
+          && DialDrag.TapAction(DialZoneKind.Sector) == DialZoneTap.SelectSlot
+          && DialDrag.TapAction(DialZoneKind.Undo) == DialZoneTap.Undo
+          && DialDrag.TapAction(DialZoneKind.Redo) == DialZoneTap.Redo
+          && DialDrag.TapAction(DialZoneKind.Grip) == DialZoneTap.None
+          && DialDrag.TapAction(DialZoneKind.Hub) == DialZoneTap.None
+          && DialDrag.TapAction(DialZoneKind.None) == DialZoneTap.None,
+          "taps keep their exact actions: Dot->ColourPicker, Size/Opacity/Smooth->ValuePopover, Sector->SelectSlot, Undo->Undo, Redo->Redo, Grip/Hub->None");
+
+    // 2. Who may drag: one-finger touch and left-button mouse yes; PEN never; right/middle mouse never; disabled never.
+    Check(DialDrag.CanDeviceDrag(DialPointerKind.Touch, false, false)
+          && DialDrag.CanDeviceDrag(DialPointerKind.Mouse, leftMousePressed: true, otherMouseButtonsPressed: false)
+          && !DialDrag.CanDeviceDrag(DialPointerKind.Mouse, leftMousePressed: false, otherMouseButtonsPressed: false)
+          && !DialDrag.CanDeviceDrag(DialPointerKind.Mouse, leftMousePressed: true, otherMouseButtonsPressed: true)
+          && !DialDrag.CanDeviceDrag(DialPointerKind.Mouse, leftMousePressed: false, otherMouseButtonsPressed: true),
+          "one-finger Touch and left-only Mouse can drag; right/middle/chorded mouse buttons cannot");
+    bool penEverDrags = false;
+    foreach (var z in Enum.GetValues<DialZoneKind>())
+        foreach (bool l in new[] { false, true })
+            foreach (bool o in new[] { false, true })
+                if (DialDrag.CanDeviceDrag(DialPointerKind.Pen, l, o) || DialDrag.CanArmDrag(true, z, DialPointerKind.Pen, l, o))
+                    penEverDrags = true;
+    Check(!penEverDrags && !DialDrag.CanDeviceDrag(DialPointerKind.Other, true, false),
+          "the PEN never drags on any zone or button state");
+    Check(dragZones.All(z => DialDrag.CanArmDrag(true, z, DialPointerKind.Touch, false, false)
+                             && DialDrag.CanArmDrag(true, z, DialPointerKind.Mouse, true, false)
+                             && !DialDrag.CanArmDrag(false, z, DialPointerKind.Touch, false, false)
+                             && !DialDrag.CanArmDrag(false, z, DialPointerKind.Mouse, true, false))
+          && !DialDrag.CanArmDrag(true, DialZoneKind.Sector, DialPointerKind.Touch, false, false)
+          && !DialDrag.CanArmDrag(true, DialZoneKind.Undo, DialPointerKind.Touch, false, false)
+          && !DialDrag.CanArmDrag(true, DialZoneKind.Redo, DialPointerKind.Touch, false, false)
+          && !DialDrag.CanArmDrag(true, DialZoneKind.None, DialPointerKind.Touch, false, false),
+          "CanArmDrag arms only when DialDragEnabled is true, on Grip/centre zones, for Touch or left-Mouse (never on Sector, Undo, Redo, or when disabled)");
+
+    // 3. Hold time limits (default 500 ms, 200..1200 ms, step 50 ms) & 3% lift grow pulse.
+    Check(DialDrag.DefaultHoldMs == 500 && DialDrag.MinHoldMs == 200 && DialDrag.MaxHoldMs == 1200 && DialDrag.HoldStepMs == 50,
+          "hold time constants match owner ruling: default 500 ms, min 200 ms, max 1200 ms, step 50 ms");
+    Check(DialDrag.ClampHoldMs(50) == 200 && DialDrag.ClampHoldMs(200) == 200 && DialDrag.ClampHoldMs(500) == 500
+          && DialDrag.ClampHoldMs(1200) == 1200 && DialDrag.ClampHoldMs(5000) == 1200
+          && DialDrag.SnapHoldMs(224) == 200 && DialDrag.SnapHoldMs(226) == 250 && DialDrag.SnapHoldMs(1999) == 1200
+          && DialDrag.SnapHoldMs(double.NaN) == 500 && DialDrag.SnapHoldMs(double.PositiveInfinity) == 500
+          && !DialDrag.CommitHoldMs(500, 500).Changed && !DialDrag.CommitHoldMs(200, 100).Changed
+          && DialDrag.CommitHoldMs(500, 650) == (650, true),
+          "ClampHoldMs, SnapHoldMs, and CommitHoldMs enforce 200..1200 ms in 50 ms steps and reject NaN/Infinity safely");
+    Check(Math.Abs(DialDrag.LiftFactor - 1.03) < 1e-12
+          && Math.Abs(DialDrag.LiftScale(1.0) - 1.03) < 1e-12
+          && Math.Abs(DialDrag.LiftScale(0.70) - 0.721) < 1e-12
+          && Math.Abs(DialDrag.LiftScale(1.60) - 1.648) < 1e-12
+          && DialDrag.LiftPeakMs == 75 && DialDrag.LiftTotalMs == 160,
+          "lift cue is a 3% grow pulse (1.03x base scale)");
+
+    // 4. Snap within 48 DIP to all 8 docks, and stay free outside 48 DIP.
+    Check(Math.Abs(DialDrag.SnapDistance - 48.0) < 1e-12, "snap distance is 48 DIP");
+    var anchorMap = new (DialAnchor A, int Col, int Row)[]
+    {
+        (DialAnchor.TopLeft, -1, -1), (DialAnchor.TopCentre, 0, -1), (DialAnchor.TopRight, 1, -1), (DialAnchor.RightCentre, 1, 0),
+        (DialAnchor.BottomRight, 1, 1), (DialAnchor.BottomCentre, 0, 1), (DialAnchor.BottomLeft, -1, 1), (DialAnchor.LeftCentre, -1, 0),
+    };
+    int snapBad = 0, snapChecks = 0;
+    foreach (var (hn, w, h) in hosts)
+        foreach (double u in new[] { 0.70, 1.00, 1.60 })
+        {
+            double hScaled = half * u;
+            double midX = w * 0.5, midY = (topInset + (h - bottomReserve)) * 0.5;
+            foreach (var (anc, col, row) in anchorMap)
+            {
+                var (dx0, dy0) = PanelPlacement.DialDockCentre(col, row, w, h, hScaled, topInset, bottomReserve);
+                double vx = midX - dx0, vy = midY - dy0;
+                double vLen = Math.Sqrt(vx * vx + vy * vy);
+                double ux = vx / vLen, uy = vy / vLen;
+
+                // Inside 48 DIP (47.5 DIP inward toward centre): must snap to anc.
+                var near = DialDrag.ResolveDrop(dx0 + ux * 47.5, dy0 + uy * 47.5, w, h, hScaled, topInset, bottomReserve);
+                snapChecks++;
+                if (near.SnappedDock != anc || near.RelX != -1 || near.RelY != -1
+                    || Math.Abs(near.X - dx0) > 1e-6 || Math.Abs(near.Y - dy0) > 1e-6) snapBad++;
+
+                // Outside 48 DIP (52.0 DIP inward toward centre, well over 48 DIP from every dock): must stay free.
+                double fx = dx0 + ux * 52.0, fy = dy0 + uy * 52.0;
+                var far = DialDrag.ResolveDrop(fx, fy, w, h, hScaled, topInset, bottomReserve);
+                snapChecks++;
+                if (far.SnappedDock != null || Math.Abs(far.X - fx) > 1e-4 || Math.Abs(far.Y - fy) > 1e-4
+                    || far.RelX < 0 || far.RelX > 1 || far.RelY < 0 || far.RelY > 1) snapBad++;
+            }
+            // Dead centre of canvas: always free.
+            var midDrop = DialDrag.ResolveDrop(midX, midY, w, h, hScaled, topInset, bottomReserve);
+            snapChecks++;
+            if (midDrop.SnappedDock != null) snapBad++;
+        }
+    Check(snapBad == 0, $"releasing within 48 DIP snaps to each of the 8 docks, and releasing > 48 DIP stays free where left ({snapChecks} checks across canvases and scales)");
+
+    // 5. Save, clamp, window resize, tiny window (< 2*half), and off-screen saved position restore.
+    int freeBad = 0;
+    foreach (var (_, w, h) in hosts)
+        foreach (double rx in new[] { 0.0, 0.25, 0.5, 0.75, 1.0 })
+            foreach (double ry in new[] { 0.0, 0.3, 0.6, 1.0 })
+            {
+                var (cx, cy) = DialDrag.FromRelative(rx, ry, w, h, half, topInset, bottomReserve);
+                var (bx, by) = DialDrag.ToRelative(cx, cy, w, h, half, topInset, bottomReserve);
+                var (cx2, cy2) = DialDrag.FromRelative(bx, by, w, h, half, topInset, bottomReserve);
+                if (Math.Abs(cx - cx2) > 0.02 || Math.Abs(cy - cy2) > 0.02) freeBad++;
+                if (cx - popOut < -0.01 || cy - popOut < -0.01 || cx + popOut > w + 0.01 || cy + popOut > h + 0.01) freeBad++;
+                if (cy - half < topInset + DialSize.DockPad - 0.01 || cy + half > h - bottomReserve - DialSize.DockPad + 0.01) freeBad++;
+            }
+    // Resize onto smaller window + off-screen/corrupt saved coords + drag released outside window:
+    var resized = DialDrag.FromRelative(0.85, 0.80, 687, 438.5, half, topInset, bottomReserve);
+    var offScreen = DialDrag.FromRelative(4.5, -2.0, 1440, 865, half, topInset, bottomReserve);
+    var corrupt = DialDrag.FromRelative(double.NaN, double.PositiveInfinity, 1440, 865, half, topInset, bottomReserve);
+    var outsideDrop = DialDrag.ResolveDrop(-2000, 5000, 1440, 865, half, topInset, bottomReserve);
+    Check(freeBad == 0
+          && resized.X - popOut >= 0 && resized.X + popOut <= 687 && resized.Y - popOut >= 0 && resized.Y + popOut <= 438.5
+          && offScreen.X - popOut >= 0 && offScreen.X + popOut <= 1440 && offScreen.Y - popOut >= 0 && offScreen.Y + popOut <= 865
+          && double.IsFinite(corrupt.X) && double.IsFinite(corrupt.Y)
+          && outsideDrop.SnappedDock == DialAnchor.BottomLeft,
+          "free positions round-trip, stay clear of top chrome and bottom reserve, clamp on resize or off-screen saved coords, and clamp releases outside the window");
+
+    // Tiny window smaller than the dial (4.3) and zero-sized unmeasured window: never throws ArgumentException.
+    bool tinySafe = true;
+    foreach (var (tw, th) in new[] { (180.0, 160.0), (260.0, 220.0), (0.0, 0.0), (-10.0, 100.0) })
+    {
+        try
+        {
+            var b = DialDrag.FreeBounds(tw, th, half * 1.6, topInset, bottomReserve);
+            var c = DialDrag.ClampCentre(500, 500, tw, th, half * 1.6, topInset, bottomReserve);
+            var r = DialDrag.ToRelative(c.X, c.Y, tw, th, half * 1.6, topInset, bottomReserve);
+            var f = DialDrag.FromRelative(r.RelX, r.RelY, tw, th, half * 1.6, topInset, bottomReserve);
+            var d = DialDrag.ResolveDrop(500, 500, tw, th, half * 1.6, topInset, bottomReserve);
+            if (b.MinX > b.MaxX || b.MinY > b.MaxY || !double.IsFinite(f.X) || !double.IsFinite(f.Y) || !double.IsFinite(d.X))
+                tinySafe = false;
+        }
+        catch { tinySafe = false; }
+    }
+    Check(tinySafe && DialDrag.IsFree("Free") && DialDrag.IsFree(" free ") && !DialDrag.IsFree("TopLeft") && !DialDrag.IsFree(null),
+          "a window smaller than the dial (or unmeasured 0x0) collapses FreeBounds cleanly without throwing in Math.Clamp");
+
+    // 6. Copic wheel scales with DialScale ONLY when opened from the dial; stays at 1.0 from the pen row.
+    float penRowViewport = DialDrag.CopicScale(1440f, 865f, 720f, 432.5f, centerOnAnchor: false, hubClearance: 0f, userScale: 1.0f);
+    float penRowAnchored = DialDrag.CopicScale(1440f, 865f, 400f, 432.5f, centerOnAnchor: true, hubClearance: 28f, userScale: 1.0f);
+    float dialMid70 = DialDrag.CopicScale(1440f, 865f, 720f, 432.5f, centerOnAnchor: true, hubClearance: (float)(popOut * 0.70), userScale: 0.70f);
+    float dialMid100 = DialDrag.CopicScale(1440f, 865f, 720f, 432.5f, centerOnAnchor: true, hubClearance: (float)(popOut * 1.00), userScale: 1.00f);
+    float dialMid135 = DialDrag.CopicScale(1440f, 865f, 720f, 432.5f, centerOnAnchor: true, hubClearance: (float)(popOut * 1.35), userScale: 1.35f);
+    float dialMid160 = DialDrag.CopicScale(1440f, 865f, 720f, 432.5f, centerOnAnchor: true, hubClearance: (float)(popOut * 1.60), userScale: 1.60f);
+
+    var (tl70x, tl70y) = PanelPlacement.DialDockCentre(-1, -1, 1440, 865, half * 0.70, topInset, bottomReserve);
+    var (tl100x, tl100y) = PanelPlacement.DialDockCentre(-1, -1, 1440, 865, half * 1.00, topInset, bottomReserve);
+    var (tl160x, tl160y) = PanelPlacement.DialDockCentre(-1, -1, 1440, 865, half * 1.60, topInset, bottomReserve);
+    float dialCorner70 = DialDrag.CopicScale(1440f, 865f, (float)tl70x, (float)tl70y, true, (float)(popOut * 0.70), 0.70f);
+    float dialCorner100 = DialDrag.CopicScale(1440f, 865f, (float)tl100x, (float)tl100y, true, (float)(popOut * 1.00), 1.00f);
+    float dialCorner160 = DialDrag.CopicScale(1440f, 865f, (float)tl160x, (float)tl160y, true, (float)(popOut * 1.60), 1.60f);
+
+    // Stage-1 parity at u = 1.0:
+    float reach100 = Math.Min(Math.Min((float)tl100x, 1440f - (float)tl100x), Math.Min((float)tl100y, 865f - (float)tl100y)) - 18f;
+    float stage1Needs = ((float)popOut + 140f) / 285f;
+    float stage1Corner100 = Math.Clamp(Math.Max(Math.Max(0f, reach100) / 328f, stage1Needs), Math.Max(0.5f, stage1Needs), 1f);
+
+    Check(Math.Abs(penRowViewport - 1.0f) < 1e-6 && Math.Abs(penRowAnchored - 1.0f) < 1e-6
+          && Math.Abs(dialCorner100 - stage1Corner100) < 1e-6
+          && Math.Abs(dialMid70 - 0.70f) < 1e-5 && Math.Abs(dialMid100 - 1.00f) < 1e-5
+          && dialMid70 < dialMid100 && dialMid100 < dialMid135 && dialMid135 < dialMid160 && dialMid160 > 1.40f
+          && dialCorner70 < dialCorner100 && dialCorner100 < dialCorner160,
+          $"CopicScale stays 1.0 from the pen row, matches stage 1 at 100%, and scales monotonically across 70..160% from the dial (mid: {dialMid70:F3}->{dialMid100:F3}->{dialMid160:F3}; corner: {dialCorner70:F3}->{dialCorner100:F3}->{dialCorner160:F3})");
 }
 Console.WriteLine();
 
@@ -1760,6 +1960,8 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
 #endif
     var settings = CodeOf("src", "Quill", "Controls", "SettingsWindow.cs");
     var main = CodeOf("src", "Quill", "MainWindow.xaml.cs");
+    var colorWheel = CodeOf("src", "Quill", "Controls", "ColorWheel.cs");
+    var colorSvc = CodeOf("src", "Quill", "Services", "ColorPickerService.cs");
     var pins = new List<(string What, (bool Ok, string Why) R)>
     {
         ("SettingsWindow.BuildToolSetup has a 70..160 dial-size slider on the pane slider's track, enabled only with Wheel, live through SetDialScale, with a reset",
@@ -1814,7 +2016,8 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && Count(wheel, "_popScale") == 0 && Count(wheel, "_flashScale") == 0 && Count(wheel, "PopGeometry") == 0 && Count(wheel, "Rise()") == 0
              && Count(wheel, "_flash") == 0 && Count(wheel, "private readonly Path _pop") == 0 && Count(wheel, "PopCorner") == 0
              && Count(wheel, "_markT") == 0 && Count(wheel, "_labelT") == 0 && Count(wheel, "_active") == 0
-             && Count(wheel, "ScaleTransform") == 3 && AbsentIn(wheel, "public void Refresh()", "ScaleTransform").Ok
+             && Count(wheel, "ScaleTransform") == 4 && AbsentIn(wheel, "public void Refresh()", "ScaleTransform").Ok
+             && PinIn(wheel, "private void LiftPulse()", "double peak = DialDrag.LiftScale(_scale);", "FillBehavior = FillBehavior.Stop").Ok
              && PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "if (r <= RingOut + 2)", "var hit = DialRing.RingHit(b, _onRight);", "if (r <= PopOut + 2) return (Zone.Grip, -1);").Ok,
              "T23: a popped sector, ScaleTransform pop, flash, rise, or rim is back")),
         ("D2 & T24/T25: no shadow under any name (Shadow, ThemeShadow, DropShadow, Translation, Blur, extra _wheel children) and no filled plate behind a mark under any name (no Ellipse/Rectangle/Border/Grid inside _mark[s], SlotArt, or PenPreviewMark)",
@@ -1956,7 +2159,8 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
         ("ToolWheel names no literal 1.1 for the dial's size any more (touch mode's factor is DialSize.TouchFactor)",
             (Count(wheel, "TouchMode ? 1.1") == 0, "")),
         ("ToolWheel.Refresh re-places the dial when the size moves", PinIn(wheel, "public void Refresh()", "if (SyncScale()) Place();")),
-        ("ToolWheel.Place takes the size first, so a window resize re-fits it", PinIn(wheel, "private void Place()", "SyncScale();", "PlaceAt(AnchorPoint(CurrentAnchor));", "AnnounceDisc();")),
+        ("ToolWheel.Place takes the size first, so a window resize re-fits it, and places free vs docked",
+            PinIn(wheel, "private void Place()", "SyncScale();", "if (IsFreePlacement()) PlaceAt(FreePoint());", "else PlaceAt(AnchorPoint(CurrentAnchor));", "AnnounceDisc();")),
         ("ToolWheel.Disc is still the painted rim at the LIVE scale (panes keep clear of what is drawn)",
             PinIn(wheel, "public PanelPlacement.Disc? Disc =>", "new PanelPlacement.Disc(_centre.X, _centre.Y, DialReach.Rim(PopOut, _scale))")),
         ("ToolWheel.PlaceAt lays the shield out at the rim (PopOut x scale) around the dial's centre",
@@ -2039,6 +2243,63 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                   "bool resting = DialPinch.FirstResting(_firstTouch, _dragMoved, _scrubbing);",
                   "var take = _pinch.Down(id, at.X, at.Y, _pressed ? _pointer : null, resting,")),
         ("ToolWheel.Aim divides by the live scale", PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)", "double dx = (p.X - _centre.X) / _scale, dy = (p.Y - _centre.Y) / _scale;")),
+        ("STAGE 2 (§60.21): OnPressed replaces immediate rim drag with DialDrag.CanArmDrag, keeps Undo/Redo tap-only, and arms _assign only on Sector",
+            (PinIn(wheel, "private void OnPressed(object sender, PointerRoutedEventArgs e)",
+                   "if ((z == Zone.Undo || z == Zone.Redo) && pt.Properties.IsRightButtonPressed)",
+                   "if (z == Zone.Sector) { _assignSlot = idx; _assign.Stop(); _assign.Start(); }",
+                   "if (DialDrag.CanArmDrag(lib.DialDragEnabled, ToZoneKind(z),",
+                   "_dragArmed = true;",
+                   "_dragHoldTimer.Start();").Ok
+             && AbsentIn(wheel, "private void OnPressed(object sender, PointerRoutedEventArgs e)", "_dragging = true;").Ok,
+             "immediate rim drag survived or CanArmDrag missing")),
+        ("STAGE 2 (§60.21): slot-hold timer disarms active press and opens BrushesWindow via PickForSlot; drag-hold timer activates drag and triggers 3% LiftPulse",
+            PinIn(wheel, "private ToolWheel(Grid host, InkSurface surface, Host h)",
+                  "_assign.Tick +=", "_pressed = false;", "_shield.ReleasePointerCaptures();", "PickForSlot(s);",
+                  "_dragHoldTimer.Tick +=", "_dragging = true;", "_dragFrom = _centre;", "LiftPulse();")),
+        ("STAGE 2 (§60.21): TryPinch cancels an active drag on a second finger before FirstResting, while preserving two-finger resize pinch during pre-drag dwell",
+            PinIn(wheel, "private bool TryPinch(PointerRoutedEventArgs e, Point at)",
+                  "if (_dragging && _pointer != null && id != _pointer)",
+                  "CancelActiveDrag();",
+                  "bool resting = DialPinch.FirstResting(_firstTouch, _dragMoved, _scrubbing);")),
+        ("STAGE 2 (§60.21): active drag tracks clamped centre, cancels if DialDragEnabled is turned off mid-drag, and resolves 48 DIP dock snap vs free placement on release",
+            (PinIn(wheel, "private void OnMoved(object sender, PointerRoutedEventArgs e)",
+                   "if ((_dragArmed || _dragging) && !_h.Library().DialDragEnabled)",
+                   "if (_dragging) { CancelActiveDrag();",
+                   "if (_dragging)",
+                   "DialDrag.ClampCentre(",
+                   "PlaceAt(new Point(cx, cy));").Ok
+             && PinIn(wheel, "private void OnReleased(object sender, PointerRoutedEventArgs e)",
+                      "if (wasDragging)",
+                      "if (!_h.Library().DialDragEnabled) { Place(); Refresh(); return; }",
+                      "SetDialPosition(dropPt);").Ok
+             && PinIn(wheel, "private void SetDialPosition(Point droppedCentre)",
+                      "DialDrag.ResolveDrop(",
+                      "if (snapped is { } dock) SetAnchor(dock);",
+                      "else SetFreePosition(relX, relY);").Ok
+             && PinIn(wheel, "public void SetDragEnabled(bool on)",
+                      "if (!on && (_dragging || _dragArmed)) CancelActiveDrag();").Ok,
+             "active drag clamp, mid-drag disable cancel, or SetDialPosition missing")),
+        ("STAGE 2 (§60.21): Dock unlights all 8 Settings dots when free, and CurrentAnchor keeps 9 o'clock Undo/Redo when free",
+            (PinIn(wheel, "public DialAnchor Dock =>", "IsFreePlacement() ? (DialAnchor)(-1) : CurrentAnchor;").Ok
+             && PinIn(wheel, "private DialAnchor CurrentAnchor", "if (DialDrag.IsFree(raw)) return DialAnchor.TopLeft;").Ok,
+             "free Dock or CurrentAnchor sync missing")),
+        ("STAGE 2 (§60.21): SettingsWindow wires localized dial-drag switch and 200..1200 ms (step 50) hold-time PaneSlider",
+            PinIn(settings, "private UIElement BuildToolSetup()",
+                  "Loc.T(\"Settings.DialDrag.Header\")",
+                  "Loc.T(\"Settings.DialDrag.Enable\")",
+                  "Loc.T(\"Settings.DialDrag.Tip\")",
+                  "Loc.T(\"Settings.DialHold.Header\")",
+                  "Loc.T(\"Settings.DialHold.Desc\")",
+                  "Minimum = DialDrag.MinHoldMs, Maximum = DialDrag.MaxHoldMs,",
+                  "StepFrequency = DialDrag.HoldStepMs",
+                  "int ms = DialDrag.SnapHoldMs(e.NewValue);")),
+        ("STAGE 2 (§60.21): Copic wheel scales with UserScale via DialDrag.CopicScale only when opened from the dial",
+            (PinIn(colorWheel, "private void Layout(float w, float h)",
+                   "float s = DialDrag.CopicScale(w, h, _c.X, _c.Y, CenterOnAnchor, HubClearance, uScale);").Ok
+             && PinIn(colorSvc, "public static void Open(Point rootPoint, Color current, Action<Color> onChanged, Action? onClosed = null, bool centreOnPoint = false, double hubClearance = 0, double scale = 1.0)",
+                      "wheel.UserScale = double.IsFinite(scale) && scale > 0 ? (float)scale : 1f;").Ok
+             && Count(main, "scale: _toolWheel.UserScale") == 1,
+             "Copic wheel dial-only scaling wiring missing")),
     };
     foreach (var (what, (ok, why)) in pins)
     {

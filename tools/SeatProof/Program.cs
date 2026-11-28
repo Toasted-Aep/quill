@@ -162,6 +162,11 @@ Assert("ThemeSource still defaults to Manual", File.ReadAllText(Path.Combine(roo
     var loaded8 = DialRing.ResolveStoredSlots(tenSaved, defaults8);
     CheckLayout("10-slot WheelSlots loads as 8 slots in order and drops items in removed slots 8 and 9 without error",
         loaded8.Length == 8 && loaded8.SequenceEqual(tenSaved.Take(8)));
+
+    // Stage 2 (§60.21): lift pulse adds no shadow or disc, slot hold opens Brushes, and Undo/Redo stay tap-only
+    Assert("ToolWheel.LiftPulse uses DialDrag.LiftScale(_scale) (3% grow pulse, no shadow)", wheelSrc, "double peak = DialDrag.LiftScale(_scale);");
+    Assert("ToolWheel._assign.Tick opens BrushesWindow via PickForSlot(s)", wheelSrc, "PickForSlot(s);");
+    Assert("ToolWheel.OnPressed arms drag through DialDrag.CanArmDrag", wheelSrc, "if (DialDrag.CanArmDrag(lib.DialDragEnabled, ToZoneKind(z),");
 }
 Console.WriteLine();
 
