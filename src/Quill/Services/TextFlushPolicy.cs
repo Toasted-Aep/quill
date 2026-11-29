@@ -350,4 +350,37 @@ public static class TextFlushPolicy
             if (c == '\uFFF9' || c == '\uFFFA' || c == '\uFFFB' || c == '\u0007') return true;
         return false;
     }
+
+    /// <summary>True when <paramref name="rtf"/> is an RTF document whose body
+    /// ends with a real <c>\par</c> control word (not an escaped <c>\\par</c>,
+    /// and not <c>\pard</c>) immediately before its closing <c>}</c> (ignoring
+    /// trailing whitespace and NUL terminators). <c>WinUIEdit.SetText(FormatRtf)</c>
+    /// always adds its own mandatory end-of-story paragraph mark after that
+    /// final <c>\par</c>, turning a 1-line document into 2 paragraphs.</summary>
+    public static bool RtfEndsWithTrailingPar(string? rtf)
+    {
+        if (string.IsNullOrEmpty(rtf)) return false;
+        int start = 0;
+        while (start < rtf.Length && (rtf[start] == ' ' || rtf[start] == '\t' || rtf[start] == '\r' || rtf[start] == '\n'))
+            start++;
+        if (start + 5 > rtf.Length || !rtf.AsSpan(start, 5).SequenceEqual(@"{\rtf"))
+            return false;
+
+        int close = rtf.Length - 1;
+        while (close >= start && (rtf[close] == '\0' || rtf[close] == ' ' || rtf[close] == '\t' || rtf[close] == '\r' || rtf[close] == '\n'))
+            close--;
+        if (close <= start || rtf[close] != '}') return false;
+
+        int k = close - 1;
+        while (k >= start && (rtf[k] == ' ' || rtf[k] == '\t' || rtf[k] == '\r' || rtf[k] == '\n'))
+            k--;
+        if (k < start + 3) return false;
+        if (rtf[k - 3] != '\\' || rtf[k - 2] != 'p' || rtf[k - 1] != 'a' || rtf[k] != 'r')
+            return false;
+
+        // Count consecutive backslashes at k-3: odd means \par control word, even means literal \\par.
+        int bs = 0;
+        for (int b = k - 3; b >= start && rtf[b] == '\\'; b--) bs++;
+        return (bs & 1) == 1;
+    }
 }

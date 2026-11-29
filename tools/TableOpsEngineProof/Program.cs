@@ -169,7 +169,7 @@ internal static class Program
                 _reached.TryGetValue(id, out string? baseline);
                 _trimRefused.TryGetValue(id, out string? refusedLive);
                 TextTrim.FlushBox(doc, model.Rtf, reached, touched, baseline, releasing,
-                                  ref refusedLive, out _, out string? toStore);
+                                  model.TableId != null, ref refusedLive, out _, out string? toStore);
                 if (refusedLive is null) _trimRefused.Remove(id); else _trimRefused[id] = refusedLive;
                 if (toStore != null) model.Rtf = toStore;
             }
@@ -193,7 +193,11 @@ internal static class Program
         void Build(TextElement t)
         {
             var d = NewDoc();
-            if (!string.IsNullOrEmpty(t.Rtf)) d.SetText(TextSetOptions.FormatRtf, t.Rtf);
+            if (!string.IsNullOrEmpty(t.Rtf))
+            {
+                if (t.TableId != null) TextTrim.LoadCellDocument(d, t.Rtf);
+                else d.SetText(TextSetOptions.FormatRtf, t.Rtf);
+            }
             bool isHeaderCell = TableOps.IsHeaderCell(Page, t);
             if (t.TextColor is { Length: > 0 }) StampTextColour(d, Quill.Helpers.ColorUtil.Parse(t.TextColor));
             // Display-only header bold: set XAML control FontWeight without mutating RichEditTextDocument
@@ -299,6 +303,7 @@ internal static class Program
             E6_ControlsAndWiring();
             E7_RedoRuling();
             E8_RandomRichMerges();
+            E9_CellBlankLine();
 
 
         }
@@ -309,6 +314,231 @@ internal static class Program
         }
         Console.WriteLine($"\nENGINE PROOF SUMMARY: {_pass} pass, {_fail} fail, {_info} info");
         return _fail == 0 ? 0 : 1;
+    }
+
+    // ---------------- E9 ----------------
+    static void E9_CellBlankLine()
+    {
+        Console.WriteLine("=== E9. Round 6: single-paragraph table cells, safe trailing-blank trim, and merge/split/Undo/Redo ===");
+
+        static RichEditTextDocument LoadCell(string? rtf)
+        {
+            var d = NewDoc();
+            TextTrim.LoadCellDocument(d, rtf);
+            return d;
+        }
+
+        // 1. Brand-new cell has 1 paragraph; FlushBox(isTableCell:true) keeps untouched/unchanged empty cells as Rtf == ""
+        {
+            var (page, table, cells) = Table(2, 2);
+            var s = new Surface(page);
+            s.Rebuild();
+            string s00 = Story(s.Ui[cells[0, 0].Id]);
+            s.FlushTexts(releasing: false);
+            bool untouchedStaysEmpty = cells[0, 0].Rtf == "" && cells[1, 1].Rtf == "";
+            s.Reach(cells[0, 0]);
+            s.FlushTexts(releasing: true);
+            bool reachedUneditedStaysEmpty = cells[0, 0].Rtf == "";
+            s.Rebuild();
+            string s00After = Story(s.Ui[cells[0, 0].Id]);
+            Check("[E9.newcell] New empty cell has 1 paragraph (\"\\r\"), untouched & reached-unedited flush keeps Rtf empty",
+                s00 == "\r" && untouchedStaysEmpty && reachedUneditedStaysEmpty && s00After == "\r",
+                $"s00={Esc(s00)} untouched={untouchedStaysEmpty} unedited={reachedUneditedStaysEmpty} after={Esc(s00After)}");
+        }
+
+        // 2. Existing empty cells saved on old build (1 \par and multi-\par pure default) load to 1 paragraph with CanUndo == false
+        {
+            string oldEmpty1 = Rtf(NewDoc());
+            string oldEmpty3 = Rtf(Typed("\r\r"));
+            var d1 = LoadCell(oldEmpty1);
+            var d3 = LoadCell(oldEmpty3);
+            string s1 = Story(d1), s3 = Story(d3);
+            bool u1 = !d1.CanUndo(), u3 = !d3.CanUndo();
+            // Round-trip save & reload stays 1 paragraph
+            var d1rt = LoadCell(Rtf(d1));
+            var d3rt = LoadCell(Rtf(d3));
+            Check("[E9.existing.empty] Existing empty cell RTF (1 \\par and multi-\\par pure default) loads to 1 paragraph with clean undo",
+                s1 == "\r" && s3 == "\r" && u1 && u3 && Story(d1rt) == "\r" && Story(d3rt) == "\r",
+                $"s1={Esc(s1)} s3={Esc(s3)} canUndo=({!u1},{!u3})");
+        }
+
+        // 3. Typed 1-line cell stays 1 paragraph across 5 save/reload/edit round trips (no growth, clean undo)
+        {
+            var (page, table, cells) = Table(1, 1);
+            var s = new Surface(page);
+            s.Rebuild();
+            s.Type(cells[0, 0], "Hello");
+            bool allOnePara = true;
+            for (int cycle = 0; cycle < 5; cycle++)
+            {
+                s.FlushTexts(releasing: true);
+                string savedRtf = cells[0, 0].Rtf;
+                if (!TextFlushPolicy.RtfEndsWithTrailingPar(savedRtf)) { allOnePara = false; break; }
+                s.Rebuild();
+                var d = s.Ui[cells[0, 0].Id];
+                string st = Story(d);
+                if (st != "Hello" + new string('!', cycle) + "\r" || d.CanUndo()) { allOnePara = false; break; }
+                s.Type(cells[0, 0], "!");
+            }
+            s.FlushTexts(releasing: true);
+            var reloaded = LoadCell(cells[0, 0].Rtf);
+            Check("[E9.roundtrip.plain] 1-line typed cell stays 1 paragraph across 5 edit+save+reload cycles with clean undo",
+                allOnePara && Story(reloaded) == "Hello!!!!!\r" && !reloaded.CanUndo(),
+                $"final={Esc(Story(reloaded))}");
+        }
+
+        // 4. User-typed blank line, space on line 2, and formatted blank line 2 are NEVER removed
+        {
+            var userBlank = Typed("Hello\r");
+            var ubLoaded = LoadCell(Rtf(userBlank));
+            var ubRt2 = LoadCell(Rtf(ubLoaded));
+
+            var spaceLine = Typed("Hello\r ");
+            var slLoaded = LoadCell(Rtf(spaceLine));
+            var slRt2 = LoadCell(Rtf(slLoaded));
+
+            var fmtBlank = Typed("Hello\r");
+            fmtBlank.GetRange(6, 7).ParagraphFormat.Alignment = ParagraphAlignment.Center;
+            fmtBlank.GetRange(6, 7).CharacterFormat.Bold = FormatEffect.On;
+            var fbLoaded = LoadCell(Rtf(fmtBlank));
+            var fbRt2 = LoadCell(Rtf(fbLoaded));
+            bool fbFmtOk =
+                fbLoaded.GetRange(6, 7).ParagraphFormat.Alignment == ParagraphAlignment.Center &&
+                fbLoaded.GetRange(6, 7).CharacterFormat.Bold == FormatEffect.On &&
+                fbRt2.GetRange(6, 7).ParagraphFormat.Alignment == ParagraphAlignment.Center &&
+                fbRt2.GetRange(6, 7).CharacterFormat.Bold == FormatEffect.On;
+
+            // Empty cell whose 2nd blank line has explicit formatting also preserves it
+            var fmtEmpty = Typed("\r");
+            fmtEmpty.GetRange(1, 2).ParagraphFormat.Alignment = ParagraphAlignment.Center;
+            fmtEmpty.GetRange(1, 2).CharacterFormat.Bold = FormatEffect.On;
+            var feLoaded = LoadCell(Rtf(fmtEmpty));
+            bool feOk = Story(feLoaded) == "\r\r" &&
+                feLoaded.GetRange(1, 2).ParagraphFormat.Alignment == ParagraphAlignment.Center &&
+                feLoaded.GetRange(1, 2).CharacterFormat.Bold == FormatEffect.On;
+
+            Check("[E9.preserve.userblank] User-typed blank lines, spaces on line 2, and formatted blank lines survive load/save round trips",
+                Story(ubLoaded) == "Hello\r\r" && Story(ubRt2) == "Hello\r\r" &&
+                Story(slLoaded) == "Hello\r \r" && Story(slRt2) == "Hello\r \r" &&
+                Story(fbLoaded) == "Hello\r\r" && Story(fbRt2) == "Hello\r\r" && fbFmtOk && feOk,
+                $"ub={Esc(Story(ubRt2))} sl={Esc(Story(slRt2))} fb={Esc(Story(fbRt2))} fbFmt={fbFmtOk} fe={feOk}");
+        }
+
+        // 5. Centered, bullet list, rich runs+links, link-at-end, soft break, and inline pictures all stay 1 paragraph with zero formatting/picture loss
+        {
+            var centered = Typed("Center");
+            centered.GetRange(0, 6).ParagraphFormat.Alignment = ParagraphAlignment.Center;
+            var c1 = LoadCell(Rtf(centered));
+            var c2 = LoadCell(Rtf(c1));
+            bool centerOk = Story(c1) == "Center\r" && Story(c2) == "Center\r" &&
+                            c1.GetRange(0, 0).ParagraphFormat.Alignment == ParagraphAlignment.Center &&
+                            c2.GetRange(0, 0).ParagraphFormat.Alignment == ParagraphAlignment.Center;
+
+            var bullet = Typed("Item");
+            bullet.GetRange(0, 4).ParagraphFormat.ListType = MarkerType.Bullet;
+            var b1 = LoadCell(Rtf(bullet));
+            var b2 = LoadCell(Rtf(b1));
+            bool bulletOk = Story(b1) == "Item\r" && Story(b2) == "Item\r" &&
+                            b1.GetRange(0, 0).ParagraphFormat.ListType == MarkerType.Bullet &&
+                            b2.GetRange(0, 0).ParagraphFormat.ListType == MarkerType.Bullet;
+
+            var rich = Typed("Bold italic red link");
+            rich.GetRange(0, 4).CharacterFormat.Bold = FormatEffect.On;
+            rich.GetRange(5, 11).CharacterFormat.Italic = FormatEffect.On;
+            rich.GetRange(12, 15).CharacterFormat.ForegroundColor = WColor.FromArgb(255, 200, 30, 30);
+            try { rich.GetRange(16, 20).Link = "\"https://example.com\""; } catch { }
+            var r0f = Fmt(rich);
+            var r1 = LoadCell(Rtf(rich));
+            var r2 = LoadCell(Rtf(r1));
+            bool richOk = Story(r1) == Story(rich) && Story(r2) == Story(rich) && Fmt(r1) == r0f && Fmt(r2) == r0f;
+
+            var soft = Typed("L1\vL2");
+            var sf1 = LoadCell(Rtf(soft));
+            bool softOk = Story(sf1) == "L1\vL2\r";
+
+            var pic = NewDoc();
+            byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+            pic.GetRange(0, 0).InsertImage(10, 10, 8, VerticalCharacterAlignment.Baseline, "p", new MemoryStream(png).AsRandomAccessStream());
+            string picRtf0 = Rtf(pic);
+            var pg0 = ExtractPictGroups(picRtf0);
+            var p1 = LoadCell(picRtf0);
+            string picRtf1 = Rtf(p1);
+            var pg1 = ExtractPictGroups(picRtf1);
+            var p2 = LoadCell(picRtf1);
+            string picRtf2 = Rtf(p2);
+            var pg2 = ExtractPictGroups(picRtf2);
+            bool picOk = pg0.Count == 1 && pg1.Count == 1 && pg2.Count == 1 &&
+                         Story(p1) == "\uFFFC\r" && Story(p2) == "\uFFFC\r" &&
+                         picRtf1.Contains("89504e47") && picRtf2.Contains("89504e47") &&
+                         pg1[0] == pg2[0];
+
+            Check("[E9.preserve.rich] Centered, bullet, bold/italic/colour/link, soft-break, and picture cells load to 1 paragraph with zero formatting or picture loss",
+                centerOk && bulletOk && richOk && softOk && picOk,
+                $"center={centerOk} bullet={bulletOk} rich={richOk} soft={softOk} pic={picOk} (p1={Esc(Story(p1))} pg={pg0.Count}/{pg1.Count}/{pg2.Count} eq01={pg0.Count==1 && pg1.Count==1 && pg0[0]==pg1[0]} eq12={pg1.Count==1 && pg2.Count==1 && pg1[0]==pg2[0]})");
+        }
+
+        // 6. Hand-crafted no-\par RTF and escaped \\par RTF are untouched
+        {
+            var noPar = LoadCell(@"{\rtf1\ansi{\fonttbl{\f0 Lora;}}\fs24 Hi}");
+            var escPar = LoadCell(@"{\rtf1\ansi{\fonttbl{\f0 Lora;}}\fs24 \\par}");
+            Check("[E9.edge.rtf] Hand-crafted no-\\par and escaped \\\\par RTF keep exact text and 1 paragraph",
+                Story(noPar) == "Hi\r" && Story(escPar) == "\\par\r",
+                $"noPar={Esc(Story(noPar))} escPar={Esc(Story(escPar))}");
+        }
+
+        // 7. Merge, type, Undo, Redo, Split, Split-Undo, and LibraryStore save/reload never add a blank second line back
+        {
+            var (page, table, cells) = Table(1, 2);
+            var s = new Surface(page);
+            s.Rebuild();
+            s.Type(cells[0, 0], "Alpha");
+            s.Type(cells[0, 1], "Beta");
+
+            s.Merge(table, new List<TextElement> { cells[0, 0], cells[0, 1] });
+            string afterMerge = Story(s.Ui[cells[0, 0].Id]);
+
+            s.Type(cells[0, 0], " Gamma");
+            s.Undo();
+            string afterUndoA = Story(s.Ui[cells[0, 0].Id]);
+            string afterUndoB = Story(s.Ui[cells[0, 1].Id]);
+
+            s.Redo();
+            string afterRedo = Story(s.Ui[cells[0, 0].Id]);
+
+            TableOps.SplitCell(page, table, new List<TextElement> { cells[0, 0] }, s.UndoManager, s.FlushAndDisarm);
+            s.Rebuild();
+            var splitNew = page.Texts.Single(t => t.TableId == table.Id && t.TableCol == 1);
+            string afterSplitA = Story(s.Ui[cells[0, 0].Id]);
+            string afterSplitB = Story(s.Ui[splitNew.Id]);
+
+            s.Undo();
+            string afterSplitUndo = Story(s.Ui[cells[0, 0].Id]);
+
+            // Save + reload via LibraryStore
+            s.FlushTexts(releasing: true);
+            LibraryStore.EnableSaving();
+            var lib = new Library();
+            var nb = new Notebook { Name = "E9Nb" };
+            var sec = new Section { Name = "E9Sec" };
+            sec.Pages.Add(page);
+            nb.Sections.Add(sec);
+            lib.Notebooks.Add(nb);
+            LibraryStore.Save(lib);
+            LibraryStore.Flush();
+            var loadedPage = LibraryStore.Load().Notebooks.Single().Sections.Single().Pages.Single();
+            var sReload = new Surface(loadedPage);
+            sReload.Rebuild();
+            string afterDiskReload = Story(sReload.Ui[loadedPage.Texts.Single().Id]);
+
+            Check("[E9.merge.split.undoredo] Merge, type, Undo, Redo, Split, Split-Undo, and save/reload never reintroduce a trailing blank line",
+                afterMerge == "Alpha Beta\r" &&
+                afterUndoA == "Alpha Gamma\r" && afterUndoB == "Beta\r" &&
+                afterRedo == "Alpha Gamma Beta\r" &&
+                afterSplitA == "Alpha Gamma Beta\r" && afterSplitB == "\r" &&
+                afterSplitUndo == "Alpha Gamma Beta\r" &&
+                afterDiskReload == "Alpha Gamma Beta\r",
+                $"m={Esc(afterMerge)} uA={Esc(afterUndoA)} uB={Esc(afterUndoB)} r={Esc(afterRedo)} spA={Esc(afterSplitA)} spB={Esc(afterSplitB)} spU={Esc(afterSplitUndo)} disk={Esc(afterDiskReload)}");
+        }
     }
 
     // ---------------- E1 ----------------
@@ -713,7 +943,7 @@ internal static class Program
             Check("[E7.P5] bold 'Bold' + 'Beta' merged, ' Gamma' typed, Undo: A1 reads 'Bold plain Gamma' with 'Bold' still bold (4 bold characters), B1 'Beta'",
                 A(c) == "Bold plain Gamma" && B(c) == "Beta" && f.Bold == 4, $"{Esc(A(c))} {Esc(B(c))} bold={f.Bold}");
         }
-        // F2 (R17): A1 reloaded and edited once (extra empty paragraph in stored RTF), merged, typed at end, Undo -> one line
+        // F2 (R17): A1 reloaded and edited once no longer grows an extra paragraph; AND a legacy A1 stored with an extra blank paragraph still merges + types + undoes to one line
         {
             var (p, t, c) = Table(1, 2);
             c[0, 0].Rtf = Rtf(Typed("Alpha"));
@@ -721,14 +951,17 @@ internal static class Program
             var s = new Surface(p); s.Rebuild();
             s.Type(c[0, 0], "!");
             s.Rebuild();
-            bool hasExtraPara = c[0, 0].Rtf.Contains("\\par\r\n\r\n\\pard");
+            bool noExtraParaAfterEdit = !c[0, 0].Rtf.Contains("\\par\r\n\r\n\\pard") && Story(s.Ui[c[0, 0].Id]) == "Alpha!\r";
+            // Also verify legacy stored RTF that already has an extra blank paragraph
+            c[0, 0].Rtf = Rtf(Typed("Alpha!\r"));
+            s.Rebuild();
             s.Merge(t, new List<TextElement> { c[0, 0], c[0, 1] });
             s.Type(c[0, 0], " Gamma");
             s.Undo();
             string u = LoadedPlain(c[0, 0].Rtf);
-            Check("[E7.R17] F2: A1 reloaded and edited once ('Alpha!'), merged with 'Beta', ' Gamma' typed, Undo: A1 reads 'Alpha! Gamma' on one line",
-                hasExtraPara && u == "Alpha! Gamma" && LoadedPlain(c[0, 1].Rtf) == "Beta",
-                $"extraPara={hasExtraPara} A1={Esc(u)} B1={Esc(LoadedPlain(c[0, 1].Rtf))}");
+            Check("[E7.R17] F2: A1 reloaded and edited once ('Alpha!') adds no extra blank paragraph, and legacy extra-para A1 merged with 'Beta', ' Gamma' typed, Undo reads 'Alpha! Gamma' on one line",
+                noExtraParaAfterEdit && u == "Alpha! Gamma" && LoadedPlain(c[0, 1].Rtf) == "Beta",
+                $"noExtra={noExtraParaAfterEdit} A1={Esc(u)} B1={Esc(LoadedPlain(c[0, 1].Rtf))}");
         }
         // F2 (R12): A1 stored with three empty paragraphs, merged, ' Gamma' typed, Undo -> one line
         {

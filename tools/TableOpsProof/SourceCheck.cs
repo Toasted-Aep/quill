@@ -207,7 +207,7 @@ internal static class SourceCheck
         {
             if (CountOccurrences(asyncBody, "if (!Surface.CanCreateOnActiveLayer()) return;") != 1)
                 fails.Add("insertTableAsync:layer-gate-missing");
-            if (CountOccurrences(asyncBody, "if (!Surface.InsertTable(r, c, Math.Max(120, fs * 11), Math.Max(44, fs * 2.4 + 14))) return;") != 1)
+            if (CountOccurrences(asyncBody, "if (!Surface.InsertTable(r, c, Math.Max(120, fs * 11), TableOps.NewRowHeight(fs))) return;") != 1)
                 fails.Add("insertTableAsync:insert-call-missing");
             if (CountOccurrences(asyncBody, "SelectTool(\"Text\");") != 1)
                 fails.Add("insertTableAsync:select-text-missing");
@@ -300,6 +300,60 @@ internal static class SourceCheck
         string mwNoComments = Regex.Replace(mainWindow, @"//[^\r\n]*", "");
         if (CountOccurrences(mwNoComments, "InsertOrEditEquationAsync(null)") != 1)
             fails.Add("mainWindow:duplicate-InsertOrEditEquation-null-call");
+
+        return fails;
+    }
+
+    public static List<string> Round6WiringFailures(string inkSurface, string mainWindow, string selectionChrome)
+    {
+        var fails = new List<string>();
+        void Pin(string src, string tag, string sig, params string[] needles)
+        {
+            string? body = MethodBodyNormalised(src, sig, out string? err);
+            if (body == null) { fails.Add($"{tag}:{err ?? "not-found"}"); return; }
+            foreach (var needle in needles)
+                if (CountOccurrences(body, needle) != 1)
+                    fails.Add($"{tag}:{CountOccurrences(body, needle)}x:{needle[..Math.Min(40, needle.Length)]}");
+        }
+
+        // Finding 1: no fixed row height floors
+        Pin(inkSurface, "r6-reflow", "public void ReflowTableCellsInPlace(ShapeElement table)",
+            "ui.Box.MaxHeight = TableOps.CellBoxHeight(heightSum);",
+            "ui.Box.MinHeight = TableOps.CellBoxHeight(heightSum);");
+        Pin(inkSurface, "r6-insertRow", "public void TableInsertRow(ShapeElement table, int at)",
+            "double newH = TableOps.NewRowHeight(PendingFontSize);");
+        Pin(inkSurface, "r6-dbltap", "private void OnCanvasDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)",
+            "double minRowH = TableRowMinHeight(shape, targetRow);",
+            "double newRowH = TableOps.ClampRowHeight(minRowH, minRowH);");
+        Pin(inkSurface, "r6-move", "private void OnPointerMoved(object sender, PointerRoutedEventArgs e)",
+            "tdrag.TRowH[_tableDivRow - 1] = TableOps.ClampRowHeight(pos.Y - tdrag.Y - before, _tableDivRowMinH);");
+
+        // Finding 2: multi-cell selection + right-click table menu
+        Pin(mainWindow, "r6-ctxmenu", "private void ShowCanvasContextMenu(Point pos)",
+            "if (Surface.TableForContextMenu(world) is { } table)");
+        Pin(inkSurface, "r6-syncHit", "private void SyncTextLayerHitTest()",
+            "_textLayer.IsHitTestVisible = Tool == ToolType.Text && !HasMultiCellSelection;");
+        Pin(inkSurface, "r6-press", "private void OnPointerPressed(object sender, PointerRoutedEventArgs e)",
+            "if (TryBeginTableCellSelection(pos, tol, e.KeyModifiers)) break;");
+        string pressBody = MethodBodyNormalised(inkSurface, "private void OnPointerPressed(object sender, PointerRoutedEventArgs e)", out _) ?? "";
+        if (CountOccurrences(pressBody, "bool overCells = IsPointOverSelectedTableCells(pos);") != 2)
+            fails.Add("r6-press:overCells-count");
+
+        // Finding 3: whole-table padlock + SelectionSubject.IsLocked + SelectionChrome icon
+        Pin(inkSurface, "r6-publish", "private void PublishSelection()",
+            "IsLocked = AnyLocked,");
+        Pin(inkSurface, "r6-toggleLock", "public void ToggleSelectionLock()",
+            "(s, h, t) = TableOps.ResolveLockTargets(_page, s, h, t);");
+        Pin(selectionChrome, "r6-selbar", "private void BuildSelectionBar()",
+            "bool locked = _surface.SelectionLocked;",
+            "_barItems.Children.Add(Mark(locked ? Icons.LockClosed : Icons.LockOpen, locked ? \"Unlock\" : \"Lock\", true, _h.ToggleLock, ink));");
+
+        // Finding 4: cell LoadCellDocument + FlushBox isTableCell
+        Pin(inkSurface, "r6-flush", "public void FlushTexts(bool releasing)",
+            "model.TableId != null, ref refusedLive, out string? live, out string? toStore);");
+        string buildBody = MethodBodyNormalised(inkSurface, "private void BuildTextUi(TextElement t)", out _) ?? "";
+        if (CountOccurrences(buildBody, "TextTrim.LoadCellDocument(box.Document,") != 2)
+            fails.Add("r6-build:loadCellDocument-count");
 
         return fails;
     }

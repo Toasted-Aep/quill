@@ -65,12 +65,26 @@ public static class TextTrim
     public static FlushOutcome FlushBox(
         RichEditTextDocument doc, string? stored, bool reached, bool touched, string? baseline, bool releasing,
         ref string? refusedLive, out string? live, out string? toStore)
+        => FlushBox(doc, stored, reached, touched, baseline, releasing, isTableCell: false,
+                    ref refusedLive, out live, out toStore);
+
+    public static FlushOutcome FlushBox(
+        RichEditTextDocument doc, string? stored, bool reached, bool touched, string? baseline, bool releasing,
+        bool isTableCell, ref string? refusedLive, out string? live, out string? toStore)
     {
         live = null;
         toStore = null;
+        // An empty table cell is normal and persists on the page; do not flush
+        // an empty WinUIEdit RTF stub (which carries a trailing \par) into an
+        // untouched or unedited empty cell.
+        if (isTableCell && string.IsNullOrEmpty(stored) && !touched && !reached)
+            return FlushOutcome.NotRead;
         if (!TextFlushPolicy.NeedsTheDocument(stored, reached, touched)) return FlushOutcome.NotRead;
         doc.GetText(TextGetOptions.FormatRtf, out string rtf);
         live = rtf;
+        if (isTableCell && string.IsNullOrEmpty(stored) && !touched && baseline != null &&
+            string.Equals(baseline, rtf, System.StringComparison.Ordinal))
+            return FlushOutcome.NotWritten;
         if (!TextFlushPolicy.ShouldWriteBack(stored, reached, touched, baseline, rtf)) return FlushOutcome.NotWritten;
         // 56.9: the restore's extra paragraph is not an edit.
         if (refusedLive != null && string.Equals(refusedLive, rtf, System.StringComparison.Ordinal))
@@ -95,6 +109,154 @@ public static class TextTrim
         }
         toStore = rtf;
         return FlushOutcome.Written;
+    }
+
+    /// <summary>Loads a table cell's stored RTF into <paramref name="doc"/> and
+    /// removes the phantom trailing empty paragraph that
+    /// <c>RichEditTextDocument.SetText(FormatRtf)</c> adds after a trailing
+    /// <c>\par</c> (and any pure-default empty-cell paragraph accumulation),
+    /// while leaving every character, picture, list item, alignment, inline
+    /// formatting run, and user-typed blank line intact, and keeping the
+    /// control's undo buffer clean (<c>CanUndo() == false</c>).</summary>
+    public static bool LoadCellDocument(RichEditTextDocument doc, string? rtf)
+    {
+        if (string.IsNullOrEmpty(rtf)) return false;
+        doc.SetText(TextSetOptions.FormatRtf, rtf);
+        return TrimLoadedCellTrailingParagraph(doc, rtf);
+    }
+
+    /// <summary>Post-<c>SetText(FormatRtf)</c> companion for table cells: strips
+    /// only the default trailing empty paragraph added by <c>SetText</c> for
+    /// RTF ending in <c>\par</c> (or all extra default blank paragraphs on an
+    /// empty cell with no characters, pictures, or formatting changes).</summary>
+    public static bool TrimLoadedCellTrailingParagraph(RichEditTextDocument doc, string rtf)
+    {
+        if (!TextFlushPolicy.RtfEndsWithTrailingPar(rtf)) return false;
+        if (TextFlushPolicy.ContainsTableStructure(rtf)) return false;
+        try
+        {
+            var story = doc.GetRange(0, 0);
+            story.Expand(TextRangeUnit.Story);
+            story.GetText(TextGetOptions.None, out string plain);
+            if (story.StartPosition != 0 || story.EndPosition - story.StartPosition != plain.Length) return false;
+            if (TextFlushPolicy.PlainTextShowsTable(plain)) return false;
+            if (plain.Length < 2 || plain[^1] != '\r' || plain[^2] != '\r') return false;
+
+            // The final mark added by SetText after \par must be a plain empty paragraph.
+            var phantom = doc.GetRange(plain.Length - 1, plain.Length);
+            if (phantom.ParagraphFormat.ListType != MarkerType.None) return false;
+
+            bool allEmptyMarks = true;
+            for (int i = 0; i < plain.Length; i++)
+            {
+                if (plain[i] != '\r') { allEmptyMarks = false; break; }
+            }
+
+            int cutStart;
+            int cutLen;
+            ITextParagraphFormat keepPara;
+            ITextCharacterFormat keepChar;
+
+            if (allEmptyMarks)
+            {
+                var first = doc.GetRange(0, 1);
+                var p0Para = first.ParagraphFormat.GetClone();
+                var p0Char = first.CharacterFormat.GetClone();
+
+                // Only collapse multiple empty paragraphs on an empty cell when every
+                // trailing empty paragraph is pure app default (no list marker and no
+                // formatting differences from paragraph 0).
+                bool allDefaultEmpty = true;
+                for (int i = 1; i < plain.Length - 1; i++)
+                {
+                    var r = doc.GetRange(i, i + 1);
+                    if (r.ParagraphFormat.ListType != MarkerType.None ||
+                        !r.ParagraphFormat.IsEqual(p0Para) ||
+                        !r.CharacterFormat.IsEqual(p0Char))
+                    {
+                        allDefaultEmpty = false;
+                        break;
+                    }
+                }
+
+                if (allDefaultEmpty)
+                {
+                    cutStart = 0;
+                    cutLen = plain.Length - 1;
+                    keepPara = p0Para;
+                    keepChar = p0Char;
+                }
+                else
+                {
+                    // Preserve user-formatted blank paragraphs; drop only SetText's 1 phantom mark.
+                    var prev = doc.GetRange(plain.Length - 2, plain.Length - 1);
+                    cutStart = plain.Length - 2;
+                    cutLen = 1;
+                    keepPara = prev.ParagraphFormat.GetClone();
+                    keepChar = prev.CharacterFormat.GetClone();
+                }
+            }
+            else
+            {
+                // Non-empty cell: drop ONLY the 1 phantom paragraph mark SetText added after \par.
+                // Any blank line the user typed (e.g. "abc\r\r" saved as "abc\par\par}" -> loaded as
+                // "abc\r\r\r") keeps its blank line ("abc\r\r") untouched.
+                var prev = doc.GetRange(plain.Length - 2, plain.Length - 1);
+                cutStart = plain.Length - 2;
+                cutLen = 1;
+                keepPara = prev.ParagraphFormat.GetClone();
+                keepChar = prev.CharacterFormat.GetClone();
+            }
+
+            string expectedAfter = plain.Remove(cutStart, cutLen);
+            uint prevUndo = doc.UndoLimit;
+            doc.UndoLimit = 0;
+            try
+            {
+                var cut = doc.GetRange(cutStart, cutStart + cutLen);
+                cut.GetText(TextGetOptions.None, out string doomed);
+                if (doomed != new string('\r', cutLen)) return false;
+
+                cut.Text = string.Empty;
+
+                var check = doc.GetRange(0, 0);
+                check.Expand(TextRangeUnit.Story);
+                check.GetText(TextGetOptions.None, out string after);
+                if (after != expectedAfter || after.Length < 1)
+                {
+                    try { doc.SetText(TextSetOptions.FormatRtf, rtf); } catch { }
+                    return false;
+                }
+
+                var newLast = doc.GetRange(after.Length - 1, after.Length);
+                if (!newLast.ParagraphFormat.IsEqual(keepPara)) newLast.ParagraphFormat = keepPara;
+                if (!newLast.CharacterFormat.IsEqual(keepChar)) newLast.CharacterFormat = keepChar;
+
+                var recheck = doc.GetRange(0, 0);
+                recheck.Expand(TextRangeUnit.Story);
+                recheck.GetText(TextGetOptions.None, out string afterCopy);
+                var verifiedLast = afterCopy.Length == after.Length && after.Length > 0
+                    ? doc.GetRange(after.Length - 1, after.Length)
+                    : null;
+                if (afterCopy != expectedAfter || verifiedLast == null ||
+                    !verifiedLast.ParagraphFormat.IsEqual(keepPara) ||
+                    !verifiedLast.CharacterFormat.IsEqual(keepChar))
+                {
+                    try { doc.SetText(TextSetOptions.FormatRtf, rtf); } catch { }
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                doc.UndoLimit = prevUndo;
+            }
+        }
+        catch
+        {
+            try { doc.SetText(TextSetOptions.FormatRtf, rtf); } catch { }
+            return false;
+        }
     }
 
     /// <summary>§56: deletes a released box's trailing empty paragraphs past

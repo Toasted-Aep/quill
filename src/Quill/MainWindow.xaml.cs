@@ -9774,7 +9774,7 @@ public sealed partial class MainWindow : Window
         // cells sized from the default text size, like a fresh Word table (#49)
         double fs = _library.DefaultFontSize;
         // §58.11 R1: a refused table has put its message up; leave the tool.
-        if (!Surface.InsertTable(r, c, Math.Max(120, fs * 11), Math.Max(44, fs * 2.4 + 14))) return;
+        if (!Surface.InsertTable(r, c, Math.Max(120, fs * 11), TableOps.NewRowHeight(fs))) return;
         SelectTool("Text");   // writing-first: tap any cell and type straight away
         ShowStatus("Table inserted — tap a cell to type. Use the + buttons or right-click for rows and columns; drag a grid line to resize.");
     }
@@ -11310,7 +11310,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
 
         // Word-like table actions, positional to the clicked cell (#49)
-        if (Surface.ActiveShape is { Kind: ShapeKind.Table } table)
+        if (Surface.TableForContextMenu(world) is { } table)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
             var cell = Surface.TableCellAt(table, world);

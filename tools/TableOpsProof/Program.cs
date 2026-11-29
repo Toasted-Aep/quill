@@ -1817,6 +1817,205 @@ internal static class Program
             Check("[9g] ObjectsWindow Equations pack: Equation tile closes ObjectsWindow, previews pen-stroked Path, and reaches MainWindow.InsertEquationAsync through ChromeBars without duplicating InsertOrEditEquationAsync(null)",
                 eqFails.Count == 0, string.Join("; ", eqFails));
         }
+
+        // ---------------- 10: Round 6 owner screen findings (2026-11-29) ----------------
+        Console.WriteLine("\n=== 10. Round 6 Owner Screen Findings ===");
+        // 10a: No fixed row minimum height; row never below its text; existing tables keep saved sizes
+        {
+            bool noFloorNewRow =
+                Math.Abs(TableOps.NewRowHeight(8, 0) - 10.0) < 0.001 &&
+                TableOps.NewRowHeight(8) < 44.0 &&
+                TableOps.NewRowHeight(12) < 44.0 &&
+                Math.Abs(TableOps.NewRowHeight(16) - (16 * 1.25 + TableOps.DefaultCellVerticalPadding)) < 0.001 &&
+                Math.Abs(TableOps.CellBoxHeight(14) - 10.0) < 0.001 &&
+                Math.Abs(TableOps.CellBoxHeight(4) - 0.0) < 0.001;
+
+            // Existing saved table sizes preserved verbatim (including small rows <= 4 and old 44 DIP rows)
+            var savedLegacy = new ShapeElement
+            {
+                Kind = ShapeKind.Table, W = 280, H = 99, TRows = 2, TCols = 2,
+                TRowH = new List<double> { 44, 55 }
+            };
+            var savedCompact = new ShapeElement
+            {
+                Kind = ShapeKind.Table, W = 280, H = 18, TRows = 2, TCols = 2,
+                TRowH = new List<double> { 3.5, 14.5 }
+            };
+            var rhLegacy = TableOps.TableRowHeights(savedLegacy);
+            var rhCompact = TableOps.TableRowHeights(savedCompact);
+            bool savedKept =
+                Math.Abs(rhLegacy[0] - 44) < 0.001 && Math.Abs(rhLegacy[1] - 55) < 0.001 &&
+                Math.Abs(rhCompact[0] - 3.5) < 0.001 && Math.Abs(rhCompact[1] - 14.5) < 0.001;
+
+            // Dragging a grid line shrinks down to text height (below old 24 DIP floor for tiny text),
+            // and never shrinks below tall text or a multi-row merged cell's remaining requirement
+            var rowHs = new[] { 60.0, 50.0, 50.0 };
+            var cellReqs = new (int Row, int RowSpan, double Req)[]
+            {
+                (0, 1, 14.0),   // tiny text < old 24 DIP floor
+                (1, 1, 92.0),   // tall multi-line text
+                (0, 2, 100.0),  // 2-row merged cell covering rows 0 and 1
+                (2, 1, 12.0),
+            };
+            double minR0 = TableOps.MinRowHeightForCells(rowHs, 0, cellReqs); // max(14, 100 - 50 = 50) = 50
+            double minR1 = TableOps.MinRowHeightForCells(rowHs, 1, cellReqs); // max(92, 100 - 60 = 40) = 92
+            double minR2 = TableOps.MinRowHeightForCells(rowHs, 2, cellReqs); // 12 (< 24!)
+            bool clampOk =
+                Math.Abs(minR0 - 50.0) < 0.001 &&
+                Math.Abs(minR1 - 92.0) < 0.001 &&
+                Math.Abs(minR2 - 12.0) < 0.001 &&
+                Math.Abs(TableOps.ClampRowHeight(5.0, minR2) - 12.0) < 0.001 &&
+                Math.Abs(TableOps.ClampRowHeight(16.0, minR2) - 16.0) < 0.001 &&
+                Math.Abs(TableOps.ClampRowHeight(30.0, minR1) - 92.0) < 0.001 &&
+                Math.Abs(TableOps.ClampRowHeight(5000.0, 4500.0) - 4500.0) < 0.001;
+
+            double minTableH = TableOps.MinTableHeightForProportionalResize(new[] { 100.0, 50.0 }, new[] { 40.0, 35.0 });
+            // row 1 needs 35/50 = 0.7x -> total min = 150 * 0.7 = 105
+            bool propOk = Math.Abs(minTableH - 105.0) < 0.001;
+
+            Check("[10a] Row minimum height removed: new rows scale linearly with text+padding, saved sizes kept, divider/resize never clip below text",
+                noFloorNewRow && savedKept && clampOk && propOk,
+                $"newRow={noFloorNewRow} saved={savedKept} clamp={clampOk} prop={propOk} minR=({minR0},{minR1},{minR2}) minTabH={minTableH}");
+        }
+
+        // 10b: Multi-cell selection + right-click cell menu with Merge enabled (selection preserved)
+        {
+            var (page, table, cells) = BuildTablePage(3, 3);
+            var sel = new List<TextElement>();
+            int activeCleared = 0;
+
+            // Select-tool drag across (0,0)..(0,1)
+            TableOps.SelectTableCellRange(page, table, 0, 0, 0, 1, sel, () => activeCleared++);
+            bool dragSelected2 = sel.Count == 2 && sel.Contains(cells[0]) && sel.Contains(cells[1]) && activeCleared == 1;
+
+            // Point inside either selected cell hits IsPointInSelectedCells; unselected cell & blank space do not
+            var r00 = TableOps.CellRectLocal(table, 0, 0, 1, 1);
+            var r01 = TableOps.CellRectLocal(table, 0, 1, 1, 1);
+            var r22 = TableOps.CellRectLocal(table, 2, 2, 1, 1);
+            bool hitSelected =
+                TableOps.IsPointInSelectedCells(page, sel, r00.X + 5, r00.Y + 5) &&
+                TableOps.IsPointInSelectedCells(page, sel, r01.X + r01.Width - 2, r01.Y + r01.Height - 2) &&
+                !TableOps.IsPointInSelectedCells(page, sel, r22.X + 10, r22.Y + 10) &&
+                !TableOps.IsPointInSelectedCells(page, sel, 10, 10);
+
+            // Context menu table resolves to `table` even when activeShape is null!
+            var ctxTable = TableOps.ResolveContextMenuTable(page, activeShape: null, sel, Array.Empty<ShapeElement>(), activeText: null);
+            var resolvedCells = TableOps.ResolveSelectedTableCells(ctxTable, sel, activeText: null);
+            bool menuUnlockedMergeEnabled = ReferenceEquals(ctxTable, table) && resolvedCells.Count == 2 && !ctxTable!.Locked;
+
+            // Blank space with empty selection resolves to null
+            var blankTable = TableOps.ResolveContextMenuTable(page, activeShape: null, Array.Empty<TextElement>(), Array.Empty<ShapeElement>(), activeText: null);
+
+            // Ctrl-click toggle adds a 3rd cell, then removes it
+            TableOps.ToggleTableCellSelection(table, cells[2], sel, () => activeCleared++);
+            bool ctrlAdded = sel.Count == 3 && sel.Contains(cells[2]);
+            TableOps.ToggleTableCellSelection(table, cells[2], sel, () => activeCleared++);
+            bool ctrlRemoved = sel.Count == 2 && !sel.Contains(cells[2]);
+
+            // Locked table still opens table menu, with Merge disabled (!table.Locked == false)
+            table.Locked = true;
+            var ctxLocked = TableOps.ResolveContextMenuTable(page, activeShape: null, sel, Array.Empty<ShapeElement>(), activeText: null);
+            bool menuLockedMergeDisabled = ReferenceEquals(ctxLocked, table) && ctxLocked!.Locked;
+
+            // Rotated table cell hit-test agrees with TableCellAt and IsPointInSelectedCells
+            table.Locked = false;
+            table.Rotation = 90;
+            double tcx = table.X + table.W / 2, tcy = table.Y + table.H / 2;
+            // Rotate centre of cell (0,0) by +90 deg about table centre
+            double c0x = r00.X + r00.Width / 2, c0y = r00.Y + r00.Height / 2;
+            double wx = tcx - (c0y - tcy), wy = tcy + (c0x - tcx);
+            bool rotOk = TableOps.TableCellAt(table, wx, wy) == (0, 0) &&
+                         TableOps.IsPointInSelectedCells(page, sel, wx, wy);
+
+            Check("[10b] Multi-cell selection (drag/Ctrl-toggle/row) + right-click preserves selection and opens table menu with Merge enabled",
+                dragSelected2 && hitSelected && menuUnlockedMergeEnabled && blankTable == null &&
+                ctrlAdded && ctrlRemoved && menuLockedMergeDisabled && rotOk,
+                $"drag={dragSelected2} hit={hitSelected} menu={menuUnlockedMergeEnabled} blank={blankTable == null} ctrl={ctrlAdded && ctrlRemoved} lock={menuLockedMergeDisabled} rot={rotOk}");
+        }
+
+        // 10c: Padlock whole-table-only state, icon notification via SelectionState.Changed, and save round-trip
+        {
+            var (page, table, cells) = BuildTablePage(2, 2);
+            var freeBox = new TextElement { X = 10, Y = 10, Width = 100, Rtf = "" };
+            page.Texts.Add(freeBox);
+
+            // ResolveLockTargets redirects selected cells to the owning table (never individual cells)
+            var (rs, rh, rt) = TableOps.ResolveLockTargets(page, Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), new[] { cells[0], cells[1], freeBox });
+            bool targetsOk = rs.Count == 0 && rh.Count == 1 && ReferenceEquals(rh[0], table) &&
+                             rt.Count == 1 && ReferenceEquals(rt[0], freeBox);
+
+            // Lock via LockMixedAction, verify table.Locked flips while cells keep cell.Locked == false
+            var undo = new UndoRedoManager();
+            var (_, hOnly, tOnly) = TableOps.ResolveLockTargets(page, Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), new[] { cells[0], cells[1] });
+            undo.Push(new LockMixedAction(new List<PenStroke>(), hOnly, tOnly, true), page);
+            bool lockedStateOk = table.Locked && !cells[0].Locked && !cells[1].Locked &&
+                                 LayerPick.IsTextLocked(page, cells[0]) && LayerPick.IsTextLocked(page, cells[3]);
+
+            // Save & reload preserves table.Locked == true
+            var reloadedLocked = SaveAndReloadPage(page);
+            var rTableLocked = reloadedLocked.Shapes.Single(s => s.Id == table.Id);
+            var rCellLocked = reloadedLocked.Texts.First(t => t.TableId == table.Id);
+            bool savedLockedOk = rTableLocked.Locked && !rCellLocked.Locked && LayerPick.IsTextLocked(reloadedLocked, rCellLocked);
+
+            // Unlock via ResolveLockTargets + LockMixedAction, even if a legacy cell had stale cell.Locked = true
+            cells[0].Locked = true;
+            undo.Push(new LockMixedAction(new List<PenStroke>(), hOnly, tOnly, false), page);
+            bool unlockedStateOk = !table.Locked && !LayerPick.IsTextLocked(page, cells[0]);
+            var reloadedUnlocked = SaveAndReloadPage(page);
+            bool savedUnlockedOk = !reloadedUnlocked.Shapes.Single(s => s.Id == table.Id).Locked;
+
+            // SelectionState.Changed fires whenever IsLocked flips (so SelectionChrome rebuilds the padlock icon!)
+            SelectionState.Clear();
+            int changedEvents = 0;
+            Action onChanged = () => changedEvents++;
+            SelectionState.Changed += onChanged;
+            try
+            {
+                SelectionState.Set(new SelectionSubject { Kind = SubjectKind.Mixed, Count = 1, IsLocked = false });
+                int afterSelect = changedEvents;
+                SelectionState.Set(new SelectionSubject { Kind = SubjectKind.Mixed, Count = 1, IsLocked = false });
+                int afterSame = changedEvents;
+                SelectionState.Set(new SelectionSubject { Kind = SubjectKind.Mixed, Count = 1, IsLocked = true });
+                int afterLock = changedEvents;
+                SelectionState.Set(new SelectionSubject { Kind = SubjectKind.Mixed, Count = 1, IsLocked = false });
+                int afterUnlock = changedEvents;
+                bool notifyOk = afterSelect == 1 && afterSame == 1 && afterLock == 2 && afterUnlock == 3 && !SelectionState.Current.IsLocked;
+                Check("[10c] Padlock is whole-table-only, SelectionState.Changed fires on IsLocked toggle, and lock state persists across save/reload",
+                    targetsOk && lockedStateOk && savedLockedOk && unlockedStateOk && savedUnlockedOk && notifyOk,
+                    $"targets={targetsOk} locked={lockedStateOk} savedL={savedLockedOk} unlocked={unlockedStateOk} savedU={savedUnlockedOk} notify={notifyOk} ({afterSelect},{afterSame},{afterLock},{afterUnlock})");
+            }
+            finally
+            {
+                SelectionState.Changed -= onChanged;
+                SelectionState.Clear();
+            }
+        }
+
+        // 10d: RtfEndsWithTrailingPar pure check
+        {
+            bool parChecks =
+                TextFlushPolicy.RtfEndsWithTrailingPar("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Lora;}}\\pard\\f0\\fs32 abc\\par\r\n}\r\n\0") &&
+                TextFlushPolicy.RtfEndsWithTrailingPar(TableOps.PlainTextToRtf("abc")) &&
+                TextFlushPolicy.RtfEndsWithTrailingPar("{\\rtf1\\ansi\\par }") &&
+                !TextFlushPolicy.RtfEndsWithTrailingPar("") &&
+                !TextFlushPolicy.RtfEndsWithTrailingPar("plain text\\par}") &&
+                !TextFlushPolicy.RtfEndsWithTrailingPar("{\\rtf1\\ansi\\fs24 abc}") &&
+                !TextFlushPolicy.RtfEndsWithTrailingPar("{\\rtf1\\ansi\\fs24 \\\\par}") &&
+                !TextFlushPolicy.RtfEndsWithTrailingPar("{\\rtf1\\ansi\\pard}");
+            Check("[10d] TextFlushPolicy.RtfEndsWithTrailingPar distinguishes real trailing \\par from no-\\par, escaped \\\\par, and \\pard",
+                parChecks);
+        }
+
+        // 10e: Round 6 source wiring pin
+        {
+            string root = FindRepoRoot();
+            string inkSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "InkSurface.cs"));
+            string mwSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "MainWindow.xaml.cs"));
+            string chromeSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "SelectionChrome.cs"));
+            var r6Fails = TableOpsSourceCheck.SourceCheck.Round6WiringFailures(inkSrc, mwSrc, chromeSrc);
+            Check("[10e] Round 6 SourceCheck pins (row height floors removed, multi-cell selection + context menu, padlock IsLocked + ResolveLockTargets, cell LoadCellDocument + FlushBox)",
+                r6Fails.Count == 0, string.Join("; ", r6Fails));
+        }
     }
 
 

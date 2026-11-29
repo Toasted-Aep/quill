@@ -1341,6 +1341,95 @@ public static class TableOps
         return w;
     }
 
+    public const double CellLineHeightFactor = 1.25;
+    public const double CellBoxPaddingTop = 8.0;
+    public const double CellBoxPaddingBottom = 10.0;
+    public const double CellGridVerticalInset = 4.0;
+    public const double DefaultCellVerticalPadding = CellBoxPaddingTop + CellBoxPaddingBottom + CellGridVerticalInset;
+
+    /// <summary>Initial height for a newly created table row: one line of text
+    /// at <paramref name="fontSize"/> (matching RichEdit's 1.25x line spacing)
+    /// plus the cell's own vertical padding, with no fixed minimum floor.</summary>
+    public static double NewRowHeight(double fontSize, double verticalPadding = DefaultCellVerticalPadding)
+    {
+        double fs = double.IsFinite(fontSize) && fontSize > 0 ? fontSize : 16.0;
+        double pad = double.IsFinite(verticalPadding) && verticalPadding >= 0 ? verticalPadding : DefaultCellVerticalPadding;
+        return fs * CellLineHeightFactor + pad;
+    }
+
+    /// <summary>Height of the cell's inner RichEditBox inside a row/span of
+    /// height <paramref name="spanHeight"/>, with no fixed minimum floor.</summary>
+    public static double CellBoxHeight(double spanHeight)
+        => Math.Max(0.0, spanHeight - CellGridVerticalInset);
+
+    /// <summary>Minimum height row <paramref name="targetRow"/> must keep so no
+    /// cell covering it (single-row or multi-row merged) is ever shrunk below
+    /// the height its text needs. Returns 0 when no cells cover the row.</summary>
+    public static double MinRowHeightForCells(
+        IReadOnlyList<double> rowHeights,
+        int targetRow,
+        IEnumerable<(int Row, int RowSpan, double RequiredHeight)> cells)
+    {
+        if (rowHeights == null || targetRow < 0 || targetRow >= rowHeights.Count || cells == null)
+            return 0.0;
+        double minH = 0.0;
+        foreach (var (r0, rawSpan, reqH) in cells)
+        {
+            int span = Math.Clamp(Math.Max(1, rawSpan), 1, Math.Max(1, rowHeights.Count - Math.Clamp(r0, 0, rowHeights.Count - 1)));
+            int start = Math.Clamp(r0, 0, rowHeights.Count - 1);
+            if (targetRow < start || targetRow >= start + span) continue;
+            if (!double.IsFinite(reqH) || reqH <= 0) continue;
+            if (span == 1)
+            {
+                if (reqH > minH) minH = reqH;
+            }
+            else
+            {
+                double otherSum = 0.0;
+                for (int i = start; i < start + span; i++)
+                    if (i != targetRow) otherSum += rowHeights[i];
+                double neededHere = Math.Max(0.0, reqH - otherSum);
+                if (neededHere > minH) minH = neededHere;
+            }
+        }
+        return minH;
+    }
+
+    /// <summary>Clamps a dragged or auto-fit row height to at least the height
+    /// its text needs (never below <paramref name="minForText"/>), with no fixed
+    /// minimum DIP floor.</summary>
+    public static double ClampRowHeight(double desired, double minForText, double max = 4000.0)
+    {
+        double floor = double.IsFinite(minForText) && minForText > 0 ? minForText : 1.0;
+        double ceil = Math.Max(max, floor);
+        if (!double.IsFinite(desired)) return floor;
+        return Math.Clamp(desired, floor, ceil);
+    }
+
+    /// <summary>Minimum total table height when scaling a table proportionally
+    /// via its outer resize handles so no row shrinks below its text height.</summary>
+    public static double MinTableHeightForProportionalResize(
+        IReadOnlyList<double> currentRowHeights,
+        IReadOnlyList<double> minRowHeights)
+    {
+        if (currentRowHeights == null || minRowHeights == null || currentRowHeights.Count == 0)
+            return 0.0;
+        double sum = 0.0;
+        double maxScale = 0.0;
+        int n = Math.Min(currentRowHeights.Count, minRowHeights.Count);
+        for (int i = 0; i < currentRowHeights.Count; i++) sum += currentRowHeights[i];
+        if (sum <= 0) return 0.0;
+        for (int i = 0; i < n; i++)
+        {
+            if (currentRowHeights[i] > 0 && minRowHeights[i] > 0)
+            {
+                double ratio = minRowHeights[i] / currentRowHeights[i];
+                if (ratio > maxScale) maxScale = ratio;
+            }
+        }
+        return sum * maxScale;
+    }
+
     public static double[] TableRowHeights(ShapeElement t)
     {
         int rows = Math.Max(1, t.TRows);
@@ -1348,7 +1437,7 @@ public static class TableOps
         double sum = 0;
         for (int i = 0; i < rows; i++)
         {
-            h[i] = t.TRowH != null && i < t.TRowH.Count && t.TRowH[i] > 4 ? t.TRowH[i] : t.H / rows;
+            h[i] = t.TRowH != null && i < t.TRowH.Count && t.TRowH[i] > 0 ? t.TRowH[i] : t.H / rows;
             sum += h[i];
         }
         if (sum > 1 && Math.Abs(sum - t.H) > 0.5)
@@ -1731,5 +1820,246 @@ public static class TableOps
         RtfRunParser.ResolveChosenColours(lines, cell.TextColor is { Length: > 0 });
         ApplyHeaderBold(lines, IsHeaderCell(page, cell));
         return lines;
+    }
+
+    public static (double X, double Y) ToTableLocal(ShapeElement table, double worldX, double worldY)
+    {
+        if (Math.Abs(table.Rotation) < 0.001) return (worldX, worldY);
+        double cx = Math.Min(table.X, table.X + table.W) + Math.Abs(table.W) / 2.0;
+        double cy = Math.Min(table.Y, table.Y + table.H) + Math.Abs(table.H) / 2.0;
+        double rad = -table.Rotation * Math.PI / 180.0;
+        double cos = Math.Cos(rad), sin = Math.Sin(rad);
+        double dx = worldX - cx, dy = worldY - cy;
+        return (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos);
+    }
+
+    /// <summary>Grid cell (Row, Col) containing world point (worldX, worldY),
+    /// rotation-aware. When <paramref name="clampToGrid"/> is true, points
+    /// outside the table clamp to the nearest edge cell (used while dragging a
+    /// cell-range selection).</summary>
+    public static (int Row, int Col)? TableCellAt(
+        ShapeElement? table, double worldX, double worldY, bool clampToGrid = false)
+    {
+        if (table == null || table.Kind != ShapeKind.Table) return null;
+        var (localX, localY) = ToTableLocal(table, worldX, worldY);
+        double lx = localX - table.X, ly = localY - table.Y;
+        if (!clampToGrid && (lx < 0 || ly < 0 || lx > table.W || ly > table.H)) return null;
+        lx = Math.Clamp(lx, 0, table.W);
+        ly = Math.Clamp(ly, 0, table.H);
+        var cw = TableColWidths(table);
+        var rh = TableRowHeights(table);
+        int col = 0, row = 0;
+        double acc = 0;
+        for (int i = 0; i < cw.Length; i++) { acc += cw[i]; if (lx <= acc) { col = i; break; } col = i; }
+        acc = 0;
+        for (int i = 0; i < rh.Length; i++) { acc += rh[i]; if (ly <= acc) { row = i; break; } row = i; }
+        return (row, col);
+    }
+
+    /// <summary>Full grid rectangle of a cell in table-local coordinates.</summary>
+    public static (double X, double Y, double Width, double Height) CellRectLocal(
+        ShapeElement table, int row, int col, int colSpan, int rowSpan)
+    {
+        var cw = TableColWidths(table);
+        var rh = TableRowHeights(table);
+        int c = Math.Clamp(col, 0, cw.Length - 1);
+        int r = Math.Clamp(row, 0, rh.Length - 1);
+        int cs = Math.Clamp(Math.Max(1, colSpan), 1, cw.Length - c);
+        int rs = Math.Clamp(Math.Max(1, rowSpan), 1, rh.Length - r);
+        double px = 0;
+        for (int i = 0; i < c; i++) px += cw[i];
+        double py = 0;
+        for (int i = 0; i < r; i++) py += rh[i];
+        double widthSum = 0;
+        for (int i = 0; i < cs; i++) widthSum += cw[c + i];
+        double heightSum = 0;
+        for (int i = 0; i < rs; i++) heightSum += rh[r + i];
+        return (table.X + px, table.Y + py, widthSum, heightSum);
+    }
+
+    /// <summary>Returns the cell covering grid slot (row, col), including merged spans.</summary>
+    public static TextElement? CellCovering(NotePage? page, ShapeElement? table, int row, int col)
+    {
+        if (page == null || table == null || table.Kind != ShapeKind.Table) return null;
+        foreach (var t in page.Texts)
+        {
+            if (t == null || t.TableId != table.Id) continue;
+            int r0 = t.TableRow;
+            int r1 = r0 + Math.Max(1, t.CellRowSpan) - 1;
+            int c0 = t.TableCol;
+            int c1 = c0 + Math.Max(1, t.CellColSpan) - 1;
+            if (row >= r0 && row <= r1 && col >= c0 && col <= c1)
+                return t;
+        }
+        return null;
+    }
+
+    /// <summary>Selects all cells in the rectangular closure spanning
+    /// (r0, c0)..(r1, c1) of <paramref name="table"/> (expanding across any
+    /// overlapping merged cells to match <see cref="MergeCells"/>).</summary>
+    public static void SelectTableCellRange(
+        NotePage? page,
+        ShapeElement? table,
+        int r0, int c0, int r1, int c1,
+        ICollection<TextElement>? selectedTexts,
+        Action? clearActiveText = null)
+    {
+        if (page == null || table == null || table.Kind != ShapeKind.Table || selectedTexts == null) return;
+        int minRow = Math.Min(r0, r1), maxRow = Math.Max(r0, r1);
+        int minCol = Math.Min(c0, c1), maxCol = Math.Max(c0, c1);
+
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (var t in page.Texts)
+            {
+                if (t == null || t.TableId != table.Id) continue;
+                int tr0 = t.TableRow;
+                int tr1 = tr0 + Math.Max(1, t.CellRowSpan) - 1;
+                int tc0 = t.TableCol;
+                int tc1 = tc0 + Math.Max(1, t.CellColSpan) - 1;
+                if (tr0 <= maxRow && tr1 >= minRow && tc0 <= maxCol && tc1 >= minCol)
+                {
+                    if (tr0 < minRow) { minRow = tr0; grew = true; }
+                    if (tr1 > maxRow) { maxRow = tr1; grew = true; }
+                    if (tc0 < minCol) { minCol = tc0; grew = true; }
+                    if (tc1 > maxCol) { maxCol = tc1; grew = true; }
+                }
+            }
+        }
+
+        selectedTexts.Clear();
+        clearActiveText?.Invoke();
+        foreach (var t in page.Texts
+            .Where(t => t != null && t.TableId == table.Id &&
+                        t.TableRow >= minRow && t.TableRow <= maxRow &&
+                        t.TableCol >= minCol && t.TableCol <= maxCol)
+            .OrderBy(t => t.TableRow)
+            .ThenBy(t => t.TableCol))
+        {
+            selectedTexts.Add(t);
+        }
+    }
+
+    /// <summary>Ctrl-click toggle of a single cell in <paramref name="selectedTexts"/>.
+    /// Drops any previously selected items that do not belong to <paramref name="table"/>.</summary>
+    public static void ToggleTableCellSelection(
+        ShapeElement? table,
+        TextElement? cell,
+        ICollection<TextElement>? selectedTexts,
+        Action? clearActiveText = null)
+    {
+        if (table == null || cell == null || cell.TableId != table.Id || selectedTexts == null) return;
+        var keep = selectedTexts.Where(t => t != null && t.TableId == table.Id).ToList();
+        selectedTexts.Clear();
+        bool existed = false;
+        foreach (var t in keep)
+        {
+            if (ReferenceEquals(t, cell)) { existed = true; continue; }
+            selectedTexts.Add(t);
+        }
+        if (!existed) selectedTexts.Add(cell);
+        clearActiveText?.Invoke();
+    }
+
+    /// <summary>True when world point (worldX, worldY) lies inside the full grid
+    /// rectangle of any selected table cell in <paramref name="selectedTexts"/>.</summary>
+    public static bool IsPointInSelectedCells(
+        NotePage? page,
+        IReadOnlyList<TextElement>? selectedTexts,
+        double worldX,
+        double worldY)
+    {
+        if (page == null || selectedTexts == null || selectedTexts.Count == 0) return false;
+        foreach (var t in selectedTexts)
+        {
+            if (t?.TableId is not Guid tid) continue;
+            var table = page.Shapes.FirstOrDefault(s => s.Id == tid && s.Kind == ShapeKind.Table);
+            if (table == null) continue;
+            var (lx, ly) = ToTableLocal(table, worldX, worldY);
+            var (rx, ry, rw, rh) = CellRectLocal(table, t.TableRow, t.TableCol,
+                Math.Max(1, t.CellColSpan), Math.Max(1, t.CellRowSpan));
+            if (lx >= rx && lx <= rx + rw && ly >= ry && ly <= ry + rh)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Resolves which table should populate the canvas context menu.
+    /// Multi-cell selection in <paramref name="selectedTexts"/> takes priority
+    /// even when <paramref name="activeShape"/> is null, so right-clicking a
+    /// multi-cell selection always opens the table cell menu with Merge enabled.</summary>
+    public static ShapeElement? ResolveContextMenuTable(
+        NotePage? page,
+        ShapeElement? activeShape,
+        IReadOnlyList<TextElement>? selectedTexts,
+        IReadOnlyList<ShapeElement>? selectedShapes,
+        TextElement? activeText = null)
+    {
+        if (page != null && selectedTexts != null)
+        {
+            Guid? cellTableId = null;
+            bool mixedTables = false;
+            foreach (var t in selectedTexts)
+            {
+                if (t?.TableId is not Guid tid) continue;
+                if (cellTableId == null) cellTableId = tid;
+                else if (cellTableId.Value != tid) { mixedTables = true; break; }
+            }
+            if (cellTableId is Guid id && !mixedTables)
+            {
+                var found = page.Shapes.FirstOrDefault(s => s.Id == id && s.Kind == ShapeKind.Table);
+                if (found != null) return found;
+            }
+        }
+        if (activeShape is { Kind: ShapeKind.Table }) return activeShape;
+        if (selectedShapes != null)
+        {
+            ShapeElement? single = null;
+            foreach (var sh in selectedShapes)
+            {
+                if (sh?.Kind != ShapeKind.Table) continue;
+                if (single == null) single = sh;
+                else { single = null; break; }
+            }
+            if (single != null) return single;
+        }
+        if (page != null && activeText?.TableId is Guid atid)
+            return page.Shapes.FirstOrDefault(s => s.Id == atid && s.Kind == ShapeKind.Table);
+        return null;
+    }
+
+    /// <summary>Owner ruling 2026-11-29: padlocks apply to the WHOLE TABLE ONLY;
+    /// single cells never get their own padlock. Maps any table cells in
+    /// <paramref name="texts"/> onto their owning table in <c>Shapes</c> and
+    /// leaves only free text boxes in <c>Texts</c>.</summary>
+    public static (List<PenStroke> Strokes, List<ShapeElement> Shapes, List<TextElement> Texts) ResolveLockTargets(
+        NotePage? page,
+        IReadOnlyList<PenStroke> strokes,
+        IReadOnlyList<ShapeElement> shapes,
+        IReadOnlyList<TextElement> texts)
+    {
+        var outStrokes = strokes?.ToList() ?? new List<PenStroke>();
+        var outShapes = shapes?.ToList() ?? new List<ShapeElement>();
+        var outTexts = new List<TextElement>();
+        if (texts != null)
+        {
+            foreach (var t in texts)
+            {
+                if (t == null) continue;
+                if (t.TableId is Guid tid)
+                {
+                    var table = page?.Shapes.FirstOrDefault(s => s.Id == tid && s.Kind == ShapeKind.Table);
+                    if (table != null && !outShapes.Contains(table))
+                        outShapes.Add(table);
+                }
+                else
+                {
+                    outTexts.Add(t);
+                }
+            }
+        }
+        return (outStrokes, outShapes, outTexts);
     }
 }

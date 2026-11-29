@@ -845,18 +845,23 @@ public sealed class DrawPlan
 /// </summary>
 public static class LayerPick
 {
-    /// <summary>True when <paramref name="text"/> is locked itself, or belongs to a
-    /// padlocked table (owner ruling 2026-11-24: cells follow the padlock).</summary>
+    /// <summary>True when <paramref name="text"/> is locked: for a table cell,
+    /// follows ONLY the owning table's padlock (owner ruling 2026-11-29: whole
+    /// table only, single cells do not get their own padlock); for a free text
+    /// box, reads <see cref="TextElement.Locked"/>.</summary>
     public static bool IsTextLocked(NotePage? page, TextElement text)
     {
-        if (text.Locked) return true;
-        if (page == null || text.TableId is not Guid tid) return false;
-        for (int i = 0; i < page.Shapes.Count; i++)
+        if (text.TableId is Guid tid)
         {
-            var sh = page.Shapes[i];
-            if (sh.Id == tid) return sh.Locked;
+            if (page == null) return false;
+            for (int i = 0; i < page.Shapes.Count; i++)
+            {
+                var sh = page.Shapes[i];
+                if (sh.Id == tid) return sh.Locked;
+            }
+            return false;
         }
-        return false;
+        return text.Locked;
     }
 
     /// <summary>The selection gestures' gate: may this element be caught by a
