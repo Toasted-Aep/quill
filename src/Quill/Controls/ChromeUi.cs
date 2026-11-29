@@ -125,7 +125,7 @@ internal static class ChromeUi
     /// <summary>A translucent wash of the ink, for chip and swatch fills that
     /// have to sit on whatever the page happens to be. Alpha, not a mixed
     /// colour, so it works on a blue ground and a kraft one alike.</summary>
-    public static Color Wash(byte alpha) => PageTheme.WithAlpha(Ink, alpha);
+    public static Color Wash(byte alpha) => OnPane ? PageTheme.PaneWash(alpha) : PageTheme.WithAlpha(Ink, alpha);
 
     public static Color Accent => PageTheme.Accent;
 
@@ -296,12 +296,12 @@ internal static class ChromeUi
         {
             Text = sub,
             FontSize = 9.5,
-            Opacity = enabled ? 0.66 : 0.34,
+            Opacity = OnPane ? 1 : (enabled ? 0.66 : 0.34),
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 4, 0, 0),
-            Foreground = new SolidColorBrush(Ink),
+            Foreground = new SolidColorBrush(OnPane ? Dim : Ink),
         };
 
         var stack = new StackPanel

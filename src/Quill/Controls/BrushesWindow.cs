@@ -197,10 +197,11 @@ public sealed class BrushesWindow
     // inside a FloatingWindow whose plate is PanelFill, and since §27 that plate
     // follows the PAGE while OnSurface/OnSurfaceMuted/Outline follow the SHELL.
     // See SettingsWindow's copy of this block for the measurement.
-    private static Color Ink => PageTheme.OnPanel;
-    private static Color Muted => PageTheme.OnPanelMuted;
-    private static Color Line => PageTheme.PanelOutline;
-    private static Color PanelFill => PageTheme.Panel;
+    private static Color Ink => PageTheme.PaneInk;
+    private static Color Muted => PageTheme.PaneMuted;
+    private static Color Line => PageTheme.PaneRule;
+    private static Color PanelFill => PageTheme.PaneFill;
+    private static Color BandFill => PageTheme.Over(PageTheme.PaneWash(0x14), PanelFill);
     private static SolidColorBrush B(Color c) => new(c);
 
     public static BrushesWindow Attach(Panel host, InkSurface surface, Host h) => new(host, surface, h);
@@ -514,7 +515,7 @@ public sealed class BrushesWindow
 
         var border = new Border
         {
-            Background = B(PageTheme.SurfaceAlt),
+            Background = B(BandFill),
             Padding = new Thickness(Pad, 12, Pad, 12),
             Child = stack,
         };
@@ -1018,7 +1019,7 @@ public sealed class BrushesWindow
     /// asks for a tinted plate rather than the panel's neutral fill.</summary>
     private FrameworkElement Band(string title) => new Border
     {
-        Background = B(PageTheme.SurfaceAlt),
+        Background = B(BandFill),
         Padding = new Thickness(Pad, 10, Pad, 10),
         MinHeight = BandH,
         Child = new TextBlock

@@ -290,7 +290,7 @@ var white = Color.FromArgb(255, 255, 255, 255);
 var grounds = new (string Class, Func<Color, (Color Plate, Color Ink)> Of)[]
 {
     ("shell", pg => (PageTheme.ShellPlate(PageTheme.IsDark), PageTheme.ShellInk(PageTheme.IsDark))),
-    ("panel", pg => (PageTheme.Panel, PageTheme.OnPanel)),
+    ("panel", pg => (PageTheme.PaneFill, PageTheme.PaneInk)),
     ("bars",  pg => (PagePlate.Of(pg, PagePlate.Full), PagePlate.Ink(pg))),
     ("accent", pg => (PageTheme.Accent, white)),
 };
@@ -468,8 +468,8 @@ Console.WriteLine("  code-built sites:");
                             "PageTheme.MenuMark(PagePlate.Of(PageGround(), PagePlate.Full), BarInk())", "if (underline)");
     Check(ok4, "ChromeBars.Slot draws the triangle on the PLATE, after the glyph, coloured by PageTheme.MenuMark over the page-keyed plate and ink", why4);
     Check(Count(bars, "menu: true") == 2, "ChromeBars has exactly 2 'menu: true' call sites (the AI button, and BarMenuButton which builds Import)", $"found {Count(bars, "menu: true")}");
-    var (ok5, why5) = PinIn(settings, "private UIElement BuildArtboard()", "more.Flyout = flyout;", "MenuMark.Attach(more, () => (PageTheme.Panel, PageTheme.OnPanel));", "chips.Children.Add(more);");
-    Check(ok5, "SettingsWindow: the page-size ellipsis is marked on Panel / OnPanel", why5);
+    var (ok5, why5) = PinIn(settings, "private UIElement BuildArtboard()", "more.Flyout = flyout;", "MenuMark.Attach(more, () => (PageTheme.PaneFill, PageTheme.PaneInk));", "chips.Children.Add(more);");
+    Check(ok5, "SettingsWindow: the page-size ellipsis is marked on PaneFill / PaneInk", why5);
 }
 
 // 4e. every `.Flyout =` assignment and every ShowAt in the source is known

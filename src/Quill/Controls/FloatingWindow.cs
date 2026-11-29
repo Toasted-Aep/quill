@@ -117,17 +117,21 @@ public sealed class FloatingWindow
         }
     }
 
+    private const double ShadowBleed = PagePlate.PaneShadowBleed;
     private readonly Panel _host;
     // A POPUP, not an in-tree overlay: a popup is composited into the XamlRoot's
     // own popup layer, so it is guaranteed to float above the Win2D canvas, the
     // toolbars and the docked panels without depending on Z-index bookkeeping
     // inside a Grid it does not own.
     private readonly Popup _popup;
+    private readonly Grid _popupRoot;          // unclipped wrapper carrying _shadow + _panel
+    private readonly Image _shadow;            // 9-slice cached drop shadow, light pages only
     private readonly Border _panel;            // the window itself
     private readonly Border _tabRow;
     private readonly StackPanel _tabStrip;
     private readonly ScrollViewer _scroller;
     private readonly Grid _gripLayer;
+    private readonly List<Path> _gripMarks = new();
     private readonly TextBlock _title;
     private Border? _dragPill;
     /// <summary>The two corner marks' hosts, kept so <see cref="PaintPanel"/> can
@@ -235,7 +239,7 @@ public sealed class FloatingWindow
     /// what <see cref="PanelLayout"/> needs to route the canvas panels around
     /// this window (UI-SPEC-V3 K.21).</summary>
     public Windows.Foundation.Rect? Bounds => IsOpen
-        ? new Windows.Foundation.Rect(_popup.HorizontalOffset, _popup.VerticalOffset,
+        ? new Windows.Foundation.Rect(_popup.HorizontalOffset + ShadowBleed, _popup.VerticalOffset + ShadowBleed,
                                       _panel.Width, _panel.Height)
         : null;
 
@@ -277,12 +281,12 @@ public sealed class FloatingWindow
             Height = height,
             MinWidth = MinW,
             MinHeight = MinH,
+            Margin = new Thickness(ShadowBleed),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(Radius),
             BorderThickness = new Thickness(PanelBorder),
         };
-        Bind(_panel, Border.BorderBrushProperty, "GlassEdgeBrush", theme: false);
 
         var shell = new Grid();
         shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderH) });
@@ -343,10 +347,9 @@ public sealed class FloatingWindow
             // so a pen or finger still has a real target
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 7, 0, 0),
-            // §27: OnPanel. Repainted by PaintPanel a few lines below, but this
-            // initial value is what shows for the frame between construction and
-            // that call, and it has to be the same answer.
-            Background = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnPanel, 0x66)),
+            // §63: PaneMuted. Repainted by PaintPanel a few lines below, and
+            // initialised to the same pane token for the first frame.
+            Background = new SolidColorBrush(PageTheme.PaneMuted),
         };
         _dragPill = bar;
         grab.Children.Add(bar);
@@ -406,8 +409,16 @@ public sealed class FloatingWindow
         _panel.PointerEntered += (_, _) => FadeGrips(1);
         _panel.PointerExited += (_, _) => FadeGrips(0);
 
-        // Painted only now: PaintPanel colours the title and the tab rule as well
-        // as the plate, and neither of those existed a moment ago.
+        _shadow = PaneShadow.Create((int)Radius, insetMargin: false);
+        _popupRoot = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Children = { _shadow, _panel },
+        };
+
+        // Painted only now: PaintPanel colours the title, outline, shadow and tab
+        // rule as well as the plate, and none of those existed a moment ago.
         PaintPanel();
         // The window survives page turns, so it follows the page rather than
         // freezing at the ground it was built on.
@@ -415,7 +426,7 @@ public sealed class FloatingWindow
 
         _popup = new Popup
         {
-            Child = _panel,
+            Child = _popupRoot,
             // the window may legitimately hang past the host's edge while dragged
             ShouldConstrainToRootBounds = false,
         };
@@ -446,17 +457,20 @@ public sealed class FloatingWindow
         // A brush-level assignment: CardBrushFloat is a SHARED acrylic that
         // ApplyLiquidness re-tints for the whole app, so mutating it here would
         // repaint surfaces this window does not own.
-        _panel.Background = new SolidColorBrush(PageTheme.Panel);
+        _panel.Background = new SolidColorBrush(PageTheme.PaneFill);
+        _panel.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
+        PaneShadow.Sync(_shadow);
         if (_dragPill != null)
-            _dragPill.Background = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnPanel, 0x66));
-        _title.Foreground = new SolidColorBrush(PageTheme.OnPanel);
+            _dragPill.Background = new SolidColorBrush(PageTheme.PaneMuted);
+        _title.Foreground = new SolidColorBrush(PageTheme.PaneInk);
         // The corner marks are re-inked HERE and not only at construction. They
         // used to take their colour from a one-shot theme-dictionary fetch, so a
         // page change repainted the ground, the title and the tab rule and left
         // these two marks inked for the page before it.
         PaintCornerMark(_closeMark, Icons.Close, stroked: true);
         PaintCornerMark(_infoMark, Icons.Info, stroked: false);
-        _tabRow.BorderBrush = new SolidColorBrush(PageTheme.PanelOutline);
+        _tabRow.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
+        foreach (var g in _gripMarks) g.Stroke = GripBrush();
         try { _panel.RequestedTheme = PanelTheme; } catch { }
     }
 
@@ -603,15 +617,15 @@ public sealed class FloatingWindow
                 FontSize = 17,
                 Margin = new Thickness(0, 0, 0, 7),
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                // §27: the tab strip is inside _tabRow, which is inside _panel.
-                Foreground = new SolidColorBrush(on ? PageTheme.OnPanel : PageTheme.OnPanelMuted),
+                // §63: the tab strip is inside _tabRow, which stands on PaneFill.
+                Foreground = new SolidColorBrush(on ? PageTheme.PaneInk : PageTheme.PaneCaption),
             };
             var underline = new Border
             {
                 Height = 2,
                 CornerRadius = new CornerRadius(1),
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Background = new SolidColorBrush(PageTheme.OnPanel),
+                Background = new SolidColorBrush(PageTheme.PaneInk),
                 Visibility = on ? Visibility.Visible : Visibility.Collapsed,
             };
 
@@ -648,8 +662,11 @@ public sealed class FloatingWindow
         BuildTabStrip();
         if (!_built.TryGetValue(index, out var content))
         {
-            try { content = _tabs[index].Build(); }
-            catch { content = new TextBlock { Text = "This section could not be built." }; }
+            using (ChromeUi.PaneInk())
+            {
+                try { content = _tabs[index].Build(); }
+                catch { content = ChromeUi.Caption("This section could not be built."); }
+            }
             // §11.6 item 40, for the tenants that do not author their own scale.
             if (FontPage is { Length: > 0 } page)
             {
@@ -706,7 +723,7 @@ public sealed class FloatingWindow
         // The window is made visible OUTRIGHT and only then animated: a fade that
         // starts from Opacity 0 and whose storyboard silently fails to run leaves
         // an invisible window, which is indistinguishable from a broken feature.
-        _panel.Opacity = 1;
+        _popupRoot.Opacity = 1;
         try
         {
             var fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
@@ -715,15 +732,15 @@ public sealed class FloatingWindow
                 To = 1,
                 Duration = new Duration(TimeSpan.FromMilliseconds(160)),
             };
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, _panel);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, _popupRoot);
             Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
             // held in a field: an unrooted storyboard can be collected mid-run
             _anim = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
             _anim.Children.Add(fade);
-            _anim.Completed += (_, _) => _panel.Opacity = 1;
+            _anim.Completed += (_, _) => _popupRoot.Opacity = 1;
             _anim.Begin();
         }
-        catch { _panel.Opacity = 1; }
+        catch { _popupRoot.Opacity = 1; }
     }
 
     private Microsoft.UI.Xaml.Media.Animation.Storyboard? _anim;
@@ -812,8 +829,10 @@ public sealed class FloatingWindow
         var org = HostOrigin;
         _panel.Width = w;
         _panel.Height = h;
-        _popup.HorizontalOffset = org.X + left;
-        _popup.VerticalOffset = org.Y + top;
+        _popupRoot.Width = w + ShadowBleed * 2;
+        _popupRoot.Height = h + ShadowBleed * 2;
+        _popup.HorizontalOffset = org.X + left - ShadowBleed;
+        _popup.VerticalOffset = org.Y + top - ShadowBleed;
     }
 
     /// <summary>The anchored-side inset that a rect of this width, with its left
@@ -961,9 +980,8 @@ public sealed class FloatingWindow
                 Math.Clamp(top, TopBand, Math.Max(TopBand, hostH - h - EdgeGap)));
     }
 
-    // §27: the grips live in _gripLayer, which is a child of the panel's shell
-    // grid - so they stand on Panel and take its ink.
-    private static SolidColorBrush GripBrush() => new(PageTheme.WithAlpha(PageTheme.OnPanel, 0x8C));
+    // §63: the grips live in _gripLayer, which stands on PaneFill.
+    private static SolidColorBrush GripBrush() => new(PageTheme.PaneMuted);
 
     private void AddCorner(HorizontalAlignment h, VerticalAlignment v, InputSystemCursorShape shape, int sx, int sy)
     {
@@ -991,6 +1009,7 @@ public sealed class FloatingWindow
             RenderTransformOrigin = new Point(0.5, 0.5),
             RenderTransform = new ScaleTransform { ScaleX = sx < 0 ? 1 : -1, ScaleY = sy < 0 ? 1 : -1 },
         };
+        _gripMarks.Add(mark);
         grip.SetMark(mark);
         HookResize(grip, sx, sy);
         _gripLayer.Children.Add(grip);
@@ -1221,7 +1240,7 @@ public sealed class FloatingWindow
     /// marks inked for the page before it. On a light-to-dark turn that is a mark
     /// the same colour as the plate it sits on.</para></summary>
     private static void PaintCornerMark(ContentControl host, string geometry, bool stroked) =>
-        host.Content = Icons.Mark(geometry, PageTheme.OnPanel, CornerMarkSize,
+        host.Content = Icons.Mark(geometry, PageTheme.PaneInk, CornerMarkSize,
                                   stroked, CornerMarkStroke);
 
     /// <summary>The XamlRoot the app is showing in; the window records it so the
@@ -1255,7 +1274,7 @@ public sealed class FloatingWindow
     /// stock controls and the ink this window paints by hand can never disagree
     /// about one panel sitting near the crossover.</para></summary>
     internal static ElementTheme PanelTheme =>
-        PageTheme.PanelIsDark ? ElementTheme.Dark : ElementTheme.Light;
+        PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light;
 
     /// <summary>"Default" (the dark dictionary) or "Light", for the manual theme
     /// dictionary lookups the code-built surfaces do.</summary>

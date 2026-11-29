@@ -134,6 +134,17 @@ public static class PagePlate
     /// <summary>§27: THE SEPARATION FLOOR - the minimum L* a panel may sit from
     /// its page, in either direction.
     ///
+    /// <para><b>Owner ruling of 2026-11-29: SUPERSEDED FOR PANES.</b> Floating
+    /// panels (<c>FloatingWindow</c>: Settings, Export, Brushes, Objects,
+    /// History) and canvas panes (<c>CanvasPane</c>: Layers, Precision, Comments)
+    /// no longer mix toward <see cref="DarkBase"/>/<see cref="LightBase"/> or hold
+    /// <see cref="PanelSeparation"/> L* off the page; they take <see cref="Pane(Color)"/>
+    /// (<see cref="PaneStep"/> L* further from the midpoint in the page's own hue,
+    /// clamped to 0..100, with a soft shadow on light pages). <see cref="Panel(Color)"/>
+    /// stays in place so non-pane bars and pills (<c>BottomMenu</c>,
+    /// <c>SelectionChrome</c>, <c>GridPointEditor</c>, <c>StatusPlate</c>) keep
+    /// their existing look.</para>
+    ///
     /// <para><b>Why a floor exists at all.</b> The mix collapses wherever the
     /// page happens to land on the base grey's own lightness: a page at L* 73
     /// takes <see cref="LightBase"/> (#B4B4B4, L* 73.31) and <c>Of</c> returns
@@ -335,6 +346,150 @@ public static class PagePlate
         double want = lg + dir * separation;
         if (want < 0 || want > 100) want = lg - dir * separation;
         return PageTheme.WithLightness(panel, Math.Clamp(want, 0, 100));
+    }
+
+    // =====================================================================
+    // §63 (owner ruling, 2026-11-29): PANE COLOURS FOLLOW THE PAGE.
+    // Supersedes §27 for floating panels (FloatingWindow) and canvas panes
+    // (CanvasPane). A pane takes the page's own hue and chroma, nudged a
+    // fixed CIE L* step further from BaseSplit (50): darker on a dark page
+    // (L* < 50), lighter on a light page (L* >= 50), clamped to 0..100.
+    // OLED black (#000000) gives #000000; pure white (#FFFFFF) and Plain
+    // White (#FCFCFC) give #FFFFFF. On light pages only, panes also cast a
+    // slight soft 9-slice shadow baked once off the UI pan path.
+    // =====================================================================
+
+    /// <summary>§63 (owner ruling, 2026-11-29): the fixed CIE L* step a pane
+    /// takes away from <see cref="BaseSplit"/> in the page's own hue - darker on
+    /// dark pages, lighter on light pages, clamped to 0..100.</summary>
+    public const double PaneStep = 4.0;
+
+    /// <summary>§63: caster alpha for the light-page pane shadow before the
+    /// separable Gaussian blur; at <see cref="PaneShadowBlurSigma"/> = 5.5 and
+    /// <see cref="PaneShadowOffsetY"/> = 3.0 DIP, peak visible alpha just below
+    /// the bottom edge is 23/255 (~9.0% black).</summary>
+    public const byte PaneShadowCasterAlpha = 34;
+
+    /// <summary>§63: Gaussian blur sigma (DIP) for the light-page pane shadow.</summary>
+    public const double PaneShadowBlurSigma = 5.5;
+
+    /// <summary>§63: downward offset (DIP) for the light-page pane shadow.</summary>
+    public const double PaneShadowOffsetY = 3.0;
+
+    /// <summary>§63: transparent bleed margin (DIP) around the pane box so the
+    /// blurred shadow decays smoothly to zero before the 9-slice bitmap edge.</summary>
+    public const int PaneShadowBleed = 22;
+
+    /// <summary>§63: width and height (DIP) of the 1D-invariant centre patch in
+    /// the 9-slice shadow bitmap.</summary>
+    public const int PaneShadowCentre = 4;
+
+    /// <summary>§63: A PANE'S GROUND - the page's own colour nudged
+    /// <see cref="PaneStep"/> L* further from <see cref="BaseSplit"/> (darker
+    /// when <see cref="BaseIsDark"/>, lighter otherwise), clamped to 0..100.</summary>
+    public static Color Pane(Color ground) => Pane(ground, PaneStep);
+
+    /// <inheritdoc cref="Pane(Color)"/>
+    public static Color Pane(Color ground, double step)
+    {
+        double lg = PageTheme.Lightness(ground);
+        double want = BaseIsDark(ground) ? lg - step : lg + step;
+        return PageTheme.WithLightness(ground, Math.Clamp(want, 0, 100));
+    }
+
+    /// <summary>§63: true when a pane over <paramref name="ground"/> gets the
+    /// slight soft drop shadow - light pages (<c>L* &gt;= 50</c>) only, never dark
+    /// pages.</summary>
+    public static bool PaneShadow(Color ground) => !BaseIsDark(ground);
+
+    /// <summary>§63: the 9-slice inset (DIP / 96-DPI texels) for a pane of the
+    /// given corner radius.</summary>
+    public static int PaneShadowSlice(int cornerRadius) =>
+        PaneShadowBleed + Math.Max(0, cornerRadius) + PaneShadowBleed;
+
+    /// <summary>§63: bakes one 9-slice premultiplied BGRA8 shadow bitmap for
+    /// <paramref name="cornerRadius"/>. Pure managed arithmetic so the harness
+    /// can verify the exact pixels.</summary>
+    public static (byte[] Bgra, int Side, int Slice) BakePaneShadow(int cornerRadius)
+    {
+        int rInt = Math.Max(0, cornerRadius);
+        int slice = PaneShadowSlice(rInt);
+        int side = slice * 2 + PaneShadowCentre;
+        const int kr = 19;
+        var kern = new double[kr * 2 + 1];
+        double ksum = 0;
+        for (int i = -kr; i <= kr; i++)
+        {
+            double w = Math.Exp(-0.5 * (i / PaneShadowBlurSigma) * (i / PaneShadowBlurSigma));
+            kern[i + kr] = w;
+            ksum += w;
+        }
+        for (int i = 0; i < kern.Length; i++) kern[i] /= ksum;
+
+        double x0 = PaneShadowBleed, x1 = side - PaneShadowBleed;
+        double y0 = PaneShadowBleed + PaneShadowOffsetY, y1 = side - PaneShadowBleed + PaneShadowOffsetY;
+        double r = rInt, r2 = r * r;
+
+        bool Inside(double px, double py)
+        {
+            if (px < x0 || px > x1 || py < y0 || py > y1) return false;
+            double cx = px < x0 + r ? x0 + r : (px > x1 - r ? x1 - r : px);
+            double cy = py < y0 + r ? y0 + r : (py > y1 - r ? y1 - r : py);
+            double dx = px - cx, dy = py - cy;
+            return dx * dx + dy * dy <= r2;
+        }
+
+        var grid = new double[side * side];
+        for (int y = 0; y < side; y++)
+        {
+            for (int x = 0; x < side; x++)
+            {
+                int hits = 0;
+                for (int sy = 0; sy < 4; sy++)
+                {
+                    double py = y + (sy + 0.5) * 0.25;
+                    for (int sx = 0; sx < 4; sx++)
+                    {
+                        double px = x + (sx + 0.5) * 0.25;
+                        if (Inside(px, py)) hits++;
+                    }
+                }
+                grid[y * side + x] = hits / 16.0;
+            }
+        }
+
+        var tmp = new double[side * side];
+        for (int y = 0; y < side; y++)
+        {
+            int row = y * side;
+            for (int x = 0; x < side; x++)
+            {
+                double acc = 0;
+                for (int k = -kr; k <= kr; k++)
+                {
+                    int xx = x + k;
+                    if ((uint)xx < (uint)side) acc += grid[row + xx] * kern[k + kr];
+                }
+                tmp[row + x] = acc;
+            }
+        }
+
+        var bgra = new byte[side * side * 4];
+        for (int y = 1; y < side - 1; y++)
+        {
+            for (int x = 1; x < side - 1; x++)
+            {
+                double acc = 0;
+                for (int k = -kr; k <= kr; k++)
+                {
+                    int yy = y + k;
+                    if ((uint)yy < (uint)side) acc += tmp[yy * side + x] * kern[k + kr];
+                }
+                byte a = (byte)Math.Clamp(Math.Round(acc * PaneShadowCasterAlpha), 0, 255);
+                bgra[(y * side + x) * 4 + 3] = a;
+            }
+        }
+        return (bgra, side, slice);
     }
 
     /// <summary>§34: WHAT A TOOL SEAT ACTUALLY STANDS ON where §7 has taken the
