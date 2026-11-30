@@ -775,11 +775,15 @@ int Boxes(NotePage[] pages) => pages.Sum(p => p.Texts.Count);
     var resweep = Sweep(reopened, _ => { });
     string root = SourcePins.FindUp(Path.Combine("src", "Quill", "Models", "NoteModels.cs")) ?? "";
     string srcDir = root.Length > 0 ? Path.GetDirectoryName(Path.GetDirectoryName(root))! : "";
-    int extensionData = srcDir.Length == 0 ? -1 : Directory.EnumerateFiles(srcDir, "*.cs", SearchOption.AllDirectories)
-        .Count(f => { var x = File.ReadAllText(f); return x.Contains("JsonExtensionData") || x.Contains("UnmappedMemberHandling"); });
-    Check("D6 WHAT AN OLDER BUILD DOES TO THE RECORD: it ignores the unknown member on load and does not write it back on save (a stand-in type without the member, the library's serialiser: the re-saved file has no EmptyBoxSweepDone, and no source file keeps unknown members: 0 uses of JsonExtensionData / UnmappedMemberHandling in src/Quill). The next open by this build then sweeps ONCE more - and takes an empty box emptied by hand in between (the cost, and it is invisible)",
-          swept.Contains("\"EmptyBoxSweepDone\":true") && !resaved.Contains("EmptyBoxSweepDone") && !recordAfterOlderBuild && resweep.Ran && !handPage.Texts.Contains(byHand) && extensionData == 0,
-          $"extension-data uses {extensionData}; resweep ran {resweep.Ran}");
+    var extFiles = srcDir.Length == 0 ? new List<string>() : Directory.EnumerateFiles(srcDir, "*.cs", SearchOption.AllDirectories)
+        .Where(f => { var x = File.ReadAllText(f); return x.Contains("JsonExtensionData") || x.Contains("UnmappedMemberHandling"); })
+        .ToList();
+    bool onlyNoteModelsKeepsUnknown = extFiles.Count == 1 &&
+        Path.GetFileName(extFiles[0]).Equals("NoteModels.cs", StringComparison.OrdinalIgnoreCase) &&
+        !File.ReadAllText(extFiles[0]).Contains("UnmappedMemberHandling");
+    Check("D6 WHAT AN OLDER BUILD DOES TO THE RECORD: a pre-KeepsUnknownFields build ignores the unknown member on load and does not write it back on save (the re-saved file has no EmptyBoxSweepDone, so the next open by this build sweeps ONCE more and takes an empty box emptied by hand in between); this build now carries KeepsUnknownFields ([JsonExtensionData] in NoteModels.cs only, 0 UnmappedMemberHandling) from ds-waveA-followup (owner ruling 2026-11-04)",
+          swept.Contains("\"EmptyBoxSweepDone\":true") && !resaved.Contains("EmptyBoxSweepDone") && !recordAfterOlderBuild && resweep.Ran && !handPage.Texts.Contains(byHand) && onlyNoteModelsKeepsUnknown,
+          $"extension-data files {extFiles.Count}; resweep ran {resweep.Ran}");
 }
 
 Console.WriteLine();
