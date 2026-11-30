@@ -45,7 +45,7 @@ Check("ColorUtil.Parse(\"FF8800\") without leading '#' parses to (255,255,136,0)
       ColorUtil.Parse("FF8800") == Color.FromArgb(255, 255, 136, 0) &&
       ColorUtil.ToHex(ColorUtil.Parse("FF8800")) == "#FF8800");
 
-// Full 17x17x17 grid round-trip (4,913 colours across 0..255)
+// Full 18x18x18 grid round-trip (5,832 colours across 0..255)
 int gridMismatches = 0;
 for (int r = 0; r <= 255; r += 15)
     for (int g = 0; g <= 255; g += 15)
@@ -56,7 +56,7 @@ for (int r = 0; r <= 255; r += 15)
             Color back = ColorUtil.Parse(hex);
             if (back != c || hex.Length != 7 || hex[0] != '#') gridMismatches++;
         }
-Check("ToHex -> Parse round-trip holds across 4,913 3D RGB grid colours",
+Check("ToHex -> Parse round-trip holds across 5,832 3D RGB grid colours",
       gridMismatches == 0,
       $"mismatches={gridMismatches}");
 

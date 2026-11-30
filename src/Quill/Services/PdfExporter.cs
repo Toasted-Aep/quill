@@ -53,6 +53,9 @@ public record PdfVectorPage(double Width, double Height, double OffsetX, double 
 /// </summary>
 public static class PdfExporter
 {
+    public static int LastExportFallbackCount { get; private set; }
+    internal static int LastExportFontLoadCount { get; private set; }
+
     public static byte[] Create(IReadOnlyList<PdfPageImage> pages)
     {
         var ms = new MemoryStream();
@@ -125,17 +128,17 @@ public static class PdfExporter
     }
 
     /// <summary>True vector PDF: strokes, shapes and grid as scalable paths,
-    /// with embedded images and text boxes as selectable Helvetica text.</summary>
+    /// with embedded images and text boxes with full Unicode Type0/CIDFontType2 fonts.</summary>
     private class PdfFontResource
     {
-        public string Name { get; set; } = "";
         public string ResName { get; set; } = "";
-        public int FontId { get; set; }
+        public string FontKey { get; set; } = "";
+        public int Type0FontId { get; set; }
+        public int CidFontId { get; set; }
         public int DescriptorId { get; set; }
-        public int WidthsId { get; set; }
+        public int ToUnicodeId { get; set; }
         public int TtfId { get; set; }
-        public byte[] TtfBytes { get; set; } = Array.Empty<byte>();
-        public Dictionary<char, int> Widths { get; set; } = new();
+        public FontSubsetInfo Subset { get; set; } = new();
     }
 
     public static byte[] CreateVector(IReadOnlyList<PdfVectorPage> pages)
@@ -154,16 +157,187 @@ public static class PdfExporter
         static IEnumerable<PdfVectorTextRun> RunsOf(PdfVectorText t) =>
             t.Runs is { Count: > 0 } r ? r : new List<PdfVectorTextRun> { new(t.Text, t.Size, t.Font, false, false) };
 
-        // 1. Find all unique fonts used across all pages
-        var fontFamilies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var pg in pages)
-            foreach (var t in pg.Texts)
-                foreach (var r in RunsOf(t))
-                    if (!string.IsNullOrEmpty(r.Font))
-                        fontFamilies.Add(r.Font);
+        int fallbackCount = 0;
+        int fontLoadCount = 0;
 
-        var fontMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var fontObjectsList = new List<PdfFontResource>();
+        // Per-export caches (never static) so each font file/face is resolved, read and parsed at most once per export.
+        var resolvedCache = new Dictionary<(string FamilyKey, bool Bold, bool Italic), ResolvedFont?>();
+        var ttfCache = new Dictionary<(string PathKey, int FaceIndex), TrueTypeFont?>();
+
+        ResolvedFont? GetResolved(string family, bool bold, bool italic)
+        {
+            string fam = string.IsNullOrEmpty(family) ? "Segoe UI" : family;
+            var key = (fam.ToUpperInvariant(), bold, italic);
+            if (resolvedCache.TryGetValue(key, out var cached)) return cached;
+            var res = FontSubsetter.ResolveFont(fam, bold, italic);
+            resolvedCache[key] = res;
+            return res;
+        }
+
+        TrueTypeFont? GetTtf(ResolvedFont? rf)
+        {
+            if (rf == null) return null;
+            var key = (rf.FilePath.ToUpperInvariant(), rf.FaceIndex);
+            if (ttfCache.TryGetValue(key, out var cached)) return cached;
+            TrueTypeFont? loaded = null;
+            try
+            {
+                loaded = TrueTypeFont.Load(rf.FilePath, rf.FaceIndex);
+                fontLoadCount++;
+            }
+            catch { }
+            ttfCache[key] = loaded;
+            return loaded;
+        }
+
+        static string FontResKey(ResolvedFont rf) =>
+            $"{rf.FilePath}#{rf.FaceIndex}#B{rf.IsSyntheticBold}#I{rf.IsSyntheticItalic}";
+
+        // Resolves each character in a run to (target font or null for Helvetica, emitted code point),
+        // handling UTF-16 pairs, lone surrogates (-> U+FFFD if available else skipped), tabs (-> 4 spaces),
+        // control chars < U+0020 (skipped), and style-matched Segoe UI fallback.
+        void ResolveRunChars(PdfVectorTextRun r, bool countFallbacks, Action<ResolvedFont?, int> onGlyph)
+        {
+            var resolved = GetResolved(r.Font, r.Bold, r.Italic);
+            var ttf = GetTtf(resolved);
+            if (ttf == null || !ttf.HasTrueTypeOutlines)
+            {
+                resolved = null;
+                ttf = null;
+            }
+
+            ResolvedFont? fbResolved = null;
+            TrueTypeFont? fbTtf = null;
+            bool fbLoaded = false;
+            void EnsureFallback()
+            {
+                if (fbLoaded) return;
+                fbLoaded = true;
+                fbResolved = GetResolved("Segoe UI", r.Bold, r.Italic);
+                fbTtf = GetTtf(fbResolved);
+                if (fbTtf == null || !fbTtf.HasTrueTypeOutlines)
+                {
+                    fbResolved = null;
+                    fbTtf = null;
+                }
+            }
+
+            void EmitScalar(int scalar)
+            {
+                if (resolved == null || ttf == null)
+                {
+                    onGlyph(null, scalar);
+                    return;
+                }
+                // Invisible-kept-on-copy characters stay in the active primary font (no Segoe UI fallback subset)
+                // and receive a synthetic empty zero-advance glyph in BuildSubset.
+                if (FontSubsetter.IsInvisibleKeepOnCopy(scalar))
+                {
+                    onGlyph(resolved, scalar);
+                    return;
+                }
+                if (ttf.GetGlyphId(scalar) != 0)
+                {
+                    onGlyph(resolved, scalar);
+                    return;
+                }
+                EnsureFallback();
+                if (fbResolved != null && fbTtf != null && fbTtf.GetGlyphId(scalar) != 0)
+                {
+                    if (countFallbacks) fallbackCount++;
+                    onGlyph(fbResolved, scalar);
+                    return;
+                }
+                onGlyph(resolved, scalar);
+            }
+
+            for (int ci = 0; ci < r.Text.Length; ci++)
+            {
+                int cp;
+                bool isLoneSurrogate = false;
+                if (char.IsHighSurrogate(r.Text[ci]))
+                {
+                    if (ci + 1 < r.Text.Length && char.IsLowSurrogate(r.Text[ci + 1]))
+                    {
+                        cp = char.ConvertToUtf32(r.Text, ci);
+                        ci++;
+                    }
+                    else
+                    {
+                        isLoneSurrogate = true;
+                        cp = 0xFFFD;
+                    }
+                }
+                else if (char.IsLowSurrogate(r.Text[ci]))
+                {
+                    isLoneSurrogate = true;
+                    cp = 0xFFFD;
+                }
+                else
+                {
+                    cp = r.Text[ci];
+                }
+
+                if (cp == '\t')
+                {
+                    for (int s = 0; s < 4; s++) EmitScalar(0x0020);
+                    continue;
+                }
+                if (cp < 0x0020) continue;
+
+                if (isLoneSurrogate)
+                {
+                    if (resolved == null || ttf == null) continue; // Helvetica lacks U+FFFD
+                    if (ttf.GetGlyphId(0xFFFD) != 0)
+                    {
+                        onGlyph(resolved, 0xFFFD);
+                        continue;
+                    }
+                    EnsureFallback();
+                    if (fbResolved != null && fbTtf != null && fbTtf.GetGlyphId(0xFFFD) != 0)
+                    {
+                        if (countFallbacks) fallbackCount++;
+                        onGlyph(fbResolved, 0xFFFD);
+                    }
+                    continue;
+                }
+
+                EmitScalar(cp);
+            }
+        }
+
+        // Group runs across pages and collect code points per resolved font
+        var fontAssignments = new Dictionary<string, (ResolvedFont Resolved, HashSet<int> CodePoints)>(StringComparer.OrdinalIgnoreCase);
+
+        // Pass 1: analyze runs and assign each character/code point to its font (or fallback).
+        // Uses the exact same whitespace-line skip as Pass 2 so skipped lines never embed unused fonts.
+        foreach (var pg in pages)
+        {
+            foreach (var t in pg.Texts)
+            {
+                var runs = RunsOf(t).ToList();
+                if (runs.All(r => string.IsNullOrWhiteSpace(r.Text))) continue;
+
+                foreach (var r in runs)
+                {
+                    if (string.IsNullOrEmpty(r.Text)) continue;
+                    ResolveRunChars(r, countFallbacks: true, (target, cp) =>
+                    {
+                        if (target == null) return; // Helvetica fallback
+                        string key = FontResKey(target);
+                        if (!fontAssignments.TryGetValue(key, out var entry))
+                        {
+                            entry = (target, new HashSet<int>());
+                            fontAssignments[key] = entry;
+                        }
+                        entry.CodePoints.Add(cp);
+                    });
+                }
+            }
+        }
+
+        LastExportFallbackCount = fallbackCount;
+        LastExportFontLoadCount = fontLoadCount;
 
         // We will assign object IDs sequentially:
         // Catalog: 1
@@ -172,38 +346,29 @@ public static class PdfExporter
         // Helvetica fallback: 4
         int nextObjId = 5;
 
-        foreach (var fontName in fontFamilies)
-        {
-            var chars = new HashSet<char>();
-            foreach (var pg in pages)
-                foreach (var t in pg.Texts)
-                    foreach (var r in RunsOf(t))
-                        if (string.Equals(r.Font, fontName, StringComparison.OrdinalIgnoreCase))
-                            foreach (var c in r.Text)
-                                chars.Add(c);
+        // SubsetFont and create PDF font resources (reusing cached TrueTypeFont)
+        var fontObjectsList = new List<PdfFontResource>();
+        var fontKeyToResource = new Dictionary<string, PdfFontResource>(StringComparer.OrdinalIgnoreCase);
 
-            var ttfBytes = FontSubsetter.SubsetFont(fontName, chars);
-            if (ttfBytes != null)
+        foreach (var kv in fontAssignments)
+        {
+            var resFont = kv.Value.Resolved;
+            var subsetInfo = FontSubsetter.CreateSubset(resFont, kv.Value.CodePoints, GetTtf(resFont));
+            if (subsetInfo != null)
             {
-                var widths = FontSubsetter.GetGlyphWidths(fontName, chars);
                 var res = new PdfFontResource
                 {
-                    Name = fontName,
                     ResName = $"F{fontObjectsList.Count + 1}",
+                    FontKey = kv.Key,
                     TtfId = nextObjId++,
                     DescriptorId = nextObjId++,
-                    WidthsId = nextObjId++,
-                    FontId = nextObjId++,
-                    TtfBytes = ttfBytes,
-                    Widths = widths
+                    CidFontId = nextObjId++,
+                    ToUnicodeId = nextObjId++,
+                    Type0FontId = nextObjId++,
+                    Subset = subsetInfo
                 };
                 fontObjectsList.Add(res);
-                fontMap[fontName] = res.FontId;
-            }
-            else
-            {
-                // Fallback to Helvetica
-                fontMap[fontName] = 4;
+                fontKeyToResource[kv.Key] = res;
             }
         }
 
@@ -238,36 +403,113 @@ public static class PdfExporter
         BeginObj();
         WriteAscii("3 0 obj\n<< /Type /ExtGState /CA 0.35 /ca 0.35 >>\nendobj\n");
 
-        // Helvetica fallback
+        // Helvetica fallback (Font 4)
         BeginObj();
         WriteAscii("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n");
 
-        // Write custom TTF font objects
-        foreach (var f in fontObjectsList)
+        static string MakeSubsetTag(int index)
         {
-            byte[] compTtf = Deflate(f.TtfBytes);
+            uint v = (uint)(((long)index * 19937L + 17576321L) % 308915776L);
+            char[] chars = new char[6];
+            for (int c = 5; c >= 0; c--)
+            {
+                chars[c] = (char)('A' + (v % 26));
+                v /= 26;
+            }
+            return new string(chars);
+        }
+
+        static string SanitizePdfName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "CustomFont";
+            var sbName = new StringBuilder(s.Length);
+            foreach (char c in s)
+            {
+                if (c > 32 && c < 127 && c is not ('(' or ')' or '<' or '>' or '[' or ']' or '{' or '}' or '/' or '%' or '#'))
+                    sbName.Append(c);
+            }
+            return sbName.Length > 0 ? sbName.ToString() : "CustomFont";
+        }
+
+        // Write custom Type0 font objects
+        for (int fontIdx = 0; fontIdx < fontObjectsList.Count; fontIdx++)
+        {
+            var f = fontObjectsList[fontIdx];
+            byte[] compTtf = Deflate(f.Subset.FontBytes);
+            // 1. TTF Stream
             BeginObj();
-            WriteAscii($"{f.TtfId} 0 obj\n<< /Length {compTtf.Length} /Length1 {f.TtfBytes.Length} /Filter /FlateDecode >>\nstream\n");
+            WriteAscii($"{f.TtfId} 0 obj\n<< /Length {compTtf.Length} /Length1 {f.Subset.FontBytes.Length} /Filter /FlateDecode >>\nstream\n");
             ms.Write(compTtf, 0, compTtf.Length);
             WriteAscii("\nendstream\nendobj\n");
 
+            // 2. FontDescriptor
+            string psName = $"{MakeSubsetTag(fontIdx)}+{SanitizePdfName(f.Subset.PostScriptName)}";
+            int flags = f.Subset.IsSymbolic ? 4 : 32;
+            if (f.Subset.IsFixedPitch) flags |= 1;
+            if (f.Subset.IsItalic) flags |= 64;
             BeginObj();
-            WriteAscii($"{f.DescriptorId} 0 obj\n<< /Type /FontDescriptor /FontName /{f.Name.Replace(" ", "")} /Flags 32 /FontBBox [-1000 -1000 2000 2000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 800 /StemV 80 /FontFile2 {f.TtfId} 0 R >>\nendobj\n");
+            WriteAscii(
+                $"{f.DescriptorId} 0 obj\n<< /Type /FontDescriptor /FontName /{psName} /Flags {flags} " +
+                $"/FontBBox [{f.Subset.FontBBox[0]} {f.Subset.FontBBox[1]} {f.Subset.FontBBox[2]} {f.Subset.FontBBox[3]}] " +
+                $"/ItalicAngle {f.Subset.ItalicAngle} /Ascent {f.Subset.Ascent} /Descent {f.Subset.Descent} " +
+                $"/CapHeight {f.Subset.CapHeight} /StemV 80 /FontFile2 {f.TtfId} 0 R >>\nendobj\n");
 
+            // 3. CIDFontType2 with /DW and /W array
             var wsb = new StringBuilder();
-            wsb.Append("[ ");
-            for (int charCode = 32; charCode <= 255; charCode++)
+            wsb.Append("[ 0 [ ");
+            for (ushort gid = 0; gid < f.Subset.GidToWidth.Count; gid++)
             {
-                char c = (char)charCode;
-                int wVal = f.Widths.TryGetValue(c, out int width) ? width : 600;
-                wsb.Append(wVal).Append(' ');
+                int w = f.Subset.GidToWidth.TryGetValue(gid, out var width) ? width : 600;
+                wsb.Append(w).Append(' ');
             }
-            wsb.Append("]");
-            BeginObj();
-            WriteAscii($"{f.WidthsId} 0 obj\n{wsb}\nendobj\n");
+            wsb.Append("] ]");
 
             BeginObj();
-            WriteAscii($"{f.FontId} 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /{f.Name.Replace(" ", "")} /FirstChar 32 /LastChar 255 /Widths {f.WidthsId} 0 R /FontDescriptor {f.DescriptorId} 0 R /Encoding /WinAnsiEncoding >>\nendobj\n");
+            WriteAscii(
+                $"{f.CidFontId} 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{psName} " +
+                "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> " +
+                $"/FontDescriptor {f.DescriptorId} 0 R /CIDToGIDMap /Identity /DW 1000 /W {wsb} >>\nendobj\n");
+
+            // 4. ToUnicode CMap
+            var cmapSb = new StringBuilder();
+            cmapSb.Append("/CIDInit /ProcSet findresource begin\n")
+                  .Append("12 dict begin\n")
+                  .Append("begincmap\n")
+                  .Append("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
+                  .Append("/CMapName /Custom-ToUnicode def\n")
+                  .Append("/CMapType 2 def\n")
+                  .Append("1 begincodespacerange\n")
+                  .Append("<0000> <FFFF>\n")
+                  .Append("endcodespacerange\n");
+
+            var mappings = f.Subset.GidToUnicodeHex.OrderBy(m => m.Key).ToList();
+            for (int chunk = 0; chunk < mappings.Count; chunk += 100)
+            {
+                int count = Math.Min(100, mappings.Count - chunk);
+                cmapSb.Append($"{count} beginbfchar\n");
+                for (int m = 0; m < count; m++)
+                {
+                    var item = mappings[chunk + m];
+                    cmapSb.Append($"<{item.Key:X4}> <{item.Value}>\n");
+                }
+                cmapSb.Append("endbfchar\n");
+            }
+            cmapSb.Append("endcmap\n")
+                  .Append("CMapName currentdict /CMap defineresource pop\n")
+                  .Append("end\nend\n");
+
+            byte[] cmapBytes = Encoding.ASCII.GetBytes(cmapSb.ToString());
+            byte[] compCmap = Deflate(cmapBytes);
+            BeginObj();
+            WriteAscii($"{f.ToUnicodeId} 0 obj\n<< /Length {compCmap.Length} /Filter /FlateDecode >>\nstream\n");
+            ms.Write(compCmap, 0, compCmap.Length);
+            WriteAscii("\nendstream\nendobj\n");
+
+            // 5. Type0 Font Dictionary
+            BeginObj();
+            WriteAscii(
+                $"{f.Type0FontId} 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /{psName} " +
+                $"/Encoding /Identity-H /DescendantFonts [{f.CidFontId} 0 R] /ToUnicode {f.ToUnicodeId} 0 R >>\nendobj\n");
         }
 
         // Write pages
@@ -284,7 +526,7 @@ public static class PdfExporter
             fontResList.Append("/F0 4 0 R ");
             foreach (var f in fontObjectsList)
             {
-                fontResList.Append($"/{f.ResName} {f.FontId} 0 R ");
+                fontResList.Append($"/{f.ResName} {f.Type0FontId} 0 R ");
             }
 
             BeginObj();
@@ -303,11 +545,20 @@ public static class PdfExporter
             sb.Append($"0 0 {Num(wPt)} {Num(hPt)} re f\n");
             sb.Append("1 J 1 j\n");
 
+            // Dots: smooth round dots using 4 cubic Béziers
             foreach (var d in pg.Dots)
             {
                 sb.Append(Rgb(d.Color, "rg")).Append('\n');
+                double cx = (d.X - pg.OffsetX) * k;
+                double cy = hPt - (d.Y - pg.OffsetY) * k;
                 double r = d.R * k;
-                sb.Append($"{Num((d.X - pg.OffsetX) * k - r)} {Num(hPt - (d.Y - pg.OffsetY) * k - r)} {Num(r * 2)} {Num(r * 2)} re f\n");
+                double c = r * 0.5522847498;
+                sb.Append($"{Num(cx + r)} {Num(cy)} m ")
+                  .Append($"{Num(cx + r)} {Num(cy + c)} {Num(cx + c)} {Num(cy + r)} {Num(cx)} {Num(cy + r)} c ")
+                  .Append($"{Num(cx - c)} {Num(cy + r)} {Num(cx - r)} {Num(cy + c)} {Num(cx - r)} {Num(cy)} c ")
+                  .Append($"{Num(cx - r)} {Num(cy - c)} {Num(cx - c)} {Num(cy - r)} {Num(cx)} {Num(cy - r)} c ")
+                  .Append($"{Num(cx + c)} {Num(cy - r)} {Num(cx + r)} {Num(cy - c)} {Num(cx + r)} {Num(cy)} c ")
+                  .Append("f\n");
             }
 
             for (int j = 0; j < pg.Images.Count; j++)
@@ -356,9 +607,38 @@ public static class PdfExporter
                 var runs = RunsOf(t).ToList();
                 if (runs.All(r => string.IsNullOrWhiteSpace(r.Text))) continue;
 
-                // One BT block per line with Tm set once: each Tj advances the text
-                // matrix by its own string's width, so runs of differing size follow
-                // one another correctly without us measuring anything.
+                // Gather sub-chunks for all runs first so a line with only skipped control chars emits no empty BT..ET
+                var runChunks = new List<(PdfVectorTextRun Run, ResolvedFont? Resolved, List<(PdfFontResource? FontRes, List<int> CodePoints)> Chunks)>();
+                foreach (var r in runs)
+                {
+                    if (string.IsNullOrEmpty(r.Text)) continue;
+                    var resolved = GetResolved(r.Font, r.Bold, r.Italic);
+                    var subChunks = new List<(PdfFontResource? FontRes, List<int> CodePoints)>();
+                    PdfFontResource? curRes = null;
+                    List<int>? curCps = null;
+
+                    ResolveRunChars(r, countFallbacks: false, (target, cp) =>
+                    {
+                        PdfFontResource? fRes = null;
+                        if (target != null) fontKeyToResource.TryGetValue(FontResKey(target), out fRes);
+
+                        if (fRes != curRes || curCps == null)
+                        {
+                            curCps = new List<int>();
+                            curRes = fRes;
+                            subChunks.Add((curRes, curCps));
+                        }
+                        curCps.Add(cp);
+                    });
+
+                    if (subChunks.Count > 0) runChunks.Add((r, resolved, subChunks));
+                }
+                if (runChunks.Count == 0) continue;
+
+                // One BT block per line: each Tj advances the text matrix by its own
+                // string's width, so runs of differing size follow one another along
+                // the baseline without us measuring anything (mid-line Tm switches only
+                // when synthetic oblique turns on or off).
                 //
                 // Tm's first column is the direction the line RUNS in, so putting
                 // the angle here turns the baseline itself - every Tj after it
@@ -370,63 +650,159 @@ public static class PdfExporter
                 var anchor = TurnWorld(t.X, t.Y, t.CentreX, t.CentreY, t.Angle);
                 sb.Append("BT ").Append(Rgb(t.Color, "rg")).Append(' ')
                   .Append(Rgb(t.Color, "RG")).Append(' ');
-                if (Math.Abs(t.Angle) < 0.01)
+
+                double angRad = t.Angle * Math.PI / 180.0;
+                double cosR = Math.Cos(angRad), sinR = Math.Sin(angRad);
+
+                void SetTm(double xPt, double yPt, bool oblique)
                 {
-                    sb.Append($"1 0 0 1 {X(anchor.X)} {Y(anchor.Y)} Tm\n");
-                }
-                else
-                {
-                    // Negated for the y-flip, exactly as the image matrix above.
-                    double r = t.Angle * Math.PI / 180.0;
-                    sb.Append($"{NumM(Math.Cos(r))} {NumM(-Math.Sin(r))} " +
-                              $"{NumM(Math.Sin(r))} {NumM(Math.Cos(r))} " +
-                              $"{X(anchor.X)} {Y(anchor.Y)} Tm\n");
+                    if (!oblique)
+                    {
+                        if (Math.Abs(t.Angle) < 0.01)
+                            sb.Append($"1 0 0 1 {Num(xPt)} {Num(yPt)} Tm\n");
+                        else
+                            // Negated for the y-flip, exactly as the image matrix above.
+                            sb.Append($"{NumM(cosR)} {NumM(-sinR)} {NumM(sinR)} {NumM(cosR)} {Num(xPt)} {Num(yPt)} Tm\n");
+                    }
+                    else
+                    {
+                        // 12 degree synthetic oblique skew: tan(12 deg) ~ 0.212557
+                        const double slant = 0.212557;
+                        if (Math.Abs(t.Angle) < 0.01)
+                        {
+                            sb.Append($"1 0 {NumM(slant)} 1 {Num(xPt)} {Num(yPt)} Tm\n");
+                        }
+                        else
+                        {
+                            // Slant combined with rotation: S * R
+                            double a = cosR;
+                            double b = -sinR;
+                            double c = sinR + slant * cosR;
+                            double d = cosR - slant * sinR;
+                            sb.Append($"{NumM(a)} {NumM(b)} {NumM(c)} {NumM(d)} {Num(xPt)} {Num(yPt)} Tm\n");
+                        }
+                    }
                 }
 
                 // 43.3: the line's colour opens the block and every run that names
                 // one of its own switches it. A run that names none never emits an
                 // operator at all, so a page of uncoloured boxes produces the same
-                // content stream it did before per-run colour existed - byte for
-                // byte, which is what the round-trip's default-path check measures.
+                // content stream it did before per-run colour existed.
+                double startXPt = (anchor.X - pg.OffsetX) * k;
+                double startYPt = hPt - (anchor.Y - pg.OffsetY) * k;
+                bool tmSet = false;
                 bool boldOn = false;
+                double curBoldStrokeW = -1;
+                bool curOblique = false;
                 string curColour = t.Color;
-                foreach (var r in runs)
+                double cumWidthPt = 0;
+
+                foreach (var (r, resolved, subChunks) in runChunks)
                 {
-                    if (r.Text.Length == 0) continue;
-                    string fRes = "F0";
-                    if (!string.IsNullOrEmpty(r.Font) && fontMap.TryGetValue(r.Font, out int fId))
+                    foreach (var (fRes, cps) in subChunks)
                     {
-                        var matching = fontObjectsList.FirstOrDefault(x => x.FontId == fId);
-                        if (matching != null) fRes = matching.ResName;
-                    }
+                        bool needSynthBold = fRes?.Subset.IsSyntheticBold ?? (resolved?.IsSyntheticBold ?? false);
+                        bool needSynthItalic = fRes?.Subset.IsSyntheticItalic ?? (resolved?.IsSyntheticItalic ?? false);
 
-                    // FontSubsetter maps a family to a single file, so there is no bold
-                    // face to switch to; stroke the fill instead. Glyph advances come
-                    // from /Widths either way, so the run flow is unchanged.
-                    if (r.Bold != boldOn)
-                    {
-                        sb.Append(r.Bold ? $"{Num(r.Size * k * 0.03)} w 2 Tr\n" : "0 Tr\n");
-                        boldOn = r.Bold;
-                    }
+                        if (!tmSet || needSynthItalic != curOblique)
+                        {
+                            // Initial Tm at line start, or matrix switch mid-line
+                            double curXPt = startXPt + cumWidthPt * cosR;
+                            double curYPt = startYPt - cumWidthPt * sinR;
+                            SetTm(curXPt, curYPt, needSynthItalic);
+                            curOblique = needSynthItalic;
+                            tmSet = true;
+                        }
 
-                    string wantColour = r.Colour ?? t.Color;
-                    if (!string.Equals(wantColour, curColour, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // RG as well as rg: a bold run is drawn 2 Tr, fill AND stroke,
-                        // so a run that set only the fill would come out outlined in
-                        // the previous run's colour.
-                        sb.Append(Rgb(wantColour, "rg")).Append(' ')
-                          .Append(Rgb(wantColour, "RG")).Append('\n');
-                        curColour = wantColour;
+                        // Only fonts without a dedicated bold file (e.g. Cambria Math) use synthetic stroke bold.
+                        if (needSynthBold)
+                        {
+                            double wantW = r.Size * k * 0.03;
+                            if (!boldOn || Math.Abs(wantW - curBoldStrokeW) > 1e-4)
+                            {
+                                sb.Append(Num(wantW)).Append(" w");
+                                if (!boldOn) sb.Append(" 2 Tr");
+                                sb.Append('\n');
+                                boldOn = true;
+                                curBoldStrokeW = wantW;
+                            }
+                        }
+                        else if (boldOn)
+                        {
+                            sb.Append("0 Tr\n");
+                            boldOn = false;
+                            curBoldStrokeW = -1;
+                        }
+
+                        string wantColour = r.Colour ?? t.Color;
+                        if (!string.Equals(wantColour, curColour, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // RG as well as rg: a bold run is drawn 2 Tr, fill AND stroke,
+                            // so a run that set only the fill would come out outlined in
+                            // the previous run's colour.
+                            sb.Append(Rgb(wantColour, "rg")).Append(' ')
+                              .Append(Rgb(wantColour, "RG")).Append('\n');
+                            curColour = wantColour;
+                        }
+
+                        string fontTag = fRes != null ? fRes.ResName : "F0";
+                        sb.Append($"/{fontTag} ").Append(Num(r.Size * k)).Append(" Tf ");
+
+                        if (fRes != null)
+                        {
+                            // Type0 font: emit glyph IDs as hex string <GID1GID2...>
+                            var hexSb = new StringBuilder();
+                            hexSb.Append('<');
+                            foreach (var cp in cps)
+                            {
+                                ushort gid = fRes.Subset.CodePointToGid.TryGetValue(cp, out var g) ? g : (ushort)0;
+                                hexSb.Append($"{gid:X4}");
+                                int w = fRes.Subset.GidToWidth.TryGetValue(gid, out var width) ? width : 600;
+                                cumWidthPt += (w / 1000.0) * (r.Size * k);
+                            }
+                            hexSb.Append("> Tj\n");
+                            sb.Append(hexSb);
+                        }
+                        else
+                        {
+                            // Helvetica fallback: emit invisible-kept-on-copy code points as zero-advance ActualText spans
+                            var textSb = new StringBuilder();
+                            var actualHexSb = new StringBuilder();
+                            void FlushHelveticaText()
+                            {
+                                if (textSb.Length == 0) return;
+                                sb.Append('(').Append(EscapePdfText(textSb.ToString())).Append(") Tj\n");
+                                textSb.Clear();
+                            }
+                            void FlushHelveticaActualText()
+                            {
+                                if (actualHexSb.Length == 0) return;
+                                sb.Append("/Span << /ActualText <FEFF").Append(actualHexSb).Append("> >> BDC () Tj EMC\n");
+                                actualHexSb.Clear();
+                            }
+                            foreach (var cp in cps)
+                            {
+                                if (FontSubsetter.IsInvisibleKeepOnCopy(cp))
+                                {
+                                    FlushHelveticaText();
+                                    actualHexSb.Append(FontSubsetter.ToUtf16Hex(cp));
+                                    continue;
+                                }
+                                FlushHelveticaActualText();
+                                textSb.Append(cp > 255 ? '?' : (char)cp);
+                                cumWidthPt += 0.6 * (r.Size * k);
+                            }
+                            FlushHelveticaText();
+                            FlushHelveticaActualText();
+                        }
                     }
-                    sb.Append($"/{fRes} ").Append(Num(r.Size * k)).Append(" Tf (")
-                      .Append(EscapePdfText(r.Text)).Append(") Tj\n");
                 }
+
                 if (boldOn) sb.Append("0 Tr\n");
                 sb.Append("ET\n");
             }
 
-            byte[] raw = Encoding.ASCII.GetBytes(sb.ToString());
+            byte[] raw = Encoding.Latin1.GetBytes(sb.ToString());
             byte[] compressed = Deflate(raw);
             BeginObj();
             WriteAscii($"{contentIds[i]} 0 obj\n<< /Length {compressed.Length} /Filter /FlateDecode >>\nstream\n");
@@ -457,7 +833,7 @@ public static class PdfExporter
         return ms.ToArray();
     }
 
-    private static string EscapePdfText(string s)
+    public static string EscapePdfText(string s)
     {
         var sb = new StringBuilder(s.Length);
         foreach (var c in s)
