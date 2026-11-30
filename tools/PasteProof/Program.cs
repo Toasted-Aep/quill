@@ -2011,7 +2011,11 @@ Pin("the one inserter (59.19): the text and the RTF read, then ForText and ONE B
     "await Surface.WhenBoxLoadedAsync(target);",
     "var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf, _library.DefaultFont, _library.DefaultFontSize);",
     "if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);",
-    "else if (done == BoxPasteOutcome.Nothing) ShowStatus(\"Could not paste that text.\");");
+    "else if (done == BoxPasteOutcome.Nothing) ShowProblem(\"Could not paste that text.\");");
+Pin("paste-text failure lines use ShowProblem, not ShowStatus (both null-text new-box abort and BoxPasteOutcome.Nothing)",
+    mw, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)",
+    "if (newBoxAt != null) ShowProblem(\"Could not paste that text.\");",
+    "else if (done == BoxPasteOutcome.Nothing) ShowProblem(\"Could not paste that text.\");");
 // Round 6 (59.42, run 29 step 16): a box a paste just made has not been through
 // its template; the text goes in after its Loaded, as an existing box's does.
 // ORDER is the pin: the wait is between making the box and inserting.
@@ -2043,7 +2047,8 @@ Pin("(round 6, 59.42; round 7) the box is taken off through PAGE HISTORY - Undo,
     "canRedo = pb.Box.Document.CanRedo();",
     "UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);",
     "if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;",
-    "_afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;", "Undo();",
+    "_afterUndoFlush = () =>", "undid = true;", "_pasteBorn = null;", "pb.Text.Rtf = pb.PastedRtf;", "Undo();",
+    "if (!undid) return;",
     "if (!TakeKeyboardForSurface())");
 // Round 7 (the round 6 review's M8): the 'empty' line is pinned, and the two
 // readings a mutant would use instead - a zero length, which an emptied
@@ -2161,7 +2166,7 @@ Fingerprint("the canvas menu's Paste", mw, ctxSig,
     "ForContextMenu NewBoxAt ReadWithRetryAsync ReclaimMenuBox ShowProblem ShowStatus WaitForCopyAsync awaitPasteImageAsync awaitPasteTextIntoBoxAsync awaitPasteTextIntoBoxAsync if if privateasyncvoidContextPaste switch",
     ("box", 5), ("world", 3), ("clip", 5), ("read", 3), ("CopyIsLanding", 1));
 Fingerprint("the one inserter", mw, insSig,
-    "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert IsLiveTextBox MaterializePendingText NotePastedNewBox ShowStatus ShowStatus ShowStatus SpawnTextBoxAt WhenBoxLoadedAsync elseif if if if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
+    "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert IsLiveTextBox MaterializePendingText NotePastedNewBox ShowProblem ShowProblem ShowStatus SpawnTextBoxAt WhenBoxLoadedAsync elseif if if if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
     ("target", 8), ("done", 4), ("newBoxAt", 3), ("madeHere", 3));
 Fingerprint("every image answer", mw, imgSig,
     "AsRandomAccessStream CanCreateOnActiveLayer Combine Combine Contains CreateAsync CreateAsync CreateDirectory FlushAsync GetBitmapAsync GetContent "

@@ -9364,13 +9364,19 @@ public sealed class InkSurface : UserControl
         catch { return; }
         bool creationOnTop = UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);
         if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;
-        _pasteBorn = null;
+        bool undid = false;
         try
         {
-            _afterUndoFlush = () => pb.Text.Rtf = pb.PastedRtf;
+            _afterUndoFlush = () =>
+            {
+                undid = true;
+                _pasteBorn = null;
+                pb.Text.Rtf = pb.PastedRtf;
+            };
             Undo();
         }
         finally { _afterUndoFlush = null; }
+        if (!undid) return;
         // The box had the keyboard and is gone: the surface takes it, so the
         // next Ctrl+Z / Ctrl+Y reach the page history (the ruling's second
         // press) and not a rebuilt box WinUI focused (MainWindow's accelerators

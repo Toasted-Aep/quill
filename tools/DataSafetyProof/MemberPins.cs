@@ -1078,5 +1078,40 @@ internal static class MemberPins
             try { ApplyAccentLive(ColorUtil.Parse(_curNb.Color)); } catch { }
     }
 """, true),
+        new FragmentPin("InkSurface.RemovePastedBoxIfUndone (clears _pasteBorn only once Undo passes the guarded flush; returns early without taking keyboard if Undo aborted)", "src/Quill/Controls/InkSurface.cs", "private void RemovePastedBoxIfUndone(PasteBorn pb)", """
+        if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;
+        bool undid = false;
+        try
+        {
+            _afterUndoFlush = () =>
+            {
+                undid = true;
+                _pasteBorn = null;
+                pb.Text.Rtf = pb.PastedRtf;
+            };
+            Undo();
+        }
+        finally { _afterUndoFlush = null; }
+        if (!undid) return;
+""", false),
+        new FragmentPin("MainWindow.ReportDeleteFailed (clears any armed Leave-anyway token when a delete aborts)", "src/Quill/MainWindow.xaml.cs", "private void ReportDeleteFailed(string name)", """
+    private void ReportDeleteFailed(string name)
+    {
+        _textFlushNotice.ClearDepartureTokens();
+        ShowProblem($"“{name}” was NOT deleted: the trash could not be written " +
+                    $"({LibraryStore.TrashError ?? "unknown error"}). Nothing was removed.");
+    }
+""", true),
+        new FragmentPin("MainWindow.ImportPdf_Click (clears any armed Leave-anyway token when 0 pages import or import throws)", "src/Quill/MainWindow.xaml.cs", "private async void ImportPdf_Click(object sender, RoutedEventArgs e)", """
+            if (sec.Pages.Count > 0) SwitchToPageInternal(_curNb, sec, sec.Pages[0]);
+            else _textFlushNotice.ClearDepartureTokens();
+            ShowStatus($"Imported {sec.Pages.Count} PDF pages into “{sec.Name}” — ink over them freely.");
+        }
+        catch
+        {
+            _textFlushNotice.ClearDepartureTokens();
+            ShowProblem("Couldn't import that PDF.");
+        }
+""", false),
     };
 }
