@@ -76,6 +76,9 @@
   <data name="Status.StorageUpdated" xml:space="preserve">
     <value>Storage folder updated — notebooks now sync from here.</value>
   </data>
+  <data name="Status.StorageOpenElsewhere" xml:space="preserve">
+    <value>That storage folder is already open in another Quill window. Nothing was changed.</value>
+  </data>
   <data name="Status.TextFlushFailed" xml:space="preserve">
     <value>Some text on this page could not be saved. Everything else was saved.</value>
   </data>

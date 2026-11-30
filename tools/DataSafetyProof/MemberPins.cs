@@ -167,9 +167,10 @@ internal static class MemberPins
             work => DispatcherQueue.TryEnqueue(() => work()));
     }
 """),
-        new Pin("MainWindow constructor: the Closed handler (commit the recording, then save)", "src/Quill/MainWindow.xaml.cs", "Closed += (_, _) =>\n        {\n            _windowClosing = true;", """
+        new Pin("MainWindow constructor: the Closed handler (commit the recording, then save)", "src/Quill/MainWindow.xaml.cs", "Closed += (_, _) =>\n        {\n            SingleInstanceClosingBegins();", """
         Closed += (_, _) =>
         {
+            SingleInstanceClosingBegins();   // audit finding 9: a second launch now waits for the flush
             _windowClosing = true;
             _closingOrSessionEnd = true;
             _statusQueue.Clear();
@@ -180,6 +181,7 @@ internal static class MemberPins
             Surface.FlushPaint();
             LibraryStore.Flush();
             try { LibraryStore.WriteInFlightChanged -= OnLibraryWriteInFlight; _sessionEnd?.Dispose(); } catch { }
+            SingleInstanceClosingEnds();     // only now may another Quill claim this library
         };
 """),
         new Pin("MainWindow constructor: the RootGrid.Loaded handler (installs the session-end hook)", "src/Quill/MainWindow.xaml.cs", "RootGrid.Loaded += (_, _) =>\n        {\n            if (_sessionEnd != null) return;", """
@@ -226,6 +228,9 @@ internal static class MemberPins
         LibraryStore.EnableSaving();    // the single point where writing becomes legal
         if (swept) LibraryStore.Save(_library);   // the record that the sweep is done must reach the disk
         FinishStartup();
+
+        if (SingleInstance.TakeStartupWarning() is { } siWarning)
+            LibraryStore.LogNote(siWarning);
 
         // Data-safety wave A: say so when a recording was re-attached (finding 11)
         // or a backup was opened (finding 17). The status line is the quick word;
@@ -1209,6 +1214,13 @@ internal static class MemberPins
         {
             var f = await PickFolderAsync();
             if (f == null) return;
+            // Audit finding 9: a library another Quill window has open is refused, and
+            // nothing is written, copied or created.
+            if (!SingleInstance.MaySwitchTo(f))
+            {
+                ShowStatus(Loc.T(Quill.Services.SingleInstancePolicy.FolderOpenElsewhereKey));
+                return;
+            }
             // Audit 20.10: if a text flush throws, log it and still save into the new folder.
             // Healthy boxes still flush; notify once per page after the save when not closing.
             var pageId = _curPage?.Id ?? Guid.Empty;
@@ -1218,6 +1230,7 @@ internal static class MemberPins
                 () => LibraryStore.SetDataFolder(f, _library),
                 ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed before changing storage folder: {ex.GetType().Name}: {ex.Message}"),
                 ok => flushOk = ok);
+            SingleInstance.Rekey(LibraryStore.Dir);
             folderText.Text = LibraryStore.Dir;
             NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
             try { ReportStorageProblems(); } catch { }

@@ -381,6 +381,7 @@ public sealed partial class MainWindow : Window
         // seconds but can never stop the save that follows it.
         Closed += (_, _) =>
         {
+            SingleInstanceClosingBegins();   // audit finding 9: a second launch now waits for the flush
             _windowClosing = true;
             _closingOrSessionEnd = true;
             _statusQueue.Clear();
@@ -391,6 +392,7 @@ public sealed partial class MainWindow : Window
             Surface.FlushPaint();
             LibraryStore.Flush();
             try { LibraryStore.WriteInFlightChanged -= OnLibraryWriteInFlight; _sessionEnd?.Dispose(); } catch { }
+            SingleInstanceClosingEnds();     // only now may another Quill claim this library
         };
         // Audit 20.10 round 4b (L3): ask before any save, recording stop or teardown
         // when closing via Alt+F4, taskbar close, system menu or WM_CLOSE.
@@ -654,6 +656,9 @@ public sealed partial class MainWindow : Window
         LibraryStore.EnableSaving();    // the single point where writing becomes legal
         if (swept) LibraryStore.Save(_library);   // the record that the sweep is done must reach the disk
         FinishStartup();
+
+        if (SingleInstance.TakeStartupWarning() is { } siWarning)
+            LibraryStore.LogNote(siWarning);
 
         // Data-safety wave A: say so when a recording was re-attached (finding 11)
         // or a backup was opened (finding 17). The status line is the quick word;
@@ -7002,6 +7007,13 @@ public sealed partial class MainWindow : Window
         {
             var f = await PickFolderAsync();
             if (f == null) return;
+            // Audit finding 9: a library another Quill window has open is refused, and
+            // nothing is written, copied or created.
+            if (!SingleInstance.MaySwitchTo(f))
+            {
+                ShowStatus(Loc.T(Quill.Services.SingleInstancePolicy.FolderOpenElsewhereKey));
+                return;
+            }
             // Audit 20.10: if a text flush throws, log it and still save into the new folder.
             // Healthy boxes still flush; notify once per page after the save when not closing.
             var pageId = _curPage?.Id ?? Guid.Empty;
@@ -7011,6 +7023,7 @@ public sealed partial class MainWindow : Window
                 () => LibraryStore.SetDataFolder(f, _library),
                 ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed before changing storage folder: {ex.GetType().Name}: {ex.Message}"),
                 ok => flushOk = ok);
+            SingleInstance.Rekey(LibraryStore.Dir);
             folderText.Text = LibraryStore.Dir;
             NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
             try { ReportStorageProblems(); } catch { }
