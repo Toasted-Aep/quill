@@ -35,7 +35,7 @@ namespace Quill.Models;
 /// (18.10). That is the price of an int, and the int is worth it: this key rides
 /// on every stroke, shape and text box in the library, where a Guid would cost
 /// 36 characters apiece on a file that is rewritten whole every 1.5 seconds.</para></summary>
-public class Layer
+public class Layer : Quill.Models.KeepsUnknownFields
 {
     /// <summary>Stable identity for the life of the page. 0 is the BASE layer -
     /// the one an absent <see cref="PenStroke.LayerKey"/> means, and therefore

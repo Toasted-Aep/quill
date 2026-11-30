@@ -1,6 +1,36 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Quill.Models;
+
+/// <summary>Round 5 (OWNER RULING 2026-11-04): Quill keeps every field of library.json that it does not recognise when it saves, so a
+/// field a LATER build adds survives an OLDER build opening and saving the file (the owner's Quill (Release) shortcut goes stale as
+/// main moves; before this an older build silently dropped what it did not know, KeptOffTakes included).
+///
+/// <para>System.Text.Json collects the unknown members of an object into <see cref="ExtensionData"/> when it reads, and writes them
+/// back after the known ones when it saves. The dictionary is null when there is nothing to keep (it is only created when an
+/// unknown field is met), and a null extension dictionary writes nothing, so a library that has no unknown fields is BYTE-IDENTICAL
+/// to one saved before this existed. The members are kept as read (<see cref="JsonElement"/>), never interpreted.</para>
+///
+/// <para><b>Which classes.</b> Every class serialised into library.json (and trash.json) with a handful of instances per library:
+/// Library, Notebook, Section, NotePage, PenStroke, ShapeElement, TextElement, PageComment, KeptOffTake, Layer, PenPreset,
+/// PressureCurve2, ColorPalette, ViewFrame, PerspectiveDef, RecentPage, KeyOverride, and the trash bin and its entries.
+/// <b>NOT StrokePoint</b> (parked: a library has about 1.3 million of them and the field costs 8 bytes each, about 10 MB of the 61 MB
+/// model heap, 16 percent) and not the <c>CanvasPoint</c> struct (two doubles, used by value in geometry).</para>
+///
+/// <para>A copy of an element carries the unknown fields too (<see cref="CopyExtensionData"/>), like every other field but the Id.
+/// A dictionary adopted by <c>LibraryStore.AdoptInPlace</c> is the loaded library's own. A notebook merged in from another library
+/// (<c>LibraryStore.Merge</c>) is cloned through JSON, so its unknown fields come with it; the other library's OWN root fields are
+/// not merged (Merge copies notebooks and folders only).</para></summary>
+public abstract class KeepsUnknownFields
+{
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+
+    /// <summary>A copy of the unknown fields for a clone, or null when there are none.</summary>
+    protected Dictionary<string, JsonElement>? CopyExtensionData() =>
+        ExtensionData == null ? null : new Dictionary<string, JsonElement>(ExtensionData);
+}
 
 public enum PenType
 {
@@ -66,7 +96,7 @@ public class StrokePoint
     public StrokePoint(float x, float y, float pressure) { X = x; Y = y; Pressure = pressure; }
 }
 
-public class PenStroke
+public class PenStroke : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public PenType Pen { get; set; } = PenType.Standard;
@@ -161,11 +191,12 @@ public class PenStroke
     {
         Pen = Pen, Color = Color, Size = Size, Sens = Sens, Opacity = Opacity, Points = pts,
         Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,
-        PressureCurve = PressureCurve != null ? new List<float>(PressureCurve) : null
+        PressureCurve = PressureCurve != null ? new List<float>(PressureCurve) : null,
+        ExtensionData = CopyExtensionData()
     };
 }
 
-public class ShapeElement
+public class ShapeElement : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public ShapeKind Kind { get; set; } = ShapeKind.Rect;
@@ -245,11 +276,12 @@ public class ShapeElement
         TRowH = TRowH != null ? new List<double>(TRowH) : null,
         FillColor = FillColor, BorderColor = BorderColor, BorderWidth = BorderWidth,
         MergeColSpan = MergeColSpan, MergeRowSpan = MergeRowSpan, HeaderRow = HeaderRow,
-        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks
+        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,
+        ExtensionData = CopyExtensionData()
     };
 }
 
-public class TextElement
+public class TextElement : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public double X { get; set; }
@@ -319,7 +351,8 @@ public class TextElement
         TableId = TableId, TableRow = TableRow, TableCol = TableCol,
         FillColor = FillColor, BorderColor = BorderColor, BorderWidth = BorderWidth,
         CellColSpan = CellColSpan, CellRowSpan = CellRowSpan,
-        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks
+        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,
+        ExtensionData = CopyExtensionData()
     };
 
     // The same copy with its CELL IDENTITY cut - and nothing else dropped: the
@@ -348,7 +381,7 @@ public class TextElement
     }
 }
 
-public class PenPreset
+public class PenPreset : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Pen";
@@ -376,7 +409,7 @@ public class PenPreset
 // editable; Bend supplies the curvature that two pinned ends cannot express.
 // Authoring model only — it is baked down to the existing 6-float form before
 // it reaches a stroke, so per-stroke JSON does not grow (library.json is 53 MB).
-public class PressureCurve2
+public class PressureCurve2 : KeepsUnknownFields
 {
     // Output (fraction of full pen width) at input 0. 0 = no ink at zero pressure.
     public float Out0 { get; set; }
@@ -429,7 +462,7 @@ public class PressureCurve2
 /// - and it is enforced in <see cref="Add"/> rather than at the call sites, so a
 /// ninth colour arriving from a future drag-and-drop route cannot quietly make a
 /// strip that the grid has no cells to draw.</para></summary>
-public class ColorPalette
+public class ColorPalette : KeepsUnknownFields
 {
     public const int MaxColors = 8;
 
@@ -449,7 +482,7 @@ public class ColorPalette
     }
 }
 
-public class NotePage
+public class NotePage : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Page";
@@ -574,7 +607,7 @@ public class NotePage
 
 // A pinned note anchored to a spot on the page. Fully useful single-user
 // (self-notes / TODO pins) and rides the future op-log sync for free.
-public class PageComment
+public class PageComment : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? AnchorElementId { get; set; }   // reserved: stroke/shape/text it points at
@@ -586,7 +619,7 @@ public class PageComment
     public bool Resolved { get; set; }
 }
 
-public class Section
+public class Section : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Section";
@@ -596,7 +629,7 @@ public class Section
     public override string ToString() => Name;
 }
 
-public class Notebook
+public class Notebook : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "Notebook";
@@ -623,7 +656,23 @@ public class Notebook
     public override string ToString() => Name;
 }
 
-public class Library
+/// <summary>Data-safety wave A follow-up, round 4 (OWNER RULINGS 2026-10-29): the durable record of a recording that was
+/// KEPT OFF a page. A take whose finish failed or timed out never replaces a recording the page already has; it stays on
+/// disk, unlinked and never deleted, and this entry is what lets the next launch say so ONCE. It is written when the take is
+/// kept off (never inferred from file names), and <see cref="Announced"/> is written only when true, so a library that has
+/// never kept a take off a page is byte-identical to one saved before this field existed.</summary>
+public class KeptOffTake : KeepsUnknownFields
+{
+    /// <summary>The page the take was recorded on.</summary>
+    public Guid PageId { get; set; }
+    /// <summary>The take's file, as the window knew it (an absolute path into the audio folder it was recorded in).</summary>
+    public string File { get; set; } = "";
+    /// <summary>True once the user has been told about this take. Written only when true.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Announced { get; set; }
+}
+
+public class Library : KeepsUnknownFields
 {
     public List<Notebook> Notebooks { get; set; } = new();
     public List<string> Folders { get; set; } = new();   // gallery folders (#16)
@@ -880,6 +929,10 @@ public class Library
     // Gesture bindings as "gesture=command" (the CalcConstants idiom), e.g.
     // "TwoFingerTap=Undo". Empty = every gesture unassigned.
     public List<string> GestureBindings { get; set; } = new();
+    /// <summary>Round 4 (owner rulings 2026-10-29): recordings kept off a page whose finish failed (see <see cref="KeptOffTake"/>).
+    /// NULL until the first one, and null is not written, so an untouched library gains nothing at all.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<KeptOffTake>? KeptOffTakes { get; set; }
 }
 
 // ===========================================================================
@@ -1216,7 +1269,7 @@ public struct CanvasPoint
 /// so this is captured once per page, on the machine the page was created on,
 /// and then travels with the page.</para>
 /// </summary>
-public class ViewFrame
+public class ViewFrame : KeepsUnknownFields
 {
     public double X { get; set; }
     public double Y { get; set; }
@@ -1231,7 +1284,7 @@ public class ViewFrame
     public bool IsUsable => W > 1 && H > 1;
 }
 
-public class PerspectiveDef
+public class PerspectiveDef : KeepsUnknownFields
 {
     // Canvas Y of the horizon line; the 1- and 2-point vanishing points sit on it.
     public double HorizonY { get; set; }
@@ -1258,7 +1311,7 @@ public class PerspectiveDef
 // ===========================================================================
 public enum TrashItemKind { Notebook, Section, Page }
 
-public class TrashEntry
+public class TrashEntry : KeepsUnknownFields
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public TrashItemKind Kind { get; set; } = TrashItemKind.Page;
@@ -1277,7 +1330,7 @@ public class TrashEntry
     public NotePage? Page { get; set; }
 }
 
-public class TrashBin
+public class TrashBin : KeepsUnknownFields
 {
     // Newest first.
     public List<TrashEntry> Items { get; set; } = new();
@@ -1292,7 +1345,7 @@ public class TrashBin
 // Small enough to live in Library: at MaxRecents entries this is a few KB.
 // Names are cached so the gallery can render the row without walking the tree.
 // ===========================================================================
-public class RecentPage
+public class RecentPage : KeepsUnknownFields
 {
     public Guid PageId { get; set; }
     public Guid SectionId { get; set; }
@@ -1312,7 +1365,7 @@ public class RecentPage
 // free of UI types and so a hand-edited settings file with a typo degrades to
 // "unrecognised, fall back to the preset" instead of failing to deserialise.
 // ===========================================================================
-public class KeyOverride
+public class KeyOverride : KeepsUnknownFields
 {
     // Command id from the preset table ("Undo", "ToolPen", ...).
     public string CommandId { get; set; } = "";

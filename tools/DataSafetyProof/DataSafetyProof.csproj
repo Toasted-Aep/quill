@@ -42,6 +42,113 @@
            veilkind      - round 3 (minor 4): the veil takes a parked-copy stop for anything but a parked-copy stop
          SessionEndHook.cs
            hookthread    - round 3 (reviewer minor 3): the real hook no longer refuses a call from another thread
+         LibraryStore.cs, follow-up (owner ruling 2026-10-21, after the merge of wave A)
+           adoptnote       - item 2 (K28c): a refused "Use the newer copy" notes the repairs of a copy that is never loaded
+           corruptoverwrite- item 3: the safety copy of an unparsable library.json replaces an earlier library.json.corrupt (the old File.Copy(..., true))
+           corruptname     - item 3: the safety copy always takes the plain name (so a second one cannot be written)
+           corruptdedupe   - item 3: a file whose bytes are already kept is copied again on every Try again
+           corruptmsg      - item 3: the stop's text does not say a safety copy was made
+           corruptarg      - item 3: the veil is never told a safety copy was made (so it says "Nothing has been changed on disk")
+           corruptreset    - item 3: the safety copy of an earlier load leaks into the next
+         DataSafety.cs, follow-up
+           veilsafety      - item 3: the safety-copy hint is picked when there is NO safety copy
+           titleswap       - item 4: the folder-not-found title is the newer-copy title
+           hintswap        - item 4: the parked-copy hint says the unreadable-copy sentence
+           hintclaim       - item 3: the safety-copy hint claims "Nothing has been changed on disk" again
+           endsave         - item 1: a throwing recording step skips the session-end save and flush
+           endflush        - item 1: a throwing save skips the flush
+           releaseunguarded- item 1: the release of the capture is no longer guarded (the screen run's failure)
+           finishunguarded - item 1: StopAsync / FinishAsync are no longer guarded
+           uiresetgone     - item 1: the recorder UI is not reset after a finalised-then-threw stop
+           takeempty       - item 1: a take with no content is committed
+           taketicks       - item 1: a committed take loses its start tick
+         DataSafety.cs, fix round (the follow-up review; stopnofinal and stopcommitany are retired: they guarded a rule the shipped
+         recorder never reached, because AudioRecorder.StopRecordingAsync never throws)
+           problemleave    - item 1: a take whose stop reported a problem is left instead of committed (the reviewer's X_problem_leave)
+           contentignored  - item 1: the file's content no longer decides: a take with no audio is committed too
+           leaveall        - item 1: a take with audio is never committed at a shutdown
+           sessiondelete   - item 1: a session end deletes the empty placeholder
+           nodiscard       - item 1: an ordinary Stop no longer deletes the empty placeholder
+           finishedlate    - item 2: the outcome of stop-and-finish is no longer handed over before the release
+           nonote          - item 1: the one crash.log line is not written
+         DataSafety.cs, round 3 of the follow-up (owner rulings 2026-10-25)
+           keepoldoff      - item 1: a take whose finish failed or timed out replaces the page's good recording again (the orchestrator default)
+           keepoldalways   - item 1: ANY take, even one whose finish succeeded, is kept off a page that has a recording
+           finishfailedinv - item 1: a finish that failed or timed out is no longer seen as one (only a stop that threw is)
+           nokeepnote      - item 1: the one crash.log line for a kept recording is not written
+           nomarkstopped   - item 2 (K38): the recorder is not marked stopped after a session-end stop (a later close stops it a second time)
+           noforget        - item 2 (K38): a take that is left is not forgotten (a later close decides it again)
+           (unattachedmute and unattachednowarn are retired in round 4: the notice moved from the status line to KeptOffNotice, controls noticemute and noticenowarn)
+         AudioRecorder.cs, round 3
+           recmarkstopped  - item 2 (K38): MarkStoppedAtShutdown leaves the recorder recording
+         DataSafety.cs, NoteModels.cs, AudioRecorder.cs, round 4 of the follow-up (OWNER RULINGS 2026-10-29, the round-3 review's majors and minor 3)
+           norecordcall    - round 4 item 1: RecordingShutdown never tells the window a take was kept off a page (no durable record at a close or a session end)
+           keepnoop        - round 4 item 1: KeptOffNotice.Keep writes nothing (no record is ever made)
+           announceignored - round 4 item 2: the Announced flag is ignored, so a take is announced at every launch
+           marknoop        - round 4 item 2: a shown take is not marked shown (announced again at every launch)
+           nochanged       - round 4 item 2: the window is never told the library changed (the 'shown' flag is never saved)
+           notedupe        - round 4 item 2: the scan re-notes a take that is already recorded, resetting its Announced flag (a killed process's take is announced at every launch)
+           noprune         - round 4: an entry whose file is gone is never pruned
+           keepnoreplace   - round 4: a file name kept off again does not replace its earlier entry (a reused name is not announced as a new take)
+           preparelinked   - round 4: a take the page now links is announced as kept off
+           prepareempty    - round 4: an empty file is announced as a recording
+           noticemute      - round 4 item 1: the next launch says nothing about a kept-off take
+           noticenowarn    - round 4 item 1: the notice no longer says the newer take may be unfinished
+           commitnokeep    - round 4 item 3: an ordinary Stop and a page switch never keep a failed take off a page (K50)
+           commitkeepall   - round 4 item 3: a Stop or a page switch keeps ANY take off a page that has a recording, even one whose finish succeeded
+           commitkeepempty - round 4 item 3: a Stop keeps a failed take off a page whose old recording has no audio
+           scanrecords     - round 4: the scan notes nothing for a take a killed process left beside a recording
+           loadnoprune     - round 4: the load never prunes an entry whose file is gone
+           changedignored  - round 4: the load does not ask the window to save when it noted or pruned a record
+           statusunattached - round 4 item 2: the status line says a newer take again (a line that fades, at every launch)
+           recgenrelease   - round 4 item 4 (K59): the stop worker's cleanup is bound to the recorder again, not to its own recording (the old worker releases the new capture)
+           recpublishdone  - round 4 item 4 (K59): the old worker publishes the outcome of ITS finish into whichever recording is current
+           recpublishfinal - round 4 item 4 (K59): the old worker publishes its final report into whichever recording is current
+           recnogen        - round 4 item 4 (K59): a recording starts without a new generation (a stop cannot tell its recording from the next)
+           recguardoff     - round 4 item 4 (K59): Cleanup clears the recorder's fields whichever recording it was started for
+           announcedalways - round 4 item 2: Announced is written when false (a library with an unannounced record is no longer free of the flag)
+           keptnullwritten - round 4 item 2: an untouched library gains a KeptOffTakes key (no longer byte-identical)
+         NoteModels.cs, DataSafety.cs, LibraryStore.cs, round 5 of the follow-up (OWNER RULINGS 2026-11-04, the round-4 review's majors K61 and K62)
+           extgone         - round 5 item 4: the base class no longer collects unknown fields ([JsonExtensionData] removed): every unknown field is dropped on load
+           extrootgone     - round 5 item 4: Library no longer keeps unknown fields (the root of library.json)
+           extpagegone     - round 5 item 4: NotePage no longer keeps unknown fields
+           extnotebookgone - round 5 item 4: Notebook no longer keeps unknown fields
+           extkeptgone     - round 5 item 4: KeptOffTake no longer keeps unknown fields
+           extnoclone      - round 5 item 4: a duplicated stroke drops the unknown fields of the original
+           extnoshape      - round 5 item 4: a duplicated shape drops the unknown fields of the original
+           extnotext       - round 5 item 4: a duplicated text box drops the unknown fields of the original
+           extshare        - round 5 item 4: a copy shares the original's dictionary of unknown fields instead of copying it
+           k61early        - round 5 item 1 (K61): the take is marked said even when the dialog did not open
+           k61throwmarks   - round 5 item 1 (K61): a dialog that throws counts as shown
+           k61noretry      - round 5 item 1 (K61): a dialog that could not open is never tried again
+           pruneunreach    - round 5 item 3 (S_exists_catch_false): a record whose folder cannot be seen is dropped as if the file were gone
+           resolvenopath   - round 5 item 6 (S_resolve_nopath): the recorded full path is never used, only the file name under this library's audio folder
+           listfirst       - round 5 item 5 (K72): the several-takes notice lists only the first page
+           listnofile      - round 5 item 5 (K72): the several-takes notice lists the pages but not the files
+           decidemany      - round 5 item 2 (K62): a take can be decided by more than one path
+           adoptnoext      - round 5 item 4: AdoptInPlace does not carry the unknown fields onto the window's live library
+         DataSafety.cs, round 6 of the follow-up (review major K74, owner answers 2026-11-08, review minors; forgetnodecide is retired with the dead TakeBook.Forget)
+           launchall       - round 6 item 2: the launch notice ignores the snapshot and lists every unsaid record (a take of this session joins it)
+           launchresnap    - round 6 item 2: the retry looks at the records again and takes a new snapshot each time (a take of this session joins the dialog)
+           launchnosnap    - round 6 item 2: with no snapshot handed in, the notice takes none and lists everything
+           launchsnapempty - round 6 item 2: the snapshot of the launch's records is empty (nothing from before the launch is told)
+           saidonshow      - round 6 item 3: the notice is marked said when its dialog OPENS, not when the user dismisses it (closing Quill with the notice up loses it)
+           goneexists      - round 6 item 4a: a path the system cannot look up (not readable, name too long) counts as confirmed missing
+           gonenostate     - round 6 item 4a: only a file that is PRESENT keeps its record - anything the system cannot tell about is dropped
+           gonenocand      - round 6 item 4a: the same-name lookup in the audio folder is not settled before a record is dropped
+           gonedirpresent  - round 6 item 4a: a folder where the file should be counts as the file (the record is never dropped)
+           foldernodir     - round 6 item 4c (review minor folder_nodir_seen): a path with no folder part counts as a folder that can be seen
+         DataSafety.cs, AudioRecorder.cs, round 7 of the follow-up (review major K75, OWNER RULING 2026-11-10 "stop wins", review minor m4; startflagnone, startflagstuck,
+         recbusyproceed and recbusytrue are re-aimed at the round-7 text)
+           gonenoname      - round 7 minor m4: a record with an empty file name is kept for ever instead of dropped (the reviewer's gone_noname_kept)
+           gonecombine     - round 7 minor m4: a record whose same-name lookup cannot be put together is DROPPED (the reviewer's gone_combine_true)
+         AudioRecorder.cs, round 6
+         AudioRecorder.cs, fix round
+           hascontent_big  - item 3: HasAudioContent needs more than 1,000,000 bytes (the reviewer's X_hascontent_1mb)
+           hascontent_ge   - item 3: an empty placeholder counts as content
+           hascontent_missing - item 3: a file that is not there counts as content (FileInfo throws, the catch says true)
+           recfinishedlate - item 2: the recorder publishes TakeFinalised only after the release
+           recstillrec     - item 2: the recorder still says it is recording after the stop
          DataSafety.cs
            nocap         - finding 10: no maximum delay on the autosave debounce
            sessionend    - finding 10: a CANCELLED session end is acted on
@@ -110,6 +217,71 @@
            r4c_*                 - save-flush round 4c: Carbon's R4_C07/C16/C17/C19/C20/C21/C22 and one-token mutants of the
                                    departure token, the page-aware SameSerious and the all-pages WriteError report
 
+         DataSafety.cs, AudioRecorder.cs, round 8 of the follow-up (OWNER RULING 2026-11-10: ONE per-take state machine; OWNER RULING 2026-11-11: an export does not touch a recording).
+         The round 5-7 controls of the retired TakeBook, wish flag and busy flags (settleforget, settlenodecide, finishfailedcur, tailrunning, tailstart, tailcurrent, tailnull,
+         busybegins, startflagnone, startflagstuck, recbusyproceed, recbusytrue, beginrefuse, wishnoflight, wishnotnoted, wishnoconsume, wishkeep, wishstale, wishnoreset,
+         wishrefusewipes, recstartingproceed, recstartingstuck, recstartingnotset) are RETIRED with the code they changed; preparelinked, listfirst, launchresnap and recstillrec are
+         re-aimed at the round-8 text. The new ones mutate TakeMachine / RecordingTake / TakeView / KeptOffNotice (DataSafety.cs) and AudioRecorder.cs:
+           m8stopagain     - the first stop request no longer joins the later ones: a later request in the Stopping phase starts a SECOND platform stop (audit F1, the blocker)
+           m8firstwins     - a later stop request overwrites the first one's reason and renders again
+           m8beginonce     - the shutdown starts the platform stop without asking whether the take is already stopping (a second stop under a close)
+           m8decidemany    - the take's decision is not guarded: a late stop decides it again (K62)
+           m8stopwins      - a stop requested during a start is forgotten when the start ends (the take records on, OWNER RULING 2026-11-10)
+           m8pressbusy     - a Record press while a stop is requested or running is not refused
+           m8nobusysay     - ...and says nothing
+           m8pressnostop   - a press on a take that is starting or recording does not ask for its stop
+           m8pagevisit     - a USER page switch asks for no stop
+           m8scopeoff      - an export's page visits are treated as user page switches (they stop the recording, OWNER RULING 2026-11-11)
+           m8exportpress   - a Record press during an export begins a take on the page the export is visiting
+           m8scopenoinc    - an export scope holds nothing
+           m8scopedouble   - a scope disposed twice releases an outer one too
+           m8deletenostop  - deleting a page that records does not stop the take first (audit F4a)
+           m8deletenowait  - ...and does not wait for the decision (or its bound)
+           m8abandonwait   - a close does not wait for a start, then gives up on it at the bound
+           m8abandonkeep   - a start abandoned at a shutdown is not recorded as kept off for the next launch
+           m8startedonce   - a start that ended is handled twice (the shutdown's wait and the start's own continuation both stop the take)
+           m8failedfile    - a failed start leaves its header-only file (second audit F11)
+           m8occupied      - a failed start deletes a file that held audio before it began
+           m8truncate      - a failed start whose file cannot be deleted is not emptied
+           m8startclear    - a failed start leaves the machine in the take's phase
+           m8micstop       - the microphone lost does not stop the take (audit F5, OWNER RULING 2026-11-10 item 2)
+           m8micinline     - the lost-microphone stop runs on the platform's thread instead of being posted to the UI
+           m8renderstop    - the Stopping transition renders nothing
+           m8tickalways    - a timer tick renders whatever the phase (the stale tick of the second audit's F8)
+           m8btnstarting   - the Record button says on for a take whose stop was requested during its start
+           m8viewtick      - the view carries no live ink tick
+           m8surface       - the page's playback tick wins over a live take's (second audit F6)
+           m8finishfailed  - the stop's finish failure is not passed to the decision (a failed take replaces the page's good recording)
+           m8keptoffrecord - a take kept off at a stop is not written for the next launch
+           m8shutdowncontent - the shutdown does not look at the file: a take with no audio is committed
+           m8forget        - a take the shutdown leaves is never decided (the machine stays in Stopping)
+           m8offui         - the platform stop runs on the thread that asked for it, the UI thread (audit F12)
+           m8trashfind     - the launch notice does not look in the trash for a kept-off take's page (audit F4b)
+           m8gonetold      - the launch notice skips a kept-off take whose page is gone
+           m8applytick     - a committed take loses its start tick (the ink no longer follows the audio)
+           m8shutdownowns  - the stop's own tail decides a take a close owns (two crash.log lines, an empty placeholder deleted at a session end; skeptic K36, K47)
+           m8shutdownset   - a close does not take the decision of the take it stops
+           m8devlost       - an event of an older or never-live capture stops the live take (AudioRecorder.cs)
+           m8livegen       - the recorder keeps a released capture as the live one (an event of a released capture raises)
+
+         TakeMachine.cs and AudioRecorder.cs, round 9 (the round 8 review: M1, R1, m1-m5; m8pagevisit, m8deletenostop, m8deletenowait, m8micstop and m8micinline are re-aimed at the round-9 text)
+           m9deleteorder   - the one delete road moves the page BEFORE the take is decided (the reviewers' reorder, at the road's core)
+           m9deletepending - a Record press on a page on its way to the trash begins a take (review m1, probe P8)
+           m9deleterelease - the delete-pending state is never released (Record stays dead on those pages)
+           m9samepage      - a visit to the page the take is ON stops the take (review R1)
+           m9samepageui    - the page-switch tail is not told to leave the recorder's UI alone for the take's own page
+           m9micbound      - a microphone-lost stop acts on whatever take is current when it runs (review m2, probe P3)
+           m9latestart     - a start that lands after its take was given up is left running (review m3, probe P2)
+           m9orphanpress   - a Record press begins a second capture while the given-up start is not released (probe P2b)
+           m9orphanset     - a shutdown that gives up on a start does not remember it (probe P2b)
+           m9pathinuse     - the machine accepts a file an earlier take may still write to (review m4, probe P5, the belt)
+           m9pathadd       - a take's file is never reserved (probe P5)
+           m9pathfree      - a take's file stays reserved after its platform stop has returned
+           m9occupiedkeep  - a start refused because its file holds a recording deletes that file (review m4, probe P4)
+           m9decidedown    - the shutdown judges a take that was decided on its own meanwhile (review m5, reviewer mutant rv_m17, without its warning)
+           m9nextinuse     - the name picker hands out the plain name although it is in use (AudioRecorder.cs)
+           m9nextinuse2    - the name picker hands out a numbered name although it is in use (AudioRecorder.cs)
+
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
 
@@ -128,26 +300,41 @@
     <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
+    <MachineSrc>..\..\src\Quill\Services\TakeMachine.cs</MachineSrc>
+    <MachineMut>$(MSBuildProjectDirectory)\obj\mutant\TakeMachine.cs</MachineMut>
     <HookSrc>..\..\src\Quill\Helpers\SessionEndHook.cs</HookSrc>
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
+    <AudioSrc>..\..\src\Quill\Services\AudioRecorder.cs</AudioSrc>
+    <AudioMut>$(MSBuildProjectDirectory)\obj\mutant\AudioRecorder.cs</AudioMut>
+    <NoteSrc>..\..\src\Quill\Models\NoteModels.cs</NoteSrc>
+    <NoteMut>$(MSBuildProjectDirectory)\obj\mutant\NoteModels.cs</NoteMut>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Shim.cs" />
     <Compile Include="MemberPins.cs" />
-    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="MachineRig.cs" />
+    <Compile Include="MachineChecks.cs" />
+    <Compile Include="MachineFindings.cs" />
+    <Compile Include="MachineRound9.cs" />
+    <Compile Include="MachineRound10.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
     <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
-    <!-- The three mutable sources are listed ONCE, below, as MutableSource items, and the target
+    <!-- The six mutable sources are listed ONCE, below, as MutableSource items, and the target
          ChooseSources adds each to the compile: the shipping file, or the mutated copy a MutateFile
          rule really wrote for this -p:Control. There is NO hand-kept list of control names, and a
          new mutable source is one MutableSource line. -->
     <MutableSource Include="Hook" Src="$(HookSrc)" Mut="$(HookMut)" LinkName="SessionEndHook.cs" />
     <MutableSource Include="Store" Src="$(StoreSrc)" Mut="$(StoreMut)" LinkName="LibraryStore.cs" />
     <MutableSource Include="Safety" Src="$(SafetySrc)" Mut="$(SafetyMut)" LinkName="DataSafety.cs" />
+    <MutableSource Include="Machine" Src="$(MachineSrc)" Mut="$(MachineMut)" LinkName="TakeMachine.cs" />
+    <!-- Fix round (item 3): the REAL AudioRecorder is compiled in, so the harness drives its stop (through the test seam)
+         and its HasAudioContent, the only test between a finished take and File.Delete. -->
+    <MutableSource Include="Audio" Src="$(AudioSrc)" Mut="$(AudioMut)" LinkName="AudioRecorder.cs" />
+    <MutableSource Include="Note" Src="$(NoteSrc)" Mut="$(NoteMut)" LinkName="NoteModels.cs" />
   </ItemGroup>
 
   <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
@@ -270,8 +457,29 @@
                 Find="_pendingJson = json;"
                 Replace="_pendingJson ??= json;" />
     <MutateFile Condition="'$(Control)' == 'k28call'" Source="$(StoreSrc)" Dest="$(StoreMut)"
-                Find="Read(PendingPath, preserveCorrupt: false, noteRepairs: false)"
-                Replace="Read(PendingPath, preserveCorrupt: false, noteRepairs: true)" />
+                Find="var pr = Read(PendingPath, preserveCorrupt: false, noteRepairs: false);"
+                Replace="var pr = Read(PendingPath, preserveCorrupt: false, noteRepairs: true);" />
+    <MutateFile Condition="'$(Control)' == 'adoptnote'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="var pending = Read(PendingPath, preserveCorrupt: false, noteRepairs: false);"
+                Replace="var pending = Read(PendingPath, preserveCorrupt: false);" />
+    <MutateFile Condition="'$(Control)' == 'corruptoverwrite'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="File.Copy(path, target, false);"
+                Replace="File.Copy(path, first, true);" />
+    <MutateFile Condition="'$(Control)' == 'corruptname'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="var target = File.Exists(first) ? NextFreeCorruptName(dir, name) : first;"
+                Replace="var target = first;" />
+    <MutateFile Condition="'$(Control)' == 'corruptdedupe'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (new FileInfo(existing).Length == bytes.Length &amp;&amp;"
+                Replace="if (false &amp;&amp; new FileInfo(existing).Length == bytes.Length &amp;&amp;" />
+    <MutateFile Condition="'$(Control)' == 'corruptmsg'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="private static string SafetyCopyNote() =&gt; SafetyCopyPath == null ? &quot;&quot; :"
+                Replace="private static string SafetyCopyNote() =&gt; SafetyCopyPath == null || true ? &quot;&quot; :" />
+    <MutateFile Condition="'$(Control)' == 'corruptarg'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="safetyCopy: SafetyCopyPath != null);"
+                Replace="safetyCopy: false);" />
+    <MutateFile Condition="'$(Control)' == 'corruptreset'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="SafetyCopyPath = null;"
+                Replace=";" />
     <MutateFile Condition="'$(Control)' == 'k28read'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="if (noteRepairs) NoteRepairs(loadRepairs, &quot;on load&quot;);"
                 Replace="NoteRepairs(loadRepairs, &quot;on load&quot;);" />
@@ -343,6 +551,493 @@
     <MutateFile Condition="'$(Control)' == 'adoptempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (!HasContent(f)) continue;"
                 Replace="if (!HasContent(f) &amp;&amp; false) continue;" />
+    <MutateFile Condition="'$(Control)' == 'veilsafety'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find=": safetyCopy ? VeilHint.SafetyCopy"
+                Replace=": !safetyCopy ? VeilHint.SafetyCopy" />
+    <MutateFile Condition="'$(Control)' == 'titleswap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="VeilTitle.FolderNotFound =&gt; &quot;Quill could not find your notebooks folder&quot;,"
+                Replace="VeilTitle.FolderNotFound =&gt; &quot;A newer saved copy was found&quot;," />
+    <MutateFile Condition="'$(Control)' == 'hintswap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="VeilHint.Parked =&gt; &quot;Nothing has been changed on disk yet. Quill will not write to your library until you choose.&quot;,"
+                Replace="VeilHint.Parked =&gt; &quot;Nothing has been changed on disk. Quill will not write to your library until a library.json is in that folder and you press Try again.&quot;," />
+    <MutateFile Condition="'$(Control)' == 'hintclaim'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="VeilHint.SafetyCopy =&gt; &quot;Quill has not changed or removed any of your files."
+                Replace="VeilHint.SafetyCopy =&gt; &quot;Nothing has been changed on disk. Quill has not changed or removed any of your files." />
+    <MutateFile Condition="'$(Control)' == 'endsave'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { commitRecording(); } catch (Exception ex) { first = ex; }"
+                Replace="commitRecording();" />
+    <MutateFile Condition="'$(Control)' == 'endflush'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { flush(); } catch (Exception ex) { first ??= ex; }"
+                Replace="flush();" />
+    <MutateFile Condition="'$(Control)' == 'releaseunguarded'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="catch (Exception ex) { problems.Add($&quot;releasing the capture:"
+                Replace="catch (InvalidProgramException ex) { problems.Add($&quot;releasing the capture:" />
+    <MutateFile Condition="'$(Control)' == 'finishunguarded'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="catch (Exception ex) { problems.Add($&quot;finishing the file:"
+                Replace="catch (InvalidProgramException ex) { problems.Add($&quot;finishing the file:" />
+    <MutateFile Condition="'$(Control)' == 'uiresetgone'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, resetUi);"
+                Replace="return new ShutdownTakeVerdict(ShutdownTakeAction.Commit, duration, false);" />
+    <MutateFile Condition="'$(Control)' == 'takeempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!hasContent(path))"
+                Replace="if (false &amp;&amp; !hasContent(path))" />
+    <MutateFile Condition="'$(Control)' == 'taketicks'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="page.AudioStartTicks = startTicks;"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'problemleave'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (content)"
+                Replace="if (content &amp;&amp; cause == null)" />
+    <MutateFile Condition="'$(Control)' == 'contentignored'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (content)"
+                Replace="if (content || true)" />
+    <MutateFile Condition="'$(Control)' == 'leaveall'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (content)"
+                Replace="if (content &amp;&amp; false)" />
+    <MutateFile Condition="'$(Control)' == 'sessiondelete'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!atSessionEnd) { try { discardEmpty(path); } catch { } }"
+                Replace="{ try { discardEmpty(path); } catch { } }" />
+    <MutateFile Condition="'$(Control)' == 'nodiscard'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!atSessionEnd) { try { discardEmpty(path); } catch { } }"
+                Replace="if (!atSessionEnd &amp;&amp; startTicks &lt; 0) { try { discardEmpty(path); } catch { } }" />
+    <MutateFile Condition="'$(Control)' == 'finishedlate'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { finished?.Invoke(new RecorderStopReport(finalised, problems.Count == 0 ? null : string.Join(&quot;; &quot;, problems))); } catch { }"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'nonote'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (cause != null) Safe(note,"
+                Replace="if (false &amp;&amp; cause != null) Safe(note," />
+    <!-- DataSafety.cs, round 3 of the follow-up -->
+    <MutateFile Condition="'$(Control)' == 'keepoldoff'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (finishFailed)"
+                Replace="if (finishFailed &amp;&amp; false)" />
+    <MutateFile Condition="'$(Control)' == 'keepoldalways'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (finishFailed)"
+                Replace="if (finishFailed || true)" />
+    <MutateFile Condition="'$(Control)' == 'finishfailedinv'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="failure != null || !finalised, takeName"
+                Replace="failure != null, takeName" />
+    <MutateFile Condition="'$(Control)' == 'nokeepnote'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Safe(note, $&quot;audio: {cause ?? &quot;the recording stopped at shutdown&quot;}; {takeName} holds audio, but the page already"
+                Replace="if (kept == null) Safe(note, $&quot;audio: {cause ?? &quot;the recording stopped at shutdown&quot;}; {takeName} holds audio, but the page already" />
+    <MutateFile Condition="'$(Control)' == 'nomarkstopped'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Safe(markRecorderStopped);"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'noforget'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (verdict.Action == ShutdownTakeAction.Leave) Safe(forgetTake);"
+                Replace="if (verdict.Action == ShutdownTakeAction.Leave &amp;&amp; false) Safe(forgetTake);" />
+    <!-- AudioRecorder.cs, round 3 -->
+    <MutateFile Condition="'$(Control)' == 'recmarkstopped'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="_isRecording = false;   // the recorder counts as stopped"
+                Replace="_isRecording = true;" />
+    <!-- AudioRecorder.cs, fix round -->
+    <MutateFile Condition="'$(Control)' == 'hascontent_big'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 0;"
+                Replace="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 1000000;" />
+    <MutateFile Condition="'$(Control)' == 'hascontent_ge'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 0;"
+                Replace="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt;= 0;" />
+    <MutateFile Condition="'$(Control)' == 'hascontent_missing'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="return File.Exists(path) &amp;&amp; new FileInfo(path).Length &gt; 0;"
+                Replace="return new FileInfo(path).Length &gt; 0;" />
+    <MutateFile Condition="'$(Control)' == 'recfinishedlate'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="done =&gt; { if (ReferenceEquals(_generation, gen)) { TakeFinalised = done.Finalised; LastStopProblem = done.Problem; } });"
+                Replace="null);" />
+    <!-- round 4 (owner rulings 2026-10-29) -->
+    <MutateFile Condition="'$(Control)' == 'norecordcall'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (keptOff != null) Safe(keptOff);"
+                Replace="if (keptOff != null &amp;&amp; false) Safe(keptOff);" />
+    <MutateFile Condition="'$(Control)' == 'keepnoop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="list.Add(new KeptOffTake { PageId = pageId, File = path!, Announced = false });"
+                Replace="if (list.Count &lt; 0) list.Add(new KeptOffTake { PageId = pageId, File = path!, Announced = false });" />
+    <MutateFile Condition="'$(Control)' == 'announceignored'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (t == null || t.Announced) continue;"
+                Replace="if (t == null) continue;" />
+    <MutateFile Condition="'$(Control)' == 'marknoop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="foreach (var t in plan.Entries) t.Announced = true;"
+                Replace="foreach (var t in plan.Entries) t.Announced = false;" />
+    <MutateFile Condition="'$(Control)' == 'nochanged'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { changed?.Invoke(); } catch { }"
+                Replace="try { if (plan.Entries.Count &lt; 0) changed?.Invoke(); } catch { }" />
+    <MutateFile Condition="'$(Control)' == 'notedupe'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (name.Length == 0 || Has(lib, pageId, name)) return false;"
+                Replace="if (name.Length == 0) return false;" />
+    <MutateFile Condition="'$(Control)' == 'noprune'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="list.RemoveAll(t =&gt; IsGone(t, audioDir));"
+                Replace="list.RemoveAll(t =&gt; t == null);" />
+    <MutateFile Condition="'$(Control)' == 'keepnoreplace'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="list.RemoveAll(t =&gt; t != null &amp;&amp; t.PageId == pageId &amp;&amp; string.Equals(NameOf(t.File), name, StringComparison.OrdinalIgnoreCase));"
+                Replace="list.RemoveAll(t =&gt; t == null);" />
+    <MutateFile Condition="'$(Control)' == 'prepareempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (file == null || !HasContent(file)) continue;"
+                Replace="if (file == null) continue;" />
+    <MutateFile Condition="'$(Control)' == 'noticemute'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (entries.Count == 0) return null;"
+                Replace="if (entries.Count &gt;= 0) return null;" />
+    <MutateFile Condition="'$(Control)' == 'noticenowarn'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="It may be unfinished, so the page keeps the recording it already had. "
+                Replace="The page keeps the recording it already had. " />
+    <MutateFile Condition="'$(Control)' == 'commitnokeep'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (finishFailed &amp;&amp; !string.IsNullOrWhiteSpace(previous) &amp;&amp; previous != path &amp;&amp; hasContent(previous))"
+                Replace="if (finishFailed &amp;&amp; !string.IsNullOrWhiteSpace(previous) &amp;&amp; previous != path &amp;&amp; hasContent(previous) &amp;&amp; path == null)" />
+    <MutateFile Condition="'$(Control)' == 'commitkeepall'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (finishFailed &amp;&amp; !string.IsNullOrWhiteSpace(previous)"
+                Replace="if (!string.IsNullOrWhiteSpace(previous)" />
+    <MutateFile Condition="'$(Control)' == 'commitkeepempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="&amp;&amp; previous != path &amp;&amp; hasContent(previous))"
+                Replace="&amp;&amp; previous != path)" />
+    <MutateFile Condition="'$(Control)' == 'scanrecords'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { if (KeptOffNotice.Note(lib, page.Id, newer.Path)) result.RecordsChanged = true; } catch { }"
+                Replace="try { } catch { }" />
+    <MutateFile Condition="'$(Control)' == 'loadnoprune'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { if (KeptOffNotice.Prune(lib, audioDir)) result.RecordsChanged = true; } catch { }"
+                Replace="try { } catch { }" />
+    <MutateFile Condition="'$(Control)' == 'changedignored'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Repointed.Count &gt; 0 || RecordsChanged;"
+                Replace="Repointed.Count &gt; 0;" />
+    <MutateFile Condition="'$(Control)' == 'statusunattached'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (r.Adopted.Count == 1)"
+                Replace="if (r.Unattached.Count &gt; 0) parts.Add(&quot;A newer recording was found beside the one the page already has.&quot;);&#10;        if (r.Adopted.Count == 1)" />
+    <MutateFile Condition="'$(Control)' == 'recgenrelease'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="() =&gt; Cleanup(gen, timer, release)"
+                Replace="() =&gt; Cleanup()" />
+    <MutateFile Condition="'$(Control)' == 'recpublishdone'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="done =&gt; { if (ReferenceEquals(_generation, gen)) {"
+                Replace="done =&gt; { if (gen != null || gen == null) {" />
+    <MutateFile Condition="'$(Control)' == 'recpublishfinal'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="        if (ReferenceEquals(_generation, gen))"
+                Replace="        if (gen != null || gen == null)" />
+    <MutateFile Condition="'$(Control)' == 'recnogen'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="        _generation = new object();&#10;        _isRecording = true;"
+                Replace="        _isRecording = true;" />
+    <MutateFile Condition="'$(Control)' == 'recguardoff'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="        if (ReferenceEquals(_generation, generation))"
+                Replace="        if (generation != null || generation == null)" />
+    <MutateFile Condition="'$(Control)' == 'announcedalways'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]&#10;    public bool Announced { get; set; }"
+                Replace="    public bool Announced { get; set; }" />
+    <MutateFile Condition="'$(Control)' == 'keptnullwritten'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]&#10;    public List&lt;KeptOffTake&gt;? KeptOffTakes { get; set; }"
+                Replace="    public List&lt;KeptOffTake&gt;? KeptOffTakes { get; set; }" />
+    <!-- round 5 (owner rulings 2026-11-04) -->
+    <MutateFile Condition="'$(Control)' == 'extgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="    [JsonExtensionData]&#10;    public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }"
+                Replace="    public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }" />
+    <MutateFile Condition="'$(Control)' == 'extrootgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="public class Library : KeepsUnknownFields"
+                Replace="public abstract class KeepsUnknownFieldsOff&#10;{&#10;    [JsonIgnore] public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }&#10;    protected Dictionary&lt;string, JsonElement&gt;? CopyExtensionData() =&gt; null;&#10;}&#10;&#10;public class Library : KeepsUnknownFieldsOff" />
+    <MutateFile Condition="'$(Control)' == 'extpagegone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="public class NotePage : KeepsUnknownFields"
+                Replace="public abstract class KeepsUnknownFieldsOff&#10;{&#10;    [JsonIgnore] public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }&#10;    protected Dictionary&lt;string, JsonElement&gt;? CopyExtensionData() =&gt; null;&#10;}&#10;&#10;public class NotePage : KeepsUnknownFieldsOff" />
+    <MutateFile Condition="'$(Control)' == 'extnotebookgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="public class Notebook : KeepsUnknownFields"
+                Replace="public abstract class KeepsUnknownFieldsOff&#10;{&#10;    [JsonIgnore] public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }&#10;    protected Dictionary&lt;string, JsonElement&gt;? CopyExtensionData() =&gt; null;&#10;}&#10;&#10;public class Notebook : KeepsUnknownFieldsOff" />
+    <MutateFile Condition="'$(Control)' == 'extkeptgone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="public class KeptOffTake : KeepsUnknownFields"
+                Replace="public abstract class KeepsUnknownFieldsOff&#10;{&#10;    [JsonIgnore] public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }&#10;    protected Dictionary&lt;string, JsonElement&gt;? CopyExtensionData() =&gt; null;&#10;}&#10;&#10;public class KeptOffTake : KeepsUnknownFieldsOff" />
+    <MutateFile Condition="'$(Control)' == 'extnoclone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="        PressureCurve = PressureCurve != null ? new List&lt;float&gt;(PressureCurve) : null,&#10;        ExtensionData = CopyExtensionData()&#10;    };"
+                Replace="        PressureCurve = PressureCurve != null ? new List&lt;float&gt;(PressureCurve) : null&#10;    };" />
+    <MutateFile Condition="'$(Control)' == 'extnoshape'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="        MergeColSpan = MergeColSpan, MergeRowSpan = MergeRowSpan, HeaderRow = HeaderRow,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,&#10;        ExtensionData = CopyExtensionData()"
+                Replace="        MergeColSpan = MergeColSpan, MergeRowSpan = MergeRowSpan, HeaderRow = HeaderRow,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks" />
+    <MutateFile Condition="'$(Control)' == 'extnotext'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="        CellColSpan = CellColSpan, CellRowSpan = CellRowSpan,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,&#10;        ExtensionData = CopyExtensionData()"
+                Replace="        CellColSpan = CellColSpan, CellRowSpan = CellRowSpan,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks" />
+    <MutateFile Condition="'$(Control)' == 'extshare'" Source="$(NoteSrc)" Dest="$(NoteMut)"
+                Find="ExtensionData == null ? null : new Dictionary&lt;string, JsonElement&gt;(ExtensionData);"
+                Replace="ExtensionData;" />
+    <MutateFile Condition="'$(Control)' == 'k61early'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            if (shown)&#10;            {&#10;                MarkShown(lib, plan);"
+                Replace="            if (shown || plan.Entries.Count &gt; 0)&#10;            {&#10;                MarkShown(lib, plan);" />
+    <MutateFile Condition="'$(Control)' == 'k61throwmarks'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { shown = await show(plan.Text); } catch { shown = false; }"
+                Replace="try { shown = await show(plan.Text); } catch { shown = true; }" />
+    <MutateFile Condition="'$(Control)' == 'k61noretry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="again = waitToRetry != null &amp;&amp; await waitToRetry();"
+                Replace="again = waitToRetry != null &amp;&amp; await waitToRetry() &amp;&amp; plan.Entries.Count &lt; 0;" />
+    <MutateFile Condition="'$(Control)' == 'pruneunreach'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        if (!FolderThere(t.File)) return false;"
+                Replace="        if (!FolderThere(t.File) &amp;&amp; t.File.Length &lt; 0) return false;" />
+    <MutateFile Condition="'$(Control)' == 'resolvenopath'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        if (Exists(t.File)) return t.File;"
+                Replace="        if (Exists(t.File) &amp;&amp; t.File.Length &lt; 0) return t.File;" />
+    <MutateFile Condition="'$(Control)' == 'listnofile'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="$&quot;Page \&quot;{n}\&quot;: {files[i]}&quot;"
+                Replace="$&quot;Page \&quot;{n}\&quot; {i * 0}&quot;" />
+    <MutateFile Condition="'$(Control)' == 'decidemany'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="System.Threading.Interlocked.Exchange(ref _decided, 1) == 0;"
+                Replace="System.Threading.Interlocked.Exchange(ref _decided, 1) &gt;= 0;" />
+    <MutateFile Condition="'$(Control)' == 'adoptnoext'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (p.CanRead &amp;&amp; p.CanWrite) p.SetValue(target, p.GetValue(src));"
+                Replace="if (p.CanRead &amp;&amp; p.CanWrite &amp;&amp; p.Name != &quot;ExtensionData&quot;) p.SetValue(target, p.GetValue(src));" />
+    <MutateFile Condition="'$(Control)' == 'launchall'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            if (launchTakes != null &amp;&amp; !launchTakes.Contains(t)) continue;"
+                Replace="            if (launchTakes != null &amp;&amp; launchTakes.Count &lt; 0) continue;" />
+    <MutateFile Condition="'$(Control)' == 'launchnosnap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        launchTakes ??= TakesAtLaunch(lib);"
+                Replace="        _ = launchTakes;" />
+    <MutateFile Condition="'$(Control)' == 'launchsnapempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="new HashSet&lt;KeptOffTake&gt;(lib.KeptOffTakes.Where(t =&gt; t != null));"
+                Replace="new HashSet&lt;KeptOffTake&gt;(lib.KeptOffTakes.Where(t =&gt; t == null));" />
+    <MutateFile Condition="'$(Control)' == 'saidonshow'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            try { shown = await show(plan.Text); } catch { shown = false; }"
+                Replace="            MarkShown(lib, plan);&#10;            try { shown = await show(plan.Text); } catch { shown = false; }" />
+    <MutateFile Condition="'$(Control)' == 'goneexists'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        catch { return FileState.Unknown; }"
+                Replace="        catch { return FileState.Missing; }" />
+    <MutateFile Condition="'$(Control)' == 'gonenostate'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        if (StateOf(t.File) != FileState.Missing) return false;"
+                Replace="        if (StateOf(t.File) == FileState.Present) return false;" />
+    <MutateFile Condition="'$(Control)' == 'gonenocand'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        return StateOf(candidate) == FileState.Missing;"
+                Replace="        return true;" />
+    <MutateFile Condition="'$(Control)' == 'gonedirpresent'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            return (File.GetAttributes(path) &amp; FileAttributes.Directory) != 0 ? FileState.Missing : FileState.Present;"
+                Replace="            File.GetAttributes(path);&#10;            return FileState.Present;" />
+    <MutateFile Condition="'$(Control)' == 'foldernodir'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="            return !string.IsNullOrEmpty(dir) &amp;&amp; Directory.Exists(dir);"
+                Replace="            return string.IsNullOrEmpty(dir) || Directory.Exists(dir);" />
+    <!-- round 7 (review major K75, OWNER RULING 2026-11-10) -->
+    <MutateFile Condition="'$(Control)' == 'gonenoname'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        if (name.Length == 0) return true;"
+                Replace="        if (name.Length == 0) return false;" />
+    <MutateFile Condition="'$(Control)' == 'gonecombine'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        try { candidate = CombineForTest(audioDir ?? &quot;&quot;, name); } catch { return false; }"
+                Replace="        try { candidate = CombineForTest(audioDir ?? &quot;&quot;, name); } catch { return true; }" />
+    <!-- round 8 (OWNER RULING 2026-11-10: ONE per-take state machine; OWNER RULING 2026-11-11: an export does not touch a recording); the four re-aimed round 5-7 controls come first -->
+    <MutateFile Condition="'$(Control)' == 'preparelinked'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (page != null &amp;&amp; string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;"
+                Replace="if (page != null &amp;&amp; string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase) &amp;&amp; false) continue;" />
+    <MutateFile Condition="'$(Control)' == 'listfirst'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="string.Join(&quot;\n&quot;, names.Select((n, i) =&gt; n == null ?"
+                Replace="string.Join(&quot;\n&quot;, names.Take(1).Select((n, i) =&gt; n == null ?" />
+    <MutateFile Condition="'$(Control)' == 'launchresnap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { plan = Prepare(lib, audioDir, launchTakes, trashed?.Invoke()); } catch { return false; }"
+                Replace="try { plan = Prepare(lib, audioDir, TakesAtLaunch(lib), trashed?.Invoke()); } catch { return false; }" />
+    <MutateFile Condition="'$(Control)' == 'recstillrec'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="            _isRecording = false;&#10;            System.Threading.Volatile.Write(ref _liveGeneration, null);&#10;            _timer = null;"
+                Replace="            _isRecording = true;&#10;            System.Threading.Volatile.Write(ref _liveGeneration, null);&#10;            _timer = null;" />
+    <MutateFile Condition="'$(Control)' == 'm8stopagain'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="        if (t.StopRequested) return;   // a later request joins the first one's stop&#10;        t.Reason = reason;&#10;        if (t.Phase == TakePhase.Recording) BeginPlatformStopLocked(t);"
+                Replace="        t.Reason ??= reason;&#10;        if (t.Phase == TakePhase.Recording || t.Phase == TakePhase.Stopping) BeginPlatformStopLocked(t);" />
+    <MutateFile Condition="'$(Control)' == 'm8firstwins'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t.StopRequested) return;   // a later request joins the first one's stop"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'm8beginonce'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t.PlatformStop == null) BeginPlatformStopLocked(t);"
+                Replace="BeginPlatformStopLocked(t);" />
+    <MutateFile Condition="'$(Control)' == 'm8decidemany'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="    private void DecideLocked(RecordingTake t, TimeSpan duration, bool finishFailed, string? problem, bool atSessionEnd)&#10;    {&#10;        if (!t.TryDecide()) return;"
+                Replace="    private void DecideLocked(RecordingTake t, TimeSpan duration, bool finishFailed, string? problem, bool atSessionEnd)&#10;    {&#10;        t.TryDecide();" />
+    <MutateFile Condition="'$(Control)' == 'm8stopwins'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t.StopRequested) { BeginPlatformStopLocked(t); return; }   // STOP WINS"
+                Replace="if (t.StopRequested &amp;&amp; false) { BeginPlatformStopLocked(t); return; }   // STOP WINS" />
+    <MutateFile Condition="'$(Control)' == 'm8pressbusy'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t.StopRequested || t.Phase == TakePhase.Stopping)&#10;            {&#10;                Say(BusyStatus);"
+                Replace="if ((t.StopRequested || t.Phase == TakePhase.Stopping) &amp;&amp; false)&#10;            {&#10;                Say(BusyStatus);" />
+    <MutateFile Condition="'$(Control)' == 'm8nobusysay'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="Say(BusyStatus);"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'm8pressnostop'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="            RequestStopLocked(t, StopReason.Button);&#10;            return t.Decision;"
+                Replace="            return t.Decision;" />
+    <MutateFile Condition="'$(Control)' == 'm8pagevisit'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="still on the take's page&#10;            RequestStopLocked(t, StopReason.PageSwitch);"
+                Replace="still on the take's page" />
+    <MutateFile Condition="'$(Control)' == 'm8scopeoff'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (_visitScopes &gt; 0) return null;"
+                Replace="if (_visitScopes &gt; 0 &amp;&amp; false) return null;" />
+    <MutateFile Condition="'$(Control)' == 'm8exportpress'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (_visitScopes &gt; 0) { Say(ExportBusyStatus); RenderLocked(); return Task.CompletedTask; }"
+                Replace="if (_visitScopes &gt; 0 &amp;&amp; false) { Say(ExportBusyStatus); RenderLocked(); return Task.CompletedTask; }" />
+    <MutateFile Condition="'$(Control)' == 'm8scopenoinc'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="lock (_lock) _visitScopes++;"
+                Replace="lock (_lock) { }" />
+    <MutateFile Condition="'$(Control)' == 'm8scopedouble'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="var owner = System.Threading.Interlocked.Exchange(ref _owner, null);"
+                Replace="var owner = _owner;" />
+    <MutateFile Condition="'$(Control)' == 'm8deletenostop'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t != null &amp;&amp; within(t.Page)) { RequestStopLocked(t, StopReason.PageDelete); stop = t.Decision; }"
+                Replace="if (t != null &amp;&amp; within(t.Page)) { stop = t.Decision; }" />
+    <MutateFile Condition="'$(Control)' == 'm8deletenowait'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (!ReferenceEquals(first, stop)) return DeleteRun.StopUndecided;"
+                Replace="_ = first;" />
+    <MutateFile Condition="'$(Control)' == 'm8abandonwait'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (!ended) return AbandonStart(t);"
+                Replace="if (!ended) { }" />
+    <MutateFile Condition="'$(Control)' == 'm8abandonkeep'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="            t.KeptOffRecorded = 1;&#10;            t.Outcome = TakeOutcome.KeptOff;&#10;            try { _host.KeepOff(t.Page, t.Path); } catch { }"
+                Replace="            t.KeptOffRecorded = 1;&#10;            t.Outcome = TakeOutcome.KeptOff;" />
+    <MutateFile Condition="'$(Control)' == 'm8startedonce'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (System.Threading.Interlocked.Exchange(ref t.StartHandled, 1) != 0) return;"
+                Replace="System.Threading.Interlocked.Exchange(ref t.StartHandled, 1);" />
+    <MutateFile Condition="'$(Control)' == 'm8failedfile'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (!t.OccupiedBefore) DiscardFailedStartFile(t.Path);"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'm8occupied'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (!t.OccupiedBefore) DiscardFailedStartFile(t.Path);"
+                Replace="DiscardFailedStartFile(t.Path);" />
+    <MutateFile Condition="'$(Control)' == 'm8truncate'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="        if (SafeHasContent(path))&#10;        {&#10;            try { File.WriteAllBytes(path, Array.Empty&lt;byte&gt;()); } catch { }"
+                Replace="        if (false &amp;&amp; SafeHasContent(path))&#10;        {&#10;            try { File.WriteAllBytes(path, Array.Empty&lt;byte&gt;()); } catch { }" />
+    <MutateFile Condition="'$(Control)' == 'm8startclear'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="            t.Phase = TakePhase.Decided;&#10;            if (ReferenceEquals(_current, t)) _current = null;&#10;            _last = t;"
+                Replace="            t.Phase = TakePhase.Decided;&#10;            _last = t;" />
+    <MutateFile Condition="'$(Control)' == 'm8micstop'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (ReferenceEquals(_current, lost)) RequestStopLocked(lost, StopReason.MicLost);"
+                Replace="if (ReferenceEquals(_current, lost)) { }" />
+    <MutateFile Condition="'$(Control)' == 'm8micinline'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="_host.Post(() =&gt; { lock (_lock) { if (ReferenceEquals(_current, lost)) RequestStopLocked(lost, StopReason.MicLost); } });"
+                Replace="{ lock (_lock) { if (ReferenceEquals(_current, lost)) RequestStopLocked(lost, StopReason.MicLost); } }" />
+    <MutateFile Condition="'$(Control)' == 'm8renderstop'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="        t.Frozen = DateTime.UtcNow - t.StartedUtc;&#10;        RenderLocked();"
+                Replace="        t.Frozen = DateTime.UtcNow - t.StartedUtc;" />
+    <MutateFile Condition="'$(Control)' == 'm8tickalways'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (_current?.Phase == TakePhase.Recording) RenderLocked();"
+                Replace="RenderLocked();" />
+    <MutateFile Condition="'$(Control)' == 'm8btnstarting'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="bool on = t.Phase == TakePhase.Recording || (t.Phase == TakePhase.Starting &amp;&amp; !t.StopRequested);"
+                Replace="bool on = t.Phase == TakePhase.Recording || t.Phase == TakePhase.Starting;" />
+    <MutateFile Condition="'$(Control)' == 'm8viewtick'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="t.DeviceRunning ? t.StartTicks : null, elapsed"
+                Replace="null, elapsed" />
+    <MutateFile Condition="'$(Control)' == 'm8surface'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="public long? SurfaceTicks(long? playbackTicks) =&gt; LiveTicks ?? playbackTicks;"
+                Replace="public long? SurfaceTicks(long? playbackTicks) =&gt; playbackTicks ?? LiveTicks;" />
+    <MutateFile Condition="'$(Control)' == 'm8finishfailed'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="DecideLocked(t, result.Duration, finishFailed: !result.Report.Finalised,"
+                Replace="DecideLocked(t, result.Duration, finishFailed: false," />
+    <MutateFile Condition="'$(Control)' == 'm8keptoffrecord'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="                t.KeptOffRecorded = 1;&#10;                try { _host.KeepOff(t.Page, t.Path); } catch { }&#10;                try { _host.Note(TakeCommit.KeptOffLine("
+                Replace="                t.KeptOffRecorded = 1;&#10;                try { _host.Note(TakeCommit.KeptOffLine(" />
+    <MutateFile Condition="'$(Control)' == 'm8shutdowncontent'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="takeHasContent: () =&gt; _host.HasContent(t.Path),"
+                Replace="takeHasContent: () =&gt; true," />
+    <MutateFile Condition="'$(Control)' == 'm8forget'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="forgetTake: () =&gt; { lock (_lock) DecideLeftLocked(t); },"
+                Replace="forgetTake: () =&gt; { }," />
+    <MutateFile Condition="'$(Control)' == 'm8offui'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="RunOffUi { get; init; } = f =&gt; Task.Run(f);"
+                Replace="RunOffUi { get; init; } = f =&gt; f();" />
+    <MutateFile Condition="'$(Control)' == 'm8trashfind'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (e.Page != null &amp;&amp; e.Page.Id == id) return e.Page;"
+                Replace="if (e.Page != null &amp;&amp; e.Page.Id == id &amp;&amp; false) return e.Page;" />
+    <MutateFile Condition="'$(Control)' == 'm8gonetold'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (page != null &amp;&amp; string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;"
+                Replace="if (page == null || string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;" />
+    <MutateFile Condition="'$(Control)' == 'm8applytick'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="done = TakeCommit.Apply(t.Page, t.Path, t.StartTicks,"
+                Replace="done = TakeCommit.Apply(t.Page, t.Path, 0," />
+    <MutateFile Condition="'$(Control)' == 'm8devlost'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="if (!ReferenceEquals(System.Threading.Volatile.Read(ref _liveGeneration), generation)) return;"
+                Replace="if (System.Environment.ProcessId &lt; 0) return;" />
+    <MutateFile Condition="'$(Control)' == 'm8livegen'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="            System.Threading.Volatile.Write(ref _liveGeneration, null);&#10;            _timer = null;"
+                Replace="            _timer = null;" />
+    <MutateFile Condition="'$(Control)' == 'm8shutdownowns'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t.ShutdownOwned != 0) return;   // a close or a session end decides this take, once, on this same stop"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'm8shutdownset'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="            t.ShutdownOwned = 1;&#10;"
+                Replace="&#10;" />
+    <MutateFile Condition="'$(Control)' == 'm9deleteorder'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="            if (stop != null)&#10;            {&#10;                var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));"
+                Replace="            bool movedFirst = delete();&#10;            if (stop != null)&#10;            {&#10;                var first = await Task.WhenAny(stop, Task.Delay(timeoutMs));" />
+    <MutateFile Condition="'$(Control)' == 'm9deletepending'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (DeletePendingLocked(page)) return RefuseBeginLocked();"
+                Replace="if (DeletePendingLocked(page) &amp;&amp; _visitScopes &gt; 0) return RefuseBeginLocked();" />
+    <MutateFile Condition="'$(Control)' == 'm9deleterelease'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="finally { lock (_lock) _deletes.Remove(within); }"
+                Replace="finally { lock (_lock) _deletes.Remove(null!); }" />
+    <MutateFile Condition="'$(Control)' == 'm9samepage'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (ReferenceEquals(t.Page, page)) return null;"
+                Replace="if (ReferenceEquals(t, page)) return null;" />
+    <MutateFile Condition="'$(Control)' == 'm9samepageui'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="return t != null &amp;&amp; (_visitScopes &gt; 0 || ReferenceEquals(t.Page, page));"
+                Replace="return t != null &amp;&amp; _visitScopes &gt; 0;" />
+    <MutateFile Condition="'$(Control)' == 'm9micbound'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (ReferenceEquals(_current, lost)) RequestStopLocked(lost, StopReason.MicLost);"
+                Replace="{ var now = _current; if (now != null) RequestStopLocked(now, StopReason.MicLost); }" />
+    <MutateFile Condition="'$(Control)' == 'm9latestart'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (failure == null) _ = ReleaseLateStartAsync(t, RunDeviceStop());"
+                Replace="if (failure == null) EndDeviceJobLocked(t);" />
+    <MutateFile Condition="'$(Control)' == 'm9orphanpress'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (_orphan != null) return RefuseBeginLocked();"
+                Replace="if (_orphan != null &amp;&amp; _visitScopes &gt; 0) return RefuseBeginLocked();" />
+    <MutateFile Condition="'$(Control)' == 'm9orphanset'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (System.Threading.Volatile.Read(ref t.StartHandled) == 0) _orphan = t;"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'm9pathinuse'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (_writing.Contains(path)) return RefuseBeginLocked();"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'm9pathadd'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="        _writing.Add(path);"
+                Replace="        ;" />
+    <MutateFile Condition="'$(Control)' == 'm9pathfree'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="EndDeviceJobLocked(t);              // round 9 (m4): the platform stop has returned, whoever decides the take"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'm9occupiedkeep'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (failure is not TakeFileOccupiedException)"
+                Replace="if (failure is not TakeFileOccupiedException || failure.Message.Length &gt;= 0)" />
+    <MutateFile Condition="'$(Control)' == 'm9decidedown'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t.Decided) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);   // decided on its own meanwhile: nothing to judge twice"
+                Replace="if (t.Decided &amp;&amp; t.Phase == TakePhase.Starting) return new ShutdownTakeVerdict(ShutdownTakeAction.None, TimeSpan.Zero, true);" />
+    <MutateFile Condition="'$(Control)' == 'm9nextinuse'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="if (!HasAudioContent(first) &amp;&amp; !inUse(first)) return first;"
+                Replace="if (!HasAudioContent(first)) return first;" />
+    <MutateFile Condition="'$(Control)' == 'm9nextinuse2'" Source="$(AudioSrc)" Dest="$(AudioMut)"
+                Find="if (!HasAudioContent(p) &amp;&amp; !inUse(p)) return p;"
+                Replace="if (!HasAudioContent(p)) return p;" />
+    <MutateFile Condition="'$(Control)' == 'r10overlapclear'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="finally { lock (_lock) _deletes.Remove(within); }"
+                Replace="finally { lock (_lock) _deletes.Clear(); }" />
+    <MutateFile Condition="'$(Control)' == 'r10throwfalse'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="try { if (within(page)) return true; } catch { return true; }"
+                Replace="try { if (within(page)) return true; } catch { }" />
+    <MutateFile Condition="'$(Control)' == 'r10pendingsilent'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (DeletePendingLocked(page)) return RefuseBeginLocked();"
+                Replace="if (DeletePendingLocked(page)) { Say(StillFinishing); return Task.CompletedTask; }" />
+    <MutateFile Condition="'$(Control)' == 'r10pendingold'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (DeletePendingLocked(page)) return RefuseBeginLocked();"
+                Replace="if (DeletePendingLocked(page)) { RenderLocked(); return Task.CompletedTask; }" />
+    <MutateFile Condition="'$(Control)' == 'r10orphanbegin'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (_orphan != null) return RefuseBeginLocked();"
+                Replace="if (_orphan != null) return BeginLocked(page);" />
+    <MutateFile Condition="'$(Control)' == 'r10pathinusenone'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="_host.PathFor(page, p =&gt; _writing.Contains(p))"
+                Replace="_host.PathFor(page, p =&gt; false)" />
+    <MutateFile Condition="'$(Control)' == 'r10lateorphan'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="            else EndDeviceJobLocked(t);&#10;            return;"
+                Replace="            else { }&#10;            return;" />
+    <MutateFile Condition="'$(Control)' == 'r10nosecondlook'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (t2 != null &amp;&amp; !ReferenceEquals(t2.Decision, stop) &amp;&amp; within(t2.Page))"
+                Replace="if (t2 != null &amp;&amp; !ReferenceEquals(t2.Decision, stop) &amp;&amp; within(t2.Page) &amp;&amp; stop2 != null)" />
+    <MutateFile Condition="'$(Control)' == 'r10secondnowait'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="if (!ReferenceEquals(second, stop2)) return DeleteRun.StopUndecided;"
+                Replace=";" />
+    <MutateFile Condition="'$(Control)' == 'r10reopennoswitch'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="reason is StopReason.Button or StopReason.MicLost or StopReason.PageSwitch &amp;&amp; takePage != null"
+                Replace="reason is StopReason.Button or StopReason.MicLost &amp;&amp; takePage != null" />
+    <MutateFile Condition="'$(Control)' == 'r10reopenanypage'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="takePage != null &amp;&amp; ReferenceEquals(takePage, shown);"
+                Replace="takePage != null;" />
+    <MutateFile Condition="'$(Control)' == 'r10withinnb'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case Notebook nb: return p =&gt; nb.Sections.Any(s =&gt; s.Pages.Contains(p));"
+                Replace="case Notebook nb: return p =&gt; false;" />
+    <MutateFile Condition="'$(Control)' == 'r10withinsec'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case Section sec: return p =&gt; sec.Pages.Contains(p);"
+                Replace="case Section sec: return p =&gt; true;" />
+    <MutateFile Condition="'$(Control)' == 'r10withinpg'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case NotePage pg: return p =&gt; ReferenceEquals(p, pg);"
+                Replace="case NotePage pg: return p =&gt; !ReferenceEquals(p, pg);" />
+    <MutateFile Condition="'$(Control)' == 'r10ownernb'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case Notebook nb: return library.Notebooks.Contains(nb) ? nb : null;"
+                Replace="case Notebook nb: return nb;" />
+    <MutateFile Condition="'$(Control)' == 'r10ownersec'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case Section sec: return library.Notebooks.FirstOrDefault(n =&gt; n.Sections.Contains(sec));"
+                Replace="case Section sec: return library.Notebooks.FirstOrDefault();" />
+    <MutateFile Condition="'$(Control)' == 'r10ownerpg'" Source="$(MachineSrc)" Dest="$(MachineMut)"
+                Find="case NotePage pg: return library.Notebooks.FirstOrDefault(n =&gt; n.Sections.Any(s =&gt; s.Pages.Contains(pg)));"
+                Replace="case NotePage pg: return library.Notebooks.FirstOrDefault();" />
     <!-- Audit item 20.10: text flush safety controls -->
     <MutateFile Condition="'$(Control)' == 'notry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="try { flush(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem(ex); } catch { }&#xD;&#xA;        }"

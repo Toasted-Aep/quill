@@ -145,6 +145,7 @@ public sealed partial class MainWindow : Window
     private Notebook? _galleryNb;
     private bool _galleryLauncher;
     private readonly Quill.Services.AudioRecorder _audioRecorder = new Quill.Services.AudioRecorder();
+    private TakeMachine _rec = null!;   // round 8: the ONE owner of a take's state (created in the constructor, CreateTakeMachine)
     private readonly Quill.Services.DictationService _dictation = new();
     private readonly Quill.Services.AudioPlayer _audioPlayer = new Quill.Services.AudioPlayer();
     private bool _updatingAudioSlider = false;
@@ -306,7 +307,9 @@ public sealed partial class MainWindow : Window
         // §59.4 (TODO 8.20): a focused box's own Paste event is the ONE owner of
         // a paste into it - Ctrl+V, Shift+Insert and the box's context menu.
         Surface.TextBoxPasting += OnTextBoxPaste;
-        _audioRecorder.ElapsedChanged += elapsed => { DispatcherQueue.TryEnqueue(() => AudioTimeText.Text = elapsed.ToString(@"m\:ss")); };
+        _rec = CreateTakeMachine();
+        // round 8: the timer only asks the machine to render; the elapsed time shown is the take's, never a queued tick's (audit, Argon F8)
+        _audioRecorder.ElapsedChanged += _ => { DispatcherQueue.TryEnqueue(() => _rec.OnTick()); };
         // when playback finishes, restore the play icon and un-hide the ink (#55)
         _audioPlayer.PlaybackEnded += () => DispatcherQueue.TryEnqueue(() =>
         {
@@ -378,11 +381,12 @@ public sealed partial class MainWindow : Window
         // seconds but can never stop the save that follows it.
         Closed += (_, _) =>
         {
+            _windowClosing = true;
             _closingOrSessionEnd = true;
             _statusQueue.Clear();
             _statusTimer.Stop();
             CaptureWindowPlacement();
-            CommitRecordingForShutdown(4000);
+            CommitRecordingForShutdown(StopReason.WindowClose, 4000);
             SaveNow(releasing: true, allowNotice: false);
             Surface.FlushPaint();
             LibraryStore.Flush();
@@ -670,22 +674,72 @@ public sealed partial class MainWindow : Window
                 // round 3: whether to show it is AudioTakeAdoption.Announce (driven by the harness), not an inline test
                 AudioTakeAdoption.Announce(rec, said => ShowProblem(said));
             }
-            if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
+            _ = ShowLoadNoticesAsync(LibraryStore.LoadNotice);
         }
         catch { }
+    }
+
+    /// <summary>The dialogs of a launch, one after the other (two ContentDialogs cannot be open at once): the backup notice, if a
+    /// backup was opened (finding 17), then, <b>round 4 (OWNER RULINGS 2026-10-29)</b>, the notice for a recording that was kept off a
+    /// page, which is said ONCE, at the next launch only (<see cref="KeptOffNotice.AnnounceAsync"/> marks it said in the library and
+    /// schedules the save). <b>ORCHESTRATOR DEFAULT</b> (the owner may overrule it): it is a dialog the user dismisses, the way the
+    /// backup notice is, because it is said only once and a status line fades after about three seconds. <b>OWNER RULING 2026-11-04
+    /// (round 5):</b> it counts as said ONLY once the dialog has actually appeared. If it cannot open (another ContentDialog is
+    /// open: About, Insert Table, a rename), Quill tries again every second and shows it as soon as that dialog closes, in this
+    /// session; if the window closes first the take stays unsaid and the next launch shows it. <b>OWNER ANSWERS 2026-11-08 (round
+    /// 6):</b> "said" means DISMISSED (closing Quill while the notice is up leaves it unsaid, shown again at the next launch), and the
+    /// notice lists only the takes recorded before this launch: a take kept off later in the session is told at the NEXT launch only.</summary>
+    private async Task ShowLoadNoticesAsync(string? backupNotice)
+    {
+        try
+        {
+            // round 6 (OWNER ANSWER 2026-11-08): the takes of THIS launch, taken before the first await, so nothing recorded later joins it
+            var atLaunch = KeptOffNotice.TakesAtLaunch(_library);
+            if (backupNotice != null) await ShowLoadNoticeAsync(backupNotice);
+            await Task.Delay(900);   // let the startup veil finish fading
+            await KeptOffNotice.AnnounceAsync(_library, System.IO.Path.Combine(LibraryStore.Dir, "audio"),
+                text => TryShowNoticeDialogAsync(KeptOffNotice.Title, text), () => { ScheduleSave(); SaveNow(); }, WaitBeforeNoticeRetryAsync, atLaunch,
+                () => LibraryStore.Trash.Items.ToList());
+        }
+        catch { }
+    }
+
+    /// <summary>True when the window is closing; the kept-off notice then stops trying and stays unsaid for the next launch.</summary>
+    private bool _windowClosing;
+
+    /// <summary>The wait between two tries of the kept-off notice: a second, then true while the window lives.</summary>
+    private async Task<bool> WaitBeforeNoticeRetryAsync()
+    {
+        if (_windowClosing) return false;
+        await Task.Delay(1000);
+        return !_windowClosing;
     }
 
     /// <summary>Finding 17: the user is told, in words, whenever a backup was
     /// opened instead of the file they expected. A dialog rather than the status
     /// line, which fades after three seconds.</summary>
-    private async Task ShowLoadNoticeAsync(string notice)
+    private async Task ShowLoadNoticeAsync(string notice) => await ShowNoticeDialogAsync("Quill opened a backup copy", notice);
+
+    /// <summary>A notice the user dismisses; never throws (the status line carries the first line if the dialog cannot open). Used by
+    /// the backup notice; the kept-off notice does NOT fall back to the status line (a fading line is not "said"), it retries.</summary>
+    private async Task ShowNoticeDialogAsync(string title, string notice)
+    {
+        await Task.Delay(900);   // let the startup veil finish fading
+        if (!await TryShowNoticeDialogAsync(title, notice)) { try { ShowProblem(notice.Split('\n')[0]); } catch { } }
+    }
+
+    /// <summary>Opens the notice dialog and returns true once it has appeared and been dismissed; false (never an exception) when it
+    /// could not open, for instance because another ContentDialog is open. Round 5: the caller decides what "could not open" means.
+    /// <b>Round 7 (review minor m2):</b> a dialog that ShowAsync ended because the WINDOW CLOSED was not dismissed by the user: it returns
+    /// false then (<c>_windowClosing</c>, set first thing in the Closed handler), so the notice is not marked said and is shown again at
+    /// the next launch.</summary>
+    private async Task<bool> TryShowNoticeDialogAsync(string title, string notice)
     {
         try
         {
-            await Task.Delay(900);   // let the startup veil finish fading
             var dlg = new ContentDialog
             {
-                Title = "Quill opened a backup copy",
+                Title = title,
                 Content = new ScrollViewer
                 {
                     MaxHeight = 360,
@@ -696,8 +750,9 @@ public sealed partial class MainWindow : Window
                 XamlRoot = RootGrid.XamlRoot,
             };
             await dlg.ShowAsync();
+            return !_windowClosing;
         }
-        catch { try { ShowProblem(notice.Split('\n')[0]); } catch { } }
+        catch { return false; }
     }
 
     /// <summary>ROUND 11 (59.72): runs <see cref="LeftoverBoxes.SweepOnce"/> over the library just loaded,
@@ -972,10 +1027,9 @@ public sealed partial class MainWindow : Window
                     RecordMenuItem.IsChecked = true;
                     RecordMenu_Toggle(this, new RoutedEventArgs());
                 }
-                AudioRecordBtn.IsChecked = !(AudioRecordBtn.IsChecked == true);
                 AudioRecord_Click(this, new RoutedEventArgs());
             },
-            RecordingActive = () => _audioRecorder.IsRecording,
+            RecordingActive = () => _rec.View.ButtonOn,
         });
         // One list, both surfaces (9.7).
         if (_penBar != null) _penBar.ExtraCommands = _toolWheel.ExtraCommands;
@@ -1302,20 +1356,9 @@ public sealed partial class MainWindow : Window
         // Round 3: WHICH title, hint and buttons is LibraryStore.VeilFor (LoadStopVeil.Decide), driven by the harness over
         // every load-stop state; this only maps the answer onto the controls and the words
         var veil = LibraryStore.VeilFor(kind);
-        LoadingErrorTitle.Text = veil.Title switch
-        {
-            VeilTitle.FolderNotFound => "Quill could not find your notebooks folder",
-            VeilTitle.NewerCopy => "A newer saved copy was found",
-            VeilTitle.CouldNotReadNow => "Quill could not read your library right now",
-            _ => "Quill could not open your library",
-        };
-        LoadingErrorHint.Text = veil.Hint switch
-        {
-            VeilHint.Folder => "Nothing has been created or changed. Quill will not start a new library in that folder while this message is showing. Choosing a folder tells Quill where to look from now on.",
-            VeilHint.ParkedUnreadable => "Nothing has been changed on disk. Quill will not write to your library until a library.json is in that folder and you press Try again.",
-            VeilHint.Parked => "Nothing has been changed on disk yet. Quill will not write to your library until you choose.",
-            _ => "Nothing has been changed on disk. Quill will not write to your library while this message is showing, so your notes are safe — restore a copy from the backups folder, or try again.",
-        };
+        // Follow-up (item 4): the words are LoadStopVeil.TitleText / HintText (read by the harness), not switches in here
+        LoadingErrorTitle.Text = LoadStopVeil.TitleText(veil.Title);
+        LoadingErrorHint.Text = LoadStopVeil.HintText(veil.Hint);
         LoadRetryBtn.Visibility = veil.Retry ? Visibility.Visible : Visibility.Collapsed;
         LoadChooseBtn.Visibility = veil.Choose ? Visibility.Visible : Visibility.Collapsed;
         LoadAdoptBtn.Visibility = veil.Adopt ? Visibility.Visible : Visibility.Collapsed;
@@ -2423,12 +2466,17 @@ public sealed partial class MainWindow : Window
                 case SessionEndAction.EndSession:
                     // WM_ENDSESSION, wParam set: the process can be killed as soon as
                     // this returns. Drop any queued status lines, finish a running
-                    // recording, then save what is still unsaved.
+                    // recording, then save what is still unsaved (the commit itself is one such change).
+                    // Follow-up (screen step 9): SessionEnd.Finish runs the save and the
+                    // flush whether or not the recording step threw.
                     _sessionEnding = true;
                     _statusQueue.Clear();
-                    CommitRecordingForShutdown(2000);
-                    if (_pendingSinceTs != null) SaveNow(allowNotice: false);
-                    LibraryStore.Flush();
+                    _windowClosing = true;   // round 8 (Argon F12): a notice dialog the session end tears down is not dismissed
+                    SessionEnd.Finish(
+                        () => CommitRecordingForShutdown(StopReason.SessionEnd, 2000),
+                        () => _pendingSinceTs != null,
+                        () => SaveNow(allowNotice: false),
+                        LibraryStore.Flush);
                     break;
             }
         }
@@ -4746,6 +4794,16 @@ public sealed partial class MainWindow : Window
         return await dlg.ShowAsync() == ContentDialogResult.Primary && box.Password.Length > 0 ? box.Password : null;
     }
 
+    /// <summary>Round 10 (OWNER RULING 2026-11-19, locked notebooks, "ask everywhere"): the unlock prompt the app already has, for the notebook that
+    /// holds <paramref name="item"/> (a notebook, a section or a page) NOW. Every delete (the tree's and the gallery's, of a page, a section and a
+    /// notebook) and every "Move to..." out of a notebook asks this first, before anything is stopped or moved. False (cancelled, or a wrong
+    /// password): the command does nothing at all.</summary>
+    private async Task<bool> EnsureItemUnlockedAsync(object item)
+    {
+        var nb = ItemScope.OwnerNow(_library, item);
+        return nb == null || await EnsureUnlockedAsync(nb);
+    }
+
     private async Task<bool> EnsureUnlockedAsync(Notebook nb)
     {
         if (nb.PasswordHash == null || _unlockedNotebooks.Contains(nb.Id)) return true;
@@ -5123,39 +5181,37 @@ public sealed partial class MainWindow : Window
     {
         var content = _selNode?.Content;
         if (content == null) { ShowStatus("Select an item in the tree first."); return; }
+        if (!await EnsureItemUnlockedAsync(content)) return;   // round 10 (OWNER RULING 2026-11-19): a locked notebook asks to unlock first
 
         switch (content)
         {
             case Notebook nb:
                 if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
                 if (!await ConfirmLeaveForDeleteAsync(nb)) return;
-                if (!LibraryStore.DeleteNotebook(_library, nb)) { ReportDeleteFailed(nb.Name); return; }
                 break;
             case Section sec:
             {
                 if (!await ConfirmAsync($"Move section “{sec.Name}” and all its pages to the trash?")) return;
                 if (!await ConfirmLeaveForDeleteAsync(sec)) return;
-                var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
-                if (owner != null && !LibraryStore.DeleteSection(_library, owner, sec))
-                { ReportDeleteFailed(sec.Name); return; }
                 break;
             }
             case NotePage pg:
             {
                 if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
                 if (!await ConfirmLeaveForDeleteAsync(pg)) return;
-                var (nb2, sec2) = FindContext(pg);
-                if (nb2 != null && sec2 != null && !LibraryStore.DeletePage(_library, nb2, sec2, pg))
-                { ReportDeleteFailed(pg.Name); return; }
                 break;
             }
         }
 
-        _selNode = null;
-        BuildTree();
-        if (_curPage == null || FindContext(_curPage).Item1 == null)
-            OpenFirstPage();
-        ScheduleSave();
+        // Round 9 (round 8 review M1): the ONE road of every delete - stop and decide a recording on what is being moved, then move it
+        await DeleteThroughRecorderAsync(content, () =>
+        {
+            _selNode = null;
+            BuildTree();
+            if (_curPage == null || FindContext(_curPage).Item1 == null)
+                OpenFirstPage();
+            ScheduleSave();
+        });
     }
 
     // Order notebooks / sections / pages by creation date. Tag = "scope:dir",
@@ -5261,6 +5317,7 @@ public sealed partial class MainWindow : Window
             var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
             var targets = _library.Notebooks.Where(n => !ReferenceEquals(n, owner)).ToList();
             if (targets.Count == 0) { ShowStatus("There's no other notebook to move this section into."); return; }
+            if (owner != null && !await EnsureUnlockedAsync(owner)) return;   // round 10 (OWNER RULING 2026-11-19): out of a locked notebook asks to unlock first
             int pick = await PickFromAsync("Move section to notebook", targets.Select(n => n.Name).ToList());
             if (pick < 0) return;
             owner?.Sections.Remove(sec);
@@ -5272,12 +5329,13 @@ public sealed partial class MainWindow : Window
         }
         else if (content is NotePage pg)
         {
-            var (_, curSec) = FindContext(pg);
+            var (curNb, curSec) = FindContext(pg);
             var dests = _library.Notebooks
                 .SelectMany(n => n.Sections.Select(s => (Nb: n, Sec: s)))
                 .Where(t => !ReferenceEquals(t.Sec, curSec))
                 .ToList();
             if (dests.Count == 0) { ShowStatus("There's no other section to move this page into."); return; }
+            if (curNb != null && !await EnsureUnlockedAsync(curNb)) return;   // round 10 (OWNER RULING 2026-11-19): out of a locked notebook asks to unlock first
             int pick = await PickFromAsync("Move page to section",
                 dests.Select(t => $"{t.Nb.Name} ▸ {t.Sec.Name}").ToList());
             if (pick < 0) return;
@@ -6111,12 +6169,14 @@ public sealed partial class MainWindow : Window
             if (!await EnsureUnlockedAsync(nb)) return;
             if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
             if (!await ConfirmLeaveForDeleteAsync(nb)) return;
-            if (!LibraryStore.DeleteNotebook(_library, nb)) { ReportDeleteFailed(nb.Name); return; }
-            _selNode = null;
-            BuildTree();
-            if (_curPage == null || FindContext(_curPage).Item1 == null) OpenFirstPage();
-            ScheduleSave();
-            BuildGallery();
+            await DeleteThroughRecorderAsync(nb, () =>
+            {
+                _selNode = null;
+                BuildTree();
+                if (_curPage == null || FindContext(_curPage).Item1 == null) OpenFirstPage();
+                ScheduleSave();
+                BuildGallery();
+            });
         };
         fly.Items.Add(delItem);
 
@@ -6199,12 +6259,15 @@ public sealed partial class MainWindow : Window
             var delSec = new MenuFlyoutItem { Text = "Delete section…" };
             delSec.Click += async (_, _) =>
             {
+                if (!await EnsureItemUnlockedAsync(s0)) return;   // round 10 (OWNER RULING 2026-11-19)
                 if (!await ConfirmAsync($"Move section “{s0.Name}” and all its pages to the trash?")) return;
                 if (!await ConfirmLeaveForDeleteAsync(s0)) return;
-                if (!LibraryStore.DeleteSection(_library, nb, s0)) { ReportDeleteFailed(s0.Name); return; }
-                ScheduleSave(); BuildTree();
-                if (_curPage != null && FindContext(_curPage).Item1 == null) OpenFirstPage();
-                BuildGallery();
+                await DeleteThroughRecorderAsync(s0, () =>
+                {
+                    ScheduleSave(); BuildTree();
+                    if (_curPage != null && FindContext(_curPage).Item1 == null) OpenFirstPage();
+                    BuildGallery();
+                });
             };
             secFly.Items.Add(delSec);
             secCard.ContextFlyout = secFly;
@@ -6318,14 +6381,15 @@ public sealed partial class MainWindow : Window
         var del = new MenuFlyoutItem { Text = "Delete page…" };
         del.Click += async (_, _) =>
         {
+            if (!await EnsureItemUnlockedAsync(pg)) return;   // round 10 (OWNER RULING 2026-11-19)
             if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
             if (!await ConfirmLeaveForDeleteAsync(pg)) return;
-            var (delNb, _) = FindContext(pg);
-            if (delNb != null && !LibraryStore.DeletePage(_library, delNb, sec, pg))
-            { ReportDeleteFailed(pg.Name); return; }
-            ScheduleSave(); BuildTree();
-            if (ReferenceEquals(pg, _curPage)) OpenFirstPage();
-            BuildGallery();
+            await DeleteThroughRecorderAsync(pg, () =>
+            {
+                ScheduleSave(); BuildTree();
+                if (ReferenceEquals(pg, _curPage)) OpenFirstPage();
+                BuildGallery();
+            });
         };
         fly.Items.Add(del);
         chip.ContextFlyout = fly;
@@ -10915,6 +10979,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
         bool aborted = false;
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
         _suppressPageFade = true;
         try
         {
@@ -10973,6 +11038,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         md.AppendLine($"# {title}");
         int n = 0;
         bool aborted = false;
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
         _suppressPageFade = true;
         try
         {
@@ -11058,6 +11124,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
         bool aborted = false;
+        using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording
         _suppressPageFade = true;
         try
         {
@@ -13599,45 +13666,61 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // =======================================================================
     // Lecture audio recording and playback (#roadmap: audio recording)
     // =======================================================================
+    // Round 8 (OWNER RULING 2026-11-10). A page switch ends the take, whatever phase it is in: it asks the machine's ONE idempotent stop
+    // (RequestStop), so two quick switches, a switch during a Stop, a switch during a start and the export's repeated switches never run a
+    // second platform stop (audit F1, F2). Everything below belongs to the page on screen NOW: each await is followed by the epoch check,
+    // so an older call can never set a newer page's player or tick (audit F8), and the record button, the dot, the live tick and the timer
+    // are written by Render alone.
+    private int _audioSyncEpoch;
+    private long? _playbackTicks;   // the page's recording's start tick, for the ink filter while it plays (0 = unknown = none)
+
     private async void SyncAudioPlaybackStateForCurrentPage()
     {
-        if (_audioRecorder.IsRecording)
+        int epoch = ++_audioSyncEpoch;
+        // OWNER RULING 2026-11-11: a USER page switch asks the machine's one stop; an export's programmatic visit (the loops hold a
+        // BeginProgrammaticVisits scope) asks nothing, and while a take is live the player and the recorder's UI are left exactly as they are.
+        // Round 9 (review R1): a "switch" to the page the take is ON (gallery Continue, the page's own chip, a tree click on the current page,
+        // the command list's Open of the same page) is not leaving the page: the machine is told which page is shown and asks nothing.
+        var stop = _rec.PageVisit(_curPage);
+        if (stop != null)
         {
-            var switchDuration = await _audioRecorder.StopRecordingAsync();
-            // commit against the page the take was RECORDED on: this runs after
-            // SwitchToPage has already moved _curPage to the new page
-            CommitRecordedTake(switchDuration);
-            AudioRecordBtn.IsChecked = false;
-            RecordDot.Fill = new SolidColorBrush(Colors.Red);
+            await stop;
+            if (epoch != _audioSyncEpoch) return;
         }
+        if (_rec.VisitLeavesTake(_curPage)) return;
         _audioPlayer.Pause();
         _audioPlayer.Close();
 
         Surface.AudioPlayheadPosition = null;
-        Surface.RecordingStartTicks = null;
+        _playbackTicks = null;
+        _rec.Refresh();
 
         if (_curPage != null && !string.IsNullOrEmpty(_curPage.AudioFile) && System.IO.File.Exists(_curPage.AudioFile))
         {
             try
             {
                 await _audioPlayer.OpenAsync(_curPage.AudioFile);
+                if (epoch != _audioSyncEpoch) return;
                 AudioPlayBtn.IsEnabled = true;
                 AudioSlider.IsEnabled = true;
                 AudioSpeedBtn.IsEnabled = true;
                 AudioSaveBtn.IsEnabled = true;
-                AudioTimeText.Text = "0:00";
+                if (_rec.Phase == TakePhase.Idle) AudioTimeText.Text = "0:00";
                 // 0 = the start tick is unknown (a take re-attached at load, finding
                 // 11): no ink sync, which is NOT the same as ink synced to tick zero
                 // (every stroke would read as "in the future" and be hidden on playback).
-                Surface.RecordingStartTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;
+                _playbackTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;
+                _rec.Refresh();
             }
+            catch (OperationCanceledException) { return; }
             catch
             {
+                if (epoch != _audioSyncEpoch) return;
                 AudioPlayBtn.IsEnabled = false;
                 AudioSlider.IsEnabled = false;
                 AudioSpeedBtn.IsEnabled = false;
                 AudioSaveBtn.IsEnabled = false;
-                AudioTimeText.Text = "0:00";
+                if (_rec.Phase == TakePhase.Idle) AudioTimeText.Text = "0:00";
             }
         }
         else
@@ -13646,7 +13729,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             AudioSlider.IsEnabled = false;
             AudioSpeedBtn.IsEnabled = false;
             AudioSaveBtn.IsEnabled = false;
-            AudioTimeText.Text = "0:00";
+            if (_rec.Phase == TakePhase.Idle) AudioTimeText.Text = "0:00";
         }
         AudioPlayIcon.Glyph = "\uE768"; // Play icon
         AudioSlider.Value = 0;
@@ -13688,142 +13771,149 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
+    /// <summary>The Record button, the dial's record cell and the Quill dropdown all land here. Round 8 (OWNER RULING 2026-11-10): the toggle's
+    /// own state is IGNORED; the take state machine decides what a press means (Idle: begin; Starting or Recording: stop, and a stop pressed
+    /// during a start wins; a stop already running: say so and begin nothing), and <see cref="RenderRecorder"/> sets the button from the
+    /// machine's state afterwards. A new take ALWAYS goes to a new file: the page's existing recording is never opened for writing.</summary>
     private async void AudioRecord_Click(object sender, RoutedEventArgs e)
     {
-        if (_curPage == null) return;
-
-        if (AudioRecordBtn.IsChecked == true)
-        {
-            // Start recording. A new take ALWAYS goes to a new file — the page's
-            // existing recording is never opened for writing (#audio-safety).
-            var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
-            Directory.CreateDirectory(dir);
-            var filePath = Quill.Services.AudioRecorder.NextTakePath(dir, _curPage.Id);
-
-            try
-            {
-                // Stop active player
-                _audioPlayer.Pause();
-
-                await _audioRecorder.StartRecordingAsync(filePath);
-                // Remember what is being recorded, but do NOT repoint the page at
-                // it yet: until the take is finalised the page must keep pointing
-                // at the recording the user already has.
-                _recordingPage = _curPage;
-                _recordingPath = filePath;
-                _recordingStartTicks = _audioRecorder.RecordingStartTicks;
-                // live ink/audio sync only — this field is not persisted
-                Surface.RecordingStartTicks = _recordingStartTicks;
-
-                // Glow red dot animation
-                RecordDot.Fill = new SolidColorBrush(Colors.DarkRed);
-                ShowStatus(_recordingPage.AudioFile != null && _recordingPath != _recordingPage.AudioFile
-                    ? "Recording a new take… the existing recording is kept."
-                    : "Recording started…");
-            }
-            catch (Exception ex)
-            {
-                _recordingPage = null;
-                _recordingPath = null;
-                AudioRecordBtn.IsChecked = false;
-                ShowProblem($"Failed to start recording: {ex.Message}");
-            }
-        }
-        else
-        {
-            // Stop recording
-            try
-            {
-                var duration = await _audioRecorder.StopRecordingAsync();
-                RecordDot.Fill = new SolidColorBrush(Colors.Red);
-                CommitRecordedTake(duration);
-                SyncAudioPlaybackStateForCurrentPage();
-            }
-            catch (Exception ex)
-            {
-                ShowProblem($"Error saving recording: {ex.Message}");
-            }
-        }
+        if (_rec.Phase == TakePhase.Idle) _audioPlayer.Pause();
+        try { await _rec.Press(_curPage); }
+        catch (Exception ex) { ShowProblem($"Failed to start recording: {ex.Message}"); _rec.Refresh(); }
     }
 
-    // The take currently being captured. Kept separately from _curPage so the
-    // finished file lands on the page it was recorded on even if the user has
-    // paged away, and so a failed/empty take leaves the page untouched.
-    private NotePage? _recordingPage;
-    private string? _recordingPath;
-    private long _recordingStartTicks;
+    /// <summary>Round 8: the machine and what it needs from the window. The audio folder is created inside PathFor (a folder that cannot be
+    /// created is a failed start with a status line, audit F6); the take's page is taken at the press, with its file (K62).</summary>
+    private TakeMachine CreateTakeMachine()
+    {
+        return new TakeMachine(_audioRecorder, new TakeHost
+        {
+            PathFor = (page, inUse) =>
+            {
+                var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
+                Directory.CreateDirectory(dir);
+                return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);   // round 9: never a file an earlier take may still write to
+            },
+            Render = view => UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess, () => RenderRecorder(view), call => DispatcherQueue.TryEnqueue(() => call())),
+            KeepOff = KeepTakeOffPage,
+            Changed = ScheduleSave,
+            Note = LibraryStore.LogNote,
+            Post = call => DispatcherQueue.TryEnqueue(() => call()),
+            Decided = AfterTakeDecided,
+        });
+    }
 
-    private static bool HasAudioContent(string path) =>
-        Quill.Services.AudioRecorder.HasAudioContent(path);
+    private TakePhase _renderedPhase = TakePhase.Idle;
+    private bool _renderedOn;
+    private int _renderedStatus;
 
-    /// <summary>Finding 11 (orchestrator default 2): closing the window while a
-    /// recording was running lost it, because the page was linked to its take only
-    /// on Stop or on a page switch and nothing ever stopped the recorder at close.
-    /// Stops the recorder and commits the take to its page; the caller saves
-    /// AFTER this, so the link is in the file that is written.
-    ///
-    /// <para>The stop runs on a worker with a bounded wait, because this is called
-    /// from a closing window and from a Windows shutdown, where waiting for ever
-    /// is the one thing that must not happen. If it does not finish in time the take
-    /// is left exactly as it is on disk and NOT committed: the load re-attaches it
-    /// by file name next time (<see cref="AudioTakeAdoption"/>), and no file is
-    /// deleted either way. Can never throw.</para></summary>
-    private void CommitRecordingForShutdown(int timeoutMs)
+    /// <summary>Round 8: the ONE place the recorder's UI is written, called by the machine on every transition: the Record button, the red
+    /// dot, the live ink tick, the timer, the status line and the dial's record cell. No continuation sets any of these directly, so a late
+    /// continuation cannot overwrite a newer take's UI (audit F11, F8).</summary>
+    private void RenderRecorder(TakeView view)
     {
         try
         {
-            if (!_audioRecorder.IsRecording)
+            AudioRecordBtn.IsChecked = view.ButtonOn;
+            RecordDot.Fill = new SolidColorBrush(view.DotRecording ? Colors.DarkRed : Colors.Red);
+            Surface.RecordingStartTicks = view.SurfaceTicks(_playbackTicks);
+            if (view.Phase != TakePhase.Idle || _renderedPhase != TakePhase.Idle) AudioTimeText.Text = view.Elapsed.ToString(@"m\:ss");
+            if (view.StatusSerial != _renderedStatus)
             {
-                // a take that was started but whose recorder has already stopped
-                // (e.g. an error) is committed or discarded exactly as Stop would
-                if (_recordingPath != null) CommitRecordedTake(TimeSpan.Zero);
-                return;
+                _renderedStatus = view.StatusSerial;
+                if (view.Status != null) ShowStatus(view.Status);
             }
-            var stop = Task.Run(() => _audioRecorder.StopRecordingAsync());
-            if (!stop.Wait(timeoutMs))
-            {
-                LibraryStore.LogNote($"audio: the recording did not stop within {timeoutMs} ms at shutdown; " +
-                                     $"{System.IO.Path.GetFileName(_recordingPath)} is left on disk and is re-attached at the next launch");
-                return;
-            }
-            CommitRecordedTake(stop.Result);
+            if (view.ButtonOn != _renderedOn) { _renderedOn = view.ButtonOn; ToolUiChanged?.Invoke(); }
+            _renderedPhase = view.Phase;
         }
+        catch { }
+    }
+
+    /// <summary>A take was decided by an ordinary stop: when it was the Record button (or the microphone being lost) and its page is still
+    /// the one on screen, the page's recording is opened for playback (a page switch and a delete do their own player work).</summary>
+    private void AfterTakeDecided(RecordingTake take)
+    {
+        if (_windowClosing) return;
+        // Round 10 (round 9 review MINOR 1): also a page-switch stop when the user came back to the take's own page before it finished
+        if (TakeMachine.ReopensPlayerAfter(take.Reason, take.Page, _curPage))
+            SyncAudioPlaybackStateForCurrentPage();
+    }
+
+    /// <summary>Round 9 (round 8 review M1 and m1; OWNER RULING 2026-11-10 item 1: stop, link, THEN trash) - THE ONE ROAD OF EVERY DELETE. The
+    /// six delete commands (the tree's Delete… on a page, a section or a notebook; the gallery's Delete page…, Delete section…, Delete
+    /// notebook…) all call this after their confirmation, and this is the ONLY code in the window that calls LibraryStore.DeletePage,
+    /// DeleteSection or DeleteNotebook. It hands the machine (<see cref="TakeMachine.RunDeleteAsync"/>) which pages are being moved and ONE
+    /// callback that moves the item and then runs the command's own tail (<paramref name="whenTrashed"/>: rebuild the tree and the gallery,
+    /// open another page when the one on screen is gone). The machine first stops and DECIDES a recording on any of those pages, so the take
+    /// is linked to its page before the page is serialised into the trash and restoring the page brings the recording back (audit F4a); it
+    /// holds the delete as pending from before the stop until the tail has run, so a Record press on a page that is on its way to the trash
+    /// begins nothing; and when the take is not decided in time it never calls the callback: nothing is moved (ORCHESTRATOR DEFAULT; a page
+    /// must never be trashed with its take still on the way).</summary>
+    private async Task DeleteThroughRecorderAsync(object item, Action whenTrashed)
+    {
+        // Round 10 (round 9 review MINOR 3): which pages the delete moves is ItemScope.Within, a plain function the harness drives
+        var within = ItemScope.Within(item);
+        if (within == null) return;
+        Func<bool> move;
+        string name;
+        switch (item)
+        {
+            case Notebook nb:
+                name = nb.Name;
+                move = () => !_library.Notebooks.Contains(nb) || LibraryStore.DeleteNotebook(_library, nb);   // round 10 (MINOR 8): already in the trash is not a failure
+                break;
+            case Section sec:
+                name = sec.Name;
+                move = () =>
+                {
+                    var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
+                    return owner == null || LibraryStore.DeleteSection(_library, owner, sec);
+                };
+                break;
+            case NotePage pg:
+                name = pg.Name;
+                move = () =>
+                {
+                    var (owner, parent) = FindContext(pg);
+                    return owner == null || parent == null || LibraryStore.DeletePage(_library, owner, parent, pg);
+                };
+                break;
+            default:
+                return;
+        }
+        var run = await _rec.RunDeleteAsync(within, 8000, () =>
+        {
+            if (!move()) { ReportDeleteFailed(name); return false; }
+            whenTrashed();
+            return true;
+        });
+        if (run == DeleteRun.StopUndecided)
+            ShowStatus("The recording on this page is still being stopped, so nothing was moved to the trash. Try again in a moment.");
+    }
+
+    /// <summary>Finding 11 (orchestrator default 2): closing the window while a recording was running lost it, because the page was linked
+    /// to its take only on Stop or on a page switch and nothing ever stopped the recorder at close. Stops the take and commits it to its
+    /// page; the caller saves AFTER this, so the link is in the file that is written. <b>Round 8:</b> this is the machine's
+    /// <see cref="TakeMachine.StopForShutdown"/>: a take that is already stopping is waited for, never stopped a second time, and a start that
+    /// is still in flight is waited for and stopped (stop wins); a take whose file has audio is committed with its tick whatever the stop did
+    /// (ORCHESTRATOR DEFAULT 2026-10-14), except that a take whose finish failed never replaces a page's good recording (OWNER RULINGS
+    /// 2026-10-25 and 2026-10-29: it is kept off, recorded for the next launch's one-time notice). The wait is bounded because a closing
+    /// window and a Windows shutdown must never wait for ever. Can never throw.</summary>
+    private void CommitRecordingForShutdown(StopReason reason, int timeoutMs)
+    {
+        try { _rec.StopForShutdown(reason, timeoutMs); }
         catch (Exception ex)
         {
             try { LibraryStore.LogNote($"audio: stopping the recording at shutdown failed: {ex.GetType().Name}: {ex.Message}"); } catch { }
         }
     }
 
-    /// <summary>Points the page at a take only once it is on disk with content in
-    /// it. A take that captured nothing is discarded and the page keeps whatever
-    /// recording it already had — the previous file is never deleted.</summary>
-    private void CommitRecordedTake(TimeSpan duration)
+    /// <summary>Round 4 (OWNER RULINGS 2026-10-29): writes the durable record of a take kept off its page into the library
+    /// (<see cref="KeptOffNotice.Keep"/>) and schedules the save, so the next launch can say so, once, whatever the take's file name.</summary>
+    private void KeepTakeOffPage(NotePage? page, string? path)
     {
-        var page = _recordingPage;
-        var path = _recordingPath;
-        long ticks = _recordingStartTicks;
-        _recordingPage = null;
-        _recordingPath = null;
         if (page == null || path == null) return;
-
-        if (!HasAudioContent(path))
-        {
-            // nothing captured: drop only the empty placeholder we created
-            try { if (System.IO.File.Exists(path)) System.IO.File.Delete(path); } catch { }
-            ShowProblem(page.AudioFile != null
-                ? "Nothing was captured — the existing recording is unchanged."
-                : "Nothing was captured.");
-            return;
-        }
-
-        bool replaced = !string.IsNullOrEmpty(page.AudioFile) && page.AudioFile != path;
-        var previous = page.AudioFile;
-        page.AudioFile = path;
-        page.AudioStartTicks = ticks;
-        ScheduleSave();
-        ShowStatus(replaced
-            ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(previous)}."
-            : $"Recording saved ({duration.TotalSeconds:F0}s).");
+        if (KeptOffNotice.Keep(_library, page.Id, path)) ScheduleSave();
     }
 
     private void AudioPlay_Click(object sender, RoutedEventArgs e)

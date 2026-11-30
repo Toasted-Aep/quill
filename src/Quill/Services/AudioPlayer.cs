@@ -30,15 +30,23 @@ public class AudioPlayer : IDisposable
         set { if (_mediaPlayer != null) _mediaPlayer.PlaybackSession.PlaybackRate = value; }
     }
 
+    // Round 8 (audit F8): each open takes a number. An open that finds a newer one (or a Close) has happened while it awaited the file throws
+    // OperationCanceledException and touches nothing, so two quick page switches can never set the newer page's player to the older page's
+    // file or leave a second timer running.
+    private int _openEpoch;
+
     public async Task OpenAsync(string filePath)
     {
         Close();
+        int epoch = ++_openEpoch;
 
-        _mediaPlayer = new MediaPlayer();
-        _mediaPlayer.MediaEnded += OnMediaEnded;
-        
+        var player = new MediaPlayer();
+        _mediaPlayer = player;
+        player.MediaEnded += OnMediaEnded;
+
         var file = await StorageFile.GetFileFromPathAsync(filePath);
-        _mediaPlayer.Source = MediaSource.CreateFromStorageFile(file);
+        if (epoch != _openEpoch || !ReferenceEquals(_mediaPlayer, player)) throw new OperationCanceledException();
+        player.Source = MediaSource.CreateFromStorageFile(file);
 
         _timer = new System.Threading.Timer(OnTimerTick, null, 100, 100);
     }
