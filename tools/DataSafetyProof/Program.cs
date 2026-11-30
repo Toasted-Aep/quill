@@ -237,6 +237,141 @@ Run("f10 policy", () =>
           worst <= 10_000, worst + " ms");
     Check("f10: ...and the OLD rule finds none", oldRule.saves.Count == 0);
 
+    // Speed round 2, step 1 (F5; owner ruling 2026-11-30): quiet-moment wait under the 10 s cap.
+    TimeSpan Ms(long ms) => TimeSpan.FromMilliseconds(ms);
+    Check("f5: QuietWindow is 600 ms and MaxDelay stays 10 s",
+          AutosavePolicy.QuietWindow == Ms(600) && AutosavePolicy.MaxDelay == S(10));
+
+    AutosavePolicy.ClearInput();
+    Check("f5 input: ClearInput resets LastInputMs to null", AutosavePolicy.LastInputMs == null);
+    AutosavePolicy.NoteInputAt(0);
+    Check("f5 input: NoteInputAt(0) stores 0 and is distinct from null", AutosavePolicy.LastInputMs == 0);
+    AutosavePolicy.NoteInputAt(4321);
+    Check("f5 input: NoteInputAt stores exact millisecond timestamp", AutosavePolicy.LastInputMs == 4321);
+    AutosavePolicy.NoteInputAt(-25);
+    Check("f5 input: negative timestamp clamps to 0", AutosavePolicy.LastInputMs == 0);
+    AutosavePolicy.NoteInput();
+    long? recordedReal = AutosavePolicy.LastInputMs;
+    Check("f5 input: NoteInput() records non-negative monotonic clock", recordedReal is >= 0);
+    // Warm up JIT, then verify zero heap allocation over 10,000 NoteInput() calls.
+    for (int i = 0; i < 64; i++) AutosavePolicy.NoteInput();
+    long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+    for (int i = 0; i < 10_000; i++) AutosavePolicy.NoteInput();
+    long allocDelta = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+    Check("f5 input: 10,000 NoteInput() calls allocate 0 bytes on the thread", allocDelta == 0, allocDelta + " B");
+    AutosavePolicy.ClearInput();
+
+    // Direct QuietDelay boundary checks (fake clock).
+    Check("f5 quiet: no input and debounce elapsed -> save now (0)",
+          AutosavePolicy.QuietDelay(nowMs: 1500, lastInputMs: null, firstUnsavedMs: 0, debounceMs: 1500) == TimeSpan.Zero);
+    Check("f5 quiet: input 600 ms ago (exact quiet boundary) -> save now (0)",
+          AutosavePolicy.QuietDelay(nowMs: 1500, lastInputMs: 900, firstUnsavedMs: 0, debounceMs: 1500) == TimeSpan.Zero);
+    Check("f5 quiet: input 2500 ms ago -> save now (0)",
+          AutosavePolicy.QuietDelay(nowMs: 4000, lastInputMs: 1500, firstUnsavedMs: 0, debounceMs: 1500) == TimeSpan.Zero);
+    Check("f5 active: input 0 ms ago waits full 600 ms",
+          AutosavePolicy.QuietDelay(nowMs: 1500, lastInputMs: 1500, firstUnsavedMs: 0, debounceMs: 1500) == Ms(600));
+    Check("f5 active: input 1 ms ago waits 599 ms",
+          AutosavePolicy.QuietDelay(nowMs: 1500, lastInputMs: 1499, firstUnsavedMs: 0, debounceMs: 1500) == Ms(599));
+    Check("f5 active: input 250 ms ago waits 350 ms",
+          AutosavePolicy.QuietDelay(nowMs: 1500, lastInputMs: 1250, firstUnsavedMs: 0, debounceMs: 1500) == Ms(350));
+    Check("f5 active: input 599 ms ago waits 1 ms",
+          AutosavePolicy.QuietDelay(nowMs: 1500, lastInputMs: 901, firstUnsavedMs: 0, debounceMs: 1500) == Ms(1));
+    Check("f5 active: future-skewed input clamps to 600 ms wait",
+          AutosavePolicy.QuietDelay(nowMs: 1500, lastInputMs: 1800, firstUnsavedMs: 0, debounceMs: 1500) == Ms(600));
+
+    // Never earlier than the debounce (unless capped by MaxDelay).
+    Check("f5 debounce: at 0 ms with 1500 ms debounce and no input -> waits 1500 ms",
+          AutosavePolicy.QuietDelay(nowMs: 0, lastInputMs: null, firstUnsavedMs: 0, debounceMs: 1500) == Ms(1500));
+    Check("f5 debounce: at 800 ms with 1500 ms debounce and quiet input -> waits 700 ms (never earlier than debounce)",
+          AutosavePolicy.QuietDelay(nowMs: 800, lastInputMs: 0, firstUnsavedMs: 0, debounceMs: 1500) == Ms(700));
+    Check("f5 debounce: at 1499 ms with 1500 ms debounce -> waits 1 ms",
+          AutosavePolicy.QuietDelay(nowMs: 1499, lastInputMs: null, firstUnsavedMs: 0, debounceMs: 1500) == Ms(1));
+    Check("f5 debounce: respects lastChangeMs for a later edit's debounce",
+          AutosavePolicy.QuietDelay(nowMs: 2500, lastInputMs: null, firstUnsavedMs: 0, debounceMs: 1500, lastChangeMs: 2000) == Ms(1000));
+    Check("f5 debounce vs quiet: takes the longer of remaining debounce (1000 ms) and remaining quiet (400 ms)",
+          AutosavePolicy.QuietDelay(nowMs: 2500, lastInputMs: 2300, firstUnsavedMs: 0, debounceMs: 1500, lastChangeMs: 2000) == Ms(1000));
+    Check("f5 debounce vs quiet: takes the longer of remaining debounce (100 ms) and remaining quiet (500 ms)",
+          AutosavePolicy.QuietDelay(nowMs: 3400, lastInputMs: 3300, firstUnsavedMs: 0, debounceMs: 1500, lastChangeMs: 2000) == Ms(500));
+
+    // Never later than the 10 s cap from firstUnsavedMs.
+    Check("f5 cap: at 9700 ms with input at 9650 ms (quiet wants 550 ms, cap has 300 ms left) -> clamped to 300 ms",
+          AutosavePolicy.QuietDelay(nowMs: 9700, lastInputMs: 9650, firstUnsavedMs: 0, debounceMs: 1500) == Ms(300));
+    Check("f5 cap: at 9999 ms with active input -> clamped to 1 ms",
+          AutosavePolicy.QuietDelay(nowMs: 9999, lastInputMs: 9999, firstUnsavedMs: 0, debounceMs: 1500) == Ms(1));
+    Check("f5 cap: at 10000 ms (exact cap) with active input right now -> save now (0)",
+          AutosavePolicy.QuietDelay(nowMs: 10_000, lastInputMs: 10_000, firstUnsavedMs: 0, debounceMs: 1500) == TimeSpan.Zero);
+    Check("f5 cap: past cap (15000 ms) with active input -> save now (0)",
+          AutosavePolicy.QuietDelay(nowMs: 15_000, lastInputMs: 15_000, firstUnsavedMs: 0, debounceMs: 1500) == TimeSpan.Zero);
+    Check("f5 cap: cap counts from firstUnsavedMs (0), clamping a later edit's debounce (lastChangeMs 9500) to 300 ms at 9700",
+          AutosavePolicy.QuietDelay(nowMs: 9700, lastInputMs: null, firstUnsavedMs: 0, debounceMs: 1500, lastChangeMs: 9500) == Ms(300));
+
+    // Fake-clock state-machine simulation of ScheduleSave + OnSaveTimerTick + NoteInput (no timer restart on NoteInput).
+    (List<long> saves, long maxWaitMs, long maxUnsavedAgeMs, long minSinceLastChangeMs) SimQuiet(
+        long totalMs, long debounceMs, Func<long, bool> isEditAt, Func<long, bool> isInputAt)
+    {
+        var saves = new List<long>();
+        long maxWait = 0, maxUnsavedAge = 0, minAfterChange = long.MaxValue;
+        long? pendingSince = null, lastChange = null, lastInput = null, due = null;
+        for (long t = 0; t <= totalMs; t++)
+        {
+            if (isInputAt(t)) lastInput = t;   // NoteInput: records time only, never touches due
+            if (due != null && t >= due.Value)
+            {
+                due = null;
+                var wait = AutosavePolicy.QuietDelay(t, lastInput, pendingSince!.Value, debounceMs, lastChange);
+                if (wait > TimeSpan.Zero)
+                {
+                    due = t + (long)wait.TotalMilliseconds;
+                }
+                else
+                {
+                    saves.Add(t);
+                    maxWait = Math.Max(maxWait, t - pendingSince.Value);
+                    minAfterChange = Math.Min(minAfterChange, t - lastChange!.Value);
+                    pendingSince = null;
+                    lastChange = null;
+                }
+            }
+            if (isEditAt(t))
+            {
+                pendingSince ??= t;
+                lastChange = t;
+                var next = AutosavePolicy.NextDelay(TimeSpan.FromMilliseconds(debounceMs), TimeSpan.FromMilliseconds(t - pendingSince.Value));
+                due = t + (long)next.TotalMilliseconds;
+            }
+            if (pendingSince != null)
+                maxUnsavedAge = Math.Max(maxUnsavedAge, t - pendingSince.Value);
+        }
+        return (saves, maxWait, maxUnsavedAge, minAfterChange);
+    }
+
+    // S1: stroke at t=0, user pans every 16 ms from 900..2212 (82 deltas), then stops -> saves 600 ms after last pan delta (2812), never mid-pan.
+    var s1 = SimQuiet(5_000, 1500, t => t == 0, t => t == 0 || (t >= 900 && t <= 2212 && (t - 900) % 16 == 0));
+    Check("f5 sim (pan across tick): waits out pan 900..2212 and saves once at 2812 (600 ms after last delta)",
+          s1.saves.SequenceEqual(new[] { 2812L }), string.Join(",", s1.saves));
+
+    // S2a: input during the quiet wait pushes the save back across multiple ticks, then saves 600 ms after last input.
+    var s2a = SimQuiet(7_000, 1500, t => t == 0, t => t >= 1200 && t <= 4000 && (t - 1200) % 400 == 0);
+    Check("f5 sim (pushed back repeatedly): input every 400 ms from 1200..4000 pushes save to 4600",
+          s2a.saves.SequenceEqual(new[] { 4600L }), string.Join(",", s2a.saves));
+
+    // S2b: continuous input every 50 ms with no 600 ms gap ever -> pushed back up to, and NEVER past, the 10 s cap.
+    var s2b = SimQuiet(15_000, 1500, t => t == 0, t => t % 50 == 0);
+    Check("f5 sim (continuous input hits cap): saves at exact 10,000 ms, never past the cap",
+          s2b.saves.SequenceEqual(new[] { 10_000L }), string.Join(",", s2b.saves));
+
+    // S3: 60 s of edits every 900 ms + pointer moves every 8 ms -> unsaved work is NEVER older than 10,000 ms at any millisecond.
+    var s3 = SimQuiet(60_000, 1500, t => t % 900 == 0, t => t % 8 == 0);
+    var s3Grid = SimQuiet(60_000, 1500, t => t % 1000 == 0, t => t % 8 == 0);
+    Check("f5 sim (60 s heavy inking + panning): >= 5 saves on 900 ms edits (6 on 1 s edits), max wait <= 10,000 ms, unsaved work age <= 10,000 ms at every instant",
+          s3.saves.Count >= 5 && s3.maxWaitMs <= 10_000 && s3.maxUnsavedAgeMs <= 10_000 &&
+          s3Grid.saves.SequenceEqual(new[] { 10_000L, 20_000L, 30_000L, 40_000L, 50_000L, 60_000L }) && s3Grid.maxUnsavedAgeMs <= 10_000,
+          $"saves900={s3.saves.Count} maxWait={s3.maxWaitMs} maxUnsavedAge={s3.maxUnsavedAgeMs}");
+
+    // S4: pan/wheel input alone with no edit schedules nothing and saves nothing.
+    var s4 = SimQuiet(30_000, 1500, _ => false, t => t % 8 == 0);
+    Check("f5 sim (pan only, no edit): 0 saves over 30 s", s4.saves.Count == 0);
+
     Check("f10: WM_QUERYENDSESSION saves the library",
           SessionEnd.Decide(SessionEnd.WM_QUERYENDSESSION, 0) == SessionEndAction.SaveLibrary);
     Check("f10: WM_ENDSESSION with the session ending finishes the session (recording, save)",
@@ -1678,6 +1813,18 @@ Run("pins", () =>
           !ov.Contains("ScheduleSave") && !ov.Contains("SaveNow") && !ov.Contains("PersistSettings") &&
           !ov.Contains("LibraryStore") && !ov.Contains("_library") && !ov.Contains("Save") && !ov.Contains("Persist") && !ov.Contains("Flush") && !ov.Contains("_saveTimer"),
           "calls found: " + string.Join(", ", ovCalls));
+    // Speed round 2, step 1 (F5; owner ruling 2026-11-30): _saveTimer.Tick goes through OnSaveTimerTick -> AutosavePolicy.QuietDelay,
+    // and canvas pointer/wheel/manip + dial handlers feed AutosavePolicy.NoteInput() with no allocation or timer restart.
+    string inkPin = Src("src", "Quill", "Controls", "InkSurface.cs");
+    string wheelPin = Src("src", "Quill", "Controls", "ToolWheel.cs");
+    Check("pin speed2 F5: _saveTimer.Tick routes through OnSaveTimerTick -> AutosavePolicy.QuietDelay, and ScheduleSave records _lastChangeTs",
+          main.Contains("_saveTimer.Tick += (_, _) => OnSaveTimerTick();") &&
+          !main.Contains("_saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };") &&
+          main.Contains("_lastChangeTs = now;") &&
+          main.Contains("AutosavePolicy.QuietDelay(\n                nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs)"));
+    Check("pin speed2 F5: canvas pointer/wheel/manipulation handlers and ToolWheel feed AutosavePolicy.NoteInput()",
+          System.Text.RegularExpressions.Regex.Matches(inkPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 6 &&
+          System.Text.RegularExpressions.Regex.Matches(wheelPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 5);
     Check("pin f10: ...SaveNow clears it only after LibraryStore.Save(_library)",
           main.Contains("LibraryStore.Save(_library)") &&
           main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("_pendingSinceTs = null;", StringComparison.Ordinal));

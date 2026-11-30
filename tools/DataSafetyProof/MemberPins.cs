@@ -1094,5 +1094,30 @@ internal static class MemberPins
         }
     }
 """, true),
+        new FragmentPin("MainWindow.OnSaveTimerTick (F5: autosave tick consults AutosavePolicy.QuietDelay and re-arms or calls SaveNow)", "src/Quill/MainWindow.xaml.cs", "private void OnSaveTimerTick()", """
+    private void OnSaveTimerTick()
+    {
+        _saveTimer.Stop();
+        if (_pendingSinceTs is long sinceTs)
+        {
+            long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            long nowMs = AutosavePolicy.TimestampToMs(nowTs);
+            long firstUnsavedMs = AutosavePolicy.TimestampToMs(sinceTs);
+            long lastChangeMs = _lastChangeTs is long changeTs && changeTs >= sinceTs
+                ? AutosavePolicy.TimestampToMs(changeTs)
+                : firstUnsavedMs;
+            long debounceMs = (long)Math.Round(Math.Clamp(_library.AutosaveSeconds, 0.5, 10) * 1000.0);
+            var wait = AutosavePolicy.QuietDelay(
+                nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);
+            if (wait > TimeSpan.Zero)
+            {
+                _saveTimer.Interval = wait;
+                _saveTimer.Start();
+                return;
+            }
+        }
+        SaveNow();
+    }
+""", true),
     };
 }
