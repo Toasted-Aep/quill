@@ -1078,5 +1078,20 @@ internal static class MemberPins
             try { ApplyAccentLive(ColorUtil.Parse(_curNb.Color)); } catch { }
     }
 """, true),
+        new FragmentPin("MainWindow.OnViewChanged (F1: updates zoom text and toast only; schedules no save and writes no settings)", "src/Quill/MainWindow.xaml.cs", "private void OnViewChanged()", """
+    private void OnViewChanged()
+    {
+        var pct = $"{Math.Round(Surface.ViewZoom * 100)}%";
+        ZoomText.Text = pct;
+        ZoomBtnText.Text = pct;
+        if (pct != _lastZoomPct)
+        {
+            _lastZoomPct = pct;
+            FadeIn(ZoomBorder, 120, pop: false);
+            _zoomTimer.Stop();
+            _zoomTimer.Start();
+        }
+    }
+""", true),
     };
 }

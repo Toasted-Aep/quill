@@ -1658,6 +1658,26 @@ Run("pins", () =>
     // finding 10
     Check("pin f10: ScheduleSave asks AutosavePolicy.NextDelay and keeps the oldest pending change",
           main.Contains("AutosavePolicy.NextDelay(") && main.Contains("_pendingSinceTs ??= now;"));
+    // Speed round 2, step 1 (F1; owner ruling 2026-11-30): MainWindow.OnViewChanged must not save or touch settings.
+    int ov0 = main.IndexOf("    private void OnViewChanged()\n", StringComparison.Ordinal);
+    int ov1 = ov0 < 0 ? -1 : main.IndexOf("\n    }\n", ov0, StringComparison.Ordinal);
+    string ovRaw = ov0 < 0 || ov1 < 0 ? "" : main.Substring(ov0, ov1 - ov0 + 6);
+    string ov = System.Text.RegularExpressions.Regex.Replace(
+        System.Text.RegularExpressions.Regex.Replace(ovRaw, @"/\*[\s\S]*?\*/", ""), @"//[^\n]*", "");
+    var ovStarts = System.Text.RegularExpressions.Regex.Matches(ov, @"\b([A-Za-z_][A-Za-z0-9_]*)\.Start\s*\(")
+        .Cast<System.Text.RegularExpressions.Match>().Select(m => m.Groups[1].Value).ToList();
+    var ovCalls = System.Text.RegularExpressions.Regex.Matches(ov, @"\b((?:[A-Za-z_][A-Za-z0-9_]*\s*\.\s*)*[A-Za-z_][A-Za-z0-9_]*)\s*\(")
+        .Cast<System.Text.RegularExpressions.Match>().Select(m => System.Text.RegularExpressions.Regex.Replace(m.Groups[1].Value, @"\s+", ""))
+        .Where(c => c != "if" && c != "while" && c != "for" && c != "foreach" && c != "switch" && c != "lock" && c != "using" && c != "catch" && c != "OnViewChanged").ToList();
+    var ovTimers = System.Text.RegularExpressions.Regex.Matches(ov, @"\b[A-Za-z0-9_]*[Tt]imer\b")
+        .Cast<System.Text.RegularExpressions.Match>().Select(m => m.Value).ToList();
+    Check("pin speed2 F1: MainWindow.OnViewChanged calls no ScheduleSave, SaveNow or PersistSettings, mentions no library/save/flush, and touches no timer other than _zoomTimer",
+          ov.Length > 50 && ovStarts.All(s => s == "_zoomTimer") &&
+          ovCalls.All(c => c == "Math.Round" || c == "FadeIn" || c == "_zoomTimer.Stop" || c == "_zoomTimer.Start") &&
+          ovTimers.All(x => x == "_zoomTimer") &&
+          !ov.Contains("ScheduleSave") && !ov.Contains("SaveNow") && !ov.Contains("PersistSettings") &&
+          !ov.Contains("LibraryStore") && !ov.Contains("_library") && !ov.Contains("Save") && !ov.Contains("Persist") && !ov.Contains("Flush") && !ov.Contains("_saveTimer"),
+          "calls found: " + string.Join(", ", ovCalls));
     Check("pin f10: ...SaveNow clears it only after LibraryStore.Save(_library)",
           main.Contains("LibraryStore.Save(_library)") &&
           main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("_pendingSinceTs = null;", StringComparison.Ordinal));

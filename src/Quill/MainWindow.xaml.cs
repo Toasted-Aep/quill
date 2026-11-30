@@ -8352,7 +8352,13 @@ public sealed partial class MainWindow : Window
             _zoomTimer.Stop();
             _zoomTimer.Start();
         }
-        ScheduleSave();
+        // Speed round 2, step 1 (F1; owner ruling 2026-11-30): a pan, zoom or page
+        // load does NOT schedule a save. ScheduleSave ran LibraryStore.PersistSettings
+        // on every view delta (120 to 240 a second) and restarted _saveTimer, so a pan
+        // after a stroke pushed that stroke's save back and a pan alone queued a full
+        // library write 1.5 s later. InkSurface.OnViewChanged has already written
+        // ViewX, ViewY and ViewZoom into the page model, so the view rides every later
+        // save, page switch, close and session-end save.
     }
 
     // =======================================================================
