@@ -111,8 +111,8 @@ var allKeys = rawEntriesByLang.Values
     .Distinct(StringComparer.Ordinal)
     .ToList();
 
-Check("Union of all .resw keys is 158 keys",
-      allKeys.Count == 158,
+Check("Union of all .resw keys is 159 keys",
+      allKeys.Count == 159,
       $"allKeys.Count={allKeys.Count}");
 
 foreach (var (tag, _) in Loc.Languages)
@@ -160,17 +160,17 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 158 keys",
-      trMap.Count == 158 && itMap.Count == 158 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 159 keys",
+      trMap.Count == 159 && itMap.Count == 159 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
-Check("All 158 en-US keys are present in tr/Resources.resw (0 missing)",
-      enMap.Count == 158 && trMap.Count == 158 && missingInTr.Count == 0,
+Check("All 159 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 159 && trMap.Count == 159 && missingInTr.Count == 0,
       $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
-Check("All 158 en-US keys are present in it/Resources.resw (0 missing)",
-      enMap.Count == 158 && itMap.Count == 158 && missingInIt.Count == 0,
+Check("All 159 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 159 && itMap.Count == 159 && missingInIt.Count == 0,
       $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
 Check("tr/Resources.resw keys follow the exact same ordering as en-US",
@@ -273,9 +273,9 @@ Check("[it] 5 Italian review wording decisions (2026-11-11) are pinned exactly",
 // ---------------------------------------------------------------------------
 var expectedListHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 {
-    ["en-US"] = "f2f924ce1a7a8c9d981762692f500cad59a52ae530bdd80016b9568ebff53171",
-    ["tr"] = "326f85cb83cf6e726c2b71132b85b808df945e99f96a70236e1af4a11a7bc68c",
-    ["it"] = "37b5fa87fbeb5ac9b826dfcf75c3374c78fdce5a88a976ee357425aaf9b21594"
+    ["en-US"] = "e28cbdb5e655d0d93ff29b857214aeee9d9dfa498fd8fc6f4f848aa0ea250922",
+    ["tr"] = "c63b986311c5a4d2e036d3df29f07247965a2425f6556f68d6998ce196a7989b",
+    ["it"] = "297cc65c62f8d5537e84dbfaae5049cdca8c2f12476747c347776b761a2d7858"
 };
 
 static Dictionary<string, string> ParseBaseline(string text) =>
@@ -321,11 +321,11 @@ foreach (var (tag, _) in Loc.Languages)
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (158), tr (158), and it (158)",
+Check("Loc._tables loaded en-US (159), tr (159), and it (159)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 158 &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 158 &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 158,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 159 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 159 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 159,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -416,7 +416,7 @@ Check("All strings across all languages have balanced braces",
 Check("All parameterized keys use contiguous 0-based placeholder indices (0..N-1)",
       nonContiguousCount == 0 && parameterizedKeys.Count == 8,
       $"nonContiguous={nonContiguousCount}, parameterizedKeys={parameterizedKeys.Count}");
-Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 158 keys",
+Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 159 keys",
       mismatchCount == 0,
       $"checked {allKeys.Count} keys across {Loc.Languages.Length} languages");
 
@@ -646,6 +646,7 @@ Settings.Storage.Header=Notebook storage (universal sync)
 Settings.Storage.Desc=Every version of the app reads and writes notebooks from this one folder, so they always stay in sync.
 Settings.Storage.Change=Change folder…
 Status.StorageUpdated=Storage folder updated — notebooks now sync from here.
+Status.StorageOpenElsewhere=That storage folder is already open in another Quill window. Nothing was changed.
 Status.TextFlushFailed=Some text on this page could not be saved. Everything else was saved.
 Status.TextFlushStopped=Stopped: some text on this page could not be saved. Nothing on screen was changed.
 Dialog.TextFlushLeave.Title=Some text could not be saved
@@ -807,6 +808,7 @@ Settings.Storage.Header=Defter deposu (evrensel eşitleme)
 Settings.Storage.Desc=Uygulamanın her sürümü defterleri bu tek klasörden okur ve buraya yazar, böylece her zaman eşitlenmiş kalırlar.
 Settings.Storage.Change=Klasörü değiştir…
 Status.StorageUpdated=Depo klasörü güncellendi — defterler artık buradan eşitleniyor.
+Status.StorageOpenElsewhere=Bu depo klasörü başka bir Quill penceresinde zaten açık. Hiçbir şey değiştirilmedi.
 Status.TextFlushFailed=Bu sayfadaki bazı metinler kaydedilemedi. Diğer her şey kaydedildi.
 Status.TextFlushStopped=Durduruldu: bu sayfadaki bazı metinler kaydedilemedi. Ekranda hiçbir şey değiştirilmedi.
 Dialog.TextFlushLeave.Title=Bazı metinler kaydedilemedi
@@ -968,6 +970,7 @@ Settings.Storage.Header=Archivio taccuini (sincronizzazione universale)
 Settings.Storage.Desc=Ogni versione dell'app legge e scrive i taccuini in questa unica cartella, così restano sempre sincronizzati.
 Settings.Storage.Change=Cambia cartella…
 Status.StorageUpdated=Cartella di archivio aggiornata — i taccuini si sincronizzano da qui.
+Status.StorageOpenElsewhere=Questa cartella di archivio è già aperta in un'altra finestra di Quill. Non è stato modificato nulla.
 Status.TextFlushFailed=Non è stato possibile salvare parte del testo in questa pagina. Tutto il resto è stato salvato.
 Status.TextFlushStopped=Interrotto: non è stato possibile salvare parte del testo in questa pagina. Sullo schermo non è cambiato nulla.
 Dialog.TextFlushLeave.Title=Non è stato possibile salvare parte del testo
