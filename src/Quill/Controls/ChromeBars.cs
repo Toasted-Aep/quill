@@ -362,6 +362,7 @@ public sealed class ChromeBars
     private TextBlock _title = new();
     private TextBlock _zoomText = new();
     private TextBlock _tiltText = new();
+    private float _lastSyncedZoom = float.NaN;
 
     private ExportWindow? _export;
 
@@ -587,7 +588,9 @@ public sealed class ChromeBars
             _title.Text = string.IsNullOrWhiteSpace(page?.Name) ? "Untitled page" : page!.Name;
             // One formatter for the bar, the panel and the hover pill, so the
             // three can never disagree about rounding.
-            _zoomText.Text = MeasurementMenu.Percent(_h.Surface().ViewZoom);
+            float zoom = _h.Surface().ViewZoom;
+            _lastSyncedZoom = zoom;
+            _zoomText.Text = MeasurementMenu.Percent(zoom);
             // Quill has no canvas rotation yet, so this is an honest constant
             // rather than a number invented to fill the slot.
             _tiltText.Text = MeasurementMenu.Degrees(0);
@@ -613,6 +616,7 @@ public sealed class ChromeBars
     // =====================================================================
     private void Build()
     {
+        _lastSyncedZoom = float.NaN;
         _leftRow.Children.Clear();
         _rightRow.Children.Clear();
 
@@ -1312,10 +1316,14 @@ public sealed class ChromeBars
 
     private void OnViewChanged()
     {
-        SyncReadouts();
-        if (!_zoomLocked || _reasserting) return;
         var s = _h.Surface();
-        if (Math.Abs(s.ViewZoom - _lockedZoom) < 0.001f) return;
+        float zoom = s.ViewZoom;
+        // Speed round 2, step 1: a pure pan leaves ViewZoom unchanged, so skip
+        // formatting readouts and rebuilding MeasurementMenu locks/chips on every pan delta.
+        if (_on && zoom != _lastSyncedZoom)
+            SyncReadouts();
+        if (!_zoomLocked || _reasserting) return;
+        if (Math.Abs(zoom - _lockedZoom) < 0.001f) return;
         _reasserting = true;
         try { s.SetView(s.GetView().Offset, _lockedZoom); }
         finally { _reasserting = false; }

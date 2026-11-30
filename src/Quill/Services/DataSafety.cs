@@ -41,6 +41,14 @@ public static class AutosavePolicy
 
     public static readonly TimeSpan MinDelay = TimeSpan.FromMilliseconds(1);
 
+    /// <summary>Speed round 2, step 1 (F5; owner ruling 2026-11-30): how long the
+    /// canvas and dial must have been quiet before the autosave timer runs SaveNow,
+    /// unless <see cref="MaxDelay"/> from the oldest unsaved change has arrived.</summary>
+    public static readonly TimeSpan QuietWindow = TimeSpan.FromMilliseconds(600);
+
+    private static readonly long OriginTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+    private static long _lastInputMsPlusOne;   // 0 = none recorded yet; otherwise (ms + 1)
+
     /// <param name="debounce">The user's autosave interval (0.5 to 10 s).</param>
     /// <param name="pendingFor">How long ago the oldest unsaved change was made.</param>
     public static TimeSpan NextDelay(TimeSpan debounce, TimeSpan pendingFor)
@@ -49,6 +57,90 @@ public static class AutosavePolicy
         var untilCap = MaxDelay - pendingFor;
         var d = debounce < untilCap ? debounce : untilCap;
         return d < MinDelay ? MinDelay : d;
+    }
+
+    /// <summary>Monotonic milliseconds since <see cref="AutosavePolicy"/> loaded.
+    /// Zero allocation, no lock, no WinUI dependency.</summary>
+    public static long NowMs() =>
+        TimestampToMs(System.Diagnostics.Stopwatch.GetTimestamp());
+
+    public static long TimestampToMs(long timestamp)
+    {
+        long elapsed = (long)System.Diagnostics.Stopwatch.GetElapsedTime(OriginTimestamp, timestamp).TotalMilliseconds;
+        return elapsed >= 0L ? elapsed : 0L;
+    }
+
+    /// <summary>Single activity sink fed by the canvas pointer/wheel/manipulation
+    /// handlers and the dial. Stores one 64-bit integer: no allocation, no timer
+    /// restart per event.</summary>
+    public static void NoteInput() => NoteInputAt(NowMs());
+
+    public static void NoteInputAt(long nowMs)
+    {
+        long clamped = nowMs >= 0L ? nowMs : 0L;
+        System.Threading.Volatile.Write(ref _lastInputMsPlusOne, clamped + 1L);
+    }
+
+    public static long? LastInputMs
+    {
+        get
+        {
+            long raw = System.Threading.Volatile.Read(ref _lastInputMsPlusOne);
+            return raw > 0L ? raw - 1L : null;
+        }
+    }
+
+    public static void ClearInput() =>
+        System.Threading.Volatile.Write(ref _lastInputMsPlusOne, 0L);
+
+    /// <summary>Speed round 2, step 1 (F5; owner ruling 2026-11-30): decides at an
+    /// autosave tick whether to save NOW (<see cref="TimeSpan.Zero"/>) or wait longer
+    /// for a quiet moment.
+    ///
+    /// <list type="bullet">
+    /// <item>Never later than <see cref="MaxDelay"/> (10 s) from <paramref name="firstUnsavedMs"/>:
+    /// once <c>nowMs - firstUnsavedMs &gt;= MaxDelay</c>, returns <see cref="TimeSpan.Zero"/>
+    /// even if input is active right now, and any positive wait is clamped to what
+    /// remains of <see cref="MaxDelay"/>.</item>
+    /// <item>Never earlier than <paramref name="debounceMs"/> from the latest unsaved
+    /// change (<paramref name="lastChangeMs"/> ?? <paramref name="firstUnsavedMs"/>),
+    /// unless <see cref="MaxDelay"/> from <paramref name="firstUnsavedMs"/> ends sooner.</item>
+    /// <item>If pointer or wheel input was seen less than <see cref="QuietWindow"/>
+    /// (600 ms) ago (<c>0 &lt;= nowMs - lastInputMs &lt; 600</c>, or a future-skewed
+    /// <c>lastInputMs &gt; nowMs</c> treated as 0 ms ago), waits the remaining quiet
+    /// window, clamped to what is left of <see cref="MaxDelay"/>.</item>
+    /// </list></summary>
+    public static TimeSpan QuietDelay(
+        long nowMs,
+        long? lastInputMs,
+        long firstUnsavedMs,
+        long debounceMs = 0L,
+        long? lastChangeMs = null)
+    {
+        long maxMs = (long)MaxDelay.TotalMilliseconds;
+        long quietMs = (long)QuietWindow.TotalMilliseconds;
+        long pendingMs = nowMs > firstUnsavedMs ? nowMs - firstUnsavedMs : 0L;
+        long untilCapMs = maxMs - pendingMs;
+        if (untilCapMs <= 0L) return TimeSpan.Zero;
+
+        long changeMs = lastChangeMs ?? firstUnsavedMs;
+        long sinceChangeMs = nowMs > changeMs ? nowMs - changeMs : 0L;
+        long cleanDebounceMs = debounceMs > 0L ? debounceMs : 0L;
+        long untilDebounceMs = cleanDebounceMs - sinceChangeMs;
+
+        long untilQuietMs = 0L;
+        if (lastInputMs is long inputMs)
+        {
+            long sinceInputMs = nowMs > inputMs ? nowMs - inputMs : 0L;
+            if (sinceInputMs < quietMs)
+                untilQuietMs = quietMs - sinceInputMs;
+        }
+
+        long wantedMs = untilDebounceMs > untilQuietMs ? untilDebounceMs : untilQuietMs;
+        if (wantedMs <= 0L) return TimeSpan.Zero;
+
+        long waitMs = wantedMs < untilCapMs ? wantedMs : untilCapMs;
+        return TimeSpan.FromMilliseconds(waitMs);
     }
 }
 
