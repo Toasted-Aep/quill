@@ -290,6 +290,11 @@ public sealed class InkSurface : UserControl
     private static List<PenStroke>? _clipStrokes;
     private static List<ShapeElement>? _clipShapes;
     private static List<TextElement>? _clipTexts;
+    /// <summary>ROUND 11 (59.72): the subject the LAST <see cref="CopySelection"/> cloned its canvas copy
+    /// from - the one decision of what a copy holds (<see cref="CanvasSubject.Of"/>). The cut takes its
+    /// target from THIS (<see cref="CaptureCutTarget"/>), so it deletes exactly what that copy cloned.
+    /// <see cref="CanvasSubject.None"/> before the first copy and after one that had nothing to copy.</summary>
+    private CanvasSubject _lastCopied = CanvasSubject.None;
 
     // ---- gesture state ----------------------------------------------------
     private uint? _activePointer;
@@ -886,6 +891,7 @@ public sealed class InkSurface : UserControl
         CancelPendingText();
         _lastFailedFlushBoxId = null;
         _page = page;
+        _textMadeThisVisit.Clear();   // round 8 (59.61): every box of the page just loaded is pre-existing
         // Evict decoded image bitmaps the new page doesn't reference — the cache
         // previously only ever grew, keeping every pasted image of the whole
         // session resident in GPU memory (#perf-roadmap).
@@ -965,6 +971,12 @@ public sealed class InkSurface : UserControl
         }
         catch { }
     }
+
+    // ROUND 11 (59.72): nothing in LoadPage removes anything. Round 10 took the completely empty free
+    // text boxes off every page it loaded - and LoadPage also runs on a sync tick, in the export loops
+    // and on a tree click on the current page, so a box emptied by hand could go mid-visit (and sync as
+    // a delete to the owner's other PCs). The owner's ruling of 2026-10-20: ONE sweep per library, once
+    // (LeftoverBoxes.SweepOnce, run by MainWindow when the library is first opened by this build).
 
     // NormalizeContent stood here: a load-time migration that shifted every
     // stroke, text and shape down-right whenever anything sat more than 10 world
@@ -1070,6 +1082,14 @@ public sealed class InkSurface : UserControl
     /// text the box no longer shows and never an empty or older text over words
     /// it does. Cleared with the reach latches, by every path that clears them.</summary>
     private readonly Dictionary<Guid, string> _textStoredBeforeEdit = new();
+
+    /// <summary>ROUND 8 (59.61): the boxes the Text tool or a paste MADE since the
+    /// current page was loaded (<c>SpawnTextBox</c> adds, <c>LoadPage</c> and the
+    /// box's discard forget). A release discards an empty box only if it is one of
+    /// these (<see cref="PasteRoute.DiscardEmptyOnRelease"/>): a box that was already
+    /// on the page when it was loaded is the user's, and a release does not
+    /// decide it should vanish.</summary>
+    private readonly HashSet<Guid> _textMadeThisVisit = new();
 
     /// <summary>§50: the box has been reached, so record what its document looked
     /// like at that moment. Once per build — a second focus must not move the
@@ -1447,6 +1467,57 @@ public sealed class InkSurface : UserControl
         PushAction(new RemoveMixedAction(strokes, shapes, texts), _page);
         ClearSelection();
         RebuildTextLayer();
+        ContentChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>ROUND 10 (59.68, the owner's ruling of 2026-10-19): THE ELEMENTS A CUT COPIED, by
+    /// identity, taken at the key press right after <see cref="CopySelection"/> made its clones. The
+    /// cut deletes these - not whatever is selected when the copy lands up to about 600 ms later.
+    /// Empty when nothing is selected.
+    ///
+    /// <para>ROUND 11 (59.72): these are the subject <see cref="CopySelection"/> cloned its copy from
+    /// (<c>_lastCopied</c>), not a second reading of the live selection in a second order - so the cut
+    /// cannot delete what the copy did not hold.</para></summary>
+    public CutTarget CaptureCutTarget() => CutTarget.Capture(_lastCopied);
+
+    /// <summary>save-flush: true when the last <see cref="DeleteCutTarget"/> deleted nothing because a live text
+    /// box could not be flushed (the flush has already told the user, so the window does not add "nothing was
+    /// removed" to it).</summary>
+    public bool LastCutStoppedByFlush { get; private set; }
+
+    /// <summary>ROUND 10 (59.68): the deletion of a cut, once its copy has landed. Deletes exactly
+    /// <paramref name="target"/>'s elements that are still on the page (as the one undoable action
+    /// the Delete key makes), lets the live selection go of exactly those, and leaves any other
+    /// selection the user has made meanwhile alone. Nothing happens when none is left on the page or
+    /// one of them is padlocked (the Delete key's own rule).
+    ///
+    /// <para>ROUND 11 (59.72): returns whether anything was removed, so a cut that removed nothing
+    /// (every captured element had left the page, or a padlock refused) does not say "Cut.".</para></summary>
+    public bool DeleteCutTarget(CutTarget target)
+    {
+        LastCutStoppedByFlush = false;
+        if (_page == null) return false;
+        // save-flush: a cut that cannot flush its live text boxes deletes nothing (a broken box's stale
+        // stored text would be deleted with the box); the flush says so itself
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }
+        var plan = target.Plan(_page);
+        if (plan == null) return false;
+        PushAction(plan.Action, _page);
+        var goneStrokes = new HashSet<PenStroke>(plan.Strokes);
+        var goneShapes = new HashSet<ShapeElement>(plan.Shapes);
+        var goneTexts = new HashSet<TextElement>(plan.Texts);
+        _selected.RemoveAll(goneStrokes.Contains);
+        foreach (var s in plan.Strokes) _selectedSet.Remove(s);
+        _selShapes.RemoveAll(goneShapes.Contains);
+        foreach (var sh in plan.Shapes) _selShapeSet.Remove(sh);
+        _selTexts.RemoveAll(goneTexts.Contains);
+        foreach (var tx in plan.Texts) _textMoveOrig.Remove(tx);
+        if (plan.Active != null && ReferenceEquals(_activeShape, plan.Active)) _activeShape = null;
+        if (!HasMultiSelection) { _movingSel = false; _moveDx = _moveDy = 0; }
+        RecomputeSelectionBounds();   // publishes what is still selected (nothing, when the selection was the cut)
+        if (plan.Action.TouchesText) RebuildTextLayer();
+        _canvas.Invalidate();
         ContentChanged?.Invoke();
         return true;
     }
@@ -5625,15 +5696,14 @@ public sealed class InkSurface : UserControl
     /// the first copy.</summary>
     public static string? CanvasClipboardToken { get; private set; }
 
-    private static PenStroke CloneStroke(PenStroke s) =>
-        s.CloneWithPoints(s.Points.Select(p => new StrokePoint(p.X, p.Y, p.Pressure)).ToList());
+    private static PenStroke CloneStroke(PenStroke s) => CanvasSubject.CloneStroke(s);
 
     // The whole element but its Id, table geometry and styling included, so a
     // pasted table keeps its grid rather than collapsing to an empty 0x0 one -
     // and, since the copy goes through the model's own clone, so do the pen, the
     // opacity, the padlock, the LAYER, the equation source and the axis labels
     // that this list used to leave behind.
-    private static ShapeElement CloneShape(ShapeElement s) => s.Clone();
+    private static ShapeElement CloneShape(ShapeElement s) => CanvasSubject.CloneShape(s);
 
     /// <summary>The clipboard's text copy, DETACHED from its table.
     ///
@@ -5648,42 +5718,44 @@ public sealed class InkSurface : UserControl
     ///
     /// <para>A copy that keeps its cell identity needs the table copied WITH it and
     /// re-linked, which is <see cref="ElementClone.Duplicate"/>'s job.</para></summary>
-    private static TextElement CloneText(TextElement t) => t.CloneAsFreeBox();
+    private static TextElement CloneText(TextElement t) => CanvasSubject.CloneText(t);
 
-    /// <summary>Copies the current multi-selection (strokes, shapes, text) or active shape.</summary>
+    /// <summary>Copies the current multi-selection (strokes, shapes, text) or active shape.
+    ///
+    /// <para>ROUND 11 (59.72): WHAT it copies is decided once, by <see cref="CanvasSubject.Of"/> - the
+    /// multi-selection when anything is multi-selected (the active shape is then not part of the copy),
+    /// the single active shape otherwise. The subject is kept (<c>_lastCopied</c>) so a cut deletes
+    /// exactly it (<see cref="CaptureCutTarget"/>).</para></summary>
     public bool CopySelection()
     {
         CommitActiveSelection();
+        _lastCopied = CanvasSubject.None;   // a copy that does not happen leaves no subject for a cut
+        // save-flush: a copy that cannot flush its live text boxes copies nothing (the clones would carry a
+        // broken box's stale stored text) and says so (false); nothing selected is false as well
         if (!HasMultiSelection && _activeShape == null) return false;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
-        if (HasMultiSelection)
-        {
-            _clipStrokes = _selected.Select(CloneStroke).ToList();
-            _clipShapes = _selShapes.Select(CloneShape).ToList();
-            _clipTexts = _selTexts.Select(CloneText).ToList();
-            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
-            return true;
-        }
-        if (_activeShape != null)
-        {
-            _clipShapes = new List<ShapeElement> { CloneShape(_activeShape) };
-            _clipStrokes = null;
-            _clipTexts = null;
-            CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
-            return true;
-        }
-        return false;
+        _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
+        var held = _lastCopied.Copy();
+        if (held == null) return false;
+        _clipStrokes = held.Strokes;
+        _clipShapes = held.Shapes;
+        _clipTexts = held.Texts;
+        CanvasClipboardToken = Services.CanvasCopyMark.NewToken();
+        return true;
     }
 
     /// <summary>Renders the current selection into an image buffer so it can be pasted elsewhere as an image.</summary>
     public async Task<(byte[] Pixels, int Width, int Height)?> CaptureSelectionAsync()
     {
-        if (!HasMultiSelection && _activeShape == null) return null;
+        // round 11 (59.72): the same subject as the copy and the cut (CanvasSubject.Of): with a table
+        // active AND its row selected the picture is the row, as the copy is, not the whole table
+        var subject = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
+        if (subject.IsEmpty) return null;
 
         Windows.Foundation.Rect bounds = _selBounds;
-        if (!HasMultiSelection && _activeShape != null)
+        if (subject.Active != null)
         {
-            bounds = ShapeBounds(_activeShape);
+            bounds = ShapeBounds(subject.Active);
         }
 
         if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) return null;
@@ -5703,15 +5775,15 @@ public sealed class InkSurface : UserControl
             ds.Clear(Windows.UI.Color.FromArgb(0, 0, 0, 0));
             ds.Transform = System.Numerics.Matrix3x2.CreateTranslation((float)-bounds.X, (float)-bounds.Y);
 
-            if (_activeShape != null)
+            if (subject.Active != null)
             {
-                DrawShape(ds, _activeShape);
+                DrawShape(ds, subject.Active);
                 // A single-selected table draws only its grid above; its cell text
                 // lives in separate TextElements Win2D never sees, so rasterise those
                 // too or "copy as image" silently drops every cell's words.
-                if (_activeShape.Kind == ShapeKind.Table && _page != null)
+                if (subject.Active.Kind == ShapeKind.Table && _page != null)
                     foreach (var t in _page.Texts)
-                        if (t.TableId == _activeShape.Id) DrawTextElement(ds, t);
+                        if (t.TableId == subject.Active.Id) DrawTextElement(ds, t);
             }
             else
             {
@@ -8959,6 +9031,7 @@ public sealed class InkSurface : UserControl
             LayerKey = ActiveLayerKey,   // 18.9 seam 5
         };
         PushAction(new AddTextAction(t), _page);
+        _textMadeThisVisit.Add(t.Id);   // round 8 (59.61): a release may discard it if it ends empty
         BuildTextUi(t); // add ONLY the new box so existing boxes keep their formatting
         if (_textUi.TryGetValue(t.Id, out var ui))
         {
@@ -10424,6 +10497,72 @@ public sealed class InkSurface : UserControl
         }
     }
 
+    /// <summary>The discard of an empty text box, as a box's own <c>LostFocus</c>
+    /// has always done it (moved here unchanged in round 8, 59.61, so a release
+    /// discards a box EXACTLY the way leaving it does): the element leaves the
+    /// page, its creation is retired from the undo history if it is still the
+    /// latest action (the discarded box leaves no dead undo step), the active
+    /// and last box are forgotten, and only this box's UI is torn down - a full
+    /// <see cref="RebuildTextLayer"/> here would steal the focus from the box the
+    /// user just tapped into (A2).</summary>
+    private void DiscardEmptyTextBox(TextElement t, RichEditBox box, UIElement container, bool raiseChanged)
+    {
+        if (_page == null) return;
+        _page.Texts.Remove(t);
+        // If creating this box is still the latest action, retire it so
+        // the discarded empty box leaves no dead undo step.
+        UndoManager.TryDiscardTop(a => a is AddTextAction ata && ReferenceEquals(ata.Text, t));
+        if (ActiveTextBox == box)
+        {
+            ActiveTextBox = null;
+            ActiveTextChanged?.Invoke(null);
+        }
+        if (ReferenceEquals(LastTextBox, box)) LastTextBox = null;
+        // targeted teardown (A2): a full RebuildTextLayer here steals
+        // focus from the box the user just tapped into
+        _textLayer.Children.Remove(container);
+        _textUi.Remove(t.Id);
+        _textReached.Remove(t.Id);   // §50: the box is gone with its baseline
+        _textTouched.Remove(t.Id);
+        _trimRefused.Remove(t.Id);
+        _textStoredBeforeEdit.Remove(t.Id);   // 59.41
+        _textMadeThisVisit.Remove(t.Id);      // round 8 (59.61)
+        if (raiseChanged) ContentChanged?.Invoke();
+    }
+
+    /// <summary>ROUND 8 (59.61, screen run 30 step 1 h2): called by a RELEASE - the
+    /// window closing, a page switch (<c>MainWindow.SaveNow(releasing: true)</c>),
+    /// before the releasing flush - to discard the empty boxes a box's
+    /// <c>LostFocus</c> would have discarded, which a release never raises it for.
+    /// A Text-tool box emptied by one Ctrl+Z (the engine grouped the first
+    /// character with the typing after it) and closed while focused used to be
+    /// saved as an empty text element, invisible and counted (Texts 2 -> 3), and
+    /// restored on every reopen. WHICH boxes is <see cref="PasteRoute.DiscardEmptyOnRelease"/>:
+    /// empty now AND made by this page visit's Text tool or paste; a pre-existing
+    /// box the user emptied is kept. A box that cannot be read or torn down is left
+    /// as it was (saved as before) - a release must never fail to save. Returns how
+    /// many were discarded.</summary>
+    public int DiscardEmptyBoxesOnRelease()
+    {
+        if (_page == null) return 0;
+        int discarded = 0;
+        foreach (var (id, ui) in _textUi.ToList())
+        {
+            try
+            {
+                var t = _page.Texts.FirstOrDefault(x => x.Id == id);
+                if (t == null) continue;
+                string? live = null;
+                try { ui.Box.Document.GetText(TextGetOptions.None, out string plain); live = plain; } catch { }
+                if (!PasteRoute.DiscardEmptyOnRelease(t.TableId != null, _textMadeThisVisit.Contains(id), live)) continue;
+                DiscardEmptyTextBox(t, ui.Box, ui.Container, raiseChanged: false);
+                discarded++;
+            }
+            catch { }
+        }
+        return discarded;
+    }
+
     public void RebuildTextLayer() => RebuildTextLayer(notifyFlushOutcome: true, forceTeardown: false);
 
     private void RebuildTextLayer(bool notifyFlushOutcome, bool forceTeardown)
@@ -10935,27 +11074,7 @@ public sealed class InkSurface : UserControl
             if (t.TableId != null) return;
             box.Document.GetText(TextGetOptions.None, out string plain);
             if (string.IsNullOrWhiteSpace(plain))
-            {
-                _page.Texts.Remove(t);
-                // If creating this box is still the latest action, retire it so
-                // the discarded empty box leaves no dead undo step.
-                UndoManager.TryDiscardTop(a => a is AddTextAction ata && ReferenceEquals(ata.Text, t));
-                if (ActiveTextBox == box)
-                {
-                    ActiveTextBox = null;
-                    ActiveTextChanged?.Invoke(null);
-                }
-                if (ReferenceEquals(LastTextBox, box)) LastTextBox = null;
-                // targeted teardown (A2): a full RebuildTextLayer here steals
-                // focus from the box the user just tapped into
-                _textLayer.Children.Remove(container);
-                _textUi.Remove(t.Id);
-                _textReached.Remove(t.Id);   // §50: the box is gone with its baseline
-                _textTouched.Remove(t.Id);
-                _trimRefused.Remove(t.Id);
-                _textStoredBeforeEdit.Remove(t.Id);   // 59.41
-                ContentChanged?.Invoke();
-            }
+                DiscardEmptyTextBox(t, box, container, raiseChanged: true);   // round 8: the one discard, shared with a release
         };
 
         var rGrip = new Border

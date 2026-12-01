@@ -177,6 +177,8 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "Quill";
+        // round 10 (59.68): the clipboard probe opens the clipboard with THIS window, never NULL
+        try { _clipboardOwner = WinRT.Interop.WindowNative.GetWindowHandle(this); } catch { }
         try
         {
             var icon = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
@@ -639,8 +641,14 @@ public sealed partial class MainWindow : Window
         // elsewhere. settings.json is rewritten the moment a setting changes, so
         // it is the fresher of the two and wins for settings (#settings-persistence).
         LibraryStore.ApplySettings(_library);
+        // round 11 (59.72, the owner's ruling of 2026-10-20): the ONE-TIME sweep of the empty text boxes the old
+        // bug left behind runs here, once per library, BEFORE the op-log shadow is primed: the removals are this
+        // PC's own housekeeping (each PC sweeps its copy when it first opens it), not edits announced to the
+        // owner's other PCs as deletes. Nothing else ever removes an empty box.
+        bool swept = RunEmptyBoxSweep();
         SyncLog.Initialize(_library);   // op-log shadow: only post-launch edits log (#collab)
         LibraryStore.EnableSaving();    // the single point where writing becomes legal
+        if (swept) LibraryStore.Save(_library);   // the record that the sweep is done must reach the disk
         FinishStartup();
 
         // Data-safety wave A: say so when a recording was re-attached (finding 11)
@@ -690,6 +698,21 @@ public sealed partial class MainWindow : Window
             await dlg.ShowAsync();
         }
         catch { try { ShowProblem(notice.Split('\n')[0]); } catch { } }
+    }
+
+    /// <summary>ROUND 11 (59.72): runs <see cref="LeftoverBoxes.SweepOnce"/> over the library just loaded,
+    /// logging each removal to <c>removed-empty-boxes.log</c> beside the library (not crash.log: it is not a
+    /// fault). True when the sweep ran and the library changed (it must be saved). A failure never stops the
+    /// library from opening: the record stays unset and the next open tries again.</summary>
+    private bool RunEmptyBoxSweep()
+    {
+        try
+        {
+            var r = LeftoverBoxes.SweepOnce(_library, DateTime.Now,
+                lines => System.IO.File.AppendAllLines(System.IO.Path.Combine(LibraryStore.Dir, "removed-empty-boxes.log"), lines));
+            return r.Ran;
+        }
+        catch { return false; }
     }
 
     // The half of the constructor that needs a real library.
@@ -975,7 +998,7 @@ public sealed partial class MainWindow : Window
             // so Help is one surface with three doors rather than three surfaces.
             ToggleHelp = ToggleShortcutsPanel,
             ImportPdf = () => ImportPdf_Click(this, new RoutedEventArgs()),
-            PasteImage = () => _ = PasteImageAsync(),
+            PasteImage = PasteImageFromCommand,
             PickOpen = PickOpenFileAsync,
             PickSave = (ext, name) => PickSaveFileAsync(ext, name),
             RightDockWidth = () => _settingsWin?.OccupiedRightWidth ?? 0,
@@ -2445,6 +2468,12 @@ public sealed partial class MainWindow : Window
     private void SaveNow(bool releasing = false, bool allowNotice = true)
     {
         if (!_libraryReady) return;
+        // round 8 (59.61): a release never raises a box's LostFocus, so a box THIS PAGE VISIT made
+        // (the Text tool's, or a paste's) that is empty NOW is discarded here, as LostFocus would
+        // have done it. NOT "empty when first reached": a Text-tool box is reached after its first
+        // key, so that baseline is never empty (the first round 8 attempt's rule, 59.61). A box that
+        // was on the page when it was loaded is kept, emptied by hand or not (open question 59.67).
+        if (releasing) { try { Surface.DiscardEmptyBoxesOnRelease(); } catch { } }   // never lets the save fail
         // Audit 20.10: if a text flush throws (e.g. disposed COM RichEdit pointer),
         // log it once to crash.log but STILL save the library so an exit or close
         // never discards the user's unsaved notes. If one box throws, the rest of the
@@ -3633,15 +3662,10 @@ public sealed partial class MainWindow : Window
     // =======================================================================
     private void SeedPens()
     {
-        OilBrush.SeedOilPreset(_library);   // one-time; reaches existing libraries too
-        if (_library.Pens.Count > 0) return;
-        _library.Pens.AddRange(new[]
-        {
-            new PenPreset { Name = "Ink",          Pen = PenType.Standard,    Color = "#141413", Size = 3.5f, Sens = 1f },
-            new PenPreset { Name = "Sky note",     Pen = PenType.Standard,    Color = "#6A9BCC", Size = 3.5f, Sens = 1f },
-            new PenPreset { Name = "Red fountain", Pen = PenType.Fountain,    Color = "#D32F2F", Size = 5f,   Sens = 1.4f },
-            new PenPreset { Name = "Marker",       Pen = PenType.Highlighter, Color = "#FBC02D", Size = 6f,   Sens = 1f }
-        });
+        // round 10 (59.68): the first-run pens FIRST (Ink is Pens[0] and is what launch selects), then the
+        // one-time Oil seed that reaches existing libraries; before this the Oil seed ran first, made the
+        // count 1, and a fresh library never got the first-run pens and started on Oil
+        PenSeeding.Seed(_library);
     }
 
     // Original vector silhouettes for every pen type (#15-batch2) — no more
@@ -12033,7 +12057,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (Surface.HasCanvasSelection)
             {
                 if (!Surface.CopySelection()) return;
-                ShowStatus(await PushSelectionToClipboardAsync() ? "Copied — right-click where you want to paste." : ClipboardBusyCopy);
+                // round 8 (59.58): only the copy that is the current one says anything
+                var pushed = await PushSelectionToClipboardAsync();
+                if (pushed == PushOutcome.Landed) ShowStatus("Copied — right-click where you want to paste.");
+                else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);
             }
         }
     }
@@ -12051,9 +12078,15 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (Surface.HasCanvasSelection)
             {
                 if (!Surface.CopySelection()) return;
-                if (!await PushSelectionToClipboardAsync()) { ShowStatus(ClipboardBusyCut); return; }   // §59.45
-                if (!Surface.DeleteSelection()) return;
-                ShowStatus("Cut — right-click where you want to paste.");
+                var cutTarget = Surface.CaptureCutTarget();   // round 10 (59.68): WHAT was copied, by identity, now
+                string? cutToken = InkSurface.CanvasClipboardToken;
+                // round 8 (59.58): the selection is deleted ONLY after this cut's own copy landed.
+                // round 10 (59.68): and exactly what it copied. save-flush: DeleteCutTarget stops (false, and
+                // the flush's own notice) when a text box cannot be flushed - then nothing was cut
+                var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));
+                if (cut == CutResult.Cut) ShowStatus("Cut — right-click where you want to paste.");
+                else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);
+                else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);
             }
         }
     }
@@ -12064,13 +12097,19 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         // focused box gets markdown conversion and one paste here too.
         // §59.19: "focused" means focused when the menu OPENED, and that box
         // is given the focus back.
+        // round 10 (59.68): a copy still being written lands first (bounded)
+        if (CopyIsLanding) await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);
         var box = ReclaimMenuBox(opened);
         bool boxFocused = box != null;
-        var clip = ReadClipboardShape();
+        // round 8 (59.58): a clipboard another program holds is read again (the first read is made
+        // before anything is awaited) and, if it stays held, is a busy clipboard - not an empty one
+        var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);
+        if (read.Failed) { ShowProblem(ClipboardBusyPaste); return; }
+        var clip = read.Value;
         switch (PasteRoute.ForContextMenu(boxFocused, clip))
         {
             case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;
-            case PasteAction.CanvasImage: await PasteImageAsync(world); return;
+            case PasteAction.CanvasImage: await PasteImageAsync(world, clip.HasCanvasMark); return;
             case PasteAction.TextIntoNewBox:
                 // §59.35 (owner's ruling): text from elsewhere is a NEW box at the click point
                 await PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(world, null, Surface.ViewCentreWorld));
@@ -12085,6 +12124,30 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// bring the ink back.</summary>
     private const string ClipboardBusyCopy = "Copied, but another program is holding the clipboard - press Ctrl+C again.";
     private const string ClipboardBusyCut = "Not cut: another program is holding the clipboard - try again.";
+    /// <summary>ROUND 11 (59.72; an orchestrator default, not the owner's words): a cut whose copy landed but
+    /// that had nothing left to remove (every copied element had left the page meanwhile, or one is padlocked).</summary>
+    private const string CutNothingRemoved = "Copied, but nothing was removed: what was cut is padlocked or no longer on the page.";
+    /// <summary>Round 8 (59.58): what a paste says when the clipboard could not be read
+    /// after the bounded retries (<see cref="ClipboardFlow.ReadWithRetryAsync"/>) or its
+    /// mark stayed unreadable (<see cref="OwnCopy.Busy"/>). Never "Nothing to paste." and
+    /// never a picture of Quill's own copy.</summary>
+    private const string ClipboardBusyPaste = "Another program is holding the clipboard - try again.";
+
+    /// <summary>ROUND 10 (59.68, the owner's ruling of 2026-10-19): the push of the newest copy,
+    /// while it is being written. A paste pressed meanwhile waits for it
+    /// (<see cref="ClipboardFlow.WaitForCopyAsync"/>, at most <see cref="ClipboardFlow.CopyWaitMs"/>)
+    /// instead of reading the clipboard the copy is about to replace.</summary>
+    private Task<PushOutcome>? _copyInFlight;
+    private bool CopyIsLanding => _copyInFlight is { IsCompleted: false };
+
+    /// <summary>Every canvas copy and cut writes through here: the push runs (to its first await,
+    /// as before) and is remembered as the copy in flight.</summary>
+    private Task<PushOutcome> PushSelectionToClipboardAsync()
+    {
+        var push = WriteSelectionToClipboardAsync();
+        _copyInFlight = push;
+        return push;
+    }
 
     /// <summary>A canvas copy on the system clipboard: a PNG for other apps,
     /// and (§59.19) Quill's private mark with this copy's token, so Quill's
@@ -12094,17 +12157,23 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// mark alone, so the clipboard never goes on holding an older picture
     /// that a paste would take for this copy.
     ///
-    /// <para>§59.45 (round 6): returns whether the clipboard now holds this
-    /// copy (or a NEWER copy took over while this one was being drawn: its own
-    /// push is the one that matters). Setting the content threw silently
-    /// before, whatever the reason - another process holding the clipboard
-    /// (clipboard history opens it right after a change) - and the clipboard
-    /// then went on holding the PREVIOUS copy's picture and mark: "Copied."
-    /// was said, and the next Ctrl+V pasted that older picture as a picture,
-    /// because its token is not the current one. It is tried again for up to
+    /// <para>§59.45 (round 6): setting the content threw silently before,
+    /// whatever the reason - another process holding the clipboard (clipboard
+    /// history opens it right after a change) - and the clipboard then went on
+    /// holding the PREVIOUS copy's picture and mark. It is tried again for up to
     /// 600 ms (<see cref="CanvasCopyMark.RetryDelayMs"/>), and a copy that never
-    /// lands says so (a cut then deletes nothing).</para></summary>
-    private async Task<bool> PushSelectionToClipboardAsync()
+    /// lands says so.</para>
+    ///
+    /// <para>ROUND 8 (59.58): the answer is a <see cref="PushOutcome"/>, not a
+    /// bool. Round 6 returned TRUE when a newer copy had taken over ("its push
+    /// owns the clipboard"), and a cut read that as "the copy landed": screen
+    /// run 30 step 6 e saw "Cut." at +142 ms and the stroke gone while the newer
+    /// push was still failing, and "Not cut" at +699 ms. Only
+    /// <see cref="PushOutcome.Landed"/> - this copy's own <c>SetContent</c>
+    /// returned - says the clipboard holds it. The loop is
+    /// <see cref="ClipboardFlow.PushAsync"/>, which tools/PasteProof runs with a
+    /// scripted clipboard.</para></summary>
+    private async Task<PushOutcome> WriteSelectionToClipboardAsync()
     {
         string? token = InkSurface.CanvasClipboardToken;
         try
@@ -12132,51 +12201,37 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             var first = Package(out bool markedFirst);
             // §59.19 (round 4): the decision is CanvasCopyMark.ShouldPush,
             // which tools/PasteProof checks; with no picture the mark alone.
-            if (!CanvasCopyMark.ShouldPush(markedFirst, cap != null)) return true;
-            for (int attempt = 0; ; attempt++)
-            {
-                if (token != InkSurface.CanvasClipboardToken) return true;   // a newer copy's push owns the clipboard
-                try
+            // Round 8: nothing to put on the clipboard is not a copy that landed.
+            if (!CanvasCopyMark.ShouldPush(markedFirst, cap != null)) return PushOutcome.Failed;
+            return await ClipboardFlow.PushAsync(token, () => InkSurface.CanvasClipboardToken,
+                attempt =>
                 {
-                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(attempt == 0 ? first : Package(out _));
-                    return true;
-                }
-                catch { }
-                int wait = CanvasCopyMark.RetryDelayMs(attempt);
-                if (wait < 0) return false;
-                await Task.Delay(wait);
-            }
+                    try { Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(attempt == 0 ? first : Package(out _)); return true; }
+                    catch { return false; }
+                }, Task.Delay);
         }
-        catch { return false; }
+        catch { return PushOutcome.Failed; }
     }
 
-    /// <summary>§59.19: does the system clipboard hold Quill's own CURRENT
-    /// canvas copy? Reads the private mark, however the clipboard stored the
-    /// string, and asks <see cref="CanvasCopyMark.IsOurs"/>.
-    ///
-    /// <para>§59.45 (round 6): a read that THROWS, or that finds no mark when
-    /// the shape read at the same key press saw one, is tried again (40, 80,
-    /// 160, 320 ms, with a fresh view of the clipboard each time) instead of
-    /// being taken for "not ours" - which pasted Quill's own fresh copy as a
-    /// PICTURE in screen run 29. A mark that is read and carries ANOTHER token
-    /// is final at once: pasting old ink for a stale mark is never the retry's
-    /// outcome (<see cref="CanvasCopyMark.ShouldRetry"/>). When every try fails
-    /// the answer is still "not ours" - the picture, as before.</para></summary>
-    /// <param name="shapeSawMark">The synchronous shape read found the mark's
-    /// format (<see cref="ClipboardShape.HasCanvasMark"/>).</param>
-    private static async Task<bool> ClipboardIsOwnCanvasCopyAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content, bool shapeSawMark)
+    /// <summary>One try of the mark read of <see cref="ClipboardFlow.ReadOwnAsync"/>:
+    /// the token asked afresh (a copy made while we wait is the current one) and a
+    /// fresh view of the clipboard each time. §59.45 (round 6): a read that THROWS,
+    /// or that finds no mark when the shape read at the same key press saw one, is
+    /// tried again (40, 80, 160, 320 ms) instead of being taken for "not ours" -
+    /// which pasted Quill's own fresh copy as a PICTURE in screen run 29. A mark
+    /// that is read and carries ANOTHER token is final at once
+    /// (<see cref="CanvasCopyMark.ShouldRetry"/>). ROUND 8 (59.58): when every try
+    /// fails the answer is <see cref="OwnCopy.Busy"/> - "Another program is holding
+    /// the clipboard - try again." - not "not ours", and so never a picture of
+    /// Quill's own copy.</summary>
+    private static async Task<CanvasCopyMark.MarkRead> ReadMarkOnceAsync()
     {
-        for (int attempt = 0; ; attempt++)
-        {
-            string? token = InkSurface.CanvasClipboardToken;   // asked afresh: a copy made while we wait is the current one
-            if (token == null) return false;
-            var read = await ReadMarkAsync(content, token);
-            if (!CanvasCopyMark.ShouldRetry(read, shapeSawMark)) return read == CanvasCopyMark.MarkRead.Ours;
-            int wait = CanvasCopyMark.RetryDelayMs(attempt);
-            if (wait < 0) return false;
-            await Task.Delay(wait);
-            try { content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent(); } catch { }
-        }
+        string? token = InkSurface.CanvasClipboardToken;
+        if (token == null) return CanvasCopyMark.MarkRead.Stale;   // no canvas copy in memory: nothing is ours, and that is final
+        Windows.ApplicationModel.DataTransfer.DataPackageView content;
+        try { content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent(); }
+        catch { return CanvasCopyMark.MarkRead.Busy; }
+        return await ReadMarkAsync(content, token);
     }
 
     /// <summary>One read of the mark: no mark, Quill's current token, another
@@ -13017,9 +13072,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
-            if (!Surface.CopySelection()) { args.Handled = true; return; }
-            ShowStatus(await PushSelectionToClipboardAsync() ? "Copied." : ClipboardBusyCopy);
+            // round 8 (59.58): Handled BEFORE the first await. Set afterwards (as it was) it is set
+            // after the handler has returned, so the key press stayed unhandled and was processed a
+            // second time - two copies, two pushes, the older one superseded (screen run 30 step 6).
             args.Handled = true;
+            if (!Surface.CopySelection()) return;   // save-flush: a copy that did not happen (failed guarded flush) says so itself
+            var pushed = await PushSelectionToClipboardAsync();
+            if (pushed == PushOutcome.Landed) ShowStatus("Copied.");
+            else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);
         }
         else args.Handled = false;
     }
@@ -13030,13 +13090,19 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
-            if (!Surface.CopySelection()) { args.Handled = true; return; }
-            // §59.45: a cut whose copy did not reach the clipboard is not made -
-            // nothing could paste the ink back, so deleting it would lose it.
-            if (!await PushSelectionToClipboardAsync()) { ShowStatus(ClipboardBusyCut); args.Handled = true; return; }
-            if (!Surface.DeleteSelection()) { args.Handled = true; return; }
-            ShowStatus("Cut.");
-            args.Handled = true;
+            args.Handled = true;   // round 8 (59.58): before the first await, see CopyAccel_Invoked
+            if (!Surface.CopySelection()) return;   // save-flush: a copy that did not happen (failed guarded flush) says so itself
+            var cutTarget = Surface.CaptureCutTarget();   // round 10 (59.68): WHAT was copied, by identity, now
+            string? cutToken = InkSurface.CanvasClipboardToken;
+            // §59.45 / round 8 (59.58): a cut whose copy did not LAND is not made - nothing could
+            // paste the ink back, so deleting it would lose it. ClipboardFlow.CutAsync deletes only
+            // after PushOutcome.Landed: not on a failed push, and not on a push a newer copy superseded.
+            // Round 10 (59.68): and it deletes exactly cutTarget, not whatever is selected by then.
+            // save-flush: DeleteCutTarget stops (false, and the flush's own notice) when a text box cannot be flushed
+            var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));
+            if (cut == CutResult.Cut) ShowStatus("Cut.");
+            else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);
+            else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);
         }
         else args.Handled = false;
     }
@@ -13045,9 +13111,42 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // the box's Paste event must decide before its first await. RTF and HTML
     // are read so that rich text from Word or a browser keeps its own
     // formatting instead of being converted from its plain form.
-    private static ClipboardShape ReadClipboardShape()
+    private static ClipboardShape ReadClipboardShape() => ReadClipboardShapeChecked().Shape;
+
+    // round 9 (59.64): whether the clipboard can be opened tells a clipboard another program holds
+    // from one that is empty. Opened and closed at once; the owner is the current task.
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CloseClipboard();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetOpenClipboardWindow();
+
+    /// <summary>Round 10 (59.68): Quill's main window, set once in the constructor. Zero when it
+    /// could not be read - the probe then says "opens" and never falls back to NULL.</summary>
+    private static IntPtr _clipboardOwner;
+
+    /// <summary>ROUND 9 (59.64), the window made Quill's OWN in ROUND 10 (59.68): true when the
+    /// clipboard opens (nobody holds it). It opens with Quill's window, never NULL: on this Windows
+    /// build an <c>OpenClipboard(NULL)</c> is granted while another program holds the clipboard
+    /// with <c>OpenClipboard(NULL)</c>, and the probe's close then ended that program's session
+    /// (the round 9 recheck, measured without Quill). A session this probe did not open is never
+    /// closed (<see cref="ClipboardFlow.ProbeOpens"/>). A probe that cannot run says "opens": it
+    /// must not turn every empty clipboard into a busy one.</summary>
+    private static bool ClipboardOpens()
     {
-        bool hasBitmap = false, hasText = false, hasRtf = false, hasHtml = false, hasMark = false;
+        try { return ClipboardFlow.ProbeOpens(_clipboardOwner, GetOpenClipboardWindow, OpenClipboard, CloseClipboard); }
+        catch { return true; }
+    }
+
+    /// <summary>One look through the WinRT clipboard view: what it holds, and whether reading it threw.</summary>
+    private static ClipboardLook LookAtClipboard()
+    {
+        bool hasBitmap = false, hasText = false, hasRtf = false, hasHtml = false, hasMark = false, threw = false;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
@@ -13058,9 +13157,20 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             // §59.35: Quill's own canvas-copy mark is on the clipboard (presence only)
             hasMark = content.Contains(CanvasCopyMark.Format);
         }
-        catch { }
-        return new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark);
+        catch { threw = true; }
+        return new ClipboardLook(
+            new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark), threw);
     }
+
+    /// <summary>ROUND 8 (59.58), told apart differently in ROUND 9 (59.64): the same read, told
+    /// apart from "nothing there" by what actually failed. A look that THREW, or a clipboard that
+    /// holds nothing Quill can use and WILL NOT OPEN, is a clipboard another program holds and
+    /// comes back <c>Failed</c> (<see cref="ClipboardFlow.ReadChecked"/>); one that opens and holds
+    /// nothing usable is empty. It used to come back as an empty shape, and Ctrl+V answered
+    /// "Nothing to paste." at once, before any retry (screen run 30 step 6 b and c); round 8's
+    /// count of formats then called an emptied-by-Clear() clipboard held (run 31 step 2 e).</summary>
+    private static (ClipboardShape Shape, bool Failed) ReadClipboardShapeChecked()
+        => ClipboardFlow.ReadChecked(LookAtClipboard, ClipboardOpens);
 
     /// <summary>§59.4 (TODO 8.20): ONE CTRL+V, ONE PASTE. The decision is
     /// <see cref="PasteRoute.ForAccelerator"/>. With a text box focused this
@@ -13070,40 +13180,92 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// Paste event, <see cref="OnTextBoxPaste"/>, is the one owner.</summary>
     private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        var clip = ReadClipboardShape();
-        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip, OtherTextInputFocused))
+        // round 10 (59.68): a copy still being written lands first (bounded), then the paste reads
+        // the clipboard. Only a paste this window owns: a box or another text control pastes itself.
+        if (PasteRoute.WaitsForCopy(CopyIsLanding, TextBoxFocused, OtherTextInputFocused))
         {
+            args.Handled = true;
+            _ = PasteAfterCopyAsync();
+            return;
+        }
+        var read = ReadClipboardShapeChecked();
+        args.Handled = RunAcceleratorPaste(read.Shape, read.Failed);
+    }
+
+    /// <summary>The window's Ctrl+V, once the clipboard's shape is known (or known to
+    /// be unreadable, round 8). True when this handler owns the key press. The
+    /// decision is <see cref="PasteRoute.ForAccelerator"/>; nothing is inserted here.</summary>
+    private bool RunAcceleratorPaste(ClipboardShape clip, bool readFailed)
+    {
+        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip, OtherTextInputFocused, readFailed))
+        {
+            case PasteAction.RetryRead:
+                // round 8 (59.58): the clipboard could not be read. NOT "Nothing to paste.": the
+                // whole read is tried again with the bounded backoff, and a clipboard that stays
+                // held says so. The key press is ours meanwhile.
+                _ = PasteAfterBusyClipboardAsync();
+                return true;
             case PasteAction.CanvasImage:
                 // no box focused: images become resizable canvas objects
-                args.Handled = true;
-                _ = PasteImageAsync();
-                return;
+                _ = PasteImageAsync(null, clip.HasCanvasMark);
+                return true;
             case PasteAction.TextIntoBox:
                 // A blinking Text caret is not yet a focused box, but paste must
                 // still land there — materialise it and paste into it (#5, VERY
                 // IMPORTANT). No box has the key, so nothing else pastes.
-                args.Handled = true;
                 _ = PasteTextIntoBoxAsync(null, clip, plain: false);
-                return;
+                return true;
             case PasteAction.TextIntoNewBox:
                 // §59.35 (owner's ruling): text from elsewhere, no box, no caret:
                 // a NEW box at the pointer (the view centre if it is off the
                 // page). Quill's old canvas copy is not pasted over it.
-                args.Handled = true;
                 _ = PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(null, Surface.PointerWorld, Surface.ViewCentreWorld));
-                return;
+                return true;
             case PasteAction.NothingToPaste:
                 // §59.37: no box, no other text control, nothing pasteable:
                 // the words the canvas menu's Paste says for the same clipboard.
-                args.Handled = true;
                 ShowStatus("Nothing to paste.");
-                return;
+                return true;
             default:
                 // LeaveToBox and NotMine: not this handler's paste (NotMine
                 // is also another text control owning the key, §59.37)
-                args.Handled = false;
-                return;
+                return false;
         }
+    }
+
+    /// <summary>Round 8 (59.58): Ctrl+V's read, tried again. A second key press while this
+    /// runs is swallowed (it would paste a second time once the clipboard opened).</summary>
+    private bool _pasteRetrying;
+
+    private async Task PasteAfterBusyClipboardAsync()
+    {
+        if (_pasteRetrying) return;
+        _pasteRetrying = true;
+        try
+        {
+            var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);
+            if (read.Failed) { ShowProblem(ClipboardBusyPaste); return; }
+            RunAcceleratorPaste(read.Value, false);
+        }
+        finally { _pasteRetrying = false; }
+    }
+
+    /// <summary>Round 10 (59.68): Ctrl+V pressed while a copy is still being written. Waits for the
+    /// copy (at most <see cref="ClipboardFlow.CopyWaitMs"/>), reads the clipboard once, and then
+    /// routes as Ctrl+V always does. A second key press meanwhile is swallowed (it would paste a
+    /// second time); the guard is released before the routing, which sets its own if it must retry.</summary>
+    private async Task PasteAfterCopyAsync()
+    {
+        if (_pasteRetrying) return;
+        _pasteRetrying = true;
+        (ClipboardShape Shape, bool Failed) read;
+        try
+        {
+            await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);
+            read = ReadClipboardShapeChecked();
+        }
+        finally { _pasteRetrying = false; }
+        RunAcceleratorPaste(read.Shape, read.Failed);
     }
 
     /// <summary>§59.10: one claim per key press, shared by the box's Paste
@@ -13147,7 +13309,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             case PasteAction.CanvasImage:
                 e.Handled = true;
-                _ = PasteImageAsync();
+                _ = PasteImageAsync(null, clip.HasCanvasMark);
                 return;
             case PasteAction.TextIntoBox:
                 e.Handled = true;
@@ -13265,26 +13427,42 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
     }
 
+    /// <summary>The command palette's "paste image": no key press routed it, so the shape is read
+    /// here. A shape that could not be read is treated as having seen the mark (the mark is then
+    /// read with the retries, and a clipboard that stays held says so).</summary>
+    private void PasteImageFromCommand() => _ = PasteImageFromCommandAsync();
+
+    /// <summary>Round 10 (59.68): a copy still being written lands first (bounded); the shape is
+    /// read after it.</summary>
+    private async Task PasteImageFromCommandAsync()
+    {
+        if (CopyIsLanding) await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);
+        var read = ReadClipboardShapeChecked();
+        await PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);
+    }
+
     /// <summary>Every route's image answer (<see cref="PasteAction.CanvasImage"/>)
     /// lands here. §59.19 (older bug): when the clipboard holds Quill's own
     /// current canvas copy, the canvas clipboard - editable ink and shapes -
     /// is pasted where the image would have gone (<see cref="PasteRoute.ForImage"/>);
-    /// any other picture is a picture.</summary>
-    private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)
+    /// any other picture is a picture. Round 8 (59.58): the answer is
+    /// <see cref="ClipboardFlow.ImageAnswerAsync"/>, which reads the mark with the
+    /// bounded retries and says BUSY, not "a picture", when it stays unreadable.</summary>
+    private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft, bool shapeSawMark)
     {
         try
         {
-            var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
-            // §59.45: did the routing key press see the mark? (the same moment)
-            bool sawMark = false;
-            try { sawMark = content.Contains(CanvasCopyMark.Format); } catch { }
-            bool own = await ClipboardIsOwnCanvasCopyAsync(content, sawMark);
-            if (PasteRoute.ForImage(own, InkSurface.HasCanvasClipboard) == PasteAction.CanvasClipboard)
+            // §59.45: <paramref name="shapeSawMark"/> is whether the routing key press's own shape
+            // read saw the mark (the same moment).
+            var answer = await ClipboardFlow.ImageAnswerAsync(shapeSawMark, InkSurface.HasCanvasClipboard, ReadMarkOnceAsync, Task.Delay);
+            if (answer == ClipboardFlow.ImageAnswer.Busy) { ShowProblem(ClipboardBusyPaste); return; }
+            if (answer == ClipboardFlow.ImageAnswer.CanvasInk)
             {
                 bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();
                 if (pasted) ShowStatus("Pasted.");
                 return;
             }
+            var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             if (!content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
             {
                 ShowStatus("Clipboard has no image to paste.");

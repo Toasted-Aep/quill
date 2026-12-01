@@ -1775,8 +1775,9 @@ Run("pins", () =>
           ink.Contains("public void FlushTexts() => FlushTexts(releasing: false);") &&
           ink.Contains("public void FlushTexts(bool releasing)") &&
           ink.Contains("() => FlushTexts(releasing),"));
-    Check("pin 20.10 (round 4a / R3_A09-A17): InkSurface.cs uses exact negated ShouldProceed + return guards with stopOnFail: true on all 18 in-page mutating callers, BuildVectorPageAsync, RebuildTextLayer, and TryFlushForExport, leaving exactly 5 bare FlushTextsGuarded() calls",
-          CountOccurrences(ink, "FlushTextsGuarded(") == 27 &&
+    Check("pin 20.10 (round 4a / R3_A09-A17): InkSurface.cs uses exact negated ShouldProceed + return guards with stopOnFail: true on all 19 in-page mutating callers (round 10: DeleteCutTarget, the cut routes' deletion, is the 19th), BuildVectorPageAsync, RebuildTextLayer, and TryFlushForExport, leaving exactly 5 bare FlushTextsGuarded() calls",
+          CountOccurrences(ink, "FlushTextsGuarded(") == 28 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }") == 1 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;") == 13 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;") == 3 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { _rotating = false; return; }") == 1 &&
@@ -1795,8 +1796,10 @@ Run("pins", () =>
           CountOccurrences(exportWin, "ShouldProceed(TextFlushOp.ExportOrAiSwitch,") == 3 &&
           exportWin.Contains("_h.StatusProblem(\"Export failed: \" + ex.Message);"));
     Check("pin 20.10 (round 4a / Minor 4): every MainWindow caller of Surface.DeleteSelection() and Surface.CopySelection() checks the bool return and stops on false",
-          CountOccurrences(main, "Surface.DeleteSelection()") == 6 &&
-          CountOccurrences(main, "if (!Surface.DeleteSelection())") == 6 &&
+          CountOccurrences(main, "Surface.DeleteSelection()") == 4 &&
+          CountOccurrences(main, "if (!Surface.DeleteSelection())") == 4 &&
+          CountOccurrences(main, "Surface.DeleteCutTarget(") == 2 &&   // the two cut routes (screen-defects rounds 10-11): DeleteCutTarget stops, false, on a failed guarded flush, and the cut then deletes nothing
+          CountOccurrences(main, "if (!Surface.CopySelection()) return;") == 4 &&
           CountOccurrences(main, "Surface.CopySelection()") == 4 &&
           CountOccurrences(main, "if (!Surface.CopySelection())") == 4);
     // audit 20.10 round 4b (L1 leave-page ask, L2 same-page no-op, L3 close-window ask, resw wording, structure pins)

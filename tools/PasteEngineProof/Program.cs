@@ -59,6 +59,12 @@
 //         writes between the reach and the return, paste then type then two
 //         Undos, two typed characters deleted - and when the remembered text is
 //         not what the box shows the box's own serialisation is written.
+// Part M  (round 10, 59.68) which SAVED boxes a page load removes: RtfPlainText.HoldsNothing
+//         asked of the RTF the shipped flush stores for the states the real engine leaves a
+//         box in - the old bug's emptied box, a box of one space, a tab or a blank line, a box
+//         with words
+// Part L  (round 8, 59.61, screen run 30 step 1 h2) the empty box a release would save
+//         as an invisible element: which boxes a release discards
 // Part K  (round 6, the owner's ruling of 2026-10-05, screen run 29 step 16)
 //         ONE Ctrl+Z after text pasted as a NEW box removes the whole box: the
 //         facts the removal rests on, on the engine - the control's own undo
@@ -1286,6 +1292,196 @@ static class Proof
                   $"zero-length after Undo {zero}, not empty after Undo {notEmpty}, zero-length by hand {handZero}, not empty by hand {handNotEmpty}{(f7.Length > 0 ? "; first " + f7 : "")}");
             Check("K8 StoryIsEmpty as a function: null, empty, only paragraph marks and spaces are empty; any word is not",
                   PasteRoute.StoryIsEmpty(null) && PasteRoute.StoryIsEmpty("") && PasteRoute.StoryIsEmpty("\r") && PasteRoute.StoryIsEmpty("\r\r \r") && !PasteRoute.StoryIsEmpty("a\r") && !PasteRoute.StoryIsEmpty("\rb"));
+        }
+
+        // ---- Part L: round 8 (59.61), screen run 30 step 1 h2 -----------------------
+        // A Text-tool box emptied by ONE Ctrl+Z (the engine joined the tool's first key 'k' and the
+        // typing 'ey' into one undo group) and closed while it still had the focus was saved as an
+        // empty text element: invisible on the page, counted in it (Texts 2 -> 3), restored on every
+        // reopen - because a box's LostFocus discards an empty box and a release (the window
+        // closing, a page switch) never raises it. The release now asks
+        // PasteRoute.DiscardEmptyOnRelease about every live box. THE RULE: discard a box that is
+        // EMPTY NOW and was MADE by this page visit's Text tool or paste; KEEP a pre-existing box
+        // the user emptied, and any box that holds anything. The first attempt at this round keyed
+        // the rule on "empty when first reached" - and a Text-tool box is reached AFTER its first
+        // key is in it (SpawnTextBox focuses and types in one pass; part J's premise), so its
+        // baseline is 'k', never empty: that rule would have kept the very box this is for
+        // (control RELEASEREACHED).
+        //
+        // What runs here: the engine (WinUIEdit.dll) produces the states a box is left in, the
+        // shipped decision (PasteRoute.DiscardEmptyOnRelease, StoryIsEmpty) is asked about each,
+        // and the shipped flush (TextTrim.FlushBox) runs for every box that is NOT discarded. What
+        // does not run: InkSurface.DiscardEmptyBoxesOnRelease and MainWindow.SaveNow themselves
+        // (pinned in tools/PasteProof part D; the screen run is the wiring gate), and the order in
+        // which a real RichEditBox raises GotFocus against SpawnTextBox's TypeText (taken from the
+        // source and from run 30 step 1 h, where 'k', 'ey', Backspace twice saved the very file
+        // that 'k' alone had saved).
+        Console.WriteLine("Part L: an empty box that a release would save as an invisible element (round 8, 59.61)");
+        {
+            // the release's decision for ONE box, as InkSurface.DiscardEmptyBoxesOnRelease asks it
+            bool ReleaseDiscards(Sim b, bool tableCell, bool madeThisVisit)
+            {
+                string live = Story(b.D);
+#if NEGATIVE_RELEASENONE
+                return false;                                   // round 7: a release discards nothing
+#elif NEGATIVE_RELEASEALL
+                return !tableCell && PasteRoute.StoryIsEmpty(live);   // every empty box, a pre-existing one too
+#elif NEGATIVE_RELEASEREACHED
+                // the first round 8 attempt: empty now AND empty when first reached
+                string? reachedPlain = b.Baseline is null ? null : RtfPlainText.Extract(b.Baseline);
+                return !tableCell && b.Baseline != null && reachedPlain != null && PasteRoute.StoryIsEmpty(live) && PasteRoute.StoryIsEmpty(reachedPlain);
+#else
+                return PasteRoute.DiscardEmptyOnRelease(tableCell, madeThisVisit, live);
+#endif
+            }
+
+            // L1: boxes the Text tool or a paste MADE this visit
+            var firsts = new (string Name, Action<Sim> Make)[]
+            {
+                ("the Text tool's first key 'k'", s => s.D.Selection.TypeText("k")),
+                ("pasted plain words", s => Paste(s.D, s.Ole, new Clip("words", new(false, true, false), "pasted words"))),
+                ("a pasted markdown block", s => Paste(s.D, s.Ole, M("# Title\n- one"))),
+            };
+            int n = 0, bad = 0, discarded = 0, keptWords = 0, undoEmptied = 0, textToolUndoEmptied = 0, textToolDiscarded = 0, baselineEmpty = 0; string first = "";
+            foreach (var (fname, make) in firsts)
+            foreach (int writes in new[] { 0, 1, 2, 3 })
+            foreach (string way in new[] { "Undo until empty", "select all + Delete", "left as it is" })
+            {
+                var b = new Sim(Lines(true, ("", false)), 0);
+                b.Model = ""; b.Original = "";                         // a new box: nothing stored yet
+                make(b);                                                // the first words are in BEFORE the reach
+                Reach(b);
+                if (PasteRoute.StoryIsEmpty(RtfPlainText.Extract(b.Baseline!))) baselineEmpty++;
+                Flush(b, false);                                        // the autosave after the words went in
+                for (int i = 0; i < writes; i++) { b.D.Selection.TypeText(i == 0 ? "e" : "y"); Flush(b, false); }
+                int undos = 0;
+                if (way == "Undo until empty") { for (; undos < 8 && !PasteRoute.StoryIsEmpty(Story(b.D)); undos++) b.D.Undo(); }
+                else if (way == "select all + Delete") { b.D.Selection.SetRange(0, Story(b.D).Length); b.D.Selection.SetText(TextSetOptions.None, ""); }
+                Flush(b, false);                                        // the autosave after the box was emptied
+                bool shownEmpty = PasteRoute.StoryIsEmpty(Story(b.D));
+                if (way == "Undo until empty" && shownEmpty) { undoEmptied++; if (fname.StartsWith("the Text tool", StringComparison.Ordinal) && undos == 1) textToolUndoEmptied++; }
+                bool discards = ReleaseDiscards(b, false, true);
+                if (way == "Undo until empty" && shownEmpty && fname.StartsWith("the Text tool", StringComparison.Ordinal) && undos == 1 && discards) textToolDiscarded++;
+                string err = "";
+                if (discards != shownEmpty) err = $"the box shows {Esc(Shown(b))} and the release {(discards ? "discarded" : "kept")} it";
+                if (discards) discarded++;
+                else
+                {
+                    Flush(b, true);                                     // the close with the box still focused
+                    if (Saved(b) != Shown(b)) err += $"{(err.Length > 0 ? "; " : "")}the box shows {Esc(Shown(b))} but the model holds {Esc(Saved(b))}";
+                    if (Shown(b).Length > 0) keptWords++;
+                }
+                n++;
+                if (err.Length > 0 && bad++ == 0) first = $"{fname}, {writes} write(s), {way}: {err}";
+            }
+            Check($"L1 a box the Text tool or a paste made this visit ({n} scenarios: 3 first texts x 0 to 3 typed characters x 3 ways of ending): the release discards it exactly when it shows nothing, and a box that shows anything is KEPT and saved as it shows (the flush of part J); {discarded} were discarded, {keptWords} kept with words",
+                  bad == 0 && discarded > 0 && keptWords > 0, bad == 0 ? "" : $"{bad} wrong; first {first}");
+            Check($"L2 the run 30 case itself, on the engine: the Text tool's 'k' and the typing after it taken back by ONE Undo leaves the box EMPTY ({textToolUndoEmptied} scenarios) - and the release discards it",
+                  textToolUndoEmptied > 0 && undoEmptied >= textToolUndoEmptied && textToolDiscarded == textToolUndoEmptied,
+                  $"{textToolDiscarded} of {textToolUndoEmptied} discarded");
+            Check("L3 the premise the first attempt missed: a box whose first words are in before it is reached has a reach baseline that is NOT empty, so 'empty when first reached' never holds for the Text tool's box",
+                  baselineEmpty == 0, $"{baselineEmpty} of {firsts.Length * 4 * 3} baselines were empty");
+
+            // L4: boxes that were already on the page when it was loaded
+            int n2 = 0, bad2 = 0, wrongDiscard = 0; string first2 = "";
+            string red = Box("alpha notes").Replace(@"{\colortbl ;\red40\green40\blue40;}", @"{\colortbl ;\red40\green40\blue40;\red200\green30\blue30;}")
+                                         .Replace(@"\cf1\f0\fs24 alpha notes", @"\cf1\f0\fs24 alpha \cf2 notes\cf1 ");
+            var seeds = new (string Name, string Rtf)[]
+            {
+                ("a note 'alpha notes'", Box("alpha notes")),
+                ("a note with a red run", red),
+                ("a note of 48 empty lines after 'alpha notes' (seed box A)", Lines(false, new[] { ("alpha notes", false) }.Concat(Enumerable.Repeat(("", false), 48)).ToArray())),
+            };
+            foreach (var (sname, srtf) in seeds)
+            foreach (string way in new[] { "select all + Delete", "a paste, then Undo (back to its words)", "left as it is", "a paste, select all + Delete" })
+            {
+                var b = new Sim(srtf, 0);
+                Reach(b);
+                if (way.StartsWith("a paste", StringComparison.Ordinal)) Paste(b.D, b.Ole, new Clip("words", new(false, true, false), "pasted words"));
+                if (way == "a paste, then Undo (back to its words)") b.D.Undo();
+                if (way.EndsWith("select all + Delete", StringComparison.Ordinal)) { b.D.Selection.SetRange(0, Story(b.D).Length); b.D.Selection.SetText(TextSetOptions.None, ""); }
+                Flush(b, false);
+                bool discards = ReleaseDiscards(b, false, false);       // NOT made this visit: it was on the page when it was loaded
+                n2++;
+                string err = "";
+                if (discards) { wrongDiscard++; err = $"a box that was on the page when it was loaded was discarded (it shows {Esc(Shown(b))})"; }
+                else
+                {
+                    Flush(b, true);
+                    if (Saved(b) != Shown(b)) err = $"the box shows {Esc(Shown(b))} but the model holds {Esc(Saved(b))}";
+                }
+                if (err.Length > 0 && bad2++ == 0) first2 = $"{sname}, {way}: {err}";
+            }
+            Check($"L4 a PRE-EXISTING box (on the page when it was loaded) is never discarded by a release, emptied by the user or not ({n2} scenarios: 3 notes x 4 ways), and what is saved is what it shows, empty included (59.49): the user emptying what was there is theirs to finish, by leaving the box",
+                  bad2 == 0 && wrongDiscard == 0, bad2 == 0 ? "" : $"{bad2} wrong; first {first2}");
+
+            // L5: the decision as a function, by hand
+            bool table = true; int rows = 0;
+            foreach (bool isCell in new[] { false, true })
+            foreach (bool made in new[] { false, true })
+            foreach (string? live in new string?[] { null, "", "\r", " \r", "\r\r", "word", "w\r", "\rw" })
+            {
+                bool want = !isCell && made && live != null && live.All(char.IsWhiteSpace);
+                rows++;
+                table &= PasteRoute.DiscardEmptyOnRelease(isCell, made, live) == want;
+            }
+            Check($"L5 DiscardEmptyOnRelease as a function ({rows} rows): a table cell is never discarded; a box not made this visit is never discarded; a box whose text could not be read is never discarded; an empty or whitespace-only story is, as LostFocus reads it; any word keeps it",
+                  table);
+        }
+
+        // ---- Part M: round 10 (59.68), the owner's ruling of 2026-10-19 ------------------------
+        // the completely empty free text boxes the old bug left in saved libraries are what the
+        // one-time SWEEP removes (round 11, 59.72: once per library, never on a page load;
+        // Models/LeftoverBoxes.cs; tools/Round10Proof runs the whole decision on the models).
+        // What only the ENGINE can say is what a box that was emptied (or never filled) is SAVED as,
+        // and that the saved RTF of a box holding anything - a space, a tab, a blank line, one word -
+        // is told from it. RtfPlainText.HoldsNothing is the shipped test; the RTF is whatever the
+        // shipped flush (TextTrim.FlushBox, as part J/L run it) leaves in the model.
+        // THE TRUTH it is held to: the engine's story is empty or the one final paragraph mark.
+        Console.WriteLine("Part M: which saved boxes the one-time sweep removes, on the engine's own RTF (round 10, 59.68; round 11, 59.72)");
+        {
+#if NEGATIVE_HOLDSWS
+            bool Holds(string rtf) => RtfPlainText.Extract(rtf).Length == 0;    // blanks and blank lines count as empty
+#else
+            bool Holds(string rtf) => RtfPlainText.HoldsNothing(rtf);
+#endif
+            var scenarios = new (string Name, Func<Sim> Make, Action<Sim> Edit)[]
+            {
+                ("a new box nothing was typed in", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { }),
+                ("the Text tool's 'k' taken back by one Undo", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; },
+                    b => { b.D.Selection.TypeText("k"); Reach(b); Flush(b, false); b.D.Undo(); }),
+                ("'k' typed and deleted with select all", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; },
+                    b => { b.D.Selection.TypeText("k"); Reach(b); Flush(b, false); b.D.Selection.SetRange(0, Story(b.D).Length); b.D.Selection.SetText(TextSetOptions.None, ""); }),
+                ("one space typed", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { b.D.Selection.TypeText(" "); }),
+                ("one tab typed", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { b.D.Selection.SetText(TextSetOptions.None, "\t"); }),
+                ("Enter pressed in an empty box (a blank line)", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { b.D.Selection.SetText(TextSetOptions.None, "\r"); }),
+                ("one letter typed", () => { var b = new Sim(Lines(true, ("", false)), 0); b.Model = ""; b.Original = ""; return b; }, b => { b.D.Selection.TypeText("x"); }),
+                ("a note 'alpha notes', select all + Delete (a pre-existing box emptied by hand)", () => new Sim(Box("alpha notes"), 0),
+                    b => { Reach(b); b.D.Selection.SetRange(0, Story(b.D).Length); b.D.Selection.SetText(TextSetOptions.None, ""); }),
+                ("a note 'alpha notes' left as it is", () => new Sim(Box("alpha notes"), 0), b => { Reach(b); }),
+                ("seed box A (48 empty lines after 'alpha notes'), select all + Delete",
+                    () => new Sim(Lines(false, new[] { ("alpha notes", false) }.Concat(Enumerable.Repeat(("", false), 48)).ToArray()), 0),
+                    b => { Reach(b); b.D.Selection.SetRange(0, Story(b.D).Length); b.D.Selection.SetText(TextSetOptions.None, ""); }),
+                ("seed box A with its words deleted but its 48 lines left",
+                    () => new Sim(Lines(false, new[] { ("alpha notes", false) }.Concat(Enumerable.Repeat(("", false), 48)).ToArray()), 0),
+                    b => { Reach(b); b.D.Selection.SetRange(0, 11); b.D.Selection.SetText(TextSetOptions.None, ""); }),
+            };
+            int n = 0, bad = 0, removed = 0, kept = 0; string first = "";
+            foreach (var (name, make, edit) in scenarios)
+            {
+                var b = make();
+                edit(b);
+                Flush(b, false);
+                Flush(b, true);                                         // the close with the box still focused
+                string story = Story(b.D);
+                bool truth = story.Length == 0 || story == "\r";
+                bool got = Holds(b.Model);
+                n++; if (got) removed++; else kept++;
+                if (got != truth && bad++ == 0)
+                    first = $"{name}: the story is {Esc(story.Length > 40 ? story[..40] : story)}, the saved RTF {(got ? "holds nothing" : "holds something")}, the engine says {(truth ? "nothing" : "something")}";
+            }
+            Check($"M1 the RTF the shipped flush stores for {n} states the engine leaves a box in: it is told to hold NOTHING exactly when the engine's story is empty or the one final paragraph mark ({removed} such, {kept} not) - a space, a tab, a blank line, one letter and a note with words are NOT leftovers",
+                  bad == 0 && removed >= 4 && kept >= 5, bad == 0 ? "" : $"{bad} wrong; first {first}");
         }
 
         Console.WriteLine();

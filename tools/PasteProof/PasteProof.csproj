@@ -55,6 +55,93 @@
                                tab stop, no IsTabStop flip - the pin on the
                                flip is run against that member (59.42, round 7)
 
+         -p:Negative=CUTFIRST  rounds 0 to 5: Ctrl+X deletes the selection and
+                               then pushes the copy (round 8, 59.58; part E)
+         -p:Negative=CUTSUPERSEDED  rounds 6 and 7: a push a newer copy
+                               superseded counts as landed, so the older of two
+                               pushes deletes the ink while the newer one is
+                               still failing (screen run 30 step 6 e; part E)
+         -p:Negative=SHAPEEMPTY  round 7: a shape read that failed because
+                               another program holds the clipboard is swallowed
+                               as an EMPTY clipboard, and Ctrl+V says "Nothing
+                               to paste." (screen run 30 step 6 b and c; part E)
+         -p:Negative=NORETRYSHAPE  a shape read that failed answers "busy" at
+                               once, with no second try (part E)
+         -p:Negative=BUSYPICTURE  round 7: a mark that stays unreadable is "not
+                               ours" and Quill's own copy pastes as a picture
+                               (part E)
+         -p:Negative=CUTPINFIRST  the pin on Ctrl+X, run against a member that
+                               deletes the selection and then pushes (part D)
+         -p:Negative=SAVENOWUNWIRED  the pin on SaveNow, run against a member
+                               without the release's discard of an empty box
+                               (round 8, 59.61; part D)
+         -p:Negative=CLEARHELD  round 8: the COUNTS decide held against empty
+                               (nothing usable while the system lists formats
+                               and the view none is held), so a clipboard a
+                               .NET app emptied with Clipboard.Clear() is
+                               "held" (screen run 31 step 2 e; part E, E1)
+         -p:Negative=NOOPENPROBE  round 7: a look that found nothing and did
+                               not throw is an empty clipboard, whatever holds
+                               it (the clipboard is never asked to open; E1)
+         -p:Negative=NORELOOK  the open is asked, but when it succeeds the first
+                               look's nothing is the answer (E1)
+         -p:Negative=CUTPINADD  Ctrl+X's member with an added call of the Delete
+                               key's handler when the copy did not land - the
+                               round 8 review's mutant R6 (round 9, 59.65; D)
+         -p:Negative=MENUCUTADD  the same for the canvas menu's Cut (D)
+         -p:Negative=PALETTEFAILED  the command palette's paste image without
+                               `read.Failed ||` - the review's mutant R5 (D)
+         -p:Negative=PROBEIGNORED  ClipboardOpens that never fails (D; round 10: the
+                               probe's answer is not returned)
+         -p:Negative=PROBENOCLOSE  ClipboardOpens that never closes (D; round 10: the
+                               close handed to ProbeOpens does nothing)
+
+         ROUND 10 (59.68 to 59.70)
+         -p:Negative=PROBENULL  round 9's probe: OpenClipboard(NULL) whoever holds
+                               the clipboard, which a NULL holder cannot refuse
+                               and whose close ends the holder's session (E8)
+         -p:Negative=PROBECLOSEALL  the probe closes even when its open was refused (E8)
+         -p:Negative=PROBEOWNCLOSE  the probe does not ask whether the clipboard is
+                               already open by Quill's own window and closes a
+                               session it did not open (E8)
+         -p:Negative=PROBEOWNERNULL  ClipboardOpens hands ProbeOpens a zero window (D)
+         -p:Negative=OWNERUNSET  the constructor never reads the window handle (D)
+         -p:Negative=NOWAIT    a paste reads the clipboard at once, whatever copy
+                               is being written (E9)
+         -p:Negative=WAITALWAYS  the paste waits even when a focused box or another
+                               text control owns it (E9)
+         -p:Negative=PASTENOWAIT  Ctrl+V's accelerator without its wait (D)
+         -p:Negative=MENUNOWAIT  the canvas menu's Paste without its wait (D)
+         -p:Negative=NOTRACK   a copy's push is not remembered as the copy in
+                               flight (D)
+         -p:Negative=CUTROUTEKEY  the Ctrl+X key-table entry runs the Delete key's
+                               handler - the round 9 review's mutant S3 (D)
+         -p:Negative=CUTROUTEMENU  the canvas menu's Cut item runs the Delete key's
+                               handler - the round 9 review's mutant S4 (D)
+         -p:Negative=CUTCURRENT  Ctrl+X hands CutAsync the Delete key's method again:
+                               it deletes the selection at landing (D)
+         -p:Negative=CUTMENUCURRENT  the same for the canvas menu's Cut (D)
+         -p:Negative=SEEDUNWIRED  SeedPens seeds nothing (D)
+
+         ROUND 11 (59.72)
+         -p:Negative=CUTLANDRECAPTURE  the round 10 review's mutant X1: one added line in
+                               DeleteCutTarget re-captures the live selection at landing
+                               (D; the member's EXACT pin)
+         -p:Negative=COPYSKIP  the review's mutant X9: CopySelection leaves the first
+                               stroke out of the canvas copy (D; the member's EXACT pin)
+         -p:Negative=CAPTURELIVE  the cut's capture reads the live selection again
+                               instead of the subject the copy cloned (D)
+         -p:Negative=COPYLIVE  CopySelection decides a second time from the live selection (D)
+         -p:Negative=PICTUREACTIVE  the picture of the copy draws the active shape first
+                               again (D)
+         -p:Negative=LOADSWEEP  a page load removes the leftover boxes again, as one
+                               statement in LoadPage (D)
+         -p:Negative=SWEEPAFTERINIT  the sweep runs after the op-log shadow is primed (D)
+         -p:Negative=SWEEPNOSAVE  the library is not saved at once after the sweep (D)
+         -p:Negative=SWEEPONMERGE  the sync merge runs the sweep again (D)
+         -p:Negative=SWEEPCRASHLOG  the removals are logged into crash.log (D)
+         -p:Negative=CUTSAYSCUT  a cut that removed nothing still says "Cut." (D)
+
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.
 

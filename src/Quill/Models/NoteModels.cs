@@ -632,6 +632,13 @@ public class Library
     // already non-empty and therefore skips SeedPens) still get the brush once.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OilPenSeeded { get; set; }
+    // ROUND 11 (59.72, the owner's ruling of 2026-10-20): the record that THIS library has had its one-time
+    // sweep of the completely empty free text boxes the old bug left behind (LeftoverBoxes.SweepOnce). Absent
+    // - false - in every library an older build wrote: the first time a build with the sweep opens it, it
+    // sweeps once and writes true. After that no empty box is ever removed. Not a setting (it is not
+    // mirrored to settings.json) and not a format version.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EmptyBoxSweepDone { get; set; }
     public string DefaultBackground { get; set; } = "#FAF9F5";
     public GridType DefaultGrid { get; set; } = GridType.None;
     public double DefaultGridSpacing { get; set; } = 32;

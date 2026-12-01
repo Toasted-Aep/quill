@@ -67,6 +67,22 @@
                                the box gets the raw payload and the words are
                                dropped (part H, round 5)
 
+         -p:Negative=RELEASENONE  round 7: a release discards nothing, so a
+                               Text-tool box emptied by one Undo and closed
+                               while focused is saved as an invisible empty
+                               element (part L, round 8, 59.61)
+         -p:Negative=RELEASEALL  a release discards EVERY empty box, a
+                               pre-existing note the user emptied included
+                               (part L)
+         -p:Negative=HOLDSWS   round 10: a saved box holding only blanks or
+                               blank lines counts as holding nothing, so a
+                               page load would remove a box with a space
+                               in it (part M, 59.68)
+         -p:Negative=RELEASEREACHED  the first round 8 attempt: empty now AND
+                               empty when first reached - a Text-tool box is
+                               reached after its first key is in it, so the
+                               very box this is for is kept (part L)
+
        Run it from FRESH output: delete bin/ and obj/, then
          dotnet build tools/PasteEngineProof/PasteEngineProof.csproj -c Release [-p:Negative=X]
        and run the PasteEngineProof.exe under bin/Release. A build failure

@@ -496,19 +496,6 @@ public sealed class OilBrush : IDisposable
 
     // =======================================================================
 
-    /// <summary>
-    /// One-time seed of the Oil preset. Runs independently of the first-run pen
-    /// seed, so libraries that already have pens (i.e. every existing user) still
-    /// get the brush exactly once.
-    /// </summary>
-    public static void SeedOilPreset(Library lib)
-    {
-        if (lib.OilPenSeeded) return;
-        lib.OilPenSeeded = true;
-        if (lib.Pens.Any(p => p.Pen == PenType.Oil)) return;
-        lib.Pens.Add(new PenPreset
-        {
-            Name = "Oil", Pen = PenType.Oil, Color = "#C1440E", Size = 14f, Sens = 1f,
-        });
-    }
+    // Round 10 (59.68): the one-time Oil seed (SeedOilPreset) moved to Models/PenSeeding.cs, beside
+    // the first-run pens it must now come AFTER, so tools/Round10Proof runs the real thing.
 }
