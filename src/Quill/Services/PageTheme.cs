@@ -401,29 +401,52 @@ public static class PageTheme
     /// section 3 measures every ground.</summary>
     public const double MenuMarkFloor = 1.25;
 
-    /// <summary>§60.8: THE ONE TOKEN FOR A MENU TRIANGLE, as a rule of the
-    /// button it sits on: the plate's own colour, its lightness moved
-    /// <see cref="MenuMarkMixOf"/> of the way to the ink's (16% on a dark plate,
-    /// 20% on a light one; further, only as far as it takes to reach
-    /// <see cref="MenuMarkFloor"/> against the plate), then one level cooler (red
-    /// down one, blue up one - "slightly cool").
+    /// <summary>§60.8: THE ONE TOKEN FOR A MENU TRIANGLE on the shell, accent
+    /// and page-keyed bars, as a rule of the button it sits on: the plate's own
+    /// colour, its lightness moved <see cref="MenuMarkMixOf"/> of the way to the
+    /// ink's (16% on a dark plate, 20% on a light one; further, only as far as
+    /// it takes to reach <see cref="MenuMarkFloor"/> against the plate) via
+    /// <see cref="WithLightness"/> (holding the plate's own CIELAB <c>a*/b*</c>),
+    /// then one level cooler (red down one, blue up one - "slightly cool").
     ///
-    /// <para>Hue and chroma are the PLATE's, carried through in CIELAB the way
-    /// every plate in this file is moved, so the mark can never be MORE
-    /// saturated than the button it sits on - on a grey plate it is a grey, on
-    /// Blueprint's panel it is a paler panel blue. It is deliberately NOT held
-    /// to a 3:1 floor: the owner's pictures are 1.59:1 and 1.42:1 against
-    /// their plates, and a mark that clears 3:1 would not be the quiet corner
-    /// cue the owner drew. What is gated is that it is neither lost
+    /// <para>Hue and chroma are the PLATE's (<see cref="WithLightness"/> keeps
+    /// <c>a*</c> and <c>b*</c> unchanged), so on a grey shell plate it is a cool
+    /// grey, on the accent button it keeps the accent's cast, and on the
+    /// page-keyed bars it keeps the bar's cast. (A pane button standing on a
+    /// full-chroma <see cref="PaneFill"/> such as Blueprint's <c>#3D8ACD</c>
+    /// uses <see cref="PaneMenuMark"/> instead so stepping <c>L*</c> downward
+    /// toward dark ink does not widen RGB spread past the plate's.) It is
+    /// deliberately NOT held to a 3:1 floor: the owner's pictures are 1.59:1 and
+    /// 1.42:1 against their plates, and a mark that clears 3:1 would not be the
+    /// quiet corner cue the owner drew. What is gated is that it is neither lost
     /// (<c>MenuMarkProof</c>: at least <see cref="MenuMarkFloor"/> on every
     /// plate) nor a second glyph (at most 2.5:1).</para>
     ///
     /// <para>The caller passes the plate and the ink the button is really drawn
-    /// with, so one rule is right on all three grounds the buttons stand on: the
-    /// shell (<see cref="Surface"/> / <see cref="OnSurface"/>), a floating panel
-    /// (<see cref="Panel"/> / <see cref="OnPanel"/>), and the page-keyed bars
+    /// with: the shell (<see cref="ShellPlate"/> / <see cref="ShellInk"/>), the
+    /// accent (<see cref="Accent"/> / white), and the page-keyed bars
     /// (<c>PagePlate.Of(ground, Full)</c> / <c>PagePlate.Ink(ground)</c>).</para></summary>
     public static Color MenuMark(Color plate, Color ink)
+    {
+        plate = WithAlpha(plate, 255);
+        double lp = Lightness(plate), li = Lightness(WithAlpha(ink, 255));
+        static Color Cool(Color m) => Color.FromArgb(255, (byte)Math.Max(0, m.R - 1), m.G, (byte)Math.Min(255, m.B + 1));
+        double mix = MenuMarkMixOf(plate);
+        var mark = Cool(WithLightness(plate, lp + (li - lp) * mix));
+        for (double t = mix + 0.01; t < 0.95 && Contrast(mark, plate) < MenuMarkFloor; t += 0.01)
+            mark = Cool(WithLightness(plate, lp + (li - lp) * t));
+        return mark;
+    }
+
+    /// <summary>§63: the menu triangle for a button standing on a pane
+    /// (<see cref="PaneFill"/> / <see cref="PaneInk"/>; Settings' page-size
+    /// ellipsis). Interpolates CIELAB <c>(L*, a*, b*)</c> toward the ink rather
+    /// than holding 100% of the plate's <c>(a*, b*)</c>, so stepping downward
+    /// toward dark ink on a saturated light pane (Blueprint <c>#3D8ACD</c>)
+    /// never widens RGB channel spread past the plate's own while leaving
+    /// <see cref="MenuMark"/> byte-identical to main for the shell, accent and
+    /// bars.</summary>
+    public static Color PaneMenuMark(Color plate, Color ink)
     {
         plate = WithAlpha(plate, 255);
         var (lp, ap, bp) = ToLab(plate);

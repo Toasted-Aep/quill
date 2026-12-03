@@ -407,6 +407,16 @@ public static class PagePlate
     public static int PaneShadowSlice(int cornerRadius) =>
         PaneShadowBleed + Math.Max(0, cornerRadius) + PaneShadowBleed;
 
+    /// <summary>§63: the shadow element's bounds around a plate at
+    /// <c>(x, y, width, height)</c> - inflated by <see cref="PaneShadowBleed"/>
+    /// on every side when the plate has positive size, or empty otherwise.</summary>
+    public static (double X, double Y, double Width, double Height) PaneShadowRect(
+        double x, double y, double width, double height) =>
+        width > 0 && height > 0
+            ? (x - PaneShadowBleed, y - PaneShadowBleed,
+               width + 2.0 * PaneShadowBleed, height + 2.0 * PaneShadowBleed)
+            : (x, y, 0, 0);
+
     /// <summary>§63: bakes one 9-slice premultiplied BGRA8 shadow bitmap for
     /// <paramref name="cornerRadius"/>. Pure managed arithmetic so the harness
     /// can verify the exact pixels.</summary>

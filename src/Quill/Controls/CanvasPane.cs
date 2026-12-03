@@ -30,18 +30,21 @@ namespace Quill.Controls;
 /// the owner has since ruled against the bare look - the reference's "no
 /// chrome" no longer decides the fill.)*</para>
 ///
-/// <para><b>What it looks like.</b> A SOLID PLATE in the panel colour
-/// (<see cref="PageTheme.PaneFill"/>), rounded, with no border, blur or
-/// shadow. §59.27, the owner's ruling of 2026-09-28: "Panes get a solid panel
-/// colour ... so nothing on the page shows through". It used to be bare - ink
-/// straight on the paper, on the measured reference quoted above - and the
-/// page's own drawing ran through its words (screen run 27: a seeded black bar
-/// hid the Layers Z row's label). A title doubles as the drag handle, a small
-/// authored cross closes it, and the content sits directly beneath; every word
-/// is inked from the pane tokens, resolved against the plate at 4.5:1
-/// (tools/PanelProof section 15). Concepts' panels are drag-relocatable
-/// (docs/CONCEPTS-UI-REFERENCE.md §35) and so is this one; dropping it re-homes
-/// it with <see cref="PanelLayout.Pin"/>.</para>
+/// <para><b>What it looks like.</b> A SOLID PLATE in the pane colour
+/// (<see cref="PageTheme.PaneFill"/>: the page colour nudged 4 L* away from the
+/// middle, §63 owner ruling of 2026-11-29), rounded, with a 1 DIP
+/// <see cref="PageTheme.PaneRule"/> outline, no blur, and a slight soft 9-slice
+/// shadow on light pages only (<see cref="PaneShadow"/>). §59.27, the owner's
+/// ruling of 2026-09-28: "Panes get a solid panel colour ... so nothing on the
+/// page shows through". It used to be bare - ink straight on the paper, on the
+/// measured reference quoted above - and the page's own drawing ran through its
+/// words (screen run 27: a seeded black bar hid the Layers Z row's label). A
+/// title doubles as the drag handle, a small authored cross closes it, and the
+/// content sits directly beneath; every word is inked from the pane tokens,
+/// resolved against the plate at 4.5:1 (tools/PanelProof sections 15 and 17).
+/// Concepts' panels are drag-relocatable (docs/CONCEPTS-UI-REFERENCE.md §35)
+/// and so is this one; dropping it re-homes it with
+/// <see cref="PanelLayout.Pin"/>.</para>
 ///
 /// <para>Placement is never hard-coded here: the pane registers itself with
 /// <see cref="PanelLayout"/> under a home corner and the solver decides where it
@@ -147,14 +150,20 @@ public sealed class CanvasPane
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_root, "Pane" + id);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_root, title + " panel");
 
-        _shadow = PaneShadow.Create((int)PlateRadius, insetMargin: true);
+        _shadow = PaneShadow.Create((int)PlateRadius);
+        var shadowHost = PaneShadow.CreateHost(_shadow);
+        _root.SizeChanged += (_, e) =>
+        {
+            PaneShadow.Place(_shadow, 0, 0, e.NewSize.Width, e.NewSize.Height);
+            PaneShadow.Sync(_shadow);
+        };
         _frame = new Grid
         {
             Width = width,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             Visibility = Visibility.Collapsed,
-            Children = { _shadow, _root },
+            Children = { shadowHost, _root },
         };
         // Between the dial (60) and the status-bar clusters (70): a pane must
         // never swallow the bar button that toggles it.
@@ -221,6 +230,7 @@ public sealed class CanvasPane
         // §59.27/§63: the plate, its outline, and the light-page shadow.
         _root.Background = new SolidColorBrush(PageTheme.PaneFill);
         _outline.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
+        PaneShadow.Place(_shadow, 0, 0, _root.ActualWidth, _root.ActualHeight);
         PaneShadow.Sync(_shadow);
         _title.Foreground = new SolidColorBrush(ChromeUi.Ink);
         var mark = Icons.Stroked(Icons.Close, PageTheme.PaneMuted, 12, 1.6);

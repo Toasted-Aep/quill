@@ -1370,7 +1370,14 @@ void Check17(bool ok, string what, string? detail = null)
                 $"baked 9-slice shadow (r={rad}, {side}x{side}, slice={slice}): outer border 0, downward offset (bot {bot1} > side {side1} > top {top1} > 0), uniform stretch strip");
     }
 
-    // 17e. Source pins: touched panes vs untouched bars/dial.
+    var emptyRect = PagePlate.PaneShadowRect(0, 0, 320, 0);
+    var liveRect = PagePlate.PaneShadowRect(14, 60, 516, 724);
+    Check17(emptyRect == (0, 0, 0, 0)
+            && liveRect == (14 - PagePlate.PaneShadowBleed, 60 - PagePlate.PaneShadowBleed,
+                            516 + 2 * PagePlate.PaneShadowBleed, 724 + 2 * PagePlate.PaneShadowBleed),
+            "PagePlate.PaneShadowRect returns zero size before layout and exact bleed-inflated bounds once measured");
+
+    // 17e. Source pins: touched panes vs untouched bars/dial, plus measure/popup/shadow safety.
     string Raw(string rel) => File.ReadAllText(FindUp(rel) ?? throw new FileNotFoundException(rel));
     string CodeOf(string rel) => QuillProof.SourcePins.Code(Raw(rel));
     (bool Ok, string Why) In(string code, string member, params string[] inOrder) => QuillProof.SourcePins.PinIn(code, member, inOrder);
@@ -1378,6 +1385,7 @@ void Check17(bool ok, string what, string? detail = null)
     int Cnt(string code, string needle) => QuillProof.SourcePins.Count(code, needle);
 
     var fw = CodeOf(Path.Combine("src", "Quill", "Controls", "FloatingWindow.cs"));
+    var cp = CodeOf(Path.Combine("src", "Quill", "Controls", "CanvasPane.cs"));
     var ps = CodeOf(Path.Combine("src", "Quill", "Controls", "PaneShadow.cs"));
     var sw = CodeOf(Path.Combine("src", "Quill", "Controls", "SettingsWindow.cs"));
     var bw = CodeOf(Path.Combine("src", "Quill", "Controls", "BrushesWindow.cs"));
@@ -1391,12 +1399,34 @@ void Check17(bool ok, string what, string? detail = null)
     Check17(In(fw, "private void PaintPanel()",
                "_panel.Background = new SolidColorBrush(PageTheme.PaneFill);",
                "_panel.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);",
-               "PaneShadow.Sync(_shadow);",
+               "SyncShadow();",
                "_title.Foreground = new SolidColorBrush(PageTheme.PaneInk);",
                "_tabRow.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);").Ok
-            && Absent(fw, "private void PaintPanel()", "PageTheme.Panel", "PageTheme.OnPanel", "PageTheme.PanelOutline").Ok
+            && Absent(fw, "private void PaintPanel()", "PageTheme.Panel", "PageTheme.OnPanel", "PageTheme.PanelOutline", "PaneShadow.Sync").Ok
             && Cnt(fw, "GlassEdgeBrush") == 0,
-            "FloatingWindow.PaintPanel paints PaneFill, PaneRule outline, PaneShadow, and PaneInk (no Panel or GlassEdgeBrush left)");
+            "FloatingWindow.PaintPanel paints PaneFill, PaneRule outline, SyncShadow, and PaneInk (no Panel or GlassEdgeBrush left)");
+
+    Check17(In(fw, "private FloatingWindow(Panel host, double width, double height)",
+               "_panel = new Border { Width = width, Height = height, MinWidth = MinW, MinHeight = MinH, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(Radius), BorderThickness = new Thickness(PanelBorder), };",
+               "_shadow = PaneShadow.Create((int)Radius);",
+               "_shadowHost = PaneShadow.CreateHost(_shadow);",
+               "Canvas.SetZIndex(_shadowHost, ShadowZIndex);",
+               "_host.Children.Add(_shadowHost);",
+               "_popup = new Popup { Child = _panel, ShouldConstrainToRootBounds = false, };",
+               "_popup.Opened += (_, _) => SyncShadow();",
+               "_popup.Closed += (_, _) => SyncShadow();",
+               "_panel.SizeChanged += (_, _) => SyncShadow();",
+               "_panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncShadow());").Ok
+            && In(fw, "private void ApplyGeometry()",
+                  "_panel.Width = w; _panel.Height = h; _popup.HorizontalOffset = org.X + left; _popup.VerticalOffset = org.Y + top; SyncShadow();").Ok
+            && In(fw, "private void SyncShadow()",
+                  "if (_host.ActualWidth <= 0 || _host.ActualHeight <= 0 || ShadowRect is not { Width: > 0, Height: > 0 } b)",
+                  "_shadow.Visibility = Visibility.Collapsed;",
+                  "PaneShadow.Place(_shadow, b.X, b.Y, b.Width, b.Height);",
+                  "PaneShadow.Sync(_shadow);").Ok
+            && In(fw, "public void Hide()", "_popup.IsOpen = false;", "SyncShadow();").Ok
+            && Cnt(fw, "_popupRoot") == 0 && Cnt(fw, "ShadowBleed") == 0,
+            "FloatingWindow popup Child is _panel itself (exact panel size, zero bleed margin), and _shadow lives in _host as a non-hit-testable Canvas child synced from Bounds");
 
     Check17(In(fw, "private void ShowTab(int index, double? scrollTo = null)",
                "using (ChromeUi.PaneInk())",
@@ -1404,11 +1434,25 @@ void Check17(bool ok, string what, string? detail = null)
             && In(ew, "private void Sync()", "using var scope = ChromeUi.PaneInk();").Ok,
             "FloatingWindow.ShowTab and ExportWindow.Sync build inside ChromeUi.PaneInk() so Export, Objects and History take PaneInk/PaneCaption/PaneRule");
 
-    Check17(In(ps, "public static void Sync(Image shadow)",
-               "if (!PageTheme.PaneHasShadow)",
-               "shadow.Visibility = Visibility.Collapsed;").Ok
-            && Cnt(ps, "NineGrid = new Thickness(slice)") == 1,
-            "PaneShadow uses cached 9-slice Image.NineGrid and collapses on dark pages (!PageTheme.PaneHasShadow)");
+    Check17(In(ps, "public static Canvas CreateHost(Image shadow)",
+               "Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Children = { shadow },").Ok
+            && In(ps, "public static Image Create(int cornerRadius)",
+                  "Width = 0, Height = 0, NineGrid = new Thickness(slice), Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed,").Ok
+            && In(ps, "public static void Sync(Image shadow)",
+                  "if (!PageTheme.PaneHasShadow || shadow.Width <= 0 || shadow.Height <= 0)",
+                  "shadow.Visibility = Visibility.Collapsed;").Ok
+            && Cnt(ps, "NineGrid = new Thickness(slice)") == 1
+            && Cnt(ps, "HorizontalAlignment.Stretch") == 0 && Cnt(ps, "VerticalAlignment.Stretch") == 0
+            && Cnt(ps, "IsHitTestVisible = true") == 0 && Cnt(ps, "IsHitTestVisible = false") == 2
+            && In(cp, "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",
+                  "_shadow = PaneShadow.Create((int)PlateRadius);",
+                  "var shadowHost = PaneShadow.CreateHost(_shadow);",
+                  "_root.SizeChanged +=",
+                  "PaneShadow.Place(_shadow, 0, 0, e.NewSize.Width, e.NewSize.Height);",
+                  "Children = { shadowHost, _root },").Ok
+            && Absent(cp, "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",
+                      "Children = { _shadow, _root }").Ok,
+            "PaneShadow and CanvasPane never place an unsized Stretch.Fill Image in a measuring parent: _shadow has explicit Width/Height (Left/Top, IsHitTestVisible = false) inside a 0x0 Canvas");
 
     Check17(Cnt(sw, "PageTheme.Panel") == 0 && Cnt(sw, "PageTheme.OnPanel") == 0
             && Cnt(bw, "PageTheme.Panel") == 0 && Cnt(bw, "PageTheme.OnPanel") == 0 && Cnt(bw, "PageTheme.SurfaceAlt") == 0

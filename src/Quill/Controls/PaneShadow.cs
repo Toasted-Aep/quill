@@ -12,39 +12,63 @@ namespace Quill.Controls;
 /// floating panels (<see cref="FloatingWindow"/>) and canvas panes
 /// (<see cref="CanvasPane"/>) on light pages only.
 ///
-/// <para><b>Zero panning cost.</b> Instead of a live per-frame blur or a
-/// <c>ThemeShadow</c> projecting onto the Win2D swap chain, each corner radius
-/// (16 DIP for <see cref="FloatingWindow"/>, 12 DIP for <see cref="CanvasPane"/>)
-/// is baked once by <see cref="PagePlate.BakePaneShadow"/> into a small cached
+/// <para><b>Zero panning cost and zero measure/input impact.</b> Instead of a
+/// live per-frame blur or a <c>ThemeShadow</c> projecting onto the Win2D swap
+/// chain, each corner radius (16 DIP for <see cref="FloatingWindow"/>, 12 DIP
+/// for <see cref="CanvasPane"/>) is baked once by
+/// <see cref="PagePlate.BakePaneShadow"/> into a small cached
 /// <see cref="WriteableBitmap"/> and stretched by WinUI's native
-/// <see cref="Image.NineGrid"/>. To DirectComposition it is one static cached
-/// 9-grid texture quad, untouched while the canvas pans or zooms, and collapsed
-/// outright on dark pages.</para></summary>
+/// <see cref="Image.NineGrid"/>. Every shadow <see cref="Image"/> is
+/// <c>Left/Top</c>-aligned with an explicit <c>Width</c>/<c>Height</c> inside a
+/// zero-size, non-hit-testable <see cref="Canvas"/> (<see cref="CreateHost"/>),
+/// so it never drives its parent's measure pass, never intercepts pointer/pen/
+/// touch input, costs zero per-frame blur while panning or zooming, and
+/// collapses outright on dark pages.</para></summary>
 internal static class PaneShadow
 {
     private static readonly Dictionary<int, WriteableBitmap> Cache = new();
 
-    public static Image Create(int cornerRadius, bool insetMargin)
+    public static Canvas CreateHost(Image shadow) => new()
+    {
+        Width = 0,
+        Height = 0,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top,
+        IsHitTestVisible = false,
+        Children = { shadow },
+    };
+
+    public static Image Create(int cornerRadius)
     {
         int r = System.Math.Max(0, cornerRadius);
         int slice = PagePlate.PaneShadowSlice(r);
         var img = new Image
         {
             Tag = r,
+            Width = 0,
+            Height = 0,
             NineGrid = new Thickness(slice),
             Stretch = Stretch.Fill,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            VerticalAlignment = VerticalAlignment.Stretch,
-            Margin = insetMargin ? new Thickness(-PagePlate.PaneShadowBleed) : new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
         };
-        Sync(img);
         return img;
+    }
+
+    public static void Place(Image shadow, double x, double y, double plateWidth, double plateHeight)
+    {
+        var (sx, sy, sw, sh) = PagePlate.PaneShadowRect(x, y, plateWidth, plateHeight);
+        Canvas.SetLeft(shadow, sx);
+        Canvas.SetTop(shadow, sy);
+        shadow.Width = sw;
+        shadow.Height = sh;
     }
 
     public static void Sync(Image shadow)
     {
-        if (!PageTheme.PaneHasShadow)
+        if (!PageTheme.PaneHasShadow || shadow.Width <= 0 || shadow.Height <= 0)
         {
             shadow.Visibility = Visibility.Collapsed;
             return;

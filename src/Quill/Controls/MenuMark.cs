@@ -45,12 +45,13 @@ internal static class MenuMark
     {
         public required Polygon Shape;
         public required Func<(Color Plate, Color Ink)> Grounds;
+        public bool OnPane;
         public void Tint()
         {
             try
             {
                 var (plate, ink) = Grounds();
-                Shape.Fill = new SolidColorBrush(PageTheme.MenuMark(plate, ink));
+                Shape.Fill = new SolidColorBrush(OnPane ? PageTheme.PaneMenuMark(plate, ink) : PageTheme.MenuMark(plate, ink));
             }
             catch { }
         }
@@ -62,14 +63,17 @@ internal static class MenuMark
 
     /// <summary>Puts the triangle on <paramref name="b"/>, coloured from
     /// <paramref name="grounds"/> (the plate and the ink the button is drawn on
-    /// and with). Returns false, leaving the button untouched, when its content
-    /// is not an element (every menu button in the app has an icon or a glyph).
-    /// Safe to call again on the same button: it only swaps the colour source.</summary>
-    public static bool Attach(Button b, Func<(Color Plate, Color Ink)> grounds)
+    /// and with; <paramref name="onPane"/> selects <see cref="PageTheme.PaneMenuMark"/>
+    /// for a button standing on <see cref="PageTheme.PaneFill"/>). Returns false,
+    /// leaving the button untouched, when its content is not an element (every
+    /// menu button in the app has an icon or a glyph). Safe to call again on the
+    /// same button: it only swaps the colour source.</summary>
+    public static bool Attach(Button b, Func<(Color Plate, Color Ink)> grounds, bool onPane = false)
     {
         if (_marks.TryGetValue(b, out var again))
         {
             again.Grounds = grounds;
+            again.OnPane = onPane;
             again.Tint();
             return true;
         }
@@ -80,7 +84,7 @@ internal static class MenuMark
         tri.VerticalAlignment = VerticalAlignment.Bottom;
         tri.Margin = new Thickness(0, 0, MenuMarkModel.Inset, MenuMarkModel.Inset);
         tri.Visibility = Visibility.Collapsed;
-        var mark = new Mark { Shape = tri, Grounds = grounds };
+        var mark = new Mark { Shape = tri, Grounds = grounds, OnPane = onPane };
         _marks.Add(b, mark);
         _live.Add(new WeakReference<Mark>(mark));
         Hook();

@@ -117,14 +117,21 @@ public sealed class FloatingWindow
         }
     }
 
-    private const double ShadowBleed = PagePlate.PaneShadowBleed;
+    /// <summary>Z-index of the in-tree shadow layer inside <see cref="_host"/>:
+    /// above in-tree canvas overlays (dial 60, panes 65, bars 70, bottom menu 160)
+    /// and directly beneath the popup layer, while staying completely non-hit-testable
+    /// so pointer, pen and touch pass straight through to the canvas and chrome.</summary>
+    private const int ShadowZIndex = 170;
     private readonly Panel _host;
     // A POPUP, not an in-tree overlay: a popup is composited into the XamlRoot's
     // own popup layer, so it is guaranteed to float above the Win2D canvas, the
     // toolbars and the docked panels without depending on Z-index bookkeeping
-    // inside a Grid it does not own.
+    // inside a Grid it does not own. Its Child is _panel itself (exact panel size,
+    // no bleed margin), while the light-page shadow lives in _host as a
+    // non-hit-testable Canvas/Image under the popup so the windowed Popup HWND
+    // never extends past the panel's edges.
     private readonly Popup _popup;
-    private readonly Grid _popupRoot;          // unclipped wrapper carrying _shadow + _panel
+    private readonly Canvas _shadowHost;       // zero-size non-hit-testable host in _host
     private readonly Image _shadow;            // 9-slice cached drop shadow, light pages only
     private readonly Border _panel;            // the window itself
     private readonly Border _tabRow;
@@ -223,7 +230,7 @@ public sealed class FloatingWindow
     /// <summary>Raised after the window is closed.</summary>
     public Action? Closed { get; set; }
 
-    public bool IsOpen => _popup.IsOpen;
+    public bool IsOpen => _popup?.IsOpen == true;
 
     /// <summary>Bumped every time the active tab's content is rebuilt. A tenant
     /// whose own Refresh may or may not have already triggered a rebuild (setting
@@ -237,11 +244,26 @@ public sealed class FloatingWindow
     /// so its position cannot be read with TransformToVisual — but the popup's
     /// own offsets are already expressed relative to the host, which is exactly
     /// what <see cref="PanelLayout"/> needs to route the canvas panels around
-    /// this window (UI-SPEC-V3 K.21).</summary>
+    /// this window (UI-SPEC-V3 K.21). Unchanged from main: the popup is exactly
+    /// panel-sized, so these offsets are the panel's own.</summary>
     public Windows.Foundation.Rect? Bounds => IsOpen
-        ? new Windows.Foundation.Rect(_popup.HorizontalOffset + ShadowBleed, _popup.VerticalOffset + ShadowBleed,
+        ? new Windows.Foundation.Rect(_popup.HorizontalOffset, _popup.VerticalOffset,
                                       _panel.Width, _panel.Height)
         : null;
+
+    /// <summary>The panel's rectangle in <see cref="_host"/> coordinates (the
+    /// popup's offsets less <see cref="HostOrigin"/>), for the in-tree shadow
+    /// only; null when closed or hidden.</summary>
+    private Windows.Foundation.Rect? ShadowRect
+    {
+        get
+        {
+            if (!IsOpen || _panel.Visibility != Visibility.Visible) return null;
+            var org = HostOrigin;
+            return new Windows.Foundation.Rect(_popup.HorizontalOffset - org.X, _popup.VerticalOffset - org.Y,
+                                               _panel.Width, _panel.Height);
+        }
+    }
 
     public string Title
     {
@@ -281,7 +303,6 @@ public sealed class FloatingWindow
             Height = height,
             MinWidth = MinW,
             MinHeight = MinH,
-            Margin = new Thickness(ShadowBleed),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             CornerRadius = new CornerRadius(Radius),
@@ -409,13 +430,22 @@ public sealed class FloatingWindow
         _panel.PointerEntered += (_, _) => FadeGrips(1);
         _panel.PointerExited += (_, _) => FadeGrips(0);
 
-        _shadow = PaneShadow.Create((int)Radius, insetMargin: false);
-        _popupRoot = new Grid
+        _shadow = PaneShadow.Create((int)Radius);
+        _shadowHost = PaneShadow.CreateHost(_shadow);
+        Canvas.SetZIndex(_shadowHost, ShadowZIndex);
+        _host.Children.Add(_shadowHost);
+
+        _popup = new Popup
         {
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            Children = { _shadow, _panel },
+            Child = _panel,
+            // the window may legitimately hang past the host's edge while dragged
+            ShouldConstrainToRootBounds = false,
         };
+        _popup.Opened += (_, _) => SyncShadow();
+        _popup.Closed += (_, _) => SyncShadow();
+        _panel.SizeChanged += (_, _) => SyncShadow();
+        try { _panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncShadow()); } catch { }
+        try { _panel.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (_, _) => _shadow.Opacity = _panel.Opacity); } catch { }
 
         // Painted only now: PaintPanel colours the title, outline, shadow and tab
         // rule as well as the plate, and none of those existed a moment ago.
@@ -423,13 +453,6 @@ public sealed class FloatingWindow
         // The window survives page turns, so it follows the page rather than
         // freezing at the ground it was built on.
         PageTheme.Changed += OnGroundChanged;
-
-        _popup = new Popup
-        {
-            Child = _popupRoot,
-            // the window may legitimately hang past the host's edge while dragged
-            ShouldConstrainToRootBounds = false,
-        };
         // ONE SizeChanged subscription, not two. `ClampIntoView` was hooked here
         // as well, and it clamped the very offsets `HostGeometryChanged` had just
         // shifted — a clamp cleaning up after a shift. Resolving from the insets
@@ -441,17 +464,11 @@ public sealed class FloatingWindow
     // Theme
     // =======================================================================
 
-    /// <summary>§7/§27: the floating windows (Settings, Export, Brushes,
-    /// Objects) take <see cref="PageTheme.Panel"/>, and §27 made that colour
-    /// PAGE-derived - three tenths of the page toward a base grey, held at least
-    /// 10 L* off the page. It is no longer "a flat #F7F7F7 or #141414 whatever
-    /// hue the page is": it carries the paper's cast, and which of the two inks
-    /// it takes is decided against the PANEL rather than against the shell.
-    ///
-    /// <para>So every mark this method paints is an <c>OnPanel</c> token. Any
-    /// one of them left on <c>OnSurface</c> is judged against a ground it is not
-    /// standing on, which on the default install is white ink on a light panel
-    /// (1.46:1) - the report §27 exists for.</para></summary>
+    /// <summary>§7/§27/§63: the floating windows (Settings, Export, Brushes,
+    /// Objects, History) take <see cref="PageTheme.PaneFill"/> (the page colour
+    /// nudged 4 L* away from the middle), outlined in <see cref="PageTheme.PaneRule"/>,
+    /// with a cached 9-slice soft shadow in <see cref="_host"/> on light pages only
+    /// (<see cref="SyncShadow"/>), and every mark inked from the pane tokens.</summary>
     private void PaintPanel()
     {
         // A brush-level assignment: CardBrushFloat is a SHARED acrylic that
@@ -459,7 +476,7 @@ public sealed class FloatingWindow
         // repaint surfaces this window does not own.
         _panel.Background = new SolidColorBrush(PageTheme.PaneFill);
         _panel.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
-        PaneShadow.Sync(_shadow);
+        SyncShadow();
         if (_dragPill != null)
             _dragPill.Background = new SolidColorBrush(PageTheme.PaneMuted);
         _title.Foreground = new SolidColorBrush(PageTheme.PaneInk);
@@ -472,6 +489,21 @@ public sealed class FloatingWindow
         _tabRow.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
         foreach (var g in _gripMarks) g.Stroke = GripBrush();
         try { _panel.RequestedTheme = PanelTheme; } catch { }
+    }
+
+    /// <summary>Positions and toggles the in-tree shadow in <see cref="_host"/>
+    /// from <see cref="ShadowRect"/>. Collapsed whenever the popup is closed, the
+    /// panel is hidden/minimised, the host has not been measured yet, or the page
+    /// is dark (<c>!PageTheme.PaneHasShadow</c>).</summary>
+    private void SyncShadow()
+    {
+        if (_host.ActualWidth <= 0 || _host.ActualHeight <= 0 || ShadowRect is not { Width: > 0, Height: > 0 } b)
+        {
+            _shadow.Visibility = Visibility.Collapsed;
+            return;
+        }
+        PaneShadow.Place(_shadow, b.X, b.Y, b.Width, b.Height);
+        PaneShadow.Sync(_shadow);
     }
 
     private void OnGroundChanged()
@@ -720,10 +752,12 @@ public sealed class FloatingWindow
         ApplyGeometry();
         if (_scroller.Content == null) ShowTab(_active);
         _popup.IsOpen = true;
+        SyncShadow();
         // The window is made visible OUTRIGHT and only then animated: a fade that
         // starts from Opacity 0 and whose storyboard silently fails to run leaves
         // an invisible window, which is indistinguishable from a broken feature.
-        _popupRoot.Opacity = 1;
+        _panel.Opacity = 1;
+        _shadow.Opacity = 1;
         try
         {
             var fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
@@ -732,15 +766,15 @@ public sealed class FloatingWindow
                 To = 1,
                 Duration = new Duration(TimeSpan.FromMilliseconds(160)),
             };
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, _popupRoot);
+            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, _panel);
             Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
             // held in a field: an unrooted storyboard can be collected mid-run
             _anim = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
             _anim.Children.Add(fade);
-            _anim.Completed += (_, _) => _popupRoot.Opacity = 1;
+            _anim.Completed += (_, _) => { _panel.Opacity = 1; _shadow.Opacity = _panel.Opacity; };
             _anim.Begin();
         }
-        catch { _popupRoot.Opacity = 1; }
+        catch { _panel.Opacity = 1; _shadow.Opacity = 1; }
     }
 
     private Microsoft.UI.Xaml.Media.Animation.Storyboard? _anim;
@@ -749,6 +783,7 @@ public sealed class FloatingWindow
     {
         if (!IsOpen) return;
         _popup.IsOpen = false;
+        SyncShadow();
         Closed?.Invoke();
     }
 
@@ -825,14 +860,17 @@ public sealed class FloatingWindow
     /// what retired <c>_lastOrg</c>: there is no delta to take.</para></summary>
     private void ApplyGeometry()
     {
-        if (!Resolve(out double left, out double top, out double w, out double h)) return;
+        if (!Resolve(out double left, out double top, out double w, out double h))
+        {
+            SyncShadow();
+            return;
+        }
         var org = HostOrigin;
         _panel.Width = w;
         _panel.Height = h;
-        _popupRoot.Width = w + ShadowBleed * 2;
-        _popupRoot.Height = h + ShadowBleed * 2;
-        _popup.HorizontalOffset = org.X + left - ShadowBleed;
-        _popup.VerticalOffset = org.Y + top - ShadowBleed;
+        _popup.HorizontalOffset = org.X + left;
+        _popup.VerticalOffset = org.Y + top;
+        SyncShadow();
     }
 
     /// <summary>The anchored-side inset that a rect of this width, with its left

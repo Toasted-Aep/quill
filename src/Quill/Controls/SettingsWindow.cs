@@ -1913,7 +1913,7 @@ public sealed class SettingsWindow
         more.Flyout = flyout;
         // §60.8: a square button that opens a dropdown carries the menu triangle,
         // on the panel it stands on (38 x 32 here: square as the model reads it)
-        MenuMark.Attach(more, () => (PageTheme.PaneFill, PageTheme.PaneInk));
+        MenuMark.Attach(more, () => (PageTheme.PaneFill, PageTheme.PaneInk), onPane: true);
         chips.Children.Add(more);
         box.Children.Add(HRow(chips, "artboard"));
 

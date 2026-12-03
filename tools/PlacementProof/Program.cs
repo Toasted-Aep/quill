@@ -795,6 +795,22 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
                   "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",
                   "Width = width,",
                   "Padding = new Thickness(PlatePadLeft, PlatePadTop, PlatePadRight, PlatePadBottom),")),
+        ("CanvasPane hosts _shadow in a 0x0 Canvas and sizes it from _root.SizeChanged so _frame measures to _root's height with shadow on and off",
+            (PinIn(CodeOf("src", "Quill", "Controls", "CanvasPane.cs"),
+                   "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",
+                   "_shadow = PaneShadow.Create((int)PlateRadius);",
+                   "var shadowHost = PaneShadow.CreateHost(_shadow);",
+                   "_root.SizeChanged +=",
+                   "PaneShadow.Place(_shadow, 0, 0, e.NewSize.Width, e.NewSize.Height);",
+                   "_frame = new Grid { Width = width, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed, Children = { shadowHost, _root }, };").Ok
+             && PinIn(CodeOf("src", "Quill", "Controls", "PaneShadow.cs"),
+                      "public static Canvas CreateHost(Image shadow)",
+                      "Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Children = { shadow },").Ok
+             && PinIn(CodeOf("src", "Quill", "Controls", "PaneShadow.cs"),
+                      "public static Image Create(int cornerRadius)",
+                      "Width = 0, Height = 0, NineGrid = new Thickness(slice), Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false,").Ok
+             && Count(CodeOf("src", "Quill", "Controls", "PaneShadow.cs"), "HorizontalAlignment.Stretch") == 0
+             && Count(CodeOf("src", "Quill", "Controls", "PaneShadow.cs"), "VerticalAlignment.Stretch") == 0, "")),
         ("StripScroll.OnWheel: a plain notch the catcher missed still scrolls the panel; others go through StripTarget",
             PinIn(strip, "private static void OnWheel(ScrollViewer sv, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e, bool verticalWheelMovesStrip, PlainWheelSeen seen)",
                   "if (WheelRoute.PanelTakes(p.IsHorizontalMouseWheel, shift, verticalWheelMovesStrip)) {",
