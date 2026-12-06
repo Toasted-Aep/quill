@@ -1474,7 +1474,7 @@ public static class TableOps
         IReadOnlyList<TextElement> selectedCells,
         UndoRedoManager undo,
         string fontFamily = "Lora",
-        Action? flushLiveTexts = null)
+        Func<bool>? flushLiveTexts = null)
     {
         if (page == null || table == null || table.Locked || undo == null || selectedCells == null) return false;
 
@@ -1524,7 +1524,7 @@ public static class TableOps
         var topLeft = cells.FirstOrDefault(x => x.TableRow == minRow && x.TableCol == minCol);
         if (topLeft == null) return false;
 
-        flushLiveTexts?.Invoke();
+        if (flushLiveTexts != null && !flushLiveTexts()) return false;
 
         var hidden = cells.Where(x => x != topLeft).ToList();
         int fromColSpan = Math.Max(1, topLeft.CellColSpan);
@@ -1548,7 +1548,7 @@ public static class TableOps
         ShapeElement table,
         IReadOnlyList<TextElement> selectedCells,
         UndoRedoManager undo,
-        Action? flushLiveTexts = null)
+        Func<bool>? flushLiveTexts = null)
     {
         if (page == null || table == null || undo == null || selectedCells == null) return false;
         if (selectedCells.Count != 1) return false;
@@ -1556,7 +1556,7 @@ public static class TableOps
         if (cell == null || cell.TableId != table.Id) return false;
         if (cell.CellColSpan <= 1 && cell.CellRowSpan <= 1) return false;
 
-        flushLiveTexts?.Invoke();
+        if (flushLiveTexts != null && !flushLiveTexts()) return false;
 
         int fromColSpan = Math.Max(1, cell.CellColSpan);
         int fromRowSpan = Math.Max(1, cell.CellRowSpan);
@@ -1596,10 +1596,10 @@ public static class TableOps
         NotePage page,
         ShapeElement table,
         UndoRedoManager undo,
-        Action? flushLiveTexts = null)
+        Func<bool>? flushLiveTexts = null)
     {
         if (page == null || table == null || undo == null || table.Kind != ShapeKind.Table) return false;
-        flushLiveTexts?.Invoke();
+        if (flushLiveTexts != null && !flushLiveTexts()) return false;
         undo.Push(new HeaderRowAction(table, table.HeaderRow, !table.HeaderRow), page);
         return true;
     }
@@ -1607,15 +1607,16 @@ public static class TableOps
     /// <summary>Gives the selected cells a fill. The live boxes are flushed into
     /// their models FIRST (before the selection is resolved and before the action
     /// is pushed), so a word typed a moment ago is stored before the action that
-    /// can rebuild the text layer around it. Flushes even when nothing is
-    /// selected, as the editor always did. Returns whether an action was pushed.</summary>
+    /// can rebuild the text layer around it. Stops without mutating or pushing if
+    /// the guarded flush returns false. Flushes even when nothing is selected, as
+    /// the editor always did. Returns whether an action was pushed.</summary>
     public static bool SetSelectedCellsFill(
-        Action flushLiveTexts,
+        Func<bool> flushLiveTexts,
         Func<IReadOnlyList<TextElement>> resolveSelected,
         string? fillHex,
         Action<IPageAction> push)
     {
-        flushLiveTexts();
+        if (!flushLiveTexts()) return false;
         var selected = resolveSelected();
         if (selected.Count == 0) return false;
         var actions = new List<IPageAction>();
@@ -1627,13 +1628,13 @@ public static class TableOps
 
     /// <summary>Border twin of <see cref="SetSelectedCellsFill"/>, same order.</summary>
     public static bool SetSelectedCellsBorder(
-        Action flushLiveTexts,
+        Func<bool> flushLiveTexts,
         Func<IReadOnlyList<TextElement>> resolveSelected,
         string? borderHex,
         float? borderWidth,
         Action<IPageAction> push)
     {
-        flushLiveTexts();
+        if (!flushLiveTexts()) return false;
         var selected = resolveSelected();
         if (selected.Count == 0) return false;
         var actions = new List<IPageAction>();
@@ -1645,12 +1646,10 @@ public static class TableOps
 
     /// <summary>The flush that runs before Undo and before Redo: a table action
     /// (which replaces cell models) disarms the live boxes, every other action
-    /// takes the ordinary flush so in-progress typing survives the rebuild.</summary>
-    public static void FlushBeforeUndoRedo(IPageAction? action, Action flushAndDisarm, Action flush)
-    {
-        if (ShouldDisarmBeforeUndoRedo(action)) flushAndDisarm();
-        else flush();
-    }
+    /// takes the ordinary guarded flush so in-progress typing survives the rebuild.
+    /// Returns false when the guarded flush refused so the caller stops.</summary>
+    public static bool FlushBeforeUndoRedo(IPageAction? action, Func<bool> flushAndDisarm, Func<bool> flush)
+        => ShouldDisarmBeforeUndoRedo(action) ? flushAndDisarm() : flush();
 
     /// <summary>True only for table actions that mutate or replace cell models
     /// (<see cref="CellMergeAction"/>, <see cref="CellSplitAction"/>,

@@ -66,6 +66,7 @@ public sealed class SettingsWindow
         /// <summary>Fills the given panel with the pre-existing settings controls.</summary>
         public required Action<Panel> FillLegacySettings { get; init; }
         public required Action<string> Status { get; init; }
+        public required Action<string> StatusProblem { get; init; }
 
         // ---- optional, so an existing host construction still compiles -----
         /// <summary>The ground the WHOLE SHELL derives from — which is not always
@@ -98,6 +99,20 @@ public sealed class SettingsWindow
         /// drag or by the picker itself - so a drag updates the picker live while
         /// Settings is open. Handed the dial's own <c>DockChanged</c> event.</summary>
         public Action<Action<DialAnchor>>? DialDockChanged { get; init; }
+
+        // ---- §60: the radial dial's size ------------------------------------
+        /// <summary>The size the dial is saved at, 0.70 to 1.60 (1.0 = today's).
+        /// Null only so an older host construction still compiles; without all
+        /// of the three below the size slider does not appear.</summary>
+        public Func<double>? DialScale { get; init; }
+        /// <summary>Resizes the dial through <see cref="ToolWheel.SetUserScale"/> -
+        /// live, written to <c>Library.DialScale</c> only on an actual change. The
+        /// slider must never write the library itself: the pinch and the slider
+        /// are two writers of one size and both go through the dial.</summary>
+        public Action<double>? SetDialScale { get; init; }
+        /// <summary>Subscribe to be told when a PINCH lands a size, so Settings,
+        /// if open, shows it. Handed the dial's own <c>ScaleChanged</c>.</summary>
+        public Action<Action<double>>? DialScaleChanged { get; init; }
 
         // ---- §11.11's Stylus and Gestures tabs -----------------------------
         /// <summary>Push the eraser's behaviour and width at the live surface, and
@@ -190,6 +205,14 @@ public sealed class SettingsWindow
     // which is the reason the shorthands exist.
     private static Color Ink => PageTheme.OnPanel;
     private static Color Muted => PageTheme.OnPanelMuted;
+    // Orchestrator default 7 (2026-10-07, owner may overrule): every CAPTION in Settings is words someone has
+    // to read, so it takes §59.3's caption colour (4.5:1 on the panel on every paper and app theme), not
+    // OnPanelMuted, which measures 3.03:1 on Blueprint under a dark app theme.
+    // OWNER RULING 2026-10-19 (default 7 finished): the FIELD TAGS beside inputs and every OFF STATE (a chip, an
+    // icon, a sub-tab, a circle's label) are words and marks someone has to read too, so they take the same 4.5:1
+    // (OffInk = OnPanelCaption) on every paper and app theme. Muted is left for what is DISABLED, which is exempt.
+    private static Color CaptionInk => PageTheme.OnPanelCaption;
+    private static Color OffInk => PageTheme.OnPanelCaption;
     private static Color Line => PageTheme.PanelOutline;
     private static Color Accent => PageTheme.Accent;
     private static Color PanelFill => PageTheme.Panel;
@@ -393,6 +416,8 @@ public sealed class SettingsWindow
         // is the picker-moves-the-dial direction, this is the dial-moves-the-
         // picker direction.
         _h.DialDockChanged?.Invoke(_ => { if (IsOpen) Touch("Tool Setup"); });
+        // §60: and a pinch moves the size from outside the slider the same way.
+        _h.DialScaleChanged?.Invoke(_ => { if (IsOpen) Touch("Tool Setup"); });
     }
 
     // =======================================================================
@@ -712,7 +737,7 @@ public sealed class SettingsWindow
                     });
                 });
             }
-            catch { _h.Status("The colour picker could not be opened here."); }
+            catch { _h.StatusProblem("The colour picker could not be opened here."); }
         }, fill: stored is { } sc ? B(sc) : null);
 
         ToolTipService.SetToolTip(cell, stored == null
@@ -1596,7 +1621,7 @@ public sealed class SettingsWindow
                     CommitGrid();
                 });
             }
-            catch { _h.Status("The colour picker could not be opened here."); }
+            catch { _h.StatusProblem("The colour picker could not be opened here."); }
         }, fill: CustomFill(), bind: p => paintCustom = p);
         strip.Children.Add(custom);
 
@@ -1890,6 +1915,9 @@ public sealed class SettingsWindow
             flyout.Items.Add(item);
         }
         more.Flyout = flyout;
+        // §60.8: a square button that opens a dropdown carries the menu triangle,
+        // on the panel it stands on (38 x 32 here: square as the model reads it)
+        MenuMark.Attach(more, () => (PageTheme.Panel, PageTheme.OnPanel));
         chips.Children.Add(more);
         box.Children.Add(HRow(chips, "artboard"));
 
@@ -1911,7 +1939,7 @@ public sealed class SettingsWindow
     {
         Text = t,
         FontSize = T(BodySize),
-        Foreground = B(Muted),
+        Foreground = B(OffInk),
         VerticalAlignment = VerticalAlignment.Center,
     };
 
@@ -1991,7 +2019,7 @@ public sealed class SettingsWindow
                 Text = sys,
                 FontSize = T(SubTabSize),
                 FontWeight = on ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = B(on ? Ink : Muted),
+                Foreground = B(on ? Ink : OffInk),
                 Margin = new Thickness(0, 0, 0, 5),
             };
             var rule = new Border
@@ -2154,10 +2182,10 @@ public sealed class SettingsWindow
         // Touch of THIS section — so the tap does not also ask for a rebuild.
         strip.Children.Add(Circle(UnitD, "Wheel", cur == ToolSurface.Wheel,
             () => ToolSurfaceService.Set(ToolSurface.Wheel),
-            inner: Icons.Mark(Icons.SurfaceWheel, cur == ToolSurface.Wheel ? Ink : Muted, 40)));
+            inner: Icons.Mark(Icons.SurfaceWheel, cur == ToolSurface.Wheel ? Ink : OffInk, 40)));
         strip.Children.Add(Circle(UnitD, "Bar", cur == ToolSurface.Bar,
             () => ToolSurfaceService.Set(ToolSurface.Bar),
-            inner: Icons.Mark(Icons.SurfaceBar, cur == ToolSurface.Bar ? Ink : Muted, 40)));
+            inner: Icons.Mark(Icons.SurfaceBar, cur == ToolSurface.Bar ? Ink : OffInk, 40)));
         box.Children.Add(HRow(strip, "toolsetup"));
 
         // ---- §21: the radial dial's dock ---------------------------------
@@ -2183,6 +2211,58 @@ public sealed class SettingsWindow
                 : "Choose where the dial docks. Only takes effect with Wheel chosen above - Bar " +
                   "has no dial to dock, so this does nothing until you switch."));
             box.Children.Add(BuildDockPicker(dialActive, _h.DialDock()));
+        }
+
+        // ---- §60: the dial's size, for a mouse or a trackpad ---------------
+        //
+        // The owner's ruling (2026-09-29): "Settings gets a dial-size slider with
+        // a reset (mouse/trackpad)". A touch screen pinches the dial itself with
+        // two fingers that both start on it; this is the same size, from the same
+        // field, through the same ToolWheel.SetUserScale, so the two can never
+        // disagree.
+        //
+        // Live: every step of the slider resizes the dial at once. The slider's
+        // track and thumb are the pane slider's (ChromeUi.PaneSlider, §59.44),
+        // which reach 3.05:1 on the panel plate this window stands on; its words
+        // are Settings' own Label / Caption in OnPanel / OnPanelMuted. With Bar
+        // chosen both controls are REAL disabled controls, never live-looking
+        // ones that change nothing (§17.1).
+        if (_h.DialScale != null && _h.SetDialScale != null)
+        {
+            bool dialActive = cur == ToolSurface.Wheel;
+            int percent = DialSize.ToPercent(_h.DialScale());
+            box.Children.Add(Spacer(6));
+            box.Children.Add(SubHead("Dial size"));
+            // §59.3's rule for a caption that carries meaning: PageTheme.OnPanelCaption
+            // (4.5:1 on the panel), not Caption()'s OnPanelMuted, which measures
+            // 3.03:1 on Blueprint under a dark app theme (tools/DialProof 4c).
+            var note = Caption(dialActive
+                ? "Resize the dial from 70% to 160% of its usual size. On a touch screen, pinch it with two " +
+                  "fingers that both start on the dial instead. Touch mode makes it 10% larger again."
+                : "Resize the dial. Only takes effect with Wheel chosen above - Bar has no dial to " +
+                  "resize, so this does nothing until you switch.");
+            note.Foreground = B(PageTheme.OnPanelCaption);
+            box.Children.Add(note);
+            var readout = Label(percent + "%");
+            box.Children.Add(readout);
+            var slider = ChromeUi.PaneSlider(new Slider
+            {
+                Minimum = 70, Maximum = 160, StepFrequency = 1, SmallChange = 1, LargeChange = 10,
+                Value = percent, IsEnabled = dialActive,
+            });
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, "Dial size");
+            slider.ValueChanged += (_, e) =>
+            {
+                int pct = (int)Math.Round(e.NewValue);
+                readout.Text = pct + "%";
+                _h.SetDialScale!(DialSize.FromPercent(pct));
+            };
+            box.Children.Add(slider);
+            var reset = (Button)Chip("Reset to 100%", false, () => slider.Value = 100);
+            reset.IsEnabled = dialActive;
+            reset.HorizontalAlignment = HorizontalAlignment.Left;
+            reset.Margin = new Thickness(0, 6, 0, 0);
+            box.Children.Add(reset);
         }
 
         // ---- §17.17: which pen row "Bar" means ---------------------------
@@ -2496,7 +2576,12 @@ public sealed class SettingsWindow
         {
             Text = _restoreArmed ? "Press again to restore defaults" : "Restore Default Settings",
             FontSize = T(BodySize),
-            Foreground = B(Accent),
+            // §59.3 (TODO 8.24): the accent RESOLVED AGAINST THIS PANEL, not the
+            // raw accent - that measured 1.75:1 on screen (clay on the light grey
+            // a white page's panel is). PanelLink moves the accent along L* only
+            // until it clears 4.5:1 on the panel and on the link's own hover
+            // fill; tools/PanelProof section 13 gates it.
+            Foreground = B(PageTheme.PanelLink),
             FontWeight = _restoreArmed ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
         };
         link.Content = text;
@@ -2522,6 +2607,9 @@ public sealed class SettingsWindow
         // one-way door pressed twice in a row — it deserves to be read, not
         // just hovered over.
         var caption = Caption("This also turns Touch draw off — afterwards only the pen marks the page, and a mouse drag will not.");
+        // §59.3: a warning about a one-way door is read, not skimmed, so it is
+        // held to the TEXT floor (4.5:1) rather than to OnPanelMuted's 3.63:1.
+        caption.Foreground = B(PageTheme.OnPanelCaption);
         caption.TextAlignment = TextAlignment.Center;
         caption.HorizontalAlignment = HorizontalAlignment.Center;
 
@@ -2796,7 +2884,7 @@ public sealed class SettingsWindow
                 _h.SetEraserStyle?.Invoke(st);
                 _h.Save();
                 Touch("Eraser Action");
-            }, inner: Icons.Mark(glyph, on ? Ink : Muted, 30, stroked: stroked, thickness: 2));
+            }, inner: Icons.Mark(glyph, on ? Ink : OffInk, 30, stroked: stroked, thickness: 2));
             ToolTipService.SetToolTip(cell, tip);
             strip.Children.Add(cell);
         }
@@ -2933,7 +3021,7 @@ public sealed class SettingsWindow
                     // would rebuild the section twice on one tap.
                     _h.SetMouseMode!(mode.Tag);
                     _h.Save();
-                }, inner: Icons.Mark(mode.Glyph, on ? Ink : Muted, 34,
+                }, inner: Icons.Mark(mode.Glyph, on ? Ink : OffInk, 34,
                                      stroked: mode.Stroked, thickness: 1.7),
                    enabled: modesLive);
                 ToolTipService.SetToolTip(cell, modesLive
@@ -3020,7 +3108,7 @@ public sealed class SettingsWindow
         {
             var f = fa;
             bool on = f.Tag == cur;
-            var mark = Icons.Mark(f.Glyph, on ? Ink : Muted, 32, stroked: f.Stroked, thickness: 2);
+            var mark = Icons.Mark(f.Glyph, on ? Ink : OffInk, 32, stroked: f.Stroked, thickness: 2);
             var cell = Circle(SwatchD, f.Label, on, () =>
             {
                 if (!f.Live) return;
@@ -3177,7 +3265,7 @@ public sealed class SettingsWindow
                             || t.FontSize >= 15;
                 bool caption = !head && t.FontSize <= 12.5;
                 t.FontSize = T(head ? SubHeadSize : caption ? CaptionSize : BodySize);
-                t.Foreground = B(caption ? Muted : Ink);
+                t.Foreground = B(caption ? CaptionInk : Ink);
                 // The dialog dimmed its captions with Opacity; this panel colours
                 // them, and the two together would double the fade.
                 t.Opacity = 1;
@@ -3339,7 +3427,7 @@ public sealed class SettingsWindow
     {
         Text = t,
         FontSize = T(CaptionSize),
-        Foreground = B(Muted),
+        Foreground = B(CaptionInk),
         TextWrapping = TextWrapping.Wrap,
         LineHeight = T(CaptionSize) * 1.4,
         Margin = new Thickness(0, 6, 0, 16),
@@ -3382,7 +3470,11 @@ public sealed class SettingsWindow
         // §10.5 item 25: the wheel, the rail and the chaining are STRIP
         // behaviour, not settings-panel behaviour, so they come from the one
         // place that has them (StripScroll) rather than being re-specified here.
-        var sv = StripScroll.Horizontal(content);
+        // §59.3 (TODO 8.24) overrules item 25 for THIS panel: the Background and
+        // Grid carousels cover most of Workspace, and a wheel they took was a
+        // wheel that could not reach Restore Defaults. A plain wheel now scrolls
+        // the panel; a sideways wheel or Shift+wheel still moves the row.
+        var sv = StripScroll.Horizontal(content, verticalWheelMovesStrip: false);
 
         // §13.3: "make circular icons ignore the margins and go straight to the
         // end of the page". The VIEWPORT bleeds back across the whole inset, so a
@@ -3532,7 +3624,7 @@ public sealed class SettingsWindow
             Margin = new Thickness(-CapPad, 8, -CapPad, 0),
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = B(selected ? Ink : Muted),
+            Foreground = B(selected ? Ink : OffInk),
             FontWeight = selected ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
         };
 
@@ -3552,7 +3644,7 @@ public sealed class SettingsWindow
             ring.Stroke = B(on ? Ink : Line);
             ring.StrokeThickness = on ? 2 : 1;
             if (newFill != null) ring.Fill = newFill;
-            text.Foreground = B(on ? Ink : Muted);
+            text.Foreground = B(on ? Ink : OffInk);
             text.FontWeight = on ? Microsoft.UI.Text.FontWeights.Bold
                                  : Microsoft.UI.Text.FontWeights.Normal;
         });

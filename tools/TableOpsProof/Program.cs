@@ -278,7 +278,7 @@ internal static class Program
         bool reached00 = true, reached01 = true;
         string? baseline00 = "", baseline01 = "";
 
-        void FlushAndDisarm()
+        bool FlushAndDisarm()
         {
             if (TextFlushPolicy.ShouldWriteBack(c00.Rtf, reached00, false, baseline00, liveRtf00))
                 c00.Rtf = liveRtf00;
@@ -288,6 +288,7 @@ internal static class Program
             reached01 = false;
             baseline00 = null;
             baseline01 = null;
+            return true;
         }
 
         var undo = new UndoRedoManager();
@@ -452,7 +453,7 @@ internal static class Program
 
         // Split the 2x2 cell back into 4 cells (verifying flushLiveTexts is called once):
         int splitFlushCount = 0;
-        bool split = TableOps.SplitCell(page, table, new[] { topLeft }, undo, () => splitFlushCount++);
+        bool split = TableOps.SplitCell(page, table, new[] { topLeft }, undo, () => { splitFlushCount++; return true; });
         var distinctIdsAfterSplit = page.Texts.Select(t => t.Id).Distinct().Count();
         var coordsAfterSplit = page.Texts
             .OrderBy(t => t.TableRow).ThenBy(t => t.TableCol)
@@ -504,7 +505,7 @@ internal static class Program
         c10.Rtf = rtfBody;
 
         bool flushedBeforeToggle = false;
-        bool toggledOn = TableOps.ToggleHeaderRow(page, table, undo, () => flushedBeforeToggle = true);
+        bool toggledOn = TableOps.ToggleHeaderRow(page, table, undo, () => { flushedBeforeToggle = true; return true; });
 
         Check("[4a] ToggleHeaderRow flushes live text and enables table.HeaderRow without mutating cell RTF",
             toggledOn && flushedBeforeToggle && table.HeaderRow &&
@@ -731,9 +732,9 @@ internal static class Program
 
         // [6e] No-op MergeCells / SplitCell does NOT invoke flushLiveTexts (preserving live reach latch):
         int noopFlushCount = 0;
-        bool noopMerge1 = TableOps.MergeCells(page, table, new[] { c00 }, undo, "Lora", () => noopFlushCount++);
-        bool noopSplit1 = TableOps.SplitCell(page, table, new[] { c00 }, undo, () => noopFlushCount++);
-        bool noopSplit2 = TableOps.SplitCell(page, table, new[] { c00, c01 }, undo, () => noopFlushCount++);
+        bool noopMerge1 = TableOps.MergeCells(page, table, new[] { c00 }, undo, "Lora", () => { noopFlushCount++; return true; });
+        bool noopSplit1 = TableOps.SplitCell(page, table, new[] { c00 }, undo, () => { noopFlushCount++; return true; });
+        bool noopSplit2 = TableOps.SplitCell(page, table, new[] { c00, c01 }, undo, () => { noopFlushCount++; return true; });
         Check("[6e] No-op MergeCells (<2 cells) and no-op SplitCell (1x1 or >1 cells) do not disarm live text boxes",
             !noopMerge1 && !noopSplit1 && !noopSplit2 && noopFlushCount == 0,
             $"noopFlushCount={noopFlushCount}");
@@ -1050,33 +1051,33 @@ internal static class Program
             var c1 = p.Texts.Single(x => x.TableCol == 1);
             var u = new UndoRedoManager();
             var log = new List<string>();
-            bool pushed = TableOps.SetSelectedCellsFill(() => log.Add("flush"), () => { log.Add("resolve"); return new[] { c0, c1 }; }, "#336699", a => { log.Add("push"); u.Push(a, p); });
+            bool pushed = TableOps.SetSelectedCellsFill(() => { log.Add("flush"); return true; }, () => { log.Add("resolve"); return new[] { c0, c1 }; }, "#336699", a => { log.Add("push"); u.Push(a, p); });
             bool filled = c0.FillColor == "#336699" && c1.FillColor == "#336699";
             u.Undo(p);
             bool undone = c0.FillColor == null && c1.FillColor == null;
             Check("[7l] SetSelectedCellsFill flushes the live boxes first, then resolves the selection, then pushes one action; Undo clears the fill",
                 pushed && string.Join(",", log) == "flush,resolve,push" && filled && undone, string.Join(",", log));
             log.Clear();
-            bool none = TableOps.SetSelectedCellsFill(() => log.Add("flush"), () => { log.Add("resolve"); return Array.Empty<TextElement>(); }, "#336699", a => log.Add("push"));
+            bool none = TableOps.SetSelectedCellsFill(() => { log.Add("flush"); return true; }, () => { log.Add("resolve"); return Array.Empty<TextElement>(); }, "#336699", a => log.Add("push"));
             Check("[7l] ...with nothing selected it still flushes, and pushes nothing", !none && string.Join(",", log) == "flush,resolve");
             log.Clear();
-            bool bPushed = TableOps.SetSelectedCellsBorder(() => log.Add("flush"), () => { log.Add("resolve"); return new[] { c0 }; }, "#112233", 2.5f, a => { log.Add("push"); u.Push(a, p); });
+            bool bPushed = TableOps.SetSelectedCellsBorder(() => { log.Add("flush"); return true; }, () => { log.Add("resolve"); return new[] { c0 }; }, "#112233", 2.5f, a => { log.Add("push"); u.Push(a, p); });
             bool bSet = c0.BorderColor == "#112233" && c0.BorderWidth == 2.5f && c1.BorderColor == null && c0.FillColor == null;
             u.Undo(p);
             Check("[7l] SetSelectedCellsBorder: same order (flush, resolve, push), sets colour and width on the selected cell only, Undo clears them",
                 bPushed && string.Join(",", log) == "flush,resolve,push" && bSet && c0.BorderColor == null && c0.BorderWidth == null, string.Join(",", log));
             log.Clear();
-            bool bNone = TableOps.SetSelectedCellsBorder(() => log.Add("flush"), () => { log.Add("resolve"); return Array.Empty<TextElement>(); }, "#112233", 2.5f, a => log.Add("push"));
+            bool bNone = TableOps.SetSelectedCellsBorder(() => { log.Add("flush"); return true; }, () => { log.Add("resolve"); return Array.Empty<TextElement>(); }, "#112233", 2.5f, a => log.Add("push"));
             Check("[7l] ...border with nothing selected: flush, resolve, no push", !bNone && string.Join(",", log) == "flush,resolve");
 
             var merge = new CellMergeAction(c0, 1, 1, 2, 1, new List<TextElement> { c1 });
             var recolour = new RecolourTextsAction(new List<TextElement> { c0 }, "#C81E1E");
             var logU = new List<string>();
-            TableOps.FlushBeforeUndoRedo(merge, () => logU.Add("disarm"), () => logU.Add("flush"));
-            TableOps.FlushBeforeUndoRedo(new CellSplitAction(c0, 2, 1, new List<TextElement>()), () => logU.Add("disarm"), () => logU.Add("flush"));
-            TableOps.FlushBeforeUndoRedo(new HeaderRowAction(t, false, true), () => logU.Add("disarm"), () => logU.Add("flush"));
-            TableOps.FlushBeforeUndoRedo(recolour, () => logU.Add("disarm"), () => logU.Add("flush"));
-            TableOps.FlushBeforeUndoRedo(null, () => logU.Add("disarm"), () => logU.Add("flush"));
+            TableOps.FlushBeforeUndoRedo(merge, () => { logU.Add("disarm"); return true; }, () => { logU.Add("flush"); return true; });
+            TableOps.FlushBeforeUndoRedo(new CellSplitAction(c0, 2, 1, new List<TextElement>()), () => { logU.Add("disarm"); return true; }, () => { logU.Add("flush"); return true; });
+            TableOps.FlushBeforeUndoRedo(new HeaderRowAction(t, false, true), () => { logU.Add("disarm"); return true; }, () => { logU.Add("flush"); return true; });
+            TableOps.FlushBeforeUndoRedo(recolour, () => { logU.Add("disarm"); return true; }, () => { logU.Add("flush"); return true; });
+            TableOps.FlushBeforeUndoRedo(null, () => { logU.Add("disarm"); return true; }, () => { logU.Add("flush"); return true; });
             Check("[7l] FlushBeforeUndoRedo: merge, split and header actions disarm; recolour and no action take the ordinary flush (R21)",
                 string.Join(",", logU) == "disarm,disarm,disarm,flush,flush", string.Join(",", logU));
         }
@@ -1404,8 +1405,8 @@ internal static class Program
             var wCases = new (string Id, string Mut)[]
             {
                 ("W1", inkSrc.Replace(
-                    C("        TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts);\n        UndoManager.Undo(_page);"),
-                    C("        UndoManager.Undo(_page);\n        TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts);"))),
+                    C("        if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;\n        _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it\n        UndoManager.Undo(_page);"),
+                    C("        UndoManager.Undo(_page);\n        if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;\n        _afterUndoFlush?.Invoke();"))),
                 ("W2", inkSrc.Replace(
                     C("        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))\n            return;\n"),
                     C("        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))\n            return;\n        TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts);\n"))),
@@ -1416,10 +1417,10 @@ internal static class Program
                     C("        if (_page == null) return;\n        TableOps.HealDuplicateTextIds(_page);"),
                     C("        if (_page == null) return;\n        // TableOps.HealDuplicateTextIds(_page);"))),
                 ("W5", inkSrc.Replace(
-                    C("    private void FlushAndDisarmTexts()\n    {\n        FlushTexts(releasing: true);"),
-                    C("    private void FlushAndDisarmTexts()\n    {\n#if NEVER\n        FlushTexts(releasing: true);")).Replace(
-                    C("        LastTextBox = null;\n    }\n\n    // =======================================================================\n    // Undo / redo"),
-                    C("        LastTextBox = null;\n#endif\n    }\n\n    // =======================================================================\n    // Undo / redo"))),
+                    C("    private bool FlushAndDisarmTexts()\n    {\n        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return false;"),
+                    C("    private bool FlushAndDisarmTexts()\n    {\n#if NEVER\n        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return false;")).Replace(
+                    C("        LastTextBox = null;\n        return true;\n    }\n\n    // =======================================================================\n    // Undo / redo"),
+                    C("        LastTextBox = null;\n#endif\n        return true;\n    }\n\n    // =======================================================================\n    // Undo / redo"))),
                 ("W6", inkSrc.Replace(
                     C("    public void TableMergeSelectedCells(ShapeElement table)\n    {"),
                     C("    public void TableMergeSelectedCells(ShapeElement table) { }\n    public void TableMergeSelectedCellsOld(ShapeElement table)\n    {"))),
@@ -1445,10 +1446,10 @@ internal static class Program
             t.Locked = true;
             var u = new UndoRedoManager();
             int flushes = 0;
-            bool blocked = TableOps.MergeCells(p, t, new[] { a, b }, u, "Lora", () => flushes++);
+            bool blocked = TableOps.MergeCells(p, t, new[] { a, b }, u, "Lora", () => { flushes++; return true; });
             bool intact = p.Texts.Count == 4 && a.CellColSpan == 1 && !u.CanUndo && flushes == 0 && Plain(a) == "A1" && Plain(b) == "B1";
             t.Locked = false;
-            bool unlockedOk = TableOps.MergeCells(p, t, new[] { a, b }, u, "Lora", () => flushes++);
+            bool unlockedOk = TableOps.MergeCells(p, t, new[] { a, b }, u, "Lora", () => { flushes++; return true; });
             Check("[8g] Padlock: MergeCells refuses on a locked table (no flush, no undo push, cells intact) and succeeds once unlocked",
                 !blocked && intact && unlockedOk && flushes == 1 && p.Texts.Count == 3 && Plain(a) == "A1 B1",
                 $"blocked={blocked} intact={intact} unlockedOk={unlockedOk} flushes={flushes}");

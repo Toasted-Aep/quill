@@ -61,6 +61,54 @@
            veilhint      - round 3 (minor 4): the unreadable-copy hint is shown for a readable copy
            announcemute  - round 3 (minor 4): the Re-linked / Recovered status is never shown (the reviewer's mutant)
            adoptempty    - finding 11: a zero-length placeholder is adopted
+           notry         - audit 20.10: text flush has no try/catch around it
+           insidetry     - audit 20.10: save is inside the try block (skipped when flush throws)
+           logmissing    - audit 20.10: text flush exception is not logged
+           rethrow       - audit 20.10: text flush exception rethrows before save
+           logthrows     - audit 20.10 fix B1: throwing logProblem is unguarded (skips save / escapes)
+           flushall_abort - audit 20.10 fix B2: FlushAll aborts on first throwing box
+           flushall_noagg - audit 20.10 fix B2: FlushAll swallows per-box exceptions silently
+           notice_repeat  - audit 20.10 fix B3: TextFlushNoticePolicy repeats notice on every save
+           notice_noreset - audit 20.10 fix B3: succeeding flush fails to clear page's notified state
+           notice_onclose - audit 20.10 fix B3: close/shutdown flag no longer suppresses UI notice
+           notice_bgthread- audit 20.10 fix B3: DispatchNotice runs ShowStatus on background thread
+           notice_postclose - audit 20.10 fix B3: queued notice fires even after window started closing
+           outcomethrows  - audit 20.10 round 2 (Minor 3): onFlushOutcome in FlushAndSave is unguarded
+           tryflush_notry - audit 20.10 round 2: TryFlush does not catch flush exception
+           tryflush_logmissing - audit 20.10 round 2: TryFlush skips logProblem
+           tryflush_logthrows - audit 20.10 round 2: TryFlush leaves logProblem unguarded
+           tryflush_outcomethrows - audit 20.10 round 2: TryFlush leaves onFlushOutcome unguarded
+           tryflush_wrongret - audit 20.10 round 2: TryFlush reports true even when flush threw
+           abort_inpage   - audit 20.10 round 3: ShouldProceed lets in-page rebuild/snapshot continue on failed flush
+           abort_export   - audit 20.10 round 3: ShouldProceed lets page-switching export/AI continue on failed flush
+           abort_save     - audit 20.10 round 3: ShouldProceed aborts save/forced reload on failed flush
+           flushthen_ignore - audit 20.10 round 3: FlushThen ignores ShouldProceed and runs operation anyway
+           notice_overwrite - audit 20.10 round 3 (Major 2): MayShowOrdinaryStatus always allows overwriting a just-shown flush warning
+           notice_hold_crosspage - audit 20.10 round 3 (Major 2): clean flush on another page clears active notice hold
+           notice_reset_gated - audit 20.10 round 3 (R2_M20): clean flush with allowUiNotice=false fails to reset notified page
+           r4_writeerror_notice - audit 20.10 round 4a (R4): TextFlushFailed still shown when WriteError is set
+           r4_writeerror_replace - audit 20.10 round 4a (R4): WriteError fails to replace active TextFlushFailed at once
+           r4_writeerror_untell - audit 20.10 round 4a (R4): OnWriteErrorDetected fails to untell the page
+           r2_stopped_once - audit 20.10 round 4a (R2): RecordStopped fails to show Stopped line on action stop
+           r3_queue_drop_serious - audit 20.10 round 4a (R3): StatusLineQueue drops waiting serious lines
+           r3_queue_serious_order - audit 20.10 round 4a (R3): StatusLineQueue drains serious lines out of arrival order
+           r3_queue_serious_dup - audit 20.10 round 4a (R3): StatusLineQueue queues duplicate waiting serious lines
+           r3_queue_ordinary_first - audit 20.10 round 4a (R3): StatusLineQueue keeps first ordinary line instead of latest
+           r3_queue_jump - audit 20.10 round 4a (R3): new line jumps ahead of waiting lines in StatusLineQueue
+           r3_queue_action_3s - audit 20.10 round 4a (R3): action status line loses its 6 s duration
+           r3_queue_close_keep - audit 20.10 round 4a (R3): StatusLineQueue does not drop submissions at close/session end
+           r3_hold_window_2s - audit 20.10 round 4a (R3_A01): NoticeHoldWindow shortened from 3 s to 2 s
+           r4b_leave_skip_ask - audit 20.10 round 4b (L1): DecideLeavePage skips Ask on user route with failed flush
+           r4b_leave_stay_leaves - audit 20.10 round 4b (L1/L3): InterpretPromptAnswer lets Stay still leave/close
+           r4b_leave_samepage_reloads - audit 20.10 round 4b (L2): same-page user click returns Proceed (reloads) instead of Nothing
+           r4b_close_sessionend_asks - audit 20.10 round 4b (L3): DecideCloseWindow asks on Windows session end
+           r4b_close_save_before_ask - audit 20.10 round 4b (L3): GateCloseWindowAsync runs performClose (save/teardown) before asking
+           r4b_close_skip_ask - audit 20.10 round 4b (L3): DecideCloseWindow skips Ask on user close with failed flush
+           r4b_leave_no_marktold - audit 20.10 round 4b (L1): Leave anyway fails to call markPageTold (redundant TextFlushFailed on arrival)
+           r4b_leave_two_dialogs - audit 20.10 round 4b (L1): GateLeavePageAsync allows a second prompt while one is open
+           r4b_close_two_dialogs - audit 20.10 round 4b (L3): GateCloseWindowAsync allows a second prompt while one is open
+           r4c_*                 - save-flush round 4c: Carbon's R4_C07/C16/C17/C19/C20/C21/C22 and one-token mutants of the
+                                   departure token, the page-aware SameSerious and the all-pages WriteError report
 
        Measured failing-check counts for each are recorded in docs/TODO.md Wave 12.
   -->
@@ -82,24 +130,24 @@
     <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
     <HookSrc>..\..\src\Quill\Helpers\SessionEndHook.cs</HookSrc>
     <HookMut>$(MSBuildProjectDirectory)\obj\mutant\SessionEndHook.cs</HookMut>
-    <HookMutated Condition="'$(Control)' == 'hookthread'">true</HookMutated>
-    <StoreMutated Condition="'$(Control)' == 'folder' Or '$(Control)' == 'parked' Or '$(Control)' == 'pendingdelete' Or '$(Control)' == 'iofallback' Or '$(Control)' == 'settingsio' Or '$(Control)' == 'noreset' Or '$(Control)' == 'noadopt' Or '$(Control)' == 'aside' Or '$(Control)' == 'k4stop' Or '$(Control)' == 'snapwording' Or '$(Control)' == 'snapstop' Or '$(Control)' == 'readerrtext' Or '$(Control)' == 'settingsmissing' Or '$(Control)' == 'chain' Or '$(Control)' == 'oldestwins' Or '$(Control)' == 'k28call' Or '$(Control)' == 'k28read' Or '$(Control)' == 'veilunreadable' Or '$(Control)' == 'veilhaslib' Or '$(Control)' == 'veilkind'">true</StoreMutated>
-    <SafetyMutated Condition="'$(Control)' == 'nocap' Or '$(Control)' == 'sessionend' Or '$(Control)' == 'parkedorder' Or '$(Control)' == 'adoptany' Or '$(Control)' == 'adoptempty' Or '$(Control)' == 'zerotick' Or '$(Control)' == 'switchdangling' Or '$(Control)' == 'statusrecovered' Or '$(Control)' == 'blockstate' Or '$(Control)' == 'blockthread' Or '$(Control)' == 'dispatchinline' Or '$(Control)' == 'dispatchnever' Or '$(Control)' == 'veiladopt' Or '$(Control)' == 'veilretry' Or '$(Control)' == 'veilkeep' Or '$(Control)' == 'veilfolder' Or '$(Control)' == 'veilhint' Or '$(Control)' == 'announcemute'">true</SafetyMutated>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Shim.cs" />
+    <Compile Include="MemberPins.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
-    <Compile Include="$(HookSrc)" Link="SessionEndHook.cs" Condition="'$(HookMutated)' != 'true'" />
-    <Compile Include="$(HookMut)" Link="SessionEndHook.cs" Condition="'$(HookMutated)' == 'true'" />
-    <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
-    <Compile Include="$(SafetySrc)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' != 'true'" />
-    <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
-    <Compile Include="$(SafetyMut)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' == 'true'" />
+    <!-- The three mutable sources are listed ONCE, below, as MutableSource items, and the target
+         ChooseSources adds each to the compile: the shipping file, or the mutated copy a MutateFile
+         rule really wrote for this -p:Control. There is NO hand-kept list of control names, and a
+         new mutable source is one MutableSource line. -->
+    <MutableSource Include="Hook" Src="$(HookSrc)" Mut="$(HookMut)" LinkName="SessionEndHook.cs" />
+    <MutableSource Include="Store" Src="$(StoreSrc)" Mut="$(StoreMut)" LinkName="LibraryStore.cs" />
+    <MutableSource Include="Safety" Src="$(SafetySrc)" Mut="$(SafetyMut)" LinkName="DataSafety.cs" />
   </ItemGroup>
 
   <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
@@ -115,6 +163,11 @@
         var text = System.IO.File.ReadAllText(Source).Replace("\r\n", "\n");
         var find = Find.Replace("\r\n", "\n");
         var replace = Replace.Replace("\r\n", "\n");
+        if (find == replace)
+        {
+            Log.LogError("negative control: the mutation changes nothing (Find and Replace are the same text) in " + Source + ": " + Find);
+            return false;
+        }
         int at = text.IndexOf(find, System.StringComparison.Ordinal);
         if (at < 0 || text.IndexOf(find, at + 1, System.StringComparison.Ordinal) >= 0)
         {
@@ -127,7 +180,51 @@
     </Task>
   </UsingTask>
 
-  <Target Name="MutateSources" BeforeTargets="CoreCompile" Condition="'$(Control)' != ''">
+  <!-- SAFE BY CONSTRUCTION (save-flush round 4c). Round 4b listed its nine controls in no
+       property, so their mutated DataSafety.cs was written and never compiled and all nine
+       passed as red-looking nothing. Now:
+         1. every mutant file is deleted first, so a stale one can never be picked up;
+         2. the MutateFile rules run (only for the requested Control);
+         3. a source is compiled from its mutated copy IF AND ONLY IF a MutateFile rule wrote
+            that copy in this build - nothing to keep in step by hand;
+         4. the build FAILS when a Control names no rule at all (a typo, a rule never added),
+            or when a mutant file was written but is not among the compiled files.
+       A rule whose Find text is not found exactly once, or whose Replace equals its Find, already
+       fails inside MutateFile. -->
+  <Target Name="CleanMutants" BeforeTargets="ChooseSources">
+    <Delete Files="@(MutableSource->'%(Mut)')" />
+  </Target>
+
+  <Target Name="ChooseSources" BeforeTargets="CoreCompile" DependsOnTargets="CleanMutants;MutateSources">
+    <ItemGroup>
+      <WrittenMutant Include="$(MSBuildProjectDirectory)\obj\mutant\*.cs" />
+      <MutatedNow Include="@(MutableSource)" Condition="Exists('%(Mut)')" />
+    </ItemGroup>
+    <PropertyGroup>
+      <WrittenMutantCount>@(WrittenMutant->Count())</WrittenMutantCount>
+      <MutatedNowCount>@(MutatedNow->Count())</MutatedNowCount>
+    </PropertyGroup>
+    <Error Condition="'$(Control)' != '' And '$(WrittenMutantCount)' == '0'"
+           Text="negative control '$(Control)' mutated NOTHING: no MutateFile rule wrote a mutated copy for it (a typo in the name, or its rule was never added). A control that never reaches the compiler proves nothing." />
+    <Error Condition="'$(WrittenMutantCount)' != '$(MutatedNowCount)'"
+           Text="negative control '$(Control)': $(WrittenMutantCount) mutated file(s) were written but only $(MutatedNowCount) belong to a MutableSource, so the rest would never reach the compiler (the mutant would be silently inert). Add the missing MutableSource line." />
+    <ItemGroup>
+      <Compile Include="%(MutableSource.Mut)" Link="%(MutableSource.LinkName)" Condition="Exists('%(MutableSource.Mut)')" />
+      <Compile Include="%(MutableSource.Src)" Link="%(MutableSource.LinkName)" Condition="!Exists('%(MutableSource.Mut)')" />
+    </ItemGroup>
+    <ItemGroup>
+      <CompiledMutant Include="@(Compile)" Condition="$([System.String]::Copy('%(FullPath)').Contains('obj\mutant\'))" />
+    </ItemGroup>
+    <PropertyGroup>
+      <CompiledMutantCount>@(CompiledMutant->Count())</CompiledMutantCount>
+    </PropertyGroup>
+    <Error Condition="'$(WrittenMutantCount)' != '$(CompiledMutantCount)'"
+           Text="negative control '$(Control)': $(WrittenMutantCount) mutated file(s) were written but $(CompiledMutantCount) reach the compiler." />
+    <Message Importance="high" Condition="'$(Control)' != ''"
+             Text="negative control '$(Control)': compiling $(CompiledMutantCount) mutated file(s): @(MutatedNow)" />
+  </Target>
+
+  <Target Name="MutateSources" Condition="'$(Control)' != ''">
     <!-- LibraryStore.cs -->
     <MutateFile Condition="'$(Control)' == 'folder'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="if (string.IsNullOrWhiteSpace(f)) return null;"
@@ -246,6 +343,192 @@
     <MutateFile Condition="'$(Control)' == 'adoptempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="if (!HasContent(f)) continue;"
                 Replace="if (!HasContent(f) &amp;&amp; false) continue;" />
+    <!-- Audit item 20.10: text flush safety controls -->
+    <MutateFile Condition="'$(Control)' == 'notry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem(ex); } catch { }&#xD;&#xA;        }"
+                Replace="flush(); _ = flushOk;" />
+    <MutateFile Condition="'$(Control)' == 'insidetry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem(ex); } catch { }&#xD;&#xA;        }&#xD;&#xA;        save();"
+                Replace="try { flush(); save(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem(ex); } catch { }&#xD;&#xA;        }" />
+    <MutateFile Condition="'$(Control)' == 'logmissing'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { logProblem(ex); } catch { }"
+                Replace="/* log missing */ _ = ex;" />
+    <MutateFile Condition="'$(Control)' == 'rethrow'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { logProblem(ex); } catch { }"
+                Replace="try { logProblem(ex); } catch { } throw;" />
+    <MutateFile Condition="'$(Control)' == 'logthrows'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { logProblem(ex); } catch { }"
+                Replace="logProblem(ex);" />
+    <MutateFile Condition="'$(Control)' == 'flushall_abort'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try&#xD;&#xA;            {&#xD;&#xA;                flushOne(item);&#xD;&#xA;            }&#xD;&#xA;            catch (Exception ex)&#xD;&#xA;            {&#xD;&#xA;                failures ??= new List&lt;Exception&gt;();&#xD;&#xA;                failures.Add(ex);&#xD;&#xA;            }"
+                Replace="flushOne(item);" />
+    <MutateFile Condition="'$(Control)' == 'flushall_noagg'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (failures != null)&#xD;&#xA;            throw new AggregateException(&#xD;&#xA;                $&quot;{failures.Count} text box{(failures.Count == 1 ? &quot;&quot; : &quot;es&quot;)} failed to flush.&quot;,&#xD;&#xA;                failures);"
+                Replace="if (failures != null) _ = failures;" />
+    <MutateFile Condition="'$(Control)' == 'notice_repeat'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return _notifiedPages.Add(pageId);"
+                Replace="_notifiedPages.Add(pageId); return true;" />
+    <MutateFile Condition="'$(Control)' == 'notice_noreset'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_notifiedPages.Remove(pageId);"
+                Replace="_ = pageId;" />
+    <MutateFile Condition="'$(Control)' == 'notice_onclose'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!allowUiNotice || pageId == Guid.Empty) return false;"
+                Replace="if (pageId == Guid.Empty) return false;" />
+    <MutateFile Condition="'$(Control)' == 'notice_bgthread'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return UiThreadCall.Dispatch(&#xD;&#xA;            onOwnerThread,"
+                Replace="return UiThreadCall.Dispatch(&#xD;&#xA;            true," />
+    <MutateFile Condition="'$(Control)' == 'notice_postclose'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="() =&gt; { if (!isClosingOrEnding()) showStatus(); },"
+                Replace="showStatus," />
+    <!-- Audit item 20.10 round 2: FlushAndSave outcome guard + TryFlush controls -->
+    <MutateFile Condition="'$(Control)' == 'outcomethrows'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="save();&#xD;&#xA;        try { onFlushOutcome?.Invoke(flushOk); } catch { }"
+                Replace="save();&#xD;&#xA;        onFlushOutcome?.Invoke(flushOk);" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_notry'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { flush(); }&#xD;&#xA;        catch (Exception ex)&#xD;&#xA;        {&#xD;&#xA;            flushOk = false;&#xD;&#xA;            try { logProblem.Invoke(ex); } catch { }&#xD;&#xA;        }&#xD;&#xA;        try { onFlushOutcome?.Invoke(flushOk); } catch { }&#xD;&#xA;        return flushOk;"
+                Replace="flush();&#xD;&#xA;        try { onFlushOutcome?.Invoke(flushOk); } catch { }&#xD;&#xA;        return flushOk;" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_logmissing'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { logProblem.Invoke(ex); } catch { }"
+                Replace="_ = ex;" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_logthrows'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { logProblem.Invoke(ex); } catch { }"
+                Replace="logProblem.Invoke(ex);" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_outcomethrows'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="try { onFlushOutcome?.Invoke(flushOk); } catch { }&#xD;&#xA;        return flushOk;"
+                Replace="onFlushOutcome?.Invoke(flushOk);&#xD;&#xA;        return flushOk;" />
+    <MutateFile Condition="'$(Control)' == 'tryflush_wrongret'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="flushOk = false;&#xD;&#xA;            try { logProblem.Invoke(ex); } catch { }"
+                Replace="flushOk = true;&#xD;&#xA;            try { logProblem.Invoke(ex); } catch { }" />
+    <!-- Audit item 20.10 round 3: abort decisions & status notice hold controls -->
+    <MutateFile Condition="'$(Control)' == 'abort_inpage'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="TextFlushOp.InPageRebuildOrSnapshot =&gt; flushOk,"
+                Replace="TextFlushOp.InPageRebuildOrSnapshot =&gt; true," />
+    <MutateFile Condition="'$(Control)' == 'abort_export'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="TextFlushOp.ExportOrAiSwitch =&gt; flushOk,"
+                Replace="TextFlushOp.ExportOrAiSwitch =&gt; true," />
+    <MutateFile Condition="'$(Control)' == 'abort_save'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="TextFlushOp.SaveOrForcedReload =&gt; true,"
+                Replace="TextFlushOp.SaveOrForcedReload =&gt; flushOk," />
+    <MutateFile Condition="'$(Control)' == 'flushthen_ignore'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (!ShouldProceed(op, flushOk)) return false;"
+                Replace="if (false &amp;&amp; !ShouldProceed(op, flushOk)) return false;" />
+    <MutateFile Condition="'$(Control)' == 'notice_overwrite'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return _noticeShownUntilUtc == null || nowUtc &gt;= _noticeShownUntilUtc.Value;"
+                Replace="return true;" />
+    <MutateFile Condition="'$(Control)' == 'notice_hold_crosspage'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (pageId != Guid.Empty &amp;&amp; pageId == _lastNotifiedPageId)"
+                Replace="if (pageId != Guid.Empty)" />
+    <MutateFile Condition="'$(Control)' == 'notice_reset_gated'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (flushSucceeded)"
+                Replace="if (flushSucceeded &amp;&amp; allowUiNotice)" />
+    <!-- Audit item 20.10 round 4a: R2 Stopped, R3 StatusLineQueue, R4 WriteError, hold window controls -->
+    <MutateFile Condition="'$(Control)' == 'r4_writeerror_notice'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (writeErrorActive) return false;"
+                Replace="if (false &amp;&amp; writeErrorActive) return false;" />
+    <MutateFile Condition="'$(Control)' == 'r4_writeerror_replace'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (_current?.Kind == StatusEntryKind.TextFlushFailed)"
+                Replace="if (false &amp;&amp; _current?.Kind == StatusEntryKind.TextFlushFailed)" />
+    <MutateFile Condition="'$(Control)' == 'r4_writeerror_untell'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (_lastNotifiedPageId != Guid.Empty) _notifiedPages.Remove(_lastNotifiedPageId);"
+                Replace="if (false &amp;&amp; _lastNotifiedPageId != Guid.Empty) _notifiedPages.Remove(_lastNotifiedPageId);" />
+    <MutateFile Condition="'$(Control)' == 'r2_stopped_once'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="public bool RecordStopped(bool allowUiNotice) =&gt; allowUiNotice;"
+                Replace="public bool RecordStopped(bool allowUiNotice) =&gt; false;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_drop_serious'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_seriousQueue.Add(entry);"
+                Replace="_ = entry;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_serious_order'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="var next = _seriousQueue[0];&#xD;&#xA;                _seriousQueue.RemoveAt(0);"
+                Replace="var next = _seriousQueue[_seriousQueue.Count - 1];&#xD;&#xA;                _seriousQueue.RemoveAt(_seriousQueue.Count - 1);" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_serious_dup'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (SameSerious(_seriousQueue[i], entry))&#xD;&#xA;                {&#xD;&#xA;                    _seriousQueue[i] = entry;"
+                Replace="if (false &amp;&amp; SameSerious(_seriousQueue[i], entry))&#xD;&#xA;                {&#xD;&#xA;                    _seriousQueue[i] = entry;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_ordinary_first'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_latestOrdinary = entry;"
+                Replace="_latestOrdinary ??= entry;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_jump'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="bool nothingWaiting = _seriousQueue.Count == 0 &amp;&amp; _latestOrdinary == null;"
+                Replace="bool nothingWaiting = true;" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_action_3s'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="? TimeSpan.FromSeconds(6)"
+                Replace="? TimeSpan.FromSeconds(3)" />
+    <MutateFile Condition="'$(Control)' == 'r3_queue_close_keep'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (closingOrSessionEnd)&#xD;&#xA;                return new StatusSubmitResult(StatusSubmitOutcome.Dropped, null, Guid.Empty);"
+                Replace="if (false &amp;&amp; closingOrSessionEnd)&#xD;&#xA;                return new StatusSubmitResult(StatusSubmitOutcome.Dropped, null, Guid.Empty);" />
+    <MutateFile Condition="'$(Control)' == 'r3_hold_window_2s'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(3);"
+                Replace="public static readonly TimeSpan NoticeHoldWindow = TimeSpan.FromSeconds(2);" />
+    <!-- Audit item 20.10 round 4b: L1 leave-page ask, L2 same-page no-op, L3 close-window ask & session-end controls -->
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_skip_ask'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return flushOk ? LeavePageDecision.Proceed : LeavePageDecision.Ask;"
+                Replace="return LeavePageDecision.Proceed;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_stay_leaves'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="confirmedLeaveOrClose == true;"
+                Replace="true;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_samepage_reloads'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (currentPageId == targetPageId) return LeavePageDecision.Nothing;"
+                Replace="if (currentPageId == targetPageId) return LeavePageDecision.Proceed;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_close_sessionend_asks'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (isSessionEnd) return CloseWindowDecision.Proceed;"
+                Replace="if (false &amp;&amp; isSessionEnd) return CloseWindowDecision.Proceed;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_close_save_before_ask'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="setPromptOpen(true);&#xD;&#xA;        bool close = false;"
+                Replace="performClose();&#xD;&#xA;        setPromptOpen(true);&#xD;&#xA;        bool close = false;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_close_skip_ask'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return flushOk ? CloseWindowDecision.Proceed : CloseWindowDecision.Ask;"
+                Replace="return CloseWindowDecision.Proceed;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_no_marktold'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="markPageTold(currentPageId);"
+                Replace="_ = currentPageId;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_leave_two_dialogs'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (isPromptOpen()) return LeavePageResult.Stay;"
+                Replace="if (false &amp;&amp; isPromptOpen()) return LeavePageResult.Stay;" />
+    <MutateFile Condition="'$(Control)' == 'r4b_close_two_dialogs'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (isPromptOpen()) return false;"
+                Replace="if (false &amp;&amp; isPromptOpen()) return false;" />
+    <!-- Save-flush round 4c: Carbon's surviving DataSafety.cs mutants (R4_C07, C16-C22) and one-token mutants of the round-4c code -->
+    <MutateFile Condition="'$(Control)' == 'r4c_c07_gateclose_ignores_clean_flush'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (DecideCloseWindow(hasCurrentPage, flushOk, isSessionEnd) == CloseWindowDecision.Proceed)"
+                Replace="if (DecideCloseWindow(hasCurrentPage, false, isSessionEnd) == CloseWindowDecision.Proceed)" />
+    <MutateFile Condition="'$(Control)' == 'r4c_c16_untellpage_noop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (id == Guid.Empty) return;"
+                Replace="if (id != Guid.Empty) return;" />
+    <MutateFile Condition="'$(Control)' == 'r4c_c17_untellpage_hold_match'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (_lastNotifiedPageId == id &amp;&amp; _activeNoticeIsSaveFailed)"
+                Replace="if (_lastNotifiedPageId != id &amp;&amp; _activeNoticeIsSaveFailed)" />
+    <MutateFile Condition="'$(Control)' == 'r4c_c19_stopped_hold_or'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="(_current.Kind == StatusEntryKind.TextFlushStopped &amp;&amp; entry.Kind == StatusEntryKind.TextFlushStopped));"
+                Replace="(_current.Kind == StatusEntryKind.TextFlushStopped || entry.Kind == StatusEntryKind.TextFlushStopped));" />
+    <MutateFile Condition="'$(Control)' == 'r4c_c20_release_hold_crosspage'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_current.PageId == pageId)"
+                Replace="_current.PageId != pageId)" />
+    <MutateFile Condition="'$(Control)' == 'r4c_c21_dismiss_current_noop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="public void DismissCurrent()&#xD;&#xA;    {&#xD;&#xA;        lock (_gate)&#xD;&#xA;        {&#xD;&#xA;            _current = null;"
+                Replace="public void DismissCurrent()&#xD;&#xA;    {&#xD;&#xA;        lock (_gate)&#xD;&#xA;        {&#xD;&#xA;            _ = _current;" />
+    <MutateFile Condition="'$(Control)' == 'r4c_c22_clear_keeps_queues'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="lock (_gate) ClearLocked();"
+                Replace="lock (_gate) _current = null;" />
+    <MutateFile Condition="'$(Control)' == 'r4c_samepage_ignores_page'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="a.PageId == b.PageId &amp;&amp;"
+                Replace="true &amp;&amp;" />
+    <MutateFile Condition="'$(Control)' == 'r4c_marktold_marks_page'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_departureTokens.Add(pageId);"
+                Replace="_notifiedPages.Add(pageId);" />
+    <MutateFile Condition="'$(Control)' == 'r4c_token_not_spent'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="bool departureSave = pageId != Guid.Empty &amp;&amp; _departureTokens.Remove(pageId);"
+                Replace="bool departureSave = pageId != Guid.Empty &amp;&amp; _departureTokens.Contains(pageId);" />
+    <MutateFile Condition="'$(Control)' == 'r4c_token_no_suppress'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (departureSave) return false;"
+                Replace="if (false &amp;&amp; departureSave) return false;" />
+    <MutateFile Condition="'$(Control)' == 'r4c_cleartokens_noop'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="_departureTokens.Clear();"
+                Replace="_ = _departureTokens;" />
+    <MutateFile Condition="'$(Control)' == 'r4c_invalidated_first_only'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="invalidated.ToArray());"
+                Replace="null);" />
+    <MutateFile Condition="'$(Control)' == 'r4c_invalidate_shown_dropped'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="Invalidate(_current.PageId, atFront: true);"
+                Replace="_ = _current;" />
   </Target>
 
 </Project>

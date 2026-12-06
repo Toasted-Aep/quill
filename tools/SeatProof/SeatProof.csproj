@@ -34,6 +34,7 @@
     <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
     <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />
     <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialRing.cs" Link="DialRing.cs" />
   </ItemGroup>
 
 </Project>

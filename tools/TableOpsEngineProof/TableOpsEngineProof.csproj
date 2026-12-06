@@ -42,6 +42,7 @@
     <Compile Include="..\..\src\Quill\Services\HtmlSvgExporter.cs" Link="HtmlSvgExporter.cs" />
     <Compile Include="..\..\src\Quill\Services\FontSubsetter.cs" Link="FontSubsetter.cs" />
     <Compile Include="..\..\src\Quill\Services\RtfRunParser.cs" Link="RtfRunParser.cs" />
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
     <Compile Include="..\..\src\Quill\Services\TextTrim.cs" Link="TextTrim.cs" />
   </ItemGroup>

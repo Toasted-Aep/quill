@@ -53,9 +53,10 @@ public sealed class ExportWindow
         /// host because a picker has to be initialised with the window HWND.</summary>
         public required Func<string, string, Task<StorageFile?>> PickSave { get; init; }
         public required Action<string> Status { get; init; }
+        public required Action<string> StatusProblem { get; init; }
         /// <summary>Renders a run of pages into the shared vector-page model —
         /// the multi-page path the section / notebook regions need.</summary>
-        public required Func<IReadOnlyList<NotePage>, Task<List<PdfVectorPage>>> CollectVectors { get; init; }
+        public required Func<IReadOnlyList<NotePage>, Task<List<PdfVectorPage>?>> CollectVectors { get; init; }
     }
 
     // =====================================================================
@@ -501,7 +502,7 @@ public sealed class ExportWindow
         }
         catch (Exception ex)
         {
-            _h.Status("Export failed: " + ex.Message);
+            _h.StatusProblem("Export failed: " + ex.Message);
         }
         finally
         {
@@ -517,14 +518,19 @@ public sealed class ExportWindow
         if (IsMultiPage && def.Id == Fmt.PdfFlat)
         {
             var vps = await _h.CollectVectors(RegionPages());
+            if (vps == null) return;
             if (vps.Count == 0) { _h.Status("Nothing to export."); return; }
             await FileIO.WriteBytesAsync(file, PdfExporter.CreateVector(vps));
             _h.Status($"Exported {file.Name} — {vps.Count} page(s).");
             return;
         }
 
+        var s = _h.Surface();
+        if (s.ActualWidth >= 10 && s.ActualHeight >= 10 &&
+            !TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, s.TryFlushForExport()))
+            return;
         var cap = await CaptureAsync();
-        if (cap == null) { _h.Status("Could not capture the page. Try again."); return; }
+        if (cap == null) { _h.StatusProblem("Could not capture the page. Try again."); return; }
         var (px, w, h) = cap.Value;
 
         if (def.Id == Fmt.PdfFlat)
@@ -553,7 +559,6 @@ public sealed class ExportWindow
         var s = _h.Surface();
         if (s.ActualWidth < 10 || s.ActualHeight < 10) return null;
 
-        s.FlushTexts();
         var saved = s.GetView();
         s.ExportChromeless = true;
         s.ExportOmitBackground = !_includeBg && !ForcedBackground(Find(_fmt));
@@ -633,12 +638,14 @@ public sealed class ExportWindow
         {
             var pages = RegionPages();
             var vps = await _h.CollectVectors(pages);
+            if (vps == null) return;
             if (vps.Count == 0) { _h.Status("Nothing to export."); return; }
             await FileIO.WriteBytesAsync(file, PdfExporter.CreateVector(vps));
             _h.Status($"Exported {file.Name} — {vps.Count} vector page(s), ink crisp and text selectable.");
             return;
         }
 
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, s.TryFlushForExport())) return;
         var vp = await s.BuildVectorPageAsync(28);
         if (vp == null) { _h.Status("Nothing to export."); return; }
 
@@ -664,7 +671,7 @@ public sealed class ExportWindow
     {
         var page = _h.Page();
         if (page == null) return;
-        _h.Surface().FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, _h.Surface().TryFlushForExport())) return;
 
         var bundle = new Library();
         var nb = new Notebook

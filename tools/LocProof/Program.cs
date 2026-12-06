@@ -111,8 +111,8 @@ var allKeys = rawEntriesByLang.Values
     .Distinct(StringComparer.Ordinal)
     .ToList();
 
-Check("Union of all .resw keys is 148 keys",
-      allKeys.Count == 148,
+Check("Union of all .resw keys is 158 keys",
+      allKeys.Count == 158,
       $"allKeys.Count={allKeys.Count}");
 
 foreach (var (tag, _) in Loc.Languages)
@@ -160,17 +160,17 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 148 keys",
-      trMap.Count == 148 && itMap.Count == 148 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 158 keys",
+      trMap.Count == 158 && itMap.Count == 158 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
-Check("All 148 en-US keys are present in tr/Resources.resw (0 missing)",
-      enMap.Count == 148 && trMap.Count == 148 && missingInTr.Count == 0,
+Check("All 158 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 158 && trMap.Count == 158 && missingInTr.Count == 0,
       $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
-Check("All 148 en-US keys are present in it/Resources.resw (0 missing)",
-      enMap.Count == 148 && itMap.Count == 148 && missingInIt.Count == 0,
+Check("All 158 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 158 && itMap.Count == 158 && missingInIt.Count == 0,
       $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
 Check("tr/Resources.resw keys follow the exact same ordering as en-US",
@@ -273,9 +273,9 @@ Check("[it] 5 Italian review wording decisions (2026-11-11) are pinned exactly",
 // ---------------------------------------------------------------------------
 var expectedListHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 {
-    ["en-US"] = "a29d3a3c3e0e681b584c92e2b2a91e572d44b4e553178ec63fc85dd405be219a",
-    ["tr"] = "729f789e29544d7f1ae3bbf2b5159ffba5291e17b601e14c6090620409e65d69",
-    ["it"] = "4cf7bd4abeb2f75002b3a202bf943a5b9435b5c7e8698fb1a495058aecc91ee4"
+    ["en-US"] = "f2f924ce1a7a8c9d981762692f500cad59a52ae530bdd80016b9568ebff53171",
+    ["tr"] = "326f85cb83cf6e726c2b71132b85b808df945e99f96a70236e1af4a11a7bc68c",
+    ["it"] = "37b5fa87fbeb5ac9b826dfcf75c3374c78fdce5a88a976ee357425aaf9b21594"
 };
 
 static Dictionary<string, string> ParseBaseline(string text) =>
@@ -321,11 +321,11 @@ foreach (var (tag, _) in Loc.Languages)
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (148), tr (148), and it (148)",
+Check("Loc._tables loaded en-US (158), tr (158), and it (158)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 148 &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 148 &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 148,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 158 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 158 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 158,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -416,7 +416,7 @@ Check("All strings across all languages have balanced braces",
 Check("All parameterized keys use contiguous 0-based placeholder indices (0..N-1)",
       nonContiguousCount == 0 && parameterizedKeys.Count == 8,
       $"nonContiguous={nonContiguousCount}, parameterizedKeys={parameterizedKeys.Count}");
-Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 148 keys",
+Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 158 keys",
       mismatchCount == 0,
       $"checked {allKeys.Count} keys across {Loc.Languages.Length} languages");
 
@@ -646,6 +646,16 @@ Settings.Storage.Header=Notebook storage (universal sync)
 Settings.Storage.Desc=Every version of the app reads and writes notebooks from this one folder, so they always stay in sync.
 Settings.Storage.Change=Change folder…
 Status.StorageUpdated=Storage folder updated — notebooks now sync from here.
+Status.TextFlushFailed=Some text on this page could not be saved. Everything else was saved.
+Status.TextFlushStopped=Stopped: some text on this page could not be saved. Nothing on screen was changed.
+Dialog.TextFlushLeave.Title=Some text could not be saved
+Dialog.TextFlushLeave.Body=One text box on this page could not be saved. If you leave now, what you typed in it since it was last saved will be gone. Stay to copy it first.
+Dialog.TextFlushLeave.Stay=Stay on page
+Dialog.TextFlushLeave.Leave=Leave anyway
+Dialog.TextFlushClose.Title=Some text could not be saved
+Dialog.TextFlushClose.Body=One text box on this page could not be saved. If you close Quill now, what you typed in it since it was last saved will be gone. Stay to copy it first.
+Dialog.TextFlushClose.Stay=Stay in Quill
+Dialog.TextFlushClose.Close=Close anyway
 Settings.Font.Header=Default text font & size
 Settings.Font.Font=Font
 Settings.Font.Size=Size
@@ -797,6 +807,16 @@ Settings.Storage.Header=Defter deposu (evrensel eşitleme)
 Settings.Storage.Desc=Uygulamanın her sürümü defterleri bu tek klasörden okur ve buraya yazar, böylece her zaman eşitlenmiş kalırlar.
 Settings.Storage.Change=Klasörü değiştir…
 Status.StorageUpdated=Depo klasörü güncellendi — defterler artık buradan eşitleniyor.
+Status.TextFlushFailed=Bu sayfadaki bazı metinler kaydedilemedi. Diğer her şey kaydedildi.
+Status.TextFlushStopped=Durduruldu: bu sayfadaki bazı metinler kaydedilemedi. Ekranda hiçbir şey değiştirilmedi.
+Dialog.TextFlushLeave.Title=Bazı metinler kaydedilemedi
+Dialog.TextFlushLeave.Body=Bu sayfadaki bir metin kutusu kaydedilemedi. Şimdi ayrılırsanız, son kayıttan beri bu kutuya yazdıklarınız kaybolur. Önce kopyalamak için sayfada kalın.
+Dialog.TextFlushLeave.Stay=Sayfada kal
+Dialog.TextFlushLeave.Leave=Yine de ayrıl
+Dialog.TextFlushClose.Title=Bazı metinler kaydedilemedi
+Dialog.TextFlushClose.Body=Bu sayfadaki bir metin kutusu kaydedilemedi. Quill'i şimdi kapatırsanız, son kayıttan beri bu kutuya yazdıklarınız kaybolur. Önce kopyalamak için Quill'de kalın.
+Dialog.TextFlushClose.Stay=Quill'de kal
+Dialog.TextFlushClose.Close=Yine de kapat
 Settings.Font.Header=Varsayılan metin yazı tipi ve boyutu
 Settings.Font.Font=Yazı tipi
 Settings.Font.Size=Boyut
@@ -948,6 +968,16 @@ Settings.Storage.Header=Archivio taccuini (sincronizzazione universale)
 Settings.Storage.Desc=Ogni versione dell'app legge e scrive i taccuini in questa unica cartella, così restano sempre sincronizzati.
 Settings.Storage.Change=Cambia cartella…
 Status.StorageUpdated=Cartella di archivio aggiornata — i taccuini si sincronizzano da qui.
+Status.TextFlushFailed=Non è stato possibile salvare parte del testo in questa pagina. Tutto il resto è stato salvato.
+Status.TextFlushStopped=Interrotto: non è stato possibile salvare parte del testo in questa pagina. Sullo schermo non è cambiato nulla.
+Dialog.TextFlushLeave.Title=Non è stato possibile salvare parte del testo
+Dialog.TextFlushLeave.Body=Non è stato possibile salvare una casella di testo in questa pagina. Se esci ora, quello che hai scritto nella casella dall'ultimo salvataggio andrà perso. Resta per copiarlo prima.
+Dialog.TextFlushLeave.Stay=Resta nella pagina
+Dialog.TextFlushLeave.Leave=Esci comunque
+Dialog.TextFlushClose.Title=Non è stato possibile salvare parte del testo
+Dialog.TextFlushClose.Body=Non è stato possibile salvare una casella di testo in questa pagina. Se chiudi Quill ora, quello che hai scritto nella casella dall'ultimo salvataggio andrà perso. Resta per copiarlo prima.
+Dialog.TextFlushClose.Stay=Resta in Quill
+Dialog.TextFlushClose.Close=Chiudi comunque
 Settings.Font.Header=Carattere e dimensione predefiniti
 Settings.Font.Font=Carattere
 Settings.Font.Size=Dimensione

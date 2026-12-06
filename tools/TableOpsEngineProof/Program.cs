@@ -204,7 +204,7 @@ internal static class Program
             BoxFontWeights[t.Id] = isHeaderCell ? FontWeights.Bold : FontWeights.Normal;
             Ui[t.Id] = d;
         }
-        public void FlushAndDisarm() { FlushTexts(releasing: true); ClearUi(); }
+        public bool FlushAndDisarm() { FlushTexts(releasing: true); ClearUi(); return true; }
         public void Reach(TextElement t)
         {
             TableOps.ClearStaleTextSelectionOnFocus(SelTexts, t);

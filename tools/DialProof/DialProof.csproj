@@ -1,0 +1,122 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- CONCEPTS-REF §60's acceptance harness (the dial's face, its size and its
+       placement; docs/CONCEPTS-REF-2026-08-07.md §60, and §60.18 for the stage 1
+       revamp of 2026-11).
+
+       IT LINKS THE SHIPPING SOURCE, as tools/SeatProof and tools/PlacementProof
+       do. DialRing.cs is the colour and pixel arithmetic ToolWheel paints the
+       dial with, DialSize.cs the clamp, scale and fit it sizes the dial with,
+       PanelPlacement.cs the dock and pane solver, and NoteModels.cs the real
+       Library, so the persistence check is run on the model the app saves.
+       ToolWheel.cs and SettingsWindow.cs are WinUI partials and cannot be
+       compiled into a console app: what they call is asserted against their
+       SOURCE TEXT (section 7), which catches deletion and gross edits and
+       proves nothing about wiring - the screen run is the wiring gate.
+
+       Negative controls (each must build and then exit non-zero):
+         -p:Negative=CLAMP   the size is not held to 70%..160%
+         -p:Negative=PANE    a pane keeps clear of the dial's 100% radius
+                             whatever size it is drawn at
+         -p:Negative=PINCH   a second finger re-arms the one-pointer machine
+                             (the state before this section: it orphaned the
+                             first finger's gesture and never pinched)
+         -p:Negative=SETTINGS  Settings' slider track and thumb are the stock
+                             WinUI ones (not ChromeUi.PaneSlider's)
+         -p:Negative=PREVIEW the scrub preview's box a fixed 420 DIP whatever the
+                             dial's size (orchestrator default 9)
+         -p:Negative=CAPTION Settings' captions in OnPanelMuted, 3.03:1 on
+                             Blueprint under a dark app theme (orchestrator
+                             default 7)
+         -p:Negative=PLUS    the empty cell's + at its old 45% opacity, 2.34:1 on
+                             Blueprint (orchestrator default 8)
+         -p:Negative=COMMIT  a lifted pinch is never remembered (the reviewer's P7:
+                             "changed" is always false)
+         -p:Negative=RESTING a pinch may start while the first finger scrubs or
+                             drags the dial (the reviewer's Q1: "resting" is true)
+         -p:Negative=ANCHOR  the dial's flyouts anchored with the UNSCALED
+                             numbers (PopOut, PopOut) and (at - (Half - PopOut)),
+                             right only at 100 % - the first round's defect
+         -p:Negative=ARC     the colour arc is the 58 % round-capped arc again
+         -p:Negative=DRAWN   the dial's transform is only written when the size CHANGES (A5)
+         -p:Negative=BAKE    the grain is baked before the rasterization scale is known (D2)
+         -p:Negative=MENU    a MenuFlyout stays top-left on the dot (A7)
+         -p:Negative=DOT     the colour wheel is anchored on the maths even where the drawn dot is elsewhere (A7)
+         -p:Negative=OFFINK  Settings' field tags and off states in OnPanelMuted (owner ruling 2026-10-19)
+         -p:Negative=GRAIN   a dial with no grain (a flat one)
+         -p:Negative=GLYPH   neutral glyphs in one fixed light ink
+
+       Added by DIAL REVAMP STAGE 1 (CONCEPTS-REF 60.18; they replace the controls of
+       the 2026-10-29 round that named the discs, the shell-keyed ring and the popped
+       sector: RING, DISC, HOVER, INK, SEP, POP and OUTLINE as they were):
+         -p:Negative=FACE    the dial's fill is a tone of the page (the old centre disc), not its colour
+         -p:Negative=BLACK   the grain lifted onto every ground: a black page gets a grey dial
+         -p:Negative=SEP     the separator as it was before stage 1 (alpha 36 up to 12 L*), not 30% of it
+         -p:Negative=FAINT   a separator too faint to see on any paper
+         -p:Negative=THEME   the dial keyed to the app theme again
+         -p:Negative=LIGHT   the selected slot lights up in a fixed accent, not the pen's colour
+         -p:Negative=SELINK  the selected pen's preview stays in the pen's colour
+         -p:Negative=DISC    (source text) a disc under the pens and tools is back
+         -p:Negative=SHADOW  (source text) the drop shadow is back
+         -p:Negative=POP     (source text) the popped sector is back
+         -p:Negative=OUTLINE (source text) a pen preview gets an outline
+         -p:Negative=UNDO    undo moved off the left side of the ring on a left dock
+
+       Added by DIAL REVAMP STAGE 1 FIX ROUND & 2026-11-25 RING RULING (CONCEPTS-REF 60.19, 60.20):
+         -p:Negative=EMPTYPLUS   empty slot's + drops back to opacity 0 (hidden in inactive state)
+         -p:Negative=EMPTYHOVER  empty slot receives no hover wash
+         -p:Negative=PENDISTINCT two PenTypes render identical previews at the same size & colour
+         -p:Negative=PENSIZE     pen preview size ignores pen.Size (fixed width)
+         -p:Negative=PENCOLOUR   pen preview ink ignores the pen's colour (hardcoded #000000)
+         -p:Negative=PENCACHE    pen preview cache key drops pen-edit fields (stale after edit)
+         -p:Negative=PERFRAME    pen preview cache re-bakes on every frame (per-frame render)
+         -p:Negative=SATTARGET   segment boundary shifted off 180 degrees (old Sector0 = 306)
+         -p:Negative=SATMIRROR   undo/redo stays on the left when docked on the right column
+         -p:Negative=SATSWAP     undo/redo segments swapped (Redo above Undo)
+         -p:Negative=T08         PageGround fallback reads PageTheme.Ground (T08)
+         -p:Negative=T33         centre dot drops ActivePen colour for Pen tool (T33)
+         -p:Negative=T34         face / grain not centred on (Half, Half) (T34)
+         -p:Negative=T24B        ThemeShadow added to _face (T24b)
+         -p:Negative=T25B        filled Ellipse added inside _mark[i] (T25b)
+         -p:Negative=FULLOPACITY DialPenPreview.Build drops full flag on selected translucent pen (M14)
+         -p:Negative=VEILSTROKE  InkSurface.RenderStrokeTo forces veil: true (M18)
+         -p:Negative=MAXWIDTH    InkSurface.MaxStrokeWidth drops Highlighter 2.4f multiplier (M19)
+         -p:Negative=DOCKCOL     ToolWheel.DockColumn returns 0 for right-column docks (M23)
+         -p:Negative=PREVIEWPX   ToolWheel.PreviewPx returns 0 (M24)
+
+       Run it from FRESH output: delete bin/ and obj/, then
+         dotnet build tools/DialProof/DialProof.csproj -c Release [-p:Negative=X]
+       and run bin/Release/net8.0/DialProof.exe. A build failure exits non-zero
+       exactly like a failing check, so read the build's own result first: a
+       control that does not compile is not a control. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DialProof</RootNamespace>
+    <AssemblyName>DialProof</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Negative)' != ''">
+    <DefineConstants>$(DefineConstants);NEGATIVE_$(Negative)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PanelPlacement.cs" Link="PanelPlacement.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialRing.cs" Link="DialRing.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialPenPreview.cs" Link="DialPenPreview.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialSize.cs" Link="DialSize.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialPinch.cs" Link="DialPinch.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialReach.cs" Link="DialReach.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+  </ItemGroup>
+
+</Project>

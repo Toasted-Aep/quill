@@ -501,7 +501,7 @@
 
                     <AppBarSeparator/>
 
-                    <Button AllowFocusOnInteraction="False" ToolTipService.ToolTip="Text colour">
+                    <Button x:Name="TextColourBtn" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Text colour">
                         <TextBlock Text="A" Foreground="{StaticResource BrandOrangeBrush}" FontWeight="SemiBold"/>
                         <Button.Flyout>
                             <Flyout Opening="TextColorFlyout_Opening">
@@ -510,7 +510,7 @@
                             </Flyout>
                         </Button.Flyout>
                     </Button>
-                    <Button AllowFocusOnInteraction="False" ToolTipService.ToolTip="Highlight colour">
+                    <Button x:Name="HighlightBtn" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Highlight colour">
                         <Border Background="Yellow" Padding="4,0"><TextBlock Text="ab" Foreground="Black"/></Border>
                         <Button.Flyout>
                             <Flyout>
@@ -572,7 +572,7 @@
 
                     <AppBarSeparator/>
 
-                    <Button AllowFocusOnInteraction="False" ToolTipService.ToolTip="Insert maths symbol">
+                    <Button x:Name="SymbolBtn" AllowFocusOnInteraction="False" ToolTipService.ToolTip="Insert maths symbol">
                         <TextBlock Text="&#x03A9;" FontSize="14"/>
                         <Button.Flyout>
                             <Flyout>
@@ -672,7 +672,7 @@
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
-                            <Button Padding="4,2" Background="Transparent" BorderThickness="0"
+                            <Button x:Name="OrderBtn" Padding="4,2" Background="Transparent" BorderThickness="0"
                                     ToolTipService.ToolTip="Order notebooks, sections or pages by date">
                                 <FontIcon Glyph="&#xE8CB;" FontSize="11"/>
                                 <Button.Flyout>
@@ -701,7 +701,7 @@
                         </StackPanel>
                     </Grid>
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4" Margin="0,0,0,6">
-                        <Button Padding="10,4" Style="{StaticResource AccentButtonStyle}"
+                        <Button x:Name="AddMenuBtn" Padding="10,4" Style="{StaticResource AccentButtonStyle}"
                                 ToolTipService.ToolTip="Add a page, section or notebook">
                             <FontIcon Glyph="&#xE710;" FontSize="12"/>
                             <Button.Flyout>
@@ -1003,16 +1003,31 @@
 
             <!-- CONCEPTS-REF 58.11 R1: the status line may carry ONE action beside
                  its message ("Show it", after a creation a hidden active layer
-                 refused). The panel has no Background, so only the button takes
-                 a hit; the text stays click-through as before. -->
-            <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,0,12"
-                        Orientation="Horizontal" Spacing="8">
-                <TextBlock x:Name="StatusText" VerticalAlignment="Center"
-                           FontSize="12" Foreground="{ThemeResource InkBrush}"
-                           Opacity="0.85" IsHitTestVisible="False"/>
-                <HyperlinkButton x:Name="StatusAction" Visibility="Collapsed" VerticalAlignment="Center"
-                                 Padding="6,2" FontSize="12" Click="StatusAction_Click"/>
-            </StackPanel>
+                 refused).
+                 CONCEPTS-REF 59.1 (TODO 8.19): the line stands on a PLATE of its
+                 own, and every colour in it is resolved against that plate in
+                 code (MainWindow.PaintStatusLine: PageTheme.StatusPlate /
+                 StatusInk / StatusAction). It used to be bare text in the app
+                 theme's InkBrush over the page - 1.06:1 on a light page under the
+                 dark app theme - and no chrome ink reaches 4.5:1 bare on
+                 Blueprint. The fill is a separate, non-hit-testable Border and
+                 neither the Grid nor the StackPanel has a Background, so only the
+                 button takes a hit; the rest stays click-through as before.
+                 Canvas.ZIndex 66: above the dial (60) and the bare canvas panes
+                 (65), below the chrome clusters (70). A pane opened at its
+                 bottom-left home, or the dial at a bottom-left dock, used to sit
+                 OVER this line - message and "Show it" both - for as long as the
+                 message was up. -->
+            <Grid x:Name="StatusPlate" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,0,12"
+                  Visibility="Collapsed" Canvas.ZIndex="66">
+                <Border x:Name="StatusPlateFill" CornerRadius="10" IsHitTestVisible="False"/>
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="10,4,10,4">
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center"
+                               FontSize="12" IsHitTestVisible="False"/>
+                    <HyperlinkButton x:Name="StatusAction" Visibility="Collapsed" VerticalAlignment="Center"
+                                     Padding="6,0" Margin="0,-2,-6,-2" FontSize="12" Click="StatusAction_Click"/>
+                </StackPanel>
+            </Grid>
 
             <Border x:Name="ZoomBorder" Visibility="Collapsed"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,18,12"

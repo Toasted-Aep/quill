@@ -632,6 +632,13 @@ public class Library
     // already non-empty and therefore skips SeedPens) still get the brush once.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OilPenSeeded { get; set; }
+    // ROUND 11 (59.72, the owner's ruling of 2026-10-20): the record that THIS library has had its one-time
+    // sweep of the completely empty free text boxes the old bug left behind (LeftoverBoxes.SweepOnce). Absent
+    // - false - in every library an older build wrote: the first time a build with the sweep opens it, it
+    // sweeps once and writes true. After that no empty box is ever removed. Not a setting (it is not
+    // mirrored to settings.json) and not a format version.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EmptyBoxSweepDone { get; set; }
     public string DefaultBackground { get; set; } = "#FAF9F5";
     public GridType DefaultGrid { get; set; } = GridType.None;
     public double DefaultGridSpacing { get; set; } = 32;
@@ -736,7 +743,15 @@ public class Library
     // enum name Quill does not know degrades to that default rather than making
     // the whole library.json undeserializable.
     public string DialAnchor { get; set; } = "";
-    // Which ten tools occupy the dial's outer ring, as "pen:<guid>",
+    // §60: the radial dial's own size, 0.70 to 1.60 of today's (a pinch with two
+    // fingers that both start on the dial, or Settings > Tool Setup's slider).
+    // ABSENT MEANS 1.0 - the property's initialiser is what an older library.json
+    // (which carries no such key) deserialises to, so the dial is exactly the size
+    // it was. Services/LibraryStore lists it with the other settings so it also
+    // rides settings.json; Controls/DialSize.FromStored reads it back through a
+    // clamp, so a hand-edited 0, a negative or 400 can never size the dial.
+    public double DialScale { get; set; } = 1.0;
+    // Which eight tools occupy the dial's tool slots, as "pen:<guid>",
     // "tool:<tag>", "cmd:<name>" or "" for an empty slot. EMPTY means "use the
     // defaults": the list is only written once the user actually customises the
     // dial, so an untouched library gains nothing at all.

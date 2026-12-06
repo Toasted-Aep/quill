@@ -22,6 +22,10 @@ public static class ThumbnailCache
     /// (58.10, check 3). Everything that changes the picture is mixed there.</summary>
     public static string Stamp(NotePage page) => ThumbnailStamp.Of(page);
 
+    /// <summary>§59.5: the card's text walker's version, in the key of every
+    /// card that draws text. Bump it when the card's text rendering changes.</summary>
+    public const string TextWalker = "-t59";
+
     /// <summary>
     /// Returns PNG bytes for the page, or null when there is nothing worth
     /// showing (empty page, render failure, disk trouble) — callers keep their
@@ -36,6 +40,13 @@ public static class ThumbnailCache
         // recoloured notebook must re-render its cover. It sits after the stamp,
         // inside the shape prefix, so Sweep still reaps the old-colour file.
         string ov = bgOverride is Color oc ? $"o{oc.R:X2}{oc.G:X2}{oc.B:X2}" : "";
+        // §59.5 (TODO 8.22): a card with text boxes cached before the card's
+        // text walker was fixed carries the leaked RTF in its PNG, and its
+        // content stamp has not changed, so it would be served for ever. The
+        // TextWalker suffix moves those cards to a new key once (Sweep reaps the
+        // old file on the re-render). Cards without text keep their key. It is
+        // NOT mixed into ThumbnailStamp, whose goldens tools/LayerRoundTrip holds.
+        if (page.Texts.Count > 0) ov += TextWalker;
         string key = $"{shape}-{Stamp(page)}{ov}";
 
         lock (Gate)

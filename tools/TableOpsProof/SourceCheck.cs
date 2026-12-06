@@ -19,20 +19,20 @@ internal static class SourceCheck
                 "if (!TableOps.ToggleHeaderRow(_page, table, UndoManager, FlushAndDisarmTexts)) return;" },
                 new[] { ("TableOps.ToggleHeaderRow(", 1) }),
             ("fill", "public void TableSetSelectedCellsFill(ShapeElement table, string? fillHex)", new[] {
-                "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsFill(FlushTexts, () => GetSelectedTableCells(table), fillHex, a => PushAction(a, page))) return;" },
-                new[] { ("TableOps.SetSelectedCellsFill(", 1) }),
+                "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsFill(() => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)), () => GetSelectedTableCells(table), fillHex, a => PushAction(a, page))) return;" },
+                new[] { ("TableOps.SetSelectedCellsFill(", 1), ("FlushTextsGuarded(stopOnFail: true)", 1) }),
             ("border", "public void TableSetSelectedCellsBorder(ShapeElement table, string? borderHex, float? borderWidth)", new[] {
-                "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsBorder(FlushTexts, () => GetSelectedTableCells(table), borderHex, borderWidth, a => PushAction(a, page))) return;" },
-                new[] { ("TableOps.SetSelectedCellsBorder(", 1) }),
+                "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsBorder(() => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)), () => GetSelectedTableCells(table), borderHex, borderWidth, a => PushAction(a, page))) return;" },
+                new[] { ("TableOps.SetSelectedCellsBorder(", 1), ("FlushTextsGuarded(stopOnFail: true)", 1) }),
             ("undo", "public void Undo()", new[] {
-                "var act = UndoManager.PeekUndo; bool touchesText = act?.TouchesText ?? true; TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts); UndoManager.Undo(_page);" },
-                new[] { ("TableOps.FlushBeforeUndoRedo(", 1), ("UndoManager.Undo(", 1) }),
+                "var act = UndoManager.PeekUndo; bool touchesText = act?.TouchesText ?? true; if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return; _afterUndoFlush?.Invoke(); UndoManager.Undo(_page);" },
+                new[] { ("TableOps.FlushBeforeUndoRedo(", 1), ("FlushTextsGuarded(stopOnFail: true)", 1), ("UndoManager.Undo(", 1) }),
             ("redo", "public void Redo()", new[] {
-                "var act = UndoManager.PeekRedo; bool touchesText = act?.TouchesText ?? true; TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, FlushTexts); UndoManager.Redo(_page);" },
-                new[] { ("TableOps.FlushBeforeUndoRedo(", 1), ("UndoManager.Redo(", 1) }),
-            ("disarm", "private void FlushAndDisarmTexts()", new[] {
-                "FlushTexts(releasing: true); _textLayer.Children.Clear(); _textUi.Clear(); _textReached.Clear(); _textTouched.Clear(); _trimRefused.Clear(); ActiveTextBox = null; LastTextBox = null;" },
-                new[] { ("FlushTexts(", 1), ("_textUi.Clear(", 1) }),
+                "var act = UndoManager.PeekRedo; bool touchesText = act?.TouchesText ?? true; if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return; UndoManager.Redo(_page);" },
+                new[] { ("TableOps.FlushBeforeUndoRedo(", 1), ("FlushTextsGuarded(stopOnFail: true)", 1), ("UndoManager.Redo(", 1) }),
+            ("disarm", "private bool FlushAndDisarmTexts()", new[] {
+                "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return false; _textLayer.Children.Clear(); _textUi.Clear(); _textReached.Clear(); _textTouched.Clear(); _trimRefused.Clear(); _textStoredBeforeEdit.Clear(); ActiveTextBox = null; LastTextBox = null; return true;" },
+                new[] { ("FlushTextsGuarded(", 1), ("_textUi.Clear(", 1) }),
             ("selcells", "public List<TextElement> GetSelectedTableCells(ShapeElement table)", new[] {
                 "return TableOps.ResolveSelectedTableCells(table, _selTexts, activeText);" },
                 new[] { ("TableOps.ResolveSelectedTableCells(", 1) }),
@@ -50,7 +50,7 @@ internal static class SourceCheck
             ("vector", "public async Task<PdfVectorPage?> BuildVectorPageAsync(double marginPx)", new[] {
                 "var logical = TableOps.ParseCellRuns(_page, t, 16f, \"Lora\");" },
                 new[] { ("TableOps.ParseCellRuns(", 1) }),
-            ("rebuild", "public void RebuildTextLayer()", new[] {
+            ("rebuild", "private void RebuildTextLayer(bool notifyFlushOutcome, bool forceTeardown)", new[] {
                 "if (_page == null) return; TableOps.HealDuplicateTextIds(_page);" },
                 new[] { ("TableOps.HealDuplicateTextIds(", 1) }),
             ("load", "public void LoadPage(NotePage page)", new[] {
@@ -63,11 +63,11 @@ internal static class SourceCheck
                 "TableOps.SelectTableColumnCells(_page, table, col, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });" },
                 new[] { ("TableOps.SelectTableColumnCells(", 1) }),
             ("delrow", "public void TableDeleteRow(ShapeElement table, int row)", new[] {
-                "if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TRows <= 1) return;" },
-                new[] { ("FlushTexts(", 1) }),
+                "if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TRows <= 1) return; if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;" },
+                new[] { ("FlushTextsGuarded(", 1) }),
             ("delcol", "public void TableDeleteColumn(ShapeElement table, int col)", new[] {
-                "if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TCols <= 1) return;" },
-                new[] { ("FlushTexts(", 1) }),
+                "if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TCols <= 1) return; if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;" },
+                new[] { ("FlushTextsGuarded(", 1) }),
             ("delsel", "public bool DeleteSelection()", new[] {
                 "if (_page == null || AnyLocked) return false;" },
                 new[] { ("RemoveMixedAction(", 1) }),
@@ -105,7 +105,7 @@ internal static class SourceCheck
             "AddItem(\"Delete this row\", () => Surface.TableDeleteRow(table, cr), !table.Locked && table.TRows > 1, lockedTip);",
             "AddItem(\"Delete this column\", () => Surface.TableDeleteColumn(table, cc), !table.Locked && table.TCols > 1, lockedTip);",
             "AddItem(\"Merge selected cells\", () => Surface.TableMergeSelectedCells(table), !table.Locked && selectedCells.Count > 1, lockedTip);",
-            "del.Click += (_, _) => { if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus(\"The selection is locked\"); };",
+            "del.Click += (_, _) => { if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem(\"The selection is locked\"); return; } };",
         };
         foreach (var e in expect)
         {
@@ -122,17 +122,19 @@ internal static class SourceCheck
         }
 
         CheckMethod("cutAccel", "private async void CutAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
-            "if (Surface.SelectionLocked) { ShowStatus(\"The selection is locked\"); args.Handled = true; return; }",
-            "if (Surface.DeleteSelection()) ShowStatus(\"Cut.\"); else if (Surface.SelectionLocked) ShowStatus(\"The selection is locked\");");
+            "if (!Surface.CopySelection()) return;",
+            "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));",
+            "else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);");
         CheckMethod("ctxCut", "private async void ContextCut()",
-            "if (Surface.SelectionLocked) { ShowStatus(\"The selection is locked\"); return; }",
-            "if (Surface.DeleteSelection()) ShowStatus(\"Cut — right-click where you want to paste.\"); else if (Surface.SelectionLocked) ShowStatus(\"The selection is locked\");");
+            "if (!Surface.CopySelection()) return;",
+            "var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));",
+            "else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);");
         CheckMethod("delAccel", "private void DeleteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
-            "if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus(\"The selection is locked\");");
+            "if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem(\"The selection is locked\"); args.Handled = true; return; }");
         CheckMethod("convert", "private async Task ConvertSelectionAsync(bool math)",
-            "if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowStatus(\"The selection is locked\"); return; }");
+            "if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem(\"The selection is locked\"); return; }");
         string mwNorm = Regex.Replace(mainWindow, @"\s+", " ");
-        const string chromeDelPin = "Delete = () => { if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus(\"The selection is locked\"); },";
+        const string chromeDelPin = "Delete = () => { if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem(\"The selection is locked\"); return; } },";
         if (CountOccurrences(mwNorm, chromeDelPin) != 1)
             fails.Add("chromeDel:pin-missing");
 
@@ -350,7 +352,7 @@ internal static class SourceCheck
 
         // Finding 4: cell LoadCellDocument + FlushBox isTableCell
         Pin(inkSurface, "r6-flush", "public void FlushTexts(bool releasing)",
-            "model.TableId != null, ref refusedLive, out string? live, out string? toStore);");
+            "model.TableId != null, ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);");
         string buildBody = MethodBodyNormalised(inkSurface, "private void BuildTextUi(TextElement t)", out _) ?? "";
         if (CountOccurrences(buildBody, "TextTrim.LoadCellDocument(box.Document,") != 2)
             fails.Add("r6-build:loadCellDocument-count");

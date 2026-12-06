@@ -1064,7 +1064,7 @@ public static class LibraryStore
     /// <summary>For a catch on a path that runs every autosave: the same problem is
     /// written once, then again no sooner than five minutes later, so a standing
     /// fault cannot fill crash.log at one line per 1.5 s.</summary>
-    private static void LogProblemOnce(string key, string msg)
+    public static void LogProblemOnce(string key, string msg)
     {
         lock (_loggedAt)
         {
@@ -1517,7 +1517,7 @@ public static class LibraryStore
     {
         "DefaultBackground", "DefaultGrid", "DefaultGridSpacing", "DefaultPaper",
         "Theme", "ThemeSource", "Language", "DefaultFont", "DefaultFontSize",
-        "DefaultTextColor", "PenDock",
+        "DefaultTextColor", "PenDock", "DialScale",
         "NotebookPanelW", "NotebookPanelH", "StartMaximised", "StartOnGallery",
         "AccentColor", "TouchMode", "Liquidness", "RecentColors", "CustomColors",
         "Palettes", "ColorUses",

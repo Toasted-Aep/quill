@@ -41,7 +41,9 @@ scaled by the user's dial-size setting.
 - **8 sectors, 45° each.** Sector 0 is centred on 315° (up-and-left); they run
   clockwise from there.
 - Sector fill is `Surface` lightened toward the ground — near-white on a paper
-  page. Separators are hairlines in `Outline`, drawn radially from `0.70 R` to
+  page. *(§60, 2026-09-29: SUPERSEDED for the fill. Every tool sector is the
+  page's own colour plus a fine still grain, on every paper; see 60.1.)*
+  Separators are hairlines in `Outline`, drawn radially from `0.70 R` to
   `1.00 R`.
 - The whole dial casts one soft drop shadow (y+2, blur 12, black at 18%).
 
@@ -300,6 +302,10 @@ a *darker* grey dial disc, while blue, brown and near-black pages all get a
 On Blueprint, Brown Paper and Darkprint the dial **ring** goes fully
 transparent — only the separators, icons and labels remain, letting the page
 show through. The inner disc stays opaque.
+*(§60, 2026-09-29: SUPERSEDED for the ring's fill. The ring's tool sectors are
+never transparent: the page's own colour plus a fine still grain, on every
+paper, light ones included. The inner disc, the seats, the marks and the popped
+sector are as they were. See 60.1.)*
 
 ---
 
@@ -547,7 +553,9 @@ Concepts' **guideline editor** panels. Where §10 disagrees with anything above,
 24. **Objects library glitches when scrolled sideways** — fix.
 25. **A vertical mouse wheel over a horizontally-scrolling strip must scroll it
     horizontally.** Applies to every horizontal strip: swatches, units, brushes,
-    objects.
+    objects. *(Overruled for the SETTINGS strips by §59.3 / TODO 8.24,
+    2026-09-26: there a plain wheel scrolls the panel, and only a sideways
+    wheel or Shift+wheel moves the strip. Brushes and Objects keep this.)*
 29. **Mouse modes move into the Interaction page**, presented as circles like
     the other option groups.
 
@@ -3859,6 +3867,10 @@ correct in one theme and transparent in the other usually means a colour is
 resolved from a token with no definition on that side, which §0 warns about
 directly.
 
+*(§60, 2026-09-29: the premise here - that a dark ground leaves the ring
+transparent - no longer holds for the ring's fill, which is the page's colour on
+every paper. The marks' own plates, §17.19 / §24 / §29 / §34, are unchanged.)*
+
 ### 17.5 The panel close and help marks fill their corner
 
 A square covering the **whole corner** of the panel, with **one** corner rounded
@@ -4608,7 +4620,9 @@ impossible, and a white that means nothing makes the glow ambiguous.
 
 Note this sits directly on §17.4's fix: on a dark ground the ring has no fill,
 so a glow drawn there composites onto the page. Read what `markSeat` does before
-adding a second colour to that same spot.
+adding a second colour to that same spot. *(§60: the ring is filled on every
+ground now; a glow on a sector composites onto the page's colour plus its
+grain.)*
 
 ### 19.2 The readouts follow the selection
 
@@ -4779,6 +4793,9 @@ It was never deleted. `MainWindow.xaml` still carries the whole thing —
 references still live in `MainWindow.xaml.cs`**. The 2026-08-07 rebuild
 (`27aaf93`) added `Controls/PenBar.cs` alongside it rather than replacing it,
 and the old row simply stopped being shown.
+*(§60.9, 2026-09-29: docked LEFT or RIGHT the old row is now the PEN TRAY - lying
+pens, a 2-wide tool block, horizontal dividers, a hide arrow at its edge. Top and
+bottom are as described here.)*
 
 So this is a **switch, not a restoration**. Do not resurrect anything from
 history; find why the existing row is never surfaced and give the user control
@@ -5342,6 +5359,12 @@ Every choice here was made by asking what the row already does:
   own midline.
 
 The row is therefore still a shelf of pens; it now has a tool rack beside it.
+*(§60.9, 2026-09-29: the "kept recognisably" list above - the same 26 x 40
+seat, the same 8 DIP lift, the row's own `AppBarSeparator` - is SUPERSEDED on a
+LEFT or RIGHT dock only: the pen's seat is 40 x 26 lying, the live PEN slides 10
+DIP toward the page (the eraser chip and the tool cells keep the 8 DIP lift),
+the tool rack is a 2-wide block and the dividers are horizontal rules. On a
+top or bottom dock all of it stands exactly. See 60.9 and 60.10.)*
 
 #### `ToolCellLive` and the Select/Mouse fold
 
@@ -6326,7 +6349,10 @@ changed, not asked for.
 - **The ring's sector fill and hover wash** still branch on
   `PageTheme.IsDark` — the **shell's** ground. On a pinned-dark shell over white
   paper, §7's *"the ring goes fully transparent"* fires on a light page. Same
-  root cause, but §1.1 and §7 rule the ring and no ruling covers it.
+  root cause, but §1.1 and §7 rule the ring and no ruling covers it. *(§60,
+2026-09-29: the ruling came. The ring's fill, its hover wash, its hairlines and
+its size labels no longer read the shell at all - they take the PAGE's ground,
+60.1.)*
 - **`ChromeUi.Ink` itself is unchanged.** It is read by panes, popups and the
   settings window, which stand on `Surface` and `Panel`, not on the page. Only
   `ChromeBars`' own two bars were re-keyed.
@@ -7520,6 +7546,9 @@ those two reports are consistent, not contradictory.
 page at all. It stands on `ringFill`, where it measures **1.14–1.29:1** — worse
 than seat-versus-page. §7 removes that fill only on a dark ground, which is
 exactly where the seat is left alone on the paper.
+*(§60, 2026-09-29: SUPERSEDED. The ring is the page's colour on every ground, so
+no seat stands on the shadow any more; what each seat stands against now is
+60.2's table.)*
 
 ### 29.3 What was built
 
@@ -9159,6 +9188,11 @@ recorded in the commit. This section is written from that code and that commit,
 **not from having seen it on screen**, and §29's screen check does not cover it.
 
 ### 41.1 What §29 measured, and why it was the wrong surface
+
+*(§60, 2026-09-29: the surface changed again. With the ring never transparent, a
+seat stands on the ring - the page's colour plus grain - and not on the dial's
+shadow over the page. `PagePlate.Seat` and `SeatBackdrop` were not changed; the
+numbers against the new surface are 60.2's.)*
 
 §29 gave the dial's ten tool seats a contrast floor because the user reported
 them as *"transparent when page colour and indirectly the theme is black"*. It
@@ -13348,14 +13382,14 @@ Quill was not launched. None of the following has been observed:
   does nothing)*;
 - the Layers panel's switch still reads `Hidden` alone (58.11.9).
 
-### 58.12 Round 4: the wiring pinned, and what round 3's two checks found — 2026-09-26 (branch `layer-order-canvas`)
+### 58.12 Round 4: the call sites pinned (deletion and gross edits only - 59.8, 59.11), and what round 3's two checks found — 2026-09-26 (branch `layer-order-canvas`)
 
 Round 3 (`ce45347`) held under both of its independent checks. They found
 four things to fix (58.12.1 to 58.12.4) and five to record (58.12.5). All of
 it was built and measured headlessly. **Quill was not launched, and nothing
 here was seen on screen** (58.12.8).
 
-#### 58.12.1 The wiring was unguarded; it is now pinned to the source text
+#### 58.12.1 The wiring was unguarded; its call sites are now pinned to the source text (a pin is not a wiring gate - 59.11)
 
 The checks ran eight mutants that switch the rulings off at their CALL
 SITES. Each compiled, and every one passed `tools/LayerRoundTrip`, because
@@ -13405,14 +13439,35 @@ Beyond the eight, section 29 also pins these, with 22 pins in all:
 - the paste's key list;
 - the wiring of items 2 to 4 below.
 
-**Every pin is TEXT-ONLY.** A pin catches a gate that is deleted, commented
-out, reordered, or reworded in its condition or its body. It does not catch
-a subtle logic change anywhere else. Examples it misses:
+**Every pin is TEXT-ONLY, and it catches less than this section first
+said** (corrected 2026-09-27, §59.8). A pin catches a gate whose own text is
+deleted, commented out with `//`, reordered, or reworded in its condition or
+its body. It does NOT catch a change that leaves that text standing. An
+independent check after the merge built each of these, and **every one
+compiled and passed `tools/LayerRoundTrip`**:
+- **one line added inside a pinned member**, after the pinned text - for
+  example `refused = null;` in `CanCreateOnActiveLayer`, which makes the
+  gate never refuse while the pinned line is still there, byte for byte;
+- **`#if false` / `#endif` around a gate**: the comment stripper removes
+  `//` and `/* */` comments, not preprocessor-excluded code, so the gate's
+  text is still found although it no longer compiles into the app;
+- **a shadowing local function**, for example a local
+  `bool CanCreateOnActiveLayer() => true;` declared inside the member, so the
+  pinned call binds to it instead of to the gate;
+- **the R1 call sites that have no pin at all**, about twelve of them
+  (58.12.1 pins the paths listed above, not every creation path), any of
+  which can lose its gate call without a check turning red.
+
+Nor does it catch a logic change anywhere outside the pinned text. Examples:
 - `_wet` or `_activePointer` being set wrong before `StrokeInProgress`
   reads them;
 - `CanRedo` being wrong;
 - `PaintTilesAction.Undo` not restoring what its name says;
 - a new creation path that never calls the gate.
+
+So a green section 29 says that the pinned lines are still in the file,
+uncommented, in order. It does not say that the gates run, or that every
+path has one.
 
 It runs none of the code it pins. W7 is the plainest case. The pin proves
 that `Discard` still calls `PaintTilesAction(...).Undo(page)` under
@@ -13621,6 +13676,4420 @@ the following has been seen either:
 - redo mid-stroke WITH something to redo cancels the stroke and keeps the
   redo stack (58.12.2);
 - everything still open in 58.11.12.
+
+## 59 What the user cannot see: the status line, panels under the dial, Settings' wheel — 2026-09-26 (branch `screen-defects-26`)
+
+Screen run 26 (2026-09-25/26, scratch libraries, evidence in its `vp26`
+folder) found three things a user of a default install cannot read or cannot
+reach: TODO 8.19, 8.21 and 8.24. This section records where each came from in
+the source, what was changed, what the harnesses prove, and what only the
+screen can confirm. Stage 2 (2026-09-27, 59.4 to 59.9) took the run's other
+three findings - 8.20, 8.22 and 8.23 - and two corrections to section 58.
+Round 2 (2026-09-27/28, 59.10 to 59.18) took what screen run 27 found:
+three fixes that failed on screen (Ctrl+Shift+V pasting twice, the pane
+content clipped by round 1's own gutter, the Settings wheel), the review's
+paste and honesty findings, and corrections to 59.1 to 59.9 (59.16).
+Round 3 part A (2026-09-28, 59.19 to 59.26) is the paste again, driven by
+the round 2 review's headless engine probe: one inserter measured on the
+RichEdit engine Quill ships, markdown blocks on lines of their own, and two
+older bugs (Quill's own canvas copy, the canvas menu's lost box).
+Round 3 part B (2026-09-28, 59.27 to 59.30) is the panes and the wheel: every
+pane on a solid plate in the panel colour (the owner's ruling), fast Settings
+wheel notches that add up, the placement model re-derived for the MAXIMIZED
+window the screen run now uses, the records of round 3, and the whole round 3
+screen plan.
+**Quill was not launched for any of it.** Every number
+below is computed by a harness that links the shipping source, except where a
+number is quoted from the screen run and says so.
+
+### 59.1 The status line was drawn in the app theme's ink, over the page (TODO 8.19)
+
+**Where its colours came from.** `MainWindow.xaml` drew `StatusText` with
+`Foreground="{ThemeResource InkBrush}"` at `Opacity="0.85"` (the fade-in
+animates that to 1), and `App.xaml` defines `InkBrush` per APP theme: `#1B1A18`
+light, `#F4F2EC` dark. The `Show it` action (`StatusAction`, §58.11 R1) was a
+`HyperlinkButton` with a string for its content, so it took the template's
+theme-resource foreground, which changes with the visual state.
+
+**What it is actually drawn over.** Nothing of its own: the StackPanel sat
+bottom-left in `CanvasArea` with no background, so the words stood on the
+canvas - the page, its grain, and whatever the user had drawn there. Screen
+run 26's measured glyph, `(244,242,236)`, is `#F4F2EC` exactly: the DARK app
+theme's ink on a light page. That is §0's rule broken once more - a colour
+resolved from the app theme and drawn on the page.
+
+**Why re-keying the ink to the page was not enough.** §0 would pick
+`PageTheme.OnPage` (§2.1's bare-page ink). It fails the 4.5:1 target the TODO
+sets, on two shipped papers, and no ruled alternative passes:
+
+| page | `InkOnDark` bare | `InkOnLight` bare | §7's chrome ink (`PagePlate.Ink`) |
+|---|---|---|---|
+| Blueprint `#2E80C2` | 3.76:1 | 4.37:1 | 3.76:1 |
+| Brown Paper `#A9713F` | 3.66:1 | 4.49:1 | 3.66:1 |
+
+§7 rules WHITE chrome on both, and even the other ink misses 4.5:1 on
+Blueprint. Bare text over a page also sits over the user's ink, which no page
+token can account for. So the line now has a **plate** of its own and every
+colour on it is resolved against that plate:
+
+- `PageTheme.StatusPlate` = `PageTheme.Panel` - §27's page-derived floating
+  fill, the one the mode bar and Settings already stand on. It follows the
+  page and ignores the app theme.
+- `PageTheme.StatusInk` = `LegibleOn(OnPanel, 4.5, StatusPlate)`.
+- `PageTheme.StatusAction` = `LegibleOn(Accent, 4.5, StatusPlate,
+  HoverOver(StatusPlate, OnPanel))` - the user's accent, moved along L* only
+  (hue and chroma kept, as §27 and §34 move a plate), only as far as it must
+  go to clear 4.5:1 on the plate AND on the plate under the button's own
+  pointer-over fill.
+- `PageTheme.LegibleOn` is new and general: it returns the mark unchanged when
+  it already clears; otherwise it bisects L* away from the first ground, then
+  toward it, keeping only values MEASURED to clear; if neither direction can,
+  it returns whichever of black and white does best.
+
+Wiring (`MainWindow.PaintStatusLine`, run on every message and on
+`PageTheme.Changed`): the plate is a non-hit-testable `Border` behind the
+words, so the line stays click-through except for the action, as §58.11
+required; the action's label is a `TextBlock` with its own foreground (an
+explicit foreground outranks the template's in every visual state) and its
+automation name is set to the label, so UIA still reads `Show it`; the plate's
+element theme follows `PanelIsDark`, so the hover fill is the one the
+resolution assumed; the PLATE fades, not just the words; and the plate is
+`Canvas.ZIndex` 66 - above the dial (60) and the bare panes (65), below the
+chrome clusters (70) - because a pane opened at its bottom-left home, or the
+dial at a bottom-left dock, used to cover the line and its action.
+
+**Measured (`tools/PanelProof` section 12, dark app theme shown; the light app
+theme and ThemeSource Page give the same rows, because nothing here reads the
+app theme):**
+
+| page | plate | text | ratio | action (clay `#D97757`) | ratio (worst of rest and hover) | worst of the 7 accent presets |
+|---|---|---|---|---|---|---|
+| Plain White | `#CACACA` | `#141414` | 11.24:1 | `#883319` | 4.51:1 | 4.50:1 |
+| Transparent | `#C7C7C7` | `#141414` | 10.90:1 | `#863017` | 4.52:1 | 4.50:1 |
+| Crumpled | `#C6C5C2` | `#141414` | 10.67:1 | `#842F16` | 4.51:1 | 4.50:1 |
+| Lightweight | `#C8C7C5` | `#141414` | 10.91:1 | `#863017` | 4.52:1 | 4.50:1 |
+| Heavyweight | `#C4C2BF` | `#141414` | 10.37:1 | `#812D13` | 4.53:1 | 4.50:1 |
+| Rippled | `#C7C6C4` | `#141414` | 10.79:1 | `#853016` | 4.50:1 | 4.50:1 |
+| Blueprint | `#8CA4B8` | `#141414` | 7.12:1 | `#631100` | 4.52:1 | 4.50:1 |
+| Brown Paper | `#B1A091` | `#141414` | 7.29:1 | `#651300` | 4.51:1 | 4.50:1 |
+| Darkprint | `#404143` | `#F2F2F2` | 9.13:1 | `#FFA683` | 4.52:1 | 4.50:1 |
+
+Worst text 7.121:1 (Blueprint); worst action 4.500:1 over 9 papers x 3 theme
+sources x 7 accents x rest and hover. Not gated, printed: over a 15-step sRGB
+lattice of custom page colours the text never drops under 5.367:1 and the
+action under 4.500:1.
+
+**Negative control** (`-p:Negative=STATUS`, compiles and exits 1): the pre-fix
+colours - `InkBrush` read out of `App.xaml` itself, at 0.85, bare on the page,
+raw accent for the action - give 1.08:1 on Plain White (the screen measured
+1.06:1 and 1.09:1), 1.00:1 on Transparent, and the action 3.04:1 at rest on
+Plain White and 1.11:1 at worst (the screen measured 1.77:1 for the stock
+template colour, which the control does not reproduce - it uses the raw accent).
+
+**The cost, said plainly.** The status line now shows as a grey pill (`#CACACA`
+on Plain White) and its action is a much darker accent (`#883319` for clay on
+white). No clay on a light plate reaches 4.5:1 without darkening; that is the
+price of the target, and it is a visible change the owner has not seen.
+
+### 59.2 Panels open clear of the dial (TODO 8.21)
+
+**The owner's ruling, 2026-09-26:** "Panels open clear of the dial": when a
+panel opens it places itself where the dial is not; the dial never moves. A
+panel the user has moved stays where they put it unless it would sit under
+the dial.
+
+**Why the Layers panel was under the dial - by reading.** `PanelLayout`'s
+solver had three holes, any one of them enough:
+
+1. **It gave up.** When no flush move (plus one more nudge) cleared every
+   blocker it returned the panel's HOME rectangle, overlapping whatever it
+   overlapped. In screen run 26's window (about 837x550 DIP of canvas) the
+   Layers pane is about 494 DIP tall; every candidate that cleared the chrome
+   clusters ran off the bottom margin and was discarded.
+2. **It could not see the dial reliably.** The dial joined by automation id
+   at startup and the solver reflowed on that canvas's OWN `Visibility` - but
+   the dial shows and hides by collapsing its PARENT layer, and moves dock by
+   changing a margin, and neither raises anything the solver hears.
+3. **Every obstacle was equal**, so a panel that could not clear everything
+   had no notion that the dial is the one thing it must not sit under.
+
+Which of these fired on screen is not established; the `DIAL` negative control
+below (the dial never reaching the solver) puts the Layers pane at (14,50)
+under the default dial, consistent with `vp26/p2a-layers.png`.
+
+**What replaced it.** Placement is now `PanelPlacement.Place`, pure and
+WinUI-free (`src/Quill/Controls/PanelPlacement.cs`), called by
+`PanelLayout.ReflowCore`:
+
+- The dial is a DISC, not a rectangle: centre and the popped sector's radius
+  (`PopOut` x touch scale, 116.6 / 128.3 DIP), with a 12 DIP margin.
+  `ToolWheel.Disc` answers it (null while the dial is off screen), and
+  `ToolWheel.DiscChanged` - raised from `Place()` and `Shut()`, never mid-drag
+  - makes the solver reflow when the dial appears, hides, lands on a new dock
+  or changes scale. `MainWindow` registers it with `Layout.RegisterDial`; the
+  automation-id registration is gone (12.6's picker dimming now takes the
+  dial's canvas from `ToolWheel.DialCanvas`).
+- Candidates are the cartesian product of every edge a panel can sit flush
+  against - host margins, each obstacle's sides, the disc's four tangents, and
+  home - tried nearest to home first. Home itself wins whenever it is clear,
+  so a pane the user dropped somewhere clear stays exactly there.
+- A pane that scrolls inside itself may get SHORTER, in 8 DIP steps down to
+  `ChromeBars.PaneMinHeight` (200 DIP; `PanelLayout.AllowShrink`,
+  `CanvasPane.NaturalHeight` / `FitHeight`, which limits only the body, never
+  the header). Only then may it overlap another movable pane, then the chrome;
+  and only in a window that cannot hold it beside the dial at all does it take
+  the in-window position that intrudes on the disc least.
+- The dial never moves. Its dock arithmetic moved UNCHANGED from
+  `ToolWheel.AnchorPoint` into `PanelPlacement.DialDockCentre`, so the harness
+  places the dial with the function the app uses; no panel is an input to it.
+
+**The scrollbar over the opacity sliders.** The pane body is a `ScrollViewer`
+whose scrollbar is an OVERLAY that widens under the pointer; a slider at 100%
+has its thumb at the right end, under it (screen run 26 set Z's opacity by
+clicking the track because the thumb could not be dragged). Every pane's
+content now keeps a 16 DIP right gutter (`ChromeBars.PaneScrollGutter`) where
+the scrollbar lives. The sliders are 16 DIP shorter. *(Corrected by screen
+run 27, 59.12: round 1 made this gutter a MARGIN around content its builders
+still sized to the full pane width, so every row was clipped 16 DIP short on
+screen. The content is now laid out at the narrower width.)*
+
+**Measured (`tools/PlacementProof` part A).** 384 placements: 4 windows
+(837x550, 1440x860, 700x480, 460x380) x 2 dial scales x all 8 docks x 1 to 3
+panes (Layers, Precision, Comments at their home corner), checked by an
+independent oracle - its own rectangle-to-disc distance, with 10 DIP
+clearance, and a 2 DIP brute-force scan of the window for "could this pane at
+minimum height have been kept off the dial at all". 258 are clear of the dial;
+the other 126 are windows that cannot hold the pane clear (6 in 837x550 at
+touch scale, 12 + 12 in 700x480, 48 + 48 in 460x380 - centre docks and the tiny
+window), and every one of those was placed where it intrudes least. **Zero**
+placements are under the dial where the window could have held them clear.
+Screen run 26's own case: home (14,42) 320x494 -> (271,50) 320x486, clear.
+Pinned panes: dropped clear at (700,300) -> kept exactly; dropped under the
+dial at (60,60) -> moved to (271,60), clear; dial off screen -> the pane stays
+at its bottom-left home.
+*(Round 3, 59.28: those four "windows" were canvas sizes, three of them
+guesses, and none is the size the screen run now uses - the owner ruled on
+2026-09-28 that screen checks run MAXIMIZED. Part A now runs nine derived
+canvases, among them this PC maximized (1440x865 DIP) and 1920x1080 at 100 %
+and 125 %; run 26's canvas is 837x548.5, measured in run 27; the pane heights
+are run 27's 482 DIP plus the plate of 59.27. 864 placements, 738 clear of the
+dial, the other 126 infeasible, none under the dial where it could be clear.)*
+
+**Negative control** (`-p:Negative=DIAL`, compiles and exits 1): 111 failed checks,
+beginning with the screen-run case - Layers at (14,50) under the default dial.
+
+### 59.3 Settings: the wheel belongs to the panel, and Restore Defaults can be read (TODO 8.24)
+
+**The wheel.** Settings > Workspace's Background and Grid carousels are
+`StripScroll` strips, and `StripScroll` claimed every vertical wheel notch over
+a strip that could still move (§10.5 item 25). The carousels cover most of the
+panel, so the panel could not be wheeled down to Restore Defaults; screen run
+26 had to drag the scrollbar thumb. The decision is now
+`WheelRoute.StripTarget` (pure, `src/Quill/Controls/WheelRoute.cs`), and
+Settings' `HRow` passes `verticalWheelMovesStrip: false`: a plain wheel is left
+UNHANDLED for the panel's own scroller; a horizontal (tilt / trackpad) wheel or
+Shift+wheel still moves the carousel. **This overrules §10.5 item 25 for
+Settings only**; the Brushes and Objects strips keep item 25's behaviour,
+since nothing has been reported against them. That the unhandled notch reaches
+the panel's scroller is what `StripScroll`'s own remarks record a bare strip
+doing before item 25 ("the page scrolls away underneath"); it has not been
+seen on screen in this change. *(Wrong, as screen run 27 showed - 59.13: the
+unhandled notch never reached the panel. The carousel is itself a horizontal
+ScrollViewer and turned it sideways, 0 -> 56.5, while the panel stayed at 0,
+on all three papers tried. A plain notch is now TAKEN on the strip's content
+and given to the panel.)*
+
+**The Restore link and its caption.** The link was the raw accent on the
+Settings panel (screen: `(217,119,87)` on `(194,194,193)`, 1.75:1 - the ground
+darkened by the link's pointer-over fill) and the caption `OnPanelMuted`
+(`(99,99,99)` on `(201,201,200)`, 3.63:1). They now take
+`PageTheme.PanelLink` = `LegibleOn(Accent, 4.5, Panel, HoverOver(Panel,
+OnPanel))` and `PageTheme.OnPanelCaption` = `OnPanel` with its alpha raised
+from 143 until the composite clears 4.5:1 on `Panel`. Both are resolved
+against the panel the row actually sits on.
+
+| page | panel | link (clay) | ratio (worst of rest and hover) | caption (composited) | ratio |
+|---|---|---|---|---|---|
+| Plain White | `#CACACA` | `#883319` | 4.51:1 | `#555555` | 4.55:1 |
+| Transparent | `#C7C7C7` | `#863017` | 4.52:1 | `#535353` | 4.55:1 |
+| Crumpled | `#C6C5C2` | `#842F16` | 4.51:1 | `#535251` | 4.52:1 |
+| Lightweight | `#C8C7C5` | `#863017` | 4.52:1 | `#545352` | 4.54:1 |
+| Heavyweight | `#C4C2BF` | `#812D13` | 4.53:1 | `#51504F` | 4.53:1 |
+| Rippled | `#C7C6C4` | `#853016` | 4.50:1 | `#535352` | 4.51:1 |
+| Blueprint | `#8CA4B8` | `#631100` | 4.52:1 | `#33393E` | 4.52:1 |
+| Brown Paper | `#B1A091` | `#651300` | 4.51:1 | `#3E3935` | 4.51:1 |
+| Darkprint | `#404143` | `#FFA683` | 4.52:1 | `#ACADAD` | 4.54:1 |
+
+Worst link 4.500:1 over 9 papers x 3 theme sources x 7 accents x rest and
+hover; worst caption 4.511:1. **Negative control** (`-p:Negative=SETTINGS`,
+compiles and exits 1): raw accent 1.70:1 and caption 3.61:1 on Plain White
+(the screen measured 1.75:1 and 3.63:1), 1.01:1 at worst over the accents.
+`tools/PlacementProof` part B checks the wheel decision (plain wheel -> panel;
+Shift+wheel and tilt -> carousel; a row that fits or is at its end -> panel;
+Brushes/Objects plain wheel -> strip); its `-p:Negative=WHEEL` control (Settings
+strips taking the plain wheel again) compiles and exits 1.
+*(Corrected in 59.11 and 59.16, marked here in 59.19: part B checks a MODEL of
+the wheel decision, not the wiring, and the plain wheel failed on screen in
+run 27 (59.13).)*
+
+**Not fixed, found while here:** every OTHER Settings caption is still
+`OnPanelMuted` at about 3.6:1 on the light papers. TODO 8.24 named only the
+Restore caption, and changing all of them is a visible change across the
+panel.
+
+#### 59.3.1 Colours and strings changed (all three items)
+
+Colours:
+- Status text: `InkBrush` (`#1B1A18` / `#F4F2EC` by APP theme, at 0.85
+  then 1) -> `PageTheme.StatusInk` (`#141414` on eight papers' plates,
+  `#F2F2F2` on Darkprint's).
+- Status plate: none -> `PageTheme.StatusPlate` = `PageTheme.Panel` (table in
+  59.1).
+- `Show it`: the HyperlinkButton template's theme foreground ->
+  `PageTheme.StatusAction` (table in 59.1).
+- Restore Default Settings (and its armed "Press again to restore defaults"
+  state): `PageTheme.Accent` -> `PageTheme.PanelLink`.
+- Its caption: `OnPanelMuted` (alpha 143) -> `PageTheme.OnPanelCaption`.
+- New tokens: `PageTheme.TextFloor` (4.5), `StatusPlate`, `StatusInk`,
+  `StatusAction`, `PanelLink`, `OnPanelCaption`, `HoverOver`, `LegibleOn`.
+  Nothing existing changed value; `Describe()` is unchanged.
+
+Strings: **none changed.** No user-visible text was added, removed or
+reworded; `StatusAction`'s automation name is now set explicitly to its label,
+which is what UIA read before.
+
+Geometry: the status line gained a plate (10 DIP corners, 10/4 DIP padding)
+and ZIndex 66; pane bodies gained a 16 DIP right gutter and may open shorter
+(not under 200 DIP) to stay off the dial.
+
+#### 59.3.2 Build and harnesses
+
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64`: 0 warnings,
+0 errors. Every harness under `tools/` was rebuilt from deleted `bin`/`obj`
+(`scratchpad/stage1/run_harness.sh`, `run_all.sh`) *(59.16: removed from the
+repository in `6264d2b`; the harness project files give the fresh-build
+command)* and run from that output;
+every one exited 0: LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip,
+TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof
+(sections 12-14 new), PaperProof, SeatProof, TrimEngineProof, PlacementProof
+(new). The four negative controls (`PanelProof -p:Negative=STATUS`,
+`-p:Negative=SETTINGS`, `PlacementProof -p:Negative=DIAL`,
+`-p:Negative=WHEEL`) each built and exited 1.
+
+#### 59.3.3 WHAT IS NOT ESTABLISHED
+
+Nothing in this section has been seen on screen. Only the screen can confirm:
+- the status line's plate, text and `Show it` as drawn (antialiased glyphs
+  measure a little under their colour), at rest and under the pointer, on a
+  light and a dark page, in both app themes;
+- that `Show it` still takes the first click with the plate behind it, and
+  that the line is readable over an open Layers pane;
+- where the Layers pane actually opens at the default dial, whether it is
+  shorter, and that it moves when the dial is re-docked onto it;
+- that WinUI's expanded overlay scrollbar fits the 16 DIP gutter, so the
+  opacity thumbs can be dragged;
+- that an unhandled wheel over a Settings carousel scrolls the panel (and
+  does not also nudge the carousel), and that Shift+wheel moves the carousel.
+
+### 59.4 One Ctrl+V pasted twice (TODO 8.20) — stage 2, 2026-09-27
+
+Run 26 saw one injected Ctrl+V put `!!` and `##` into a focused box. The owner
+confirmed the double paste with a real keyboard, in chat on 2026-09-26; screen
+run 26 had used only injected input, so that confirmation is the owner's
+report in conversation, not a screen-run measurement (59.15). *(Reworded in
+round 2 and marked here in 59.29: stage 2 said only that "the owner has since
+confirmed the double paste with a real keyboard", without saying where.)*
+
+**The cause, both paths.** Two handlers answered the one key.
+- The RichEditBox pasted on its own, as any focused edit control does.
+- The window's Ctrl+V `KeyboardAccelerator` (`PasteAccel_Invoked`, on
+  `RootGrid`) ALSO pasted into the same box. For a focused box it set
+  `args.Handled = true` and called `HandleTextPasteAsync`, which awaited the
+  clipboard text and then inserted it a second time: a plain
+  `Selection.Paste(0)`, or, for text that "looked like markdown",
+  `Selection.SetText(FormatRtf, MarkdownToRtf(text))`.
+
+`Handled = true` on the accelerator did not stop the box's paste; the owner's
+keyboard shows that directly. The markdown branch then made it worse in two
+ways run 26 recorded. `MarkdownToRtf` ENDED every line with `\par`, so `#`
+went in as `#` plus a new paragraph. And `Selection.SetText` leaves the range
+it set selected, so the second `#` was left highlighted and the next
+keystroke would have replaced it. The markdown test is loose on purpose (any
+line starting with `#`, any backtick, any `**`), so a single `#` counted.
+
+**The rule now: a focused box owns its paste.** The decision is the pure
+`Services/PasteRoute.cs`:
+- `ForAccelerator(boxFocused, pendingCaret, clipboard)`. With a box focused
+  it answers `LeaveToBox`, and `PasteAccel_Invoked` sets `Handled = false`
+  and does NOTHING - whatever the clipboard holds, images included. With no
+  box: an image becomes a canvas object; a pending Text caret takes the text
+  (it is not a focused box, so nothing else pastes); otherwise the canvas
+  clipboard. This is the old order, less the box.
+- `ForBoxPasteEvent(clipboard, selfPaste)`. The box's own `Paste` event
+  (`RichEditBox.Paste`, raised before anything is inserted, for Ctrl+V,
+  Shift+Insert and the box's context menu) is forwarded by the new
+  `InkSurface.TextBoxPasting` to `MainWindow.OnTextBoxPaste`. An image:
+  `Handled = true`, and it becomes a canvas object - the same rule as with no
+  box, and the box does not also take it inline. *(Round 2, 59.10: only when
+  the clipboard holds no text. An Excel range carries text AND a bitmap, and
+  this order dropped its text; with a box focused, text now wins.)* Text: `Handled = true`, and
+  `PasteTextIntoBoxAsync` inserts it once. `Handled` is set before the first
+  await, which is what the event requires.
+- `ForContextMenu` - the canvas right-click Paste now makes the same
+  decision, where before it called `Paste(0)` into a focused box directly.
+- `PasteTextIntoBoxAsync` is the ONE place clipboard text goes into a box,
+  and holds the only `Selection.Paste(0)` left in `MainWindow`. Markdown text
+  goes in through `MarkdownRtf.Convert` and then `Selection.Collapse(false)`,
+  so the caret sits after it and nothing is left selected. Anything else goes
+  in through `Selection.Paste(0)`, under a `_selfPaste` flag. If that call
+  raises the box's `Paste` event again, `ForBoxPasteEvent(selfPaste: true)`
+  lets the paste in progress through rather than starting a second one.
+  With a pending caret, the caret is materialised only after the clipboard
+  read, as before, so the key has finished routing first.
+
+Whichever order the accelerator and the box run in, only the box's side can
+insert. That is the whole of the fix: it does not depend on knowing the
+order, which has not been observed.
+
+**The conversion, kept and corrected.** `MarkdownToRtf` and its helpers
+moved to `Services/MarkdownRtf.cs`. It converts what it converted before:
+`#`/`##`/`###` headings, `- `/`* ` bullets, and bold, italic, strike and
+code. The markdown test (`PasteRoute.LooksLikeMarkdown`) is the old one,
+character for character *(replaced in round 2 by real markdown shapes, and
+not applied at all when the clipboard carries RTF or HTML - 59.10)*. Five
+things were put right:
+1. Lines are SEPARATED by `\par`, not each ended by one. `#` now adds no
+   paragraph; a trailing newline in the clipboard still gives one.
+2. A plain line after bullets starts a fresh paragraph
+   (`\pard\sl300\slmult1`, the spacing RichEdit writes for these boxes).
+   Before, the bullet's paragraph properties ran on into every later line.
+3. Characters above U+7FFF are written as RTF's signed `\uN`.
+4. The unknown control word `\pars` is gone, and body text starts at the
+   default size that headings already returned to.
+5. An unpaired mark stays literal. A lone backtick used to open `{\f1` and
+   never close it.
+
+**Found while here, not changed.** Ctrl+Shift+V (`PastePlainTextAccel_Invoked`)
+still types the text into a focused box itself. If the RichEditBox also treats
+Ctrl+Shift+V as a paste - not known - that key has the same double. It is on
+the screen plan. *(Screen run 27 confirmed it: one Ctrl+Shift+V of `y` gave
+`yy`. Fixed in round 2, 59.10.)*
+
+### 59.5 A gallery card drew a box's RTF (TODO 8.22)
+
+**The cause.** The card is `InkSurface.RenderPageThumbnail`, and its text came
+from `InkSurface.StripRtf`. That walker dropped braces and control words and
+kept every other character. So the font names in `{\fonttbl}`, the
+semicolons of `{\colortbl}` and the words of `{\*\generator Riched20
+3.1.0008}` all came out as text. Run 26 guessed that the missing `\fcharset`
+was the trigger. It was not: any font table leaked, with or without
+`\fcharset`, and every RTF RichEdit writes has one. Restated in
+`tools/PasteProof`, the old walker gives `Segoe UI;Segoe UI;  ;;  *Riched20
+3.1.0008  alpha notes!!` for run 26's box A, which is the card's text in
+`vp26/p2t-thumb-crop.png` once the layout collapses the blanks.
+
+**The same walker, three more times.**
+- `StripRtf` also fed the table's double-tap column and row fit (the font
+  names were measured as words) and the cell merge. The merge wrote the
+  leaked font names INTO the merged cell's RTF, unescaped.
+- `MainWindow.RtfToText` was a copy of the same walker. It feeds search,
+  the Markdown export and the AI page context. So every exported note
+  carried `Segoe UI; ;; *Riched20 ...`, and a search for "segoe" matched
+  every box.
+
+**The fix.** `Services/RtfPlainText.cs` reads RTF as RTF:
+- groups nest, and a destination group is skipped with everything inside it:
+  `\fonttbl`, `\colortbl`, `\stylesheet`, `\info`, `\pict`, headers and
+  footers, field instructions, any `{\* ...}`, and the rest of its list;
+- `\uN` honours `\ucN`;
+- `\'hh` is decoded in the code page of the font in force (from the font
+  table's `\fcharset`, else `\ansicpg`, else 1252);
+- `\binN` skips its bytes, and the trailing NUL Quill's stored RTF ends in is
+  dropped;
+- `\par` and `\line` become line breaks;
+- list markers (`\pntext`, `\listtext`) are kept, because the page draws them.
+
+`Extract` gives one line per paragraph, and the card now uses it. `OneLine`
+keeps `StripRtf`'s old one-line contract, and `StripRtf` is now that call, for
+the table fit, the merge and the bounds test. `RtfToText` is now `Extract`.
+The merge also escapes the text it writes back.
+
+**Cards that are already cached.** A card is a PNG in `thumbs/`, keyed by
+the page's content stamp. A page nobody edits keeps its stamp, so without
+more the leaked card would have been served for ever. `ThumbnailCache` now
+adds `TextWalker` (`-t59`) to the key of every page that has text boxes.
+Such a card renders once more with the fixed walker, and `Sweep` removes the
+old file. Cards without text keep their key. The suffix is not mixed into
+`ThumbnailStamp`, whose goldens `tools/LayerRoundTrip` holds.
+
+**Not changed.** `InkSurface.RtfToPlainText` is a third walker, used by
+copy-as-image and the vector exports. It already skipped the header groups,
+so it does not leak, but it decodes `\'hh` as Latin-1 and `\u` with
+`Math.Abs`. It was left alone.
+
+### 59.6 An image drawn late, and a COMException at launch (TODO 8.23)
+
+**What run 26 recorded.** `main-data/crash.log` holds one entry:
+`COMException (0x80004005)` from `CanvasVirtualControl.Invalidate()`, called
+by `InkSurface.RequestBitmap` (line 7845 at `902de20`). The trace passes
+through `Task.<>c.<ThrowAsync>` and `DispatcherQueueSynchronizationContext`.
+The page's image was not drawn 3.5 s after launch
+(`vp26/s3m-launch-P2.png`) and appeared later.
+
+**What the source shows (established by reading).**
+- `RequestBitmap` is an `async void`, called from inside the draw handler for
+  an image not yet in the cache.
+- It awaited `CanvasBitmap.LoadAsync` inside a `try`, stored the result, and
+  then called `_canvas.Invalidate()` OUTSIDE the `try`.
+- The trace is exactly what an exception leaving an `async void` looks like.
+  It was posted to the dispatcher, `App.UnhandledException` logged it, and
+  that handler marks it handled, so the app did not close.
+- The bitmap was already stored, but the one repaint that would have drawn
+  it was lost. Nothing else asked for one until something unrelated did.
+  That is "drawn late".
+
+Two neighbours of the same kind were in the same method:
+- A load that failed because the control had no device was cached as
+  `null`, meaning "this file cannot load", for the rest of the page's life.
+- A device replacement (Win2D's `NewDevice`) kept every bitmap made on the
+  dead device, so the next draws would fail region by region into §27's
+  self-heal.
+
+**What is NOT established: why `Invalidate` threw.** E_FAIL carries no
+reason, and the run did not capture the control's state. There are two
+candidates, and neither is proven:
+- §47.4's class: the control between devices, or not in the tree, at that
+  moment;
+- §27.1's re-entry: if `LoadAsync` had completed synchronously, the
+  continuation, and its `Invalidate`, would still have been inside the draw
+  handler.
+
+**The fix does not bet on either.** The decisions are the pure
+`Services/BitmapLoadGate.cs`, driven by three small `InkSurface` methods:
+- `RequestBitmap` asks the gate first. It loads only when the control is
+  ready, meaning it has a device (`_canvas.Device`) and is in the tree
+  (`IsLoaded`). Otherwise it loads nothing and owes a repaint.
+- After the load, the gate decides what is cached. A bitmap is kept only
+  if the device generation is unchanged. A failure is cached only if the
+  device was live, so it was the FILE that failed. Anything else is
+  disposed, and the next draw asks again.
+- The repaint is then queued through the dispatcher, never run inline, so it
+  can never run inside the draw handler.
+- `RepaintIfOwed` calls `Invalidate` only inside a `try`, and only when the
+  control is ready. A failure is logged to `crash.log` as "image repaint
+  deferred" with the HRESULT, and retried on a 100 ms timer, at most 20
+  times. *(Round 2, 59.14: after those 20 it gave up, and logged every
+  attempt. It now keeps retrying, once a second, until the repaint goes
+  through, and logs once per run of failures.)*
+- `OnCanvasDeviceReady` runs from `CreateResources` and from the control's
+  `Loaded`, and pays any repaint still owed. If the device is not the one
+  the cached bitmaps were made on, it drops them all.
+
+Nothing in `RequestBitmap` can now reach `App.UnhandledException`.
+
+`tools/BitmapGateProof` plays launch sequences through the shipped gate on a
+simulated clock. Run 26's launch is a 200 ms load and one failing
+`Invalidate`, with no other repaint until 5 s. It now draws the image at
+316 ms of simulated time. The negative control draws it only at 5 s, and one
+exception escapes. The Win2D control is a MODEL in that harness. What makes
+`Invalidate` fail, and when `CreateResources` and `Loaded` fire, are
+assumptions stated in its header, not measurements.
+
+**Not changed.** §47.4's oil-paint tile upload (`PaintTileStore.BeginLoad`
+→ `GetOrCreate` with no device) is the same class, and run 26 saw its
+consequence: saved paint missing after a relaunch. It is still recorded, not
+fixed, and it is not one of 8.19 to 8.24.
+
+### 59.7 Build and harnesses (stage 2)
+
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64
+--no-incremental`, after deleting `bin\x64`: 0 warnings, 0 errors.
+
+Every harness under `tools/` was rebuilt from deleted `bin`/`obj` and run
+from that output (`scratchpad/stage2/final.sh`, `run_harness.sh`; *59.16:
+removed from the repository in `6264d2b`*). A build
+failure exits 2 and prints BUILD FAILED, so it cannot be read as a failed
+check. All fourteen exited 0: LayerRoundTrip, CloneRoundTrip,
+ExportRotRoundTrip, TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip,
+HandleProof, PanelProof, PaperProof, SeatProof, TrimEngineProof,
+PlacementProof, PasteProof (new), BitmapGateProof (new).
+
+`tools/PasteProof` has 84 checks:
+- **Part A:** 384 paste scenarios. Box focused or not; pending caret or not;
+  image, text and canvas clipboard each present or not; four texts (`!`,
+  `#`, plain, `**bold**`); the box's Paste event firing or not; Quill's
+  `Paste(0)` re-raising it or not. Each counts inserts against "one paste
+  inserts once". Also run 26's two cases by name, and the old markdown
+  heuristic compared character for character.
+- **Part B:** the conversion, read back.
+- **Part C:** run 26's four boxes, byte for byte (seed A without
+  `\fcharset`; A after the paste; the LIST box with the double `#`; the
+  numbered box), the shapes Quill itself writes (`PlainToRtf`, the merged
+  cell, an empty cell, `MarkdownRtf`), and every other destination.
+- **Part D:** 16 source pins, including the card cache's new key.
+  *(59.11: those pins were partly comment-blind, and a pin catches deletion
+  and gross edits only - it does not guard the wiring.)*
+
+`tools/BitmapGateProof` has 34 checks: seven launch sequences, the gate's
+own answers, and 8 source pins *(59.11: the same caveat)*.
+
+Negative controls, each of which builds and exits 1:
+- `PasteProof -p:Negative=PASTE` (the pre-fix routing): 96 of the 384
+  scenarios insert twice, including `!` and `#` into a focused box, which is
+  run 26's `!!` and `##`.
+- `-p:Negative=MARKDOWN` (the pre-fix `MarkdownToRtf`): `#` converts with a
+  `\par`; a lone backtick unbalances the braces.
+- `-p:Negative=CARD` (the pre-fix `StripRtf`): reproduces the card's text.
+- `BitmapGateProof -p:Negative=LAUNCH` (the pre-fix `RequestBitmap`): run
+  26's launch draws the image at 5 s, one exception escapes, and a device
+  change draws a dead-device bitmap.
+- Stage 1's four controls were rerun with the rest and still exit 1.
+
+### 59.8 Corrections to the record
+
+- **58.12.1 understated what its pins cannot catch.** It said a pin catches
+  a gate that is "deleted, commented out, reordered, or reworded". An
+  independent check after the merge built four changes that leave the
+  pinned text standing, and all four compiled and passed:
+  - a line added after the pin inside the same member (`refused = null;` in
+    `CanCreateOnActiveLayer`);
+  - `#if false` around a gate;
+  - a local function shadowing the gate's name;
+  - the loss of any of the roughly twelve R1 call sites that have no pin.
+
+  58.12.1 is corrected in place, and so is the matching comment above
+  `tools/LayerRoundTrip` section 29.
+- `GestureRules.OnHistoryKey`'s summary said "what Undo (or Redo) does".
+  Redo asks `OnRedoKey` (58.12.2); the summary now says so.
+- `InkSurface.CreationRefused`'s summary said MainWindow shows
+  `LayerGate.ShowAction`; it uses `ShowActionFor` ("Show it" / "Show
+  them"). Corrected.
+
+### 59.9 WHAT IS NOT ESTABLISHED (stage 2)
+
+Quill was not launched. Nothing in 59.4 to 59.6 has been seen on screen.
+Only the screen can confirm:
+- **8.20:** that one Ctrl+V from a physical keyboard now inserts exactly
+  once. This covers plain text, text copied from a rich source (RTF), `#`
+  and multi-line markdown, an image with a box focused (it should become a
+  canvas object and not also appear in the box), a canvas copy with no box,
+  and text at a pending Text caret. The design rests on two things read, not
+  seen:
+  - that `RichEditBox.Paste` is raised for Ctrl+V and that `Handled = true`
+    stops the box's own paste, as WinUI documents;
+  - that the accelerator's `Handled = false` does not trigger anything else.
+
+  If the event did NOT fire for Ctrl+V, the paste would still happen once,
+  by the box, but markdown would not be converted and an image would go
+  into the box. Also to check: that the caret ends after a markdown insert
+  with nothing selected; what Ctrl+Shift+V does in a focused box; that
+  Shift+Insert and the box's own context-menu Paste insert once.
+- **8.22:** the card as drawn, for run 26's boxes, a box with lists and one
+  with non-Latin text. Also that a card cached before the fix, for a page
+  nobody has edited, is re-rendered on the first gallery open (the new key
+  suffix) and not served from the old PNG.
+- **8.23:** that a launch onto a page with an image writes no `crash.log`
+  entry and draws the image with the page. What made `Invalidate` fail is
+  still unknown. If it recurs, the new "image repaint deferred" line in
+  `crash.log` will carry its HRESULT, and the image should still arrive
+  within about 2 s of retries. *(Round 2: within one second of `Invalidate`
+  working again, however long that takes - 59.14. Screen run 27 saw the
+  launch draw the image at once with no `crash.log`, so the retry path itself
+  has still not been seen.)*
+
+### 59.10 Paste, round 2: one key press, one paste, and the clipboard's own kind of text (TODO 8.20) — 2026-09-27/28
+
+**What screen run 27 and the review found.** Screen run 27 (`vp27`, injected
+keys, clipboard set by script, the saved library JSON read back) confirmed
+round 1's Ctrl+V: `!` once, `#` once with no new paragraph, the caret after
+the insert, and Shift+Insert once. It also found:
+- **Ctrl+Shift+V pasted twice.** One chord with `y` on the clipboard gave
+  `yy` (`vp27/v-paste-ctrlshiftv.png`). The same chord method with Ctrl+V
+  pasted once, so the method did not double it.
+- **A lone `#` was converted as markdown** ("Markdown pasted as rich text.").
+  The saved RTF shows the run switched to `\cf0\fs32` from the box's
+  `\cf1\fs24`, and everything typed or pasted after it inherited that.
+
+The review of round 1 added three:
+- a clipboard holding BOTH text and a bitmap (an Excel cell range) pasted
+  into a focused box went in as a canvas image, and the text was dropped:
+  `ForBoxPasteEvent` answered `CanvasImage` whenever there was a bitmap;
+- rich text (RTF or HTML, from Word or a browser) whose PLAIN form looked
+  like markdown was converted from that plain form, so its real formatting
+  was lost;
+- `LooksLikeMarkdown` had become ordinal where round 0's `StartsWith` was
+  culture-sensitive.
+
+**The two inserters of Ctrl+Shift+V.** `PastePlainTextAccel_Invoked` typed
+the clipboard into the focused box itself (`Selection.TypeText`, with
+`Handled = true`), and the box pasted as well. Which way the box pasted is
+not established. Either its `Paste` event fired, which round 1 routed to
+`PasteTextIntoBoxAsync`, or the box pasted natively. Both give `yy`.
+
+**The rule now.** Every paste decision is in the pure `Services/PasteRoute.cs`:
+
+| handler | decision | what it answers |
+|---|---|---|
+| Ctrl+V accelerator | `ForAccelerator(boxFocused, pendingCaret, clip)` | box focused: `LeaveToBox`, nothing done. No box: bitmap -> canvas image; pending Text caret with text -> into the caret's new box; canvas clipboard -> canvas paste. Unchanged. |
+| the box's own `Paste` event (Ctrl+V, Shift+Insert, the box's menu, Ctrl+Shift+V if the box raises it) | `ForBoxPasteEvent(clip, selfPaste, fresh, plain)` | Quill's own `Paste(0)` re-entering: let through. This key press already pasted: `Swallow`. Text: into the box - TEXT WINS over a bitmap. Plain chord, no text: nothing. A bitmap alone: canvas image. |
+| Ctrl+Shift+V accelerator | `ForPlainAccelerator(boxFocused, clip, fresh)` | no box: not handled. Already pasted: `Swallow`. Text: into the box as plain text. |
+| canvas menu Paste / Paste as plain text | `ForContextMenu`, `ForContextMenuPlain` | a focused box gets `ForBoxPasteEvent`'s answer; otherwise the canvas order |
+| how text goes in | `ForText(text, clip, plain)` | plain -> typed at the caret in the caret's formatting; RTF or HTML on the clipboard -> the box's own paste, formatting and all; bare text with a real markdown shape -> converted; anything else -> the box's own paste |
+
+*(Corrected in 59.19. "The box's own paste" was `Selection.Paste(0)`, and on
+the engine Quill ships that paste takes a clipboard's BITMAP over its text
+whenever there is no RTF, so "text wins" was false for an Excel range as
+other apps put it and for a browser selection with an image. Quill no
+longer calls `Selection.Paste`: RTF, words and markdown are each inserted by
+`BoxPaste`, and HTML beside real markdown converts (owner's ruling). Plain
+paste is no longer typed. `ForBoxPasteEvent` lost its `selfPaste`
+parameter.)*
+
+The box's `Paste` event reads whether the plain-paste chord is held from the
+keyboard state (`PlainPasteChordHeld`, from the user's own `PastePlain`
+binding). It and the plain accelerator share one `PasteOnce` claim per key
+press: the first to ask wins, and any other ask within 150 ms is swallowed.
+So one Ctrl+Shift+V inserts once whether the box raises its event or not,
+in either handler order, and even if the accelerator runs twice. The cost:
+a held paste key's auto-repeat pastes about every 150 ms, not on every
+repeat, and two presses less than 150 ms apart paste once.
+
+**Not covered:** a box that pastes on Ctrl+Shift+V WITHOUT raising its
+`Paste` event. That would still insert twice, because nothing Quill runs can
+stop a native paste that announces nothing (round 0 showed `Handled = true`
+on the accelerator does not stop the box). The screen recheck (59.18)
+decides it.
+
+**Text over a bitmap, rich over markdown.** With a box focused, a clipboard
+that holds text goes into the box as text, whatever else it holds; no image
+is added to the page. With no box focused an image becomes a canvas object
+as before. `ClipboardShape` now carries `HasRtf` and `HasHtml`, read
+synchronously. When either is present, markdown is not converted.
+- **RTF** goes in through `Selection.Paste(0)`, which is RichEdit's own paste
+  and keeps the RTF's formatting.
+- **HTML with no RTF** (a browser) also goes in through `Selection.Paste(0)`.
+  RichEdit reads RTF and plain text, not HTML, so a browser's formatting
+  arrives as plain words, unconverted. That is what the box did before
+  round 1; converting HTML is not part of this item.
+
+*(Corrected in 59.19: with a bitmap beside the text and no RTF, the
+`Paste(0)` above put a picture in the box and dropped the text - the
+review's engine probe, now `tools/PasteEngineProof` A2. The owner ruled that
+HTML beside real markdown (VS Code) converts. The multi-line markdown test
+further down was run only at the string level: on the engine the LAST line
+lost its bullet (59.19).)*
+
+**The markdown test, final rule (item 5).** `PasteRoute.LooksLikeMarkdown`
+is ordinal and culture-invariant. Its only character tests are Unicode
+categories (`char.IsWhiteSpace`, `char.IsLetterOrDigit`), never the current
+culture. Bare text counts as markdown when any line, with its trailing CR
+ignored, is one of these shapes (the same functions `MarkdownRtf` converts
+with):
+- an ATX heading: one to three `#`, a space, then text that is not all blank
+  (`MarkdownRtf.HeadingLevel`);
+- a list item: `- ` or `* ` followed by text that is not all blank
+  (`MarkdownRtf.IsListItem`);
+- a CLOSED pair of `**`, of `~~`, or of backticks, around non-empty content
+  (`MarkdownRtf.Pairs`). A mark counts only as a whole run of exactly its own
+  length. `**` and `~~` must hug their content: the opening mark is followed
+  by a non-space, and the closing one is preceded by one. A backtick pairs
+  with the next backtick.
+
+A lone mark never counts. Single `*` and `_` emphasis are converted inside
+text that qualifies, but never make text qualify on their own.
+
+| text | markdown? |
+|---|---|
+| `#`, `#tag`, `#### x`, `# ` | no |
+| `# Title`, `## x` | yes |
+| `- `, `-x` | no |
+| `- item`, `* item` | yes |
+| `a**b`, `** b **`, `2 * 3 * 4`, a single backtick | no |
+| `**bold**`, `~~gone~~`, a code span in a pair of backticks | yes |
+
+Round 0 used `Contains` (ordinal) and `StartsWith(string)` (the current
+culture's comparison), and round 1 made it all ordinal. The difference only
+touched characters a culture ignores. The shape test above replaces both.
+
+**What the user types next keeps the caret's look.** Before a converted
+insert the selection's character format is cloned. After `SetText(FormatRtf)`
+and `Collapse(false)` it is set back on the caret. Run 27's `#` would now not
+be converted at all. Genuine markdown still is, and it no longer leaves the
+next keystrokes in the heading's or `MarkdownRtf`'s default formatting. This
+is not testable headlessly; it is on the screen recheck.
+
+**One insert even when the tidying fails (found in this round).** Round 2's
+first cut (`ca4d3fe`) put `SetText`, `Collapse` and `SetClone` in one `try`,
+and its `catch` fell through to `Selection.Paste(0)`. A throw AFTER `SetText`
+would have inserted the text twice. Now the fallback runs only when `SetText`
+itself did not insert. Each tidying step has its own `try` and cannot reach
+the paste. `tools/PasteProof` part D pins that shape. *(59.19: the same rule
+now lives in `BoxPaste`, whose fallback is the words, not `Paste(0)`; it is
+measured on the engine, and the pin went with the code it pinned.)*
+
+**`MarkdownRtf`, changed with it.** Marks pair as whole runs with flanking
+rules (above). An underscore inside a word is never emphasis
+(`snake_case_name` keeps its underscores). A code span's content is literal,
+with no emphasis inside it, and the code group no longer ends with the space
+round 0 wrote (`" }"`), which became text.
+
+**Measured (`tools/PasteProof`, from fresh output).** Part A runs 1824
+scenarios:
+- 6 paste keys: Ctrl+V, Shift+Insert, Ctrl+Shift+V, the box's menu Paste,
+  the canvas menu's Paste, and its Paste as plain text;
+- x 12 clipboard shapes: plain words, `!`, `#`, markdown-shaped plain, RTF
+  and HTML over markdown-shaped plain, text + bitmap with and without rich
+  formats, bitmap only, canvas clipboard with and without text, and empty;
+- x focus: a box, the canvas, or a pending Text caret;
+- x the box's event firing or not, Quill's `Paste(0)` re-raising it or not,
+  the plain accelerator running once or twice, and both handler orders.
+
+Each scenario is checked against an oracle written in the harness, not by
+calling the route: how many inserts, where they land, and how the text goes
+in. 0 wrong, 0 with more than one insert, 130 checks. Each negative control
+builds and exits 1:
+- `PASTE` (round 0's routing): 240 wrong, 116 double inserts;
+- `PLAINDOUBLE` (round 1's Ctrl+Shift+V and box event): 140 wrong, 108
+  doubles, including run 27's `yy` in both orders;
+- `BITMAPWINS` (the bitmap first): 36 wrong, the Excel range lost;
+- `RICHLOST` (markdown over RTF/HTML): 56 wrong;
+- `LOOSEMD` (round 1's test): 28 wrong, `#` converted;
+- `MARKDOWN` and `CARD`: as in 59.7.
+
+### 59.11 What a source pin is - and every "the wiring is pinned" corrected (item 8)
+
+**What the review found.** The pins round 1 relied on did not guard the
+wiring. `tools/PanelProof` section 14 used whole-file `Contains` on the raw
+text, comments included. The doc comment above `PaintStatusLine`
+(`<see cref="PageTheme.StatusPlate"/>`) and a comment in `MainWindow.xaml`
+both name the token, so the call could be deleted without a failure. The
+pins in `PlacementProof`, `PasteProof` and `BitmapGateProof` likewise let
+compiling edits disconnect every fix: comment-blind regexes, and whole-file
+searches for C7 and C8.
+
+**What they are now.** All four harnesses go through one helper,
+`tools/Shared/SourcePins.cs`, which follows the pattern `tools/LayerRoundTrip`
+section 29 set:
+- the source is read as CODE: `#if false` blocks dropped, every `//`, `///`
+  and `/* */` comment removed outside string and char literals, and all
+  whitespace squashed;
+- `PinIn` asserts that each needle occurs INSIDE one named member, in order.
+  The member's signature must occur exactly once;
+- `AbsentIn` asserts a needle is not in a member, and `Count` counts one.
+
+XAML is read with its `<!-- -->` comments removed. The pins by harness:
+- `PanelProof` section 14: `PaintStatusLine`, `ShowStatus`, the
+  `PageTheme.Changed` subscription in the constructor, `BuildRestoreRow`,
+  `BuildWorkspace`, and the XAML elements;
+- `BitmapGateProof` part C: `RequestBitmap`, `RepaintIfOwed`,
+  `ScheduleRepaintRetry`, `OnCanvasDeviceReady`, the constructor;
+- `PlacementProof` part C, plus its two formula reads, which now read code;
+- `PasteProof` part D.
+
+`PanelProof`, `PasteProof` and `BitmapGateProof` also check the helper
+itself: a doc comment's cref and an `#if false` block must not satisfy a pin.
+
+**Mutation check (this round).** Each change below was applied to the
+shipping source, the harness was rebuilt from deleted `bin`/`obj`, and the
+source was then restored with `git checkout` (status clean after):
+
+| mutation | round 1's pin | now |
+|---|---|---|
+| M1: `StatusPlateFill.Background = ... PageTheme.StatusPlate` commented out in `PaintStatusLine` | passed (the doc comment still names the token) | `PanelProof` exits 1: MISSING from `PaintStatusLine` |
+| M2: `ScheduleRepaintRetry();` commented out in `RepaintIfOwed` | no such pin | `BitmapGateProof` exits 1 (C3) |
+| M3: `caption.Foreground = B(PageTheme.OnPanelCaption);` commented out | passed (the commented line still contains the token) | `PanelProof` exits 1: MISSING from `BuildRestoreRow` |
+
+**What a pin is, plainly.** A pin catches the DELETION of a wired call and
+GROSS edits to it: the call removed, commented out, put under `#if false`,
+moved to another member, reordered or reworded. It does NOT catch an edit
+that leaves the pinned text standing, which 59.8 lists. It runs none of the
+code it pins, and it says nothing about what WinUI does with that code. **A
+pin is not a wiring gate. The screen run is.** Screen run 27 proved it:
+- TODO 8.21's gutter passed every pin, every harness and a full review, and
+  clipped every row on screen;
+- TODO 8.24's wheel passed them all too, and did nothing on screen.
+
+The claims that said otherwise are corrected:
+- 58.12's heading and 58.12.1's title;
+- `tools/LayerRoundTrip` section 29's header;
+- `PanelProof`'s "the §59 call sites read their tokens" PASS line;
+- the part headers of the four harnesses above;
+- the TODO 8.19 to 8.24 rows.
+
+### 59.12 Pane content beside the gutter, not clipped by it (TODO 8.21, item 6)
+
+**What screen run 27 saw.** Every check against the dial passed (TODO 8.21's
+row lists them). The gutter round 1 added made a new fault. The Layers
+pane's content was hard-clipped 16 DIP (32 px) short of its width, at rest
+and after every re-dock, at 1700x1180 px and at 700x480 DIP:
+- caption words were cut mid-glyph along a straight line at x 1282;
+- the three layer switches were cut in half;
+- a slider thumb at 100% was half hidden (`vp27/i2-clip-crop.png`).
+
+**Why.** `ChromeBars.MakePane` put the gutter on as `Margin` right = 16 on a
+`Border` around the content. The builders still set the content's own width
+to the full pane width (`BuildLayersPanel` 320, `BuildPrecisionPanel` 340,
+`BuildCommentsPanel` 300). So the content measured at its own width, was
+arranged 16 DIP narrower, and was clipped.
+
+**The fix.** `MakePane` is now the one place a pane's content width is
+decided. It lays the content out at `PanelPlacement.PaneContentWidth(width,
+PaneScrollGutter)`, which is the pane's width less 16, left-aligned, with no
+margin. No builder sets a width. These are all three anchored panes (the
+only `CanvasPane`s):
+
+| pane | pane width | round 1: content measured / arranged | clipped | now laid out at |
+|---|---|---|---|---|
+| Layers | 320 | 320 / 304 | 16 DIP | 304 |
+| Precision | 340 | 340 / 324 | 16 DIP (not reported; the same fault) | 324 |
+| Comments | 320 | 300 / 304 | 0 (it escaped) | 304 |
+
+**Visible changes.** Compared with what round 1 meant to show, nothing. The
+content is 16 DIP narrower than the pane, as 59.2 said, and it now wraps
+inside that width instead of being cut. Compared with before round 1,
+Layers' and Precision's rows are 16 DIP narrower and their sliders 16 DIP
+shorter. Comments' content is 4 DIP WIDER than before (304, was 300).
+*(Round 3, 59.27: every pane now stands on a plate padded 12 DIP left and
+6 DIP right, so the content is laid out at 286 / 306 / 286; part D and its
+control `PLATECLIP` include the padding.)*
+
+`tools/PlacementProof` part D reads each pane's width and builder from the
+source and computes the laid-out and clipped width. Its control `CLIP`
+(round 1's builder widths inside a margin) exits 1: Layers and Precision are
+clipped 16 DIP. Whether WinUI's ScrollViewer arranges the content at that
+width, and whether the expanded overlay scrollbar fits the gutter, is the
+screen's.
+
+### 59.13 A plain wheel over a Settings carousel scrolls the panel (TODO 8.24, item 7)
+
+*(SUPERSEDED, round 8, 59.59: the catcher below no longer scrolls the panel for a plain notch and no longer marks it handled. It stands the strip's ScrollViewer aside (`StripScroll.StandAside`) and the panel's own ScrollViewer scrolls. `ScrollPanel`, `PanelTarget` and every Quill-made scroll of the panel described here are deleted: screen run 30 showed that the forwarding still lost 45 to 57 per cent of five fast notches. The run 27 facts - a horizontal-only ScrollViewer turns a vertical notch sideways; Shift+wheel and tilt move the strip - stand.)*
+
+**What screen run 27 saw.** Five plain notches over the Background carousel
+moved it sideways (0 -> 56.5) and left the panel at 0. Over the Grid
+carousel it was 0 -> 43.3 for the carousel and 0 for the panel. This held on
+Plain White, Blueprint and Darkprint. Shift+wheel and the tilt wheel moved
+the carousel only, which is right. A plain wheel over the "Canvas" heading
+scrolled the panel, so the injected wheel was a real vertical wheel.
+
+**Why (from the source and the screen, not traced inside WinUI).** Round 1
+left a plain notch UNHANDLED in `StripScroll.OnWheel` and relied on it
+reaching the panel. But the carousel is itself a horizontal `ScrollViewer`,
+and a ScrollViewer that can only scroll sideways takes a vertical wheel and
+scrolls sideways with it, before the panel ever sees the notch. Its step
+differs from `StripScroll`'s 88 DIP, which fits the ScrollViewer doing it.
+
+**The fix.** With `verticalWheelMovesStrip: false` (Settings' `HRow` only),
+`StripScroll.Horizontal` wraps the strip's content in a transparent,
+hit-testable `Border`, the catcher. A wheel event starts at the element
+under the pointer and bubbles up, so the catcher sees a notch before the
+strip's ScrollViewer does. Its handler is added with `handledEventsToo`.
+- **A plain notch** (vertical, no Shift; `WheelRoute.PanelTakes`) is given to
+  the panel. The handler finds the nearest ancestor `ScrollViewer` that
+  scrolls vertically (Settings' own panel scroller) and calls `ChangeView`
+  to `WheelRoute.PanelTarget`, which is 48 DIP a notch, clamped to the
+  panel's range. It then marks the notch handled, so the strip does not move,
+  even at the panel's end. *(Round 3, 59.28: each notch was measured from the
+  panel's LIVE offset while an animated `ChangeView` was still moving it, so
+  fast notches under-scrolled - the round 2 review's finding. A notch is now
+  measured from the target in flight.)*
+- **The strip-level handler** still runs for the same event. A plain notch
+  the catcher did NOT see (the pointer on the scroller's own template,
+  outside its content) scrolls the panel from there. A notch the catcher saw
+  carries its timestamp and is not scrolled twice.
+- **Shift+wheel and tilt** are unchanged: `WheelRoute.StripTarget`, 88 DIP a
+  notch.
+- **The Brushes and Objects strips** keep §10.5 item 25's behaviour.
+
+`tools/PlacementProof` part B2 runs 36 notches through a MODEL of that
+routing. Each plain notch scrolls the panel once and never the carousel;
+Shift and tilt move the carousel only. Its controls:
+- `WHEELR1` (round 1: no catcher, left unhandled, the strip's ScrollViewer
+  turning the notch) exits 1 with exactly run 27's symptom: the strip moved
+  and the panel did not;
+- `WHEEL` (Settings strips taking the plain wheel) exits 1.
+
+**Not established:** whether a handled wheel at the catcher stops WinUI's
+ScrollViewer from scrolling. That rests on the control's own wheel handling
+respecting `Handled`, which is read, not seen. Also not established: whether
+48 DIP a notch feels like the panel's own step (not measured against WinUI).
+Both need the screen.
+
+### 59.14 Image repaint retries: slower, never given up, logged once (TODO 8.23, item 10)
+
+Round 1 retried a failed repaint every 100 ms and GAVE UP after 20 attempts,
+about 2 s (`BitmapLoadGate.MaxRepaintRetries`). After that the image waited
+for an unrelated repaint, and each attempt appended a line to `crash.log`,
+about 21 in all. Now:
+- `BitmapLoadGate.RetryDelayMs` is 100 ms (`FastRetryMs`) for the first 20
+  failures (`FastRetries`) and 1000 ms (`SlowRetryMs`) after that, for as
+  long as the repaint is owed. It never gives up.
+- `RepaintFailed()` returns true only for the FIRST failure of a run.
+  `InkSurface.RepaintIfOwed` writes its `crash.log` line only then: "image
+  repaint deferred (retrying until drawn; logged once)" with the HRESULT.
+  A repaint that goes through ends the run, and a later run logs once more.
+- `InkSurface.ScheduleRepaintRetry` re-arms one one-shot timer at the gate's
+  current delay.
+- A tick that finds the control not ready (no device, or out of the tree)
+  does not re-arm. `OnCanvasDeviceReady`, which runs on `CreateResources` and
+  `Loaded`, pays the debt when the control is ready again, as before. So no
+  timer ticks against a control that is gone.
+
+`tools/BitmapGateProof`, 38 checks from fresh output:
+- A7: `Invalidate` fails for 4.9 s and nothing else repaints. The image is
+  drawn within one slow interval of `Invalidate` working again (the harness
+  requires it by 4900 + 1000 + 100 ms). A7b holds the attempts to at most 22
+  in the first 2.25 s and about one a second after that; A7c requires ONE
+  log line.
+- A8: two separate runs of failures give two log lines.
+- B11 and B12 check the gate's own answers.
+
+The new control `GIVEUP` restates round 1's policy in the simulation and
+exits 1: the image is never drawn, with 21 log lines. `LAUNCH` still exits 1.
+The simulation is a model of Win2D, as 59.6 says. Screen run 27's launch
+drew the image at once with no `crash.log`, so this path has not run on
+screen and cannot be provoked there on purpose.
+
+### 59.15 Recorded, not changed (item 11)
+
+- **The status pill draws over the Notebooks gallery.** `StatusPlate` is
+  `Canvas.ZIndex` 66 (59.1) in the same grid as `GalleryPanel`, which sets no
+  ZIndex. A message shown while the gallery is open is drawn over the
+  gallery's bottom-left corner. This comes from reading and the review; it
+  was not measured on screen.
+- **A pinned pane that overlaps the chrome or another pane is still moved.**
+  `PanelPlacement.Place` keeps a pane where the user dropped it only when
+  that spot is clear of EVERYTHING (the dial, the chrome clusters and the
+  other panes). The owner's ruling (59.2) moves a moved pane only when it
+  would sit under the dial. The ruling and the code differ; the owner
+  decides.
+- **`RtfPlainText` drops words inside `\shptxt` and `\mmath`.** It skips
+  every `{\*...}` destination (59.5). RichEdit keeps the text of a text box
+  inside a drawing shape under `\shpinst ... \shptxt`, and an equation under
+  `\mmath`, both inside such destinations. Those words are therefore missing
+  from gallery cards, search, the Markdown export and the AI page context.
+- **Where the double-paste confirmation came from.** The owner confirmed
+  that one Ctrl+V pasted twice with a REAL keyboard, in chat on 2026-09-26.
+  Screen run 26 had only injected input. The confirmation is the owner's
+  report in conversation, not a screen-run measurement. Screen run 27's
+  Ctrl+V and Ctrl+Shift+V results (59.10) are also injected input.
+
+### 59.16 Corrections to 59.1 to 59.9
+
+Each is also marked where it stands, in italics *(59.19: the markers at
+59.3's part B sentence, 59.3.2, 59.7's scratch scripts and 59.7's pin counts
+were missing when this was written, as the round 2 review found; they are
+in place now. 59.29: checked by script, item by item - the 59.4 attribution
+was still unmarked, and is marked now)*:
+- **59.2:** "every pane's content keeps a 16 DIP right gutter" was true, and
+  the gutter clipped every row on screen (59.12).
+- **59.3:** "a plain wheel is left unhandled for the panel's own scroller"
+  was wrong on screen (59.13).
+- **59.4:**
+  - an image with a box focused became a canvas object even when the
+    clipboard also held text; text now wins (59.10);
+  - the markdown test is no longer round 0's (59.10);
+  - Ctrl+Shift+V's double was confirmed on screen and fixed (59.10);
+  - the owner's confirmation is attributed (59.15).
+- **59.6 and 59.9:** "retried ... at most 20 times" and "within about 2 s of
+  retries" are replaced by 59.14.
+- **59.3.2 and 59.7** named `scratchpad/stage1/*.sh` and
+  `scratchpad/stage2/*.sh` as the way the harnesses were run. Those 17
+  scratch files had been committed into the repository by `b276f60` and
+  `ff5563d`. They were removed from it in `6264d2b`, with copies kept
+  outside the repository, and the harness project files now state the
+  fresh-build command instead.
+- **59.3 and 59.7** called the pin counts ("16 source pins", "8 source pins")
+  and "part B checks the wheel decision" as if they guarded the wiring. The
+  pins were partly comment-blind, and part B checks a model (59.11).
+- **58.12** heading and 58.12.1 title, and `tools/LayerRoundTrip`
+  section 29's header, now say what a pin is (59.11).
+
+### 59.17 Build and harnesses (round 2)
+
+Quill was built after deleting `src/Quill/bin/x64` and `src/Quill/obj/x64`:
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64
+--no-incremental` gave 0 warnings and 0 errors, and `Quill.exe` was present.
+
+Every harness under `tools/` was built from deleted `bin`/`obj` and run from
+that output, from a script kept OUTSIDE the repository. A build failure exits
+2 and prints BUILD FAILED, so it can never be read as a failed check. All
+fourteen exited 0:
+- LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip, TextColourRoundTrip,
+  TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof, PaperProof,
+  SeatProof, TrimEngineProof;
+- PlacementProof;
+- PasteProof: 1824 scenarios, 130 checks;
+- BitmapGateProof: 38 checks.
+
+All fifteen negative controls built and exited 1:
+- `PanelProof`: `STATUS`, `SETTINGS`;
+- `PlacementProof`: `DIAL`, `WHEEL`, `WHEELR1`, `CLIP`;
+- `PasteProof`: `PASTE`, `MARKDOWN`, `CARD`, `PLAINDOUBLE`, `BITMAPWINS`,
+  `RICHLOST`, `LOOSEMD`;
+- `BitmapGateProof`: `LAUNCH`, `GIVEUP`.
+
+### 59.18 WHAT IS NOT ESTABLISHED (round 2), and the short screen recheck
+
+Quill was not launched for round 2. The screen run is the wiring gate: it is
+what caught 59.12 and 59.13 after every pin, harness and review had passed
+them. What only the screen can settle:
+- **Paste:**
+  - that one Ctrl+Shift+V now inserts once, and whether the box raises its
+    `Paste` event for it (if it pastes WITHOUT the event, the double stays -
+    59.10);
+  - that `#` goes in unconverted, in the box's own formatting;
+  - that genuine markdown converts and what is typed after it keeps the
+    caret's look;
+  - that an RTF clipboard keeps its formatting;
+  - that text + bitmap puts the text in a focused box and no image on the
+    page.
+- **Layers:** that the caption wraps with ragged line ends inside the pane,
+  the switches are whole, a thumb at 100% is whole and draggable, and the
+  scrollbar still sits right of the thumbs. The same for Precision.
+- **Settings:** that a plain wheel over either carousel scrolls the panel and
+  not the carousel, and that Shift+wheel and tilt still move the carousel.
+- **8.23's retry path:** not provokable on screen; it rests on the model.
+
+The short recheck (window 1700x1180 px and one 700x480 DIP launch, scratch
+libraries, run 27's seeds and helpers):
+*(Owner's ruling 2026-09-28, recorded in 59.19: screen checks run with the
+window MAXIMIZED, as Quill opens by default - not a fixed 1700x1180 window
+and not true full screen; a smaller window only as an extra where an item is
+about small windows. Screen run 28 ran item 1 only (59.19).)*
+1. **Ctrl+Shift+V** (item 3). Focus run 27's TRIM box, clipboard `y`, one
+   Ctrl+Shift+V by run 27's chord method: the box gains exactly one `y`,
+   read back through UIA and in the saved JSON. Repeat with a Ctrl+V control.
+2. **Lone `#`** (item 4). Clipboard `#`, one Ctrl+V: `#` appears once, with
+   no "Markdown pasted" status. The saved RTF keeps the box's
+   `\cf1\f0\fs24` around it (no `\cf0\fs32`). Then paste `x`: it is in the
+   same run.
+3. **Genuine markdown** (item 4). The clipboard's plain text is `# Title`,
+   a line break, `- one`: a heading and a bullet appear. Then paste plain
+   `z`: it is in the box's body formatting, not 20 pt bold.
+   *(59.19: predicted to FAIL on 3829eaf - the last line had no bullet on
+   the engine. Superseded by 59.26's plan.)*
+4. **Rich over markdown** (item 2). Set RTF plus plain text `# Heading`
+   through `System.Windows.Forms.DataObject`, with `SetData(Rtf)` and
+   `SetText`, then Ctrl+V: the RTF's own formatting arrives, and there is no
+   "Markdown pasted" status. The same with HTML plus the plain `**b**`: the
+   words go in without the stars converted and no status.
+5. **Text over bitmap** (item 1). A `DataObject` with `SetText("A1<TAB>B1")`
+   and `SetImage(a 4x4 bitmap)`, Ctrl+V into the focused box: the text
+   arrives, and the page gains no image (the page's shape count in the saved
+   JSON is unchanged). Then with no box focused, Ctrl+V: one canvas image.
+   *(59.19: predicted to FAIL on 3829eaf - `Paste(0)` put a picture in the
+   box. Screen run 28 stopped after item 1 and never ran it.)*
+6. **Layers clip** (item 6). Page R1H, Layers open. The caption's right edge
+   is ragged (`edge.py`: the rightmost caption pixels differ from row to
+   row, not all at x 1282). The Z/H/V switches are whole (UIA rect width
+   equals the drawn width). A thumb at 100% is fully visible, and a drag
+   from it changes the value. Open Precision and check the same.
+7. **Settings wheel** (item 7). Settings > Workspace. Five plain notches over
+   the Background carousel: the panel's vertical scroll increases, and the
+   carousel's horizontal scroll stays where it was. The same over Grid.
+   Shift+wheel and tilt over the carousel: the carousel moves and the panel
+   does not.
+8. **Clipboard hygiene.** Save and restore the user's clipboard as run 27
+   did. Keep guard.ps1 MATCH before and after, and no real library touched.
+
+### 59.19 Paste, round 3: what the engine showed (TODO 8.20, 8.25, 8.26) — 2026-09-28
+
+**The evidence this round starts from.**
+- **The round 2 review's headless engine probe** (outside the repository,
+  `scratchpad/sk27r2/probe`). It loads the `WinUIEdit.dll` Quill ships
+  (sha `758F8A13FB4B9EE2`, byte-identical to Quill's build output) in a
+  message-only window, as `tools/TrimEngineProof` does, and hands data
+  objects straight to `IRichEditOle::ImportDataObject` - never the system
+  clipboard. It showed two round 2 claims false on the engine:
+  - `Selection.Paste(0)` - RichEdit's best-format paste - puts a PICTURE in
+    the box when the clipboard holds text and a bitmap but no RTF (an Excel
+    range as other apps put it; HTML + text + a bitmap too). The text is
+    lost. RTF + text + bitmap keeps the text.
+  - converted markdown's LAST line loses its paragraph format: `- only` is
+    never a bullet, `# Title` newline `- one` gives no bullet, and `- a`
+    newline `- b` pasted at the end of a line turns the USER's line into
+    the first bullet. This dates from round 1 (lines separated by `\par`).
+  - `tools/PasteProof` had modelled `Paste(0)` as "the text went in", which
+    is how round 2 passed 1824 scenarios.
+- **Screen run 28** (2026-09-28, `vp28/RUN-LOG.md`, build 3829eaf) was CUT
+  SHORT after its first item when the owner came back. One Ctrl+Shift+V
+  inserted exactly one `y`, in the box's colour and size. The caret jump
+  (`alpha ynotes`) and the window maximizing seen there were the owner's
+  own clicks, confirmed in chat. One attempt, no Ctrl+V control; items 2
+  to 12 were never run, so nothing else is established on screen.
+
+**The owner's rulings (2026-09-28, binding):**
+- fix the older bugs too: Quill recognises its OWN canvas copy and pastes it
+  back as editable ink and shapes, a picture from another app still pastes
+  as a picture; the canvas menu remembers which box was focused when it
+  opened;
+- a markdown block pasted mid-line goes on its own lines: the block starts
+  on a new line, every pasted line keeps its heading or bullet (the last
+  included), text after the caret moves to a line below, the user's own
+  line is never turned into a bullet;
+- HTML + real markdown (VS Code) is converted as if plain text; RTF always
+  keeps its own formatting;
+- obvious fixes: text + bitmap with no RTF pastes the TEXT; a pending Text
+  caret also takes text over a picture; plain paste does not overwrite in
+  overtype; guards against a second paste being added back;
+- screen checks run MAXIMIZED, the way Quill opens by default.
+
+*(Marked here in 59.29: two rulings of the same day are missing from this
+list - every pane gets a solid panel colour, an opaque plate so nothing on the
+page shows through (59.27), and, among the obvious fixes, fast Settings wheel
+notches add up (59.28). Every ruling above and these two are the owner's,
+given in chat on 2026-09-28, and recorded in the rulings file of that day.)*
+
+### 59.20 One inserter, measured on the engine (A0, A1, A2, A7)
+
+**Quill no longer calls `Selection.Paste`.** The new
+`src/Quill/Services/BoxPaste.cs` is the one place clipboard text goes into a
+box. `MainWindow.PasteTextIntoBoxAsync` reads the clipboard's text (and its
+RTF when `ClipboardShape.HasRtf`), asks `PasteRoute.ForText` which kind of
+insert it is, and calls `BoxPaste.Insert` once with `box.Document`. Like
+`TextTrim`, the file uses `RichEditTextDocument` and nothing else of WinUI,
+so a harness compiles it unchanged.
+
+| clipboard | `ForText` | how `BoxPaste` inserts it |
+|---|---|---|
+| any, with the plain chord or the menu's Paste as plain text | `PlainText` | the words, `SetText(None)` at the selection, then the caret after them |
+| RTF (Word, Excel, a browser that writes RTF), with or without a bitmap | `Rtf` | `SetText(FormatRtf, clipboard RTF)` - its own formatting |
+| text with a real markdown shape, bare or with HTML beside it (VS Code) | `Markdown` | `MarkdownRtf.Convert`, a block on lines of its own (59.21) |
+| anything else: words, words + bitmap, words + HTML | `Text` | the words in the box's own format at the caret, `SetText(None)` |
+
+- `SetText`, never `TypeText`: typing is subject to overtype, so the old
+  plain paste turned `abcdef` into `abcXYf` in overtype mode (the probe's
+  T6c). Line breaks become one paragraph mark each (`PasteRoute.ForTyping`).
+- "Inserted" is known only after `SetText` returns. A failed RTF or
+  markdown insert falls back to the words ONCE, only when nothing went in.
+  *(59.33, round 4: not for an RTF payload that was not RTF - words offered
+  as RTF went into the box as literal text, and an empty RTF inserted
+  nothing with the outcome `Rtf`, so the words were lost and nothing was
+  said. The RTF path now takes only a payload starting with `{\rtf` that
+  inserts something; otherwise the words, or "Could not paste that text.")*
+  *(Superseded in round 5, 59.38: the engine's rule is `{\rtf1`, not `{\rtf`,
+  and an RTF with no text cannot produce "Could not paste that text." - 59.33
+  and 59.38 say what the RTF path does now.)*
+- The whole paste is one undo group (`BeginUndoGroup`/`EndUndoGroup`).
+  *(59.32, round 4: one undo GROUP, but not always one undo STEP - after a
+  block whose last line is a list item pasted onto an EMPTY line, one Undo
+  gave the text back but left that line an empty bullet, and the next Undo
+  undid the user's previous edit. Fixed and measured at every position.)*
+- The box's own paste (`BoxDefault`) now runs only when the clipboard holds
+  neither text nor a bitmap, so RichEdit's best-format choice can never
+  take a bitmap over text.
+- Round 2's `_selfPaste` is gone with the call it guarded;
+  `PasteRoute.ForBoxPasteEvent` lost its `selfPaste` parameter.
+- The RTF path is RichEdit's own RTF import in effect: for an Excel-like
+  range, a bold word and two paragraphs, `SetText(FormatRtf)` gives the
+  same story and the same first-character format as `ImportDataObject`
+  with the RTF format (PasteEngineProof F2).
+
+**`tools/PasteEngineProof` (new).** It links `BoxPaste.cs`, `MarkdownRtf.cs`
+and `PasteRoute.cs`, runs Quill's real insert against `WinUIEdit.dll`
+(the hash is checked against Quill's build output), and reads back the
+story text, each paragraph's list type, size and bold, character formats,
+the caret, and whether a picture went in. No screen and no clipboard: where
+RichEdit's own paste is compared, a `System.Windows.Forms.DataObject` goes
+straight to `IRichEditOle::ImportDataObject`. Parts:
+- A: the engine is Quill's; the PREMISE - RichEdit's own paste of text +
+  bitmap with no RTF gives a picture and no text;
+- B (A1): text + bitmap, HTML + text + bitmap, two rows + bitmap: the text
+  once, in the box's format, no picture, the caret after it; and into a
+  freshly materialised box (A6);
+- C (A2): HTML + `**b**` converts (bold `b`); HTML + `# Title` newline
+  `- one` gives a heading and a bullet; HTML + words are words in the box's
+  format; RTF whose plain form is `# Heading` keeps its Arial bold; a lone
+  `#` is one `#` in the box's format;
+- D (A3): the blocks, 59.21;
+- E (A7): plain `XY` at 3 of `abcdef` in OVERTYPE gives `abcXYdef`;
+  `L1\r\nL2` gives one mark; plain `# Title` is not converted; plain text +
+  bitmap is the text;
+- F: 960 pastes - ten texts x bitmap or not x HTML or not x plain or not x
+  overtype or not x six carets and selections - each leaving exactly the old
+  story with the words once in place of the selection, no picture, the
+  caret after them; and the RTF comparison above.
+
+What it cannot see: the XAML `RichEditBox` on top of the engine (template,
+focus, key routing), the real clipboard, and `MainWindow`'s glue - that is
+pinned in `tools/PasteProof` part D, and the screen run is the wiring gate.
+
+### 59.21 Markdown blocks on lines of their own (A3)
+
+`MarkdownRtf.HasBlock`: text with a heading or list line is a BLOCK.
+`MarkdownRtf.Convert` now ends EVERY block line with its own `\par` and
+starts it with `\pard\sl300\slmult1` and its own paragraph properties; a
+trailing newline in the clipboard is the last line's own mark, not an extra
+paragraph; a blank line inside a list is a plain empty line (measured, D7;
+round 2's list properties ran on into it, not measured on the engine). Text with inline marks only (`**b**`, a code span) is not a
+block and is separated as before, so one line pasted mid-line stays inline.
+`Convert` now uses `HeadingLevel`/`IsListItem`, the same shape test
+`LooksLikeMarkdown` uses, so `- ` or `# ` with nothing after are no longer
+made into an empty bullet or heading.
+
+`BoxPaste` places a block:
+1. a selection is replaced, as by any paste;
+2. if the caret is not at the start of a paragraph, the ENGINE inserts a
+   paragraph mark there - both halves of the user's line keep the user's
+   own paragraph format, so the user's line is never bulleted;
+3. the block goes in with `SetText(FormatRtf)`;
+4. if the clipboard did not end with a line break, the block's last mark is
+   Quill's: the caret goes before it, at the end of the pasted text; and if
+   nothing followed the caret, the last line takes the place of the empty
+   rest of the line and keeps its own paragraph format (no extra empty
+   paragraph); *(59.32, round 4: round 3 did this by deleting the block's
+   own last mark and then setting the format - a no-op, the engine had
+   already kept it - which broke one-step Undo over an empty line. Now the
+   empty paragraph's mark gets the last line's format FIRST, then the
+   block's mark is deleted; the pasted result is the same.)*
+5. the caret's own character format is put back (round 2's restore), so
+   what is typed next has the box's body format.
+
+Measured on the engine (PasteEngineProof part D), with run 26/27's box A
+(`alpha notes`, Segoe UI 12 pt #282828):
+
+| paste | where | the paragraphs after it |
+|---|---|---|
+| `- only` | empty box | `only` bullet; no paragraph added |
+| `# Title` newline `- one` | empty box | `Title` 20 pt bold, `one` bullet; caret after `one` |
+| `- a` newline `- b` | end of `alpha notes` | `alpha notes` (unchanged, spacing kept), `a` bullet, `b` bullet; no extra paragraph |
+| `- a` newline `- b` | after `alpha ` | `alpha `, `a` bullet, `b` bullet, `notes` - both halves in the box's format |
+| `# Title` newline `- one` | after `alpha ` | `alpha `, heading, bullet, `notes` |
+| `- a` newline `- b` newline | end of `alpha notes` | two bullets, then the empty rest of the line with the caret on it |
+| `- a`, blank, `- b` | empty box | bullet, plain empty line, bullet |
+| `- x` | over the selected `notes` | `alpha `, `x` bullet; `notes` gone |
+| `# Title` | middle of a user's BULLET line | both halves stay bullets; the heading is not one |
+| ``**b** and `c` `` | after `alpha ` | one line `alpha b and cnotes`, `b` bold, `c` Courier New |
+
+In every case the next typed character is 12 pt, not bold, #282828, and one
+Undo gives the box back as it was. (A converted line itself is in
+`MarkdownRtf`'s default size and colour, as in rounds 1 and 2.)
+*(59.32, round 4: "one Undo gives the box back as it was" was FALSE for three
+of the rows above - `- only` into an empty box, `# Title` newline `- one`
+into an empty box, `- a`, blank, `- b` into an empty box - and for any block
+ending in a list line pasted onto an empty line: one Undo restored the text
+but left the line an empty BULLET, and a second Undo undid the user's
+previous edit. Only the mid-line row (D4d) had an undo check, and it
+compared the text only. Fixed in round 4 and measured on the engine at 20
+positions x 9 blocks, text and every paragraph's and character's format:
+PasteEngineProof part G.)*
+
+### 59.22 Quill's own canvas copy pastes back as ink and shapes (A4, TODO 8.25)
+
+**The older bug.** `CopyAccel_Invoked`, `CutAccel_Invoked` and the menu's
+Copy and Cut fill the in-memory canvas clipboard AND put a PNG of the
+selection on the system clipboard for other apps. Every route asked for the
+bitmap before the canvas clipboard, so Quill's own copy came back as a
+picture. (Seen at 3aaa9dc already.)
+
+**Now.**
+- `InkSurface.CopySelection` makes a fresh token each time it fills the
+  canvas clipboard (`CanvasClipboardToken`).
+- `PushSelectionToClipboardAsync` puts beside the PNG a private format,
+  `Quill.CanvasCopy`, carrying `CanvasCopyMark.Payload(token)`. The mark can
+  never cost other apps the PNG (its own `try`). A selection too big to
+  render still gets the mark alone, so the clipboard never goes on holding an
+  older picture a paste would take for this copy. *(59.34, round 4: in round
+  3 only the 0-warning build guarded that branch - `else return;` in place of
+  `else if (!marked) return;` compiled with a CS0219 warning and passed
+  every harness. The decision is now `CanvasCopyMark.ShouldPush`,
+  truth-tabled in PasteProof A18g, and its call is pinned and counted.)*
+- Every image answer lands in `PasteImageAsync`, which reads the mark first
+  (`ClipboardIsOwnCanvasCopyAsync`: a string, bytes in UTF-16 or UTF-8, a
+  stream or a buffer) and asks `CanvasCopyMark.IsOurs(mark, token now)`.
+  Ours: `PasteRoute.ForImage` answers `CanvasClipboard` and the canvas
+  clipboard is pasted where the image would have gone - at the menu's
+  point, or the view centre. Anything else - another app's picture, an
+  OLDER copy's token, another process's token - is a picture, as before.
+- Cut then paste goes the same way.
+- *(59.35, round 4: round 3 left one hole here. The routes themselves fell
+  through to the in-memory canvas clipboard whenever the clipboard held no
+  bitmap, without reading the mark, so text, files or nothing copied AFTER a
+  Quill copy still pasted Quill's old ink, and the PasteProof oracle wrote
+  that in as correct. The owner ruled on 2026-09-29: the canvas clipboard is
+  pasted only for Quill's own current mark, and text is a new box. See
+  59.35.)*
+
+The decision is read after the synchronous routing, in the async image
+path, so the box's `Paste` event still decides before its first await.
+`tools/PasteProof` A18 plays the mark (current, older, another process,
+null, UTF-16, UTF-8); control `OWNCOPY` exits 1. **Not established:** that
+WinUI's `DataPackage` round-trips a custom string format the way the reader
+expects. If it does not, the check answers "not ours" and the copy pastes as
+a picture, as before - never as something else. The screen run decides it.
+
+*(ROUND 8 AND 9 CORRECTION, §59.58, §59.64. The image answer is no longer "the mark is ours, else a picture", read once in `ClipboardIsOwnCanvasCopyAsync` (deleted in round 8). It is `ClipboardFlow.ImageAnswerAsync`: the mark is read on 40, 80, 160 and 320 ms; a mark that was READ with another token is final and is a picture; a mark that STAYS unreadable is BUSY - no ink and no picture, the busy wording; and the shape read before it is retried the same way. Screen run 31 (`b249812`): 8 of 8 pastes of Quill's own fresh copy with the clipboard held 300 ms came back as ink, never a picture; held 2000 ms gave the busy wording and no picture.)*
+
+### 59.23 The canvas menu remembers its box; a pending caret takes text (A5, A6, TODO 8.26)
+
+**A5 (older bug).** `ShowCanvasContextMenu` now records the focused box and
+its selection as the menu OPENS (`MenuBox`). Paste and Paste as plain text
+hand it to `ReclaimMenuBox`, which uses it only while
+`InkSurface.IsLiveTextBox` says it is still on the page (an empty box is
+torn down when it loses the focus), gives it the focus back
+(`Focus(Programmatic)`) and puts its selection back, then routes as a
+focused box (`PasteRoute.MenuBoxFocused`, `ForContextMenu`,
+`ForContextMenuPlain`). Neither item asks the focus at click time. With no
+box focused at open time the canvas routes as before. `tools/PasteProof`
+models the menu this way; control `MENUFOCUS` (the click-time check) exits
+1 with 100 wrong scenarios.
+
+**A6.** `PasteRoute.ForAccelerator` asks for a pending Text caret with text
+BEFORE the bitmap, the same order as a focused box: an Excel range at a
+blinking caret is its text in the new box, not a picture. With neither a box
+nor a caret, a bitmap is still one canvas image. Control `CARETBITMAP`
+exits 1.
+
+### 59.24 Guards against ADDED lines, and the review's green mutants (A8)
+
+The round 2 review applied compiling mutants and found several still green,
+among them additive edits that bring a double paste back. Round 3's guards:
+- **Counts, not only pins** (`tools/PasteProof` part D, `CountIn` over one
+  member's code): `PasteAccel_Invoked` calls `PasteTextIntoBoxAsync` at most
+  once and names neither `LeaveToBox` nor `ActiveTextBox`; in
+  `OnTextBoxPaste` `fresh` and `plain` are each assigned once, with one
+  claim, one text insert and one image paste; `PastePlainTextAccel_Invoked`
+  has one claim, one `fresh`, one insert; `PasteTextIntoBoxAsync` calls
+  `BoxPaste.Insert` exactly once, reads the text once, and has no
+  `Selection.`, `SetText`, `TypeText` or `.Paste(` of its own; nothing in
+  MainWindow calls `Selection.Paste` or names `_selfPaste`; `BoxPaste` has no
+  `.Paste(` or `TypeText(`. *(59.34, round 4: these count LITERAL texts -
+  "`fresh` and `plain` are each assigned once" meant the text `fresh=`
+  occurs once, so a compound `fresh |= plain;` was not seen; an added call
+  of any other name (`PastePlainText(...)` in the accelerator) and an added
+  `box = null;` or `own &= ...` passed too. The round 3 review's W3b, C2g,
+  W12' and N11 were green. Round 4 adds fingerprints: every call in eight
+  paste members counted by name, and each deciding local counted by every
+  mention; all four are red now.)*
+- **Pins** now also read the Shift, Ctrl and Alt lines of
+  `PlainPasteChordHeld`, the bitmap and text reads of `ReadClipboardShape`,
+  the menu's remembered box, the mark and its check, and that the box's
+  `Paste` forward and its subscription are under no `#if` at all (round 2's
+  `SourcePins` drop only `#if false`).
+- **The engine, for the inserter.** `BoxPaste`'s own behaviour - once, in
+  the right place, nothing dropped - is measured by `tools/PasteEngineProof`
+  on the story text, not pinned.
+- **Outside paste:** `tools/PlacementProof` pins `ToolWheel.Disc` (PopOut,
+  on and shown, no `RingIn`) and `Attach(sv, verticalWheelMovesStrip,
+  seen)`; `tools/BitmapGateProof` pins `ok = true` right after `LoadAsync`
+  and counts it once.
+
+**The mutation run** (outside the repository, `scratchpad/sd28/mut.py` and
+`run_mutants.sh`): each mutant applied by exact byte replacement with the
+file's endings measured before and after, Quill built (every one compiled),
+each named harness built from deleted `bin`/`obj` and run, the file restored
+from a sha-checked backup, and `src/` and `tools/` checked against HEAD.
+35 mutants; 34 go red in a harness, 1 stays green:
+
+| mutant | what it does | caught by |
+|---|---|---|
+| C2, C2b | the Ctrl+V accelerator also pastes into the focused box (round 1's double), with and without naming `LeaveToBox` | PasteProof D counts |
+| W2, W4, W5 | the plain chord never read; Shift not read; the bitmap not read | PasteProof D pins |
+| W3 | an ADDED `fresh = true;` in `OnTextBoxPaste` | PasteProof D count |
+| W8, W8b | an ADDED `TypeText` after the insert; an ADDED second `BoxPaste.Insert` | PasteProof D counts |
+| W10 | the box's `Paste` forward under `#if QUILL_NEVER_DEFINED` | PasteProof D (no `#if`); Quill also warns CS0067 |
+| W11, W12 | the box's event not handled (round 1's C3); the menu's plain paste dead | PasteProof D pins |
+| N1, N2 | the menu asks the focus at click time; the menu's Paste not given the box | PasteProof D |
+| N3, N4, N5 | the own-copy check ignored; no mark; a multi-selection copy keeps the old token | PasteProof D |
+| R1 | HTML stops markdown | PasteProof A1 (14 wrong) and PasteEngineProof C1, C2 |
+| R2, R3, R4, R5 | a bitmap before the caret; `ForImage` always an image; the menu box used when gone; any Quill mark counts | PasteProof A1, A18, A19 |
+| E1, E2 | an ADDED insert after the markdown insert; the words inserted after a markdown insert that went in | PasteEngineProof (the story doubled) |
+| E3 | "inserted" with nothing inserted | PasteEngineProof B1 |
+| E4 | the words typed (overtype) | PasteEngineProof E1, F1; PasteProof D |
+| E5, E6 | no line of its own; no merge (an extra paragraph) | PasteEngineProof D |
+| E7, E8 | no caret-format restore; no undo group | PasteEngineProof D*t, D4d |
+| B2, B4 | `Disc` with `RingIn`; `Disc` always null | PlacementProof pins |
+| B8b | the Settings strips' handler takes plain notches (B8's intent) | PlacementProof pin |
+| D2, D2b | `ok = true` removed; an ADDED `ok = true` before the load | BitmapGateProof C1, C2b |
+| **B8 (literal)** | round 1's anchor in `OnWheel`: **still GREEN** | nothing - it is behaviour-neutral on this code (`PanelTakes` returns first), as the review said; no guard added for a change that changes nothing |
+
+W10 was first green in PasteProof (only the 0-warning Quill build caught it,
+CS0067); the `#if` guard was added after the run and W10 re-run red. The E
+mutants are green in PasteProof by design (its part D does not read
+`BoxPaste`'s logic); the engine catches them. **Pins and counts still catch
+deletion, gross edits and added CALLS only - they run nothing and prove no
+wiring. The screen run is the wiring gate.** *(59.34, round 4: "added
+CALLS" overclaimed - round 3's counts caught an added call only of the
+names they counted, and no compound assignment. Round 4's fingerprints
+catch an added call of any name and any added mention of a counted local;
+still nothing that adds neither, and still no wiring.)* Not mutated: `PasteRoute`'s
+round-2 decisions the review already covered (17 red then), and the XAML
+routing itself, which nothing headless can reach.
+
+
+### 59.25 Ctrl+Shift+V: still one insert, and how the next run tells who inserted (A9)
+
+Screen run 28 saw one Ctrl+Shift+V insert one `y` - one attempt, no
+control. Round 3 keeps the plain paste single and closes, by reading, every
+route Quill itself has:
+- each (key, modifiers) pair gets exactly ONE `KeyboardAccelerator` (the
+  first binding wins, `ApplyKeyPreset`), so Ctrl+Shift+V runs
+  `PastePlainTextAccel_Invoked` and not the Ctrl+V accelerator;
+- the only Quill code that inserts on that key is `PastePlainTextAccel_Invoked`
+  and the box's `Paste` event (`OnTextBoxPaste`); both claim the key press
+  through one `PasteOnce`, and both reach the box only through
+  `PasteTextIntoBoxAsync` -> one `BoxPaste.Insert` (counted in PasteProof
+  part D);
+- the pending-caret typing path (`InkSurface.OnCharacterReceived`) drops
+  control characters, so the chord's character (0x16) never types into a
+  new box;
+- Quill no longer calls `Selection.Paste`, so no Quill code can raise the
+  box's `Paste` event a second time.
+
+What reading cannot close is the box's OWN native paste on Ctrl+Shift+V
+without raising `Paste` (59.10). Run 28's single `y` is consistent with
+either Quill's plain insert OR a native paste with the accelerator never
+running; it rules out both inserting. **The next run tells them apart:**
+with an RTF clipboard (a bold `b`, plain text `b`), one Ctrl+Shift+V must
+insert ONE `b`, NOT bold, in the box's own format - a native paste would
+bring the RTF's bold. And with text + a bitmap and no RTF, Ctrl+Shift+V must
+insert the text, no picture.
+
+### 59.26 Build, harnesses, what is not established, and the screen plan (round 3 part A)
+
+Quill was built after deleting `src/Quill/bin/x64` and `src/Quill/obj/x64`:
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64
+--no-incremental` gave 0 warnings and 0 errors, and `Quill.exe` was present.
+Every harness under `tools/` was then built from deleted `bin`/`obj` and run
+from that output, by a script kept OUTSIDE the repository
+(`scratchpad/sd28/run_all.sh`, round 2's with the new harness and controls
+added). A build failure exits 2 and prints BUILD FAILED, so it can never be
+read as a failed check. All fifteen exited 0:
+- LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip, TextColourRoundTrip,
+  TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof, PaperProof,
+  SeatProof, TrimEngineProof, PlacementProof;
+- PasteProof: 1292 scenarios (6 paste keys x 17 clipboard shapes x box,
+  canvas or pending caret x the box's event firing or not x one or two plain
+  accelerator runs x both orders), 0 wrong, 0 with more than one insert,
+  160 checks *(round 4: 1748 scenarios over 23 shapes and 198 checks - the
+  oracle changed, 59.35)*;
+- BitmapGateProof: 39 checks;
+- PasteEngineProof (new): 55 checks, among them 960 pastes in F1 *(round 4:
+  147 checks, 59.36)*.
+
+All twenty-four negative controls built with 0 warnings and exited 1
+*(59.30: not quite - `BitmapGateProof -p:Negative=LAUNCH` builds with ONE
+warning, CS0649 on `Sim.Logs`, in part A's own log as in part B's; it
+compiles and exits 1, so it is still a control. The positive
+`TextColourRoundTrip` build also carries CS0436 warnings for its `Color`
+shim, 139 then and 144 now that `PageTheme.cs` has five more members; Quill
+itself builds with 0)*:
+- `PanelProof`: `STATUS`, `SETTINGS`;
+- `PlacementProof`: `DIAL`, `WHEEL`, `WHEELR1`, `CLIP`;
+- `PasteProof`: `PASTE` (196 wrong, 84 doubles), `MARKDOWN`, `CARD`,
+  `PLAINDOUBLE` (108 wrong, 72 doubles), `BITMAPWINS` (38), `RICHLOST` (14),
+  `LOOSEMD` (14), and new `HTMLMD` (14), `CARETBITMAP` (16), `OWNCOPY` (26),
+  `MENUFOCUS` (100);
+- `BitmapGateProof`: `LAUNCH`, `GIVEUP`;
+- `PasteEngineProof`: `PASTE0` (round 2's `Paste(0)`: a picture in B1, B3,
+  B4, and F1), `LASTLINE` (round 2's conversion and insert: C2 and D1-D9 -
+  no last bullet, the user's line bulleted), `USERLINE` (the block with no
+  line of its own: D1-D9), `OVERTYPE` (round 2's `TypeText`: E1 `abcXYf`,
+  F1), `HTMLMD` (C1, C2).
+
+Line endings were measured in Python before and after every write: every
+file touched is CRLF with no BOM and no lone LF (the new files were written
+CRLF like their siblings). No `sed -i` touched the repository.
+
+**Not changed, recorded:**
+- the canvas menu's Copy and Cut still ask the focus at click time (the same
+  flyout-takes-focus pattern as 8.26); not in this part;
+- an RTF-only clipboard with a bitmap and no plain text in a focused box
+  becomes a canvas image (`ClipboardShape.HasText` is false); every RTF
+  source seen puts plain text beside it;
+- a converted markdown line is in `MarkdownRtf`'s default size and colour,
+  not the box's (as in rounds 1 and 2); only what is typed AFTER it takes the
+  box's body format back.
+
+**WHAT IS NOT ESTABLISHED (round 3 part A).** Quill was not launched. The
+engine harness drives the same `WinUIEdit.dll` but not the XAML
+`RichEditBox`, focus, the key routing or the real clipboard; pins catch
+deletion and gross edits only, and counts catch an added second call
+*(59.34: of a counted name only)*, but
+neither proves wiring - the SCREEN RUN is the wiring gate. Only the screen
+can settle:
+- that the box raises no native paste on Ctrl+Shift+V (59.25's RTF test);
+- that the real clipboard's text + bitmap (SetText + SetImage, where the
+  system synthesises CF_DIB) reaches `BoxPaste` as text;
+- that `DataPackage` round-trips `Quill.CanvasCopy` so Quill's copy comes
+  back as ink (59.22);
+- that the reclaimed box really gets the focus and its selection back after
+  the flyout closes (59.23);
+- that the Insert key puts a `RichEditBox` into overtype at all (if not,
+  A7's case cannot arise on screen, and the engine result stands).
+
+**The screen plan (paste items only).** Build the final commit fresh; a
+scratch library only (QUILL_DATA_FOLDER), run 27's seeds re-seeded before
+each item (`vp26/p2-trim1-seed-library.json`, box A `alpha notes`); guard
+snap/check around every launch; the presence gate before any input; save and
+restore the user's clipboard. **The window MAXIMIZED, as Quill opens by
+default** (seed `WinMaximized`/`StartMaximised` true, or maximize after
+launch; not a fixed 1700x1180 window, not full screen). On this screen that
+is about 1440x850 DIP (2880x1800 px at 200 %, less the taskbar): record the
+real client size at launch, and read every position from UIA at that size.
+*(59.28: measured on 2026-09-28, this PC's taskbar AUTO-HIDES, so the work
+area is the whole 2880x1800 px screen: a maximized client of 1440x900 DIP and
+a canvas of about 1440x865. 59.30's plan supersedes this one and merges it.)*
+Evidence per item: UIA text and caret offset, per-paragraph bullet, size,
+weight and colour (`redit2.ps1`), the saved JSON's RTF and shape/stroke
+counts, and a capture.
+1. **Ctrl+Shift+V (A9).** Caret at the end of `notes`, clipboard `y`, one
+   chord: one `y`. Control: Ctrl+V of `z`: one `z`. Then clipboard RTF bold
+   `b` + text `b`, one Ctrl+Shift+V: ONE `b`, not bold, 12 pt #282828 (a bold
+   `b` means the box pasted natively). Then text `A1<TAB>B1` + a 4x4 bitmap:
+   the text, no picture.
+2. **Text over bitmap (A1).** Text `A1<TAB>B1` + bitmap, no RTF, Ctrl+V into
+   the focused box: the text once, in the box's format, no U+FFFC in UIA and
+   no `\pict` in the saved RTF, the page's shape count unchanged. The same
+   with HTML + text `A1 B1` + bitmap. Then no box focused: exactly one
+   canvas image.
+3. **Pending caret (A6).** Text tool, click empty canvas (a caret, no box),
+   the same text + bitmap, Ctrl+V: a new box holding `A1<TAB>B1`, no image.
+4. **HTML and RTF (A2).** CF_HTML `<b>b</b>` + text `**b**`: a bold `b` and
+   "Markdown pasted as rich text."; CF_HTML + text `plain words`: the words
+   in the box's format, no status; RTF bold + text `# Heading`: the RTF's
+   bold word, no status.
+5. **Blocks (A3).** `# Title` newline `- one` at the end of `alpha notes`:
+   `alpha notes` unchanged, `Title` 20 pt bold, `one` a bullet, caret after
+   `one`; type `q`: 12 pt #282828. Again with the caret after `alpha `:
+   `alpha `, the heading, the bullet, `notes` below, neither half bulleted.
+   `- only` into a new empty box: a bullet. `**b**` after `alpha `: one
+   line. One Ctrl+Z after a block: the box as it was. *(59.32: after
+   `- only` into an empty box this was predicted to FAIL on round 3's code;
+   59.36 replaces the step.)*
+6. **Overtype (A7).** Caret after `alpha`, press Insert, one Ctrl+Shift+V of
+   `XY`: `alphaXY notes`, nothing overwritten; press Insert again. Record
+   whether Insert toggled overtype at all (type one letter before and after).
+7. **Quill's own copy (A4).** Lasso some ink, Ctrl+C, Ctrl+V: the stroke
+   count rises by the copied strokes and no image shape is added; read the
+   clipboard's formats by script: a bitmap AND `Quill.CanvasCopy`. The
+   canvas menu's Paste at a point: the same, at that point. Ctrl+X then
+   Ctrl+V: the same. Then put another app's picture on the clipboard (a 4x4
+   bitmap by script) and Ctrl+V: one image. Copy in Quill, then script a
+   different bitmap: Ctrl+V gives that picture.
+8. **The menu's box (A5).** Box A focused, caret after `alpha`, clipboard
+   `y`; right-click empty canvas, "Paste as plain text": one `y` at the
+   caret, box A focused after (UIA HasKeyboardFocus). Again with "Paste" and
+   `z`: `z` in the box, nothing on the canvas. With no box focused, the
+   menu's Paste of text: "Nothing to paste.", nothing inserted.
+9. **Hygiene.** No `crash.log`; guard MATCH; the user's clipboard restored;
+   Quill closed.
+
+### 59.27 Panes on a solid plate in the panel colour (TODO 8.21, 8.27) — round 3 part B, 2026-09-28
+
+**The ruling.** The owner, in chat on 2026-09-28: "Panes get a solid panel
+colour: an opaque plate in the theme's panel colour behind Layers and every
+other pane; nothing on the page shows through." Screen run 27 had recorded
+why (`vp27/RUN-LOG.md`, 8.21): the pane had no fill, so on page R1H the
+seeded black bar ran straight through the Z row and hid its label
+(`vp27/i2-dock-TR.png`). And no chrome ink reaches 4.5:1 bare on Blueprint
+(59.1), so a bare pane could never meet the status line's floor there.
+
+**What changed.**
+- `CanvasPane` (Layers, Precision, Comments - every pane
+  `ChromeBars.MakePane` builds; Objects is a floating window and already had
+  a panel) paints its root `Grid` with `PageTheme.PaneFill` in `Repaint`,
+  which `ChromeBars.Refresh` runs on every `PageTheme.Changed`. The plate is
+  padded 12 / 8 / 6 / 12 DIP (left, top, right, bottom) with 12 DIP corners,
+  no border and no shadow. The pane keeps its outer width (320 / 340 / 320).
+- New tokens in `PageTheme`, each resolved against the plate:
+  `PaneFill` = `Panel` at alpha 255 (the colour Settings, the mode bar and the
+  status line already stand on); `PaneInk` = `LegibleOn(OnPanel, 4.5,
+  PaneFill)` for titles, headings, labels, switch and chip labels;
+  `PaneCaption` = `OnPanelCaption`; `PaneLink` = `PanelLink` (no pane draws a
+  link today); `PaneRule` = `PanelOutline`; `PaneIsDark` = `PanelIsDark`.
+- `ChromeUi`'s build-time scope is now the PANE scope (`ChromeUi.PaneInk()`):
+  inside it `Ink`, `Dim`, `Hairline` and `IsDark` hand out the pane tokens.
+  It replaces 2.1's on-page scope, whose only consumer was `CanvasPane`.
+  `PageTheme.OnPage` / `OnPageMuted` stay: `SelectionChrome` draws with them
+  on the page.
+- The stock Sliders (Layers' opacity, Precision's spacing and units per inch)
+  take their element theme from `PaneIsDark`, the plate, not the page.
+- The content is laid out narrower by the padding:
+  `PanelPlacement.PaneContentWidth(width, gutter, CanvasPane.PlateInsetX)` -
+  Layers 286, Precision 306, Comments 286 DIP (round 2: 304 / 324 / 304).
+- **TODO 8.27 (older, predates this branch):** the Comments pane faded its
+  words with `Opacity` - the Open/Resolved mark at 0.6 and a comment's text
+  at 0.78 (open) or 0.4 (resolved), on an ink that already sat near 4.5:1.
+  No word in a pane carries an `Opacity` now: an open comment reads in the row
+  ink, a resolved one in the caption ink, and the mark says which.
+
+**Measured (`tools/PanelProof` section 15).** Nine papers plus Quill's
+default page `#FAF9F5`, x the dark app theme, the light app theme and
+ThemeSource Page (identical rows: the plate follows the page), x 7 accents
+for the link. What the words stand on is the plate composited over the page,
+over `#000000` and over `#FFFFFF` drawn under the pane; being opaque, it is
+the plate each time.
+
+| page | plate | row ink | ratio | caption | ratio |
+|---|---|---|---|---|---|
+| Plain White | `#CACACA` | `#141414` | 11.24:1 | `#555555` | 4.55:1 |
+| Transparent | `#C7C7C7` | `#141414` | 10.90:1 | `#535353` | 4.55:1 |
+| Crumpled | `#C6C5C2` | `#141414` | 10.67:1 | `#535251` | 4.52:1 |
+| Lightweight | `#C8C7C5` | `#141414` | 10.91:1 | `#545352` | 4.54:1 |
+| Heavyweight | `#C4C2BF` | `#141414` | 10.37:1 | `#51504F` | 4.53:1 |
+| Rippled | `#C7C6C4` | `#141414` | 10.79:1 | `#535352` | 4.51:1 |
+| Blueprint | `#8CA4B8` | `#141414` | 7.12:1 | `#33393E` | 4.52:1 |
+| Brown Paper | `#B1A091` | `#141414` | 7.29:1 | `#3E3935` | 4.51:1 |
+| Darkprint | `#404143` | `#F2F2F2` | 9.13:1 | `#ACADAD` | 4.54:1 |
+| default `#FAF9F5` | `#C9C9C8` | `#141414` | 11.12:1 | `#555554` | 4.50:1 |
+
+Worst: row 7.121:1 (Blueprint), caption 4.504:1 (the default page), a chip's
+label on its selected wash or under the pointer 5.567:1 (Blueprint), a link at
+rest and hovered over 7 accents 4.500:1 (Brown Paper, `#788C5D`). Every plate
+is alpha 255 and equal to `PageTheme.Panel`, and the element theme agrees with
+the ink on every row. Not gated: a custom page on a 15-step sRGB lattice gives
+a row floor of 5.37:1 and a caption floor of 4.50:1.
+
+**Negative control** (`-p:Negative=PANE`, compiles with 0 warnings and exits
+1): the pre-fix bare pane - plate alpha 0, `OnPage` and `OnPageMuted` on the
+paper. With ink drawn under the pane, row text falls to 1.12:1 and a caption
+to 1.06:1; even on the paper alone, with nothing drawn, the bare captions
+measure 3.01:1 (Blueprint, Brown Paper) to 4.93:1 and the row ink 3.66:1 on
+Brown Paper (section 10).
+
+**Pins** (section 15; deletion and gross edits only): `Repaint` paints
+`PaneFill` inside the pane scope and themes from `PaneIsDark`; the plate's
+`Background` is assigned exactly once in `CanvasPane`; `Rebuild`
+builds in the pane scope; neither names the old scope or `PageIsDark`;
+`ChromeUi`'s four reads name the pane tokens; `BuildCommentsPanel`,
+`BuildLayersPanel` and `BuildPrecisionPanel` set no `Opacity`. They do not
+prove the plate is drawn: the screen run does.
+
+**Visible changes.**
+- Layers, Precision and Comments stand on a rounded plate in the panel colour
+  (light grey `#CACACA` on Plain White, `#8CA4B8` on Blueprint, `#404143` on
+  Darkprint); ink drawn under a pane no longer shows through it.
+- Their words are the panel's ink: on a light page the same `#141414` as
+  before; on Blueprint and Brown Paper dark ink (`#141414`) replaces the
+  white chrome ink the bare pane used; captions are `OnPanelCaption`.
+- Each pane's content is 18 DIP narrower (the plate's padding) and its
+  natural height 20 DIP taller; captions wrap a little sooner and the sliders
+  are 18 DIP shorter.
+- The whole pane rectangle now takes the pointer: a press between two rows
+  no longer draws on the canvas under the pane.
+- The stock Sliders follow the plate's lightness (on Blueprint and Brown Paper
+  they turn from the dark-theme style to the light-theme style).
+- Comments: an open comment's text is in the row ink (was the caption ink at
+  0.78), a resolved one in the caption ink (was 0.4), and the Open/Resolved
+  mark is caption ink (was the label ink at 0.6).
+
+**Not established.** The plate as drawn (antialiased glyphs measure a little
+under their colour); the WinUI Sliders' own header and track brushes on the
+plate (they come from the element theme, not PageTheme, and are not measured
+here) *(round 6: measured in screen run 29, E3, and fixed - 59.44)*; that the overlay scrollbar still fits the 16 DIP gutter inside the
+plate's 6 DIP right padding. The screen's.
+
+### 59.28 Fast Settings wheel notches add up, and the placement model at the MAXIMIZED size (TODO 8.24, 8.21) — round 3 part B
+
+*(WITHDRAWN as a mechanism, round 8, 59.59: the wheel half of this section - the target in flight, `PanelFrom`, the forget-on-settle rule - is deleted with the forwarding it served, and `tools/PlacementProof` part B3 and the controls `WHEELFAST` and `WHEELSTEP` with it. The placement half (B2's panes at the maximized size, A3) stands.)*
+
+**The wheel (B2).** The round 2 review read `StripScroll.ScrollPanel`: each
+plain notch over a Settings carousel computed the panel's target from the
+LIVE `VerticalOffset` and handed it to an ANIMATED `ChangeView`. A notch that
+lands while that animation is still running reads an offset the panel has
+not finished moving from, asks for nearly the same target again, and five
+fast notches move the panel little more than one. Screen run 27's criterion
+("vertical scroll increases") could not see it; run 28 never reached it.
+- Each notch is now measured from the target of the scroll still in flight:
+  `WheelRoute.PanelFrom(live, pending)` returns the pending target if there is
+  one, else the live offset. `StripScroll` keeps the pending target per panel
+  `ScrollViewer` (a `ConditionalWeakTable`), sets it only when `ChangeView`
+  accepts the new target, and forgets it on the panel's final `ViewChanged`
+  (`IsIntermediate` false: settled at the target, or wherever a scrollbar drag
+  or a key took it) or after `WheelRoute.PendingLifetimeMs` = 1000 ms with no
+  settle event.
+- Shift+wheel and tilt still move the carousel (`WheelRoute.StripTarget`,
+  unchanged; part B passes). The strip's own sideways step still reads its
+  live `HorizontalOffset`: fast Shift/tilt notches may coalesce the same way.
+  Not changed; nothing has been reported against it.
+
+`tools/PlacementProof` part B3 models the animated scroll (30 % of the
+remaining distance per 10 ms frame, settling within half a DIP and then
+raising the final `ViewChanged`) over Workspace's 744 DIP of travel (screen
+run 27: two notches = 12.9 %). Five fast notches (one frame apart) and five
+slow ones (40 frames apart) both end at 240 = 5 x 48; twenty fast notches stop
+at 744; three down then three up return to 0; a notch after a scrollbar drag
+to 100 lands at 148. **Control** `-p:Negative=WHEELFAST` (round 2: from the
+live offset) exits 1: five fast notches end at 105.6, twenty at 321.6. The
+model checks the arithmetic; that WinUI's animation and `ViewChanged` behave
+like it is the screen's.
+*(Round 6, 59.43: screen run 29 showed this model wrong. WinUI raises a final
+`ViewChanged` for an animation that a new `ChangeView` interrupts, which this
+model never did, and the panel's own step is 64.8 DIP a notch, not 48: five
+fast notches over a carousel moved the panel 134 to 260 DIP where the panel's
+own wheel moves it 324.0. The 240 for five fast and five slow notches and
+`WHEELFAST`'s 105.6 above are replaced by 59.43's figures.)*
+
+**The Settings wheel at the maximized size, by reading.** `SettingsWindow`
+creates no `ScrollViewer` of its own and no list control; every carousel is
+`HRow` -> `StripScroll.Horizontal(content, verticalWheelMovesStrip: false)`,
+whose own `ScrollViewer` has `VerticalScrollMode.Disabled`. So the nearest
+ancestor `ScrollViewer` that scrolls vertically is `FloatingWindow._scroller`
+(default vertical mode), and `ScrollPanel` reaches it at any window size. The
+Settings window's height is a fraction of the canvas (`_fracH`), so maximized
+it is taller than in run 27's 548 DIP canvas and Workspace scrolls less far,
+but its content (about 1150 DIP by run 27's figures) still exceeds it on this
+PC's 865 DIP canvas.
+
+**The placement model at the maximized size (B3).** The owner ruled on
+2026-09-28, in chat, that screen checks run with the window MAXIMIZED, as
+Quill opens by default. `tools/PlacementProof`'s hosts had been four guessed
+canvases around run 26's fixed window. They are now DERIVED:
+- Run 27's UIA (200 %): outer window 1700x1180 px at (120,90); client left
+  133 px, so a 6.5 DIP side border; the dial's centre at (418,460) px with the
+  dial at host (142.6,150) DIP puts the canvas 35 DIP below the window's outer
+  top (the caption-less top-bar row); the Layers pane's bottom at 1229 px is
+  host 534.5 = H - 14, so the canvas was 837x548.5 DIP and the bottom border
+  6.5 DIP. A restored window's canvas is (outer W - 13) x (outer H - 41.5).
+- Maximized, the borders fall outside the monitor's work area and the canvas
+  is the work area less the 35 DIP top row (at most; 33 DIP of it is the top
+  bar's buttons and border).
+- **This PC, measured 2026-09-28** (a DPI-aware query of
+  `GetSystemMetrics`, `SPI_GETWORKAREA` and `ABM_GETSTATE`, nothing launched):
+  2880x1800 px at 192 dpi = 1440x900 DIP, and the taskbar AUTO-HIDES (bottom
+  edge, 96 px when shown), so the work area is the whole screen and the
+  maximized canvas about **1440x865 DIP**. With the taskbar shown it would be
+  1440x817.
+- 1920x1080 at 100 %: work 1920x1032 -> canvas 1920x997. At 125 %: 1536x864
+  DIP, work 1536x816 -> 1536x781.
+- The small-window extra, a 1400x960 px window: 700x480 DIP at 200 % ->
+  687x438.5; at 125 % -> 1107x726.5; at 100 % -> 1387x918.5.
+- Pane heights: run 27 measured Layers at 482 DIP (a 22 DIP header over the
+  460 DIP body cap); Precision's 420 and Comments' 300 are still the model's
+  guesses. Each gains the plate's 20 DIP.
+
+Part A now places 864 panes (9 canvases x 2 dial scales x 8 docks x 1 to 3
+panes): 738 clear of the dial, 126 where no position keeps a minimum-height
+pane off it (all in the 700x480 DIP extra, run 26's canvas at touch scale and
+the tiny window), and none under the dial where it could be clear. New part
+A3 opens Layers, Precision and Comments together with the dial at its default
+dock and gates, at every MAXIMIZED canvas, that each pane is whole inside the
+canvas margins, clear of the dial and of the other panes, and at its natural
+height. Expected rectangles (canvas DIP; the chrome clusters' widths are run
+26's, so approximate):
+
+| canvas | Layers | Precision | Comments |
+|---|---|---|---|
+| this PC maximized, 1440x865 | (14,349) 320x502 | (344,411) 340x440 | (344,81) 320x320 |
+| taskbar shown, 1440x817 | (14,301) 320x502 | (344,363) 340x440 | (344,33) 320x320 |
+| 1920x1080 at 100 %, 1920x997 | (14,481) 320x502 | (344,543) 340x440 | (344,213) 320x320 |
+| 1920x1080 at 125 %, 1536x781 | (271,265) 320x502 | (601,327) 340x440 | (951,447) 320x320 |
+| 1400x960 px at 200 %, 687x438.5 | (271,50) 320x374, shortened | overlaps Layers, shortened | overlaps |
+
+At the two small 200 % canvases the three panes cannot stand side by side
+beside the dial, and the solver's documented fallback lets them overlap each
+other (never the dial where it can avoid it); a pane alone is clear there.
+Part D now includes the plate: the content's room is the pane width less the
+padding (18) and the gutter (16); control `-p:Negative=PLATECLIP` (round 2's
+width inside round 3's plate) exits 1, clipped 18 DIP. `CLIP` still exits 1.
+
+**Not established.** Where the panes really land at the maximized size (the
+model's chrome widths are run 26's), whether the top row is 33 or 35 DIP
+maximized, and whether WinUI's `ChangeView` animation and `ViewChanged` follow
+part B3's model. The screen's.
+
+### 59.29 Round 3's records: run 28, the rulings, and the corrections in place
+
+**Screen run 28** (2026-09-28, build 3829eaf, `vp28/RUN-LOG.md`; captures
+`vp28/i1-launch.png`, `i1-front.png`, `i1-focus.png`, `i1-ctrlshiftv.png`)
+was CUT SHORT after its first item when the owner came back to the PC. Its one
+result: with the caret at the end of `notes` in box A, one Ctrl+Shift+V of
+`y` inserted exactly ONE `y`, in the box's colour and size (`\cf1\fs24` in the
+saved RTF). The caret jump seen there (`alpha ynotes`) and the window
+maximizing were the owner's own clicks, confirmed in chat on 2026-09-28 - not
+a bug. The Ctrl+V control was not run, and items 2 to 12 (lone `#`, markdown
+blocks, rich over markdown, text over bitmap, the pane clip, the Settings
+wheel, the canvas menu, the canvas copy, HTML with markdown, overtype) were
+never run: nothing else is established on screen by run 28.
+
+**The rulings of 2026-09-28** - all the owner's, given in chat that day and
+recorded in the rulings file of that date:
+- fix the older bugs too: Quill's OWN canvas copy pastes back as editable ink
+  and shapes, another app's picture still as a picture; the canvas menu
+  remembers the box that was focused when it opened (59.22, 59.23);
+- a markdown block pasted mid-line goes on its own lines, every line keeping
+  its heading or bullet, the user's line never converted (59.21);
+- HTML + real markdown (VS Code) converts; RTF always keeps its own
+  formatting (59.20);
+- panes get a solid panel colour, an opaque plate behind every pane (59.27);
+- obvious fixes, no ruling needed: text + bitmap with no RTF pastes the text;
+  a pending Text caret takes text over a picture; plain paste does not
+  overwrite in overtype; fast Settings wheel notches add up (59.28); guards
+  against a second paste being added back (59.24);
+- screen checks run MAXIMIZED, the way the app opens by default - not true
+  full screen, not a fixed 1700x1180 window; a smaller window only as an
+  extra where an item is about small windows (59.28, 59.30);
+- run 28's caret jump and maximize were the owner's clicks.
+
+**What round 3 changed, both parts.** Part A (59.19 to 59.26, commits
+`347775a` to `c6b94eb`): one inserter (`BoxPaste`) measured on the
+`WinUIEdit.dll` Quill ships; markdown blocks on lines of their own; HTML +
+markdown converts; text over a bitmap; overtype-safe plain paste; Quill's own
+canvas copy (8.25) and the menu's box (8.26); guards that count calls. Part B
+(59.27, 59.28): the pane plate and 8.27, fast wheel notches, the placement
+model re-derived for the maximized window.
+
+**Corrections in place (the round 2 review's 59.16 finding, B4).** 59.16 said
+every correction it lists is marked where it stands, in italics. Round 3 part
+A added the missing markers at 59.3's part B sentence, 59.3.2, and 59.7's
+scratch scripts and pin counts (commit `e7eb290`). Part B checked every item
+in 59.16's list by script: all were marked except the owner's attribution in
+59.4, which had been reworded in place in round 2 without a marker; it is
+marked now. Part B also marked, in italics: 59.2's four placement windows
+(superseded, 59.28), 59.12's content widths (59.27), 59.13's per-notch target
+(59.28), 59.19's list of rulings (two missing), and 59.26's "about 1440x850
+DIP" (measured: 1440x900 client, about 1440x865 canvas), and 59.26's "all
+twenty-four negative controls built with 0 warnings" (LAUNCH has one).
+
+### 59.30 Build, harnesses, what is not established, and the round 3 screen plan (round 3 part B)
+
+Quill was built after deleting `src/Quill/bin/x64` and `src/Quill/obj/x64`:
+`dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64
+--no-incremental` gave 0 warnings and 0 errors, and `Quill.exe` was present.
+Every harness under `tools/` was then built from deleted `bin`/`obj` and run
+from that output, by a script kept OUTSIDE the repository
+(`scratchpad/sd28/b/run_all.sh`, part A's with the three new controls). A
+build failure exits 2 and prints BUILD FAILED, so it can never be read as a
+failed check. All fifteen harnesses exited 0 - part A's included:
+LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip, TextColourRoundTrip,
+TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof (section 15 new),
+PaperProof, SeatProof, TrimEngineProof, PlacementProof (A3, B3 new; A and D
+re-derived), PasteProof (1292 scenarios, 0 wrong, 0 with more than one
+insert, 160 checks), BitmapGateProof (39 checks), PasteEngineProof (55
+checks). All twenty-seven negative controls built - with 0 warnings, except
+`BitmapGateProof -p:Negative=LAUNCH`'s one CS0649, as in part A - and exited
+1: part A's twenty-four
+(59.26) and `PanelProof -p:Negative=PANE`, `PlacementProof
+-p:Negative=PLATECLIP`, `-p:Negative=WHEELFAST`.
+
+**Mutants (part B).** Sixteen compiling mutants, each applied by exact bytes
+with line endings measured before and after, then Quill built (0 warnings,
+0 errors every time), the harness built from deleted `bin`/`obj` and run, the
+file restored from a sha-checked backup and `src`/`tools` checked clean. The
+plate never painted, painted at alpha 200, captions back to `OnPanelMuted`,
+the scope handing out `OnPage`, the build outside the scope, the Comments
+fade put back, the Sliders themed from the page, `PaneIsDark` answering for
+the page, the content width ignoring the plate, the padding removed, the
+notch measured from the live offset, the pending target never set, never
+forgotten, `PanelFrom` ignoring it, and a pending target trusted forever: all
+red (PanelProof or PlacementProof). One went green on the first run: an ADDED
+`_root.Background = null;` after the plate is painted. Section 15 now counts
+the assignments (exactly one), and that mutant is red too. As everywhere in
+section 59: pins and counts catch deletion, gross edits and added calls; they
+do not prove the wiring. *(59.34: "added calls" - of the counted names only,
+in round 3; round 4's fingerprints widen that for eight paste members.)*
+
+Line endings were measured in Python before and after every write: every
+file touched is CRLF with no BOM and no lone LF. No `sed -i` touched the
+repository. Part A's paste code was not changed.
+
+**WHAT IS NOT ESTABLISHED (round 3).** Quill was not launched for round 3.
+Pins catch deletion and gross edits only; the counts catch an added second
+call *(59.34: of a counted name only)*; the models check arithmetic. None of them proves wiring: the SCREEN RUN
+is the wiring gate, and it is what caught 59.12 and 59.13 after every pin,
+harness and review had passed them. Beyond 59.26's list, only the screen can
+settle: that each pane draws its plate and nothing shows through; the
+Sliders' own brushes on it; the scrollbar inside the plate; where the panes
+land at the maximized size; and that fast notches add up under WinUI's own
+animation.
+
+**THE ROUND 3 SCREEN PLAN** (the whole recheck: 59.26's paste items, run 28's
+unrun items 2 to 7 and 9 to 12, and a clean rerun of item 1 with its Ctrl+V
+control; it supersedes 59.18's and 59.26's plans). *(Round 5: superseded in
+turn by 59.40, the whole screen-defects recheck as one ordered list, which
+merges this plan, 59.36's additions and round 5's. Step 10's last sentence and
+item 5 are corrected there.)*
+
+Setup. Build the final commit fresh (0/0). Scratch data only
+(`QUILL_DATA_FOLDER`); `guard.ps1` snap before the first launch and MATCH
+after every close; the presence gate before any input; save the user's
+clipboard first and restore it at the end and before any stop. **The window
+MAXIMIZED**, as Quill opens by default (seed `WinMaximized` true, or maximize
+after launch; not full screen, not 1700x1180). Record the real client and
+canvas size at each launch (expected on this PC: client 2880x1800 px =
+1440x900 DIP, canvas about 1440x865 DIP from about 70 px down; the taskbar
+auto-hides) and read every position from UIA at that size. `vp28` helpers:
+`reseed.py` (paste items re-seed from `vp26/p2-trim1-seed-library.json`, box A
+`alpha notes`, before EACH item - `seed27-v-data` is run 27's end state),
+`clipset.ps1` (text / RTF / CF_HTML / text+bitmap), `redit2.ps1` (caret offset
+and per-paragraph list, size, weight, colour), `fg.ps1` (Quill can open behind
+a full-screen app). Evidence per item: UIA values, the saved JSON (RTF,
+stroke/shape counts), a capture.
+1. **Ctrl+Shift+V, clean rerun (run 28 item 1, A9).** Caret at the end of
+   `notes`, clipboard `y`, one chord: ONE `y` at offset 11 (no clicks between
+   the focus and the chord). Control: Ctrl+V of `z`: one `z`. Then RTF bold
+   `b` + text `b`, one Ctrl+Shift+V: one `b`, NOT bold, 12 pt #282828 (bold
+   means a native paste). Then text `A1<TAB>B1` + a 4x4 bitmap: the text, no
+   picture.
+2. **Lone `#` (run 28 item 2).** Clipboard `#`, Ctrl+V: one `#`, no
+   "Markdown pasted" status, the box's `\cf1\f0\fs24` kept; then `x`: same
+   run.
+3. **Markdown blocks (run 28 item 3, A3).** `# Title` newline `- one` at the
+   end of `alpha notes`: `alpha notes` unchanged, `Title` 20 pt bold, `one` a
+   bullet, caret after `one`; type `q`: 12 pt #282828. With the caret after
+   `alpha `: `alpha `, heading, bullet, `notes` below, neither half bulleted.
+   `- a` newline `- b` at the end of the text, with and without a trailing
+   newline: both bullets, the user's line not. `- only` into an empty box: a
+   bullet. `**b**` after `alpha `: one line. One Ctrl+Z: the box as it was.
+   *(59.32: on round 3's code one Ctrl+Z after `- only` into an empty box was
+   predicted to leave an empty bullet; round 4 fixed it, and 59.36 adds the
+   undo steps to this item.)*
+4. **Rich, HTML and markdown (run 28 items 4 and 11, A2).** RTF bold +
+   text `# Heading`: the RTF's bold word, no status. CF_HTML `<b>b</b>` + text
+   `**b**`: a bold `b` and "Markdown pasted as rich text.". CF_HTML + text
+   `# Title` newline `- one` (VS Code's shape): heading and bullet. CF_HTML +
+   `plain words`: the words in the box's format, no status.
+5. **Text over bitmap (run 28 item 5, A1, A6).** Text `A1<TAB>B1` + bitmap,
+   no RTF, Ctrl+V in the focused box: the text once, no U+FFFC, no `\pict`,
+   the page's shape count unchanged. The same with HTML + text + bitmap. No
+   box focused: exactly one canvas image. At a pending Text caret (Text tool,
+   click empty canvas): a new box holding the text, no image.
+6. **Panes (run 28 item 6, 59.27, 59.28).** Page R1H (`vp26/seed-library.json`),
+   Plain White, dark app theme, maximized. Open Layers: record its UIA rect
+   (expected about (14,349) 320x502 DIP on the canvas, i.e. about 28,768
+   640x1004 px on screen); it is whole on screen, clear of the dial. Sample
+   the plate inside the pane between rows: `#CACACA`, uniform over the seeded
+   black bar (nothing shows through); the Z/H/V labels readable; caption
+   right edge ragged (`edge.py`), switches whole, a 100 % thumb whole and
+   draggable, the scrollbar right of the thumbs and inside the plate. A press
+   between two rows draws nothing. Open Precision and Comments too: all three
+   whole, clear of the dial and of each other. Repeat the plate sample on
+   Blueprint (`#8CA4B8`, dark `#141414` words) and Darkprint (`#404143`,
+   `#F2F2F2` words) and once in the light app theme (identical). Extra: a
+   1400x960 px window - Layers alone whole and clear of the dial.
+7. **Settings wheel (run 28 item 7, 59.28).** Settings > Workspace,
+   maximized. Five plain notches over the Background carousel sent FAST
+   (under 40 ms apart), then five SLOW (400 ms apart) from the same start:
+   the panel's vertical offset rises by about 240 DIP each time (record both;
+   round 2 predicted fast << slow), the carousel's horizontal offset does not
+   move. The same over Grid. Shift+wheel and tilt: the carousel moves, the
+   panel does not.
+8. **Overtype (run 28 item 12, A7).** Caret after `alpha`, Insert, one
+   Ctrl+Shift+V of `XY`: `alphaXY notes`, nothing overwritten; record whether
+   Insert toggled overtype at all (type one letter before and after); leave it
+   off.
+9. **Quill's own copy (run 28 item 10, A4, 8.25).** Lasso seeded ink, Ctrl+C,
+   Ctrl+V: strokes added, no image; the clipboard holds a bitmap AND
+   `Quill.CanvasCopy`. Menu Paste at a point: the same there. Ctrl+X then
+   Ctrl+V: the same. Another app's 4x4 bitmap by script, Ctrl+V: one image.
+10. **The menu's box (run 28 item 9, A5, 8.26).** Box A focused, caret after
+    `alpha`, clipboard `y`, right-click empty canvas, "Paste as plain text":
+    one `y` at the caret, box A focused after. "Paste" with `z`: `z` in the
+    box, nothing on the canvas. No box focused, menu Paste of text: "Nothing
+    to paste.", nothing inserted. *(59.35, round 4: now a NEW box with the text
+    at the click point, by the owner's ruling; "Nothing to paste." is the
+    answer for files or an emptied clipboard. 59.36's step 9b replaces this
+    one.)*
+11. **Hygiene.** No `crash.log`; guard MATCH; the user's clipboard restored;
+    Quill closed.
+
+### 59.31 Paste, round 4: the round 3 review's findings and the owner's ruling (TODO 8.20, 8.25) — 2026-09-29 to 2026-10-03
+
+**The evidence this round starts from.** The round 3 review (verdict
+"holds with caveats", 2026-09-29) reproduced round 3's build and harnesses
+twice from deleted output, then drove round 3's `BoxPaste` against the
+`WinUIEdit.dll` Quill ships in its own headless probe (message-only window,
+no clipboard, no screen), and applied 75 compiling mutants: 64 red, 11
+green. Its findings:
+1. **Major (data safety).** A markdown block whose LAST line is a list item,
+   pasted onto an EMPTY line - an empty box, an empty line inside a box (run
+   27's seed box A at offset 12), the empty second line of a two-line box -
+   came back from one Ctrl+Z with its text gone but the line an empty
+   BULLET; the next Ctrl+Z undid the user's previous edit. Three of 59.21's
+   own table rows were false. PasteEngineProof's only undo check (D4d) was
+   mid-line and compared the text only.
+2. **Minor.** Four compiling ADDED lines passed every harness: `fresh |=
+   plain;` in `OnTextBoxPaste` (brings back Ctrl+Shift+V's `yy` when the
+   accelerator claims first), an added `PastePlainText(new MenuBox(...))` in
+   `PasteAccel_Invoked` (a second paste on Ctrl+V), `box = null;` in
+   `PastePlainText` (the menu's plain paste dead), `own &= ...` in
+   `PasteImageAsync` (A4 undone). 59.24's "added lines are caught" overclaimed.
+3. **Minor.** Unchecked behaviour: where the caret ends after an RTF paste;
+   the canvas menu's canvas-clipboard paste point; whether the merge's
+   `SetClone(own)` did anything; the unrenderable-selection branch of
+   `PushSelectionToClipboardAsync` (only the 0-warning build saw it).
+4. **Minor.** An RTF that is empty or not RTF went in raw (words offered as
+   RTF became literal text) or inserted nothing with the outcome `Rtf` - no
+   fallback to the words, no status.
+5. **Lens B.** After a Quill canvas copy, text copied elsewhere still pasted
+   Quill's OLD ink. Round 3 left it, as a design choice for the owner; the
+   owner ruled on 2026-09-29 (59.35).
+
+Round 4 fixes all five. Quill was not launched: the owner has postponed all
+screen use (2026-09-29). Everything below is headless: a build, harnesses
+that run the shipped decisions and the shipped inserter against the engine,
+source pins and counts, and mutants. **Pins and counts catch deletion, gross
+edits and some added calls; they run nothing. The screen run is the wiring
+gate.** Every claim below is worded to what was actually run.
+
+### 59.32 One Undo gives a block paste back exactly, at every position (item 1)
+
+**Cause, measured.** `BoxPaste.InsertMarkdown`'s merge (the clipboard ends
+without a line break and nothing followed the caret) deleted the block's
+OWN last paragraph mark over the empty paragraph after it and then set the
+last line's paragraph format on the result. That later `SetClone` did
+nothing to the result (the engine had already kept the format), and the
+engine's undo of the deletion put the mark back but left the empty
+paragraph with the block's list format - the bullet that one Ctrl+Z left
+behind. It failed in more places than the review listed: in the scratch
+probe (`scratchpad/sd29/probe`, 21 positions x 10 pastes x 2 undo checks =
+420 checks) round 3's code failed 74, among them the story's FINAL
+paragraph (a new box is only that paragraph), an empty bullet line, a whole
+final line selected, and blocks ending in a heading on the final paragraph.
+
+**The fix.** In the merge, the empty paragraph's mark is given the block's
+last-line paragraph format FIRST (`GetRange(end, end + 1).ParagraphFormat
+.SetClone(own)`, a non-degenerate range over that mark), and only then is
+the block's own mark deleted. What the paste leaves is unchanged (G1 below
+pins the story, the caret and the last line's format at every position);
+what Undo does changes. That `SetClone` is now LIVE, and round 3's was dead
+(59.34).
+
+**Why not the review's candidate (Y4: delete the empty paragraph after the
+block instead).** The engine never deletes the story's FINAL paragraph mark,
+so on the final paragraph (a new box is only that paragraph) that variant
+cannot merge. Mutant `U2` restates it alone: G1 goes red at the eight
+positions where the block lands on the story's final paragraph (a new box,
+seed box A's final paragraph, an empty last line, the end of a user's bullet
+line or of `alpha notes` that is the final paragraph, a whole final line
+selected, Ctrl+A, `second` selected): the paste leaves an extra empty
+paragraph (`only` followed by an empty line), and part I's `- only` and
+`# Title` + bullets into a new box go red as well - 10 of 147 checks. The
+fix below passes all of them.
+
+**Measured on the engine** (`tools/PasteEngineProof` part G). For each
+position the user's edit before the paste deletes `zz` at the caret (state
+S0 to S1), the block is pasted (S1 to S2), then one Undo must give S1
+EXACTLY - the story, every paragraph's list type, list style, indents, line
+spacing and rule, space before/after and alignment, and every character's
+size, weight, italic, font and colour - and a second Undo S0 exactly. 20
+positions: an empty box (an empty line, then the final paragraph); a NEW box
+(only the final paragraph); seed box A's empty line at 12, its last empty
+line and its final paragraph; the empty second line of a two-line box; an
+empty last line after `first`; the end of a user's bullet line (with and
+without a following paragraph); an empty line after a user's bullet; an
+empty BULLET line after a user's bullet (and as the final paragraph); the
+end of `alpha notes` (and as the final paragraph); mid-line; the start of a
+line; the whole line selected (and as the final paragraph); Ctrl+A over seed
+box A; `second` selected as the final paragraph. 9 blocks at each: `- only`,
+`# Title`, `- a` newline `- b`, `# Title` newline `- one`, `- one` newline
+`# Title` (heading last), `- a`, blank, `- b`, `- only` newline (trailing
+LF), `# Title` CRLF `- one` CRLF (trailing CRLF), `- a` CRLF `- b` - list
+last, heading last, with and without a trailing line break.
+- G1: the pasted story is the one 59.21 specified, the caret after the
+  pasted text, the last line its own format (bullet, or a 20 pt heading);
+- G2: one Undo = S1 exactly; G3: a second Undo = S0 exactly;
+- G4: the same two undo checks for inline markdown, words, plain paste and
+  an RTF with a paragraph at all 20 positions (80 pastes).
+
+All 61 G checks pass. Control `-p:Negative=UNDOMERGE` (round 3's merge,
+restated in the harness) exits 1: 14 of 147 checks fail (G2 at 10 positions, G3 at 2, and part I's I2 at 2). The XAML `RichEditBox` runs
+this engine, but its own Ctrl+Z handling was not driven: the screen run
+checks it (59.36). *(Round 5, 59.38: "exactly" means every property
+`PasteEngineProof`'s `Snap` reads - the story, ten paragraph properties and
+five character properties per run. The engine's `LanguageTag` is not read: the
+engine re-detects it nondeterministically on this machine.)*
+
+### 59.33 An RTF that is empty or not RTF (item 4)
+
+`BoxPaste.InsertRtf` now takes a payload only when `PasteRoute.IsRtf` says
+it starts with `{\rtf` (ordinal), and counts it inserted only when the
+engine's selection after `SetText(FormatRtf)` is not empty. Otherwise it
+returns false and `Insert` falls back to the clipboard's plain text once
+(`FellBackToText`), or answers `Nothing` when there is none;
+`PasteTextIntoBoxAsync` now says "Could not paste that text." for EVERY
+`Nothing` (round 3 said it only when there were words). Measured
+(PasteEngineProof part H), at the caret and over a selection: words offered
+as RTF, an empty RTF string and an RTF that holds nothing (`{\rtf1\ansi }`),
+each beside the words `fallback words`: the words once, in the box's
+format, the caret after them, the payload never in the box; each with no
+words: `Nothing`, and the payload never in the box. One engine fact is
+recorded, not hidden: an RTF that holds nothing has already replaced a
+SELECTION when the engine returns, so with no words beside it the selection
+is gone (inside the paste's one undo step) and the status says nothing went
+in; a payload that is not RTF never reaches the engine, so a selection
+stays. Real RTF still goes in as RTF (H3). Control `-p:Negative=RTFRAW`
+(round 3's insert) exits 1: 12 of 147 checks fail (every H1 and H2 case). An RTF that starts with `{\rtf` but is
+malformed (`{\rtf1 unterminated`) is left to RichEdit's own reader, as
+before. Whether a real clipboard can carry such a CF_RTF is the screen's.
+*(Round 5, 59.38: `IsRtf` asks for `{\rtf1`, the six characters the engine
+itself needs. `{\rtf`, `{\rtfx some words`, `{\rtf2 words}` and `{\rtf some code
+in text}` are literal text to the engine, and round 4's `StartsWith("{\rtf")`
+called them RTF; they now fall back to the words. "Left to RichEdit's own
+reader" holds for `{\rtf1...` only. H2's "with no words: `Nothing`" is measured
+on `BoxPaste` directly; the routes never hand an RTF-only clipboard to the
+inserter, so the status "Could not paste that text." is not what an RTF with no
+text produces - 59.38 correction 1.)*
+
+### 59.34 What the checks catch, measured by mutation (items 2 and 3)
+
+**Fingerprints (item 2).** `tools/PasteProof` part D now fingerprints eight
+paste members of `MainWindow` (`PasteAccel_Invoked`,
+`PastePlainTextAccel_Invoked`, `OnTextBoxPaste`, `PastePlainText`,
+`ContextPaste`, `PasteTextIntoBoxAsync`, `PasteImageAsync`,
+`PushSelectionToClipboardAsync`), on the same comment-free, whitespace-free
+code the pins read:
+- **every call counted by name**: each call-shaped token (a name directly
+  before `(`; a keyword run into it, like `await`, is part of the name) is
+  listed and sorted, and the list must equal the one written in the
+  harness. An added call of ANY method - a second paste, a helper that
+  pastes, a `Focus` - is red, and so is a removed one;
+- **each local that decides a paste counted by every mention** (`fresh`,
+  `plain`, `box`, `clip`, `world`, `target`, `done`, `own`, `worldTopLeft`,
+  `marked`, `token`, `cap`, `newBoxAt`, `OtherTextInputFocused`; a substring
+  count, so a longer name containing it counts too): an added assignment of
+  it, plain or compound (`fresh |= plain`, `box = null`, `own &= ...`), and
+  any added read or pass of it, is red.
+
+**What they do NOT catch, plainly:** an edit that adds no call and no
+mention of a counted local - a changed literal, operator or condition
+outside the pinned text, a property read, a field set elsewhere, a change
+inside a callee or in another file - and they run nothing. They are a
+tripwire for edits to these members, not evidence of wiring. The round 3
+wording ("an ADDED second paste is caught"; "counts catch added CALLS") was
+too strong: those counts looked for literal texts such as `fresh=`, so a
+compound assignment, an added call of a name they did not count, and an
+assignment to another variable all passed. Corrected in place in 59.20,
+59.24 and TODO 8.20.
+
+**Item 3.**
+- **The caret after an RTF paste** (the review's E9): PasteEngineProof F3
+  pastes seven RTFs (centred with and without a final `\par`, Word-like
+  paragraphs, a bulleted list with and without a final `\par`, indented, a
+  browser's colour and bold) at the start, middle and end of a line and over
+  a selection (28 pastes), and the caret must be exactly where RichEdit's own
+  RTF paste (`ImportDataObject`) leaves it, with the same story. All 28
+  agree; mutant `E9` (the caret before the text) is red.
+- **The canvas menu's canvas-clipboard paste at the click point** (N5): it is
+  no longer a branch of `ContextPaste`. Since 59.35 the canvas clipboard is
+  pasted only by `PasteImageAsync`, which puts it where the image would have
+  gone: `Surface.PasteCanvasAt(at)` for the menu's click point,
+  `PasteCanvasAtViewCenter` for Ctrl+V. This is a PIN and a COUNT, not a
+  run: PasteProof pins that ternary, counts `PasteCanvasAt` in `ContextPaste`
+  (none) and in the accelerator (none), and mutant `N5` (always the view
+  centre) is red. That the ink lands at the click on screen is the screen
+  run's (59.36).
+- **The merge's `SetClone(own)`** (E4): round 3's was DEAD - removing it
+  changed nothing in any harness case (the review's mutant E4 stayed
+  green; in the scratch probe the merge without it failed the same 74 undo
+  checks as round 3's) - and it is gone. Round 4's `SetClone` before the merge is LIVE: it is what makes one
+  Undo exact (mutant `E4r4` and control `UNDOMERGE`: removing it is red - 14 of 147 checks, the same G2, G3 and I2 failures as `UNDOMERGE`).
+- **The unrenderable selection** (N9): the decision is
+  `CanvasCopyMark.ShouldPush(marked, rendered)` = rendered or marked,
+  truth-tabled in PasteProof A18g; its call is pinned in
+  `PushSelectionToClipboardAsync` and counted by the fingerprint. Mutants
+  `N9c` (the decision) and `N9d` (the wiring) are red in PasteProof, not only
+  in the build (`N9d` also compiles with a CS0219 warning, as in round 3, but no longer depends on it).
+
+**The mutation run** (outside the repository: `scratchpad/sd29/mut.py` and
+`run_mutants.sh`, run in three disposable, byte-identical copies of the
+tracked files so the worktree itself was never mutated). 103 compiling
+mutants: 73 of the round 3 review's 75 by id (the anchors round 4 moved re-cut;
+its E4 and N9 are replaced by E4r4, N9c and N9d), plus round 4's own (item 1's
+merge, item 4's checks, the unrenderable selection, compound-assignment
+variants, and 19 for item 5). Each was applied by exact
+bytes with the file's line endings measured before and after; Quill was built
+for the 48 that touch app code (every one compiled; 0 errors) and each named
+harness was built from deleted `bin`/`obj` and run; the file was restored from
+a sha-checked backup and every tracked file outside `docs/` was hashed against
+the start. **100 go red; 3 stay green, all behaviour-neutral on this code:**
+`B8` (round 1's literal anchor in `StripScroll`, as the round 3 review said),
+`E14` (words inserted with raw CRLF - the engine normalises CRLF itself, so
+`ForTyping` changes nothing the engine shows) and `R12` (the menu's plain
+paste not asking `boxFocused` - the menu offers that item only with a box, and
+`PastePlainText` re-checks it). Of the round 3 review's 11 green mutants: the
+four additive edits (`W3b` `fresh |= plain`, `C2g` a second paste call between
+the pinned lines of `PasteAccel_Invoked`, `W12` `box = null` after
+`ReclaimMenuBox`, `N11` `own &= ...`) are RED, caught by part D's
+fingerprints; `E9` (the caret before the RTF) is red in the engine (F3 and
+I1); `N5` (the menu's canvas-clipboard paste at the view centre) is red by pin
+and count; `N9` (an unrenderable selection) is red in PasteProof; `E4` is
+gone with the dead line; `B8`, `E14`, `R12` are the three above. Every one of the 73
+that was red in the review is still red. The mutants for item 1: `U1` (round 3's
+merge order) and `E4r4` (no preformat) go red in G2/G3/I2 at 10 and 2 positions;
+`U2` is the review's Y4 alone. Pins and counts catch deletion, gross edits and
+some added calls; they run nothing.
+
+### 59.35 Text copied after a Quill copy is a new box, not the old ink (item 5, TODO 8.25) — the owner's ruling of 2026-09-29
+
+**The ruling** ("Stale canvas copy", `RULINGS-2026-09-25.md`): Quill's
+canvas clipboard (old ink and shapes) is pasted ONLY while the system
+clipboard still holds Quill's own CURRENT copy (the `Quill.CanvasCopy` mark
+with the current token). If the clipboard now holds TEXT from elsewhere and
+Ctrl+V, or the canvas menu's Paste, happens on the canvas with no box focused
+and no pending caret, the text lands as a NEW TEXT BOX - at the click point
+for the menu, at the pointer for Ctrl+V (the view centre if the pointer is
+off the page) - created the way the Text tool creates one, in the box's
+default format, markdown converted by the same rules as a box paste, one
+undo step. **Files or an emptied clipboard paste nothing, with the existing
+"Nothing to paste." status: that is the orchestrator's default, not the
+owner's words.** *(Round 5: that status was the MENU's only; Ctrl+V says it too
+since round 5, an orchestrator call, 59.37.)*
+
+**What was wrong.** `PasteRoute.ForAccelerator` and `ForContextMenu` fell
+through to `if (clip.HasCanvasClipboard) return CanvasClipboard` whenever
+there was no bitmap, without reading the mark, and `tools/PasteProof`'s
+oracle wrote that in as correct (shapes "text + canvas clipboard" and
+"canvas clipboard only"). *Round 3's oracle row was wrong, and is corrected:
+text after a Quill copy is a new box, and an old canvas clipboard with files
+or nothing on the clipboard pastes nothing.* The cases 59.22 claims held:
+another app's picture, an older copy's token and another process's token
+pasted as a picture.
+
+**Now** (no box focused, no pending caret; a focused box and a pending
+caret route as before):
+
+| clipboard | Ctrl+V and the canvas menu's Paste |
+|---|---|
+| a bitmap (Quill's own copy has one; so does another app's picture) | `CanvasImage`: `PasteImageAsync` reads the mark's token; ours = the canvas clipboard (editable ink), anything else = a picture. Unchanged. |
+| text (any beside: Quill's old mark, RTF, HTML), no bitmap | a NEW box (`TextIntoNewBox`) |
+| Quill's mark and a canvas clipboard in memory, no bitmap and no text (a selection too large to render) | `CanvasImage`: the token is read; ours pastes the ink, a stale or foreign mark pastes nothing |
+| files, an emptied clipboard, anything else | nothing (`NotMine`; the menu says "Nothing to paste.") *(round 5: Ctrl+V's answer is now `NothingToPaste`, with the same status; the menu's `NotMine` is unchanged, 59.37)* |
+
+- `ClipboardShape` gains `HasCanvasMark` (the private format is present;
+  read synchronously in `ReadClipboardShape`). **No route answers
+  `CanvasClipboard` itself any more** (PasteProof A12f runs every shape x
+  focus x caret x other-control combination): the ink is pasted only through
+  `ForImage`, after the token has been read, and the two dead `case
+  CanvasClipboard` branches in `MainWindow` are gone.
+- **Where the box goes** - `PasteRoute.NewBoxAt(click, pointer, viewCentre)`:
+  the menu passes its click point; Ctrl+V the pointer
+  (`InkSurface.PointerWorld`, null when the pointer has left the canvas),
+  else `InkSurface.ViewCentreWorld`. Pure, A12i; the two call sites are
+  pinned and counted, and mutants `S6` and `S7` (the wrong argument) are red.
+- **How the box is made.** `PasteTextIntoBoxAsync(target, clip, plain,
+  newBoxAt)`: a pending caret is materialised first, as before; otherwise
+  `InkSurface.SpawnTextBoxAt(world)` drops any caret and calls the same
+  `SpawnTextBox` a Text-tool tap and a first typed character use, so the box
+  has the box's default font and size, the remembered text colour and the
+  active layer's key, §58.11 R1 refuses it on a layer that draws nothing, and
+  its creation is one `AddTextAction`. The text then goes in through the one
+  inserter, `BoxPaste.Insert`: markdown converted by the box paste's rules,
+  RTF kept, words in the box's format. **Undo:** the box's creation is one
+  page-history step and the text is one RichEdit undo group (part I, I2:
+  one Undo in the box gives the empty box back exactly), the same two layers
+  a paste at a pending Text caret has had since #5; whether a user sees them
+  as one Ctrl+Z is the screen's (59.36). *(Round 6: the screen said two - run 29 step 16: Ctrl+Z #1 emptied the box, #2 did nothing - and the owner ruled one on 2026-10-05; 59.42.)* With a pending caret at the menu's
+  Paste the text goes in the caret (the inserter prefers it) - an
+  orchestrator default, not a ruling; a failed clipboard read says "Could not
+  paste that text.". *(Round 5, 59.37: now the owner's ruling of 2026-10-04,
+  with the caveat that by reading a mouse right-click dismisses the caret
+  before the menu opens.)* *(Round 6, 59.46: RETIRED by the owner on 2026-10-05. A right-click removes the caret and no keyboard route opens the canvas menu, so the menu's Paste of text is always a new box at the click point.)*
+- **Other controls.** `ForAccelerator` takes `otherInputFocused`
+  (`MainWindow.OtherTextInputFocused`: the focused element is a `TextBox`,
+  `PasswordBox`, `RichEditBox` or `AutoSuggestBox`): Settings, the
+  calculator and the chat paste into themselves, and Ctrl+V's text must not
+  also make a canvas box. Only the NEW route has this guard; an image
+  or Quill's own copy in the same situation routes as it did. *(Round 5,
+  59.37: that was wrong as a design. Every route is now guarded, by one guard
+  ahead of all of them, and the key is no longer marked handled over another
+  control.)*
+- **Measured** (`tools/PasteProof`): the oracle is corrected and the model
+  now plays 23 clipboard shapes (17 in round 3) x 6 keys x 3 focuses x every
+  handler order, 1748 scenarios; A12c-A12i name the ruling's cases; control `-p:Negative=STALECANVAS` (rounds 3 and 4's
+  fall-through, restated) exits 1 (17 of 210 checks fail: 164 of the 1748 scenarios in A1 plus A12c, A12d, A12e and A12f). `tools/PasteEngineProof` part I
+  (I1-I3) pastes eight kinds of text into a NEW box exactly as `SpawnTextBox`
+  leaves it (only the final paragraph, the caret in the box's default
+  format) and checks the story, every paragraph's format, the caret, that no
+  picture went in, that the next typed character has the box's format, and
+  that one Undo gives the empty box back exactly. *(CORRECTED, round 7, 59.54: "exactly as `SpawnTextBox` leaves it" was wrong. Part I's box is a SETTLED engine document - `Lines(true, ("", false))` with the caret's format set - and not a box that has just been built and not yet been through its template, which is what a paste meets in the app (40.5, 46.1). Run 29's 12 pt heading in a new box is what that model could not show (59.42, TODO 8.30). Part I proves what the paste does to a document the engine has settled, and nothing about what the template does first.)*
+
+**Not established** (screen only): that the real `DataPackage` round-trips
+`Quill.CanvasCopy` (so `HasCanvasMark` is true after a Quill copy); that
+`_hover` is the pointer's place when Ctrl+V is pressed; that the new box is
+focused and takes the paste; that Ctrl+V in Settings makes no box; that the
+click point is where the box appears. Not covered, and parked below:
+text + a bitmap from another app with no box (an Excel range) is still a
+PICTURE (59.19's rule, which the ruling does not touch). *(Round 5: the owner
+ruled on 2026-10-04 that it stays the PICTURE with no box and no caret, and
+the text with a box or a caret, 59.37.)*
+
+### 59.36 Build, harnesses, what is not established, and what round 4 adds to the screen plan
+
+**Build and harnesses, from fresh output.** `dotnet build
+src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after
+deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors, `Quill.exe` present. Then
+each harness built from deleted `bin`/`obj` and run, by a script kept outside
+the repository (`scratchpad/sd29/run_all.sh`; a build failure exits 2 and
+prints BUILD FAILED, so it can never be read as a failed check). All fifteen
+exited 0: LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip,
+TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof,
+PaperProof, SeatProof, TrimEngineProof, PlacementProof, BitmapGateProof;
+PasteProof 198 checks, 1748 scenarios (6 paste keys x 23 clipboard shapes x
+focus x the box's event x plain-accelerator runs x both orders), 0 wrong, 0
+with more than one insert; PasteEngineProof 147 checks (round 3: 55; parts F3,
+G, H, I are round 4's). All thirty negative controls built and exited 1
+(none exited 2): round 3's twenty-seven and round 4's `PasteEngineProof
+UNDOMERGE`, `PasteEngineProof RTFRAW` and `PasteProof STALECANVAS`; only
+`BitmapGateProof LAUNCH` warns (its known CS0649). The counts quoted in 59.26
+and 59.30 are round 3's.
+
+Line endings were measured in Python before and after every write: every
+repository file touched is CRLF with no BOM and no lone LF. No `sed -i`
+touched the repository; scratch scripts, the probe and the mutants' disposable
+copies live outside it.
+
+**WHAT IS NOT ESTABLISHED (round 4).** Quill was not launched (screen use
+postponed by the owner, 2026-09-29). The engine harness drives the same
+`WinUIEdit.dll` as the XAML `RichEditBox`, but not the box itself: its own
+Ctrl+Z handling, focus, the key routing and the real clipboard are not
+seen. The fingerprints, pins and counts catch deletion, gross edits, an
+added call of any name and an added mention of a counted local in the
+fingerprinted members; they run nothing and prove no wiring. The SCREEN RUN is
+the wiring gate. 59.26's and 59.30's lists of what only the screen can settle
+all stand; round 4 adds: that one Ctrl+Z in the real box after a block on an
+empty line gives the box back with no bullet, and a second Ctrl+Z the edit
+before; that a real clipboard whose RTF is empty or not RTF pastes the words;
+that the canvas menu's paste of Quill's own copy lands at the click point;
+that text copied after a Quill copy makes a new box at the click point or the
+pointer, with its default format, and that one Ctrl+Z (or two) takes it away.
+*(Round 5, 59.38: "that a real clipboard whose RTF is empty or not RTF pastes
+the words" is narrowed to a clipboard with text AND such an RTF; an RTF-only
+clipboard never reaches the inserter.)*
+
+*(Round 5: the list that follows is superseded by 59.40, which merges it with
+59.30's plan into one ordered list. Step 4a below is wrong in its second half
+- an RTF with no text cannot produce "Could not paste that text." (59.38) - and
+step 9b's last two sentences are widened there: Ctrl+V on files now says
+"Nothing to paste." too, and the other-control guard covers every route.)*
+
+**WHAT ROUND 4 ADDS TO THE SCREEN RECHECK** (59.30's plan stands whole -
+same setup, scratch data only, guard snap/MATCH, the presence gate, the
+user's clipboard saved and restored, the window MAXIMIZED as Quill opens by
+default, positions read from UIA at that size; these steps are added to its
+items, or run after item 10):
+- **3a. Undo after a block (item 1).** Before each paste make ONE earlier
+  edit in the same box: type `zz` at the paste point, select the two
+  letters, Delete. (a) A new empty box (Text tool, click empty canvas, type
+  nothing - the box is only its final paragraph; if an empty box is torn
+  down unfocused, use seed box A's final empty line instead): clipboard
+  `- only`, Ctrl+V: `only`, a bullet. One Ctrl+Z: the box empty and NOT a
+  bullet (list type none on every paragraph, the paragraph count as before).
+  A second Ctrl+Z: `zz` back, nothing else changed. (b) Seed box A, caret on
+  the empty line at offset 12 (the line under `alpha notes`): `- a` newline
+  `- b`, Ctrl+V: two bullets, `alpha notes` untouched; one Ctrl+Z: every
+  paragraph as before (list none, 12 pt #282828); a second: `zz` back. (c)
+  The same with `# Title` newline `- one` on box A's LAST empty line. (d) The
+  same with `- a`, blank, `- b` into an empty box. Evidence: the box's
+  paragraphs after the paste and after each Ctrl+Z, and the saved JSON's RTF
+  after the second Ctrl+Z equal to the seed's.
+- **4a. RTF that is not RTF (item 4).** Put CF_RTF = the bytes `not rtf at
+  all` beside text `fallback words`; caret after `alpha `, Ctrl+V:
+  `fallback words` in the box's format (12 pt #282828), no `not rtf` anywhere
+  in UIA or the saved RTF. Then CF_RTF = an empty string and NO text: Ctrl+V:
+  nothing inserted and the status line says "Could not paste that text.".
+  Record if the system refuses to put such a CF_RTF on the clipboard (then
+  the step is not runnable, not failed).
+- **4b. The caret after RTF (item 3).** CF_RTF bold `b` + ` word` and text
+  `b word`, caret after `alpha `, Ctrl+V, then type `q`: `q` right after
+  `word`, before `notes`.
+- **9a. The menu's point (item 3).** Lasso seeded ink, Ctrl+C; right-click
+  an empty canvas point FAR from the view centre (record it in DIP and the
+  world point), Paste: the new strokes' top-left at that point (from the
+  saved JSON's stroke bounds), not near the view centre.
+- **9b. The ruling (item 5, 59.35).** Lasso seeded ink, Ctrl+C (the clipboard
+  now holds Quill's copy). In another app copy the text `fresh words`. On the
+  canvas, no box focused and no caret, pointer over a known empty spot: Ctrl+V:
+  a new box with `fresh words` at the pointer, in the box's default format,
+  NO ink pasted. Move the pointer off the page (onto the toolbar) and Ctrl+V
+  again: the box at the view centre. Right-click a far empty point, Paste:
+  a box at that point. Markdown `# T` newline `- x` the same way: a heading and
+  a bullet, "Markdown pasted as rich text.". Ctrl+Z once and again; record
+  what each takes away. Then Ctrl+C on ink again, Ctrl+V: ink, no box. Copy
+  a file in Explorer, Ctrl+V and the menu's Paste: nothing is added, the menu
+  says "Nothing to paste.". With the focus in the calculator or a Settings
+  text field, Ctrl+V of text: it pastes there and no canvas box appears.
+
+### 59.37 Paste, round 5: the owner's rulings of 2026-10-04 and two obvious fixes (TODO 8.20, 8.25, 8.26) — 2026-10-04
+
+*(CORRECTED, round 8, 59.58: `Nothing to paste.` on Ctrl+V is for a clipboard that was READ and holds nothing pasteable. A clipboard another program holds is read again on the bounded backoff and, if it stays held, says `Another program is holding the clipboard - try again.`.)*
+
+**Where this round starts.** Round 4 (76d0de0) passed its review "holds with
+caveats" (no blocker, no major): Undo, the fingerprints, the RTF fallback, the
+caret after RTF and the new-box route were reproduced headless, and the review
+left five open questions and four minor findings. The owner answered the
+questions in chat on 2026-10-04 (`RULINGS-2026-09-25.md`, "Paste follow-ups
+(2026-10-04)"). Round 5 is the last fix round before the screen run. Quill was
+not launched and no screen, mouse, keyboard or clipboard was used: everything
+below is a build, harnesses that run the shipped decisions and the shipped
+inserter against the engine, source pins and counts, and mutants. **Pins and
+counts catch deletion, gross edits and some added calls; they run nothing.
+The screen run is the wiring gate.** Every claim is worded to what was run.
+
+**The owner's rulings (the owner, in chat, 2026-10-04).** Recorded here with
+their source; the code already did both, so nothing changed for them.
+1. **A pending Text caret wins over the menu's click point.** Right-click
+   Paste of text while a Text-tool caret is waiting puts the text INTO THE
+   CARET (as Ctrl+V does); no new box at the click. Round 4 had taken this as
+   a default (59.35); it is now the owner's ruling. This closes round 4's
+   open question 1. *(RETIRED by the owner on 2026-10-05, 59.46: run 29 saw a right-click remove the caret (steps 18 and E4), and the Menu key and Shift+F10 opened no canvas menu.)*
+2. **Text + picture on the canvas with no box and no caret is the PICTURE**
+   (an Excel range, an image copied from a browser). Inside a box, or at a
+   caret, the text still wins. This is 59.19's rule, unchanged; it is now the
+   owner's ruling and closes round 4's open question 3.
+3. **The screen is allowed again.** The maximized recheck of the screen
+   defects runs right after round 5 builds and passes review; the owner steps
+   away; Opus runs it (59.40).
+
+*A caveat on ruling 1, found by reading, not a ruling and not run.* A mouse
+right-click is a pointer press, and `InkSurface.OnPointerPressed` begins with
+`CancelPendingText()` ("a fresh press dismisses any blinking caret") before
+the right-button branch. By that reading a right-click dismisses the caret
+before the menu opens, so the menu's Paste then meets no caret and makes a NEW
+box at the click point. The caret can reach the menu's Paste only when the
+menu opens without a press: the Menu key or Shift+F10 (`OnRightTapped` says it
+is raised "with no PointerPressed in front of it at all"). So ruling 1's
+mouse reading cannot hold with the current press handler, and what the ruling
+asks for is true in code only on the keyboard route. Making it true for the
+mouse (not cancelling the caret on a right press, which also starts the
+right-drag lasso) is a NEW design choice: it is **parked**, not guessed
+(open question 1 below). PasteProof's "caret" focus models the state in which
+the caret is still pending when the menu's Paste runs; whether the real menu
+ever gets there with a mouse is the screen's (59.40 step 18). *(Run 29 ran it: with the menu open the caret was gone, so the caveat held and the ruling is retired, 59.46.)*
+
+**The orchestrator's two obvious fixes (calls, not owner's words).**
+
+1. **While ANOTHER text control has the keyboard, Ctrl+V pastes nothing onto
+   the canvas, by any route.** A Settings field, the calculator and the chat
+   paste into themselves. Round 4 had the guard on the new-box route only
+   (59.35's "Other controls" bullet, corrected in place): a picture, or Quill's
+   own ink, copied earlier still went onto the page from inside a Settings
+   field (the accelerator marked the key handled).
+   Now `PasteRoute.ForAccelerator` answers `NotMine` for EVERY clipboard
+   shape - picture, Quill's own ink, text after a Quill copy, a pending
+   caret's text, text + picture, files, nothing - with or without a pending
+   caret, in one guard ahead of every canvas route, so a route added later is
+   covered too. `NotMine` leaves the key unhandled and shows no status: the
+   control pastes. A focused canvas box still owns the key first
+   (`LeaveToBox`); a canvas box that has the focus without being the active box
+   is also "another control" to `OtherTextInputFocused` and so, by reading, is
+   left to its own `Paste` event, which is correct. The menu's Paste is a click on the
+   canvas and is not guarded. **Shift+Insert:** Quill has no accelerator for
+   it. It reaches Quill only through a focused canvas box's `Paste` event
+   (unchanged: the box owns it), or if the user rebinds Paste to it, in which
+   case it is `PasteAccel_Invoked` and the guard applies; a focused Settings
+   field handles its own Shift+Insert and no Quill handler runs.
+2. **Ctrl+V with nothing pasteable says "Nothing to paste."** exactly as the
+   canvas menu does, for the same clipboards: no picture, no text and no
+   Quill mark with a canvas clipboard in memory (files, an emptied clipboard,
+   an RTF with no text). New answer `PasteAction.NothingToPaste`, answered only
+   by `ForAccelerator`, with no box focused and no other control focused; the
+   accelerator marks the key handled and shows the status. The menu's own
+   `NotMine` keeps its status as before. **No other status changes.** A
+   focused box's own paste of an empty clipboard still shows nothing; a stale
+   mark alone is still `CanvasImage` and `PasteImageAsync` says "Clipboard has
+   no image to paste." as before.
+
+**Measured** (`tools/PasteProof`, headless; the model plays every handler of
+each key). The model has two new focuses: "another text control has the
+keyboard" and "a pending caret was left and another control took the
+keyboard"; 5 focuses x 23 clipboard shapes, 2484 scenarios, 0 wrong, 0 with
+more than one insert. The oracle is written by hand: over another control the
+expected result of Ctrl+V, Shift+Insert and Ctrl+Shift+V is nothing at all.
+- A12g: all 64 clipboard shapes x a pending caret or not, through the shipped
+  function and through the harness's `Accel` (which a control replaces):
+  `NotMine` every time. A12g2: the guard is not a blanket - the same shapes
+  with no other control answer something every time. A12g3: the five routes
+  one at a time, by hand. A12h: a focused box still owns the key, and every
+  route is as before with no other control.
+- A12j: Ctrl+V says "Nothing to paste." for exactly the clipboards the menu
+  says it for (512 combinations of shape x caret x other control x box), by an
+  oracle from the shape's own three fields, never with a box focused and never
+  over another control.
+- The model now carries the status: the menu's `NotMine` is "Nothing to
+  paste." in the model and the oracle expects it, so the focused-box menu
+  Paste with nothing a box can take is covered too.
+- Controls, each a compiling restatement that exits 1: `OTHERIMAGE`,
+  `OTHERINK`, `OTHERCARET`, `OTHERNEWBOX` (the guard dropped on ONE route:
+  the picture, Quill's own ink, the pending caret, the new box) and
+  `NOTHINGSTATUS` (Ctrl+V with nothing pasteable shows no status).
+- Part D pins the new `NothingToPaste` case (`Handled = true`,
+  `ShowStatus("Nothing to paste.")`) and the fingerprint of
+  `PasteAccel_Invoked` lists the added `ShowStatus` call. Pins and counts catch
+  deletion, gross edits and some added calls; they run nothing.
+
+**What the screen has to settle** (59.40): that the window accelerator fires
+at all while a Settings field, the calculator or the chat has the keyboard
+(if it does not, the guard is never reached and nothing can paste onto the
+canvas anyway); that the focused control then pastes once into itself; that
+the status line really reads "Nothing to paste." after Ctrl+V on files; and
+what a mouse right-click does to a pending caret (the caveat above).
+
+**uiChanges, as round 5 states them.**
+- Ctrl+V while a Settings field, the calculator or the chat has the keyboard
+  pastes into that control only: no canvas image, no Quill ink, no new box,
+  no status (round 4 guarded only the text route).
+- Ctrl+V on the canvas with nothing pasteable (files, an emptied clipboard,
+  an RTF with no text) and no box or other control focused now shows
+  "Nothing to paste.", as the menu does.
+- An RTF payload the engine reads as literal text pastes the clipboard's words
+  instead (59.38).
+
+### 59.38 An RTF the engine reads as literal text, and round 4's wording corrected (round 5 items 4 and 5)
+
+**The finding** (the round 4 review, minor, real-world likelihood very low).
+Round 4's `PasteRoute.IsRtf` was `StartsWith("{\rtf")`. The payloads `{\rtf`,
+`{\rtfx some words`, `{\rtf2 words}` and `{\rtf some code in text}` pass it, and
+the engine inserts every one of them as LITERAL text: `BoxPaste` reported an
+RTF paste, the raw payload was in the box, and the clipboard's words were
+dropped.
+
+**The engine's rule, measured** (`tools/PasteEngineProof` H4, against the
+`WinUIEdit.dll` Quill ships; no clipboard, no screen). 61 RTF-shaped
+payloads are each handed to `SetText(FormatRtf)` at a caret in a fresh box;
+"literal" means the story grew by exactly the raw payload. 17 are literal and
+44 are parsed. The literal ones: `{\rtf`, `{\rtfx some words`, `{\rtf2 words}`,
+`{\rtf0 hello}`, `{\rtf-1 hello}`, `{\rtf\ansi hello}`, `{\rtf \ansi hello}`,
+`{\rtf some code in text}`, `{\RTF1 hello}`, a leading space, `{ \rtf1 hello}`,
+`{\urtf1 hello}`, `x{\rtf1 hello}`, `not rtf at all`, `{\par hello}`,
+`\rtf1 hello`, and 5000 braces before `\rtf1`. The parsed ones all begin with
+the six characters `{\rtf1`, whatever follows: `{\rtf12 hello}`,
+`{\rtf1x hello}`, an unterminated payload, 5000 braces or 5000 closing
+braces after it, `\bin`, pictures, objects, tables and a lone `\par`. Several
+parsed payloads insert nothing (`{\rtf1}`, `{\rtf1 }`, `{\rtf1\ansi`, a font
+table only, a picture only, `{\rtf1\bin2147483647 x}`); round 4's empty-insert
+check already sent those to the words. That the engine's rule is exactly "the
+six-character prefix `{\rtf1`" is an inference from these 61 payloads, not a
+statement from its source.
+
+**The fix.**
+- `PasteRoute.IsRtf` asks for what the engine asks for: ordinal `{\rtf1`.
+  H4a: for each of the 61 payloads `IsRtf` says "RTF" exactly when the engine
+  parsed it (17 literal, 44 parsed, 0 disagree).
+- `BoxPaste.InsertRtf` reads back what the engine inserted
+  (`Selection.GetText` after `SetText(FormatRtf)`); if the story it put in is
+  the raw payload (`PasteRoute.InsertedAsLiteral`: equal to the payload with
+  its line breaks as the engine stores them, never true for a parsed RTF), it
+  takes that text out again with `SetText(None, "")`, inside the paste's one
+  undo group, and returns false so the words go in. H4b: `InsertedAsLiteral`
+  recognises exactly the 17 literal inserts and none of the 44 parsed ones.
+  **No payload that passes `IsRtf` has been seen to reach this read-back**: it
+  is a second line of defence behind the prefix test, pinned in
+  `tools/PasteProof` part D (a pin, which runs nothing), and its decision is
+  checked on the engine's own results (H4b), but the branch that removes the
+  text has no payload that drives it.
+
+**Measured.**
+- H1 and H2 (PasteEngineProof): the four review payloads join words offered
+  as RTF, an empty RTF and an RTF that holds nothing - 7 payloads, each at the
+  caret and over a selection, each with words (`fallback words` go in once, in
+  the box's format, the caret after them, never the raw payload) and with none
+  (outcome `Nothing`; a payload that is not `{\rtf1` never reaches the engine,
+  so a selection stays; one that is `{\rtf1` and holds nothing has already
+  replaced it). Round 4's check let any payload starting with `{` pass the
+  "raw payload not in the box" test; that exemption is gone.
+- H5: after a fallback, ONE Undo gives the box back and a second Undo undoes
+  the edit before the paste (7 payloads x caret, selection, end = 21 pastes).
+  G4 adds the literal-text RTF to the other kinds of paste at all 20 positions.
+- Real RTF still goes in as RTF with its own formatting (H3).
+- PasteProof A20 (18 payloads, written by hand from the measurement) and A21
+  (`InsertedAsLiteral`, including CRLF and LF payloads).
+- Control `-p:Negative=RTFLITERAL` (round 4's insert restated: a payload that
+  starts `{\rtf` goes to the engine, a literal insert is not noticed) exits 1:
+  17 of 166 checks fail (every H1 and H2 case for the four new payloads).
+  Control `RTFRAW` still exits 1.
+
+**Corrections to round 4's wording (item 5).** Marked in place where they
+stand (59.33, 59.36) and recorded here.
+1. **59.36 step 4a was wrong in its second half.** "CF_RTF = an empty string and
+   NO text: Ctrl+V: nothing inserted and the status line says 'Could not paste
+   that text.'" cannot be produced. The routes send text to the inserter only
+   when `ClipboardShape.HasText`. An RTF-only clipboard (a) in a focused box
+   routes to `BoxDefault` - the box's own paste runs and Quill shows no status;
+   (b) with no box and no other control, `ForAccelerator` answers
+   `NothingToPaste` and the menu says "Nothing to paste." (before round 5 Ctrl+V
+   showed no status there; the menu always did).
+   "Could not paste that text." can appear only when `HasText` was true at the
+   synchronous check but `GetTextAsync` then returned nothing (the clipboard
+   changed in between), which no screen step can arrange. A screen run
+   following 4a as written would have recorded a false FAIL. 59.40 step 9
+   replaces it.
+2. **Round 4's uiChanges bullet** "An RTF that is empty or not RTF pastes the
+   clipboard's plain words, or shows 'Could not paste that text.'" is narrowed
+   to: when the clipboard also carries text, an RTF that is empty or not RTF
+   pastes those words and never the raw payload; an RTF-only clipboard never
+   reaches the inserter. 59.36's list of what only the screen can settle
+   ("that a real clipboard whose RTF is empty or not RTF pastes the words") is
+   narrowed the same way.
+3. **TODO 8.25's "Ctrl+V has never shown a status and still shows none"**
+   (and round 4's "Ctrl+V with nothing to paste still shows no status") was
+   true only of files and an emptied clipboard. `PasteImageAsync` has always
+   shown statuses on Ctrl+V: "Pasted." for Quill's own ink, "Image pasted —
+   drag it with the mouse to move, drag a corner to resize.", "Clipboard has
+   no image to paste." (for instance a stale Quill mark alone) and "Could not
+   paste that image."; the text routes show "Markdown pasted as rich text."
+   and, since round 4, "Could not paste that text.". Round 5 adds "Nothing to
+   paste." for files and an emptied clipboard (59.37). TODO 8.25 now says so.
+4. **The Undo checks do not compare the engine's `LanguageTag`.** What
+   `PasteEngineProof`'s `Snap` reads is the story, ten paragraph properties
+   (list type and style, the three indents, line spacing and rule, space
+   before and after, alignment) and, per run, five character properties (size,
+   bold, italic, font name, colour). "One Undo gives the box back exactly"
+   (59.32, 59.36) means exactly those. The engine's `LanguageTag` is not
+   Quill's and is not read: the round 4 review found it re-detected
+   nondeterministically on this machine (one unloaded sweep had about 12 % of
+   scenarios differ ONLY in `LanguageTag` between the pre-paste state and the
+   Undone state, en-GB, ar-SA and it-IT; four further sweeps without it had no
+   failure). 59.32 carries a marker.
+
+### 59.39 Build, harnesses, mutants, and what is not established (round 5)
+
+**Build and harnesses, from fresh output.** `dotnet build
+src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after
+deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors, `Quill.exe` present.
+Then every harness under `tools/` built from deleted `bin`/`obj` and run, by a
+script kept outside the repository (`scratchpad/sd31/run_all.sh`; a build
+failure exits 2 and prints BUILD FAILED, so it can never be read as a failed
+check). All fifteen exited 0: LayerRoundTrip, CloneRoundTrip, ExportRotRoundTrip,
+TextColourRoundTrip, TextRotRoundTrip, VeilRoundTrip, HandleProof, PanelProof,
+PaperProof, SeatProof, TrimEngineProof, PlacementProof, BitmapGateProof (39
+checks); PasteProof 221 checks (round 4: 198) over 2484 scenarios (round 4:
+1748; 5 focuses x 23 shapes), 0 wrong, 0 with more than one insert;
+PasteEngineProof 166 checks (round 4: 147). All 36 negative controls built and
+exited 1 (none exited 2): round 4's thirty and round 5's `PasteProof OTHERIMAGE`
+(14 checks fail), `OTHERINK` (10), `OTHERCARET` (14), `OTHERNEWBOX` (14),
+`NOTHINGSTATUS` (15) and `PasteEngineProof RTFLITERAL` (17 of 166);
+`RTFRAW` fails 29, `UNDOMERGE` 14 and `STALECANVAS` 19 of 233 (its figure
+moved because the model grew). **Every harness positive was then rebuilt from
+deleted output a second time, last, and exited 0, so `tools/*/bin` holds
+positive builds and no negative control** (round 4's review found the last
+control build left there).
+
+**Mutants.** `scratchpad/sd31/mut.py` re-ran round 4's 103 mutants - nine
+anchors re-cut because the code they sit in changed (`C2f`, `C2e`, `RT4`, `E9`,
+`S1`, `S2`, `S3`, `S3c`, `S4`) - and added 26 of round 5's own: the guard
+dropped on each route alone (4), the guard answering `NothingToPaste` or
+`LeaveToBox`, `NothingToPaste` turned into `NotMine` or answered for a stale
+mark, the accelerator's `NothingToPaste` case without its status, unhandled,
+with the status's words changed, with an added call and removed, the
+other-control test missing `PasswordBox` or `RichEditBox`, `IsRtf` as round 4,
+case-insensitive and "contains", `InsertedAsLiteral` never, always, on the raw
+payload, and accepting an empty insert, the read-back gone, the literal left in
+the box, the prefix test gone, and the selection collapsed before the
+read-back. 129 compiling mutants, run in three disposable byte-identical copies
+of the tracked files (the worktree itself was never mutated; every copy's tree
+hash was identical after every mutant and every backup restored). The 66 that
+touch app code compiled with 0 errors, and the only Quill warnings were the
+expected CS0067 (`W10`) and CS0219 (`N9d`). **126 go red; 3 stay green, the
+same three as round 4, all behaviour-neutral:** `B8`, `E14`, `R12` (59.34). Of
+round 5's own: every guard mutant is red in PasteProof (A12g); the status
+mutants in PasteProof's pin and fingerprint; the `IsRtf` and `InsertedAsLiteral`
+mutants in both PasteProof (A20, A21) and the engine (H1, H2, H4); the
+selection-collapsed mutant (`R5_26`) in the engine only. **Four are red only
+because of a PIN or a pure table, not because anything ran:** `R5_23` (the
+read-back removed), `R5_24` (the literal noticed but left in the box), `R5_20`
+and `R5_21` (the literal decision's variants). The engine does not see the
+read-back branch because no payload that passes `IsRtf` reaches it (59.38): the
+branch is pinned and its decision is checked, but it has never been driven.
+Pins and counts catch deletion, gross edits and some added calls; they run
+nothing.
+
+Line endings were measured in Python before and after every write: every
+repository file touched is CRLF with no BOM and no lone LF. No `sed -i` touched
+the repository; scratch scripts, the engine probes and the mutants' copies
+live outside it. Neither `library.json` nor `%LOCALAPPDATA%\Quill\paint` was
+touched.
+
+**WHAT IS NOT ESTABLISHED (round 5).** Quill was not launched. The engine
+harness drives the same `WinUIEdit.dll` as the XAML `RichEditBox`, but not the
+box itself, its Ctrl+Z, focus, key routing or the real clipboard. Only the
+screen can settle, beyond 59.26's, 59.30's and 59.36's lists: whether the
+window accelerator fires at all while a Settings field, the calculator or the
+chat has the keyboard, and that the control then pastes once into itself; that
+Ctrl+V's status line really reads "Nothing to paste." for files; what a mouse
+right-click does to a pending Text caret (59.37's caveat, parked); and how
+real Word, browser and Excel clipboards look to `IsRtf` (they write
+`{\rtf1`). The engine's RTF rule is an inference from 61 payloads (59.38).
+
+**Parked, not guessed (open questions).**
+1. A mouse right-click dismisses the pending Text caret before the menu opens
+   (by reading), so the owner's ruling "the menu's Paste goes into the caret"
+   holds only for the Menu key or Shift+F10. Should a right press leave the
+   caret alone (it also starts the right-drag lasso)? *(Answered 2026-10-05: no - the ruling is retired, 59.46.)*
+2. An RTF-only clipboard (CF_RTF, no text) pasted into a focused box goes to the
+   box's own paste, outside Quill's RTF guard; with no box it says "Nothing to
+   paste.". Should Quill's inserter take an RTF-only clipboard too? Real
+   Word and browser clipboards always carry text, so this is a scripted
+   clipboard only. *(Answered 2026-10-05: it stays as it is, 59.46.)*
+
+### 59.40 THE WHOLE SCREEN-DEFECTS RECHECK - one ordered list (round 5; supersedes 59.30's plan and 59.36's additions)
+
+*How this list was made.* It merges 59.30's eleven items (which already
+absorbed 59.26's and run 28's unrun items), 59.36's steps 3a, 4a, 4b, 9a and 9b,
+and round 5's additions (59.37, 59.38), in the order the screen agent should run
+them: panes and Settings first (no clipboard), then pastes into a focused box,
+then pastes onto the canvas with no box, then the other-control and
+nothing-to-paste cases. Anything that can no longer happen is dropped or
+corrected, and the corrections are listed at the end. **The agent follows it
+literally: each step names the action and the exact expected result, and where
+a step cannot be run it records WHY and goes on - that is "not runnable", not
+"failed".** Nothing here has been run: Quill was not launched for rounds 3, 4
+or 5. Pins and counts catch deletion, gross edits and some added calls; the
+screen run is the wiring gate. *(Screen run 29 ran steps 1 to 19 and E1 to E4 on
+2026-10-04 and found what 59.41 to 59.45 name; steps 20 and 21 were not run and
+are steps 7 and 8 of 59.48, which is the recheck of what round 6 changed. Step
+18's ruling is retired, 59.46.)*
+
+**SETUP (once).**
+- Build the final commit fresh: delete `src/Quill/bin/x64` and
+  `src/Quill/obj/x64`, then `dotnet build src/Quill/Quill.csproj -c Debug
+  -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors. Record the commit.
+- **Scratch libraries only** (`QUILL_DATA_FOLDER`); never either `library.json`
+  or `%LOCALAPPDATA%\Quill\paint`. `guard.ps1` snap before the first launch and
+  MATCH after every close; the presence gate before any input; save the user's
+  clipboard first and restore it at the end and before any stop.
+- **The window MAXIMIZED**, as Quill opens by default (seed `WinMaximized` true,
+  or maximize after launch; not full screen, not 1700x1180). Record the real
+  client and canvas size at each launch (expected on this PC: client 2880x1800
+  px = 1440x900 DIP, canvas about 1440x865 DIP from about 70 px down; the
+  taskbar auto-hides) and read every position from UIA at that size.
+- Helpers (`vp28`): `reseed.py` (re-seed from `vp26/p2-trim1-seed-library.json`:
+  box A holds `alpha notes`, 12 pt #282828 Segoe UI, `\cf1\f0\fs24`, followed by
+  empty lines - run it before EACH paste step), `clipset.ps1` (text / RTF /
+  CF_HTML / text + bitmap; extend it, or use a few PowerShell lines, for: a 4x4
+  bitmap alone, CF_RTF alone with no text, a file drop, an emptied clipboard),
+  `redit2.ps1` (caret offset and per-paragraph list type, size, weight, colour),
+  `fg.ps1` (Quill can open behind a full-screen app). Evidence per step: UIA
+  values, the status line's text, the saved JSON (RTF, stroke/shape/box/image
+  counts), a capture.
+- **Injected mouse drags leave no ink on this machine.** To put ink on the page
+  use the seeded library's strokes; to select them, click one, or lasso; if a
+  lasso drag selects nothing, run the mid-canvas control first and record it -
+  that is the harness, not the paste.
+- **Status words to read** (status line, by UIA): `Markdown pasted as rich
+  text.`, `Pasted.` (Quill's own ink), `Image pasted — drag it with the mouse to
+  move, drag a corner to resize.` (a picture), `Nothing to paste.`, `Clipboard
+  has no image to paste.`, `Could not paste that text.`. A plain-words paste
+  shows no status.
+- "The page's counts" = strokes, shapes, images, text boxes, from the saved JSON
+  or UIA. "The box's format" = the seed's 12 pt #282828 Segoe UI.
+
+**PART 1 - panes and Settings (no clipboard)**
+
+1. **Panes (59.27, 59.28).** Page R1H (`vp26/seed-library.json`), Plain White,
+   dark app theme, maximized. Open Layers: record its UIA rect (expected about
+   (14,349) 320x502 DIP on the canvas, i.e. about 28,768 640x1004 px on
+   screen); it is whole on screen, clear of the dial. EXPECT: sampled inside the
+   pane between rows the plate is `#CACACA`, uniform over the seeded black bar
+   (nothing shows through); the Z/H/V labels readable; the caption's right edge
+   ragged (`edge.py`), the switches whole, a 100 % thumb whole and draggable,
+   the scrollbar right of the thumbs and inside the plate. A press between two
+   rows draws nothing. Open Precision and Comments too: all three whole, clear
+   of the dial and of each other. Repeat the plate sample on Blueprint
+   (`#8CA4B8`, dark `#141414` words) and Darkprint (`#404143`, `#F2F2F2` words)
+   and once in the light app theme (identical plate colours). Extra, 1400x960 px
+   window (not part of the maximized rule): Layers alone is whole and clear of
+   the dial.
+2. **Settings wheel (59.28).** Settings > Workspace, maximized. Five plain wheel
+   notches over the Background carousel sent FAST (under 40 ms apart), then
+   five SLOW (400 ms apart) from the same start. EXPECT: the panel's vertical
+   offset rises by about 240 DIP each time (record both numbers; round 2 had
+   fast << slow), the carousel's horizontal offset does not move. The same over
+   Grid. Shift+wheel and a tilt wheel: the carousel moves, the panel does not.
+
+**PART 2 - paste into a focused box (re-seed before each step; box A focused,
+caret as stated)**
+
+3. **Ctrl+Shift+V, clean rerun (59.25).** Caret at the end of `notes`,
+   clipboard text `y`, ONE Ctrl+Shift+V (no clicks between the focus and the
+   chord). EXPECT: exactly one `y`, at offset 11. Control: Ctrl+V of `z`: one
+   `z`. Then RTF bold `b` + text `b`, one Ctrl+Shift+V: one `b`, NOT bold, 12 pt
+   #282828 (bold means a native paste). Then text `A1<TAB>B1` + a 4x4 bitmap:
+   the text, no picture. Record whether the box raised its own Paste event or
+   only the accelerator inserted (59.25 says how to tell).
+4. **Lone `#`.** Clipboard `#`, Ctrl+V. EXPECT: one `#`, NO "Markdown pasted"
+   status, the box's `\cf1\f0\fs24` kept; type `x`: the same run.
+5. **Markdown blocks (59.21).** Clipboard `# Title` newline `- one`, caret at the
+   end of `alpha notes`: EXPECT `alpha notes` unchanged, `Title` 20 pt bold,
+   `one` a bullet, the caret after `one`; type `q`: 12 pt #282828. With the
+   caret after `alpha `: `alpha `, the heading, the bullet, `notes` below,
+   neither half bulleted. `- a` newline `- b` at the end of the text, with and
+   without a trailing newline: both bullets, the user's line not. `- only` into
+   an empty box: a bullet. `**b**` after `alpha `: one line, status "Markdown
+   pasted as rich text.". One Ctrl+Z after each: the box as it was.
+6. **Undo after a block (59.32).** Before each paste make ONE earlier edit in
+   the same box: type `zz` at the paste point, select the two letters, Delete.
+   (a) A new empty box (Text tool, click empty canvas, type nothing; if an empty
+   box is torn down unfocused, use seed box A's final empty line instead):
+   clipboard `- only`, Ctrl+V: `only`, a bullet. One Ctrl+Z: EXPECT the box empty
+   and NOT a bullet (list type none on every paragraph, the paragraph count as
+   before). A second Ctrl+Z: `zz` back, nothing else changed. (b) Seed box A,
+   caret on the empty line at offset 12: `- a` newline `- b`, Ctrl+V: two
+   bullets, `alpha notes` untouched; one Ctrl+Z: every paragraph as before (list
+   none, 12 pt #282828); a second: `zz` back. (c) The same with `# Title`
+   newline `- one` on box A's LAST empty line. (d) The same with `- a`, blank,
+   `- b` into an empty box. Evidence: the box's paragraphs after the paste and
+   after each Ctrl+Z, and the saved JSON's RTF after the second Ctrl+Z equal to
+   the seed's. Compare text, list type, size, weight and colour; do NOT compare
+   the language tag (the engine re-detects it; 59.38).
+7. **Rich, HTML and markdown (59.19, 59.20).** RTF bold + text `# Heading`: the
+   RTF's bold word, no status. CF_HTML `<b>b</b>` + text `**b**`: a bold `b` and
+   "Markdown pasted as rich text.". CF_HTML + text `# Title` newline `- one`
+   (VS Code's shape): a heading and a bullet. CF_HTML + `plain words`: the words
+   in the box's format, no status.
+8. **Text over a bitmap, in a box (59.19).** Text `A1<TAB>B1` + a bitmap, no
+   RTF, Ctrl+V in the focused box: EXPECT the text once, no U+FFFC, no `\pict`,
+   the page's image count unchanged. The same with HTML + text + bitmap.
+9. **An RTF that is not RTF (59.33, 59.38).** Caret after `alpha `, clipboard
+   text `fallback words`, then for each CF_RTF below, Ctrl+V; re-seed between:
+   `not rtf at all`; an empty string; `{\rtf some code in text}`;
+   `{\rtfx some words`; `{\rtf2 words}`; and, as the control, a real RTF
+   `{\rtf1\ansi{\b bold} word}`. EXPECT, for the first five: `fallback words` in
+   the box's format (12 pt #282828), once, the caret after them, and the payload
+   text NOWHERE in UIA or the saved RTF; for the control: `bold` bold and
+   ` word`, no `{\rtf` anywhere. Then RTF-ONLY clipboards (CF_RTF `not rtf at
+   all`, no text): (a) box A focused, caret after `alpha `, Ctrl+V - the box's
+   OWN paste runs, Quill shows no status; EXPECT NO "Could not paste that
+   text."; record exactly what the box then holds (Quill's RTF guard is not on
+   this path; whether the engine inserts the payload text as words is the
+   answer for the parked question 2); (b) no box focused, no caret: Ctrl+V, and
+   right-click an empty point > Paste: EXPECT "Nothing to paste." both times and
+   nothing added to the page. Record if the system refuses to put such a CF_RTF
+   on the clipboard (then it is not runnable).
+10. **The caret after an RTF paste.** CF_RTF bold `b` + ` word` and text
+    `b word`, caret after `alpha `, Ctrl+V, then type `q`. EXPECT `q` right after
+    `word`, before `notes`.
+11. **Overtype (59.20).** Caret after `alpha`, press Insert, one Ctrl+Shift+V of
+    `XY`. EXPECT `alphaXY notes`, nothing overwritten. Record whether Insert
+    toggled overtype at all (type one letter before and after); leave it off.
+12. **The menu's box (59.23).** Box A focused, caret after `alpha`, clipboard
+    `y`, right-click an empty canvas point, "Paste as plain text". EXPECT one `y`
+    at the caret, box A focused afterwards. Then the clipboard `z`, "Paste":
+    `z` in the box, nothing new on the canvas. With the box focused and a
+    clipboard of files only (step 19's), the menu's Paste says "Nothing to
+    paste." and the box is unchanged.
+
+**PART 3 - paste onto the canvas, no box focused**
+
+13. **Text + bitmap with no box and no caret (59.19; the owner's ruling of
+    2026-10-04).** Clipboard text `A1<TAB>B1` + a 4x4 bitmap, no RTF. EXPECT
+    Ctrl+V: exactly ONE canvas image (the page's image count + 1), NO new text
+    box, status "Image pasted — drag it with the mouse to move, drag a corner to
+    resize.". Right-click a far empty point, Paste: one image there, no box.
+14. **Text + bitmap at a pending Text caret (the ruling: inside a caret the text
+    wins).** Text tool, click empty canvas (the caret blinks, no box), the same
+    clipboard, Ctrl+V. EXPECT a new box holding the text at the caret, NO image.
+15. **Quill's own copy (59.22).** Select seeded ink (click a stroke, or lasso),
+    Ctrl+C. EXPECT the clipboard to hold a bitmap AND `Quill.CanvasCopy`. Ctrl+V:
+    strokes added, NO image, status "Pasted.". Right-click an empty point FAR
+    from the view centre (record it in DIP and the world point), Paste: EXPECT
+    the new strokes' top-left at that point (from the saved JSON's stroke
+    bounds), not near the view centre. Ctrl+X then Ctrl+V: the same. Another
+    app's 4x4 bitmap by script, Ctrl+V: ONE image (the status for a picture).
+16. **Text copied after a Quill copy (59.35; the owner's ruling "Stale canvas
+    copy").** Select seeded ink, Ctrl+C (the clipboard now holds Quill's copy).
+    Then set the clipboard to the text `fresh words` by script. On the canvas, no
+    box focused and no caret, pointer over a known empty spot: Ctrl+V. EXPECT a
+    NEW box with `fresh words` at the pointer, in the Text tool's default format for
+    a new box (record its font, size and colour and compare with a box made by a
+    Text-tool tap; they must be the same), the page's stroke count UNCHANGED (no
+    old ink), no status. Move the pointer off
+    the page (onto the toolbar) and Ctrl+V again: a second box at the view
+    centre. Right-click a far empty point, Paste: a box at that point. The
+    clipboard `# T` newline `- x`, the same way: a heading and a bullet, status
+    "Markdown pasted as rich text.". Ctrl+Z once and again after one of them;
+    RECORD what each takes away (the box's creation is one page-history step and
+    its text one RichEdit group; whether a user sees one or two Ctrl+Z is the
+    answer wanted). Then Ctrl+C on ink again and Ctrl+V: ink, no box.
+17. **The menu's Paste of text with no box and no caret (59.35).** Clipboard
+    `menu words`, right-click a known empty point, Paste. EXPECT a NEW box at the
+    click point with `menu words`, no status. (59.30's "Nothing to paste." for
+    this case is gone since round 4.)
+18. **A pending Text caret and the menu's Paste (the owner's ruling of
+    2026-10-04: into the caret).** Clipboard `caret words`. (a) Keyboard: Text
+    tool, click an empty spot A (the caret blinks, no box); press the Menu key or
+    Shift+F10 with the canvas focused. EXPECT the canvas menu to open (record
+    where; if it does not, record it and go on); click Paste: `caret words` in a
+    box at spot A (the caret is materialised), NO second box at the menu's
+    position. (b) Mouse: Text tool, click an empty spot A (caret blinks), then
+    right-click a different empty spot B. BEFORE choosing anything record whether
+    the caret at A is still blinking. Click Paste. RECORD where the text landed.
+    By reading, the right-click press dismissed the caret (59.37) and the text
+    lands in a NEW box at B, which is not the ruling and not a code defect of
+    this build; if the caret survived, the text lands in a box at A. Either
+    answer is the evidence the parked question 1 needs; neither is a FAIL.
+19. **Nothing pasteable (59.37).** Canvas focused, no box, no caret. (a) Copy a
+    file in Explorer (or `Set-Clipboard -Path` on a scratch file): Ctrl+V. EXPECT
+    status "Nothing to paste." and NOTHING added to the page (counts unchanged).
+    Right-click an empty point > Paste: "Nothing to paste.", nothing added. (b)
+    The same with an emptied clipboard (`[Windows.Forms.Clipboard]::Clear()`).
+    (c) The same with CF_RTF alone (step 9's). (d) A focused box, files only,
+    Ctrl+V: the box's own paste, NO "Nothing to paste." status; record whether
+    the box changed. (e) A stale Quill mark: not arrangeable from outside; skip.
+
+**PART 4 - another text control has the keyboard (59.37)**
+
+20. **Settings field, calculator, chat.** For EACH of: the first text field in
+    Settings (record which), the calculator's input, the chat's input - click
+    into it, then for each clipboard below press Ctrl+V once. THE PAGE'S COUNTS
+    NEVER CHANGE in any sub-step: no image, no strokes, no new box, no box at any
+    old pending caret, and the status line does NOT read "Pasted.", "Image
+    pasted ...", "Markdown pasted ..." or "Nothing to paste.". (a) A 4x4 bitmap
+    alone: the field is unchanged (a text field takes no picture). (b) Quill's own
+    current copy (select ink, Ctrl+C, then click into the control): the field is
+    unchanged. (c) Text `field words`: the field holds `field words` ONCE and
+    nothing is added to the page; then Shift+Insert with `more`: `more` once, in
+    the field. (d) Text with a stale pending caret: Text tool, click an empty
+    canvas spot (caret blinks), click into the field (record whether the caret
+    was dismissed by that click), Ctrl+V of text: the text in the field once, no
+    box at the old caret or anywhere. (e) Files only, then an emptied clipboard:
+    the field is unchanged and NO "Nothing to paste." appears (the field owns the
+    key). RECORD whether the window accelerator ran at all (it cannot be seen
+    directly: if the page never changes and the field pastes once, the result is
+    a pass either way).
+
+**PART 5 - hygiene**
+
+21. No `crash.log`; guard MATCH; the user's clipboard restored; Quill closed;
+    the maximized client and canvas sizes recorded at each launch.
+
+**What was dropped or corrected from the earlier lists.**
+- 59.30 item 10's last sentence ("No box focused, menu Paste of text: 'Nothing
+  to paste.', nothing inserted") has been false since round 4 (a new box);
+  step 17 replaces it, and 59.35's italic note already said so.
+- 59.36 step 4a's "CF_RTF = an empty string and NO text ... 'Could not paste
+  that text.'" cannot happen (59.38): an RTF-only clipboard never reaches the
+  inserter. Step 9 replaces it with what can: the words case with five
+  payloads, and the RTF-only cases that give the box's own paste or "Nothing
+  to paste.".
+- 59.36 step 9b's "files ... the menu says 'Nothing to paste.'" now holds for
+  Ctrl+V too (step 19); its "with the focus in the calculator or a Settings
+  text field, Ctrl+V of text pastes there and no canvas box appears" is widened
+  to every route and every clipboard (step 20).
+- 59.30 item 5's "No box focused: exactly one canvas image" is kept (step 13)
+  and now carries the owner's ruling; its "at a pending Text caret: a new box
+  holding the text, no image" is step 14.
+- Run 28's items already folded into 59.30 (the Ctrl+V control with Ctrl+Shift+V,
+  the lone `#`, blocks, rich/HTML, text over bitmap, panes, the wheel, overtype,
+  Quill's own copy, the menu's box) are steps 3 to 15.
+
+### 59.41 An edit that is undone is saved as the box shows it (TODO 8.28, DATA SAFETY) - round 6 item 1, 2026-10-05
+
+**Where round 6 starts (59.41 to 59.48).** Round 5 (25ff2bc) passed its review "holds with caveats". Screen run 29 (2026-10-04, Opus, maximized, scratch libraries, `vp29/RUN-LOG.md`) ran 59.40 except steps 20 and 21 and found: the undo of a paste is not saved (new, data safety, 59.41), a new box made by a paste needs two Ctrl+Z and does not go (ruling) and its markdown heading is 12 pt (59.42), fast Settings wheel notches that start over a carousel are lost (59.28's model was wrong, 59.43), the pane slider tracks are under 3:1 (E3, 59.44) and, twice and not reproduced, Quill's own fresh copy pasted as a picture (59.45). The owner's rulings of 2026-10-05 (`RULINGS-2026-09-25.md`, "After screen run 29") approve this round plus a maximized recheck of only what it changes and run 29's unrun steps 20 and 21 (59.48), and retire one earlier ruling (59.46); the reviewer is Opus only because 59.41 decides what is written to the owner's notes. **Quill was not launched; no screen, mouse, keyboard or clipboard was used.** Everything below is a build, harnesses that run the shipped decisions, the shipped inserter and the shipped flush against the engine, source pins and counts, and mutants. **Pins and counts catch deletion, gross edits and some added calls; they run nothing. The screen run is the wiring gate.** Every claim is worded to what was run.
+
+**What run 29 saw** (steps 5, 6, 7 and the control). Paste into a focused box, ONE Ctrl+Z (UIA reads the paste gone), then wait, or close Quill politely with the box still focused: `library.json` had been re-written 0.2 s after the undo and again on the close, both times WITH the pasted text (`alpha \cf0\b\f1\fs32 b\cf1\b0... notes`). Reopened on the same data, the box showed the paste again. A plain paste did the same. Leaving the box before closing saved correctly, and so did an undo that ended on an earlier edit of the user's (steps 6b to 6d). Steps 5 and 7 closed with the same stale save. This is data the user took back being written to the owner's notes.
+
+**The cause, by reading, then replayed on the engine.** `InkSurface.FlushTexts` stores a box's live RTF into its model through `TextTrim.FlushBox`, and `TextFlushPolicy.ShouldWriteBack` (section 50) refuses to write a REACHED box whose live document is byte for byte the one it was reached with ("nothing was edited"). That is only true while the model still holds what the box was reached with. The autosave after the paste had already written the pasted text into the model; one Undo then brings the live document back to the reach baseline; every later flush (the autosave 0.2 s after the Ctrl+Z, `SaveNow`, the releasing flush on close) reads "unedited" and writes nothing, so the model keeps the text the box no longer shows. Typing a character, letting it autosave and deleting it again does the same, with no paste in sight.
+- **The engine says the equality is exact.** `tools/PasteEngineProof` part J replays reach, paste, autosave, Undo, autosave, close and Redo through the linked `TextTrim.FlushBox`: after ONE Undo the live serialisation is the reach baseline byte for byte in **36 of 36** pastes (six boxes, including a run-colour box and seed box A with its 48 empty lines, by six kinds of paste), and under the pre-fix flush the model keeps the pasted text in all 36 (control `STALESAVE`, below).
+- **Pre-existing, on `main` 762da48.** `TextFlushPolicy.cs` and `TextTrim.cs` have no diff between `main` and round 5 (`git diff 762da48 25ff2bc` is empty for both), and the body of `InkSurface.FlushTexts(bool)` is identical. The branch did not introduce it. Run 29 found it because it is the first run to Undo a paste and then look at the file; on `main` any saved edit undone back to the document the box was reached with does the same.
+- **Not the other guards.** `BoxPaste` only inserts into the live document and reads nothing of the model. The 46.x character-equality and trailing-break guards (`RtfRunParser.RunColoursLost` and `TrimTrailingBreaks`) run once, in the box's `Loaded` handler, comparing the RTF the box was BUILT from with the live document; nothing on a save path calls them (`grep` over `src`: the one call site is `BuildTextUi`'s `Loaded`). Nothing refused the post-undo text: section 50 did not look at it at all.
+
+**The fix.** The model's text from BEFORE the first edit this reach wrote over it is remembered, and when a flush finds the live document at the reach baseline again that text goes back into the model - not the live serialisation. *(CORRECTED, round 7, 59.49: "that text goes back" was wrong whenever that text is not what the box shows. For a NEW box it is the EMPTY string (`TextElement.Rtf` defaults to it), and the box can show words at its reach baseline (the Text tool's first key, a paste): the restore then wrote "" over them. It goes back only when it has the words the box shows; otherwise the box's own serialisation is written. Part J's seeds all had stored text, so J1 to J8 could not see it.)*
+- `TextFlushPolicy.StoredToRestore(storedBeforeEdit, stored, documentWhenReached, live)` is the pure decision (the same ordinal comparison `ShouldWriteBack` makes).
+- `TextTrim.FlushBox` has an overload that carries `storedBeforeEdit` (`ref`): a `Written` or `Trimmed` flush keeps the model's previous text the first time; a `NotWritten` flush that `StoredToRestore` answers returns the new outcome `Restored` with that text in `toStore`, and clears the memory so the next edit remembers afresh. The old overload is untouched (it is what control `STALESAVE` calls).
+- `InkSurface` carries the memory per box (`_textStoredBeforeEdit`) beside the refused-trim latch and clears it on every path that clears the reach latches (`RebuildTextLayer`, `BuildTextUi`, an empty box's `LostFocus`).
+- **Why the pre-edit text and not the live document.** The live document read after an Undo is the baseline serialisation, which carries the engine's extra paragraph (section 50: `SetText` then `GetText` adds one) and has been through the template; the pre-edit text is what the box was built from, so stored run colours (section 43 and 46) are not re-serialised and nothing grows. Section 50's protection is intact: a box reached and never edited is never written and nothing is remembered for it (J6).
+- Every route that flushes gets it: the autosave, `SaveNow`, the releasing flush on close and page switch, `CopySelection`, and the flush every undo action takes before its snapshot - which also means an undo snapshot taken after "paste, Ctrl+Z" no longer carries the stale paste.
+
+**Measured** (`tools/PasteEngineProof` part J, on `WinUIEdit.dll`; 36 pastes = six boxes x six kinds of paste: a markdown block, markdown bullets, inline markdown, plain words, Paste as plain text, an RTF with a bold word): J1 after the paste and its autosave the model, loaded back, reads what the box shows; J2 after ONE Undo, the autosave after it and then the close with the box still focused, the model reads what the box shows and a box back at its baseline has its text from before the paste back BYTE FOR BYTE; J3 Redo saves the paste again, one more Undo and a close saves the box as it shows; J4 the baseline is reached after one Undo in 36 of 36; J5 a typed character, saved, deleted; J6 a never-edited box is never written (outcome `NotWritten` three times, nothing remembered); J7 an Undo that does not reach the baseline (the user's earlier `zz` stays) writes what the box shows, `zz` included; J8 after a restore the next edit is remembered afresh (paste, undo, paste, undo: the original both times). **Control** `-p:Negative=STALESAVE` (the pre-fix flush) builds and exits 1: J2, J3, J5 and J8 fail (4 of 180). `tools/TrimEngineProof` [8a] reads the `InkSurface` hand-over of the new memory (a source check; it runs nothing).
+
+**What is not established.** The engine harness hosts the same `WinUIEdit.dll` in a message-only window; the XAML box's own Ctrl+Z, its `TextChanged`, the 0.2 s save timer and the real close are the screen's (59.48 step 1). A flush path other than `FlushTexts` that writes a box's text (none was found by reading) would not be covered.
+
+### 59.42 One Ctrl+Z removes the box a paste made, and a new box's heading (TODO 8.29, 8.30) - round 6 items 2 and 3
+
+**The ruling** (the owner, 2026-10-05): ONE Ctrl+Z after text pasted as a NEW canvas box removes the WHOLE box (box and text) as if the paste never happened; a second Ctrl+Z undoes what came before. **What run 29 saw** (step 16): Ctrl+Z #1 took the text away and left the box, empty and focused; Ctrl+Z #2 took away nothing; the empty box went only when the box was left. 59.35 had said the two layers - the box's creation on page history and the paste as one RichEdit group - might show as one or two presses and left it to the screen: it showed two.
+
+**How it is made one.** The box a paste makes (a new box at the pointer or the click point, or a pending Text caret materialised for the paste: `PasteTextIntoBoxAsync` with no target) is remembered with the RTF the paste left in it (`InkSurface.NotePastedNewBox`, called after `BoxPaste.Insert`). The control's own undo then empties the box and raises `TextChanged`; the handler asks, for that box only, whether the paste was UNDONE: `PasteRoute.PastedBoxUndone(empty, canRedo, creationIsLastAction)` - the box is empty, the control still holds the undone paste to REDO, and the box's creation is the last entry of the page history. If so, the box is taken off through `InkSurface.Undo` (page history), with the pasted RTF put back into the model after the flush and before the pop (a one-shot `_afterUndoFlush`, because the flush itself would store the emptied box). So: the box and its text are gone; Redo (Ctrl+Y) brings the box back WITH the pasted text; the save round-trips both ways; and the next Ctrl+Z, with no box focused (the surface takes the keyboard when the box comes off), is the page history's next entry - what came before. *(CORRECTED, round 7, 59.50: the `Focus(FocusState.Programmatic)` that was to do this was a no-op. `InkSurface` is not a tab stop (`IsTabStop = false` in its constructor; only a pending Text caret sets it), a control that is not a tab stop cannot take focus, and `Focus` returned false and nothing else. Where the keyboard went was WinUI's choice, and `UndoAccel_Invoked` hands Ctrl+Z and Ctrl+Y to a focused `RichEditBox`. Now `TakeKeyboardForSurface` flips `IsTabStop` around the call, as `CancelTextEditing` does, and looks at the answer.)*
+- **It does not depend on who gets the key first.** 59.4 recorded that `Handled = true` on a window accelerator did not stop the box's own paste, and the order of the accelerator and the box was never observed, so nothing here sits in `UndoAccel_Invoked` (unchanged: a focused box still keeps its own Ctrl+Z). The removal reacts to the box's `TextChanged` after its undo, whatever the key did.
+- **Typed over the paste:** the first Ctrl+Z takes the typing (the paste is back, nothing removed), the second empties the box and the box goes. **Emptied by hand** (select all, Delete): the box is empty but there is nothing to redo, so it stays; it goes only when left, as before. **Something done after the box's creation** (a move, a stroke): the box's creation is not the last entry, nothing is removed; the empty box goes when left, as before - recorded, not changed. The toolbar's Undo, the dial's and the History panel's already took the whole box (they call `Undo` directly).
+- **Measured** (`tools/PasteEngineProof` part K, on the engine; seven kinds of paste into a new box as `SpawnTextBox` leaves it): K1 a fresh box and the box right after the paste are not removable; K2 ONE Undo leaves the new box empty with the paste in the redo queue (and `CanUndo` false); K3 typed over the paste, the first Undo takes the typing and the second empties the box; K4 a box emptied by hand has nothing to redo; K5 the RTF read right after the paste, loaded into a new box, is the pasted story (what Redo brings back); K6 the decision over its eight inputs. `tools/PasteProof` A12k. **Control** `-p:Negative=BOXHAND` (remove whenever empty) builds and exits 1: K1 and K4 fail. Part D pins the call sites (`TextChanged`'s test, `RemovePastedBoxIfUndone`'s order, the hook in `Undo` after its flush and before the pop, the hook assigned only there).
+- **Not established** (59.48 step 2): that the real `RichEditBox` raises `TextChanged` after its own undo and that the dispatcher callback removes the box; that Redo restores it; that the box's `Document.CanRedo()` is true after the control's Ctrl+Z (the engine says so); the focus after the removal.
+
+**The heading (item 3).** Run 29 step 16: a markdown block `# T` / `- x` pasted as a NEW box came out with the heading 12 pt bold (saved `\cf1\b\f0\fs24 T\b0`) where step 5 had 20 pt inside an existing box. *The model was wrong: `tools/PasteEngineProof` part I ran the same paste into a new box as `SpawnTextBox` leaves it and passed with a 20 pt heading, because the harness's document is a settled engine document.* In the app the box has just been built: `PasteTextIntoBoxAsync` spawned it and inserted into it in the same breath, before the box had been through its template. 40.5 and 46.1 measured what the template does to a document at that point (`Foreground` pushed in, run colours flattened, all done by the first `Loaded`); the saved `\cf1` (the box's ink) and `\fs24` (the box's size) on a run the paste had set to another colour and 20 pt are the same signature. **By reading, not proven.** The fix is the existing box's own condition: the text now goes in after the box has loaded - `InkSurface.WhenBoxLoadedAsync` waits for `Loaded` (and one idle tick, `BoxLoadWaitMs` 750 ms at most each, so a box that never loads is pasted into anyway), then `BoxPaste.Insert`. `tools/PasteProof` part D pins the ORDER (spawn, wait, insert, remember) and control `-p:Negative=NEWBOXEARLY` (round 5's order) exits 1; that is a pin and runs nothing. If the screen still shows a 12 pt heading in the new box, the cause is not this one: 59.48 step 3 asks for the run formats right after the paste and a second later.
+
+### 59.43 Fast Settings wheel notches, corrected to run 29 (TODO 8.24) - round 6 item 4
+
+*(WITHDRAWN as a mechanism, round 8, 59.59: `PanelStep`, `ForgetPending`, `PendingLifetimeMs` and `InterruptEventMs` are deleted. Run 30, on the build that implemented this section, still lost 40 to 45 per cent of five fast notches (178.6 to 267 DIP of 324.0). Run 29's observation of the panel's OWN wheel - 64.8 DIP a notch, a tenth of its 648 DIP viewport, 324.0 for five - stands and is what the panel does; Quill no longer reimplements it.)*
+
+**Run 29's numbers** (step 2, maximized, Settings > Workspace, injected `WM_MOUSEWHEEL`, panel offset from UIA and cross-checked by the 'Grid Type' text's rect; the panel is 1026 x 1296 px = 513 x 648 DIP):
+
+| five notches starting over | gaps | panel moved |
+|---|---|---|
+| a carousel | 20 ms | 134.0, 134.0 (rect-checked), 177.6, 197.3, 194.2, 136.0 DIP |
+| a carousel | 10 and 35 ms | 249.2 and 259.6 |
+| a carousel | 400 ms | 268 (rect-checked), 278.3, 307.4 |
+| the panel's own margin (no carousel) | 20 ms and 400 ms | **324.0, 324.0** and 321.9 |
+
+The carousel never moved on a plain wheel (PASS); Shift+wheel and tilt moved it and not the panel (PASS). *(Round 7: "268 (rect-checked)" is the rect cross-check of one of the 278.3 trials - the same trial read a second way - and not a trial of its own; the slow trials are NOT explained by a mixture of steps, 59.52.)*
+- **Round 3's model was wrong on WinUI.** It forgot the pending target on EVERY final `ViewChanged`, reading "final" as "settled at the target". WinUI raises a final `ViewChanged` for the view a new animated `ChangeView` interrupts, with the offset still mid-way; at 20 ms every notch's own call made the previous animation end, the target was forgotten, and the next notch was measured from the live offset: notches were lost (134 to 260 where the panel's own wheel gives 324).
+- **The step was wrong too.** Rounds 2 and 3 moved the panel 48 DIP a notch ("three lines, not measured against WinUI's own step"). The panel's own wheel moves it 64.8 a notch: exactly one tenth of its 648 DIP viewport. *Round 6 wrote here that this also explains the slow trials (268 to 307, not 240) as a mixture of Quill's 48 notches and the panel's own 64.8 ones. CORRECTED, round 7 (59.52): it does not. Five notches mixed from 48 and 64.8 end at 240, 256.8, 273.6, 290.4, 307.2 or 324.0; run 29's 278.3, seen three times, is none of them, and 268 is the rect cross-check of one of those trials. Only 307.4 fits (one notch at 48, four at 64.8). What explains the slow trials is not established; 64.8 a notch moves them toward the panel's own 324.0 either way.* `WheelRoute.PanelNotchFraction` = 0.10 and `WheelRoute.PanelStep(viewportHeight)`; `StripScroll.ScrollPanel` uses it. "One tenth" is an inference from one viewport size, not a statement from WinUI.
+- **The fix.** `WheelRoute.ForgetPending(liveOffset, pendingTarget, msSinceOurChangeView)`: the pending target is forgotten when the panel is AT it (settled), or when a final event arrives more than `WheelRoute.InterruptEventMs` (120 ms - *NOT measured, round 7, 59.52*) after Quill's own `ChangeView` with the panel elsewhere (a scrollbar drag, a key); the interrupted animation's own final event, right after the call, forgets nothing. `StripScroll.InFlight`'s `ViewChanged` handler asks it.
+- **The model, corrected to run 29** (`tools/PlacementProof` B3): the animated panel now raises the interrupted view's final event on the frame after the interrupting call. Round 3's rule restated, at 48 a notch, ends five notches at 116, 158, 185 and 203 DIP for gaps of 10, 20, 30 and 40 ms (run 29: 134 to 260) and at 240 for 400 ms: it reproduces the loss and the slow figure. *(CORRECTED, round 7, 59.52: it reproduces the KIND of loss and not run 29's trials - the model's 116 at 10 ms is far from run 29's 249.2, and run 29's own 20 ms trials ranged 134.0 to 197.3. Round 6's check passed if ANY ONE of the four gaps landed in 134 to 260; round 7 checks EACH gap.)* The shipped rule ends five notches at 324.0 for every gap from 10 to 400 ms (the panel's own wheel: 324.0), twenty notches at the end (744), three down and three up at 0, and a notch after a scrollbar drag to 100 at 164.8. **Controls:** `-p:Negative=WHEELFAST` (round 3's rule) exits 1 (6 checks fail); `-p:Negative=WHEELSTEP` (48) exits 1. `WHEEL` and `WHEELR1` still exit 1.
+- **Considered, not done.** Letting the panel handle the notch natively - the strip would have to stop taking the notch (its `HorizontalScrollMode` disabled for the notch and restored after) and WinUI would have to leave an un-scrollable `ScrollViewer`'s wheel to the parent; nothing measured says it does, and round 1 failed exactly there. If the recheck (59.48 step 4) still loses notches, that is the next thing to try.
+- **Not established.** Whether the interrupted view's event really arrives after `flight.Set`, that ten per cent of the viewport is the panel's step at other sizes, and the feel (the panel is animated, as before). The screen's.
+
+
+### 59.44 Pane slider tracks reach 3:1 on the plate (TODO 8.31) - round 6 item 5
+
+**Run 29's measurement** (E3, the Layers pane's two sliders on its plate, headers and tracks; the headers were legible everywhere, 7.31:1 to 11.14:1):
+
+| paper (both themes the same) | empty track (Z at 0 %) | filled track (H at 100 %, the stock accent shade) |
+|---|---|---|
+| Plain White, plate `#CACACA` | `#707070` 3.02:1 | `#BE684C` **2.43:1** |
+| Blueprint, plate `#8CA4B8` | `#4D5B66` **2.70:1** | `#BE684C` **1.54:1** |
+| Darkprint, plate `#404143` | `#A8A9A9` 4.34:1 | `#E49F89` 4.68:1 |
+
+WCAG 1.4.11 asks 3:1 of the parts of a control; the filled track fails on Plain White and Blueprint and the empty track on Blueprint (the stock thumb carries a white ring and read fine). 59.27 had listed "the Sliders' own header and track brushes on the plate" as not established; this is that measurement.
+- **The arithmetic reproduces run 29.** The stock empty track is the ink at 0x72 (light) or 0x8B (dark) over the plate and the filled track the system accent's own shade; `PanelProof` reproduces `#707070`, `#4D5B66` and `#A8A9A9` from the plates it computes.
+- **The fix, the way the status pill's accent is moved** (`StatusAction`: `LegibleOn(Accent, 4.5, plate)`). `PageTheme.PaneSliderRail` = the pane ink at alpha 140 with the alpha raised only as far as `PageTheme.TrackFloor` (3:1) needs on the plate (`MutedWithFloor`), composited so it is an opaque brush; `PageTheme.PaneSliderFill` = `LegibleOn(Accent, TrackFloor, PaneFill)`: the user's accent moved along L* only as far as 3:1 needs, and returned untouched where it already clears (45 of 45 accent x plate pairs that clear come back byte-identical). `ChromeUi.PaneSlider(slider)` puts them on the stock Slider's template resources (`SliderTrackFill` and its pointer-over and pressed keys for the empty part; `SliderTrackValueFill` and `SliderThumbBackground` and theirs for the filled part and the thumb, so the thumb and the filled track stay one colour), and `ChromeBars` calls it for every pane Slider (Layers' Opacity, Precision's Grid spacing and Units per inch; three `new Slider`, three calls). A disabled slider keeps the stock disabled brushes.
+- **Measured** (`tools/PanelProof` section 16, nine papers and the default page x dark, light and Page app themes x seven accents): the empty track is at worst 3.028:1 and the filled track and thumb at worst 3.000:1, on every combination *(round 7, 59.53: pairs sitting at exactly 3.000 leave no margin for rounding; the brushes are now searched to 3.05:1 and the worst are 3.073 and 3.050)*; for the default accent `#D97757` the plates give: Plain White empty `#666666` 3.50:1, filled `#B25538` 3.02:1; Blueprint empty `#49535C` 3.03:1, filled `#8D371C` 3.01:1; Brown Paper `#5A524B` 3.03:1 and `#8F381E` 3.02:1; Darkprint `#A2A2A3` 4.01:1 and `#D97757` 3.27:1 (the accent clears, so it is untouched). *(CORRECTED, round 7, 59.53: "untouched" is true of the accent and was written up as "Darkprint accent unchanged" in round 6's list of UI changes, which is wrong of the SCREEN: Darkprint's stock filled track was `#E49F89` at 4.68:1 (run 29) and is now `#D97757` at 3.27:1 - the stronger orange, with LESS contrast, still above the floor. The empty track there also changes, from the stock `#A8A9A9` (4.34:1) to `#A2A2A3` (4.01:1).)* **Control** `-p:Negative=SLIDER` (the stock brushes as run 29 measured them) builds and exits 1 (all 30 page x theme rows fail). Part 16's pins check the two tokens, the helper's keys and that every Slider in `ChromeBars` goes through it (a pin; it runs nothing).
+- **Not established** (59.48 step 5): that the Slider takes these brushes from its own `Resources` at all (the keys are the stock template's, by reading), that the pointer-over and pressed states look right, and the anti-aliased track against its colour. The screen's.
+
+### 59.45 Quill's own fresh copy pasted as a picture (TODO 8.32) - round 6 item 6
+
+*(CORRECTED, round 8, 59.58: two statements below are wrong. (1) "A **cut** whose copy did not land deletes NOTHING" held for a push that FAILED and not for one that was SUPERSEDED: the old push returned `true` when a newer copy took over, the cut deleted on `true`, and run 30 step 6 (e) removed the stroke while the clipboard kept the old text. A push now answers `Landed`, `Failed` or `Superseded` and a cut deletes on `Landed` only. (2) "When every try fails the answer is still 'not ours' - the picture, as before" is withdrawn: a mark that stays unreadable is BUSY and says so. And the retry never covered the clipboard's SHAPE, which is read first, once, at the key press: a held clipboard read as empty there and Ctrl+V said `Nothing to paste.` before the mark's retry could run (run 30 step 6 b and c). `MainWindow.ClipboardIsOwnCanvasCopyAsync` is replaced by `ClipboardFlow.ReadOwnAsync` / `ImageAnswerAsync`.)*
+
+**Run 29 saw it twice in one launch and never again** (step 16, clean launch pid 22540): after a canvas copy that said "Copied." and left `Quill.CanvasCopy` and `Bitmap` on the clipboard, Ctrl+V said "Image pasted" and pasted a PICTURE, not ink; repeated once with the second stroke, the same. A fresh launch ran the same copy and paste five times (after a text paste, a markdown paste and two Ctrl+Z, a menu paste, and Ctrl+V on the Settings button) and every one was ink; the one thing the failing launch had in addition was a Windows "Your battery is running low" dialog (PickerHost) taking the foreground between the text pastes and the ink copy. Foreground loss alone, made by a window of the agent's own, did not reproduce it (step 17). The cause is NOT isolated; this item is what reading finds, and the screen run will try again with a foreground-stealing window (59.48 step 6).
+
+**Every way the mark read can fail or race, by reading `PasteImageAsync`, `ClipboardIsOwnCanvasCopyAsync` and `PushSelectionToClipboardAsync`:**
+1. **A read that throws.** `Contains` and `GetDataAsync` on a clipboard another process has open (clipboard history opens it right after a change; a notification host is a candidate) raise a `COMException`; the old `catch { return false; }` made that "not ours" - and "not ours" for a bitmap on the clipboard is a PICTURE. *This is the failure that produces what run 29 saw.*
+2. **The two reads disagree.** `ReadClipboardShape` (sync, at the key press) saw the mark; the later `Contains` in the async read did not: one of them was a transient failure; again "not ours".
+3. **The WRITE fails silently.** `PushSelectionToClipboardAsync` ended in `try { ... Clipboard.SetContent(dp); } catch { }`, so a `SetContent` that threw left the PREVIOUS copy's PNG and mark on the clipboard while the status said "Copied.": the formats run 29 listed after the copy (`Quill.CanvasCopy`, `Bitmap`) are exactly what the previous copy leaves, with the OLD token; the next Ctrl+V reads a mark whose token is not the current one and pastes the old copy's picture. Run 29 did not compare tokens, so it cannot tell this from a failed read. *(CORRECTED, round 7, 59.54: for run 29's FIRST picture it can. RUN-LOG step 16: just before that copy the clipboard held the script's text (`# T` and `- x`), and after Ctrl+C it held `Quill.CanvasCopy` and `Bitmap` - so that `SetContent` landed. A failed write would have left the TEXT on the clipboard, and Ctrl+V would have made a text box, not pasted a picture. Failure 3 can explain only the SECOND picture; failures 1 and 2 (a read that threw, the two reads disagreeing) can explain either.)*
+4. **Two quick copies.** The first push's slower capture could `SetContent` after the second's, leaving the older token on the clipboard.
+5. **The token read once, before the awaits** in `ClipboardIsOwnCanvasCopyAsync`: a copy made while the read waited was judged against the old token.
+6. **Not a cause: a token cleared on deactivate.** `CanvasClipboardToken` is a static with a private setter, assigned in the two branches of `CopySelection` and nowhere else (pinned since 59.19: "nothing else sets the token"); nothing clears it on deactivate or on anything else.
+7. **Found, not changed: Ctrl+V pressed while the copy is still being pushed.** Between `CopySelection` (the token is new) and `SetContent` (the clipboard is new) there are the render and the PNG encode, tens of milliseconds for a small selection; a Ctrl+V inside it reads the previous clipboard, and the routing has already been decided from it. The status says "Copied." when the window closes. Making the paste wait would move the whole accelerator into an `async` body and its fingerprints; not done.
+
+**The change.**
+- `CanvasCopyMark.MarkRead` (`Ours`, `Stale`, `NoMark`, `Busy`) and the pure decisions `Judge`, `ShouldRetry` and `RetryDelayMs`. A read that threw (`Busy`) is tried again; "no mark" is tried again only when the shape read at the same key press saw the mark; a mark that was READ and carries another token (`Stale`) is final at once and never becomes ink, even if a later read would say ours. The waits are 40, 80, 160 and 320 ms (600 ms at most), each with a fresh view of the clipboard and a fresh token; when every try fails the answer is still "not ours" - the picture, as before. A foreign picture reads "no mark", the shape saw none, and it waits for nothing. `MainWindow.ClipboardIsOwnCanvasCopyAsync` is the loop, `ReadMarkAsync` the single read.
+- The write: `SetContent` is tried again with the same schedule (a new `DataPackage` each time over the one encoded PNG), a push whose token is no longer current stands down (a newer copy's push owns the clipboard), and `PushSelectionToClipboardAsync` returns whether the copy landed. A copy that never lands says "Copied, but another program is holding the clipboard - press Ctrl+C again."; a **cut** whose copy did not land deletes NOTHING and says "Not cut: another program is holding the clipboard - try again." (nothing could paste the ink back).
+- **Measured** (`tools/PasteProof` A18h to A18m): `Judge`'s four outcomes; busy then ours pastes ink (2 reads, 40 ms), busy, busy, no-mark, ours pastes ink (4 reads, 280 ms), a clipboard busy for every try gives up after 5 reads and 600 ms; a stale mark is final in one read and 0 ms, also when the next read would say ours; no-mark without the shape having seen the mark is final in one read; no-mark with it is read again and gives up at 600 ms; and every script of five reads over the four outcomes x the shape's answer (2048 runs) against an oracle written from the rule alone: ink exactly when the oracle says so, never after a stale read, never more than 600 ms of waiting. **Control** `-p:Negative=MARKBUSY` (one read, a failed read is "not ours") builds and exits 1: A18i, A18k, A18l and the loop's pin fail. Part D pins the loop, the single read, the push (the retry, the stand-down, the return) and both cut routes' guard, and the fingerprints of `PasteImageAsync` and the push are updated.
+- **Not established.** Whether any of 1 to 3 was run 29's; that a clipboard another process holds for under 600 ms is what the battery dialog's foreground does; the real `DataPackage` under contention. The screen's (59.48 step 6, which holds the clipboard open from a script for 300 ms and for 2 s).
+
+### 59.46 Rulings recorded, one retired, and the round 5 review's parked minors (round 6 items 7 and 8)
+
+**The owner's rulings of 2026-10-05** (`RULINGS-2026-09-25.md`, "After screen run 29"), as worded there:
+1. **Round 6 is approved** (with a maximized recheck of only what it changes, plus run 29's unrun steps 20 and 21): Sonnet builder, Opus reviewer only for the undo-save fix, Opus screen agent.
+2. **A right-click on the page keeps REMOVING a pending Text caret. The earlier ruling "the menu's Paste goes into the caret" (2026-10-04) is RETIRED**: the menu can never reach a caret (run 29 steps 18 and E4: a mouse right-click dismisses it, and no keyboard route opens the canvas menu - the Menu key and Shift+F10 opened nothing, or the box's own menu).
+3. **One Ctrl+Z after text pasted as a new canvas box removes the whole box** (59.42).
+4. **Rare clipboard cases stay as they are**: an RTF-only clipboard (no plain text) keeps going to the box's own paste; Shift+Insert stays a text-box key only (no window-level accelerator).
+5. Orchestrator calls, not owner's words (the precedent is the status pill's accent): slider tracks on the pane plate reach at least 3:1 on every paper and theme (59.44); fast wheel notches over the Settings carousels must add up on screen (59.43).
+
+**Where the retired ruling stood, marked in place** (italics, where each statement is): 59.35's bullet "with a pending caret at the menu's Paste the text goes in the caret", 59.37's ruling 1 and its caveat, TODO 8.25 and 8.26, and 59.40 step 18. *The ruling was never reachable with a mouse - 59.37's caveat was right - and the code that only served it is simplified, behaviour unchanged for every reachable case*: `PasteTextIntoBoxAsync` took a pending caret before a click point ("a pending Text caret wins over the menu's click point"); the menu is the only route that passes a click point and a right-click has already removed the caret, so the point now comes first (`SpawnTextBoxAt` drops a caret in any case) and Ctrl+V at a caret, which passes no point, still materialises it. `tools/PasteProof`'s model had the menu's Paste fill a "pending" caret; it now expects a new box at the click point (A1, 2484 scenarios), and part D pins the premise - every press, a right-click included, begins with `CancelPendingText()` (`OnPointerPressed`) - so a change to the press handler that kept the caret across a right-click is noticed. The parked question 1 of 59.39 is closed (retired); question 2 (an RTF-only clipboard) is closed (stays).
+
+**Closed by this round, from the round 5 review's verdict** (`woorze4go`, "holds with caveats"):
+- *Finding 3 (minor, the review's mutant N2):* the pin on `OtherTextInputFocused` quoted the `try` line and not the `catch`; it now also pins `catch { return false; }`, so a focus query that throws can never mean "a text control has the keyboard" (which would drop every canvas Ctrl+V).
+- *Finding 2 (minor, the review's mutant N12):* Ctrl+V at a pending caret relies on `SetPendingText` focusing the surface, which takes the keyboard off any Settings, search or chat field; without it the other-control guard (checked first) would read the stale field and answer `NotMine` at the caret. Pinned (`_pendingTextPos = worldPos;`, `IsTabStop = true;`, `Focus(FocusState.Programmatic);`).
+- *Finding 4 (minor):* 59.19's round-4 RTF marker and TODO 8.20's round-4 RTF sentence are marked superseded where they stand (59.33, 59.38).
+- *Finding 0 (major: the text + picture menu Paste at a caret answered the picture where Ctrl+V answers the text)*: moot - the ruling it measured against is retired and the menu never meets a caret. *Finding 1 (major: the plan omitted a picture alone into a focused box, the Comments words' contrast and the sliders' own brushes)*: run 29 ran them (E1, E2, E3); the slider finding is 59.44. *Findings 5 and 6 (minor)* (the wording "not a code defect", step 12's forward reference): the first is superseded by the ruling; 59.48 has no forward references.
+
+
+### 59.47 Build, harnesses, mutants, and what is not established (round 6)
+
+**Build and harnesses, from fresh output.** `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors, `Quill.exe` present. Then every harness under `tools/` built from deleted `bin`/`obj` and run, by a script kept outside the repository (`scratchpad/sd31/run_all6.sh`; a build failure exits 2 and prints BUILD FAILED, so it can never be read as a failed check). All fifteen exited 0: LayerRoundTrip (230 checks), CloneRoundTrip (36), ExportRotRoundTrip (37), TextColourRoundTrip (74), TextRotRoundTrip (24), VeilRoundTrip (29), HandleProof, PanelProof (section 16 is new), PaperProof, SeatProof, TrimEngineProof (20 checks), PlacementProof, BitmapGateProof (39 checks); **PasteProof 242 checks (round 5: 221) over 2484 scenarios, 0 wrong, 0 with more than one insert**; **PasteEngineProof 180 checks (round 5: 166)**, parts J and K being new. **All 42 negative controls built and exited 1 (none exited 2):** round 5's 36 and round 6's six - `PasteEngineProof STALESAVE` (4 of 180 checks fail: J2, J3, J5, J8), `PasteEngineProof BOXHAND` (2: K1, K4), `PasteProof NEWBOXEARLY` (1: the order pin), `PasteProof MARKBUSY` (4: A18i, A18k, A18l and the loop's pin), `PlacementProof WHEELSTEP` (1: the step) and `PanelProof SLIDER` (all 30 page x theme rows fail). `WHEELFAST` is now round 3's rule (6 fail); `UNDOMERGE` fails 15 (round 5: 14; the new J4 is sensitive to it too), `RTFRAW` 29, `RTFLITERAL` 17 of 180, `STALECANVAS` 19, `OTHERIMAGE` 14, `OTHERINK` 10, `OTHERCARET` 14, `OTHERNEWBOX` 14, `NOTHINGSTATUS` 15. **Every harness positive was then rebuilt from deleted output a second time, last, and exited 0, so `tools/*/bin` holds positive builds and no negative control.**
+
+**Mutants.** `scratchpad/sd31/mut6.py` (round 4's mutation tool, anchors for round 6) ran **38 mutants of round 6's own code** - item 1 (R6_01 to R6_06: the restore never made, the pre-edit text never remembered, `StoredToRestore` always null or without its baseline test, `InkSurface` forgetting what `FlushBox` handed back or not clearing it), items 2 and 3 (R6_07 to R6_16: the removal without the redo test or the history test, the `TextChanged` hook gone, the hook in `Undo` not run, the box never remembered, the pasted RTF replaced by an empty one, the wait for `Loaded` gone, inverted, zero, the surface not taking the keyboard back), item 4 (R6_17 to R6_21: 48 DIP a notch, every final `ViewChanged` forgetting the target, the fraction 0.075, no age test, the target never forgotten), item 5 (R6_22 to R6_26: the filled track the raw accent, the floor 2:1, one slider unstyled, the pressed key gone, the empty track at stock strength), item 6 (R6_27 to R6_34: a read that threw not retried, a stale mark retried, no-mark always retried, a 3.2 s wait, no wait, a superseded push still writing, Ctrl+X deleting after a failed copy, a read that threw taken for no mark) and items 7 and 8 (R6_35 to R6_38: the retired ruling's order back, the focus query's catch returning true, `SetPendingText` without its focus, a press keeping the caret) - in three disposable byte-identical copies of the tracked files (the worktree itself was never mutated; every copy's tree hash was identical after every mutant and every backup restored). **All 38 compiled with 0 errors**; the only Quill warnings were the expected CS0162 (R6_03's unreachable code) and CS0219 (R6_11's unused `madeHere`). **37 go red; 1 stays green, behaviour-neutral:** R6_04 (`StoredToRestore` no longer re-asks whether the document is the baseline: its one caller, the `NotWritten` branch of `FlushBox`, is reached only when it is). R6_15 (the wait set to 0) and R6_16 (the surface not taking the keyboard back) were green on the first pass; the constant and the `Focus` call are now pinned and both are red in a re-copied tree. **Red because something RAN:** R6_01 to R6_03 (part J on the engine), R6_07 and R6_08 (A12k, and part K on the engine), R6_19 to R6_21 (`WheelRoute` in PlacementProof B3), R6_22, R6_23 and R6_26 (`PageTheme` in PanelProof section 16), R6_27 to R6_30 (the retry decisions in PasteProof A18). **Red only because of a PIN or a source check, not because anything ran:** R6_05 and R6_06 (TrimEngineProof 8a), R6_09 to R6_16 and R6_31 to R6_38 (PasteProof part D), R6_17 and R6_18 (PlacementProof C: `StripScroll` is not linked), R6_24 and R6_25 (PanelProof 16's pins). The engine does not see the XAML wiring of `InkSurface`, and nothing here runs `MainWindow` or `StripScroll`. Pins and counts catch deletion, gross edits and some added calls; they run nothing.
+
+Line endings were measured in Python before and after every write: every repository file touched is CRLF with no BOM and no lone LF (the committed blobs are LF-only, as before). No `sed -i` touched the repository; scratch scripts, the engine probes and the mutants' copies live outside it. Neither `library.json` nor `%LOCALAPPDATA%\Quill\paint` was touched; `Concepts\QuillDesktop` was not opened.
+
+**WHAT IS NOT ESTABLISHED (round 6).** Quill was not launched. The engine harnesses drive the same `WinUIEdit.dll` as the XAML `RichEditBox`, in a message-only window: they cannot see the template, focus, the key routing, the real clipboard, `TextChanged` as XAML raises it, the 0.2 s save timer or a real close. Only the screen can settle (59.48): that a polite close with the box still focused and a Ctrl+Z in between leaves the file byte-identical to the seed (59.41); that the real box's own undo raises `TextChanged`, empties the box with something to redo, and that the dispatcher callback then removes it, that Redo restores it, and where the keyboard is afterwards (59.42); that a new box's markdown heading is 20 pt once the paste waits for `Loaded` - the cause is by reading, 40.5 and 46.1, and unproven (59.42); that WinUI raises the interrupted animation's final `ViewChanged` after `flight.Set`, and that a notch is a tenth of the viewport at other sizes (59.43); that the Slider takes the pane's brushes from its own `Resources` and how the thumb and the states look (59.44); and which of the failures in 59.45 run 29's picture was, and whether a clipboard held for under 600 ms is what a notification does. Pins and counts catch deletion, gross edits and some added calls; they run nothing.
+
+**Open questions for the owner (new design choices, parked, not guessed).**
+1. *One Ctrl+Z after a paste-made box when something was done after its creation* (a move, a stroke): the box's creation is then not the last history entry, nothing is taken off, and the box stays empty until it is left, as before round 6. Should the Ctrl+Z reach back through the later entry? (59.42)
+2. *A Ctrl+V pressed inside the render-and-encode window of a copy* reads the previous clipboard and is routed from it (59.45 item 7). Should the paste wait for a copy still being pushed? It moves the whole accelerator into an async body.
+3. *If the recheck still loses fast wheel notches*: the alternative is to let the panel take the notch natively (the strip's horizontal scroll switched off for the notch). It depends on WinUI leaving a scroller that cannot scroll to its parent, which nothing measured; the owner's call whether to go that way. (59.43)
+
+### 59.48 THE ROUND 6 RECHECK - what round 6 changed, run 29's unrun steps, and a short regression set
+
+*(EXTENDED, round 7: 59.56 is the plan to run. It lists the same thirteen steps - steps 3, 6, 7, 8 and 9 to 13 unchanged - with steps 1, 2, 4 and 5 changed and steps 1 and 2 extended (the round 6 review's P1 and P2 on screen, the whole-file comparison TODO 8.28 asks for, and where the keyboard is after each press of the pasted-box sequence). The text below is kept as it was written.)*
+
+*How this list was made.* Run 29 ran every step of 59.40 except 20 and 21 (RUN-LOG: steps 1 to 19 and E1 to E4). So this is NOT the whole recheck again: it is only what round 6 changed (items 1 to 6, steps 1 to 6), run 29's two unrun steps (7 and 8) and a short regression set (9 to 13). 59.40's steps that passed in run 29 are not repeated. **The agent follows it literally: each step names the action and the exact expected result, and where a step cannot be run it records WHY and goes on - that is "not runnable", not "failed".** Nothing here has been run: Quill was not launched for round 6. Pins and counts catch deletion, gross edits and some added calls; the screen run is the wiring gate.
+
+**SETUP (as 59.40, once).** Build the final commit fresh (delete `src/Quill/bin/x64` and `obj/x64`; `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors) and record the commit. **Scratch libraries only** (`QUILL_DATA_FOLDER`); never either `library.json` or `%LOCALAPPDATA%\Quill\paint`; `guard.ps1` snap before the first launch and MATCH after every close; the presence gate before any input; save the user's clipboard first and restore it at the end and before any stop. **The window MAXIMIZED** (seed `WinMaximized` true; client 2880x1800 px = 1440x900 DIP on this PC; record the real size at each launch). Seeds as run 29: `vp26/p2-trim1-seed-library.json` through `reseed.py` before EVERY paste step (box A `alpha notes` + 48 empty lines, `\cf1\f0\fs24`, #282828 Segoe UI; box B `beta notes`), `seedink.py` for the two ink strokes, `mkpane.py` for the pane seeds (R1H, Plain White). Helpers as in run 29 (`clipset.ps1`, `caret.ps1`, `charattr.ps1`, `docattr.ps1`, `redit2.ps1`, `deact.ps1`, `fg.ps1`, `guard.ps1`, `wheelseq.ps1`, `e2e3.py`); **new**: `cliphold.ps1 <ms>` (a separate process calls `OpenClipboard`, holds it for the given time, closes it) for step 6. "Saved" always means `library.json` read from the scratch folder after the stated wait (the autosave runs about 0.2 s after a change; wait 1.5 s), box A's RTF decoded with `rtfcheck.py`; "the seed's RTF" is box A in the freshly re-seeded file (hash it before launching). Injected mouse drags leave no ink on this machine (run the mid-canvas control first if a drag is needed). Focus a box as run 29 did (key L, one click at the caret boundary computed from UIA text rects).
+
+**PART 1 - what round 6 changed**
+
+1. **An undone edit is saved as the box shows it (59.41; DATA SAFETY - run it first).** Fresh re-seed, box A focused, caret at offset 6 (after `alpha `), clipboard `**b**`. (a) Ctrl+V: UIA `alpha bnotes`, `b` bold; wait 1.5 s: saved box A holds a bold `b` (`\b`, `\fs32`) - the autosave works. (b) ONE Ctrl+Z: UIA `alpha notes` (59 chars as seeded), box still focused; wait 1.5 s. EXPECT saved box A has NO `\b`, NO `\fs32`, and its RTF is **byte-identical to the seed's box A** (the model gets its pre-edit text back; library.json is re-written, or already equal). Run 29 had the pasted text here. (c) Close Quill politely with the box still focused (no click away): saved box A byte-identical to the seed's again; reopen the same data: UIA box A reads `alpha notes`, no `b`. (d) Re-seed, plain paste: clipboard `plain`, Ctrl+V (`alpha plainnotes`), wait 1.5 s, Ctrl+Z (`alpha notes`), close focused: saved box A byte-identical to the seed's. (e) Redo: `**b**` paste, wait 1.5 s, Ctrl+Z, wait 1.5 s, Ctrl+Y: UIA `alpha bnotes`; wait 1.5 s: saved box A holds the bold `b` again; Ctrl+Z; close focused: byte-identical to the seed's. (f) An undo that stops short of the baseline: type `zz` at offset 6 (Unicode SendInput), paste `**b**` at offset 8, wait 1.5 s, Ctrl+Z: UIA `alpha zznotes`; wait; close focused: saved box A text `alpha zznotes`, no `b`, not byte-identical to the seed's (the user's `zz` is in it). (g) Control: paste, Ctrl+Z, click `Cancel Editing`, close: saved box A byte-identical to the seed's (as run 29 saw).
+2. **One Ctrl+Z removes the box a paste made (59.42; the owner's ruling).** Fresh re-seed + ink: RichEditBoxes 2, strokes 2, texts 2. First delete seeded stroke 1 (click it at 700,1465, press Delete): strokes 1. Clipboard text `fresh words`. (a) Pointer on an empty spot P outside both box columns (run 29 used 1600,1300), Ctrl+V: a NEW box at P, focused, `fresh words` (RichEditBoxes 3, as run 29 step 16). (b) ONE Ctrl+Z: within 1 s RichEditBoxes is 2 - the box is GONE, not emptied - and `fresh words` is nowhere in UIA; after 1.5 s saved texts is 2 and strokes still 1. Run 29: the box stayed, empty, focused. (c) A second Ctrl+Z: strokes 2 (the Delete is undone), no new box. (d) Ctrl+Y: strokes 1; Ctrl+Y again: RichEditBoxes 3, the box holds `fresh words`; after 1.5 s saved texts 3 holds it. (e) Typed over the paste: re-seed; paste `a b` into a new box at P, type `q` (`a bq`); Ctrl+Z: `a b` and the box is STILL there (RichEditBoxes 3); Ctrl+Z again: the box is gone (2). (f) Emptied by hand: paste `hello`, Ctrl+A, Delete: the box STAYS, empty and focused, for at least 2 s (3); `Cancel Editing`: it goes (2), as before. (g) Clipboard `# T` newline `- x`, Ctrl+V into a new box, ONE Ctrl+Z: gone (2). (h) The menu's route: right-click an empty point Q, Paste of `menu words`: a new box at Q; ONE Ctrl+Z: gone. (i) A pending caret: Text tool, click an empty spot R (the caret blinks), Ctrl+V of `caret words`: a new box at R; ONE Ctrl+Z: gone. RECORD, for every sub-step, the keyboard focus after the box goes (UIA `FOCUSED`), because the second Ctrl+Z needs a key route.
+3. **The heading in a new box (59.42).** Clipboard `# T` newline `- x`. (a) Re-seed; pointer on an empty spot, Ctrl+V: a new box; UIA per character (`charattr.ps1`): `T` bold at **20 pt**, `x` a bullet; status `Markdown pasted as rich text.`; after 1.5 s saved RTF of that box has `\b` with `\fs40` for `T` (run 29: `\cf1\b\f0\fs24 T\b0`, 12 pt). (b) The same clipboard into seed box A at the end of `alpha notes` (an existing box, run 29 step 5): record `T` and `x`: size, weight, colour, list type. EXPECT the new box's `T` and `x` equal box A's in size, weight and bullet (and record the colours: box A's were `#000000`, `x` 16 pt). (c) Type `q` after each: the new box's `q` in the Text tool's default (12 pt `#141413`), box A's `q` 12 pt `#282828`. (d) IF the new box's `T` is not 20 pt: read every run's size and colour straight after the paste and again 1 s later, and record both - 59.42's cause is "pasted before the box had loaded", and this is its evidence.
+4. **Settings wheel (59.43).** Maximized, Settings > Workspace, the Artboard section expanded so the panel scrolls (run 29's setup), the panel reset to offset 0 before every trial (wheel up over the panel's left margin). Five plain notches over the Background carousel, 20 ms apart; then 10 ms, 35 ms and 400 ms; the same over the Grid carousel; and the CONTROL, five notches over the panel's own left margin at 20 ms and 400 ms. Offsets from UIA ScrollPattern AND the `Grid Type` text's rect (px / 2 = DIP). EXPECT every carousel trial within 3 DIP of the control's figure (run 29: 324.0 at 20 ms, 321.9 at 400 ms; the viewport 648 DIP, so 64.8 a notch), fast no longer below slow, and the carousel's horizontal offset 0 on every plain trial. Record the panel's own step (control offset / 5) and its viewport height (UIA). Shift+wheel x3 and tilt unchanged: the carousel moves (run 29: 222.5, 438) and the panel stays 0. IF fast notches are still lost, record the offsets and stop: 59.43's "considered, not done" is the next thing to try.
+5. **Slider tracks on the plate (59.44).** R1H, Plain White, dark app theme, Layers open with Z at 0 % and H at 100 % (run 29 E3's setup). Core pixels of Z's empty track and H's filled track, and the plate beside them (`e2e3.py`; tolerance 2 per channel): EXPECT Plain White empty `#666666` (3.50:1) and filled `#B25538` (3.02:1); then Blueprint: `#49535C` (3.03:1) and `#8D371C` (3.01:1); Darkprint: `#A2A2A3` (4.01:1) and `#D97757` (3.27:1); and Plain White in the light app theme the same as dark. Every measured ratio at least 3:1. The Precision pane's two sliders: the same two colours at the same plates. The thumb still visible and draggable (UIA RangeValue 100 -> about 62 by a drag, as run 29 step 1). Then set the accent to `#6A9BCC` (Settings) on Plain White: the filled track and thumb at least 3:1 on the plate (record the colour). Note anything that still looks stock (a lighter filled track, a hover that changes it).
+6. **Quill's own fresh copy (59.45).** Fresh re-seed + ink, the Select tool, canvas focused. (a) Click seeded stroke 1, Ctrl+C (`Copied.`, clipboard formats `Quill.CanvasCopy` and `Bitmap`), then take the foreground away with a window of your own and give it back (`deact.ps1`), Ctrl+V: `Pasted.`, strokes +1, shapes unchanged (INK); delete the pasted stroke with Ctrl+Z and repeat five times, alternating the two strokes. Run 29's one failure had a Windows battery dialog in front: if one appears, record it. (b) Copy again, then `cliphold.ps1 300` and press Ctrl+V while it is held: EXPECT `Pasted.` and ink (the read is tried again; it may take up to about 0.5 s) and NEVER `Image pasted`. (c) The same with `cliphold.ps1 2000`: record the outcome - a picture (`Image pasted ...`) is the documented bound after 600 ms of retries, not a FAIL. (d) A busy clipboard on COPY: `cliphold.ps1 300`, then Ctrl+C at once: EXPECT `Copied.` within about 0.5 s and then Ctrl+V pastes ink; with `cliphold.ps1 2000`: the status reads `Copied, but another program is holding the clipboard - press Ctrl+C again.`. (e) Ctrl+X while `cliphold.ps1 2000` holds it: `Not cut: another program is holding the clipboard - try again.` and strokes UNCHANGED; Ctrl+X with nothing holding it: `Cut.`, strokes -1, Ctrl+V `Pasted.`, +1. (f) Tokens: copy stroke 1, then copy stroke 2, Ctrl+V: the pasted stroke's points are stroke 2's, not stroke 1's.
+
+**PART 2 - run 29's unrun steps**
+
+7. **Another text control has the keyboard (59.37; run 29 step 20).** For EACH of: the first text field in Settings (record which), the calculator's input, the chat's input - click into it, then for each clipboard below press Ctrl+V once. THE PAGE'S COUNTS NEVER CHANGE in any sub-step (strokes, shapes, images, text boxes: no image, no strokes, no new box, no box at any old pending caret), and the status line does NOT read `Pasted.`, `Image pasted ...`, `Markdown pasted ...` or `Nothing to paste.`. (a) A 4x4 bitmap alone: the field is unchanged. (b) Quill's own current copy (select ink, Ctrl+C, then click into the control): the field is unchanged. (c) Text `field words`: the field holds `field words` ONCE and nothing is added to the page; then Shift+Insert with `more`: `more` once, in the field. (d) Text tool, click an empty canvas spot (caret blinks), click into the field (record whether the caret was dismissed by that click), Ctrl+V of text: the text in the field once, no box at the old caret or anywhere. (e) Files only, then an emptied clipboard: the field is unchanged and NO `Nothing to paste.` appears. RECORD whether the window accelerator ran at all (not visible: if the page never changes and the field pastes once, it is a pass either way).
+8. **Hygiene (run 29 step 21).** No `crash.log` in any scratch folder after any launch; `guard.ps1` MATCH after every close; the user's clipboard restored byte for byte; Quill closed; the maximized client and canvas sizes recorded at each launch.
+
+**PART 3 - a short regression set (re-seed before each)**
+
+9. **Ctrl+V of text once.** Box A focused, caret 11, clipboard `once`: Ctrl+V: `alpha notesonce`, one `once`, no status; one Ctrl+Z: `alpha notes`.
+10. **A markdown block and one Ctrl+Z, and now saved.** Clipboard `# Title` newline `- one`, caret 11: `Title` 20 pt bold, `one` a bullet, status `Markdown pasted as rich text.`; one Ctrl+Z: the seed's text, 0 bulleted characters, caret 11 (run 29 step 5a); wait 1.5 s and close focused: saved box A byte-identical to the seed's (step 1's result for a block).
+11. **Quill's own ink copy pastes as ink.** Click a stroke, Ctrl+C, Ctrl+V: `Pasted.`, strokes +1, shapes 0 (run 29 step 15).
+12. **Text after a Quill copy makes a new box at the pointer.** After step 11's copy set the clipboard to `fresh words`; pointer on an empty spot, Ctrl+V: a new box at the pointer (world point within the box-origin offset run 29 measured), `fresh words`, strokes unchanged, no status (run 29 step 16).
+13. **The menu's Paste of text with no box and no caret.** Clipboard `menu words`, right-click an empty point, Paste: a new box at the click point, no status (run 29 step 17).
+
+**What was dropped.** 59.40's steps 1 to 19 and E1 to E4 ran in run 29 and passed except where 59.41 to 59.45 name; they are not repeated. 59.40 step 18 (a pending caret and the menu's Paste) is closed by the ruling of 2026-10-05: no caret survives a right-click, and no keyboard route opens the canvas menu.
+
+### 59.49 What is saved is what the box shows - never an empty text, never an older one (TODO 8.28, DATA SAFETY) - round 7 item 1, 2026-10-06
+
+*(EXTENDED, round 8, 59.61: the same invariant covers a RELEASE of a box that is empty and was made by this page visit - it is discarded, as `LostFocus` would discard it, and not saved as an empty text element (run 30 step 1 h2). A pre-existing box the user emptied is kept and saved as it shows. This section's reach baseline of a Text-tool box (`k`, never empty) is the reason the release does not key on the baseline.)*
+
+**Where round 7 starts (59.49 to 59.56).** Round 6 (1019021) was REFUTED by its Opus review (`wa16b85ck`) on two code defects, with five smaller findings (59.54): the undo-save fix could save an EMPTY string over a box that shows text (this section), and the keyboard hand-off after a pasted box comes off was a no-op (59.50). No round 7 commits existed when this round began (HEAD was 1019021), so nothing was kept or diffed. The owner is asleep; the standing orders of 2026-10-06 night allow one more fix round per job. **Quill was not launched; no screen, mouse, keyboard or clipboard was used.** Everything below is a build, harnesses that run the shipped decisions and the shipped flush against the engine, source pins and counts, and mutants. **Pins and counts catch deletion, gross edits and some added calls; they run nothing. The screen run is the wiring gate.**
+
+**The defect (the review's P1 and P2).** Round 6 remembered the model's text from before the first write (`storedBeforeEdit ??= stored ?? string.Empty`) and put it back whenever the live document equalled the reach baseline. For a NEW box that remembered text is EMPTY - `TextElement.Rtf` defaults to the empty string - and the box can already show words at its reach baseline: `SpawnTextBox(at, "k")` (the Text tool) calls `Focus` and `TypeText("k")` in one pass and `GotFocus` is raised asynchronously, so the baseline holds `k`; a box a paste made is first reached after its paste. Then: the first autosave writes the words (a box with nothing stored is always written, so the model is no longer empty), typing `ey` is autosaved, deleting it puts the box back at the baseline, and the next flush - `StoredToRestore` - wrote `""` over a box showing `k`. It is saved to disk when the restoring flush is the close or the page-switch flush (the revert happened within the autosave delay) or when Quill dies after a restoring autosave; any later flush heals it. It is reachable only if `GotFocus` lands after the template's flatten (if it lands before, the live document can never equal the baseline); the screen settles that (59.56 step 1h and 1i). Before round 6 the model kept the extra text; after it, the text was lost - the invariant below is what makes round 6's fix safe. *Part J never exercised it: its "empty box" seed was `Box("")`, a full RTF string, and every seed had stored text.*
+
+**The invariant, not the symptom: what is written is always what the box shows.** `TextFlushPolicy.StoredToRestore` still answers only when the live document is the reach baseline, byte for byte (what `ShouldWriteBack` compares). It now writes the remembered pre-edit text only when `TextFlushPolicy.StoredIsWhatTheBoxShows(candidate, live)` says it is what the box shows: it is non-empty and has the same WORDS as the live serialisation, compared through `RtfPlainText.Extract` on both (the font table and section 50's extra final paragraph cancel). Otherwise the box's own serialisation is written - the one paragraph the control adds is section 50's cost for a box that has been edited, and this box was edited: an earlier flush wrote it. So an empty text, or an older text, is never put over a box that shows something else; and the stored run colours are still kept when the remembered text IS the box's words (J12 and J13, byte for byte). `TextTrim.FlushBox` keeps remembering the model's text at the first write, empty included - the memory records THAT a write happened; whether the text may be put back is the policy's question. The harnesses that link `TextFlushPolicy` now also link `RtfPlainText.cs` (PasteEngineProof, TextColourRoundTrip, TrimEngineProof).
+- **What it does not see.** WORDS only. A box whose words are the same but whose FORMAT changed between its build and its reach is not told apart from the box the model was built from. The paths that change a box without focus mark it touched (a touched box is always written, never refused, so never restored); the paths that change it just before the reach add words to a box whose model is empty. A false "not the same" costs only the stored run colours of that one undo (the box's own serialisation is written, which is what it shows); a false "the same" would restore older words, and the words are compared.
+- **Measured** (`tools/PasteEngineProof` part J, on `WinUIEdit.dll`). **J9** a NEW box (the model `""`) whose words were in it before it was reached - the Text tool's first key `k`, pasted plain words, a pasted markdown block - x 1, 2 or 3 typed characters, each autosaved x the return to the baseline by hand or by Undo: after every flush (the first autosave, each typing, the return, the close with the box still focused) the model, loaded back, reads what the box shows (18 scenarios); **J10** at no flush of those 18 is the model empty over a box that shows words; **J11** the box is back at its reach baseline byte for byte in 15 of the 18 and the flush that finds it there writes in the same 15 - the other 3 are the Text tool's `k` with an Undo, where the ENGINE joins consecutive typing into one undo group, so one Undo takes `k` and the typing together and the box is EMPTY (the invariant is still looked at after every flush there); **J12** (P3) paste, autosave, type, autosave, Undo, Undo - two writes between the reach and the return - gives the box back at its baseline and the ORIGINAL text byte for byte, run colours kept (3 boxes x 2 pastes); **J13** (P4) two typed characters, each autosaved, both taken back by hand or by Undo: the original byte for byte (3 boxes x 2 ways); **J14** a box reached showing `alpha notes` over a model that holds the OLDER `alpha`: a typed and deleted character is saved as `alpha notes`; **J15** the two functions on twelve cases. J1 to J8 are unchanged and pass. PasteEngineProof is 189 checks (round 6: 180).
+- **Controls.** `-p:Negative=EMPTYSAVE` restates round 6's flush (the remembered text, an empty one too, goes back whenever the box is at its baseline) and exits 1: J9, J10 and J14 fail (3 of 189; 15 flushes saved nothing over a box that showed words). `STALESAVE` still exits 1 (9 of 189: J2, J3, J5, J8, J9, J11, J12, J13, J14). The review's mutant M1 (`??=` to `=`: the LATEST pre-write text is remembered) is red by J12 and J13 (59.55).
+- **Not established.** Whether the real box's `GotFocus` lands before or after the flatten (so whether P1 and P2 are reachable on screen at all), the real save timer and close (59.56 step 1).
+
+### 59.50 The surface takes the keyboard when a pasted box comes off (TODO 8.29) - round 7 item 2
+
+**The defect (the review's finding 1).** 59.42 said the surface takes the keyboard when the box a paste made is taken off, so that the next Ctrl+Z reaches the page history. `RemovePastedBoxIfUndone` called `Focus(FocusState.Programmatic)` and nothing else. `InkSurface` is NOT a tab stop (`IsTabStop = false` in the constructor; only `SetPendingText` sets it, `CancelPendingText` clears it again), and a control that is not a tab stop cannot take focus: `Focus` returns false and does nothing. So where the keyboard went was WinUI's choice when it tore the focused box down, and `MainWindow.UndoAccel_Invoked` / `RedoAccel_Invoked` hand Ctrl+Z and Ctrl+Y to `Surface.ActiveTextBox` whenever one has focus - a rebuilt `RichEditBox` that WinUI focused would take the second Ctrl+Z into its own undo instead of the page history. `CancelTextEditing` (the same file) had always flipped `IsTabStop` around its `Focus` for exactly this reason; round 6's mutant R6_16 (the `Focus` call removed) stayed green because the call did nothing, and was then pinned instead of fixed.
+
+**The change.** `InkSurface.TakeKeyboardForSurface()`: `bool tab = IsTabStop; IsTabStop = true; took = Focus(FocusState.Programmatic); IsTabStop = tab; return took;` - the same two lines `CancelTextEditing` and `SetPendingText` run - and `RemovePastedBoxIfUndone` calls it after the `Undo()` and LOOKS AT THE ANSWER: when it is false the call is made once more a dispatcher tick later (when the focus move the teardown started has settled), and a second failure is written to the geometry probe ("pasted box removed: the surface could not take the keyboard"). `UndoAccel_Invoked` is unchanged on purpose (a focused box keeps its own Ctrl+Z); the guarantee is that the surface holds the focus, so no rebuilt box does.
+- **Pinned** (`tools/PasteProof` part D; a pin runs nothing): the member's `IsTabStop` flip, the answer kept and returned, the call site's `if (!TakeKeyboardForSurface())`, the retry's own check and probe line, and a count of `IsTabStop = false/true/tab` in `InkSurface` (2, 3 and 2: the constructor and `CancelPendingText`; `SetPendingText`, `CancelTextEditing` and this member; `CancelTextEditing` and this member). **Control** `-p:Negative=TABSTOP` restates round 6's member (a bare `Focus`) and exits 1 on that pin (1 of 246). PasteProof is 246 checks (round 6: 242).
+- **Not established** (59.56 step 2): that `Focus` returns true on screen; that putting `IsTabStop` back to false does not make the surface give the focus up again (`CancelTextEditing` relies on the same, and nothing here ran it); where WinUI's focus goes at the teardown; and that the second Ctrl+Z then reaches the page history. Step 2 records the focused element after every press.
+
+### 59.51 "Empty" is a story that holds its final paragraph mark (TODO 8.29) - round 7 item 3
+
+**The finding (the review's M8).** `RemovePastedBoxIfUndone` read `empty = string.IsNullOrWhiteSpace(plain)`; the mutant `empty = plain.Length == 0` stayed green in every harness: part K computed "empty" with its own `Story()` and part D did not quote the line. An emptied RichEdit story still holds its final paragraph mark, so a zero length is never what an emptied box reads, and the mutant would most likely never remove the box - the sense the `LostFocus` discard uses is `IsNullOrWhiteSpace`, and the removal is meant to read the same.
+- **One meaning.** `PasteRoute.StoryIsEmpty(plain)` (`IsNullOrWhiteSpace`) is the function; `RemovePastedBoxIfUndone` reads `empty = PasteRoute.StoryIsEmpty(plain);` and part K's `Removable` asks the same function of the engine's story.
+- **Measured** (`tools/PasteEngineProof` part K): **K7** a story the control's own Undo emptied, and one the user emptied by hand (select all, Delete), is NOT zero-length on the engine - it holds its final paragraph mark - and `StoryIsEmpty` reads it as empty, for all seven kinds of paste, both ways; **K8** the function over null, empty, paragraph marks and spaces, and a word. Part K's K1 to K6 now ask `StoryIsEmpty` of the real story. Pinned (PasteProof part D): the line in `RemovePastedBoxIfUndone`, and `Length == 0`, `IsNullOrEmpty(` and `IsNullOrWhiteSpace(` absent from that member. The review's M8 on the app line is red by the pin; `StoryIsEmpty` itself as a zero length is red on the engine (59.55). A pin runs nothing: that the screen's story reads the same is the screen's.
+
+### 59.52 The wheel model, said plainly (TODO 8.24) - round 7 item 4
+
+*(DELETED with the model it describes, round 8, 59.59: there is no animation model, no `InterruptEventMs` and no part B3 any more. What this section says about the limits of such a model was borne out by run 30.)*
+
+- **Each gap, not "any one of four".** Round 6's B3 check passed if any of the gaps 10, 20, 30 and 40 ms ended in 134 to 260 DIP. It now requires EACH: round 3's rule (at 48 a notch) ends five notches at 116, 158, 185 and 203 DIP - every one more than a single notch and at least 20 DIP under the 240 nothing-lost figure - and 240 at 400 ms. Control `WHEELFAST` fails on it.
+- **What the model does NOT show.** Run 29's trials are not reproduced one by one: 249.2 at 10 ms and 259.6 at 35 ms are far from the model's 116 and 185, and the 20 ms trials ranged 134.0 to 197.3. The injected wheel's timing was not regular and the model's frame is. What is common is the KIND of loss (a fast gap moves the panel two to four notches of five). "Reproduces run 29's loss" in 59.43 and TODO 8.24 meant that, and nothing more.
+- **`InterruptEventMs` (120 ms) is NOT measured.** It is a margin above "a frame or two". The model delivered the interrupted view's final event one frame after the interrupting call, so any value of 10 ms or more passed (the review's mutant M13a, 20, was green). B3 now sweeps the lag from 10 to 80 ms (an ASSUMPTION about WinUI, not a measurement) at three note spacings and requires five notches to still end at 324.0, and holds the constant in [80, 140): above the longest lag it assumes, below the age of a scrollbar drag's final event in B3's drag case (140 ms). M13a (20) and 200 are now red; where WinUI's own delay lies inside that window is unknown, and the screen run (59.56 step 4) records the offsets only - it cannot see the events' timing.
+- **The slow trials are unexplained.** 59.43 said run 29's 268 to 307 DIP were a mixture of Quill's 48 and the panel's own 64.8 notches. Five notches mixed from the two end at 240, 256.8, 273.6, 290.4, 307.2 or 324.0; 278.3, which run 29 saw three times, is none of them; and 268 is the rect cross-check of one of those 278.3 trials, not a trial of its own. Only 307.4 fits (one notch at 48, four at 64.8). Corrected in place at 59.43 and in `WheelRoute`'s comment. What explains them is not established; the change to 64.8 moves them toward 324.0 either way. **The screen run is what settles the wheel.**
+
+### 59.53 Pane slider pairs are searched to 3.05:1 (TODO 8.31) - round 7 item 6
+
+- **Zero margin.** Round 6 searched both brushes to exactly 3:1 (`TrackFloor`) and the worst accent on every shipped paper came out at 3.000:1 (PanelProof section 16's table, last column: `3.00:1` on every paper but Blueprint's `3.01`): a colour moved TO the floor sits on it, and one channel's 8-bit rounding on another monitor profile's arithmetic can put what is drawn under 3. `PageTheme.TrackTarget` = `TrackFloor + 0.05` is now what `PaneSliderRail` (`MutedWithFloor`) and `PaneSliderFill` (`LegibleOn`) search to, and an accent is moved only when it is under that.
+- **Re-measured** (`tools/PanelProof` section 16, nine papers and the default page x dark, light and Page app themes x seven accents; the bar is the LITERAL 3.05 in the harness, not `TrackTarget`, so a change to the constant is a measured failure): the empty track is at worst **3.073:1** (Brown Paper, dark app theme), the filled track and thumb at worst **3.050:1**, on every combination. For the default accent: Plain White empty `#666666` 3.50:1, filled `#B15437` 3.06:1; Blueprint `#48525B` 3.08:1 and `#8C361C` 3.05:1; Brown Paper `#59514B` 3.07:1 and `#8E371D` 3.06:1; Darkprint `#A2A2A3` 4.01:1 and `#D97757` 3.27:1 (the accent already clears 3.05, so it is untouched: 36 of 36 accent x plate pairs that clear come back byte-identical). Round 6's `#B25538`, `#49535C`, `#8D371C`, `#5A524B` and `#8F381E` are replaced; 59.56 step 5 expects the new ones.
+- **Darkprint's look changes, and round 6 said it did not.** Round 6's list of UI changes read "Darkprint accent unchanged". The accent is; the SCREEN is not: the stock filled track on Darkprint was `#E49F89` (4.68:1, run 29) and is `#D97757` (3.27:1), a stronger orange with less contrast and still above the floor; the empty track goes from the stock `#A8A9A9` (4.34:1) to `#A2A2A3` (4.01:1). Corrected in place at 59.44.
+- Controls: `SLIDER` (the stock brushes) still exits 1. Mutants: the target set to the floor, to 3.02, and each brush's search floor (59.55).
+
+### 59.54 The review's smaller findings, corrected where they stand (round 7 items 5 and 6)
+
+- **59.45 item 3** (a failed write explains run 29's picture): corrected in place - RUN-LOG step 16 shows the clipboard held the script's text before the failing copy and `Quill.CanvasCopy` + `Bitmap` after it, so the first `SetContent` landed and a failed write could have explained only the SECOND picture.
+- **Part I** ("exactly as `SpawnTextBox` leaves it"): corrected in place at 59.35 and in `PasteEngineProof`'s Part I header; the correction was already made at 59.42 and TODO 8.30 and nowhere it was claimed. Part I's box is a settled engine document.
+- **TODO 8.28's criterion against plan step 1.** The criterion is that `library.json` is byte-identical to what it held before the edit; round 6's step 1 compared only box A's RTF. 59.56 step 1 now compares what the criterion says - the WHOLE file's SHA-256 before the paste and after the close - and box A's RTF as well, and says what a difference elsewhere means (a note, not the data-safety failure) and why box A's RTF is also compared (the byte-identity of the seed is the one claim about a stored text the engine can make).
+- **"Darkprint accent unchanged"**: 59.53 and 59.44.
+- **Pairs at exactly 3.00:1**: 59.53.
+- **The orchestrator's defaults for round 6's open questions** (`RULINGS-2026-10-06-night.md`, "Orchestrator defaults (not the owner's words)"): undo stays a stack - a pasted box goes when its creation is the last history entry (this is what 59.42 does; open question 1 closed); a paste pressed while a copy is still being pushed waits, bounded, for that copy (open question 2: NOT built in round 7 - it was not in this round's job list and moves the whole accelerator into an async body; recorded, parked for the next round); if fast wheel notches still fail on screen the fallback is to let the panel take the notch natively (open question 3: the next thing to try if 59.56 step 4 fails).
+
+### 59.55 Build, harnesses, mutants, and what is not established (round 7)
+
+**Build and harnesses, from fresh output.** `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors, `Quill.exe` present. Then every harness under `tools/` built from deleted `bin`/`obj` and run, by a script kept outside the repository (`scratchpad/sd33/run_all7.sh`; a build failure exits 2 and prints BUILD FAILED, so it can never be read as a failed check). All fifteen exited 0: LayerRoundTrip (230 checks), CloneRoundTrip (36), ExportRotRoundTrip (37), TextColourRoundTrip (74), TextRotRoundTrip (24), VeilRoundTrip (29), HandleProof, PanelProof (section 16 now holds 3.05:1), PaperProof, SeatProof, TrimEngineProof (20 checks), PlacementProof (B3 now checks each gap, the lag sweep and the `InterruptEventMs` window), BitmapGateProof (39 checks); **PasteProof 246 checks (round 6: 242) over 2484 scenarios, 0 wrong, 0 with more than one insert**; **PasteEngineProof 189 checks (round 6: 180)**, J9 to J15 and K7 and K8 being new. **All 44 negative controls built and exited 1 (none exited 2):** round 6's 42 and round 7's two - `PasteEngineProof EMPTYSAVE` (3 of 189 checks fail: J9, J10, J14) and `PasteProof TABSTOP` (1 of 246: the pin on the `IsTabStop` flip). Changed counts: `STALESAVE` 9 of 189 (round 6: 4 - J9, J11, J12, J13, J14 now see it too), `UNDOMERGE` 16 (15), `WHEELFAST` 7 checks (6: the lag sweep fails too); unchanged: `BOXHAND` 2, `NEWBOXEARLY` 1, `MARKBUSY` 4, `WHEELSTEP` 1, `SLIDER` all 30 page x theme rows, `RTFRAW` 29, `RTFLITERAL` 17, `STALECANVAS` 19. **Every harness positive was then rebuilt from deleted output, last, and exited 0, so `tools/*/bin` holds positive builds and no negative control** (PanelProof's failure messages were reworded afterwards, 3.05:1 for 3:1; it was rebuilt, run as a positive and as `SLIDER`, and rebuilt as a positive once more).
+
+**Mutants.** `scratchpad/sd33/mut7.py` ran **22 mutants of round 7's code** - including the review's M1, M8 and M13a - in ONE disposable byte-identical copy of the tracked files (the worktree itself was never mutated; the copy's tree hash was identical after every mutant and every backup restored; the copy and every probe build were deleted afterwards, the logs kept). Item 1: R7_01 (M1: `??=` to `=`), R7_02 (round 6's restore: the remembered text always goes back), R7_03 (`StoredIsWhatTheBoxShows` always yes), R7_04 (an empty remembered text may be what the box shows), R7_05 (the box's own serialisation always written), R7_06 (the remembered text compared with itself), R7_07 (no "the model already holds it" test). Item 2: R7_10 (no `IsTabStop` flip), R7_11 (not put back), R7_12 (the answer ignored: `return true`), R7_13 (the call's answer never looked at), R7_14 (another `FocusState`), R7_15 (no retry). Item 3: R7_16 (M8: `empty = plain.Length == 0`), R7_17 (`StoryIsEmpty` as a zero length). Item 4: R7_18 (M13a: `InterruptEventMs` 20), R7_19 (200), R7_20 (`ForgetPending` always true). Item 6: R7_21 (the brushes searched to exactly 3:1 again), R7_22 (3.02), R7_23 (the empty track to 3:1), R7_24 (the filled track to 3:1). **All 22 compiled** (the seven that touch `InkSurface` were built in Quill: 0 warnings, 0 errors; the others in their harnesses); **all 22 go red**: **R7_01** by J12 and J13, **R7_02** by J9, J10, J14 and J15, **R7_03** by J14 and J15, **R7_04** by J15 only, **R7_05** by J2, J5, J8, J12, J13 and J15 (the stored run colours are re-serialised), **R7_06** by J14 and J15, **R7_07** by J15 only (the model "already holds it" is a function-level fact: in the harness's flush the memory is cleared after a restore, so TrimEngineProof and TextColourRoundTrip stay green - the mutant is red only because the function is checked as a function); **R7_17** by K2, K3, K7 and K8 on the engine (PasteProof stays green - it never sees the engine's story); **R7_18** by the lag sweep and the window, **R7_19** by the drag case (194.4 where 164.8 is wanted) and the window, **R7_20** by the five-notch checks at every gap from 10 to 40 ms and the rest of B3 (10 FAIL lines); **R7_21 to R7_24** by the measured table (30 of 30 page x theme rows fail for the target at 3:1, at 3.02 and for the filled track at 3:1; 6 rows - Blueprint and Brown Paper in the three theme sources - for the empty track at 3:1). **Red because something RAN:** R7_01 to R7_07 (part J on the engine; R7_03, R7_04 and R7_06 were re-run after `StoredIsWhatTheBoxShows` got its exception guard, with Quill built in the copy), R7_17 (part K on the engine), R7_18 to R7_20 (`WheelRoute` in PlacementProof B3), R7_21 to R7_24 (`PageTheme` in PanelProof section 16). **Red only because of a PIN or a count, not because anything ran:** R7_10 to R7_16 (PasteProof part D; R7_10 and R7_11 also by the `IsTabStop` count, R7_13 also by the retry's pin, R7_16 by the pin and by the absent-needle check). The engine does not see the XAML wiring of `InkSurface`; nothing here runs `MainWindow` or `StripScroll`. The exception guard around the word comparison is not exercised: no input that makes `RtfPlainText.Extract` throw was found, so a mutant that removes the guard is behaviour-neutral. Pins and counts catch deletion, gross edits and some added calls; they run nothing.
+
+Line endings were measured in Python before and after every write: every repository file touched is CRLF with no BOM and no lone LF (the committed blobs are LF-only, as before). No `sed -i` touched the repository; scratch scripts, the engine probes and the mutants' copy live outside it. Neither `library.json` nor `%LOCALAPPDATA%\Quill\paint` was touched; `Concepts\QuillDesktop` was not opened. Process notes: the C: drive dipped to 2.3 GB free during one harness build and came back to 15 GB (the builds' own temporary files); one `python -` with an empty heredoc was typed by mistake and exited at once - no hang, nothing written, no process left.
+
+**WHAT IS NOT ESTABLISHED (round 7).** Quill was not launched. The engine harnesses drive the same `WinUIEdit.dll` as the XAML `RichEditBox`, in a message-only window: they cannot see the template, focus, the key routing, the real clipboard, `TextChanged` as XAML raises it, the 0.2 s save timer or a real close. Only the screen can settle (59.56): whether a new box's `GotFocus` lands before or after the template's flatten, so whether P1 and P2 are reachable at all, and that the whole `library.json` is unchanged after a polite close with the box focused (59.49); that `Focus` returns true when the surface is made a tab stop for the call, that putting `IsTabStop` back to false keeps the focus there, where WinUI's focus goes at the teardown, and that the next Ctrl+Z and Ctrl+Y reach the page history (59.50); that the story the real box reads after its own undo is empty in `StoryIsEmpty`'s sense (59.51); the wheel at every gap, and where `InterruptEventMs` really lies (59.52); that the Slider takes the pane's brushes and how its states look (59.53); and, from round 6, the pasted-box removal, the heading, and which failure of 59.45 was run 29's. The words-only comparison in 59.49 does not see a change of FORMAT alone.
+
+**Open questions for the owner (new design choices, parked, not guessed).** None new this round. Round 6's three are answered, for the night, by the orchestrator's defaults in `RULINGS-2026-10-06-night.md` (not the owner's words; 59.54): the first (a pasted box after later history) stays as built; the second (a paste waiting for a copy still being pushed) is NOT built - it moves the whole Ctrl+V accelerator into an async body and was not in this round's job list - and is the next round's; the third (native wheel notches) is the fallback if 59.56 step 4 still loses notches.
+
+### 59.56 THE ROUND 7 RECHECK - what rounds 6 and 7 changed, the review's P1 and P2 on screen, run 29's unrun steps, and a short regression set (extends 59.48)
+
+*(RUN, 2026-10-13, as screen run 30 (59.57): steps 1 (a) to (i4), 2, 3, 5, 7 and 9 to 13 PASSED; step 4 FAILED (fast notches over a carousel lost), step 6 (b), (c) and (e) FAILED (a held clipboard said `Nothing to paste.`; a refused cut removed the stroke), step 1 (h2) PASSED its data-safety half and left an empty element. Steps 4 and 6 are replaced by 59.62, which also repeats 1 (a) to (c), 2 and 9 to 13.)*
+
+*How this list was made (round 7).* It is 59.48's list, extended: the same thirteen steps, with steps 1, 2, 4 and 5 changed and steps 1 and 2 extended by what the round 6 review found (P1 and P2 on screen, the whole-file comparison TODO 8.28's criterion names, and where the keyboard is after every press of the pasted-box sequence) - and steps 3, 6, 7, 8 and 9 to 13 repeated unchanged so that the agent has one list. Run 29's steps that passed and 59.48's other text are not repeated. **The agent follows it literally: each step names the action and the exact expected result, and where a step cannot be run it records WHY and goes on - that is "not runnable", not "failed".** Nothing here has been run: Quill was not launched for round 7. Pins and counts catch deletion, gross edits and some added calls; the screen run is the wiring gate. **Run it MAXIMIZED, on scratch libraries only, with the charger plugged in (the owner's standing orders).**
+
+**SETUP (as 59.40, once).** Build the final commit fresh (delete `src/Quill/bin/x64` and `obj/x64`; `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors) and record the commit. **Scratch libraries only** (`QUILL_DATA_FOLDER`); never either `library.json` or `%LOCALAPPDATA%\Quill\paint`; `guard.ps1` snap before the first launch and MATCH after every close; the presence gate before any input; save the user's clipboard first and restore it at the end and before any stop. **The window MAXIMIZED** (seed `WinMaximized` true; client 2880x1800 px = 1440x900 DIP on this PC; record the real size at each launch). Seeds as run 29: `vp26/p2-trim1-seed-library.json` through `reseed.py` before EVERY paste step (box A `alpha notes` + 48 empty lines, `\cf1\f0\fs24`, #282828 Segoe UI; box B `beta notes`), `seedink.py` for the two ink strokes, `mkpane.py` for the pane seeds (R1H, Plain White). Helpers as in run 29 (`clipset.ps1`, `caret.ps1`, `charattr.ps1`, `docattr.ps1`, `redit2.ps1`, `deact.ps1`, `fg.ps1`, `guard.ps1`, `wheelseq.ps1`, `e2e3.py`); **new**: `cliphold.ps1 <ms>` (a separate process calls `OpenClipboard`, holds it for the given time, closes it) for step 6. "Saved" always means `library.json` read from the scratch folder after the stated wait (the autosave runs about 0.2 s after a change; wait 1.5 s), box A's RTF decoded with `rtfcheck.py`; "the seed's RTF" is box A in the freshly re-seeded file (hash it before launching). Injected mouse drags leave no ink on this machine (run the mid-canvas control first if a drag is needed). Focus a box as run 29 did (key L, one click at the caret boundary computed from UIA text rects).
+
+**PART 1 - what rounds 6 and 7 changed**
+
+1. **What is saved is what the box shows (59.41, 59.49; DATA SAFETY - run it first).** *What is compared, and why.* TODO 8.28's criterion is that `library.json` is byte-identical to what it held before the edit, so the WHOLE file is hashed (SHA-256) at three moments: H_seed (the freshly re-seeded file, before launching), H_before (the file just before the paste, after the box has been focused and 1.5 s have passed - Quill may have re-written it on launch) and H_after (after the polite close). Box A's RTF is ALSO decoded with `rtfcheck.py` and compared with the seed's box A, because byte-identity of one stored text with its seed is the claim about a stored text that does not depend on any other field of the file. EXPECT H_after == H_before AND box A's RTF byte-identical to the seed's. If H_after differs from H_before but box A's RTF is byte-identical, diff the two files as JSON, record which fields differ (a viewport, timestamp or page-state field is not this defect) and report it as a NOTE - the data-safety item still PASSES; if box A's RTF differs, or contains text the box did not show at the close, that is the defect: FAIL. For (h) and (i) the same three hashes are taken and the stored text of the NEW box is decoded. Fresh re-seed, box A focused, caret at offset 6 (after `alpha `), clipboard `**b**`. (a) Ctrl+V: UIA `alpha bnotes`, `b` bold; wait 1.5 s: saved box A holds a bold `b` (`\b`, `\fs32`) - the autosave works. (b) ONE Ctrl+Z: UIA `alpha notes` (59 chars as seeded), box still focused; wait 1.5 s. EXPECT saved box A has NO `\b`, NO `\fs32`, and its RTF is **byte-identical to the seed's box A** (the model gets its pre-edit text back; library.json is re-written, or already equal). Run 29 had the pasted text here. (c) Close Quill politely with the box still focused (no click away): saved box A byte-identical to the seed's again; reopen the same data: UIA box A reads `alpha notes`, no `b`. (d) Re-seed, plain paste: clipboard `plain`, Ctrl+V (`alpha plainnotes`), wait 1.5 s, Ctrl+Z (`alpha notes`), close focused: saved box A byte-identical to the seed's. (e) Redo: `**b**` paste, wait 1.5 s, Ctrl+Z, wait 1.5 s, Ctrl+Y: UIA `alpha bnotes`; wait 1.5 s: saved box A holds the bold `b` again; Ctrl+Z; close focused: byte-identical to the seed's. (f) An undo that stops short of the baseline: type `zz` at offset 6 (Unicode SendInput), paste `**b**` at offset 8, wait 1.5 s, Ctrl+Z: UIA `alpha zznotes`; wait; close focused: saved box A text `alpha zznotes`, no `b`, not byte-identical to the seed's (the user's `zz` is in it). (g) Control: paste, Ctrl+Z, click `Cancel Editing`, close: saved box A byte-identical to the seed's (as run 29 saw). (h) **P1 - a Text-tool box typed into and taken back, closed while focused (the round 6 review's P1, 59.49).** Fresh re-seed; the Text tool; click an empty spot R (the caret blinks); type `k` (Unicode SendInput, one character): a NEW box holding `k`, focused (RichEditBoxes 3). Wait 1.5 s: saved texts 3, the new box's text `k`. Type `ey` (UIA `key`), wait 1.5 s; press Backspace twice (UIA `k`); wait 1.5 s. Close Quill politely with the box still focused (no click away). EXPECT the saved new box's text is `k` - NEVER empty and never `key` (decode with `rtfcheck.py`); box A and box B byte-identical to the seed's; reopen the same data: the box reads `k`. (h2) The same, taking `ey` back with ONE Ctrl+Z instead of Backspace: RECORD what the box shows after the Ctrl+Z (`k`, or nothing - the engine joins the Text tool's `k` and the typing that follows into one undo group, 59.49, so an empty box is possible, and an empty box is discarded when it is left); EXPECT what is saved to equal what the box showed at the close (a box that showed `k` is saved as `k`; a box that showed nothing is not left on the page as text). (i) **P2 - a box a paste made, typed into and taken back (the review's P2).** Fresh re-seed; clipboard `pasted words`; pointer on an empty spot P; Ctrl+V: a NEW box holding `pasted words` (RichEditBoxes 3). Wait 1.5 s; type `q` (UIA `pasted wordsq`); wait 1.5 s; Backspace (`pasted words`); wait 1.5 s; close Quill politely with the box still focused. EXPECT the saved new box's text is `pasted words` - not empty, not `pasted wordsq`; reopen the same data: the box reads `pasted words`. (i2) The same with ONE Ctrl+Z in place of the Backspace: the typing goes first (the box still holds `pasted words`, RichEditBoxes 3); close focused: saved `pasted words`. (i3) After the paste and 1.5 s, close focused with no further edit: saved `pasted words`. (i4) Redo is untouched here: after (i2)'s Ctrl+Z press Ctrl+Y: `pasted wordsq` again, saved after 1.5 s, then Ctrl+Z and close focused: `pasted words`.
+2. **One Ctrl+Z removes the box a paste made, and the keyboard goes to the page history (59.42, 59.50; the owner's ruling).** Fresh re-seed + ink: RichEditBoxes 2, strokes 2, texts 2. First delete seeded stroke 1 (click it at 700,1465, press Delete): strokes 1. Clipboard text `fresh words`. (a) Pointer on an empty spot P outside both box columns (run 29 used 1600,1300), Ctrl+V: a NEW box at P, focused, `fresh words` (RichEditBoxes 3, as run 29 step 16). (b) ONE Ctrl+Z: within 1 s RichEditBoxes is 2 - the box is GONE, not emptied - and `fresh words` is nowhere in UIA; after 1.5 s saved texts is 2 and strokes still 1. Run 29: the box stayed, empty, focused. **RECORD the keyboard focus** (the UIA `FOCUSED` element: name, class name, control type) within 1 s of the Ctrl+Z and again after 3 s. EXPECT it is NOT a RichEditBox (round 7's `TakeKeyboardForSurface` flips `IsTabStop` around `Focus`; round 6's bare call did nothing): the canvas surface, or another element that is not a text box. If a RichEditBox holds the focus, that is the finding - the second press would go to its own undo - and (c) is run anyway to see what it does. (c) A second Ctrl+Z: strokes 2 (the Delete is undone), no new box. EXPECT ALSO that no text box's own undo ran: the UIA text of box A and box B is what it was before, RichEditBoxes still 2 - the key reached the page history. RECORD the focused element again. (d) Ctrl+Y: strokes 1; Ctrl+Y again: RichEditBoxes 3, the box holds `fresh words`; after 1.5 s saved texts 3 holds it. RECORD the focused element after EACH Ctrl+Y (the first is the page history's; EXPECT strokes 1 and no text box changed). (d2) Press Ctrl+Z ONCE more at once: EXPECT the box goes again by page history (RichEditBoxes 2, `fresh words` nowhere in UIA) and strokes unchanged at 1; if nothing happens or box A's or B's text changes, record where the focus was - that is the keyboard hand-off failing. (e) Typed over the paste: re-seed; paste `a b` into a new box at P, type `q` (`a bq`); Ctrl+Z: `a b` and the box is STILL there (RichEditBoxes 3); Ctrl+Z again: the box is gone (2). (f) Emptied by hand: paste `hello`, Ctrl+A, Delete: the box STAYS, empty and focused, for at least 2 s (3); `Cancel Editing`: it goes (2), as before. (g) Clipboard `# T` newline `- x`, Ctrl+V into a new box, ONE Ctrl+Z: gone (2). (h) The menu's route: right-click an empty point Q, Paste of `menu words`: a new box at Q; ONE Ctrl+Z: gone. (i) A pending caret: Text tool, click an empty spot R (the caret blinks), Ctrl+V of `caret words`: a new box at R; ONE Ctrl+Z: gone. RECORD, for every sub-step, the keyboard focus after the box goes (UIA `FOCUSED`), because the second Ctrl+Z needs a key route. VERDICT for 59.50 (item 2's keyboard half): PASS only if after every removal the focused element is not a RichEditBox and the next Ctrl+Z / Ctrl+Y reached the page history; otherwise FAIL, with the sequence of focused elements recorded.
+3. **The heading in a new box (59.42).** Clipboard `# T` newline `- x`. (a) Re-seed; pointer on an empty spot, Ctrl+V: a new box; UIA per character (`charattr.ps1`): `T` bold at **20 pt**, `x` a bullet; status `Markdown pasted as rich text.`; after 1.5 s saved RTF of that box has `\b` with `\fs40` for `T` (run 29: `\cf1\b\f0\fs24 T\b0`, 12 pt). (b) The same clipboard into seed box A at the end of `alpha notes` (an existing box, run 29 step 5): record `T` and `x`: size, weight, colour, list type. EXPECT the new box's `T` and `x` equal box A's in size, weight and bullet (and record the colours: box A's were `#000000`, `x` 16 pt). (c) Type `q` after each: the new box's `q` in the Text tool's default (12 pt `#141413`), box A's `q` 12 pt `#282828`. (d) IF the new box's `T` is not 20 pt: read every run's size and colour straight after the paste and again 1 s later, and record both - 59.42's cause is "pasted before the box had loaded", and this is its evidence.
+4. **Settings wheel (59.43).** Maximized, Settings > Workspace, the Artboard section expanded so the panel scrolls (run 29's setup), the panel reset to offset 0 before every trial (wheel up over the panel's left margin). Five plain notches over the Background carousel, 20 ms apart; then 10 ms, 35 ms and 400 ms; the same over the Grid carousel; and the CONTROL, five notches over the panel's own left margin at 20 ms and 400 ms. Offsets from UIA ScrollPattern AND the `Grid Type` text's rect (px / 2 = DIP). EXPECT every carousel trial within 3 DIP of the control's figure (run 29: 324.0 at 20 ms, 321.9 at 400 ms; the viewport 648 DIP, so 64.8 a notch), fast no longer below slow, and the carousel's horizontal offset 0 on every plain trial. Do NOT compare a trial with the model's numbers: it reproduces the kind of loss and not run 29's trials (59.52), and `WheelRoute.InterruptEventMs` (120 ms) is not measured, so a trial that loses notches while the others do not is a finding about that constant - record its gap and offset. Record the panel's own step (control offset / 5) and its viewport height (UIA). Shift+wheel x3 and tilt unchanged: the carousel moves (run 29: 222.5, 438) and the panel stays 0. IF fast notches are still lost, record the offsets and stop: 59.43's "considered, not done" is the next thing to try.
+5. **Slider tracks on the plate (59.44).** R1H, Plain White, dark app theme, Layers open with Z at 0 % and H at 100 % (run 29 E3's setup). Core pixels of Z's empty track and H's filled track, and the plate beside them (`e2e3.py`; tolerance 2 per channel): EXPECT (round 7: the brushes are searched to 3.05:1, 59.53) Plain White empty `#666666` (3.50:1) and filled `#B15437` (3.06:1); then Blueprint: `#48525B` (3.08:1) and `#8C361C` (3.05:1); Darkprint: `#A2A2A3` (4.01:1) and `#D97757` (3.27:1) - the stock filled track there was `#E49F89` (4.68:1), so RECORD that it now looks stronger and has less contrast; and Plain White in the light app theme the same as dark. Every measured ratio at least 3.05:1 (round 6 expected `#B25538`, `#49535C` and `#8D371C`; those are gone). The Precision pane's two sliders: the same two colours at the same plates. The thumb still visible and draggable (UIA RangeValue 100 -> about 62 by a drag, as run 29 step 1). Then set the accent to `#6A9BCC` (Settings) on Plain White: the filled track and thumb at least 3.05:1 on the plate (record the colour). Note anything that still looks stock (a lighter filled track, a hover that changes it).
+6. **Quill's own fresh copy (59.45).** Fresh re-seed + ink, the Select tool, canvas focused. (a) Click seeded stroke 1, Ctrl+C (`Copied.`, clipboard formats `Quill.CanvasCopy` and `Bitmap`), then take the foreground away with a window of your own and give it back (`deact.ps1`), Ctrl+V: `Pasted.`, strokes +1, shapes unchanged (INK); delete the pasted stroke with Ctrl+Z and repeat five times, alternating the two strokes. Run 29's one failure had a Windows battery dialog in front: if one appears, record it. (b) Copy again, then `cliphold.ps1 300` and press Ctrl+V while it is held: EXPECT `Pasted.` and ink (the read is tried again; it may take up to about 0.5 s) and NEVER `Image pasted`. (c) The same with `cliphold.ps1 2000`: record the outcome - a picture (`Image pasted ...`) is the documented bound after 600 ms of retries, not a FAIL. (d) A busy clipboard on COPY: `cliphold.ps1 300`, then Ctrl+C at once: EXPECT `Copied.` within about 0.5 s and then Ctrl+V pastes ink; with `cliphold.ps1 2000`: the status reads `Copied, but another program is holding the clipboard - press Ctrl+C again.`. (e) Ctrl+X while `cliphold.ps1 2000` holds it: `Not cut: another program is holding the clipboard - try again.` and strokes UNCHANGED; Ctrl+X with nothing holding it: `Cut.`, strokes -1, Ctrl+V `Pasted.`, +1. (f) Tokens: copy stroke 1, then copy stroke 2, Ctrl+V: the pasted stroke's points are stroke 2's, not stroke 1's.
+
+**PART 2 - run 29's unrun steps**
+
+7. **Another text control has the keyboard (59.37; run 29 step 20).** For EACH of: the first text field in Settings (record which), the calculator's input, the chat's input - click into it, then for each clipboard below press Ctrl+V once. THE PAGE'S COUNTS NEVER CHANGE in any sub-step (strokes, shapes, images, text boxes: no image, no strokes, no new box, no box at any old pending caret), and the status line does NOT read `Pasted.`, `Image pasted ...`, `Markdown pasted ...` or `Nothing to paste.`. (a) A 4x4 bitmap alone: the field is unchanged. (b) Quill's own current copy (select ink, Ctrl+C, then click into the control): the field is unchanged. (c) Text `field words`: the field holds `field words` ONCE and nothing is added to the page; then Shift+Insert with `more`: `more` once, in the field. (d) Text tool, click an empty canvas spot (caret blinks), click into the field (record whether the caret was dismissed by that click), Ctrl+V of text: the text in the field once, no box at the old caret or anywhere. (e) Files only, then an emptied clipboard: the field is unchanged and NO `Nothing to paste.` appears. RECORD whether the window accelerator ran at all (not visible: if the page never changes and the field pastes once, it is a pass either way).
+8. **Hygiene (run 29 step 21).** No `crash.log` in any scratch folder after any launch; `guard.ps1` MATCH after every close; the user's clipboard restored byte for byte; Quill closed; the maximized client and canvas sizes recorded at each launch.
+
+**PART 3 - a short regression set (re-seed before each)**
+
+9. **Ctrl+V of text once.** Box A focused, caret 11, clipboard `once`: Ctrl+V: `alpha notesonce`, one `once`, no status; one Ctrl+Z: `alpha notes`.
+10. **A markdown block and one Ctrl+Z, and now saved.** Clipboard `# Title` newline `- one`, caret 11: `Title` 20 pt bold, `one` a bullet, status `Markdown pasted as rich text.`; one Ctrl+Z: the seed's text, 0 bulleted characters, caret 11 (run 29 step 5a); wait 1.5 s and close focused: saved box A byte-identical to the seed's (step 1's result for a block).
+11. **Quill's own ink copy pastes as ink.** Click a stroke, Ctrl+C, Ctrl+V: `Pasted.`, strokes +1, shapes 0 (run 29 step 15).
+12. **Text after a Quill copy makes a new box at the pointer.** After step 11's copy set the clipboard to `fresh words`; pointer on an empty spot, Ctrl+V: a new box at the pointer (world point within the box-origin offset run 29 measured), `fresh words`, strokes unchanged, no status (run 29 step 16).
+13. **The menu's Paste of text with no box and no caret.** Clipboard `menu words`, right-click an empty point, Paste: a new box at the click point, no status (run 29 step 17).
+
+**What was dropped.** 59.40's steps 1 to 19 and E1 to E4 ran in run 29 and passed except where 59.41 to 59.45 name; they are not repeated. 59.40 step 18 (a pending caret and the menu's Paste) is closed by the ruling of 2026-10-05: no caret survives a right-click, and no keyboard route opens the canvas menu.
+
+### 59.57 Where round 8 starts: screen run 30, and what the cut-off attempt left (the four FAILs)
+
+**Screen run 30** (2026-10-13, `vp30/RUN-LOG.md`, the rerun that really launched Quill; maximized, client 2880x1800 px; build `cd0feaf`, the same tree as `f843f32`; scratch libraries; no `crash.log`, `guard.ps1` MATCH after all 26 launches) ran 59.56 literally. **PASS:** step 1 (a) to (g) and (h), (i) to (i4) - what is saved after an Undo is what the box shows, the whole `library.json` is unchanged but for `/WinMaximized`; step 2 - one Ctrl+Z removes the pasted box in 62 to 121 ms, the focus is the window's input-site pane (never a RichEditBox) and the next Ctrl+Z and Ctrl+Y reach the page history; step 3 - the heading is 20 pt in a new box; step 5 - every slider track pair at least 3.05:1, the exact round 7 colours; step 6 (a), (d), (f) - Quill's own copy pastes as ink 5 of 5, a busy clipboard on COPY is retried and said, the pasted stroke is the last copied; step 7 - another text control keeps its own paste; steps 9 to 13. **FAIL, four:**
+
+1. **Step 6 (e), DATA SAFETY:** Ctrl+X while another program held the clipboard for 2000 ms showed `Cut.` at +142 ms, removed the stroke (saved strokes 2 -> 1; the clipboard kept the old text), and showed `Not cut: another program is holding the clipboard - try again.` at +699 ms. Ctrl+Z brought the stroke back. Twice.
+2. **Step 6 (b), (c):** Ctrl+V of Quill's own fresh copy with the clipboard held 300 ms said `Nothing to paste.` at +70 to 181 ms and pasted nothing in 6 of 8 trials; with 2000 ms the same at +152 ms. The documented retry never ran, and no picture was pasted either.
+3. **Step 4:** five fast plain notches over a Settings carousel still lost distance - 178.6 to 179.7 DIP at 10 ms, 219 to 225 at 20 ms, 267 at 35 ms - where the panel's own wheel gave 324.0 at 20 ms and 321.9 at 400 ms, and the carousel at 400 ms gave 323.0 to 324.0. The plain wheel never moved a carousel (offset 0 in every trial). Shift+wheel and tilt were NOT run (the plan said to stop at a loss).
+4. **Step 1 (h2), minor:** a Text-tool box emptied by ONE Ctrl+Z (the engine joined `k` and `ey` into one undo group) and closed while focused was saved as an EMPTY text element - what the box showed, so the data-safety half held - but the element stayed in `library.json` (Texts 2 -> 3) and came back on reopen as an invisible empty box.
+
+**What the cut-off attempt left.** One commit, `551a149` ("WIP: ... round 8, items 1-4 source"), source only: no harness, no document, no TODO. It was diffed, not trusted. **Kept:** `ClipboardFlow` (`PushAsync`, `CutAsync`, `ReadWithRetryAsync`, `ReadOwnAsync`, `ReadFailed`) and the outcome types `PushOutcome`, `CutResult`, `OwnCopy`; `Handled` set before the first `await` in the copy and cut handlers; `ReadClipboardShapeChecked` (a read that threw, or that found nothing while `CountClipboardFormats` says there are formats, is FAILED, not empty), `PasteRoute.ForAccelerator`'s `readFailed` and `PasteAction.RetryRead`, `RunAcceleratorPaste` and `PasteAfterBusyClipboardAsync`, the menu's Paste reading with the retry; `StripScroll.StandAside` and the deletion of the panel-scroll forwarding from `StripScroll` and `WheelRoute`; the one `DiscardEmptyTextBox` shared by `LostFocus` and a release; the call from `SaveNow(releasing: true)`. **Changed, and why:** (1) its release rule was "empty now AND empty when first reached" - and a Text-tool box is reached AFTER its first key is in it (59.49: `SpawnTextBox` focuses and types in one pass, `GotFocus` is raised afterwards; run 30 step 1 (h) saved the very file after `k`, `ey` and two Backspaces that `k` alone had saved), so the reach baseline is `k`, never empty, and that rule would have kept the very box this item is for; it is now "empty now AND made by this page visit's Text tool or paste" (59.61); (2) two doc comments were stacked on `PasteImageAsync`; (3) the image answer is now one shipped function, `ClipboardFlow.ImageAnswerAsync`, so the harness runs it rather than a copy of it; (4) `SaveNow` wraps the discard in `try/catch` - a failure of it must never stop the save; (5) all four of its harnesses were red or did not build (`PasteProof` 24 pins red; `PlacementProof` did not compile against the deleted members) and none of its negative controls existed. **The standing order** (`RULINGS-2026-10-06-night.md`): the orchestrator default for a wheel that still loses notches is to let the panel take the notch natively - that is item 3.
+
+**Said once, for the whole round.** Quill was not launched, and no screen, mouse, keyboard or clipboard automation was used: everything here is a build, harnesses that run the SHIPPED decisions and loops against scripted clipboards and the RichEdit engine, source pins and counts, and mutants. **Pins and counts catch deletion, gross edits and some added calls; they run nothing. The screen run is the wiring gate** - and screen run 30 is the truth about what WinUI does: where it contradicted a harness model (the wheel, three times) the model was wrong.
+
+### 59.58 A cut deletes only after its copy has landed; a busy clipboard is read again, whole (TODO 8.33, 8.34) - round 8 items 1 and 2
+
+**Item 1, the cause (by reading; the screen settles the first half).** `PushSelectionToClipboardAsync` returned `true` for "a newer copy took over while this one was being drawn: its own push is the one that matters" (59.45, round 6). `CutAccel_Invoked` deleted on `true`. Run 30's `Cut.` at +142 ms and `Not cut` at +699 ms are two pushes of ONE key press: the handler was an `async void` that set `Handled = true` only AFTER its first `await`, so the key press was handled a second time (INFERRED from the two statuses and the token logic; why the second handler ran is not established - the screen run records it); the first push found the clipboard held, waited 40 ms, found a newer token, returned `true`, and the cut deleted the ink; the second push failed after 600 ms and said `Not cut` - too late. *(CORRECTED, round 8: 59.45 wrote that a cut whose copy did not reach the clipboard "deletes nothing". That held for a push that FAILED and not for a push that was SUPERSEDED.)*
+
+**Item 1, the rule.** A copy has three outcomes, `PushOutcome`: `Landed` (its own `SetContent` returned without throwing, its token still current), `Failed` (every try threw, or there was nothing to put on the clipboard) and `Superseded` (a newer copy owns the token; this one is neither written nor failed, and says nothing). `ClipboardFlow.CutAsync` pushes the copy FIRST and calls the deletion only for `Landed` with the token still current - so a cut whose copy does not land changes nothing on the page and adds no history entry (the deletion is one `RemoveMixedAction`, pushed by the deletion itself). `Handled` is set before the first `await` in Ctrl+C and Ctrl+X, so one key press makes one copy. **Every cut route** was counted: Ctrl+X and the canvas menu's Cut are the only ones (the selection chrome's Delete, the Delete key, the menu's Delete item and handwriting-to-text delete without copying and are not cuts; a text box's own cut is out of scope and unchanged); both go through `CutAsync`, and a pin counts every `Surface.DeleteSelection` in `MainWindow` (six) so that a new cut route that deletes by itself is red. A copy says `Copied.` / `Cut.` / `Copied, but another program is holding...` / `Not cut: ...` only when it is the copy that is the current one.
+
+**Item 2, the cause.** The shape read (`ReadClipboardShape`) is made once, at the key press, before anything is awaited (the box's Paste event must decide synchronously). While another program held the clipboard it failed or read empty, the `catch { }` swallowed it as an EMPTY clipboard, and `PasteRoute.ForAccelerator` answered `NothingToPaste` before the mark read's retry (59.45) could run - the retry only ever covered the MARK. Run 30's `Nothing to paste.` at +70 to 181 ms is that answer. The two trials that gave `Pasted.` at +402 and +673 ms were the retry working on a clipboard whose shape read had succeeded.
+
+**Item 2, the change.** `ReadClipboardShapeChecked` returns the shape and whether the read FAILED (`ClipboardFlow.ReadFailed`: it threw, or it found nothing Quill knows while `CountClipboardFormats` - which needs no open clipboard - says the clipboard holds formats and the WinRT view lists none; an empty clipboard and a files-only clipboard are NOT failures and still say `Nothing to paste.`). `ForAccelerator` takes `readFailed` after the two guards (a focused box and another text control own their paste and never needed the shape) and answers `RetryRead`; `RunAcceleratorPaste` starts `PasteAfterBusyClipboardAsync`, which reads the WHOLE shape again on the bounded backoff (`ReadWithRetryAsync`: 40, 80, 160, 320 ms - tries at 0, 40, 120, 280 and 600 ms) and then routes as if the read had succeeded; a second Ctrl+V meanwhile is swallowed. The canvas menu's Paste reads the same way before it routes. The image answer is `ClipboardFlow.ImageAnswerAsync`: the mark is read with the same retry (`ReadOwnAsync`, one fresh view of the clipboard per try) and a mark that stays unreadable is **Busy**, not "not ours" - so Quill's own copy is never pasted as a picture of itself (rounds 3 to 7 did, 59.45). Every busy answer is `Another program is holding the clipboard - try again.`; `Nothing to paste.` is said in exactly one place for Ctrl+V (a clipboard that was READ and holds nothing pasteable). *(CORRECTED, round 8: 59.37 added `Nothing to paste.` to Ctrl+V for "nothing pasteable"; it now does not say it for a clipboard that could not be read. 59.45's "when every try fails the answer is still 'not ours' - the picture, as before" is withdrawn: it is Busy.)* The command palette's "paste image" reads the shape itself (`PasteImageFromCommand`) and treats an unreadable shape as having seen the mark.
+
+**Measured** (`tools/PasteProof` part E, the shipped `ClipboardFlow` and `PasteRoute` against a scripted clipboard on a virtual clock - 59.60): `ReadFailed` as a table; `ForAccelerator` over 512 combinations of focus x clipboard shape with the read failed (a box keeps its paste, another control keeps its, everything else is `RetryRead`, never `NothingToPaste`) and unchanged when it was read; `PushAsync` over all 32 write patterns x 6 positions of a newer copy (outcome, tries and waiting against an oracle written from the rule); `CutAsync` over every push outcome x token state (the order, the deletion, the history count) and a push that throws; **run 30 e replayed** - the clipboard held 2000 ms and one Ctrl+X processed twice 10 ms apart: the stroke stays, no history entry, `Not cut` once (the old code: `Cut.` and the stroke gone); 84 holds x second processings (never more than one stroke gone, only with its copy on the clipboard); the whole paste flow (Ctrl+V and the menu) over every hold from 0 to 2500 ms in 10 ms steps for Quill's own copy, another program's picture, text and an empty clipboard (the result is exactly what the retry schedule gives - ink or the picture or the box as soon as the clipboard is readable, at most 600 ms, otherwise Busy - never `Nothing to paste.` for a held clipboard, never a picture of Quill's own copy), and the same with only the MARK held; `ReadOwnAsync` over 2048 scripts. **Controls** (each builds and exits 1): `CUTFIRST`, `CUTSUPERSEDED` (round 7), `SHAPEEMPTY` (round 7), `NORETRYSHAPE`, `BUSYPICTURE` (round 7), `CUTPINFIRST`, `MARKBUSY` (rounds 3 to 5, now also red on the image-answer pin).
+
+*(ROUND 9, §59.64: `ClipboardFlow.ReadFailed`, the rule by counts described above, is REPLACED by `ClipboardFlow.ReadChecked` (a look that threw, or a clipboard with nothing usable that will not open, is held). Screen run 31 passed this item's held cases (8 of 8 ink at 300 ms, the busy wording at 2000 ms on Ctrl+V and the menu, a held text paste a new box, a truly empty clipboard `Nothing to paste.` at +93 ms, files only at +52 ms, Quill's own copy at +54 ms) and failed only a clipboard emptied by `Clipboard.Clear()`, which the counts could not tell from a held one.)*
+
+### 59.59 The panel takes a plain notch itself (TODO 8.24) - round 8 item 3
+
+**The history, said plainly.** Screen run 27: a horizontal-only `ScrollViewer` takes a vertical notch and scrolls sideways. Round 2 took the notch on a catcher over the strip's content and scrolled the PANEL for it with a Quill-made animated `ChangeView` (48 DIP a notch); round 3 remembered the target in flight; round 6 changed the step to the panel's own 64.8 and the "forget" rule; round 7 swept the interrupted event's lag. Each modelled how WinUI animates a scroll to make fast notches add up, and each was wrong on screen: run 29 lost 40 to 60 per cent, run 30 (the round 7 build) 45 to 57 per cent at 10, 20 and 35 ms (178.6 to 179.7, 219 to 225, 267 of the panel's own 324.0). Three models of WinUI's animation did not predict it; none is kept.
+
+**The change (the orchestrator default of `RULINGS-2026-10-06-night.md`, now taken).** Quill scrolls NOTHING of the panel any more. The catcher on the strip's content still sees a plain notch first (a wheel event starts at the element under the pointer and bubbles up) and calls `StripScroll.StandAside`: the strip's horizontal scroll mode is switched off for that notch and restored on the next dispatcher turn. With no axis to scroll, the strip's `ScrollViewer` should leave the notch unhandled, and the notch reaches the panel's own `ScrollViewer` - the code that gave 324.0. Nothing marks the notch handled. Shift+wheel and a tilt wheel never come to `StandAside` and move the strip as before (`OnWheel` -> `WheelRoute.StripTarget` -> `ChangeView`, the one `ChangeView` left in `StripScroll`). **Deleted:** `ScrollPanel`, `PanelFlight`, `InFlight`, `PlainWheelSeen`, `WheelRoute.PanelStep`, `PanelTarget`, `PanelFrom`, `ForgetPending`, `PendingLifetimeMs`, `InterruptEventMs`, `PanelNotchFraction`, and `tools/PlacementProof` part B3 with its animation model and the controls `WHEELFAST` and `WHEELSTEP`. Part B2 now routes one notch in a model (the strip stands aside, the panel's native scroll gets the notch, Quill makes no scroll) and a pin on the source says the forwarding stays removed. *(CORRECTED in place, round 8: 59.13, 59.28, 59.43 and 59.52 describe the forwarding and its models; they are history. 59.43's "a notch is one tenth of the viewport" is run 29's observation of the panel's own wheel and stays true of the panel; Quill no longer implements it.)*
+
+**What the harness cannot show - the screen's to confirm (59.62 step 3).** (1) That a `ScrollViewer` whose `HorizontalScrollMode` is `Disabled` (its vertical mode already is) leaves a vertical notch UNHANDLED; run 27 measured only the case with the mode on, and the model ASSUMES the rest. (2) That the panel's own wheel then scrolls 324.0 DIP (within 3) for five notches at 10, 20 and 35 ms as it does for the control. (3) That restoring the mode on the next dispatcher turn does not race the next notch and never leaves the strip dead for a Shift+wheel (59.62 sends a Shift+wheel straight after a burst of plain notches). (4) The edge nothing covers: a plain notch with the pointer on the strip's own template and not on its content (the catcher never sees it) is taken by the strip as before; the strips are overflowing content with hidden scroll bars, so there is by reading no such spot, and the screen run does not look for one. (5) A touch or pen drag of a strip is a manipulation, not a notch, and never calls `StandAside`. If (1) fails on screen the next thing to try is the strip's `ScrollViewer` with no horizontal scroll mode at all and Quill moving the strip for Shift+wheel and tilt (it already does, with `ChangeView`) - recorded here, not built: it would lose a touch or pen drag of the carousel, which is a new choice for the owner.
+
+*(SETTLED ON SCREEN, run 31, `b249812`, maximized, viewport 648 DIP: (1) a `ScrollViewer` with its horizontal scroll mode off DOES leave the vertical notch unhandled - every carousel trial scrolled the panel exactly as the panel's own wheel did, 324.0 DIP at 10, 20 and 35 ms and 321.9 at 400 ms, the carousel's offset 0; (2) CONFIRMED, the same figures; (3) a Shift+wheel notch 15 to 45 ms after plain notches (and 1 s after) moved Background a full 85.1 DIP - but this cannot show the restore, because Shift+wheel moves the strip through `ChangeView`, which by the documentation does not depend on the scroll mode: a restore that never ran would pass it. What the restore protects (a touch or pen drag of the carousel) has no screen step (59.66, known gaps); (4) not looked for; (5) not tested. Shift+wheel x3 over Background moved it 216.0 to 222.9, over Grid 218.0 to 222.1 (run 29: 222.5 and 220.6), tilt to the ends 438 and 344.2.)*
+
+### 59.60 What `tools/PasteProof` part E runs, and what it cannot
+
+The shipped code is run, not a copy of it: `ClipboardFlow.PushAsync`, `CutAsync`, `ReadWithRetryAsync`, `ReadOwnAsync`, `ImageAnswerAsync`, `ReadFailed` and `PasteRoute.ForAccelerator` (all in `Services/PasteRoute.cs`, linked as `PasteProof` always linked it), with the clipboard, the clock and the page passed in: a read or write FAILS while a virtual clock is before the hold's end; `Delay` parks the caller until the clock reaches it; the page is a stroke count and a history count. The pieces are composed in the harness the way `MainWindow` composes them (the accelerator reads once, `RetryRead` reads again with the retry, the image answer reads the mark; the menu reads with the retry first), and part D pins the composition in `MainWindow` (`RunAcceleratorPaste`, `PasteAfterBusyClipboardAsync`, `ContextPaste`, `PasteImageAsync`, `ReadMarkOnceAsync`, `PushSelectionToClipboardAsync`, both cut routes, the copy handler). **What it cannot see:** that WinUI's `Clipboard.GetContent` / `Contains` really throw, or list nothing while `CountClipboardFormats` is positive, when another program holds the clipboard (the model says they do; the code treats either as FAILED; `cliphold.ps1` on screen says); that a files-only or non-text-only clipboard is not mistaken for a held one (the rule is that a view that lists formats is never failed; a clipboard of a format the WinRT view hides from `AvailableFormats` would be read as held and cost 600 ms and the busy status - 59.62 step 2 (e) looks for one with copied files); why the key press is processed twice; `SetContent` landing as the clipboard's real state (it returned without throwing is the only evidence the code has that the copy landed); and everything of the window that is not these functions.
+
+*(ROUND 9: the first half of "What it cannot see" is settled by run 31 - a held clipboard IS seen as FAILED (8 of 8 held pastes ink, busy wording at 2000 ms), a files-only clipboard is NOT mistaken for a held one (`Nothing to paste.` +52 ms) - and the second half was right to worry: a clipboard whose formats the WinRT view hides (`Clipboard.Clear()` leaves `DataObject` and `Ole Private Data`) WAS read as held. `ReadFailed` is replaced by `ReadChecked` (59.64), which does not count formats, and part E now runs it as E1 to E1d.)*
+
+### 59.61 An empty Text-tool box is discarded when the page is released, as `LostFocus` discards it (TODO 8.35) - round 8 item 4
+
+**The defect.** A box's `LostFocus` discards an empty box (a table cell never). A RELEASE - the window closing, a page switch (`SaveNow(releasing: true)`, which flushes the live boxes into the model before `LoadPage` or the exit) - never raises `LostFocus`, so a Text-tool box that was emptied while it still had the focus was saved as an empty element: invisible, counted in the page, restored on every reopen. Run 30 (h2): `k`, `ey`, ONE Ctrl+Z (the engine groups the tool's first key with the typing: the box is empty, still focused), close - Texts 2 -> 3. On the engine the single Undo empties the box for every number of typed characters (`PasteEngineProof` L2).
+
+**The rule the code follows, and why.** On a release, discard a box that is **EMPTY NOW** (`PasteRoute.StoryIsEmpty`, the `LostFocus` sense: only paragraph marks and spaces) **and was MADE by this page visit's Text tool or paste** (`InkSurface._textMadeThisVisit`: added where `SpawnTextBox` makes the box, which every Text-tool box and every box a paste makes goes through; cleared by `LoadPage`, so every box of a page just loaded is pre-existing). Everything else is KEPT: a box that holds anything (the same flush as always saves what it shows, 59.49), a table cell, a box whose text cannot be read, and **a pre-existing box the user emptied**. Why: whatever a made-this-visit box once held, the user typed or pasted in this visit, and an empty box is nothing they can see - it is what `LostFocus` would have discarded the moment they clicked away. A pre-existing note emptied by hand is the user emptying something that was there, and a close is not the moment to decide it should vanish (clicking away is, and `LostFocus` does it then). *The rule is NOT "empty when first reached", which the cut-off attempt wrote: a Text-tool box is reached after its first key is in it, so its baseline is `k` - `PasteEngineProof` L3 measures 0 empty baselines in 36 scenarios - and that rule kept the very box above (control `RELEASEREACHED`).* The discard is the same code as `LostFocus`'s (`DiscardEmptyTextBox`: the element leaves the page, its creation is retired from the history if it is still the latest action, the box's UI and latches go, no rebuild of the text layer - it would steal the focus); `DiscardEmptyBoxesOnRelease` runs from `SaveNow` before the releasing flush, swallows any failure of its own, and `SaveNow` wraps it again.
+
+**Measured** (`tools/PasteEngineProof` part L, the engine plus the shipped `DiscardEmptyOnRelease` and the shipped flush): 36 scenarios of a box made this visit (3 first texts x 0 to 3 typed characters x Undo until empty / select all + Delete / left as it is) - discarded exactly when it shows nothing, and every kept box saved as it shows; the run 30 case on the engine; 12 pre-existing boxes (3 notes x 4 ways) never discarded and saved as they show, empty included; the decision as a 32-row table. **Controls** (build, exit 1): `RELEASENONE` (round 7), `RELEASEALL` (a pre-existing box too), `RELEASEREACHED`; `tools/PasteProof` pins the wiring (`SaveNow`, `DiscardEmptyBoxesOnRelease`, `LostFocus`, `SpawnTextBox`, `LoadPage`, the one discard) and has the control `SAVENOWUNWIRED`.
+
+**Not changed, and parked.** Empty text elements ALREADY in a saved library (the ones this defect has already written, as in run 30's scratch data) were not made this visit and are not removed by a release; they go the first time the box is focused and left (`LostFocus`). A one-time cleanup when a page loads is a new choice and is parked (the open questions of 59.63). The user-visible consequence of the kept rule: a pre-existing note emptied by hand and closed focused is saved EMPTY (invisible) and survives until it is focused and left.
+
+*(ROUND 8 RECHECK, run 31: step 4 PASSED - Texts 2 after a focused close and after a page switch (the saved file identical to the before-file but for `/WinMaximized`), a box holding only `k` kept (Texts 3), a pre-existing box the user emptied KEPT (Texts 2, restored invisible on reopen, removed only by `Cancel Editing`), a pasted box emptied by hand discarded (Texts 2), a clean close with no `crash.log`. That a pre-existing emptied box is kept is the rule as built and now open question (5) of 59.67.)*
+
+### 59.62 THE ROUND 8 RECHECK - only the four FAILs, then a short regression set (extends 59.56)
+
+*How this list was made (round 8).* Run 30's 13 steps passed except the four items below, so this list is those four ON SCREEN, each with the exact expected result, then run 30's steps 1 (a) to (c), 2 and 9 to 13 again as a regression set. **The agent follows it literally: each step names the action and the exact expected result, and where a step cannot be run it records WHY and goes on - that is "not runnable", not "failed".** Nothing here has been run: Quill was not launched for round 8. **Run it MAXIMIZED, on scratch libraries only, with the charger plugged in.** Everything in 59.60 and 59.59 "cannot show" is what this list settles.
+
+**SETUP (as 59.56, once).** Build the final commit fresh (delete `src/Quill/bin/x64` and `obj/x64`; `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors) and record the commit; scratch libraries only (`QUILL_DATA_FOLDER`), never either `library.json` or `%LOCALAPPDATA%\Quill\paint`; `guard.ps1` snap before the first launch and MATCH after every close; the presence gate before any input; the user's clipboard saved first and restored at the end; the window MAXIMIZED (record the real client size); seeds and helpers as run 30 (`reseed.py` before every step, `seedink.py` for the two strokes, `mkpane.py`, `clipset.ps1`, `cliphold.ps1 <ms>` + `hold.ps1`, `wheelseq.ps1`, `wtrial.ps1`, `s6cnt.ps1`, `redit2.ps1`, `focus.ps1`, `libcmp.py`, `rtfcheck.py`). "Saved" is `library.json` read 1.5 s after the stated action. **Poll the status line (UIA `StatusText`) every 50 ms from the key press for 2.5 s and keep the whole sequence with the times** - several expectations below are about a status that must NEVER appear. Injected mouse drags leave no ink on this machine (run the mid-canvas control first if a drag is needed); the ink is seeded.
+
+1. **A cut that cannot reach the clipboard changes nothing (59.58 item 1; DATA SAFETY - run it first).** Fresh re-seed + ink: saved strokes 2, shapes 0, texts 2. L (Select tool). (a) Click stroke 2, press Delete: saved strokes **1** (history top = that delete). Click stroke 1 (selected). Start `cliphold.ps1 2000`; once the holder's flag file exists, press Ctrl+X ONCE. EXPECT: the status sequence contains **no `Cut.` at any time**, ends with `Not cut: another program is holding the clipboard - try again.` at about +600 to 750 ms (record the time); at every poll and 1.5 s after, saved strokes is still **1** and stroke 1 is present (compare its points with the seed's); RichEditBoxes unchanged. Then ONE Ctrl+Z: saved strokes **2** (stroke 2 is back) - the refused cut added NO history entry (if the cut had removed stroke 1 and recorded it, strokes would be 0 and one Ctrl+Z would give 1). Run 30 saw `Cut.` at +142 ms and strokes 2 -> 1. (b) `cliphold.ps1 300`, Ctrl+X on a selected stroke: EXPECT `Cut.` appears only AFTER the copy lands (the write is tried at 0, 40, 120, 280 and 600 ms: about +600 ms) and not before; the stroke is gone from saved strokes only after that; the clipboard then holds `Quill.CanvasCopy` and `Bitmap`; Ctrl+V gives `Pasted.` and the ink back (strokes +1). (c) Nothing holding the clipboard: Ctrl+X -> `Cut.`, strokes -1, the clipboard `Quill.CanvasCopy` + `Bitmap`; Ctrl+V `Pasted.`, +1; Ctrl+Z, Ctrl+Z restore. (d) The canvas menu's Cut: right-click the selected stroke, start `cliphold.ps1 2000` just before clicking Cut: `Not cut: ...` and strokes UNCHANGED, one Ctrl+Z undoes the earlier action; without a holder: `Cut — right-click where you want to paste.` and the stroke is gone. (e) RECORD whether `Cut.` was ever seen while the stroke was still saved on the page, and whether `Not cut` was ever seen with the stroke gone: both must be NEVER. Also RECORD (not a pass criterion) how many times the status line changed per key press in (a): one message means one handler ran.
+2. **A busy clipboard is read again, whole, and never says "Nothing to paste." (59.58 item 2).** Fresh re-seed + ink, L. (a) Click stroke 1, Ctrl+C (`Copied.`, clipboard `Quill.CanvasCopy` + `Bitmap`); `cliphold.ps1 300`; once the flag exists, Ctrl+V. EXPECT `Pasted.` at about +600 ms (the first try after the hold's end), saved strokes +1 and shapes/images 0 - INK - and the status sequence contains **no `Nothing to paste.` and no `Image pasted`**. Ctrl+Z. Repeat **8 times**, alternating the two strokes, a FRESH Ctrl+C before each (run 30: 6 of 8 failed). All eight ink. (b) `cliphold.ps1 2000`, Ctrl+V of a fresh copy: EXPECT `Another program is holding the clipboard - try again.` at about +600 to 750 ms (record), strokes unchanged, no picture (images 0, shapes 0), never `Nothing to paste.`; then, after the hold has ended, Ctrl+V again: `Pasted.` and ink. (c) The canvas menu: right-click an empty spot, `cliphold.ps1 300` just before clicking Paste: `Pasted.` and ink at the click point; with `2000`: `Another program is holding the clipboard - try again.`, nothing pasted. (d) Text: clipboard `fresh words`, no box, no caret, pointer on an empty spot, `cliphold.ps1 300` + Ctrl+V: a NEW box with `fresh words` at the pointer after the hold; never `Nothing to paste.`. (e) CONTROLS that must stay as before: an emptied clipboard -> `Nothing to paste.` within about 150 ms, no waiting; files copied in Explorer (a file drop list set by `clipset.ps1` if it can) -> `Nothing to paste.` within about 150 ms and NOT the busy status (a files-only clipboard is not a held one: if it says busy, record the formats `CountClipboardFormats` and `AvailableFormats` give - 59.60); a normal Ctrl+V of Quill's own copy with nothing holding: `Pasted.` with no delay. (f) RECORD the time of the first status for each hold.
+3. **The panel's own wheel, from a carousel (59.59 item 3).** Setup exactly as run 30 step 4: maximized, Settings > Workspace, the Artboard section expanded so the panel scrolls (header clicked: **540 DIP**), the panel reset to offset 0 before every trial by 8 notches up over the left margin; offsets from UIA ScrollPattern AND the rect shift of a panel text (px / 2 = DIP). Trials of FIVE plain notches (`wtrial.ps1`, `WM_MOUSEWHEEL -120`, stopwatch gaps), each twice: the CONTROL over the panel's left margin at 20 ms and 400 ms; over the **Background** carousel at 10, 20, 35 and 400 ms; over the **Grid** carousel at 10, 20, 35 and 400 ms. EXPECT every carousel trial **within 3 DIP of the panel's own 324.0** (run 30's control: 324.0 at 20 ms, 321.9 at 400 ms; viewport 648 DIP, 64.8 a notch) at EVERY gap - fast no longer below slow - and the carousel's horizontal offset **0** on every plain trial. RECORD the control's figures and the panel's viewport height. Then: (b) Shift+wheel x3 over Background: the carousel moves (run 29: 0 -> 222.5; accept within 3 DIP of 222.5 and RECORD) and the panel stays at 0; tilt x3 (`WM_MOUSEHWHEEL`) to its end (run 29: 438); over Grid 220.6 and 344.2. (c) **The mode comes back:** five plain notches 10 ms apart over Background and then ONE Shift+wheel notch within 50 ms of the last: the carousel MOVES (if it does not, `StandAside`'s restore raced the notch - the finding). (d) Plain notches over Background then, 1 s later, a Shift+wheel: the carousel moves. (e) RECORD (not a pass criterion) whether any trial moved the carousel at all, and the panel's offset after a plain notch over a carousel at the panel's end. **If the carousel trials are still below the control, record the offsets by gap and STOP: 59.59 names the next thing to try and it is a new choice for the owner.**
+4. **An emptied Text-tool box does not outlive the page (59.61 item 4).** Run 30 step 1 (h2) repeated. Fresh re-seed (H_seed; Texts 2); launch; H_before after 1.5 s. (a) T (Text tool), click an empty spot R, type `k`: a new box holding `k`, focused. Type `ey`. ONE Ctrl+Z: the box shows NOTHING (UIA text '', still focused; run 30 saw exactly this). Close politely with the box still focused. EXPECT the saved file has **Texts 2** (not 3) and NO element with an empty text; the next launch (same data) has RichEditBoxes **2** and no box at R. (b) The same, but instead of closing, switch to another page and back (page list): saved Texts 2 after the switch, and no box at R on return. (c) Never discard a box that holds anything: T, `k`, close focused: saved Texts **3** with the new box holding `k` (the same as run 30 (h): the saved file after `k`, `ey` and two Backspaces is the one `k` alone saved). (d) A pre-existing box the user emptied is KEPT by a release: box A focused, select all, Delete (box A empty, focused), close focused: saved Texts **2** and box A's text empty; reopen: RichEditBoxes 2 (box A is there, invisible - RECORD); click its spot to focus it and click elsewhere: it goes (`LostFocus`). This is the rule, not a defect. (e) A box a paste made, emptied by hand: clipboard `fresh words`, Ctrl+V at P (a new box), Ctrl+A, Delete, close focused: saved Texts **2** (the box was made this visit and is empty: discarded). (f) RECORD in (a) whether Quill closed cleanly (no `crash.log`, `guard.ps1` MATCH) - the discard runs in the window's `Closed` handler.
+
+**Regression set (re-seed before each; run 30's results are the expected ones).**
+5. **Run 30 step 1 (a) to (c).** Box A focused, caret 6, clipboard `**b**`: Ctrl+V -> `alpha bnotes`, `b` bold 16 pt, status `Markdown pasted as rich text.`, saved box A has `\b` x2 and `\fs32` x1; ONE Ctrl+Z -> `alpha notes` (59 chars), caret 6, box focused, saved `library.json` IDENTICAL to H_before (box A byte-identical to the seed's); close focused -> box A byte-identical to the seed's (only `/WinMaximized` may differ from H_before); reopen: `alpha notes`, no `b`.
+6. **Run 30 step 2.** Re-seed + ink; delete stroke 1; clipboard `fresh words`; Ctrl+V at P: a new focused box, RichEditBoxes 3; ONE Ctrl+Z: RichEditBoxes 2 within about 150 ms (run 30: 62 to 121 ms), `fresh words` nowhere in UIA, the focused element is a Pane (`InputSiteWindowClass`), never a RichEditBox; second Ctrl+Z: strokes 2 (the delete undone); Ctrl+Y: strokes 1; Ctrl+Y: the box is back with `fresh words`.
+7. **Steps 9 to 13.** (9) box A caret 11, clipboard `once`: Ctrl+V -> `alpha notesonce`, caret 15, no status; Ctrl+Z -> `alpha notes`. (10) `# Title` newline `- one` at caret 11: `Title` 20 pt bold, `one` a bullet, status `Markdown pasted as rich text.`; ONE Ctrl+Z -> the seed's text, 0 bulleted paragraphs, caret 11, saved identical to H_before. (11) click a stroke, Ctrl+C, Ctrl+V: `Pasted.`, strokes +1, shapes 0. (12) after (11), clipboard `fresh words`, pointer on an empty spot, Ctrl+V: a new box there (saved world within the -4/-10 offset), strokes unchanged, no status. (13) clipboard `menu words`, right-click an empty point, Paste: a new box at the click point, no status.
+8. **Hygiene.** No `crash.log` in any scratch folder after any launch; `guard.ps1` MATCH after every close; paint folder unchanged (`paintcmp.ps1`); the user's clipboard restored; Quill closed; the maximized client and canvas sizes recorded at each launch.
+
+**What was dropped.** 59.56's steps 4 (replaced by step 3 above), 5 and 6 (replaced by steps 1 and 2) and 7 passed in run 30 and are not repeated (step 5, the slider tracks, is CONFIRMED ON SCREEN; its note that an accent change reaches panes that are already open only when they are reopened is recorded, not a defect of this round).
+
+*(RUN 31, 2026-10-15, `b249812`, maximized 2880x1800 px, scratch libraries, 22 launches: steps 1, 3, 4, 5 to 8 PASSED; step 2 PASSED (a) to (d) and its truly-empty, files-only and own-copy controls, and FAILED (e)'s `Clipboard.Clear()` control (the busy wording at +783 and +755 ms) - 59.64, TODO 8.36. Three expectations of this plan were wrong and are corrected in 59.66: the "+600 ms" for a 300 ms hold (a guess: run 31 saw +394 and +375 ms for the cut, +314 to +662 ms for the paste), step 1's "one message means one handler ran" (a superseded push is silent, so it diagnoses nothing), and step 3 (c)'s restore check (it cannot fail, 59.60).)*
+
+### 59.63 Build, harnesses, mutants, and what is not established (round 8)
+
+**Build and harnesses, from fresh output.** `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors. Then every harness under `tools/` built from deleted `bin`/`obj` and run by a script kept outside the repository (`scratchpad/sd34/run_all9.sh`; a build failure exits 2 and prints BUILD FAILED, so it can never be read as a failed check), every negative control built and run, and every positive rebuilt LAST. All fifteen exited 0 (log kept in `scratchpad/sd34/logs/final9/SUMMARY.txt`): LayerRoundTrip 230 checks, CloneRoundTrip 36, ExportRotRoundTrip 37, TextColourRoundTrip 74, TextRotRoundTrip 24, VeilRoundTrip 29, HandleProof, PanelProof, PaperProof, SeatProof, TrimEngineProof 20, PlacementProof (part B2 rewritten, part B3 deleted), BitmapGateProof 39, **PasteProof 293 checks (round 7: 246) - part E is 23 of them - over 2484 scenarios**, **PasteEngineProof 194 (round 7: 189) with part L**. **All 55 negative controls built and exited 1 (none exited 2)**: round 7's 44, plus 13 new, less the 2 removed. **Negative controls new in round 8, each building and exiting 1:** `PasteProof` `CUTFIRST`, `CUTSUPERSEDED`, `SHAPEEMPTY`, `NORETRYSHAPE`, `BUSYPICTURE`, `CUTPINFIRST`, `SAVENOWUNWIRED`; `PlacementProof` `WHEELFWD`, `NOSTANDASIDE`, `WRONGAXIS`; `PasteEngineProof` `RELEASENONE`, `RELEASEALL`, `RELEASEREACHED`. Removed with the code they restated: `PlacementProof` `WHEELFAST` and `WHEELSTEP`. `WHEEL`, `WHEELR1` and `MARKBUSY` were kept and still exit 1.
+
+**Mutants.** `scratchpad/sd34/mut8.py` ran 15 mutants of round 8's SOURCE in ONE disposable copy of `src` and `tools` (the worktree itself was never mutated; the copy was deleted, the log kept): a Ctrl+X that deletes before the push (M1) and the menu's Cut the same (M2); Ctrl+X claiming the key press after the `await` again (M3); Ctrl+V ignoring that the read failed (M4); the menu's Paste reading once (M5); `SpawnTextBox` not recording the box (M6); `SaveNow` without the discard (M7); `StandAside` never restoring the mode (M8); `CutAsync` treating a superseded push as landed (M9); `ReadFailed` forgetting a throw (M10); `ReadOwnAsync` answering not-ours for an unreadable mark (M11); a release that discards a pre-existing box (M12); `ForAccelerator` without the `readFailed` branch (M13); `PushAsync` returning Landed when superseded (M14); the busy words saying `Nothing to paste.` (M15). **All 15 compiled and all 15 went red** *(CORRECTED, round 9, 59.65: THIS WAS WRONG. `mut8.py` built only the harness projects and never built Quill in the copy, so the 9 mutants that edit application source (M1 to M8 and M15) were never compiled. The round 9 run compiles every mutant: see 59.65 and 59.67.)* (M12 by `PasteEngineProof` L4 and L5 and not by `PasteProof`, which does not run that function - correct). One note on the copy: `PasteEngineProof` also failed its check A1 there ("the WinUIEdit.dll driven here is byte-identical to the one in Quill's own build output") because the copy has no Quill build - an artefact of the copy, not a kill.
+
+**WHAT IS NOT ESTABLISHED (round 8).** Quill was not launched. Only the screen can settle (59.62): that a held clipboard makes `Clipboard.GetContent` / `Contains` throw or list nothing while `CountClipboardFormats` is positive, so that the shape read is FAILED (59.60); why one Ctrl+X was processed twice, and that setting `Handled` before the `await` ends it; that a files-only clipboard is not mistaken for a held one; that a `ScrollViewer` with its horizontal scroll mode off leaves a vertical notch unhandled and the panel then scrolls its own 324.0 (59.59); that the mode is restored in time for a Shift+wheel; that a made-this-visit empty box is gone from the file after a polite close with the box focused, and that the `Closed` handler's discard ends cleanly (59.61).
+
+**Open questions for the owner (new design choices, parked, not guessed).** (1) *A cut deletes the CURRENT selection when its copy lands, up to 600 ms later.* If the user changes the selection inside that window the other selection is deleted (undoable). Guarding it needs a selection identity on `InkSurface` and a status for "the selection changed" - a new wording; not built. (2) *Empty text elements already saved* (this defect's leftovers) are not removed by a release (59.61); a one-time cleanup on page load is a choice. (3) *The strip's scroll mode:* if the stand-aside does not leave the notch unhandled on screen, the fallback (no horizontal scroll mode at all, Quill moving the strip for Shift+wheel and tilt) loses the carousel's touch and pen drag (59.59). (4) *A paste pressed while a copy is still being pushed* (59.54's second default) is still not built. *(Round 9 adds a fifth, 59.67: a pre-existing box the user emptied is kept on release.)*
+
+*Corrected in round 10 (59.68), after the owner's rulings of 2026-10-19: of the four open questions above, (1) a cut now deletes exactly what it copied (59.68 (3)); (2) the empty text elements already saved are removed on page load (59.68 (4)); (4) a paste pressed while a copy is still being written waits for it, at most 500 ms (59.68 (5)). (3), the strip's scroll-mode fallback, was not needed: runs 31 and 32 passed the wheel. The compile count in 59.65 is the count of round 9; round 10's is in 59.69.*
+
+### 59.64 A held clipboard is told from an empty one by what FAILED, not by a count (TODO 8.36) - round 9 item 1
+
+**Found on screen** (run 31 step 2 (e), the recheck of round 8, build `b249812`, maximized): an app that empties the clipboard with .NET's `Clipboard.Clear()` leaves two formats and no data, `DataObject` and `Ole Private Data` (Win32 `CountClipboardFormats` 2, the WinRT view's `AvailableFormats` EMPTY, no window has the clipboard open: `GetOpenClipboardWindow` 0). Quill read that as a HELD clipboard: Ctrl+V waited about 770 ms (+783 ms and +755 ms) and said `Another program is holding the clipboard - try again.` where an empty clipboard says `Nothing to paste.` within 150 ms (a truly empty one: +93 ms; files only: +52 ms; Quill's own copy with nothing holding: +54 ms - all three PASSED). Minor: nothing is lost and nothing is pasted; the wording is wrong and the key press waits.
+
+**Cause.** Round 8 (59.58) told "failed" from "empty" by COUNTS: a look that found nothing Quill knows, while the system lists formats and the WinRT view lists none, was held. A held clipboard and a `Clear()`-emptied one look identical to that rule - both are "the system lists formats, the view none" - so it could not have told them apart, whatever the thresholds. This is the case 59.60 named as a thing the harness cannot see ("a clipboard whose formats the WinRT view hides ... would be read as held"); 59.62 step 2 (e) was there to find it, and did.
+
+**The rule now** (`ClipboardFlow.ReadChecked`, `Services/PasteRoute.cs`; the glue is `MainWindow.LookAtClipboard` and `MainWindow.ClipboardOpens`):
+1. Look through the WinRT view. A look that THREW is a read that failed: held. A look that found a format Quill can use (a bitmap, text, RTF, HTML or its own mark) is the read.
+2. Nothing usable: ask the clipboard to OPEN (`OpenClipboard(NULL)`, `CloseClipboard()` at once). It does not open while another program holds it: held. Opening is what a holder prevents; a count of formats is not.
+3. It opened, so it is free now: look once more, so that a first look that raced a holder is not taken for an empty clipboard. That look threw: held. Otherwise it is the read - and a clipboard that OPENED and holds no format Quill can use is EMPTY: `Nothing to paste.` at once, no retry, no wait.
+
+`CountClipboardFormats` and `AvailableFormats` are no longer used; nothing decides by a count. A clipboard that holds only files, or only private formats, or the leftovers of a `Clear()`, opens, and is empty to Quill. A probe that cannot run (an exception from the call itself) says "opens": it must not turn every empty clipboard into a busy one.
+
+**Measured** (`tools/PasteProof` part E, the shipped `ClipboardFlow.ReadChecked` against a SCRIPTED clipboard; the look and the open are numbered in the order they are made and a hold covers any run of them): **E1** six contents (text, Quill's own copy, another program's picture, nothing at all, the `Clear()` leftovers, files only), nobody holding: never failed, a usable one read by one look and no open, the rest opened, looked at again and empty; **E1b** every content x a hold over every run of the read's three calls (and none) x a held look that throws or shows nothing (84 runs): a clipboard something is on is never taken for an empty one while it is held, a refused open is a held clipboard, a hold over the whole read is failed, nobody holding is never failed; **E1c** the `Clear()` leftovers, nobody holding, through the shipped retry and router: `Nothing to paste.` at 0 ms after ONE read (the old rule: retried five times over 600 ms and busy); **E1d** Ctrl+V on every content held for 0 to 2500 ms in 10 ms steps, a held look throwing or showing nothing (3012 runs): answered at the first try at or after the hold's end (tries at 0, 40, 120, 280 and 600 ms), `Nothing to paste.` only for a clipboard that opened and holds nothing usable and never while it is held, the busy words at 600 ms for a hold that outlasts the tries, never the busy words for a free clipboard. **Controls** (each builds and exits 1): `CLEARHELD` (round 8's rule restated: the counts decide), `NOOPENPROBE` (a look that found nothing and did not throw is empty: round 7), `NORELOOK` (the open is asked, the first look's nothing is the answer). Part D pins the glue (`LookAtClipboard`, `ClipboardOpens`, the one-line `ReadClipboardShapeChecked`; no `CountClipboardFormats`, no `AvailableFormats`, `OpenClipboard` called in one place; controls `PROBEIGNORED`, `PROBENOCLOSE`).
+
+**NOT covered, said plainly.** (1) A holder that takes the clipboard AFTER the open succeeded and lets it go again before the second look, with that look reading nothing without throwing: a hold of microseconds that begins inside the read. The key press says `Nothing to paste.` once and the next press reads the clipboard whole; two holders in turn do the same. (2) That `OpenClipboard(NULL)` really fails while `cliphold.ps1` holds the clipboard (it holds with the same call from another process), and succeeds on the `Clear()` leftovers, is by the Win32 documentation and run 31's `GetOpenClipboardWindow` 0 - the screen settles it (59.66 step 2 (e)). (3) That nothing else (a clipboard manager, history sync) holds the clipboard open often enough on an empty clipboard to make `Nothing to paste.` slow: it would show as the busy wording and be retried, never as a wrong paste. (4) The WinRT view's behaviour while held is unchanged and still the screen's (it passed in run 31: 8 of 8 held pastes were ink).
+
+*Corrected in round 10 (59.68; run 32 measured it, without Quill): rule 2's probe, `OpenClipboard(NULL)` + `CloseClipboard()`, is WRONG on Windows 10.0.26300. That call is GRANTED while another process holds the clipboard with `OpenClipboard(NULL)`, and its `CloseClipboard` ended that program's session, so against such a holder the probe read FREE and the held clipboard was read as an empty or an available one. NOT covered (2) is therefore settled, and it FAILED: with `cliphold.ps1` (a NULL holder) 59.66 step 2 (b), (d) and (e5) failed as written, and with `cliphwnd.ps1` (a window holder) every expectation held. The probe now opens with Quill's own window and never closes a session it did not open (`ClipboardFlow.ProbeOpens`). NOT covered (1) described a hold that cannot produce the wrong answer; the real gap is stated at `ClipboardFlow.ReadChecked`: held at the first look without throwing, free at the open, held again at the second look while it holds something usable.*
+
+### 59.65 The three mutants that passed every check, the compile count, and comments to the truth (TODO 8.37) - round 9 items 2 and 3
+
+**The review's three** (round 8's reviewer, `rv_mut.py`, each COMPILED into Quill and each passing every harness):
+- **R6, data safety.** One added line in Ctrl+X: `if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);`. The stroke is deleted when its copy did NOT land. 59.58's pin counted every `Surface.DeleteSelection` mention in the window (6) and saw nothing: the deletion went through another handler. Killed now by a **call fingerprint** of both cut members (`CutAccel_Invoked` and `ContextCut`: their calls by name, and the mentions of `cut`, `cutToken`, `CutResult` and `ClipboardBusyCut` counted - an added call to another handler, or an added branch on the result, is red) and a check that neither mentions `Delete` more than the one `Surface.DeleteSelection` handed to `CutAsync`. Controls `CUTPINADD` and `MENUCUTADD` exit 1 on exactly these. **What the pin does not catch:** an edit that adds no call and no mention of those names in the two members (a changed operator, a callee that deletes on its own), and nothing in it runs the code. The wiring gate is the screen run's cut with a held clipboard (59.66 step 1).
+- **R5.** `read.Failed ||` dropped from `PasteImageFromCommand`, the command palette's paste image (unpinned, and not in the screen plan). A shape that could not be read must count as having seen Quill's mark, or the mark is not retried and a held clipboard can paste Quill's own copy as a picture. Killed by a pin on the member, a check that the palette's `PasteImage` is bound to it and to nothing that reads the shape unchecked, and a fingerprint of its calls; control `PALETTEFAILED` exits 1. **Still not on screen:** the palette route has no step in any recheck (no step of any recheck reaches the command palette); it is covered by pin and by the shared decision (`ImageAnswerAsync`, E7) only.
+- **R7.** The Settings strip's catcher loses its `Transparent` background (`StripScroll.Horizontal`): the empty parts of a carousel are not hit-testable and a notch there never stands the strip aside. The pin on `Horizontal` now names the background between `catcher = new Border` and `Child = content`; control `CATCHERBG` exits 1. It is wiring: run 31 step 3 passed with the line present (324.0 at every gap, over the carousels' content); the pin catches the line's deletion, the screen run is what shows it hit-tests.
+
+**The compile count, said plainly.** Round 8's claim "all 15 mutants compiled" (59.63) was WRONG: `mut8.py` built only the harness projects, and Quill was never built in the mutant copy, so the 9 mutants that edit application source (M1 to M8 and M15, in `MainWindow`, `InkSurface` and `StripScroll`) were never compiled; only M9 to M14 were, through the files the harnesses link. The round 9 run (`mut9.py`, ONE disposable copy of `src` and `tools`, deleted afterwards, log `scratchpad/sd34/logs/mut9.txt`) builds Quill (`Debug`, `x64`) in the copy for EVERY mutant after applying it and counts a mutant only if that build exits 0: **37 mutants in the list, 37 applied, 37 COMPILED (Quill built with 0 errors in the copy after each one), 37 KILLED; none survived, none failed to compile, none failed to apply.** The list is round 8's 15 (`mut8.py`; M10 is rewritten for `ReadChecked`, because `ReadFailed` no longer exists), the reviewer's R1 to R3, R5 to R9 and R13 (R4 is replaced by the N mutants, for the same reason), ten new ones for the round 9 code (N1 to N4: no open probe, no second look, every empty look held, the open read the wrong way round; N5 to N7: `ClipboardOpens` that never fails, never closes, or says held when the probe cannot run; N8 to N10: a throw swallowed in `LookAtClipboard`, a failed read never reported by `ReadClipboardShapeChecked`, Quill's mark not looked for) and three more routes to the same disasters (P1: the menu's Cut also calls the Delete handler; P2: the palette bound to an unchecked shape read; P3: Ctrl+X deleting after a superseded copy). **16 of the 37 are killed by a check that RUNS the shipped decision** (M9 to M14, R1 to R3, R8, R9, R13, N1 to N4); **the other 21 only by source pins and counts** (M1 to M8, M15, R5, R6, R7, N5 to N10, P1 to P3), which catch deletion and gross edits and not wiring - the screen run is that gate. The three that survived round 8 (R5, R6, R7) are killed, by pins and not by behaviour. M12 is killed by `PasteEngineProof` L4 and L5 and not by `PasteProof`, which does not run that function - correct. Quill WAS built in the copy this time, so `PasteEngineProof`'s check A1 held in the baseline instead of failing as an artefact of the copy. The copy (185 files, sha256-identical to the worktree before the run and after each restore) was deleted; the worktree was never mutated.
+
+**Comments corrected** (they stated what runs 27 and 30 disproved): `MainWindow.SaveNow` stated the REJECTED release rule ("empty when first reached"); it now states the made-this-visit rule and points to 59.67. `StripScroll`'s class header, item 1, said a scroller with its vertical axis disabled "simply passes" a plain wheel to its parent; run 27 showed it turns the notch sideways itself - rewritten, and it points to `StandAside`. `CanvasCopyMark`'s header said anything not ours is pasted as a picture; a mark that cannot be READ is neither (it is read again and ends Busy). `PasteProof`'s `ReadModel` comment named a deleted member (`ClipboardIsOwnCanvasCopyAsync`) as the loop; it names the shipped `ReadOwnAsync` and says where the model differs. `PlacementProof` part B2 looped over gaps (10, 20, 35, 400 ms) it never used and a hard-coded zero: it now says it has no clock and repeats a notch one to five times; the gaps were measured by the screen (run 31 step 3). Section 59.22 and the wording of 59.58, 59.59, 59.60, 59.61, 59.62 and 59.63 carry italic notes where run 31 or this round settled what they left open.
+
+*Corrected in round 10 (59.69): the claim above that the new pins make a compiling change to either cut route turn a harness red was NOT true. The round 9 review found two one-token rewirings (S3: the key table's `("Cut", "Cut", DeleteAccel_Invoked)`; S4: the menu's `cut.Click += (_, _) => DeleteAccel_Invoked(null!, null!)`) that compiled and passed all six harnesses that read `MainWindow`, because every pin looked inside the two cut members. The route wiring is pinned now (59.69). "All 37 mutants compiled" stands for round 9's list.*
+
+### 59.66 THE ROUND 9 RECHECK - the busy-clipboard step in full, and the cut (extends 59.62)
+
+*How this list was made (round 9).* Run 31 (the round 8 recheck, `b249812`, maximized 2880x1800 px) passed steps 1, 3, 4, 5 to 8; only step 2 (e) failed (59.64). So this list is step 2 in full (a) to (e), with (e) expecting what 59.64 changes, and step 1, because step 2's fix sits beside the cut's and the cut is data safety; each with the exact expected result, and hygiene. **The wheel (run 31 step 3), the emptied Text-tool box (step 4) and the regression set (steps 5 to 7) PASSED and are not repeated.** Nothing here has been run: Quill was not launched for round 9. **Run it MAXIMIZED, on scratch libraries only, with the charger plugged in. The agent follows it literally: each step names the action and the exact expected result, and where a step cannot be run it records WHY and goes on - that is "not runnable", not "failed".**
+
+**SETUP (as 59.62, once).** Build the final commit fresh (delete `src/Quill/bin/x64` and `obj/x64`; `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors) and record the commit; scratch libraries only (`QUILL_DATA_FOLDER`), never either `library.json` or `%LOCALAPPDATA%\Quill\paint`; `guard.ps1` snap before the first launch and MATCH after every close; the presence gate before any input; the user's clipboard saved first and restored at the end (an image, text and HTML each need their own helper: `clip.ps1`, `cliphtml.ps1`, `clipbmp.ps1`); the window MAXIMIZED (record the real client size); the helpers of run 31 (`reseed.py`, `seedink.py`, `cliphold.ps1 <ms>` + `hold.ps1`, `kh.ps1` / `khpx.ps1` for the status poll, `clipset.ps1 -Mode empty|text|files`, `clipempty.ps1`, `clipdiag.ps1`, `winrtfmt.ps1`, `libcmp.py`, `close.ps1`). "Saved" is `library.json` read 1.5 s after the stated action. **Poll the status line (UIA `StatusText`) every 50 ms from the key press for 2.5 s and keep the whole sequence with the times** - several expectations are about a status that must NEVER appear. **Times are RECORDED, and the pass criteria below are about ORDER and WORDS, except where a time is given as a limit:** the holder starts before the key is sent (`hold.ps1` polls for the flag every 5 ms, then sends the key), and a cut or a copy first spends time on `CaptureSelectionAsync` and the PNG encode, so a try at 280 ms can land before the hold's end plus 40 ms; the same step with the same hold gave +314 to +662 ms in run 31, and the round 8 plan's "about +600 ms" was a guess. Injected mouse drags leave no ink on this machine; the ink is seeded.
+
+1. **A cut that cannot reach the clipboard changes nothing, and a free cut works (59.58 item 1; DATA SAFETY - run it first).** Fresh re-seed + ink: saved strokes 2, shapes 0, texts 2. L (Select tool). (a) Click stroke 2, press Delete: saved strokes **1**. Click stroke 1. Start `cliphold.ps1 2000`; once the holder's flag exists, press Ctrl+X ONCE. EXPECT: the status sequence contains **no `Cut.` at any time** and ends with `Not cut: another program is holding the clipboard - try again.` (run 31: +743 ms; RECORD the time - it should come between +600 and +800 ms, after the last write try at 600 ms); at every poll and 1.5 s after, saved strokes is **1** and stroke 1 is present with the seed's points; ONE Ctrl+Z then gives saved strokes **2** (stroke 2 back: the refused cut added NO history entry). (b) `cliphold.ps1 300`, Ctrl+X on a selected stroke: EXPECT `Cut.` EXACTLY ONCE, shown only AFTER the holder released (compare with the holder's `cliphold.done` time) - record its time, run 31 saw +394 and +375 ms against a hold that ended at about +290 ms - and the stroke leaves the page in the same 50 ms poll as `Cut.` or in none before it: **there is NO poll in which the stroke is gone and `Cut.` has not been shown, and none in which `Cut.` is shown and the stroke is still on the page** (a pixel on the stroke, polled with the status). The clipboard then holds `Quill.CanvasCopy` and `Bitmap`; Ctrl+V gives `Pasted.` and the ink back (strokes +1). (c) Nothing holding: Ctrl+X -> `Cut.`, strokes -1, the clipboard `Quill.CanvasCopy` + `Bitmap`; Ctrl+V `Pasted.`, +1; Ctrl+Z, Ctrl+Z restore. (d) The canvas menu's Cut: right-click the selected stroke, start `cliphold.ps1 2000` just before clicking Cut: `Not cut: ...` (run 31: +652 ms) and strokes UNCHANGED, one Ctrl+Z undoes the earlier action; without a holder: `Cut — right-click where you want to paste.` and the stroke is gone. (e) RECORD whether `Cut.` was ever seen while the stroke was still saved on the page, and whether `Not cut` was ever seen with the stroke gone: both must be NEVER. Each key press changes the status line EXACTLY ONCE (run 31 saw so). **Do NOT read this as a test of why one Ctrl+X was processed twice in run 30:** a superseded push is silent by design, so one handler run and two handler runs show the same single status, and nothing in the code counts invocations; that question is NOT ESTABLISHED and this step cannot settle it.
+2. **A busy clipboard is read again, whole; an empty one answers at once (59.64, 59.58 item 2).** Fresh re-seed + ink, L. (a) Click stroke 1, Ctrl+C (`Copied.`, clipboard `Quill.CanvasCopy` + `Bitmap`); `cliphold.ps1 300`; once the flag exists, Ctrl+V. EXPECT `Pasted.`, saved strokes +1 and shapes/images 0 - INK - and the status sequence contains **no `Nothing to paste.` and no `Image pasted`**; RECORD the time (run 31: +314 to +662 ms). Ctrl+Z. Repeat **8 times**, alternating the two strokes, a FRESH Ctrl+C before each. All eight ink. (b) `cliphold.ps1 2000`, Ctrl+V of a fresh copy: EXPECT `Another program is holding the clipboard - try again.` between +600 and +800 ms (run 31: +672 and +695), strokes unchanged, no picture (images 0, shapes 0), never `Nothing to paste.`; then, after the hold has ended, Ctrl+V again: `Pasted.` and ink. (c) The canvas menu: right-click an empty spot, `cliphold.ps1 300` just before clicking Paste: `Pasted.` and ink at the click point; with `2000`: the busy wording, nothing pasted. (d) Text: clipboard `fresh words`, no box, no caret, pointer on an empty spot, `cliphold.ps1 300` + Ctrl+V: a NEW box with `fresh words` at the pointer after the hold; never `Nothing to paste.`. (e) **CONTROLS - the clipboard is not held in any of (e1) to (e4), and every one must answer at once:** RECORD `clipdiag.ps1 -Enum` and `winrtfmt.ps1` before each. (e1) a truly empty clipboard (`clipempty.ps1`: `OpenClipboard`, `EmptyClipboard`, `CloseClipboard`; `CountClipboardFormats` 0): Ctrl+V -> `Nothing to paste.` **within 300 ms**, no waiting, never the busy wording (run 31: +93 ms). (e2) **a clipboard emptied by .NET's `Clipboard.Clear()` (`clipset.ps1 -Mode empty`; `CountClipboardFormats` 2 = `DataObject` + `Ole Private Data`, the WinRT view's `AvailableFormats` EMPTY, `GetOpenClipboardWindow` 0 - the case that FAILED in run 31): Ctrl+V -> `Nothing to paste.` within 300 ms, the busy wording at NO poll, the status polled for the whole 2.5 s; repeat THREE times (run 31: the busy wording at +783 and +755 ms). The canvas menu's Paste on the same clipboard (right-click an empty spot, Paste) -> `Nothing to paste.` within 300 ms, the busy wording at no poll.** (e3) files only (`clipset.ps1 -Mode files -FilePath <a scratch file>`, a file drop list): `Nothing to paste.` within 300 ms and NOT the busy status (run 31: +52 ms). (e4) Quill's own copy with nothing holding: Ctrl+C, Ctrl+V -> `Pasted.` within 300 ms, ink (run 31: +54 ms). (e5) **A held clipboard that is also empty to the view - the case the new rule must still call held:** `clipset.ps1 -Mode empty` (the `Clear()` leftovers), then `cliphold.ps1 2000` and Ctrl+V once the flag exists: EXPECT the busy wording between +600 and +800 ms and NEVER `Nothing to paste.` while the holder holds; after the hold ends, Ctrl+V -> `Nothing to paste.` within 300 ms. Then `clipset.ps1 -Mode empty`, `cliphold.ps1 300`, Ctrl+V: EXPECT `Nothing to paste.` ONLY AFTER the holder released (compare with `cliphold.done`), never before, and no busy wording (the retry finds the clipboard free and empty). (f) RECORD the time of the first status for each hold and each control.
+3. **Hygiene.** No `crash.log` in any scratch folder after any launch; `guard.ps1` MATCH after every close; the paint folder unchanged by this run (`paintcmp.ps1` against the listing taken at the start); the user's clipboard restored byte-identical (text, HTML and image each through its own helper); Quill closed; the maximized client size recorded at each launch.
+
+**What was dropped.** 59.62's steps 3 (the wheel; run 31: 324.0 at 10, 20 and 35 ms and 321.9 at 400 ms over both carousels, equal to the control; Shift+wheel and tilt move the carousels), 4 (the emptied Text-tool box; run 31 PASS) and 5 to 7 (run 31 PASS). **Known gaps of the screen plan, not defects:** (1) a carousel already scrolled sideways keeping its offset across plain notches is not tested by any step; (2) the Shift+wheel notch sent right after plain notches moves the carousel through `ChangeView`, which by the documentation does not depend on the scroll mode, so it CANNOT show whether the mode was restored - what the restore protects (a touch or pen drag of the carousel) has no step; (3) 59.62 step 4 (b) switched pages by clicking the page list, which probably takes the focus off the box first, so the existing `LostFocus` discard may have done the work there; only step 4 (a) and (e) test the release discard itself.
+
+*Run 32 (2026-10-15, `435238b`, maximized 2880x1800 px) ran this list. Step 1 PASSED (a) to (e). Step 2 PASSED (a), (c) and the controls (e1) to (e4) - the round 8 FAIL, `Clipboard.Clear()` leftovers, is fixed - and FAILED (b), (d) and (e5) as written: this list's holder, `cliphold.ps1`, opens the clipboard with `OpenClipboard(NULL)`, and the holder lost its clipboard (its `CloseClipboard` returned False) in the fresh-copy pastes and in (e5). In (e5), where Quill makes no other call on an empty-looking clipboard, the probe's `OpenClipboard(NULL)` is the call that took it (59.68). *[CORRECTION, round 11: round 10 wrote here, and in TODO 8.38, that the probe took the NULL holder's clipboard in the FRESH-COPY pastes (b), (c) and (d) too. Run 32's log says that is NOT ESTABLISHED: the probe can, by the measured table, but the WinRT/OLE read of Quill's own fresh data is the other candidate, and a copy already pasted once was held correctly (0 of 4 went through) while a fresh one went through (12 of 12) - which a probe that asks the same question both times does not explain. The screen did not isolate it. 59.73 step 1 asks again.]* With a holder that opens with a window handle (`cliphwnd.ps1`) every step held. From round 10 the recheck uses BOTH holder kinds (59.70 step 1).*
+
+### 59.67 Build, harnesses, mutants, what is not established, and the open questions (round 9)
+
+**Build and harnesses, from fresh output.** `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors. Then every harness under `tools/` built from deleted `bin`/`obj` and run by a script kept outside the repository (`scratchpad/sd34/run_all10.sh`; a build failure exits 2 and prints BUILD FAILED, so it can never be read as a failed check), every negative control built and run, and every positive rebuilt LAST. All fifteen exited 0 (log kept in `scratchpad/sd34/logs/final10/SUMMARY.txt`): LayerRoundTrip 230 checks, CloneRoundTrip 36, ExportRotRoundTrip 37, TextColourRoundTrip 74, TextRotRoundTrip 24, VeilRoundTrip 29, HandleProof, PanelProof, PaperProof, SeatProof, TrimEngineProof 20, PlacementProof (part B2's repeated-notch loop now says it has no clock; the strip pin names the catcher's background), BitmapGateProof 39, **PasteProof 315 checks (round 8: 293) over 2484 scenarios** (E1 rewritten and E1b to E1d new; part D gains the three glue pins, the absence of `CountClipboardFormats`, the fingerprints of both cut members and of the palette's paste image, the palette pin and its binding), PasteEngineProof 194 (unchanged). **All 64 negative controls built and exited 1 (none exited 2)**: round 8's 55 plus 9 new, each building and exiting 1 on the check it targets - `PasteProof` `CLEARHELD`, `NOOPENPROBE`, `NORELOOK` (E1 to E1d), `CUTPINADD`, `MENUCUTADD`, `PALETTEFAILED`, `PROBEIGNORED`, `PROBENOCLOSE` (part D), `PlacementProof` `CATCHERBG`. The pin controls edit the shipped CODE by one anchor that must occur exactly once (a missing anchor exits 2, never 1).
+
+**Mutants (59.65).** `scratchpad/sd34/mut9.py`, ONE disposable copy of `src` and `tools`, deleted afterwards: 37 mutants applied, 37 compiled into Quill, 37 killed.
+
+**WHAT IS NOT ESTABLISHED (round 9).** Quill was not launched. Only the screen can settle (59.66): that `OpenClipboard(NULL)` fails while the holder holds the clipboard and succeeds on a `Clear()`-emptied one, so that step 2 (e2) answers `Nothing to paste.` at once and (e5) still calls a held-and-empty clipboard held (59.64); that the cut with a held clipboard still changes nothing after the pins moved (the mutants prove the pins, not the wiring). Still not established from round 8: **why one Ctrl+X was processed twice in run 30** (and that setting `Handled` before the `await` ends it - run 31 saw one status per press, which a silent superseded push would also show); that the palette's paste image routes as it reads (no step reaches it).
+
+**Open questions for the owner (new design choices, parked, not guessed).** 59.63's four stand (a cut deletes the CURRENT selection when its copy lands; empty elements already saved; the strip's scroll-mode fallback - which run 31 did not need; a paste while a copy is still being pushed). **New, round 9 (4 in the job):** (5) *A pre-existing text box the user empties by hand and closes while focused is KEPT on release (saved as an empty, invisible element); only boxes the Text tool or a paste made on this page visit are discarded (59.61).* Run 30's plan expected "a box that showed nothing is not left on the page as text"; round 8 kept the narrower rule because a box that was already in the user's notes is theirs to finish, and run 31 step 4 (d) confirmed the behaviour on screen: after the focused close the file held the empty box (Texts 2) and it came back invisible on reopen, going only when it is focused and left, or by `Cancel Editing`. The choice: **(a) keep it** (today); **(b) discard ANY box that is empty on release**, which also removes the invisible leftovers already in saved libraries (the first half of question 2) at the cost of discarding an element the user had not yet finished with; **(c) discard only a pre-existing box that was emptied during this visit** (it was not empty when the page loaded), keeping boxes that were already empty on load. No behaviour was changed in round 9.
+
+*Corrected in round 10 (59.68): open question (5) above is CLOSED by the owner's ruling of 2026-10-19 - **a pre-existing text box the user empties by hand and closes while focused is KEPT (saved empty)**; it is option (a), today's behaviour, and no code changed. The ruling on the leftovers already in saved libraries (59.63 question 2) is separate: they are removed on page load (59.68 (4)). Run 32 answered the question this section left to the screen about `cliphold.ps1`: the probe did not refuse that holder (59.68).*
+
+### 59.68 Round 10: the clipboard probe uses Quill's own window; a cut deletes what it copied; leftover empty boxes go on load; a paste waits for a copy; a new library starts on Ink (TODO 8.38 to 8.42)
+
+**Where this starts.** Run 32 (the round 9 recheck, `435238b`, 2026-10-15, maximized 2880x1800 px, scratch libraries, Opus) PASSED step 1 (the cut with a held clipboard, (a) to (e)), the controls (e1) to (e4) - **the round 8 FAIL, a clipboard emptied by `Clipboard.Clear()`, is fixed: `Nothing to paste.` at +163 to +175 ms, the menu at about +177 ms** - and the extras (wheel, emptied Text-tool box, regression set). It FAILED step 2 (b), (d) and (e5) *as written*: with `cliphold.ps1`, the plan's holder, which opens the clipboard with `OpenClipboard(NULL)`, a fresh copy of Quill's own ink was pasted at +47 to +64 ms THROUGH a 2000 ms hold, a held text paste made its box at +106 ms (the hold ended at +290 ms), and a held-and-empty clipboard said `Nothing to paste.` at +155 to +175 ms while held - and in every one of those the holder's own `CloseClipboard` returned False. With `cliphwnd.ps1`, a holder that opens with a window handle, every expectation held (8 of 8 ink at +305 to +663 ms after the release, the busy wording at +631 to +693 ms, the box at +446 ms, `Nothing to paste.` only after a short hold's release).
+
+**The root cause, measured without Quill** (`holddiag.ps1` and `holdpair.ps1`: two separate hidden processes, A holds 3000 ms, B opens 1.8 s later, the content only enumerated): on Windows 11 10.0.26300 an `OpenClipboard(NULL)` is GRANTED while another process holds the clipboard with `OpenClipboard(NULL)`, and the first holder LOSES it (its `EnumClipboardFormats` fails with ERROR_CLIPBOARD_NOT_OPEN, its `CloseClipboard` returns False). Every other pairing is exclusive:
+
+| holder A | opener B | B's open |
+|---|---|---|
+| NULL | NULL | GRANTED, A loses its session |
+| NULL | window | refused (ERROR_ACCESS_DENIED) |
+| window | NULL | refused (ERROR_ACCESS_DENIED) |
+| window | window | refused (ERROR_ACCESS_DENIED) |
+
+Round 9's probe, `MainWindow.ClipboardOpens`, was `OpenClipboard(NULL)` + `CloseClipboard()`. Against a NULL holder it read FREE, and its close ended the other program's clipboard session. *(59.64's "NOT covered (2)" asked the screen exactly this; the answer is that it does NOT fail.)* The product defect is real for any program that holds the clipboard that way (for example one half-way through an `EmptyClipboard` / `SetClipboardData` sequence). Nothing is lost on Quill's side; the other program's write is broken.
+
+**The owner's rulings of 2026-10-19** (every parked question, the recommended option): the probe uses Quill's own window and never closes a session Quill did not open; a cut deletes exactly what it copied; on page load the completely empty non-table text boxes the old bug left behind are removed (and a pre-existing box the user empties by hand and closes while focused is KEPT, saved empty) *[CORRECTION, 2026-10-20: not on every page load - swept ONCE per library, and a box emptied by hand stays for good; 59.72]*; a paste pressed while a copy is still being written waits for it, bounded at about 500 ms; a brand-new library starts on the Ink pen. This round does those, plus the review's major (59.69).
+
+**(1) The probe (TODO 8.38).** `ClipboardFlow.ProbeOpens(ownerWindow, openWindow, open, close)` (`PasteRoute.cs`, pure, so the harness runs it): no window to open with answers "opens" (a probe that cannot run must not make every empty clipboard busy, and it NEVER falls back to NULL); a clipboard already open by Quill's own window is neither opened again nor closed (not Quill's to close); a clipboard that will not open is held; only a session this probe opened is closed. `MainWindow.ClipboardOpens` calls it with `_clipboardOwner`, the window handle read once in the constructor (`WinRT.Interop.WindowNative.GetWindowHandle`), `GetOpenClipboardWindow`, `OpenClipboard` and `CloseClipboard`. Against both holder kinds of the recheck the probe is refused (the table above), so a held clipboard reads as held whoever holds it. `tools/PasteProof` E8 runs the SHIPPED probe against an OS model of exactly that table (E8a both holders: held, the holder keeps its clipboard, nothing closed, never opened with NULL; E8b free: opened once with Quill's window and closed once; E8c already open by Quill's window: not closed; E8d no window: "opens", nothing opened; E8e the checked read end to end: a held-and-empty clipboard is HELD for a NULL holder and for a window holder and EMPTY for none - run 32's (e5)); controls `PROBENULL` (round 9's probe), `PROBECLOSEALL`, `PROBEOWNCLOSE`. **What this cannot show is the OS itself**: that Quill's window really is refused by `cliphold.ps1` on this build is the screen's (59.70 step 1). **The review's two minor findings are closed with it:** the model's held look carried `default(ClipboardShape)` where the shipped look carries the in-memory canvas clipboard (`ScriptClip` now carries it: the mutant S2, `Recognised` counting that flag, is killed); E1b's holds were contiguous runs, so a second look that threw after a free open was never scripted (E1e holds every subset of the three calls against an oracle written from the rule: the mutant S1 is killed); and `ReadChecked`'s "NOT covered" paragraph described a hold that cannot give the wrong answer - it now states the real gap: held at the first look without throwing, free at the open, held again at the second look while holding something usable (one holder letting go and taking it again, or two in turn) answers `Nothing to paste.` while busy; the next press reads whole.
+
+**(3) A cut deletes exactly what it copied (TODO 8.39).** Before, `CutAsync` ran `Surface.DeleteSelection`, which deletes whatever is selected WHEN IT RUNS - up to about 600 ms after the press, when the copy lands. A click on another stroke inside that window deleted the other stroke and left the copied one. Now `Surface.CaptureCutTarget()` takes the selection by IDENTITY at the key press, right after `CopySelection` made its clones and before the push starts; `CutAsync` hands `Surface.DeleteCutTarget(cutTarget)` as its deletion. `Models/CutTarget.cs` (pure): `Capture` is a SNAPSHOT (the lists are copied; an active shape is the subject whatever else is in them, as the Delete key reads it *[CORRECTION, round 11: that order was wrong for a cut - the COPY took the multi-selection first, so a table active with its row selected copied the row's cells and cut the table; the subject is now one decision made once, 59.72]*); `Plan(page)` is the one undoable action the Delete key makes (`RemoveMixedAction`, or `RemoveShapesAction` for a single active shape) over exactly the captured elements STILL ON THE PAGE (by reference: two strokes that look alike are two elements), or null when none is left or one of them is padlocked (the Delete key's rule). `InkSurface.DeleteCutTarget` pushes it, lets the live selection go of exactly those elements and leaves any selection the user made meanwhile alone (it does NOT call `ClearSelection`). `tools/Round10Proof` part A runs it on a real `NotePage` with the real undo actions and manager and the shipped `CutAsync`: A2 the owner's case (the selection changes in the window: the copied strokes and shape go, the newly selected ones stay); A3 an element deleted by hand meanwhile is not there to delete and ONE Ctrl+Z puts back only what was cut; A4 all gone: no history entry, still `Cut`; A5 to A5c a padlock on a stroke, shape, text box or the active shape; A6 a single active shape; A7 two strokes that look alike; A8 Failed and Superseded delete nothing; A9 undo and redo; A10 the snapshot; A11 every set of captured strokes x every set deleted by hand x any selection at landing (3968 runs). Controls `CUTCURRENT`, `CUTNOPAGE`, `CUTIGNORELOCK`, `CUTBYVALUE`. **Wording left as it was:** when every captured element has left the page by the time the copy lands (deleted by hand, or the page was switched) nothing is deleted and the status still says `Cut.` (the copy did land); a different wording is a design choice and is parked (59.71). *[CORRECTION, round 11: it now says `Copied, but nothing was removed: what was cut is padlocked or no longer on the page.` and never `Cut.` for that case (an orchestrator default, labelled; 59.72).]*
+
+**(4) Leftover empty boxes go on page load (TODO 8.40).** *[SUPERSEDED in round 11 by the owner's ruling of 2026-10-20: the removal is a ONE-TIME SWEEP per library run when the library is first opened, and nothing in `LoadPage` removes anything (59.72). What follows describes round 10; its rule for WHICH boxes (`IsLeftover`) is unchanged.]* `InkSurface.LoadPage` calls `RemoveLeftoverEmptyBoxes(page)` right after the history and the selection are cleared and before the text layer is built. `Models/LeftoverBoxes.IsLeftover(TextElement)` is true only for a FREE box (never a table cell: the table needs an element in every slot) that holds NOTHING AT ALL, is not padlocked, and has no fill and no border of its own (a coloured empty box is something the user can see). "Nothing at all" is `RtfPlainText.HoldsNothing`: the RTF walked as text is empty or the one final paragraph mark RichEdit keeps in an emptied story; a space, a tab, a blank line, a no-break or zero-width space, a bare bullet, and any picture, field, object or bookmark (whose content the text walk skips) are all "something". Each removal is logged, one line per box, to `removed-empty-boxes.log` beside the library (its page, its box id, where it was, its layer, when it was created and the time: never its content, it has none; not `crash.log`, since it is not a fault). The library is saved on its next save as usual; the removal does not call `ContentChanged`, so a page opened and left alone is not marked modified. `tools/Round10Proof` part B: B1 the decision over six RTF shapes that go and eleven that stay (a lone space or tab WITH and WITHOUT a paragraph mark: the mutant L8 survived the first full mutant run because its space counted as a paragraph break and only a box with no paragraph mark told it from the rule; 59.69); B2 the table-cell, padlock, fill and border rules; B3 a whole page; B4 the log line (one line, the decimal point whatever the culture, no RTF); B5 through `System.Text.Json`; B6 the combined effect below. `tools/PasteEngineProof` part M asks `HoldsNothing` of the RTF the shipped flush stores for eleven states the REAL engine leaves a box in (a new box, the Text tool's `k` taken back by one Undo, `k` deleted, a space, a tab, Enter, one letter, a note emptied by hand, a note left as it is, seed box A emptied, seed box A's words deleted with its 48 lines left): it holds nothing exactly when the engine's story is empty or the one paragraph mark. Controls `LEFTOVERNEVER`, `LEFTOVERWS`, `LEFTOVERTABLE`, `LEFTOVERFILL`, `LEFTOVERLOCK`, `HOLDSWS`.
+
+**The second ruling, recorded; open question (5) of 59.67 is CLOSED.** *A pre-existing text box the user empties by hand and closes while focused is KEPT by the release (saved empty).* That is the rule as built since round 8 (`PasteRoute.DiscardEmptyOnRelease`: only a box made by the Text tool or a paste on this page visit is discarded) and run 31 step 4 (d) confirmed it on screen; nothing changes in the code, and `Round10Proof` B6 and `PasteEngineProof` L4 hold it. **What the two rulings mean together, said plainly:** that kept, saved-empty box is, on the NEXT load, indistinguishable from a leftover - it holds nothing, is not a cell, has no fill and no padlock - and is removed then. The close keeps it; the next open takes it off. If the owner wants a hand-emptied box to survive the next load as well, the load-time rule would need something that tells the two apart, which the saved file does not have; parked (59.71). *[CORRECTION, round 11: the owner ruled on 2026-10-20 that the hand-emptied box survives - the removal is one sweep per library, recorded in the library, and an empty box is never removed after it; 59.72.]*
+
+**(5) A paste waits for a copy still being written (TODO 8.41).** A copy's push to the system clipboard can take up to about 600 ms when another program holds it; a Ctrl+V pressed meanwhile read the PREVIOUS clipboard and pasted that. Now every canvas copy and cut writes through `PushSelectionToClipboardAsync`, a one-line wrapper that remembers the push as `_copyInFlight` (the body is `WriteSelectionToClipboardAsync`). `PasteAccel_Invoked`: when `PasteRoute.WaitsForCopy(CopyIsLanding, TextBoxFocused, OtherTextInputFocused)` - a copy is in flight and the window owns the paste (a focused canvas box and another text control such as a Settings field keep their own paste and the key press is NOT claimed) - the key press is claimed and `PasteAfterCopyAsync` waits for the copy with `ClipboardFlow.WaitForCopyAsync(copy, CopyWaitMs = 500, Task.Delay)`, then reads the clipboard once and routes exactly as Ctrl+V always does; a second Ctrl+V meanwhile is swallowed (the retry guard), and the guard is released before the routing so a clipboard that is still unreadable retries as before. The canvas menu's Paste and the command palette's paste image wait the same way. If the copy has not landed within 500 ms the paste goes ahead with whatever the clipboard holds (bounded, not forever). With no copy in flight nothing is awaited and no timer is made. **Not covered by the wait:** a paste into a focused text box (its own `Paste` event decides before an `await` is possible, and a canvas copy followed within 600 ms by a paste into a box is not the case the ruling is about) and Ctrl+Shift+V (a box's). `tools/PasteProof` E9 runs the shipped decision and wait in virtual time: E9a the truth table of who waits; E9b a copy that lands at 0 to 1500 ms against a Ctrl+V pressed at 0, 100 and 300 ms (183 runs: the NEW clipboard is read when the copy has landed by the press or lands within 500 ms of it, read the moment it lands; otherwise at press + 500 ms with what the clipboard then holds; a copy that never lands is waited for 500 ms and no longer; the wait's own answer is "in time" exactly then); E9c nothing in flight, a finished copy and a faulted one cost no wait and no timer. Controls `NOWAIT`, `WAITALWAYS`, `PASTENOWAIT`, `MENUNOWAIT`, `NOTRACK`.
+
+**(6) A brand-new library starts on Ink (TODO 8.42).** `MainWindow.SeedPens` called `OilBrush.SeedOilPreset` FIRST (a one-time seed meant to reach existing libraries) and only then asked whether the library had any pens. On a fresh library the Oil seed had already made the count 1, so the four first-run pens (Ink, Sky note, Red fountain, Marker) were never added, Oil was `Pens[0]`, and launch (`ApplyPreset(_library.Pens[0])`) selected the paint pen. Now `Models/PenSeeding.Seed` seeds the first-run pens when the library has none and THEN the one-time Oil seed (which only appends): a fresh library holds Ink, Sky note, Red fountain, Marker and Oil and starts on Ink. `OilBrush.SeedOilPreset` moved there. An existing library is untouched: one with pens skips the first-run seed whatever it holds (its own `Pens[0]` stays), the Oil seed is one-time and only appends (a library made by the old order, whose only pen is Oil, stays as it is; so does one that deleted Oil after the seed). `tools/Round10Proof` part C (C1 a fresh library: five pens in that order, Ink first; C2 seeding again changes nothing; C3 a library whose only pen is Oil keeps it; C4 a library with its own pens gets Oil appended once and keeps its first pen; C5 a library that deleted Oil does not get it back; C6 through `System.Text.Json`); controls `SEEDOILFIRST`, `SEEDRESET`; `tools/PasteProof` pins `FinishStartup` (`SeedPens()`, then `ApplyPreset(_library.Pens[0])`) and `SeedPens` (control `SEEDUNWIRED`). The fresh library is also the case that selects no paint at launch, so a fresh scratch library no longer needs the Oil pen avoided by hand. **Seeding the four first-run pens on a fresh library was `SeedPens`' evident intent (its own comment calls them the first-run seed) and is what this restores; whether a fresh library should hold only Ink and Oil instead is parked (59.71).** *[CLOSED by the owner's ruling of 2026-10-20: the five pens are kept; 59.72 (3).]*
+
+### 59.69 Two cut routes rewired by one token passed every check; the route wiring is pinned now (TODO 8.37)
+
+The round 9 review's MAJOR finding. Two compiling one-token mutants made a cut route run the Delete key's handler and passed all six harnesses that read `MainWindow`: **S3**, `("Cut", "Cut", DeleteAccel_Invoked)` in the key table, and **S4**, `cut.Click += (_, _) => DeleteAccel_Invoked(null!, null!);` in the canvas menu. Ctrl+X or the menu's Cut then deleted the selection with no copy at all. Every pin of round 8 and 9 looked INSIDE `CutAccel_Invoked` and `ContextCut`; the wiring that reaches them was unpinned (of all the key-table entries only `PastePlain`'s was pinned). TODO 8.37's done-means said such a change turns a harness red; that was not true. Now, in `tools/PasteProof` part D: the key table's `Copy`, `Cut`, `Paste`, `PastePlain`, `Duplicate` and `Delete` entries are pinned in order, each to its own handler; `DeleteAccel_Invoked`, `CutAccel_Invoked`, `CopyAccel_Invoked` and `PasteAccel_Invoked` are each named EXACTLY TWICE in the window (the signature and the key-table entry), so no route can call the Delete key's handler and no second entry can bind one; the canvas menu's `copy`, `cut`, `paste` and `del` items are pinned to their handlers and `ContextCut` and `ContextCopy` are named exactly twice. Controls `CUTROUTEKEY` (S3) and `CUTROUTEMENU` (S4) exit 1 on these. **Wording, as the earlier rounds said it: pins and counts catch deletion, gross edits and some added calls; they do not run the code, and the SCREEN RUN is the wiring gate** (59.70 steps 1 and 2 press Ctrl+X and the menu's Cut).
+
+**The whole mutant list was run again and every mutant COMPILED.** `scratchpad/sd34/mut10.py`, ONE disposable copy of `src` and `tools`, deleted afterwards (log kept in `scratchpad/sd34/logs/mut10.txt`): **93 mutants in the list, 93 applied, 93 COMPILED (Quill built with 0 warnings and 0 errors in the copy after each one), 93 KILLED, none survived, none failed to compile, none failed to apply.** How the number came about, said plainly: the first full run (92 mutants, on `7efb144`) compiled all 92 and killed 91; the one survivor was **L8** (`HoldsNothing` treating a space as nothing). Its mutated test also counted the space as a paragraph break, so a box with a space AND a paragraph mark still read as not empty and only a box with a space and NO paragraph mark told it from the real rule; no case had such a box. That was a gap in the harness, not an equivalent mutant: `Round10Proof` B1 and B3 now hold a lone space and a lone tab with no paragraph mark (`ea86d69`), L8 was re-run and is killed, and **L8b**, the faithful form (the space skipped), was added, compiled and killed (`Round10Proof` B1 and B3, `PasteEngineProof` M1). Only L8 and L8b were re-run after that edit, because it adds cases to one harness and cannot un-kill a mutant. **The round 9 review's two wiring mutants, S3 (the Ctrl+X key-table entry runs the Delete key's handler) and S4 (the menu's Cut item does), compiled and are killed by the route pins, and so is the same wiring on Ctrl+C, Ctrl+V and the menu's Copy and Paste (S3b, S3c, S4b, S4c): 6 compiled, 6 killed.** M12 (a release discards a pre-existing box too) survives `PasteProof` alone and is killed by `PasteEngineProof`, which is why its row names two harnesses. Logs: `scratchpad/sd34/logs/mut10_full_run.txt` and `mut10.txt`.
+
+### 59.70 THE ROUND 10 RECHECK - step 2 in full with BOTH holder kinds, the cut with a selection change, the load-time cleanup, a paste right after a copy, a fresh library (extends 59.66)
+
+*[Replaced by 59.73, which carries every step of this list forward, changes step 3 (the leftover boxes are now swept once, not removed on load) and adds the table row cut.]* *How this list was made (round 10).* Run 32 passed everything except what an `OpenClipboard(NULL)` holder defeated. So this list is 59.66's step 2 in full - now with BOTH holder kinds, because the probe is the fix - and the four new behaviours, each with the exact expected result. Step 1 of 59.66 (the cut with a held clipboard) PASSED in run 32 and is repeated here only as the control the new cut code must not break (step 3 (e)). **Nothing here has been run: Quill was not launched for round 10.** **Run it MAXIMIZED, on scratch libraries only, with the charger plugged in. The agent follows it literally: each step names the action and the exact expected result, and where a step cannot be run it records WHY and goes on - that is "not runnable", not "failed".** Times are RECORDED; the pass criteria are about ORDER, WORDS and WHICH ELEMENTS, except where a time is a limit.
+
+**SETUP (as 59.66, once).** Build the final commit fresh (delete `src/Quill/bin/x64` and `obj/x64`; `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors) and record the commit; scratch libraries only (`QUILL_DATA_FOLDER`), never either `library.json` or `%LOCALAPPDATA%\Quill\paint`; `guard.ps1` snap before the first launch and MATCH after every close; the presence gate; the user's clipboard saved first and restored at the end; the window MAXIMIZED (record the real client size); the helpers of run 32. **BOTH holders: `cliphold.ps1 <ms>` (OpenClipboard(NULL), the plan's holder of 59.66) AND `cliphwnd.ps1 <ms>` (OpenClipboard with a hidden window's handle). Each logs its `CloseClipboard` result: TRUE means it kept its clipboard to the end, FALSE means something took it away.** Status polled every 50 ms from the key press for 2.5 s. Injected mouse drags leave no ink on this machine; the ink is seeded; a click selects.
+
+1. **Step 2 of 59.66 in full, with BOTH holder kinds (59.68 (1), TODO 8.38; the probe).** Fresh re-seed + ink, L. For each of the two holders: (a) click stroke 1, Ctrl+C (`Copied.`); holder 300 ms; Ctrl+V once its flag exists: EXPECT `Pasted.` and ink (strokes +1, shapes 0), `Pasted.` shown only AFTER the holder released (compare with the holder's done time), no `Nothing to paste.`, no `Image pasted`, and **the holder's `CloseClipboard` TRUE**; Ctrl+Z; repeat 8 times, a FRESH Ctrl+C before each: 8 of 8 ink. (b) holder 2000 ms, Ctrl+V of a FRESH copy: EXPECT `Another program is holding the clipboard - try again.` between +600 and +800 ms, strokes unchanged, no picture, never `Nothing to paste.`, **the holder's close TRUE** (run 32: with `cliphold.ps1` this pasted at +48 ms and the close was False); then after the hold Ctrl+V: `Pasted.` and ink. (c) the canvas menu's Paste: holder 300 -> `Pasted.` after the release, ink at the click point; holder 2000 -> the busy wording, nothing pasted; each with a fresh copy, holder close TRUE. (d) text: clipboard `fresh words`, no box, no caret, pointer on an empty spot, holder 300 + Ctrl+V: a NEW box with `fresh words` at the pointer AFTER the release (run 32: before it, with `cliphold.ps1`), never `Nothing to paste.`, holder close TRUE. (e) controls, nothing holding, each within 300 ms: (e1) truly empty -> `Nothing to paste.`; (e2) `clipset.ps1 -Mode empty` x3, Ctrl+V and the menu -> `Nothing to paste.`, the busy wording at no poll; (e3) files only -> `Nothing to paste.`; (e4) Quill's own copy -> `Pasted.`, ink. (e5) `clipset.ps1 -Mode empty` then a holder 2000 ms and Ctrl+V: EXPECT the busy wording between +600 and +800 ms and NEVER `Nothing to paste.` while held, holder close TRUE; after the hold `Nothing to paste.` within 300 ms; with holder 300: `Nothing to paste.` ONLY after the release, no busy wording. **If with `cliphold.ps1` a paste still arrives DURING the hold, or its close is still FALSE, the probe was not the only call that took the clipboard: record the time of the status, the holder's close result and the clipboard's formats, and do not retry that sub-step more than the plan's count - it is a finding for the next round.** (f) RECORD the first status time for each hold, each holder and each control.
+2. **A cut deletes exactly what it copied (59.68 (3), TODO 8.39; DATA SAFETY).** Fresh re-seed + ink: strokes S1 and S2, texts 2. L. Click S1 (it is selected: handles). Start `cliphwnd.ps1 250` (the write tries at 0, 40 and 120 ms fail and the try at 280 ms lands, after the hold's end at about +250). Once the flag exists press Ctrl+X ONCE and within 100 ms click S2 (the selection changes inside the copy window; record the click time). EXPECT: `Cut.` EXACTLY ONCE, after the holder released; **S1 gone from the page and from the file (saved strokes 1), S2 STILL on the page with the seed's points and SELECTED (the selection handles are around S2, not S1)**; the clipboard holds `Quill.CanvasCopy` + `Bitmap`; ONE Ctrl+Z gives saved strokes 2 (S1 back, S2 untouched); Ctrl+V pastes ink whose points equal S1's (shifted), not S2's. (Round 9's build deleted S2 instead and left S1.) Repeat once clicking an EMPTY spot instead of S2 (the selection is cleared in the window): S1 is still the one that goes. Then once with Delete pressed on the selected stroke BEFORE the copy lands is not runnable by keys alone in 100 ms; skip and say so. The canvas menu's Cut with a selection change in the window is not runnable (the menu closes the selection); say so.
+3. **A library seeded with a leftover empty box next to a pre-existing note (59.68 (4), TODO 8.40).** Seed a scratch library (`reseed.py`) with box A (`alpha notes`), box B (`beta notes`), a LEFTOVER free box E whose saved RTF is RichEdit's emptied story (the one paragraph mark, at a spot nothing else uses), a free box W holding ONE SPACE, and an empty TABLE CELL if the seed has a table (skip if not). Record `library.json`'s texts (A, B, E, W) and that no `removed-empty-boxes.log` exists. (a) Launch maximized, change nothing, do NOT touch any box, close politely. EXPECT: the page shows 3 RichEditBoxes (A, B, W - W is a box with a space in it) and none at E's spot; the saved file has **E gone** (texts 3) and A, B, W identical to the seed; `removed-empty-boxes.log` exists beside the library with exactly ONE line naming E's box id, its x and y; no `crash.log`. (b) Relaunch the same folder: no removal (the log gets no new line), texts 3. (c) The kept box: focus B, select all, Delete, close POLITELY while B is focused. EXPECT: the saved file still holds B as an EMPTY element (texts 3: A, B-empty, W) - **KEPT by the close (the owner's ruling)**. (d) Relaunch: **B is removed on this load** (the combined effect, 59.68: it cannot be told from a leftover): 2 visible boxes (A, W), the log has ONE new line naming B, and after a polite close the file has texts 2 (A, W). RECORD all of it; (d) is the expected consequence of the two rulings, not a defect.
+4. **A paste pressed right after a copy waits for it (59.68 (5), TODO 8.41).** Fresh re-seed + ink, L. (a) Put text `old words` on the clipboard (`clipset.ps1 -Mode text`). Click S1, `cliphwnd.ps1 250`, press Ctrl+C and, within 50 ms, Ctrl+V (record both times). EXPECT: the paste is INK (strokes +1, shapes 0, texts 2 - NOT a new text box `old words`), `Pasted.` after the copy landed (at about +280 to +350 ms), `Copied.` once; the clipboard then holds `Quill.CanvasCopy`. (Round 9's build pasted `old words` as a new box.) (b) The bound: `clipset.ps1 -Mode text` (`old words`), click S1, `cliphwnd.ps1 1000`, Ctrl+C then Ctrl+V within 50 ms. The copy's five write tries (0, 40, 120, 280 and 600 ms) all fall inside the hold, so the copy FAILS at about +600 ms; the paste stops waiting at +500 ms and reads the clipboard, which is still held until about +1000 ms, so it is read again (40, 80, 160 and 320 ms later). EXPECT, in this ORDER: `Copied, but another program is holding the clipboard - press Ctrl+C again.` once, at about +600 ms; NO ink pasted (strokes unchanged, shapes 0 - the copy never landed); then, after the holder released, a NEW text box `old words` (texts 3, the previous clipboard, because the copy failed) at about +1050 to +1250 ms, or, if the clipboard is still held at the paste's last read, `Another program is holding the clipboard - try again.`; exactly ONE paste, and the next Ctrl+V (nothing held) is answered at once - the key press was not swallowed for good. RECORD the three times. **The 500 ms bound itself cannot be isolated on screen** (the paste's own retries follow it); it is `PasteProof` E9b's, in virtual time. (c) Control, nothing holding: click S1, Ctrl+C then Ctrl+V 20 ms later: `Pasted.`, ink, never `old words`. (d) A focused text box keeps its own paste: with `old words` on the clipboard and a box focused, `cliphwnd.ps1 250`, Ctrl+C on the canvas is not possible with a box focused - not runnable; say so.
+5. **A brand-new library starts on Ink (59.68 (6), TODO 8.42).** (a) Launch maximized with a NEW empty `QUILL_DATA_FOLDER` (no `library.json`). EXPECT: the Pen tool, the pen row lists **Ink, Sky note, Red fountain, Marker, Oil** and the selected pen is **Ink** (UIA names; a zoomed screenshot of the pen row; the pen colour #141413), not Oil; no paint tile is created (the scratch folder's `paint` stays empty - no page was drawn on; do NOT draw). Close politely: the saved `library.json` has `Pens[0].Name` `Ink`, 5 pens, `OilPenSeeded` true. (b) Relaunch the same folder: still Ink, still 5 pens. (c) An EXISTING library keeps its choice: relaunch a scratch library written by the previous build (its `Pens` as they are - record `Pens[0]` and the count before): after a close its `Pens[0]` and count are IDENTICAL.
+6. **Controls the new code must not break.** (a) 59.66 step 1 (a) and (d) once each with `cliphwnd.ps1 2000`: Ctrl+X and the menu's Cut say `Not cut: ...` at +600 to +800 ms, nothing deleted, one Ctrl+Z undoes the earlier action. (b) a free Ctrl+X on a selected stroke: `Cut.`, the stroke gone, Ctrl+Z restores it. (c) 59.66's regression set once: markdown paste into a focused box (one Ctrl+Z restores the file), text pasted as a new box at the pointer, one Ctrl+Z removes it whole.
+7. **Hygiene.** No `crash.log` in any scratch folder after any launch; `guard.ps1` MATCH after every close; the paint folder unchanged by this run (`paintcmp.ps1` against the listing taken at the start); `removed-empty-boxes.log` only where step 3 expects it; the user's clipboard restored byte-identical; Quill closed; the maximized client size recorded at each launch.
+
+**Known gaps of this plan, not defects:** the canvas menu's Cut with a selection change inside the window, and a paste into a focused box during a copy, cannot be run by keys and clicks alone; the command palette's paste image waits like the others but no step reaches it (it is covered by pins and the shared decision); why run 30 processed one Ctrl+X twice is still not established.
+
+### 59.71 Build, harnesses, mutants, what is not established, and the open questions (round 10)
+
+**Build and harnesses, from fresh output.** `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors. Then every harness under `tools/` built from deleted `bin`/`obj` and run by a script kept outside the repository (`scratchpad/sd34/run_all11.sh`; a build failure exits 2 and prints BUILD FAILED, so it can never be read as a failed check), every negative control built and run, and every positive rebuilt LAST. All sixteen exited 0, twice (the second pass is the rebuild-last; log kept in `scratchpad/sd34/logs/final11/SUMMARY.txt`): LayerRoundTrip 230 checks, CloneRoundTrip 36, ExportRotRoundTrip 37, TextColourRoundTrip 74, TextRotRoundTrip 24, VeilRoundTrip 29, HandleProof, PanelProof, PaperProof, SeatProof, TrimEngineProof 20, PlacementProof, BitmapGateProof 39, **PasteProof 348 checks (round 9: 315), PasteEngineProof 195 (194), Round10Proof 26 (new)**. The new harness is `tools/Round10Proof` (net8.0-windows, like `LayerRoundTrip`: the real `NoteModels`, `UndoRedo`, `PasteRoute`, `RtfPlainText`, `CutTarget`, `LeftoverBoxes`, `PenSeeding`; no library file is read or written). **New negative controls: 27** (`PasteProof` 15: `PROBENULL`, `PROBECLOSEALL`, `PROBEOWNCLOSE`, `NOWAIT`, `WAITALWAYS`, `PROBEOWNERNULL`, `OWNERUNSET`, `CUTROUTEKEY`, `CUTROUTEMENU`, `CUTCURRENT`, `CUTMENUCURRENT`, `PASTENOWAIT`, `MENUNOWAIT`, `NOTRACK`, `SEEDUNWIRED`; `Round10Proof` 11: `CUTCURRENT`, `CUTNOPAGE`, `CUTIGNORELOCK`, `CUTBYVALUE`, `LEFTOVERWS`, `LEFTOVERTABLE`, `LEFTOVERFILL`, `LEFTOVERLOCK`, `LEFTOVERNEVER`, `SEEDOILFIRST`, `SEEDRESET`; `PasteEngineProof` 1: `HOLDSWS`), and two of round 9's reworked (`PROBEIGNORED`, `PROBENOCLOSE`, now on `ProbeOpens`); one of them, `PALETTEFAILED`, moved its anchor to the now-async palette member. **All 91 negative controls built and exited 1** (64 of round 9 plus the 27 new ones; none exited 2, which would have been a build failure read as a check), and every one of the 27 new ones prints at least one FAIL line of its own target check. *(The WIP commit that added the harnesses says 26 new controls; the count is 27.)* The pin controls edit the shipped CODE by one anchor that must occur exactly once (a missing anchor exits 2, never 1).
+
+**Mutants.** **93 mutants in the list, 93 applied, 93 COMPILED (Quill built with 0 warnings and 0 errors in the copy after each one), 93 KILLED, none survived, none failed to compile, none failed to apply.** How the number came about, said plainly: the first full run (92 mutants, on `7efb144`) compiled all 92 and killed 91; the one survivor was **L8** (`HoldsNothing` treating a space as nothing). Its mutated test also counted the space as a paragraph break, so a box with a space AND a paragraph mark still read as not empty and only a box with a space and NO paragraph mark told it from the real rule; no case had such a box. That was a gap in the harness, not an equivalent mutant: `Round10Proof` B1 and B3 now hold a lone space and a lone tab with no paragraph mark (`ea86d69`), L8 was re-run and is killed, and **L8b**, the faithful form (the space skipped), was added, compiled and killed (`Round10Proof` B1 and B3, `PasteEngineProof` M1). Only L8 and L8b were re-run after that edit, because it adds cases to one harness and cannot un-kill a mutant. **The round 9 review's two wiring mutants, S3 (the Ctrl+X key-table entry runs the Delete key's handler) and S4 (the menu's Cut item does), compiled and are killed by the route pins, and so is the same wiring on Ctrl+C, Ctrl+V and the menu's Copy and Paste (S3b, S3c, S4b, S4c): 6 compiled, 6 killed.** M12 (a release discards a pre-existing box too) survives `PasteProof` alone and is killed by `PasteEngineProof`, which is why its row names two harnesses. Logs: `scratchpad/sd34/logs/mut10_full_run.txt` and `mut10.txt`. `mut10.py` is round 9's list (37) re-anchored where the source moved (the palette member, the probe), plus the review's four (S1 to S4), the same wiring mutated on Copy, Paste and the menu's Copy and Paste (S3b, S3c, S4b, S4c), and mutants of every new piece: the probe (Q1 to Q8), the copy wait (W1 to W11), the cut by identity (C1 to C10), the leftover removal (L1 to L10, and L8b added after L8 survived) and the pen seeding (K1 to K7). The copy was sha256-identical to the worktree before the run, after each restore, and was deleted. Which are killed by a check that RUNS the shipped decision and which only by source pins and counts is in the log; the pins catch deletion, gross edits and some added calls, and the screen run is the wiring gate.
+
+**WHAT IS NOT ESTABLISHED (round 10).** Quill was not launched. Only the screen can settle (59.70): that Quill's window really is refused by an `OpenClipboard(NULL)` holder on this Windows build (the table in 59.68 is measured without Quill; the model in `PasteProof` E8 restates it); that a fresh copy under that holder is now held rather than pasted - if it is still pasted during the hold, the probe was not the only call that took the clipboard, and which other call did is NOT ESTABLISHED (the WinRT read of Quill's own fresh data is the other candidate, 59.66 step 2 (b) in run 32); that a cut with a selection change in the window deletes what it copied on the real surface (the live-selection bookkeeping of `InkSurface.DeleteCutTarget` is pinned, not run); that the leftover removal runs on a real load and its log is written *[CORRECTION, round 11: it runs once, at a library's first open, 59.72]*; that a paste pressed right after a copy waits; that a fresh library selects Ink. Still not established from earlier rounds: why one Ctrl+X was processed twice in run 30; that the palette's paste image routes as it reads (no step reaches it), and a brief hold at its single shape read can give it the busy wording on a clipboard that is already free (never a wrong paste; round 8 behaviour, unchanged).
+
+**Open questions for the owner (new design choices, parked, not guessed).** *[Round 11, the owner's rulings of 2026-10-20: (2) CLOSED - the five pens stay; (3) and (5) CLOSED - a one-time sweep per library, 59.72; (1) answered by an orchestrator default wording, labelled, 59.72; (4) stands.]* (1) *A cut whose captured elements have all left the page by the time the copy lands* (deleted by hand, or the page was switched) deletes nothing and still says `Cut.`; a different wording is a new status string. (2) *A fresh library now holds the four first-run pens plus Oil* (Ink, Sky note, Red fountain, Marker, Oil), because that is what `SeedPens` was written to give it and the Oil-first order had been hiding; if a fresh library should hold only Ink and Oil, say so. (3) *The two rulings together:* a pre-existing box the user empties by hand and closes while focused is kept by the close and removed on the NEXT load, because the saved file cannot tell it from a leftover; confirm that is what was meant, or say what should tell them apart (for example a mark written when the user empties a box). (4) *A paste into a focused text box during a copy* does not wait (the box's own `Paste` event decides before an `await` is possible); the case is unlikely (a canvas copy, then within 600 ms a paste into a box). (5) *The removal on load is in memory until the next save* and does not mark the page modified; the file loses the leftover at the next save, and `SaveNow` (the window closing, a page switch) writes the whole library whether or not anything changed, so in practice it goes at the close; the removal log line is written at the load, and a library that is never saved again (a crash before the first save) would log the same box again on the next load. 59.63's questions (1), (2) and (4) and 59.67's question (5) are CLOSED by the owner's rulings of 2026-10-19 (59.68); 59.63's (3), the strip's scroll-mode fallback, was not needed (runs 31 and 32).
+
+### 59.72 Round 11: a copy and its cut hold the same elements; the empty boxes are swept once per library; a cut that removed nothing says so; a fresh library keeps five pens (TODO 8.39, 8.40, 8.42, 8.43 to 8.47)
+
+**Where this starts.** The independent review of round 10 (`c6584f6`, by reading and by mutants of its own; Quill not launched) REFUTED two of round 10's six items - two majors, five minors - and the owner ruled on 2026-10-20: *fix the two majors and the minors; if round 11 passes review and the recheck it merges and pushes.* The rulings: the leftover empty boxes are swept ONCE per library (below); a fresh library keeps the FIVE first-run pens and starts on Ink (below). Every claim here is of the kind the earlier rounds learned to word: **pins and counts catch deletion, gross edits and some added calls; a pin that is a member's WHOLE text catches any edit of that member; nothing here runs `InkSurface` (Win2D); the SCREEN RUN is the wiring gate.**
+
+**(1) A copy and its cut hold the same elements (TODO 8.39; new row 8.43; the review's first major).** Round 10 said "a cut deletes exactly what it copied". That was FALSE whenever an active shape AND a multi-selection were both set. `InkSurface.CopySelection` copied the multi-selection first (`if (HasMultiSelection) ... else if (_activeShape != null)`); `CutTarget.Capture` took the active shape first, as the Delete key does. The state is reachable and intended: click a table (it is the active shape), then the canvas menu's `Select this row` (or `Select this column`, offered only for an active table) - `SelectTableRow` clears the selection but not `_activeShape` and fills `_selTexts` with the row's cells. Ctrl+X then copied the row's cells and DELETED THE TABLE it had not copied (the review ran the real `CutTarget`, `RemoveShapesAction` and `UndoRedoManager` on that state: the table gone, the four cell boxes left on the page; Ctrl+Z restored it). Round 10's check A10b asserted the wrong order as right, and no check compared what the copy holds with what the cut deletes.
+
+*The decision, made once.* `Models/CanvasSubject.cs` (pure, like `CutTarget`): `CanvasSubject.Of(selected strokes, selected shapes, selected texts, active shape)` is the subject of a canvas copy - **when anything is multi-selected (a stroke, a shape or a text box) THAT is the subject and the active shape is not part of it; otherwise a single active shape is the subject; otherwise none** (the order `CopySelection` always had). `CanvasSubject.Copy()` makes the clones the canvas clipboard is filled with (a multi-selection fills all three lists, an active shape fills the shape list alone - as before), using the clone helpers that moved there from `InkSurface` (which forward to them). `InkSurface.CopySelection` is now: commit and flush, `_lastCopied = CanvasSubject.Of(...)`, clone it with `_lastCopied.Copy()`, fill `_clipStrokes` / `_clipShapes` / `_clipTexts` and make the token - and `CaptureCutTarget()` is `CutTarget.Capture(_lastCopied)`: the cut captures **the subject the copy cloned from**, not a second reading of the live selection in a second order, so the two cannot disagree in any state. The picture of the copy (`CaptureSelectionAsync`, the PNG on the system clipboard) uses the same subject: with a table active and its row selected it was drawn as the whole table cropped to the row's bounds; now it is the row. After a cut with a table active and its row selected, the row's cells go (one undoable `RemoveMixedAction`), the table stays, and it stays the active shape.
+
+*What runs.* `tools/Round10Proof`: **A10b corrected** (a multi-selection is the subject whatever the active shape is; an active shape only when nothing is multi-selected); **A12** the review's case on a real `NotePage` with the real undo: the copy holds the two cells (no table), Ctrl+X removes those two and leaves the table and the other two, Ctrl+Z puts them back; **A13** the copy side and the cut side over **450 selection states** (0, 1 or 2 strokes x 0 or 1 shape x no text, one box, two boxes, a table's row, a table's column x no active shape, a loose active shape, the table active x no padlock or one on a stroke, a shape, a text box or the active shape; the empty selection among them), each against an oracle written from the rule: the copy holds exactly the multi-selection (else the active shape, else nothing); the cut deletes exactly the copy's elements, as the copy holds them, and nothing else on the page; a padlock or an empty selection cuts nothing; **A14** the copy holds clones (not the originals) with the shape of lists above. Controls `COPYACTIVEFIRST` (the cut captures the Delete key's way while the copy takes the multi-selection - round 10's disagreement) and `COPYDROPS` (the copy leaves its first stroke out - the review's X9). `tools/PasteProof` part D: `CopySelection`, `CaptureCutTarget`, `DeleteCutTarget` (now returning whether it removed anything) and the window's sweep are pinned as their **WHOLE text** (`Exact`): the review's **X1** (one added line in `DeleteCutTarget` re-capturing the live selection at landing) and **X9** (`CopySelection` dropping an element) each changed one of those members and passed every harness, because the pins looked for needles and a line added after them was invisible; both are now red (controls `CUTLANDRECAPTURE`, `COPYSKIP`; also `CAPTURELIVE`, `COPYLIVE`, `PICTUREACTIVE`). The subject is decided in two places in `InkSurface` (the copy and the picture) and the cut target is made from it in one. **Not run:** the surface's live-selection bookkeeping inside `DeleteCutTarget` (Win2D) - exact-pinned, not executed; the screen (59.73 step 3).
+
+*The Delete key is NOT changed.* `InkSurface.DeleteSelection` still takes the active shape first, so with a table active and its row selected the Delete key removes the table (its cells stay: `RemoveShapesAction` removes the shape only). That differs from Cut now; making Delete follow the copy's subject is a new design choice and is PARKED (TODO 8.46, question 1 below). So is the related fact the review's probe showed: deleting or cutting an ACTIVE TABLE alone removes the shape and leaves its cell boxes on the page as free text (TODO 8.47).
+
+*A cut that removed nothing.* `ClipboardFlow.CutAsync` now takes a deletion that answers whether it removed anything (`Func<bool>`); `InkSurface.DeleteCutTarget` returns false when no captured element is left on the page, or one is padlocked. `CutResult.NothingRemoved` is the new result, and both cut routes show **`Copied, but nothing was removed: what was cut is padlocked or no longer on the page.`** for it, never `Cut.` (an **orchestrator default, not the owner's words**; TODO 8.45). `Round10Proof` A4 and A5 hold it; controls `CUTSAYSCUT` (PasteProof) and the mutants X10 to X12.
+
+**(2) The empty boxes are swept ONCE per library (TODO 8.40; new row 8.44; the review's second major; the owner's ruling of 2026-10-20).** Round 10 removed the leftover boxes in `InkSurface.LoadPage`. `LoadPage` also runs on a sync tick that merges another PC's change for the CURRENT page (every 20 s whenever one arrives), in the PNG, Markdown and vector export loops (they switch through every page and back) and on a click on the current page in the tree - so a box the user had just emptied by hand, which the owner's ruling KEEPS, was removed mid-visit (even while focused), and each removal synced to the owner's other PCs as a delete (`SyncLog` emits a `J = null` op for every element gone since the last save; the other PC removes it by id whatever it holds there). With two PCs open on one page, words typed into such a box on the other PC could be lost.
+
+*The ruling:* the first time the new build opens a library it removes the old completely empty, non-table free boxes (round 10's rule, unchanged: `LeftoverBoxes.IsLeftover`) across EVERY page, ONCE, logs each removal, records in the library that the sweep is done, and saves. After that empty boxes are NEVER removed, so a box emptied by hand stays. *The build:* `LeftoverBoxes.SweepOnce(library, now, log)` (`Models/LeftoverBoxes.cs`, pure): does nothing when `Library.EmptyBoxSweepDone` is true; otherwise finds the leftovers on every page of every section of every notebook, hands their log lines to `log` BEFORE anything is removed (a log that throws stops the sweep with the library untouched and the record unset, so the next open tries again), removes exactly them, and sets the record. `MainWindow.BeginLibraryLoadAsync` runs it through `RunEmptyBoxSweep()` (the log is `removed-empty-boxes.log` beside the library, one line per box: page, box, position, layer, created; never `crash.log`; the line now says `in the one-time sweep`) right after the failed-load gate, the in-place adoption and the settings, **before `SyncLog.Initialize`** and before saving is enabled, and **saves at once** (`if (swept) LibraryStore.Save(_library)`) so the record reaches the disk before anything can crash. Nothing in `LoadPage` removes anything (`RemoveLeftoverEmptyBoxes` is gone). A brand-new library and a clean one are "swept" too (nothing removed, the record set), so from the first open on an empty box is never taken. The record is `[JsonIgnore(WhenWritingDefault)] bool EmptyBoxSweepDone` on `Library` - written only when true, so a library that never had the sweep is byte-for-byte what an older build writes - and it is not a setting (not in `LibraryStore.SettingFields`, so a stale `settings.json` cannot unset it). `AdoptInPlace` copies it with every other property.
+
+*The sweep is not announced to the other PCs (an orchestrator default, labelled; question 3 below).* It runs before the op-log shadow is primed, so the removals are this PC's own housekeeping and emit no deletes: each PC sweeps its own copy when it first opens it with a build that has the sweep. The alternative - announcing the deletes - would remove the box by id on a PC whatever it holds there, which is the data-loss route the review found; the cost of not announcing is that a PC still on an older build keeps its invisible empty boxes.
+
+*What an OLDER build does to the record when it saves, and what follows (the owner asked).* An older build does not know the field. `System.Text.Json` (the library's serialiser, default options) reads a member it has no property for and drops it, and no source file keeps unknown members (`Round10Proof` D6 counts 0 uses of `JsonExtensionData` / `UnmappedMemberHandling` in `src/Quill` and shows the dropping on a stand-in type). So the older build's save writes the library WITHOUT `EmptyBoxSweepDone`. The next open by a build with the sweep then finds no record and sweeps ONCE MORE: it removes the completely empty boxes on every page at that moment - including one the user emptied by hand while the older build was in use. The cost is that one empty, invisible box (logged, recoverable from nothing but the log line); there is no loop (the sweep records itself again). No format version was added for this (another branch owns that).
+
+*What runs.* `tools/Round10Proof` part D on real `Library`, `Notebook`, `Section` and `NotePage` objects and through the library's serialiser: **D1** an old library (no record; 2 notebooks, 3 sections, 3 pages) is swept once - the four leftovers on three pages go, the five other boxes stay in order (words, a table cell, a padlocked empty box, a box of one space, a filled empty box), the record is set, four log lines in one call; **D2** a second and a third call remove nothing, log nothing, change nothing - a box emptied by hand after the sweep and an old-style leftover a sync brought back both stay; **D3** the record survives a save and reload (`"EmptyBoxSweepDone":true` written, read, a second sweep does nothing, a box emptied by hand in the reloaded library stays; a library that never had it writes no such key), **D3b** a file without the record is swept once; **D4** a log that cannot be written stops the sweep untouched and the next call sweeps; **D5** a library with nothing to sweep, and a brand-new one, still get the record; **D6** the older build (above). Controls `SWEEPEVERY` (round 10's every-load removal in a model), `SWEEPNORECORD`, `SWEEPFIRSTPAGE`, `SWEEPLOGLAST`. `tools/PasteProof` part D (the wiring): `LoadPage` removes nothing and names no leftover (`Absent`, and `InkSurface` does not mention `LeftoverBoxes` at all); of all 78 source files exactly `MainWindow.xaml.cs` and `LeftoverBoxes.cs` name the leftover boxes, `SweepOnce(` occurs twice (its definition and the window's one call) and the leftover test is reached from `LeftoverBoxes.cs` alone - **so no page load, sync merge, export loop or tree click can remove an empty box**; the sweep sits after the failed-load gate and the settings, before `SyncLog.Initialize` and `EnableSaving`, the save right after; `RunEmptyBoxSweep` is its exact text; the record is not a setting and is written only when true. Controls `LOADSWEEP`, `SWEEPAFTERINIT`, `SWEEPNOSAVE`, `SWEEPONMERGE`, `SWEEPCRASHLOG`. *Wording:* these are pins, counts and models; that a real library file is swept at its first open, the log written, the record saved and nothing removed afterwards is the screen's (59.73 step 4).
+
+**(3) A fresh library keeps the FIVE first-run pens and starts on Ink (TODO 8.42).** *Owner's ruling of 2026-10-20, recorded:* a fresh library holds Ink, Sky note, Red fountain, Marker and Oil, in that order, and starts on Ink. This CLOSES question (2) of 59.71 (should a fresh library hold only Ink and Oil). No code changed: `PenSeeding.Seed` already seeded the first-run pens first and the one-time Oil seed after; `Round10Proof` C1 holds the five names in order.
+
+**(4) The review's minors.** (a) `Round10Proof.csproj` documented `-p:Negative=CUTALIAS`, a control that never existed (that build was the positive harness and exited 0): the line is REMOVED, and the header says so; the behaviour it named (the capture keeping the live selection lists) is the mutant C2 (now: `CanvasSubject.Of` aliases the live list and `Capture` does not copy it), which is killed by A10. (b) TODO 8.38 and the italic note under 59.66 stated as fact that the probe took the NULL holder's clipboard in the fresh-copy pastes; run 32's log says which call did is NOT ESTABLISHED. Both are corrected in place (italics). (c) A cut whose copy landed but that removed nothing no longer says `Cut.` (above). (d) *Process slip, round 11:* a command with `python -` and a heredoc was run once more by mistake; it returned at once and wrote nothing (the earlier rounds' slip is the one that spun); every script since is a file run by path.
+
+### 59.73 THE ROUND 11 RECHECK - round 10's plan, the table row cut, and the one-time sweep (replaces 59.70)
+
+*How this list was made (round 11).* It is 59.70 carried forward in full - step 1 (the probe with BOTH holder kinds), the cut with a selection change inside the copy window, the paste right after a copy, a fresh library starting on Ink with the FIVE pens, the controls, the hygiene - with 59.70's step 3 (the leftover boxes) REPLACED by the one-time sweep, and the table row cut ADDED. **Nothing here has been run: Quill was not launched for round 11.** **Run it MAXIMIZED, on scratch libraries only, with the charger plugged in. The agent follows it literally: each step names the action and the exact expected result, and where a step cannot be run it records WHY and goes on - that is "not runnable", not "failed".** Times are RECORDED; the pass criteria are about ORDER, WORDS and WHICH ELEMENTS, except where a time is a limit.
+
+**SETUP (as 59.70, once).** Build the final commit fresh (delete `src/Quill/bin/x64` and `obj/x64`; `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental`: 0 warnings, 0 errors) and record the commit; scratch libraries only (`QUILL_DATA_FOLDER`), never either `library.json` or `%LOCALAPPDATA%\Quill\paint`; `guard.ps1` snap before the first launch and MATCH after every close; the presence gate; the user's clipboard saved first and restored at the end; the window MAXIMIZED (record the real client size); the helpers of run 32. **BOTH holders: `cliphold.ps1 <ms>` (OpenClipboard(NULL)) AND `cliphwnd.ps1 <ms>` (OpenClipboard with a hidden window's handle). Each logs its `CloseClipboard` result: TRUE means it kept its clipboard to the end, FALSE means something took it away.** Status polled every 50 ms from the key press for 2.5 s. Injected mouse drags leave no ink on this machine; the ink is seeded; a click selects. **Seeds** (`reseed.py`) carry a TABLE for step 3 and the boxes of step 4; a seed whose `library.json` has no `EmptyBoxSweepDone` key is "a library from an older build". "Saved" is `library.json` read 1.5 s after the stated action.
+
+1. **Step 2 of 59.66 in full, with BOTH holder kinds (59.68 (1), TODO 8.38; the probe). **Round 11 adds one record: in (b), (c) and (d) with `cliphold.ps1`, a FRESH copy pasted during the hold is the case whose cause is NOT ESTABLISHED (59.66's correction) - record the time, the holder's close and the formats, and if it still pastes during the hold do not guess which call took the clipboard.**** Fresh re-seed + ink, L. For each of the two holders: (a) click stroke 1, Ctrl+C (`Copied.`); holder 300 ms; Ctrl+V once its flag exists: EXPECT `Pasted.` and ink (strokes +1, shapes 0), `Pasted.` shown only AFTER the holder released (compare with the holder's done time), no `Nothing to paste.`, no `Image pasted`, and **the holder's `CloseClipboard` TRUE**; Ctrl+Z; repeat 8 times, a FRESH Ctrl+C before each: 8 of 8 ink. (b) holder 2000 ms, Ctrl+V of a FRESH copy: EXPECT `Another program is holding the clipboard - try again.` between +600 and +800 ms, strokes unchanged, no picture, never `Nothing to paste.`, **the holder's close TRUE** (run 32: with `cliphold.ps1` this pasted at +48 ms and the close was False); then after the hold Ctrl+V: `Pasted.` and ink. (c) the canvas menu's Paste: holder 300 -> `Pasted.` after the release, ink at the click point; holder 2000 -> the busy wording, nothing pasted; each with a fresh copy, holder close TRUE. (d) text: clipboard `fresh words`, no box, no caret, pointer on an empty spot, holder 300 + Ctrl+V: a NEW box with `fresh words` at the pointer AFTER the release (run 32: before it, with `cliphold.ps1`), never `Nothing to paste.`, holder close TRUE. (e) controls, nothing holding, each within 300 ms: (e1) truly empty -> `Nothing to paste.`; (e2) `clipset.ps1 -Mode empty` x3, Ctrl+V and the menu -> `Nothing to paste.`, the busy wording at no poll; (e3) files only -> `Nothing to paste.`; (e4) Quill's own copy -> `Pasted.`, ink. (e5) `clipset.ps1 -Mode empty` then a holder 2000 ms and Ctrl+V: EXPECT the busy wording between +600 and +800 ms and NEVER `Nothing to paste.` while held, holder close TRUE; after the hold `Nothing to paste.` within 300 ms; with holder 300: `Nothing to paste.` ONLY after the release, no busy wording. **If with `cliphold.ps1` a paste still arrives DURING the hold, or its close is still FALSE, the probe was not the only call that took the clipboard: record the time of the status, the holder's close result and the clipboard's formats, and do not retry that sub-step more than the plan's count - it is a finding for the next round.** (f) RECORD the first status time for each hold, each holder and each control.
+2. **A cut deletes exactly what it copied (59.68 (3), TODO 8.39; DATA SAFETY).** Fresh re-seed + ink: strokes S1 and S2, texts 2. L. Click S1 (it is selected: handles). Start `cliphwnd.ps1 250` (the write tries at 0, 40 and 120 ms fail and the try at 280 ms lands, after the hold's end at about +250). Once the flag exists press Ctrl+X ONCE and within 100 ms click S2 (the selection changes inside the copy window; record the click time). EXPECT: `Cut.` EXACTLY ONCE, after the holder released; **S1 gone from the page and from the file (saved strokes 1), S2 STILL on the page with the seed's points and SELECTED (the selection handles are around S2, not S1)**; the clipboard holds `Quill.CanvasCopy` + `Bitmap`; ONE Ctrl+Z gives saved strokes 2 (S1 back, S2 untouched); Ctrl+V pastes ink whose points equal S1's (shifted), not S2's. (Round 9's build deleted S2 instead and left S1.) Repeat once clicking an EMPTY spot instead of S2 (the selection is cleared in the window): S1 is still the one that goes. Then once with Delete pressed on the selected stroke BEFORE the copy lands is not runnable by keys alone in 100 ms; skip and say so. The canvas menu's Cut with a selection change in the window is not runnable (the menu closes the selection); say so.
+3. **A table is active and its ROW is selected: Ctrl+X cuts the row's cells and leaves the table (59.72 (1), TODO 8.43; DATA SAFETY).** Fresh re-seed + ink + a TABLE T of 2 rows x 2 columns whose cells read `a b` / `c d` (the cells are four text elements with the table's id), plus two free boxes. L. Record the saved shapes (table present), the saved texts (6: two free, four cells). (a) Click T once (it is the active shape: the table's handles). Right-click on the cell `a`: the canvas menu offers `Select this row`; choose it. EXPECT: a selection frame around the first row (cells `a` and `b`); the table still drawn. Press Ctrl+X ONCE. EXPECT, in this order: `Cut.` EXACTLY ONCE; **the saved file has the two cells `a` and `b` GONE (texts 4) and the TABLE STILL THERE (shapes unchanged)**, the cells `c` and `d` and the two free boxes untouched; the clipboard holds `Quill.CanvasCopy` + `Bitmap`; the bitmap (read it with `clipbmp.ps1`) is the ROW (two cells wide, one cell high), not the whole table. ONE Ctrl+Z: the saved texts 6 again, the table untouched. Ctrl+V: TWO new free text boxes reading `a` and `b` (not a table; texts 8, shapes unchanged). Ctrl+Z removes them. (Round 10: the table shape was deleted and all four cells stayed on the page.) (b) The same with `Select this column` (cells `a` and `c`): `Cut.`, texts 4, the table there, cells `b` and `d` untouched. (c) The same with Ctrl+C instead of Ctrl+X: `Copied.`, nothing removed (texts 6), Ctrl+V pastes the two cells as free boxes. (d) The same through the canvas menu's Cut item (right-click a cell of the selected row -> Cut) if the menu keeps the selection - otherwise not runnable; say so. (e) A cut that removes nothing: re-seed with the stroke S3 saved as `Locked: true`; click S3 (if it will not select, not runnable) and press Ctrl+X: EXPECT the status `Copied, but nothing was removed: what was cut is padlocked or no longer on the page.` EXACTLY ONCE and NEVER `Cut.`, S3 still on the page and in the file, no history entry (Ctrl+Z undoes the action BEFORE this one), the clipboard holding `Quill.CanvasCopy` (Ctrl+V pastes a copy of S3). RECORD the status times.
+4. **A library from an older build with leftover empty boxes is swept ONCE at its first open; a box emptied by hand stays (59.72 (2), TODO 8.40, 8.44).** Seed a scratch library (`reseed.py`) whose `library.json` has NO `EmptyBoxSweepDone` key, with, on page P1: box A (`alpha notes`), box B (`beta notes`), a LEFTOVER free box E whose saved RTF is RichEdit's emptied story (the one paragraph mark, at a spot nothing else uses), a free box W holding ONE SPACE, a padlocked EMPTY free box G and a filled EMPTY box H; and on a SECOND page P2 (another section or notebook) a second LEFTOVER box F and a box words `gamma notes`; an empty TABLE CELL if the seed has a table. Record the saved texts of both pages, that no `removed-empty-boxes.log` exists, and `EmptyBoxSweepDone` absent. (a) Launch maximized, change NOTHING, touch no box; 3 s after the window is up READ `library.json` BEFORE closing. EXPECT: **`"EmptyBoxSweepDone":true` is already in the file (the sweep saves at once), E and F are gone from it** and A, B, W, G, H, `gamma notes` and the cell are identical to the seed; `removed-empty-boxes.log` exists beside the library with EXACTLY TWO lines, one naming E's box id and P1's page id and one naming F's and P2's, each with x, y, width, layer and `in the one-time sweep`, no RTF; no `crash.log`. The page shows its RichEditBoxes A, B, W (and H, G as drawn) and none at E's spot. Close politely. (b) Relaunch the same folder: no removal (the log keeps its two lines), the file unchanged. (c) **The kept box:** open P1, focus B, select all, Delete, and close POLITELY WHILE B IS FOCUSED. EXPECT: the saved file holds B as an EMPTY element (the seed's texts minus E, with B empty) - kept by the close (the owner's ruling). (d) **Relaunch: B IS NOT REMOVED** (round 10 removed it here, as a leftover on the next load): after 3 s and after a polite close the file still holds B, empty; the log has NO new line; `EmptyBoxSweepDone` still true. (e) **A page reopened and the window left for a sync tick:** with B still empty and P1 current, (i) click P1 in the tree (a page load of the current page), switch to P2 and back; (ii) leave the window untouched for 30 s (the sync timer ticks every 20 s; nothing arrives unless another PC wrote - to make it arrive, drop into the scratch folder a one-line `oplog.<other device id>.jsonl` carrying an upsert of one new stroke on P1, copied from a line the app itself wrote and with fresh ids, BEFORE the 30 s; if that cannot be done, record "no foreign op, the merge path not exercised"); (iii) if the library has an export, run it for the notebook (PNG or Markdown: the loop switches through every page and back). EXPECT after each: B still in the file after a polite close, the log has no new line, nothing removed, no `crash.log`. (f) **What an older build does to the record:** take the file from (e), delete the `EmptyBoxSweepDone` key from it (what an older build's save leaves) and relaunch: EXPECT the sweep runs once more - the log gets ONE new line naming B (the empty box, now a leftover again), the file has B gone and the record true. RECORD that this is the expected consequence (59.72 (2)), not a defect. (g) A brand-new library (no `library.json`): launch, close; the saved file has `EmptyBoxSweepDone` true and no `removed-empty-boxes.log`.
+5. **A paste pressed right after a copy waits for it (59.68 (5), TODO 8.41).** Fresh re-seed + ink, L. (a) Put text `old words` on the clipboard (`clipset.ps1 -Mode text`). Click S1, `cliphwnd.ps1 250`, press Ctrl+C and, within 50 ms, Ctrl+V (record both times). EXPECT: the paste is INK (strokes +1, shapes 0, texts 2 - NOT a new text box `old words`), `Pasted.` after the copy landed (at about +280 to +350 ms), `Copied.` once; the clipboard then holds `Quill.CanvasCopy`. (Round 9's build pasted `old words` as a new box.) (b) The bound: `clipset.ps1 -Mode text` (`old words`), click S1, `cliphwnd.ps1 1000`, Ctrl+C then Ctrl+V within 50 ms. The copy's five write tries (0, 40, 120, 280 and 600 ms) all fall inside the hold, so the copy FAILS at about +600 ms; the paste stops waiting at +500 ms and reads the clipboard, which is still held until about +1000 ms, so it is read again (40, 80, 160 and 320 ms later). EXPECT, in this ORDER: `Copied, but another program is holding the clipboard - press Ctrl+C again.` once, at about +600 ms; NO ink pasted (strokes unchanged, shapes 0 - the copy never landed); then, after the holder released, a NEW text box `old words` (texts 3, the previous clipboard, because the copy failed) at about +1050 to +1250 ms, or, if the clipboard is still held at the paste's last read, `Another program is holding the clipboard - try again.`; exactly ONE paste, and the next Ctrl+V (nothing held) is answered at once - the key press was not swallowed for good. RECORD the three times. **The 500 ms bound itself cannot be isolated on screen** (the paste's own retries follow it); it is `PasteProof` E9b's, in virtual time. (c) Control, nothing holding: click S1, Ctrl+C then Ctrl+V 20 ms later: `Pasted.`, ink, never `old words`. (d) A focused text box keeps its own paste: with `old words` on the clipboard and a box focused, `cliphwnd.ps1 250`, Ctrl+C on the canvas is not possible with a box focused - not runnable; say so.
+6. **A brand-new library starts on Ink (59.68 (6), 59.72 (3), TODO 8.42; the owner's ruling of 2026-10-20: the FIVE pens stay).** (a) Launch maximized with a NEW empty `QUILL_DATA_FOLDER` (no `library.json`). EXPECT: the Pen tool, the pen row lists **Ink, Sky note, Red fountain, Marker, Oil** and the selected pen is **Ink** (UIA names; a zoomed screenshot of the pen row; the pen colour #141413), not Oil; no paint tile is created (the scratch folder's `paint` stays empty - no page was drawn on; do NOT draw). Close politely: the saved `library.json` has `Pens[0].Name` `Ink`, 5 pens (Ink, Sky note, Red fountain, Marker, Oil), `OilPenSeeded` true and `EmptyBoxSweepDone` true (a new library is swept too: nothing to remove). (b) Relaunch the same folder: still Ink, still 5 pens. (c) An EXISTING library keeps its choice: relaunch a scratch library written by the previous build (its `Pens` as they are - record `Pens[0]` and the count before): after a close its `Pens[0]` and count are IDENTICAL.
+7. **Controls the new code must not break.** (a) 59.66 step 1 (a) and (d) once each with `cliphwnd.ps1 2000`: Ctrl+X and the menu's Cut say `Not cut: ...` at +600 to +800 ms, nothing deleted, one Ctrl+Z undoes the earlier action. (b) a free Ctrl+X on a selected stroke: `Cut.`, the stroke gone, Ctrl+Z restores it. (c) a free Ctrl+X of a selected stroke and the menu's Cut of it still remove exactly that stroke (the new subject changes nothing for a plain selection). (d) 59.66's regression set once: markdown paste into a focused box (one Ctrl+Z restores the file), text pasted as a new box at the pointer, one Ctrl+Z removes it whole.
+8. **Hygiene.** No `crash.log` in any scratch folder after any launch; `guard.ps1` MATCH after every close; the paint folder unchanged by this run (`paintcmp.ps1` against the listing taken at the start); `removed-empty-boxes.log` only where step 4 expects it (two lines at step 4 (a), one at (f), none anywhere else); the user's clipboard restored byte-identical; Quill closed; the maximized client size recorded at each launch.
+
+**Known gaps of this plan, not defects:** the canvas menu's Cut with a selection change inside the window, and a paste into a focused box during a copy, cannot be run by keys and clicks alone; the command palette's paste image waits like the others but no step reaches it; why run 30 processed one Ctrl+X twice is still not established; the sync tick of step 4 (e) needs a foreign op that the agent writes by hand.
+
+### 59.74 Build, harnesses, mutants, what is not established, and the open questions (round 11)
+
+**Build and harnesses, from fresh output.** `dotnet build src/Quill/Quill.csproj -c Debug -p:Platform=x64 --no-incremental` after deleting `bin/x64` and `obj/x64`: 0 warnings, 0 errors. Then every harness under `tools/` built from deleted `bin`/`obj` and run by a script kept outside the repository (`scratchpad/sd34/run_all12.sh`; a build failure exits 2 and prints BUILD FAILED, so it can never be read as a failed check), every negative control built and run, and every positive rebuilt LAST. All sixteen exited 0, twice (the second pass is the rebuild-last; log kept in `scratchpad/sd34/logs/final12/SUMMARY.txt`): LayerRoundTrip 230 checks, CloneRoundTrip 36, ExportRotRoundTrip 37, TextColourRoundTrip 74, TextRotRoundTrip 24, VeilRoundTrip 29, HandleProof, PanelProof, PaperProof, SeatProof, TrimEngineProof 20, PlacementProof, BitmapGateProof 39, **PasteProof 359 checks (round 10: 348), PasteEngineProof 195 (unchanged), Round10Proof 36 (26)**. **New in round 11: `Round10Proof` A10b corrected, A12 to A14 and part D (D1 to D6); `PasteProof` exact pins and the sweep's wiring pins.** **New negative controls: 17** - `Round10Proof` 6 (`COPYACTIVEFIRST`, `COPYDROPS`, `SWEEPEVERY`, `SWEEPNORECORD`, `SWEEPFIRSTPAGE`, `SWEEPLOGLAST`) and `PasteProof` 11 (`CUTLANDRECAPTURE`, `COPYSKIP`, `CAPTURELIVE`, `COPYLIVE`, `PICTUREACTIVE`, `LOADSWEEP`, `SWEEPAFTERINIT`, `SWEEPNOSAVE`, `SWEEPONMERGE`, `SWEEPCRASHLOG`, `CUTSAYSCUT`); two of round 10's (`CUTPINADD`, `MENUCUTADD`) were re-anchored for the third cut status. **All 108 negative controls built and exited 1** (91 of round 10 plus the 17 new ones; none exited 2, which would have been a build failure read as a check), and every one of the 17 new ones prints at least one FAIL line of its own target check. The pin controls edit the shipped CODE by one anchor that must occur exactly once (a missing anchor exits 2, never 1).
+
+**Mutants.** **119 mutants in the list, 119 applied, 119 COMPILED (Quill built with 0 warnings and 0 errors in the copy after each one), 119 KILLED, none survived, none failed to apply.** How the number came about, said plainly: the list is round 10's 93 with ten of them re-anchored or re-pointed where the source moved (P1, P3, C2, C5, C9, C10, and L1, L2, L9, L10 - the leftover removal is a sweep now) plus **26 new ones**: the review's **X1** (one added line in `DeleteCutTarget` re-capturing the live selection at landing) and **X9** (`CopySelection` dropping a stroke), five more on the copy and the subject (X9b, X9c, X9d, X7 = the subject taking the active shape first, X7b, X7c), the cut's report and statuses (X10 to X15), and the sweep (L11 to L20: never recorded, log after removal, first notebook only, first section only, no save, sweep after the op-log shadow, a save on every launch, the record mirrored into settings, the record always written, a page load removing again, a sync merge sweeping again). It ran in TWO disposable copies of `src` and `tools` in parallel (halves of the list, `scratchpad/sd34/mut11.py`, generated by `make_mut11.py` from round 10's `mut10.py` and `mut11_new.py`; logs `mut111.txt`, `mut112.txt`, `mut110.txt`), each sha256-identical to the worktree before the run and after every restore, both deleted afterwards. **The first pass compiled 118 of 119: P3 (round 9's "Ctrl+X deletes the selection again after a Superseded copy") appended its `else` ahead of round 11's new status branch and no longer compiled - that is not a mutant. It was re-anchored behind the new branch, compiled (0 warnings, 0 errors) and is killed (`mut110.txt`).** **X1 and X9 are killed by `PasteProof` (the exact pins on `DeleteCutTarget` and `CopySelection`); X9b to X9d, X7, X7c, X10 by `Round10Proof`.** M12 (a release discards a pre-existing box too) survives `PasteProof` alone and L8 survives `PasteEngineProof` alone; each is killed by the other harness its row names. Which are killed by a check that RUNS the shipped decision (`Round10Proof`, `PasteEngineProof`) and which only by source pins (`PasteProof`) is in the logs; the pins and counts catch deletion, gross edits and some added calls, the exact pins any edit of the pinned member, and the screen run is the wiring gate.
+
+**WHAT IS NOT ESTABLISHED (round 11).** Quill was not launched. Only the screen can settle (59.73): that a table active with its row selected is cut as the row on the real surface (the live-selection bookkeeping of `DeleteCutTarget` is exact-pinned, not run); that the sweep runs at a real library's first open, writes its log and its record, saves at once, and that nothing afterwards (a page reopened, the 30 s sync tick, an export) removes an empty box; that Quill's window is refused by an `OpenClipboard(NULL)` holder on Windows 10.0.26300 and **which call took the NULL holder's clipboard in the fresh-copy pastes (NOT ESTABLISHED - corrected above)**; that a paste right after a copy waits; that a fresh library selects Ink with the five pens; the new status for a cut that removed nothing. Still not established from earlier rounds: why one Ctrl+X was processed twice in run 30; that the palette's paste image routes as it reads.
+
+**Open questions for the owner (new design choices, parked, not guessed).** (1) *The Delete key still takes the active shape first* (TODO 8.46): with a table active and its row selected, Cut removes the row's cells but the Delete key removes the TABLE. Should Delete follow the copy's subject (a multi-selection beats the active shape)? (2) *Deleting or cutting an ACTIVE TABLE alone removes the table shape and leaves its cell boxes on the page as free text* (`RemoveShapesAction` removes the shape only; TODO 8.47). Should a deleted table take its cells with it? (And cutting a row's cells leaves the grid slots empty until the next page open heals them.) (3) *The sweep's removals are not announced to the other PCs* (it runs before the op-log shadow is primed): a PC still on an older build keeps its invisible empty boxes. An orchestrator default; announcing them would delete by id on the other PC whatever the box holds there. (4) *The wording of a cut that removed nothing* (`Copied, but nothing was removed: what was cut is padlocked or no longer on the page.`) is an orchestrator default. (5) *An older build that saves drops the sweep record*, so the next open by a newer build sweeps once more (59.72 (2)); if that is not acceptable the record needs the format version another branch owns. (6) *A paste into a focused text box during a copy* does not wait (59.71 (4), unchanged). 59.71's questions (1), (2), (3) and (5) are CLOSED or answered above.
+
+---
+
+## 60 The dial, the menu triangle and the pen tray: a ring that is never transparent, a size the user sets, a triangle on every menu button, a tray for the side-docked pens — 2026-10-06 (branch `dial-menus-tray`, cut from `screen-defects-26` at `f843f32`)
+
+**The owner's rulings of 2026-09-29, "Dial, menus, pen row"** (the
+scratchpad's `RULINGS-2026-09-25.md`, section "Dial, menus, pen row"), all
+three: A1 (the ring), A2 (pinch to resize) and A3 (Settings' slider) in 60.1 to
+60.7; B1, the menu triangle on every square button that opens a dropdown, in
+60.8; B2, the side-docked pen tray, in 60.9; the rules they supersede in 60.5
+and 60.10; what the harnesses prove in 60.6 and 60.11; and the whole screen
+plan for both parts in 60.12. For each: where it came from in the source, what
+the harness proves, and what only the screen can confirm.
+
+**Quill was not launched for any of it** (the owner postponed all screen use).
+Every number in 60.1 to 60.7 is computed by `tools/DialProof` (those of 60.8 to
+60.12 by `tools/MenuMarkProof` and `tools/PenTrayProof`), which compile the shipping
+`DialRing.cs`, `DialSize.cs`, `DialPinch.cs`, `PanelPlacement.cs`, `PagePlate.cs`,
+`PageTheme.cs`, `PaperGrain.cs` and `NoteModels.cs`; the one thing it cannot link
+(`ToolWheel.cs` and `SettingsWindow.cs` are WinUI partials) it checks as source
+text. **A source pin catches the deletion or a gross edit of a call; it does NOT
+prove the call is wired or does anything. The maximized screen run is the wiring
+gate** - screen run 27 failed two fixes that had passed every pin.
+
+*Since 2026-10-19 EVERY "orchestrator default 1 to 14" in this section is an OWNER RULING (the owner accepted all fourteen, 60.15). On 2026-10-29 the owner reversed the 2026-09-29 ring (the ring in the page's colour, 60.1) and reshaped the pen discs and colour lines (60.15, U1 and U2); the screen run of `d321298` (RUN-LOG of run 31) failed seven items carrying fourteen defects and the fix round of 2026-10-29 answers each of them (60.16); the recheck is 60.17. Where an older paragraph below still describes what 60.15 reverses or 60.16 changes, it carries an italic correction; where it does not, 60.15 and 60.16 win.*
+
+*2026-11-02, DIAL REVAMP STAGE 1 (60.18): the owner's test of `8163806` reversed the 2026-10-29 discs again - the pens and tools stand BY THEMSELVES on the ring, the WHOLE dial (ring and centre) is the page's exact colour with no drop shadow, a pen is its preview, the selected slot lights up in the pen's colour and does not pop out, and undo and redo moved to the outer ring. **Wherever 60.1, 60.13, 60.15 or 60.16 below describes discs, the shell-keyed ring, the pen outline, the popped sector or undo and redo inside the disc, 60.18 wins** (the main places carry an italic note).*
+
+*Fix round, 2026-10-07 (branch `dial-menus-tray`, from `1a8c5f1`). The first round's reviewer found one MAJOR defect (the dial's own flyouts were anchored with numbers written for scale 1.0) and eleven real mutation survivors. The owner said "go ahead" without answering the open look-and-feel choices one by one, so each is settled by the ORCHESTRATOR'S DEFAULT (scratchpad `DIAL-DEFAULTS-FOR-OWNER.md`) and recorded below as "orchestrator default, owner may overrule" - never as the owner's ruling. Everything that changed is in 60.13 and 60.14; the places in 60.1 to 60.11 that it corrects are marked in italics where they stand, and 60.12's screen plan is rewritten whole. Wording rule for this section: pins and counts catch deletion, gross edits and some added calls; they do not prove wiring. The maximized screen run is the wiring gate.*
+
+### 60.1 The ring (A1)
+
+*SUPERSEDED A SECOND TIME 2026-11-02 (60.18): there is no ring of tool sectors and no disc any more; the WHOLE dial, ring and centre, is ONE face in the page's exact colour (`DialRing.Face`) carrying this grain as a single bitmap over it (`BakeFace`), with no grain at all on a ground under 5 L*. The grain's measure below (4.0 L* peak to peak, one ink, still, one texel per physical pixel) is unchanged.*
+
+*SUPERSEDED 2026-10-29 (60.15, owner ruling U1): the ring is NOT the page's colour any more. The ring keeps the look it has on main (the shell's: transparent over the page and the dial's shadow under a dark shell, the shell's grey under a light one) and every pen and tool sits on an opaque DISC in the page's exact colour carrying the grain described below. The grain's measure (4.0 L* peak to peak, one ink, still, baked at one texel per physical pixel) is unchanged and now belongs to the discs.*
+
+**The ruling, as given.** "The ring's tool sectors are never transparent: filled
+with the page background colour plus a fine, still, single-colour grain like
+paper tooth (about 4% contrast) so the buttons read as solid and distinct. Light
+pages change from their light-grey ring to this too."
+
+**What it was.** `ToolWheel.Refresh` filled the ten sectors with
+`dark ? Colors.Transparent : PagePlate.RingFill(surface, PageTheme.Ground)`,
+where `dark` is `PageTheme.IsDark` - the SHELL's ground. So on a dark shell
+(Blueprint, Brown Paper and Darkprint under ThemeSource Page, and *every* paper
+under a pinned dark shell, §24.12) the ring had no fill and showed the page, and
+on a light shell it took a grey mixed from the shell's `Surface` and `Ground`.
+The hover wash, the separators (`PageTheme.Outline`), the outer hairline
+(`OnSurface` at alpha 92) and the size labels (`OnSurface`) were all the
+SHELL's ink - correct only while the ring was keyed to the shell too.
+
+**What it is.** One rule, no branch:
+
+- **The fill is the page's own ground, opaque** (`DialRing.Fill`, from
+  `PagePlate.Ground(page)` - the same ground the inner disc and the seats
+  already take; never `PageTheme.Ground`, which under the default
+  `ThemeSource = "Manual"` is one fixed shell colour).
+- **The grain** is laid over the ten fills. It is ONE colour (black specks on a
+  light page, white specks on a dark one, by `PagePlate.BaseIsDark`'s L* split),
+  so only lightness moves, never hue. **The measure: the grain's PEAK-TO-PEAK
+  SPREAD in L* is 4.0 (4% of the 0..100 scale)**, which for the uniform noise
+  used is a standard deviation of 4 / sqrt(12) = 1.15 L*. The peak alpha is
+  searched per ground (`DialRing.GrainPeakAlpha`: 11 to 12 of 255 on the light
+  papers, 22 on Blueprint, 21 on Brown Paper, 11 on Darkprint) so the spread is
+  4.0 on a pale paper and on a near-black one alike - one fixed alpha would be 4
+  L* on one and 1 on another. The mean sits half the spread (2.0 L*) toward the
+  ink, which is what makes a ring of "page colour plus tooth" a hair off the page.
+- **Measured on every paper, on the BAKED BITMAP**, at 200 % and at 160 % x 200
+  % (gated 3.5 to 4.5, because the compositor works in bytes):
+
+| paper | page | ink | peak alpha | spread, 530 px | sigma | mean shift | spread, 848 px |
+|---|---|---|---|---|---|---|---|
+| Plain White | `#FCFCFC` | black | 12 | 4.17 | 1.30 | 2.08 | 4.17 |
+| Transparent | `#F2F2F2` | black | 12 | 3.85 | 1.21 | 2.02 | 3.85 |
+| Crumpled | `#F0ECE3` | black | 12 | 3.87 | 1.17 | 1.95 | 3.87 |
+| Lightweight | `#F5F3EE` | black | 12 | 3.92 | 1.24 | 2.05 | 3.92 |
+| Heavyweight | `#E9E4D9` | black | 12 | 3.87 | 1.18 | 1.90 | 3.87 |
+| Rippled | `#F3F0E8` | black | 12 | 3.85 | 1.19 | 2.00 | 3.85 |
+| Blueprint | `#2E80C2` | white | 22 | 4.02 | 1.22 | 1.95 | 4.02 |
+| Brown Paper | `#A9713F` | white | 21 | 4.03 | 1.20 | 1.99 | 4.03 |
+| Darkprint | `#262B31` | white | 11 | 4.17 | 1.31 | 2.12 | 4.17 |
+| default page `#FAF9F5` | | black | 11 | 3.83 | 1.20 | 1.92 | 3.83 |
+
+**Why the grain is a bitmap, and why this bitmap.** The dial is XAML `Path`
+geometry (never Win2D, nothing in `InkSurface` - the ink renderer pays nothing
+for chrome) and that stays. XAML has no tiling brush: an `ImageBrush` on each of
+ten sector paths maps the bitmap to *that path's own bounding box*, so each
+sector would need its own pre-scaled bitmap and the render transform that scales
+the dial would blur all ten. Instead the grain is **one overlay `Image` the size
+of the dial** (`ToolWheel._grain`), drawn above the ten fills and below the
+disc, the colour bars, the separators, the popped sector, the seats and the
+marks. Its pixels carry the ring's own annulus (a one-pixel anti-aliased ramp at
+each edge), so it needs no clip - and `UIElement.Clip` is a rectangle and cannot
+be a ring. Being an *overlay*, the hover wash painted on a sector shows through
+it, and the sector fills stay exact geometry.
+
+- **Still.** The noise is an integer hash of the texel's coordinates and a fixed
+  seed: the same bytes on every bake (the harness bakes twice and compares) and
+  never regenerated per frame.
+- **Crisp at 200 %.** The bitmap is baked at one texel per PHYSICAL pixel: the
+  dial's footprint x its live scale x `XamlRoot.RasterizationScale` - 530 px across
+  at 100 % x 200 %, 848 at 160 % x 200 %. (Whether the compositor places those
+  texels exactly on the display's pixels - a half-pixel offset would blur the
+  grain slightly - only the screen can say.)
+- **Cheap.** 0.8 to 3.0 ms per bake in Release (this PC), once per
+  (page colour, size) and then cached (`_grains`, the last four). `Refresh` pays a
+  comparison. It does NOT bake mid-pinch (the old bitmap scales with the dial for
+  those moments); it bakes when the fingers lift.
+- **Only the ring.** Texels outside the annulus are alpha 0 (the harness counts
+  them); the disc, the colour bars and the dock's shadow are as before.
+
+**What stands on the ring, re-keyed to the page.** All of it from
+`DialRing.For(PageGround)`, cached per colour, and none of it from the shell:
+
+| what | before | now | measured, every paper x dark / light app theme / ThemeSource Page |
+|---|---|---|---|
+| hover wash | shell ink at 10 % (dark) or 7 % (light) | the page's ink, at the least alpha that moves the sector **6.0 L*** | 6.01 to 6.32 L*; floor 5.0 (the old light side measured 4.75 to 5.28) |
+| separators | `PageTheme.Outline`, shell ink at alpha 36 | the page's ink, alpha 36 where that clears **10 L*** off the ring's WORST grain pixel, more where not | alpha 36 on the light papers and Darkprint, 66 on Blueprint, 65 on Brown Paper; 10.10 L* at worst |
+| outer hairline | shell ink at alpha 92 | the page's ink, alpha 92 where that clears **22 L***, more where not | alpha 92 (light papers, Darkprint), 143 (Blueprint, Brown Paper); 22.09 L* at worst |
+| size labels | `OnSurface` | pure white or black, whichever is better against the worse of the ring's pixels | 4.98:1 at worst (Blueprint), 12.55 to 18.43 elsewhere; floor 4.5 |
+
+The outer hairline matters more than before: the ring is the page's colour now,
+so on a light page it is the only thing that says where the ring ends (the
+drop shadow does the rest). The hover step is the same size on every paper where
+the old one ranged from "nothing" (Darkprint -0.53 L*) to 10.6.
+
+**The grain's direction on a mid-tone page.** Black specks on a light page and
+white on a dark one is the rule, *except where neither pure ink clears 6:1 on
+the flat ring* (`DialRing.GrainMargin`): there the grain moves AWAY from the
+better label ink. That is Blueprint and Brown Paper only (4.58:1 and 4.6:1 at
+best). With black specks, Blueprint's darkest grain pixel put the black label at
+4.34:1 and Brown Paper's at 4.43:1 - both under 4.5. With white specks the
+label's worst pixel is the flat ring: 4.98 and 5.12:1. It is measured, not
+guessed, and it is why the table above says "white" for those two.
+
+**A sector is never transparent, even an unavailable one.** `_sector[i].Opacity`
+was `live ? 1 : 0`, so an unavailable cell (16.3) vanished. It is 1 now: the
+cell keeps its solid ring and still paints no seat and no mark. A hover wash
+shows only on a live sector. The empty + cell keeps 11.2 item 11's muted + (the
+label ink at 45 % opacity; 2.34:1 on Blueprint, 3.17 to 3.91 elsewhere -
+reported, not gated, it is a placeholder). *Corrected 2026-10-07 (orchestrator default 8, owner may overrule): the + keeps 45 % where that stands 3:1 off the ring at both ends of the grain and is raised in 5 % steps where not - 60 % on Blueprint and Brown Paper (3.10 and 3.13:1), 45 % elsewhere (3.17 to 3.91:1); now gated at 3:1 (60.13).*
+
+**Unchanged by the ruling:** the inner disc (§24), the seats and the marks on
+them (§17.19, §24, §29, §34), the colour bars, the popped sector and its label
+(§1.2), the drop shadow. See 60.2 for what two of those now stand against. *Corrected 2026-10-07 (orchestrator default 1): the seats and the popped sector with its label are now keyed to the PAGE, and are no longer "unchanged" - 60.13.*
+
+### 60.2 What the ruling leaves with open numbers - PARKED FOR THE OWNER, not guessed
+
+*SETTLED 2026-10-07 by the orchestrator's defaults 1, 7 and 8 (not the owner's words; overrulable) - 60.13. The text below is the first round's record of the open numbers and stays as history.*
+
+The ruling says the seats and the popped sector are unchanged, so they are. But
+both were chosen against a ring that is no longer there, and the harness prints
+(section 3 of `tools/DialProof`) what they stand against now:
+
+- **The seat against the ring.** §34 floors the seat at 2:1 against the SHADOW
+  over the page, because with a transparent ring that is what it stood on. It now
+  stands on the ring - the page's colour. Seat against the flat ring: the six
+  white stocks and the default page **3.02 to 3.07:1** (they were 2.00:1 against
+  the shadow - better), **Blueprint 1.52:1, Brown Paper 1.51:1, Darkprint
+  1.81:1** (they were 2.10, 2.08, 2.01 - worse; the mark on the seat is keyed to
+  the seat and is unaffected). Against the grain's strongest pixel Blueprint is
+  1.32:1. The seat is a coloured disc on a differently coloured ring, so it still
+  reads, but this is the dial's weakest separation now. The option: aim
+  `PagePlate.SeatBackdrop` (and so `PagePlate.Seat`'s floor) at the page's colour
+  instead of the shadow, which moves the seats on every paper. **Not done: it is
+  the ruling's "seats unchanged".**
+- **The popped sector against the ring, when the shell and the page disagree.**
+  The popped sector's fill and its label are the SHELL's ink (§1.2) and were not
+  touched. Against the ring (the page's colour) the pop is **17.96:1** on Plain
+  White under a light shell and under ThemeSource Page, but **1.09:1 under the
+  dark shell** that is the default install (`Theme = "Dark"`, `ThemeSource =
+  "Manual"`) over the default white pages (1.00 to 1.13:1 on all six white
+  stocks), and **1.29:1 on Darkprint under the light shell**. This is the SAME
+  contrast it had before this section - the pop was `F2F2F2` over a transparent
+  ring over a white page - so it is not a regression, but it is exactly §24's
+  "shell colour where the page colour was meant", and the ring becoming solid
+  makes it more visible. The option: key the pop's fill and label to
+  `PageTheme.OnPage` / `PageSurface` (byte-identical wherever the shell and the
+  page agree). **Not done: it is the ruling's "popped sector unchanged".**
+- **Settings' own `Caption()` helper** is `OnPanelMuted` (alpha 143), which
+  measures **3.03:1** on Blueprint under a dark app theme - under 4.5:1. §59.3
+  moved the Restore row's caption to `PageTheme.OnPanelCaption` for exactly this;
+  every other caption in Settings still takes the helper. Not this section's; the
+  dial-size caption below takes `OnPanelCaption`.
+
+### 60.3 The size (A2): 70 % to 160 %, remembered
+
+**The field.** `Library.DialScale`, a `double`, default `1.0`. **Absent means
+1.0**: an older `library.json` carries no such key and deserialises to the
+initialiser, so the dial is exactly the size it was - the harness loads a library
+written before the field (with `TouchMode`, `DialAnchor`, `PenDock` and `Theme`
+set) and finds 100 % and its other fields intact, writes 135 % and reads 1.35
+back, and reads a hand-edited `0`, `-1`, `400` and `0.1` as 1.0, 1.0, 1.6 and 0.7
+(`DialSize.FromStored`). `LibraryStore.SettingFields` lists it with `PenDock`
+and the other settings, so it also rides `settings.json`; an older
+`settings.json` without the key is skipped by `ApplySettings`. Neither library
+file was touched in making this.
+
+**How it enters.** `ToolWheel._scale` already existed (touch mode's 1.1) and
+everything that uses the dial's radius already read it, so the size enters in
+ONE place, `SyncScale`: `DialSize.Effective(user, touch, Half, host, topInset,
+bottomReserve)`. Through it: docking (`PanelPlacement.DialDockCentre` with
+`Half * _scale`), the disc panes keep clear of (`Disc`, `PopOut * _scale`), the
+value popover (`DiscR * 0.8 * _scale`), the shield, the hit test (`Aim` divides
+by `_scale`), the colour wheel's clearance (`PopOut * _scale`) and `Bounds`.
+The undo and redo glyphs and the three readouts live in the scaled canvas.
+(There are no satellites any more: 10.2 item 5 put undo and redo inside the
+disc.) The stroke preview (`PreviewBox`, 420 DIP) is a separate canvas and is
+not scaled. *Corrected 2026-10-07 (orchestrator default 9): the preview's box is 420 DIP x the live scale (60.13). Also corrected: "everything that uses the dial's radius already read it" was not true of the dial's OWN FLYOUTS, which were anchored at scale 1.0 (the reviewer's MAJOR finding) - fixed in 60.13.*
+
+**How touch mode's 1.1 combines with the user's size: it multiplies.** The size
+the user chose is the size in normal use, and touch mode adds its tenth on top:
+100 % is 110 %, 70 % is 77 %, 160 % is 176 %. The product is held to what the
+window can hold (`DialSize.FitScale`: the footprint and the dock's padding, between
+the chrome above and the mode bar below) and is **never below today's size** for
+that touch state unless the user asked for smaller. At the two maximized
+canvases the fit is 286 % and 335 %, so it never binds; a 560 x 420 window fits
+118 %, where 160 % is drawn at 117.9 %. The stored size is untouched either way.
+
+**The harness at 70 / 100 / 160 %**, both maximized canvases (2880 x 1800 at 200 %
+= 1440 x 865 DIP; 1920 x 1080 at 100 % = 1920 x 997), touch off and on, all
+eight docks, all three panes: the dial's painted rim lies inside the window at
+all 96 dial placements; the footprint clears the chrome above and the mode bar
+below; and **288 of 288 pane placements are clear of the disc**, none shortened.
+At 160 % in the top-left dock the dial's centre is (222.2, 229.6) with a rim of
+186.6 DIP; at 70 %, (102.8, 110.2).
+
+**The pinch.** `DialPinch` (pure) takes the decisions; `ToolWheel` does what they
+say with the pointers.
+
+- **Who counts.** Two FINGERS (touch pointers only; a pen or a mouse never
+  pinches) that both pressed on the dial's shield. The shield only ever sees a
+  press that starts on the dial, so **a pinch that starts on the page never
+  reaches it and `InkSurface` zooms the page exactly as it did** - nothing in
+  `InkSurface` changed. A first finger on the page and a second on the dial is one
+  finger on the dial, as before.
+- **One finger is unchanged.** Tap, scrub, the press-and-hold menu and the rim
+  drag run the one-pointer machine as they did; the only change is that a second
+  press no longer re-arms it on its own pointer (it used to, which orphaned the
+  first finger's gesture).
+- **A pinch needs a resting first finger.** One that has not moved past the slop
+  into a scrub and is not carrying the dial. A second finger after that is
+  swallowed; so is a third.
+- **The size** is the size when the second finger landed times the ratio of the
+  gap between the fingers now and then, held to 70 % to 160 %; proportional,
+  monotone (the harness opens the fingers in 40 steps), parked at the ends.
+  Live: each move sets the render scale, the shield and the dock - no repaint,
+  no grain bake, and `DiscChanged` is NOT raised, so panes do not chase the dial.
+- **It lands once.** When either finger lifts the size is written (one whole
+  percent, only on a change), the dial is placed, repainted (the grain is baked at
+  the settled size) and announced once - panes move once. The finger still down
+  is ignored until it lifts: it can neither tap nor scrub.
+- **If the dial goes away mid-pinch** (`Shut`) every finger is forgotten and the
+  unsaved size is dropped.
+
+### 60.4 Settings (A3): the dial-size slider
+
+Settings > Tool Setup, under the dock picker: a **Dial size** heading, a caption,
+the percentage, a slider from 70 to 160 in steps of 1, and **Reset to 100%**.
+Live: every step resizes the dial at once (`Host.SetDialScale` ->
+`ToolWheel.SetUserScale`, which writes the library only on a change). A pinch
+while Settings is open rebuilds the section (`ToolWheel.ScaleChanged`), as the dock
+picker does for a rim drag. With Bar chosen both controls are REAL disabled
+controls and the caption says why (§17.1's rule). The slider's words and contrast
+follow the rules in place: the heading and percentage are Settings' own (OnPanel,
+7.12:1 at worst); the caption is `PageTheme.OnPanelCaption` (§59.3, 4.50:1 at
+worst - NOT `Caption()`'s `OnPanelMuted`, see 60.2); the track and thumb are
+`ChromeUi.PaneSlider`'s (§59.44), 3.073:1 (empty) and 3.050:1 (filled) at worst
+on the panel plate over every paper and app theme. *2026-10-07: `Caption()` itself is `OnPanelCaption` now (orchestrator default 7), so every Settings caption is 4.50:1 at worst; the "NOT `Caption()`" above describes the first round.*
+
+### 60.5 Superseded rules, recorded where they stand
+
+Part B's are in 60.10. Each of A's is also marked in italics at its own place: §1.1 (sector fill), §7 (the
+transparent dark ring), §17.4 (its premise), §19.1's note, §24.12's first bullet,
+§29.2's "third contributor" and §41.1. Summary:
+
+- *§1.1 "Sector fill is `Surface` lightened toward the ground" and §7 "the dial
+  ring goes fully transparent" on Blueprint, Brown Paper and Darkprint: SUPERSEDED
+  for the ring's fill by 60.1.*
+- *§24.12's "the ring's sector fill and hover wash still branch on
+  `PageTheme.IsDark`... no ruling covers it": covered now; the ring and its hover
+  wash no longer read the shell at all.*
+- *§17.4 / §41's "the seat stands on the shadow wherever §7 takes the ring away":
+  the premise is gone for the ring; the seats' own arithmetic did not move
+  (60.2).*
+- *The ring-colour comments in `ToolWheel.Refresh` that describe `dark ?`
+  branches are kept for the seats and marks they still explain, each with a §60
+  note beside the changed line.*
+
+### 60.6 What the harness proves, and what it does not
+
+`tools/DialProof` (run from fresh output). Sections: 1 the ring on the baked
+bitmap; 2 the cues on every paper x three theme sources; 3 the seats and the
+popped sector (*reported in the first round, GATED since 2026-10-07: 60.13*); 4 the size, the clamp, the pinch, touch mode, 4b the pinch
+state machine, 4c Settings' contrast; 5 placement; 6 persistence; 7 source pins.
+
+**Negative controls, each of which builds and then exits 1:** `RING` (the
+pre-ruling ring: transparent on a dark ground, the shell's grey on a light one -
+12 FAIL lines), `GRAIN` (no grain: spread 0.00, 22), `HOVER` (the wash keyed to the
+shell's ink: Plain White under a dark shell moves 0.35 L*, 30), `CLAMP` (no range:
+10), `PANE` (a pane keeps clear of the 100 % radius at every size: 42 - the first
+pane under the dial is at 110 %, touch mode on a 100 % dial), `PINCH` (a second
+finger re-arms the one-pointer machine: 3), `SETTINGS` (the stock WinUI track:
+4, the empty track 1.33:1 on Blueprint).
+
+**Mutants of the shipped source** (hand-run: one edit, a fresh build of
+`DialProof`, the run, then `git checkout` of the file; the tool is
+`scratchpad/ui29/mutate.py`): 14, each caught - the grain's sync removed; an
+unavailable sector made transparent again; the pinch never offered; the size back
+to touch-only; the pinch's size never written; Settings' slider on the stock
+track; the disc back to the 100 % radius; `DialScale` taken out of
+`SettingFields`; Settings not told of a pinch; the ring back on its dark branch;
+the hover back on the shell's ink; `DialSize.Clamp` without its range; the grain
+spread constant at 0 - and ONE that first SURVIVED: deleting
+`box.Children.Add(reset)` (the Reset button never added) passed, because the pin
+stopped one line short of it. The pin now runs through the slider's and the
+button's `Children.Add`, and that mutant is caught.
+
+**What none of it proves:** that the overlay `Image` is drawn where it is added
+(or at all); that its texels land on the display's pixels; that a hover wash shows
+through it; that a two-finger press on the shield reaches `OnPressed` as touch
+pointers and `CapturePointer` succeeds for both; that `Slider.ValueChanged` fires
+through `ChromeUi.PaneSlider`'s resources. The pins catch deletion and gross
+edits only.
+
+### 60.7 The screen plan for part A (maximized, 2880 x 1800 at 200 %, about 1440 x 865 DIP)
+
+Run **maximized** (the app's default), never 1700 x 1180 and never true full
+screen. For every pixel measurement, zoom into the physical pixels (the ring is
+~400 px across at 200 %). Record the maximized client and canvas sizes first.
+
+1. **The ring on every paper.** For each of the nine papers and the default page,
+   dark and light app theme and ThemeSource Page (7 combinations suffice: dark,
+   light and Page on Plain White, Blueprint and Darkprint; then the other six
+   papers under dark): crop a 40 x 40 px patch from the middle of one sector's
+   band, away from marks. EXPECT the mean within 3 L* of the page's L* plus 2, the
+   spread (max - min of L*) 3 to 5, no hue shift, no ring transparency (the page's
+   own grain or grid never shows through the ring), and the same patch bytes on two
+   screenshots 5 s apart (still). Record each paper's spread; RECORD whether the
+   grain looks fine and crisp or smeared (the half-pixel risk, 60.1).
+2. **Distinct buttons.** On each paper: ten separators visible against the ring
+   (EXPECT 10 L* at worst), the outer hairline visible against the page (22 L*),
+   and the ring edge readable on a LIGHT page where the ring equals the page.
+   Hover each live sector: the wash lifts or sinks it ~6 L* (record the measured L*
+   on each paper); an unavailable cell shows no wash and no hole. Hover the disc's
+   five controls and the colour dot: unchanged.
+3. **Seats, marks, popped sector.** Select a tool: the pop, its label, the seats
+   and marks are as before (EXPECT no visible change). RECORD (not a fail) the
+   pop's visibility under the default dark shell on Plain White (60.2 predicts
+   1.09:1) and the seats on Blueprint and Brown Paper (60.2: 1.52:1, 1.51:1).
+   *Superseded 2026-10-07: the pop and the seats are page-keyed now; 60.12 A3 has the expectations.*
+4. **The size slider.** Settings > Tool Setup (Wheel chosen): the Dial size
+   heading, caption, "100%", slider and Reset. Drag the slider from 100 to 160 and
+   to 70: the dial follows live; at each of 70, 100 and 160 % at every dock (use the
+   dock picker) the whole popped rim stays inside the window, and open Layers,
+   Precision and Comments: none under the dial, none shortened (60.3's 288 of
+   288). Press Reset: 100 % and the dial back at today's size. Read the slider's
+   track and thumb and the caption (3.05:1 / 4.5:1 floors). With Bar chosen: both
+   controls disabled and the caption says so.
+5. **Remembered.** Set 135 %, close Quill, reopen: the dial is 135 % and the slider
+   reads 135 (and `settings.json`, in the scratch data folder, holds
+   `"DialScale":1.35`). Then a scratch library whose `library.json` lacks the key:
+   100 %.
+6. **The pinch** (needs touch hardware; if the machine has none, say so and use
+   `InjectTouchInput` from a script). (a) Two fingers on the dial, spread apart:
+   the dial grows smoothly with them to 160 % and stops; together: 70 % and stops;
+   lift one finger: the size is kept, the grain is crisp again, panes (open Layers
+   first) move once, and the remaining finger neither taps a sector nor scrubs.
+   (b) One finger on the dial still taps a tool, scrubs size and opacity, and drags
+   the rim to a new dock. (c) A pinch that starts on the PAGE zooms the page exactly
+   as before (compare zoom per spread with a build from `f843f32` if in doubt). (d)
+   One finger on the page and one on the dial: the dial finger acts alone. (e)
+   Touch mode on (Settings): the dial is 1.1 x the chosen size (record at 100 and
+   160 %); pinch in touch mode. (f) A pen or mouse never pinches.
+7. **Hygiene.** No `crash.log`; `guard.ps1` MATCH after every close; the user's
+   `library.json` and `%LOCALAPPDATA%\Quill\paint` untouched; Quill closed.
+
+### 60.8 The menu triangle (B1)
+
+**The ruling, as given.** "Every SQUARE button that opens a dropdown menu gets a
+small right triangle in its bottom-right corner, less saturated / grey-ish
+(owner's reference pictures: #CBCCCD on white, #26282A on black - about 20% from
+the button's plate toward its ink, slightly cool). Buttons with no menu get
+none." The brief adds: round buttons are out of scope; one `PageTheme` token for
+the colour; the triangle is drawn geometry, never a glyph, and never steals
+hit-testing; enumerate every such button; a pin per site and a count.
+
+**The pictures, measured** (`images/1.png` light, `2.png` dark; scratchpad
+`ui29/meas2.py`, `meas4.py`): the triangle is flat `#CBCCCD` on a white plate
+(the glyph's own ink is `#1D2022`) and flat `#262829` on black (the brief's
+`#26282A` is one level off); **16 x 16 px** in the light picture and 15 x 15 px in
+the dark one, beside a glyph 31 px wide, so **half the glyph's width**; the right
+angle is bottom-right. Against its plate: 1.61:1 light, 1.42:1 dark.
+
+**The token: `PageTheme.MenuMark(plate, ink)`**, one rule of the button it sits
+on. The plate's CIE L* moved `MenuMarkMix` = **20 %** of the way to the ink's
+(the pictures imply 20.5 % on white and 16 % on black), hue and chroma the
+PLATE's (so it can never be more saturated than the button), then one level
+cooler (red down one, blue up one). Where 20 % would be under
+`MenuMarkFloor` = 1.25:1 against the plate - a mid-tone plate with a white ink
+(Blueprint's and Brown Paper's shell under ThemeSource Page, 1.16 and 1.17:1) -
+it walks further, to the least that reaches 1.25:1. It is deliberately not held
+to 3:1: a mark that cleared 3:1 would not be the quiet corner cue the pictures
+show. For the two pictures the token gives `#CCCDCE` on white (1 level off,
+1.59:1) and **`#2F3031` on black (9 levels off, 1.59:1 against the picture's
+1.42:1)**: a little paler than the dark picture, because the ruling's number is
+20 % and the picture's walk on black is 16 %. Reported, not tuned (open
+question, TODO 10.22). *Corrected 2026-10-07 (orchestrator default 2, owner may overrule): the walk is 16 % on a plate under L* 50 (`MenuMarkMixDark`, `MenuMarkDarkBelow`) and 20 % above, so the token is `#CCCDCE` on white (1 level off #CBCCCD, 1.59:1) and `#272829` on black (1 level off #262829, 1.42:1 - the picture's own ratio). Re-measured, the table below (30 cases per ground): shell 1.26 (Brown Paper, ThemeSource Page) to 1.59:1, walk 16 % to 31 %, 2 floor-bound; panel 1.48 (Darkprint, dark) to 1.58:1; bars 1.34 (Brown Paper, dark) to 1.64:1; accent 1.29:1. The 1.25:1 floor is the builders' own choice, overrulable (60.14).*
+
+On every paper x dark and light app theme x ThemeSource Page (30 cases per
+ground) and the four grounds a menu button stands on, the mark is 1.25 to 2.5:1
+against the plate, 20 % +- 4 of the way (or the floor's walk), never more
+saturated than the plate by more than 3 channel levels, and never the plate:
+
+| ground | where | ratio min..max | L* walk of the plate-to-ink distance | floor-bound |
+|---|---|---|---|---|
+| shell (`Surface` / `OnSurface`) | top bar, writing bar, notebook panel, gallery | 1.26:1 (Brown Paper, ThemeSource Page) .. 1.69:1 (Plain White, dark) | 20 % .. 31 % | 2 of 30 |
+| panel (`Panel` / `OnPanel`) | Settings' page-size ellipsis | 1.49:1 (Blueprint, dark) .. 1.64:1 (Darkprint, dark) | 20 % | 0 |
+| bars (`PagePlate.Of(ground, Full)` / `PagePlate.Ink`) | the two code-built chrome bars | 1.34:1 (Brown Paper, dark) .. 1.70:1 (Darkprint, dark) | 20 % | 0 |
+| accent (`Accent` under white) | the notebook panel's "+" | 1.29:1 (Plain White, dark) | 20 % | 0 |
+
+**The shape** (`MenuMarkModel`, pure): a right triangle whose legs are
+`LegFraction` = 0.23 of the button's shorter side, held to 6..10 DIP (7 on a
+30 DIP button, 8 on the chrome bars' 34, 10 on touch mode's 44 x 42), the right
+angle **2 DIP in** from the button's bottom and right edges (inside the button's
+rounded corner at both 4 and 6 DIP radius), and the diagonal toward the glyph.
+It is drawn as a three-point `Polygon` with `IsHitTestVisible = false` and no
+automation name, so a press on it is a press on the button under it. A button
+qualifies when its **measured** shorter side is at least 24 DIP and its aspect
+at most 1.25:1, on every layout: touch mode growing a button to 44 x 42 keeps
+it; a wide button (Zoom, the text buttons) never has it. *Corrected 2026-10-07 (orchestrator default 3): a button whose shorter side is 16 to 24 DIP is "small" and takes a 4 DIP leg 1 DIP in (`MenuMarkModel.SmallLeg`, `SmallInset`) instead of none; only a button under 16 DIP, or wider than 1.25:1, has no triangle. The 24 DIP floor and the 1.25:1 aspect were the builders' own numbers (60.14).* For the glyphs'
+real ink extents the clearance between the legs and the glyph is 3.0 to 15.0 DIP
+(table in `MenuMarkProof` section 2). `MenuMark.Attach` wraps the button's
+content in a one-cell Grid with the button's own padding as margin and sets the
+button's padding to 0; the button keeps its template, flyout, handlers, tooltip,
+name and auto-size rule. `PageTheme.Changed` re-tints every live mark. On the
+chrome bars (`ChromeBars.Slot`) the triangle is drawn in the PLATE's corner (34
+DIP), not the 42 DIP target's.
+
+**The list - every button that opens a dropdown on click, enumerated from the
+source** (the XAML by walking its `*.Flyout` properties, the code by every
+`.Flyout =` assignment and every `.ShowAt(`):
+
+| # | button | where | ground | kind |
+|---|---|---|---|---|
+| 1 | `TopBarAppMenuBtn` | top bar | shell | XAML |
+| 2 | `ShapeBtn` | top bar | shell | XAML |
+| 3 | `BtnAi` | top bar | shell | XAML |
+| 4 | `PageSettingsBtn` | top bar | shell | XAML |
+| 5 | `ExportBtn` | top bar | shell | XAML |
+| 6 | `TextColourBtn` ("A") | writing bar | shell | XAML (named for this) |
+| 7 | `HighlightBtn` ("ab") | writing bar | shell | XAML (named for this) |
+| 8 | `SymbolBtn` (omega) | writing bar | shell | XAML (named for this) |
+| 9 | `SearchBtn` | notebook panel | shell | XAML |
+| 10 | `OrderBtn` | notebook panel | shell | XAML (named for this) |
+| 11 | `AddMenuBtn` ("+") | notebook panel | accent | XAML (named for this) |
+| 12 | `GalleryAppMenuBtn` | gallery | shell | XAML |
+| 13 | `GallerySearchBtn` | gallery | shell | XAML; opens `SearchBtn`'s flyout from its Click |
+| 14 | the AI button | fullscreen / minimal chrome bar (`ChromeBars`) | bars | code, `menu: true` |
+| 15 | the Import button | the same bar (`BarMenuButton`) | bars | code, `menu: true` |
+| 16 | the page-size ellipsis | Settings > Artboard | panel | code, `MenuMark.Attach` |
+
+**Excluded, each with its reason** (`MenuMarkProof` section 4 fails the build of
+the harness for a flyout owner that is neither marked nor in this list):
+`ZoomBtn` (the bottom bar's `DropDownButton`: about 75 x 30, not square, and it
+already carries WinUI's own drop-down chevron); `GallerySaveBtn` ("Save...") and
+`CalcConstBtn` ("Const"): text buttons, not square, opened from Click with
+`ShowAt`; `ChromeUi.IconMenuButton`: a ROUND button (`CornerRadius = box / 2`)
+with no caller. **Not buttons that open a menu on click, so no triangle:** every
+`ContextFlyout` (pens, the eraser chip, cards, pages: they open on right-click);
+the canvas and notebook-tree right-click menus and the comment and ruler flyouts (`InkSurface` x1 and four of `MainWindow`'s nine `ShowAt`s; the other five are three that open `SearchBtn`'s flyout - the gallery search, marked, and Ctrl+F - and the two text buttons, excluded);
+the ROUND dial's own flyouts (`ToolWheel` x4); `PenBar`'s two colour-picker
+`Flyout`s, which are a Border swatch's fallback when no `ColourPickerHook` is set.
+The reviewed counts of `.ShowAt(` calls per file are pinned (InkSurface 1,
+MainWindow 9, PenBar 2, ToolWheel 4), so a new one needs a decision.
+
+**What the rule does to two of the sixteen.** `SearchBtn` and `OrderBtn` are
+marked in the source, but at their expected size (about 21 x 20 DIP: padding
+4,2 round an 11 DIP icon) they are under the 24 DIP floor, so in normal mode they
+carry NO visible triangle (a 6 DIP leg would be 29 % of the button and meet the
+glyph) and touch mode's 44 x 42 gives them one. The expected size is arithmetic;
+the screen run records the measured one. Whether those two should get a smaller
+mark is an open question (TODO 10.21). *SUPERSEDED 2026-10-07 by orchestrator default 3 (above): they take the small triangle. And "sixteen buttons carry a triangle" was a wiring count, wrong as a description of what is SHOWN: sixteen are WIRED; whether each shows one is decided by its measured size at run time. Thirteen are 30 DIP or larger; Search and Order (about 21 x 20 by arithmetic, never measured) take the small one; the accent "+" (`AddMenuBtn`, padding 10,4 round a 12 DIP icon: about 32 x 24 by arithmetic = 1.33:1) is wider than the 1.25:1 rule and so shows NONE unless the screen measures it squarer. That one is PARKED for the owner (raising `MenuMarkModel.MaxAspect` to 1.4 would give it one).*
+
+### 60.9 The pen tray (B2): the legacy pen row docked LEFT or RIGHT
+
+**The ruling, as given.** "Side-docked pen row (legacy 'Old pen row', docked
+Left/Right) = PEN TRAY: pens lie on their side, nib toward the page; the active
+pen slides out toward the page; the seven tools sit in a 2-wide block at the top;
+real horizontal dividers; the hide arrow points at its edge; if it still
+overflows, a fade, end arrows and pen-drag scrolling. Top/bottom docking stays
+exactly as it is." Files: `PenTrayModel.cs` (pure, linked by `tools/PenTrayProof`),
+`MainWindow.PenTray.cs` (WinUI), four one-line hooks in `MainWindow.xaml.cs`.
+
+**Top and bottom are the legacy row, byte for byte.** Every hook is ONE line
+ending in the marker `// [tray]`, in `ApplyPenDock` (last statement:
+`PenTrayApply(dock);`), `BuildPenStrip` (first: `if (PenTrayBuild()) return;`),
+`RefreshPenSelection` (first: `if (PenTrayRefresh()) return;`) and
+`ApplyPenRowVisibility` (`if (PenTrayFadeIn(showRow)) { } else`). Each answers a
+top or bottom dock with "not mine" before doing anything (a dock that was never
+the tray returns at once; one that was restores the XAML-defined parts and
+rebuilds the legacy strip). **The proof's prop:** thirteen legacy members of
+`MainWindow.xaml.cs` (`ApplyPenDock`, `SetShowBtn`, `DockPenRowFromPosition`,
+`RefreshPenSelection`, `BuildPenStrip`, `BuildToolCells`, `BuildToolCell`,
+`BuildEraserChip`, `BuildTwoToneChip`, `CreatePresetFlyout`,
+`ApplyPenRowVisibility`, `PenRowCollapse_Click`, `ApplyTouchMode`) are read as raw
+text, the lines carrying the marker are removed, and the rest is hashed (SHA-256,
+first 16 hex digits) against what the member was at `f843f32`; the marker must
+appear on exactly four lines, each the expected hook, the first or last
+statement. The tray never sets the row's margin, orientation or horizontal scroll
+mode, so the horizontal dock's numbers (a 1280 x 96 scroller; margins (24, 12, 24,
+0) on top and (24, 0, 24, 16) at the bottom) are the legacy `ApplyPenDock`'s.
+
+**What a side dock now is** (all numbers are `PenTrayModel`'s, DIP):
+
+- **Pens lie on their side, nib at the page.** The legacy chip art has its nib at
+  the bottom; it is turned **-90 degrees on a left dock (nib to the right) and +90
+  on a right dock (nib to the left)** inside a 40 x 26 seat (the legacy 26 x 40
+  turned), resting against the dock's own edge, held in a `Canvas` so the 31 DIP
+  chip is not clipped by a 26 DIP seat. The colour, the body grey, the tooltip,
+  the click and the right-click edit flyout are the legacy pen's.
+- **The live pen slides 10 DIP toward the page, along its own axis** (+x on a left
+  dock, -x on a right dock): it can never enter the pen above or below it, and it
+  stays inside the column (the column is 54 wide; a pen and its slide are 50), so
+  the scroller does not clip it. The eraser chip and the tool cells keep the
+  legacy 8 DIP lift inside their seat (they sit in a block; there is no room to
+  slide).
+- **The block: the eraser chip and the seven tools, 2 wide**, 4 rows, at the top:
+  54 x 166 DIP (normal), 90 x 174 (touch). The eraser chip is `ToolOrder[0]`,
+  built by its own routine (so its right-click point/stroke flyout and size
+  slider are untouched) and only MOVED into cell (0, 0); the seven others are
+  `BuildToolCell(order[k])` for `ToolWheel.ToolOrder[1..7]`, laid out left to
+  right then downward by `PenTrayModel.CellAt`.
+- **Real horizontal dividers:** a 1 DIP rule with 2 DIP of air above and below,
+  hit-test off, in `DividerStrokeColorDefaultBrush` (*corrected 2026-10-07, orchestrator default 4: the page's ink at the least alpha that stands 1.5:1 off the tray (*2026-10-29: raised from 1.3, orchestrator default 13, accepted by the owner*) - `PenTrayInk.Rule`; the grip's dots and the arrows are the page's ink held to 3:1 - `PenTrayInk.Mark`*): under the block, above the
+  colour dot and above the hide arrow (three). The stack's own vertical
+  `AppBarSeparator` is collapsed (and shown again on a switch back).
+- **The hide arrow** is a stroked chevron from `Icons` (`ChevronLeft` on a left
+  dock, `ChevronRight` on a right one): it points at the edge the panel hides
+  into. The row comes back sliding in from that edge (24 DIP), not up from the
+  bottom. The grip is **two rows of six drawn dots (26 x 12) laid across the
+  panel**, a handle for a vertical panel; the legacy braille glyph stays for top
+  and bottom. The add and hide buttons are 30 DIP tall (the colour dot's).
+- **Touch mode** (`ApplyTouchMode`, which walks `PenRow`'s visual tree, is
+  re-run after each rebuild): every button gets at least 44 x 42, so a cell is 44
+  x 42 and a pen 42 tall. The model uses those.
+
+**Does twelve fit the maximized canvas? Yes.** `PenTrayModel.TotalHeight` (border
+and padding 15 + grip 16 + block 166 + three 30 DIP buttons + three dividers of 5
++ six 4 DIP stack gaps and two 2 DIP preset gaps, + n pens of 26 with 2 between):
+
+| pens | panel, normal | panel, touch | pens' scroller at a 865 DIP canvas (normal / touch) | scrolls? |
+|---|---|---|---|---|
+| 8 | 552 | 724 | 222 / 350 (all) | no / no |
+| 12 | **664** | 900 | 334 (all) / 443 (of 526) | **no** / yes |
+| 20 | 888 | 1252 | 487 (of 558) / 443 (of 878) | yes / yes |
+
+The canvas allows 865 - 48 (the side dock's 24 + 24 margins) = 817 DIP, so twelve
+pens (664) leave 153 DIP spare; **the most that fit is 17 in normal mode and 10 in
+touch mode** (720 DIP canvas: 12 and 6; 640: 9 and 5; 560: 6 and 3). Twelve pens
+need a canvas of 712 DIP. The pens' scroller is never shorter than two seats.
+
+*Corrected 2026-10-29 (screen run, D1, rule 10: the live layout wins). The table's formulas were right; its canvas was not: the maximized canvas is 867 DIP in normal mode and 855 in touch mode (its top chrome is 12 DIP taller), not 865 for both. At those heights the model gives what the run read: 20 pens normal 819 DIP with a 489 scroller (the table says 487 of 558), touch 807 with a 433 scroller (it says 443), twelve pens normal 664. With the chrome bars up the tray's top clears their cluster (60 DIP, B2b, 60.16) and 20 pens are 783 DIP with a 453 scroller, touch 771 with 397.*
+
+**If the user has more pens than fit:** the scroller takes the height the canvas
+has (`PenTrayFit`, on the canvas's and the panel's size changes). An **arrow bar**
+(16 DIP, a stroked chevron) shows at each end that has more behind it, and a click
+scrolls nearly a page (one pen kept in view); the pens near a **cut edge fade**
+(opacity ramps from 1 to 0.15 over 28 DIP, ONLY at an edge that cuts the pens, so
+a column at rest shows its first and last pen whole; an opacity ramp on the pens
+themselves, because the panel is acrylic and a gradient laid over it would not
+match what is behind); the **mouse wheel** over any part of the panel moves the
+pens one platform notch (49 DIP at three lines; *corrected 2026-10-29, B2c: the first round moved two seats, 56 DIP, where the pens' own ScrollViewer moved 49*); and **a PEN drags the column**: a pen press that moves 6
+DIP along it (a smaller one stays a tap) takes the pointer from the pen's Button
+(which drops its pressed state, so no Click follows), the pens follow the pen's
+tip, clamped at both ends. (A pen does not pan a `ScrollViewer`; touch does, and
+the mouse has the wheel.) The scroll position survives the rebuild every pen click
+causes.
+
+### 60.10 Superseded rules, recorded where they stand (B)
+
+Each is also marked in italics at its own place.
+
+- *§17.21 "Kept recognisably the old row": the same 26 x 40 seat, the same 8 DIP
+  lift for the live cell, the row's own `AppBarSeparator` between the tool rack
+  and the pen shelf, "the row's height does not change": SUPERSEDED on a LEFT or
+  RIGHT dock only, by 60.9 - the pen's seat is 40 x 26 lying, the live PEN slides
+  10 DIP toward the page (the eraser chip and the tool cells keep the 8 DIP lift),
+  the dividers are horizontal rules, and the panel's height is the pens'. On top
+  and bottom docks they stand exactly, and a harness hashes the legacy members to
+  say so.*
+- *§17.17's old row as "a bottom-centred horizontally scrolling strip" and its
+  grip (`PenGrip`'s braille glyph), hide chevron (`FontIcon E70D`, a down chevron)
+  and `AppBarSeparator`: unchanged for top and bottom; on a side dock the grip is
+  six-by-two drawn dots across the panel, the hide arrow points at its edge and
+  the separators are horizontal (60.9).*
+- *No earlier rule about a cue on a menu button existed; the triangle (60.8)
+  supersedes nothing. `ZoomBtn`'s own chevron stands.*
+
+### 60.11 What the harnesses prove, and what they do not (B)
+
+**`tools/MenuMarkProof`** (links `MenuMarkModel.cs`, `PageTheme.cs`,
+`PagePlate.cs`, `PaperGrain.cs`, `NoteModels.cs`): 1 the token against the two
+pictures; 2 the shape and the clearance of the glyph on every real button size;
+3 the one token on every paper x both app themes x ThemeSource Page on four
+grounds; 4 the sites: every flyout owner in the XAML marked or excluded with a
+reason, **a pin per XAML site (13) and a count of `MenuMark.Attach` calls (13)**,
+the code-built sites (ChromeBars' two, Settings' one), every `.Flyout =` assignment
+in the source and the reviewed `ShowAt` counts. 76 PASS lines. **Negative controls
+(each builds, then exits 1; FAIL lines in brackets):** `INK` (the triangle is the
+full ink: 240), `PLATE` (the plate's own colour: 363), `DROP` (**one
+flyout-owning button loses its triangle**: the count and the pin fail: 2), `WIDE`
+(no squareness rule: 2), `GLYPH` (the leg is half the button: 7).
+
+**`tools/PenTrayProof`** (links `PenTrayModel.cs`): 1 the docks (left and right are
+the tray, everything else answers with the legacy value); 2 the nib at the page,
+the slide along the pen's own axis and never into a neighbour, inside the column,
+the arrow at its edge, per dock and per mode; 3 the block (2 wide, four rows, one
+cell per tool of `ToolOrder`); 4 the heights at 8, 12 and 20 pens, the fit at the
+maximized canvas and smaller ones; 5 the overflow cues; 6 the width; 7 the tray's
+source, **24 pins with a count** (*29 since 2026-10-07, and the pins on the wheel handler, the eraser chip and the arrows are exact statements*) and every call it makes into the model; 8 the
+byte pin on top and bottom (above). **Negative controls (each builds, then exits
+1):** `LIFT` (the live pen lifts 8 DIP up, the legacy cue, on a side dock: 8 FAIL
+lines), `ANGLE` (the nib toward the dock's edge: 4), `ARROW` (the hide arrow away
+from its edge: 2), `FIT` (a canvas too short for twelve pens: 3), `ONEWIDE` (the
+block one cell wide: 2), `DRAG` (the pens move against the pen: 3), `HORIZ` (**an
+edit to the horizontal path: `PenScroll.MaxWidth` 1280 to 1281**: the legacy hash
+and the readable number fail), `HOOK` (a fifth line carries the marker: 3),
+`UNMARKED` (a hook line loses its marker: 4).
+
+**The run of record** (2026-10-06, from deleted `bin`/`obj`): Quill built
+`--no-incremental` with **0 warnings and 0 errors**; 18 harnesses positive
+(`DialProof` 97 PASS, `MenuMarkProof` 76, `PenTrayProof` 146, and the fifteen
+older ones), 48 negative controls, every one of which built and exited 1 (none
+printed BUILD FAILED). The run script's first pass lost two controls to a
+pasted-together argument (`PenTrayProof:UNMARKED` and `PanelProof:STATUS`);
+both were run again from fresh output and exit 1.
+
+**What none of it proves.** The pins catch the deletion or a gross edit of a call;
+**they do not prove wiring, and nothing here was seen on screen**. The numbers are
+what the code ASKS for: whether WinUI gives the column exactly them (a Button's
+template, the 1.5 DIP border, an `AppBarSeparator` taking no spacing once
+collapsed, `StackPanel` skipping a collapsed child's spacing) is for the screen
+run, which reads the live `PenRow.ActualHeight` against `TotalHeight`. Also not
+established: that the lying chip's nib really points at the page (the proof turns
+the art's bottom nib by the shipped angle; the screen shows it); that a pen's
+press-move-capture reaches the handlers (`handledEventsToo`) and that taking the
+capture suppresses the Button's Click; that the wheel over the pens scrolls two
+seats a notch and not twice (the pens' own `ScrollViewer` and the panel's
+handler); that the end arrows, the fade and the block lay out as drawn; the
+ThemeResource colours of the tray's own marks (divider, grip, arrows) on every
+paper (they are the shell's, as the legacy row's controls are, not `PageTheme`
+tokens - open question, TODO 10.34). *Corrected 2026-10-07 (orchestrator default 4): they are `PageTheme`/`PagePlate`-keyed now (`PenTrayInk`) and measured on every paper; the screen run checks the plate estimate.*
+
+### 60.12 The screen plan, parts A and B, with the fix round's defaults (maximized, 2880 x 1800 at 200 %, about 1440 x 865 DIP)
+
+*Rewritten whole on 2026-10-07; it replaces the first round's plan. It is what an Opus screen agent runs, once, literally. 60.7 has part A's first-round detail; where 60.7 and this disagree, this wins.*
+
+```
+SCREEN PLAN, PARTS A AND B + THE FIX ROUND. Opus screen agent, vp29's helpers. Nothing below has ever been seen on screen: report each step as SEEN / NOT SEEN with the numbers measured, and say what was NOT checked. Do not edit code. Do not touch the user's library.json or %LOCALAPPDATA%\Quill\paint (guard.ps1 MATCH before the first launch and after EVERY close).
+
+SETUP
+S1. Build under test: the tip of branch dial-menus-tray (record `git rev-parse --short HEAD`), Debug x64. Reference build: f843f32 built the same way in a separate folder (used in B2e and A6c only).
+S2. Scratch library only: set QUILL_DATA_FOLDER to a NEW empty folder, seed one page per paper (the nine papers + the default page) and 12 pens (20 for B2c). Launch with the window MAXIMIZED on the 2880 x 1800 display at 200 % (not 1700 x 1180, not true full screen). Record client size and CanvasArea.ActualWidth/Height (expect about 1440 x 865 DIP).
+S3. Every colour read: zoom to PHYSICAL pixels, take the centre pixel of a flat area, quote the hex. Ratios are WCAG 2.x (relative luminance, (L1+0.05)/(L2+0.05)). Tolerance "+-3 levels" means each channel within 3 of the hex given.
+S4. App themes: "dark" = Settings Theme Dark, ThemeSource Manual (the default install); "light" = Theme Light, Manual; "Page" = ThemeSource Page.
+
+A. THE DIAL
+A1. RING, nine papers + default page, dark / light / Page (dark, light and Page on Plain White, Blueprint, Darkprint; the other six papers under dark): a 40 x 40 px patch inside one sector band away from marks. EXPECT mean within 3 L* of the page's L* + 2; spread (max - min of L*) 3 to 5; no hue shift; identical bytes on two screenshots 5 s apart; no page grain or grid through the ring. RECORD each spread and whether the grain is crisp or smeared (rule 11, section 60.14).
+A2. CUES. Ten separators >= 10 L* off the ring; the outer hairline >= 22 L*; the ring edge readable on a light page; hover each live sector: wash of about 6 L* (5.9 to 6.4), none on an unavailable cell, no hole. Disc controls and the colour dot hover as before.
+A3. SEATS, POPPED SECTOR, EMPTY + (page-keyed; orchestrator defaults 1 and 8). Select a pen on each paper, under dark AND light (the result must NOT depend on the app theme):
+  (a) popped sector fill: #141414 on Plain White, Transparent, Crumpled, Lightweight, Heavyweight, Rippled and the default page; #F2F2F2 on Blueprint, Brown Paper and Darkprint. Against the ring that is 13.1 to 16.2:1 on the light stocks, 3.27:1 (Blueprint), 3.18:1 (Brown Paper), 11.21:1 (Darkprint). The default dark shell over Plain White must NOT give the near-white pop that was 1.09:1.
+  (b) the popped sector's size label colour, +-3 levels: Plain White #D1D1D1, Transparent #C8C8C8, Crumpled #C4C2BD, Lightweight #CAC9C6, Heavyweight #BDBAB5, Rippled #C7C6C2, default page #CFCECC, Blueprint #537195, Brown Paper #88684E, Darkprint #505357; each >= 4.5:1 on the pop fill.
+  (c) seat fill of a non-popped pen cell, +-3 levels: Plain White #919292, Transparent #8A8B8B, Crumpled #888784, Lightweight #8C8B8A, Heavyweight #84827F, Rippled #8A8A87, default page #8F8F8E (all unchanged from the first round), Blueprint #A2C4E0, Brown Paper #D6BEA9, Darkprint #5D6164 (these three moved); every seat >= 2.0:1 off the flat ring.
+  (d) the empty cell's +: stroke colour over the ring >= 3.0:1 on every paper (60 % opacity on Blueprint and Brown Paper = 3.10 and 3.13:1; 45 % elsewhere = 3.17 to 3.91:1).
+A4. SIZE SLIDER. Settings > Tool Setup: heading "Dial size", caption, percentage, slider 70 to 160, "Reset to 100%". Drag 100 -> 160 -> 70: the dial follows live; at 70, 100 and 160 % at each of the eight docks (dock picker) the popped rim stays inside the window and Layers, Precision and Comments open clear of it, none shortened. Reset = 100 %. With Bar chosen both controls are disabled and the caption says why.
+A5. REMEMBERED. 135 % survives close and reopen (settings.json holds "DialScale":1.35). A scratch library.json lacking the key opens at 100 %.
+A6. PINCH (touch hardware; otherwise InjectTouchInput, and say so). Two fingers on the dial grow it to 160 % and stop, shrink to 70 % and stop; lift one: size kept, grain crisp again (rule 11), panes (open Layers first) move once, the other finger does nothing. One finger still taps a tool, scrubs size/opacity and drags the rim. (c) A pinch that starts on the page zooms the page exactly as on f843f32. (d) One finger on the page + one on the dial acts as one finger on the dial. Touch mode on: dial = 1.1 x chosen (100 % -> 110 %, 160 % -> 176 %). A pen or mouse never pinches.
+A7. FLYOUT ANCHORS (the fix round's MAJOR finding). Set the size by the slider to 70 %, 100 %, 160 %, then touch mode on at 100 % (110 %). At each: record the dial centre (the colour dot's centre, px).
+  (a) Press and HOLD (>= 550 ms) an assigned sector: the assignment list opens BELOW the pressed sector's mark. EXPECT its horizontal centre within 12 DIP (24 px) of the mark's centre and its top edge 0 to 30 DIP below the mark's centre. (Unscaled, it opened 17 to 45 DIP out at 70 % and 160 %.)
+  (b) Assign "Mouse mode" to a cell (assignment list > the command), press it: the menu opens below the DIAL'S CENTRE: its horizontal centre within 12 DIP of the colour dot's centre x, its top edge 0 to 30 DIP below the dot's centre y. (Unscaled: 49 DIP out at 70 %, 99 DIP at 160 %.) Repeat with the Shape command.
+  Record dx, dy in DIP for every case. The colour-picker fallback is reachable only when no ColourPickerHook is set; it is pinned in source, NOT SEEN.
+A8. SCRUB PREVIEW (orchestrator default 9). Open the size card (press the Size readout) so the preview hoop shows. EXPECT the hoop's outer edge at 210 x scale - 8 DIP from the dial's centre, +-8: 139 DIP at 70 %, 202 at 100 %, 328 at 160 %, 223 at 110 % (touch); always 57 DIP or more outside the popped rim (rim 81.6, 116.6, 186.6, 128.3).
+
+B1. THE MENU TRIANGLE (60.8), default page + Blueprint + Brown Paper + Darkprint, dark / light / Page.
+B1a. Zoom on each of the 16 buttons: top bar (app menu, Shape, AI, Page settings, Export), writing bar (A, highlight, omega), notebook panel (Search, Order, the accent "+"), gallery (app menu, search), the fullscreen/minimal chrome bar (AI, Import), Settings > Artboard page-size ellipsis. EXPECT a flat, quiet right triangle in the bottom-right corner, right angle 2 DIP (4 px) in, leg 7 DIP (14 px) on a 30 DIP button, 8 DIP (16 px) on the chrome bars' 34 DIP plates, 10 DIP on touch mode's 44 x 42; clear of the glyph; 1.25 to 1.7:1 against its plate. Colour: on a white plate with dark ink about #CCCDCE; on a black plate with white ink about #272829 (+-2 levels). Record size, colour, ratio each.
+B1b. Search and Order (notebook panel): EXPECT the SMALL triangle, leg 4 DIP (8 px), right angle 1 DIP (2 px) in, clear of the glyph. RECORD their measured sizes (arithmetic says about 21 x 20 DIP; the least is 19 x 19). RECORD the accent "+" (AddMenuBtn) measured size: arithmetic says about 32 x 24 (1.33:1), which the 1.25:1 rule counts as wide, so EXPECT NO triangle there; if it measures 1.25:1 or squarer it must show one. This is the parked question; report the number.
+B1c. NO triangle on: Zoom (own chevron), Save..., Const, any round button, any pen/tool/eraser cell. A click on a triangle's own pixels opens the menu. Touch mode: every button 44 x 42 or larger carries the full-size triangle. Confirm no button changed size or look from the content wrapper (compare with f843f32).
+
+B2. THE PEN TRAY (60.9). Settings: "Old pen row" on. 12 pens, later 20.
+B2a. Drag the grip to the LEFT edge. EXPECT pens lying, nib pointing RIGHT; eraser chip + seven tools in a 2-wide, 4-row block at the top (eraser top-left, then left to right and downward); three horizontal dividers (under the block, above the colour dot, above the hide arrow) and no vertical separator; hide arrow = left chevron; grip = two rows of six dots across the panel. Click a pen: it slides about 10 DIP right and enters no neighbour; a tool cell lifts 8 DIP inside its seat. Right-click the eraser chip: the point/stroke flyout opens; right-click a pen: the edit flyout opens. Hide then show: the panel slides toward/from the left edge.
+B2b. RIGHT edge: the mirror (nib LEFT, slides left, right chevron, pens against the right edge).
+B2c. 12 pens: PenRow.ActualHeight = 664 DIP +-2 (1328 px), no arrows, no fade, no scrolling. 20 pens: panel inside the canvas (<= 817 DIP; *2026-10-29: 819 live at 867, and 783 with the chrome bars up - 60.17 B2*), a down arrow and no up arrow at rest, pens near the cut edge faded, one wheel notch moves about 56 DIP ONCE (not twice), an arrow click moves nearly a page, arrows vanish at the ends. Injected PEN drag over 6 DIP scrolls with the tip and does not select; a press-release under 6 DIP selects. Mouse and touch scroll as usual.
+B2d. Touch mode: cells 44 x 42, panel 900 DIP at 12 pens (scrolls; 10 fit), eraser flyout opens, pens select.
+B2e. TOP and BOTTOM docks against f843f32 (same scratch library): identical (upright pens, 8 DIP lift, braille grip, down chevron, vertical separator, same size and place). Then Left -> Top -> Left and Left -> Right: no leftover divider, arrow, hidden separator or odd alignment.
+B2f. TRAY MARKS FOLLOW THE PAGE (orchestrator default 4). For each paper and BOTH app themes read the grip dots, the hide arrow, an end arrow (20 pens) and a divider. EXPECT (+-3 levels) the dots and arrows: #141414 on Plain White, Transparent, Crumpled, Lightweight, Heavyweight, Rippled and the default page under either theme; #F2F2F2 on Blueprint/Brown Paper under dark, #333233 (Blueprint) and #353435 (Brown Paper) under light; #F2F2F2 on Darkprint. Each >= 3:1 off the tray as you SEE it, and the divider >= 1.3:1. The divider is the same ink at alpha 36 (45, 46 on Blueprint/Brown Paper under dark; 67 under light). Change the page (next page, another paper) with the tray open: the marks re-tint with it. RECORD the tray plate's real colour beside the estimate (dark theme: the page with #1A191D at 18 %; light: #FBFAF6 at 26 %) - if it differs, report the ratios you measure; do not fix.
+
+C. SETTINGS CAPTIONS (orchestrator default 7). On Blueprint under dark, then Plain White under dark, open EVERY Settings section and sample three captions each (the small grey lines under a heading). EXPECT every caption >= 4.5:1 on the panel plate (it was 3.03:1 on Blueprint). The field tags beside inputs and the off state of chips/icons are NOT captions and stay lighter; list any caption-looking text you find below 4.5:1.
+
+D. RULES FOR THIS RUN (60.14)
+D1. Rule 10: wherever the tray's layout model (PenTrayModel.TotalHeight and the others) and WinUI's real layout disagree on screen, the LIVE layout is right and the model is to be corrected: record PenRow.ActualHeight and the model's number for 8, 12 and 20 pens (normal and touch) and the difference; do not change anything.
+D2. Rule 11: if the grain looks softened by a half-pixel offset (A1, A6), record where and how much; the fix then is to snap the dial's centre to whole physical pixels. Do not apply it.
+
+E. HYGIENE. No crash.log; guard.ps1 MATCH after every close; the user's library.json and %LOCALAPPDATA%\Quill\paint untouched; Quill closed; scratch folder kept for the report.
+```
+
+### 60.13 The fix round, 2026-10-07 (branch `dial-menus-tray`, from `1a8c5f1`)
+
+**1. The dial's own flyouts follow its live size (the reviewer's MAJOR finding).** The dial is DRAWN by a `ScaleTransform` about its centre; its shield is an ellipse laid out at `2 x PopOut x _scale` and NOT transformed, and a flyout's `Position` is in the shield's coordinates. `ToolWheel.ShieldAt()` returned `(PopOut, PopOut)` - the shield's centre only at 100 % - and the slot-assignment flyout used `at - (Half - PopOut)`, the wheel-to-shield offset only at 100 %. Unscaled, the Mouse-mode menu, the Shape and extra-command flyouts and the assignment list opened **49 DIP off at 70 %, 99 DIP at 160 %, 125 DIP at 176 %** (the mid-dial case; the assignment list 28 / 57 / 72 DIP for sector 0), and 16 DIP off at touch's 110 %. They go through the pure `DialReach` now: `Rim(PopOut, scale)` (the shield's radius, `Bounds`, `Disc`, the three colour-wheel clearances and the probe string), `ShieldCentre`, `ShieldPoint`. `tools/DialProof` section 4d measures every anchor against the render transform (centre + (wheel point - Half) x scale) at 70, 100, 160 %, touch mode and what each maximized canvas draws, at three dial centres, for the middle and all ten sectors: **0.000000 DIP error**. A pin accounts for every `PopOut` in `ToolWheel.cs` (each is a known use: the constants, the initial shield, the wheel-canvas geometry, or a scaled `DialReach` call) and for the seven scaled rims and the four `ShowAt` calls. Compiling control `ANCHOR` restores the unscaled anchors and fails 38 lines.
+
+**2. The reviewer's mutation survivors** (re-expressed against the fixed code and run as real one-edit mutants of the shipping source in a disposable copy: harness built fresh, run, then Quill built to prove the mutant compiles; the table is in the run of record below). What made each red:
+
+| survivor | what it was | now caught by |
+|---|---|---|
+| P7 | `bool changed = false;` in `EndPinch`: a pinch never remembered | `DialSize.Commit` (pure; the table of pinch-to-store cases, control `COMMIT`) and ONE contiguous pin on the statement run in `EndPinch` and `SetUserScale` |
+| P11 / P12 / P13 | shield radius, `Bounds`, a colour-wheel clearance unscaled | `DialReach.Rim` plus the `PopOut` allowlist and the exact count of seven scaled rims; pins on `PlaceAt` and `Bounds` |
+| P18 | `ShieldAt` unscaled (the MAJOR defect) | 4d plus the pins above; control `ANCHOR` |
+| Q1 | `bool resting = true;` | `DialPinch.FirstResting` (pure, the full 8-case table, control `RESTING`) and a pin on the call |
+| T7 / T12 / T9 | the size rule skipped; padding not zeroed; triangle hit-testable | `MenuMarkProof` section 5 reads `MenuMark.cs` as code and pins `Wrap`, `Fit` and `Triangle` as contiguous runs; control `WRAP` applies all three in memory |
+| R8 | the wheel handler's `e.Handled` guard | `PenTrayModel.TakesWheel` (pure) and a pin on the call; control `WIRING` |
+| R11 | `EdgeGapV` 0 | `EdgeGapV` is tied to the side docks' real margins (24 + 24) and `ChromeV`/`ChromeH` to `PenRow`'s border and padding in the XAML; control `EDGEGAP` |
+| R13 | the eraser chip replaced by a bare `Button` | an exact pin on `k == 0 ? _eraserChip : BuildToolCell(order[k])`; control `WIRING` |
+| R17 | the down arrow never shown | an exact pin on both arrows' visibility statement; control `WIRING` |
+| R26 | tools filled column-major | `CellAt(1)`, `(2)`, `(3)` pinned |
+
+**Why some of these can only be caught by TEXT, and what that does not prove.** P7, Q1, R8, R13 and R17 are one statement in a WinUI method that no console harness can run. They are now a pure function the harness runs (so the DECISION is checked) plus a contiguous source pin on the CALL (so the decision is used). A pin cannot see an edit that leaves the pinned text standing and changes the behaviour around it, a field set wrong elsewhere, or a handler that never fires: whether the guarded wheel really scrolls once, whether the pinch really starts only on a resting finger, whether the arrow really shows - the maximized screen run is the only wiring gate. Wording for this section: pins and counts catch deletion, gross edits and some added calls.
+
+**3. The orchestrator's defaults (each: orchestrator default, owner may overrule).** The owner said "go ahead" and did not answer the open choices one by one.
+- **Default 1 - seats and the popped sector keyed to the page.** `DialRing.Seat` takes `PagePlate.Seat` and moves it along L* only as far as it takes to stand 2:1 off the ring at both ends of the grain; the six white stocks and the default page are byte-identical (2.72 to 2.79:1 at the grain's peak); **Blueprint `#7E9FBA` -> `#A2C4E0`, Brown Paper `#B09985` -> `#D6BEA9`, Darkprint `#4F5255` -> `#5D6164`** (2.31 / 2.30 / 2.28:1 flat, 2.01 / 2.00 / 2.01 at the peak). `PagePlate.Seat` itself and `SeatProof` are untouched. The popped sector's fill is the PAGE's ink (`DialRing.PopFill` = `PageTheme.OnPage`): byte-identical to the shell's `OnSurface` in all 20 cases where the page and app theme agree, and 3.18 to 16.17:1 off the ring on every paper under every theme (it was 1.00 to 1.13:1 on the white stocks under the dark shell). Its label is the page's raised surface held to 4.5:1 on the fill (`DialRing.PopLabel`), byte-identical to the shell's `Surface` in all 8 ThemeSource Page cases where that already clears. Controls `SEAT`, `POP`.
+- **Default 2 - the menu triangle matches the pictures:** 16 % on a plate under L* 50, 20 % above (60.8). Control `MIX20`.
+- **Default 3 - a smaller triangle on Search and Order:** 4 DIP leg, 1 DIP in, for a button whose shorter side is 16 to 24 DIP; clear of an 11 DIP glyph at all 157 plausible square-ish sizes from 18 x 18 to 24 x 24 (2.0 DIP of summed clearance at the least, 19 x 19). Control `SMALL`. The accent "+" is parked (60.8).
+- **Default 4 - the tray's dividers, grip and arrows follow the page:** `PenTrayInk` (pure): the page's ink moved along L* to 3:1 (divider: least alpha for 1.3:1 (*1.5:1 since 2026-10-29*)) against the tray's plate, estimated as the app theme's acrylic tint over the page, and the bare page; 20 (paper, app theme) cases, weakest mark 3.02:1, weakest divider 1.30:1; the tray repaints on `PageTheme.Changed` and names no `ThemeResource`. Control `TRAYINK`.
+- **Default 5 - the tray in touch mode** keeps the 44 x 42 minimum and scrolls when twelve pens do not fit (unchanged from 60.9). **Default 6 - touch mode multiplies the dial size**, held to what the window fits (unchanged from 60.3). Both stand as built.
+- **Default 7 - every Settings caption is `OnPanelCaption`:** the `Caption()` helper and `Adopt`'s caption role (`CaptionInk`); 4.50:1 at worst on every paper and app theme (was 3.03:1). Still `OnPanelMuted`, deliberately: `FieldTag` and the off state of a chip or icon. Control `CAPTION`.
+- **Default 8 - the empty cell's + is at least 3:1:** `DialRing.PlusOpacity`. Gated in section 2 of `DialProof`; control `PLUS`.
+- **Default 9 - the scrub preview scales with the dial:** the box is 420 DIP x the live scale (`DialReach.PreviewBox`, `ToolWheel.PreviewSide`); the hoop stands 57 to 156 DIP clear of the rim from 70 % to 176 % (*corrected 2026-10-29: the screen run measured 57.4 to 140.9 DIP clear of the popped rim from 70 % to 160 %, hoop outer edge 139.0 / 201.2 / 327.5 / 223.0 DIP at 70 / 100 / 160 / touch 110 %; 176 % is 160 % times touch mode's 1.1 and is held to what the window fits*) (it was 120 DIP at 70 %, 15 DIP at 160 % and *inside* the rim at 176 %). Control `PREVIEW`.
+
+### 60.14 Screen-time rules and the builders' own choices
+
+**Rules for the screen run (orchestrator defaults 10 and 11, owner may overrule):**
+- **Rule 10.** Where the tray's layout model and WinUI's real layout disagree on screen, **the LIVE layout wins and the model is corrected** (not the other way). The screen run records `PenRow.ActualHeight` against `PenTrayModel.TotalHeight` and the model's other numbers; a mismatch is a finding for a model fix.
+- **Rule 11.** If the screen shows the grain softened by a half-pixel compositor offset, **snap the dial's centre to whole physical pixels**. Not done now; nothing was seen.
+
+**The builders' own choices - NOT the owner's words, each overrulable** (the first-round reviewer's list, plus this round's):
+- The menu triangle's **1.25:1 contrast floor** (`MenuMarkFloor`): the owner's pictures are 1.61 and 1.42:1; the floor only binds on mid-tone plates (Blueprint and Brown Paper under ThemeSource Page: 1.26:1).
+- The **squareness rule** (`MaxAspect` 1.25 - *1.6 since 2026-10-29*), the **16 DIP minimum side** (*12 since 2026-10-29*), the **24 DIP full-size threshold**, and this round's small triangle (4 DIP leg, 1 DIP inset), the 50 L* split between dark and light plates.
+- The pen tray's extras beyond the ruling: the **grip as two rows of six dots**, the **add and hide buttons forced to 30 DIP**, the **slide-in from its own edge** when shown, **touch mode multiplying** the 44 x 42 minimum into the tray (and the dial size), **no hover wash on an unavailable dial cell**; and this round's tray-mark floors (3:1, divider 1.3:1) and plate estimate.
+- The ring's measure choices (peak-to-peak 4.0 L*, hover step 6 L*, separator 10 L*, outer hairline 22 L*, seat floor 2:1 off the ring, the 3:1 floor for the +).
+
+**Parked, still unsettled (never guessed):** the accent "+" in the notebook panel and the 1.25:1 rule (60.8); `FieldTag` and chip off-states on `OnPanelMuted` (3.03:1 on Blueprint under a dark app theme) - *SETTLED by the owner 2026-10-19 (4.5:1) and FIXED 2026-10-29, 60.16 item 6a*; the grain's half-pixel risk (rule 11); whether the tray's estimated acrylic plate is what is on screen (A7/B2f measure it).
+
+**The run of record (2026-10-07, from deleted `bin`/`obj`):** Quill built `--no-incremental` with **0 warnings and 0 errors**; 18 harnesses positive (`DialProof` 145 PASS, `MenuMarkProof` 90, `PenTrayProof` 163, and the fifteen older ones), 62 negative controls (the first round's 48 and 14 new: `DialProof` ANCHOR, COMMIT, RESTING, SEAT, POP, PLUS, PREVIEW, CAPTION; `MenuMarkProof` WRAP, MIX20, SMALL; `PenTrayProof` WIRING, EDGEGAP, TRAYINK), every one built (none printed BUILD FAILED) and exited 1; fail lines: ANCHOR 38, COMMIT 4, RESTING 7, SEAT 7, POP 18, PLUS 6, PREVIEW 7, CAPTION 1, WRAP 4, MIX20 11, SMALL 3, WIRING 3, EDGEGAP 2, TRAYINK 30. Each tool was rebuilt from deleted `bin`/`obj` for every run and the positives were built LAST. **46 hand mutants of the shipping source** (one edit in a disposable copy, a fresh harness build and run, then a Quill build to prove the mutant compiles; the file restored from bytes; the copy deleted): the reviewer's survivors re-expressed against the fixed code (P7, P7b, P11, P12, P13, P18, P18b, P18c, Q1, Q1b, S1, T7, T9, T12, R8, R8b, R11, R13, R17, R26) and this round's defaults (D1a to D1f, D2a to D2c, D3a to D3c, D4a to D4f, D7a to D7c, D8a to D8c, D9, D9b). **On the first pass 41 of 42 were caught; one SURVIVED: D4c, the tray mark floor lowered to 1.0, because `PenTrayProof` gated against `PenTrayInk.MarkFloor` itself.** The tray, seat, + and menu-mark gates are literals now; D4c again and four more floor mutants (D1f, D8c, D2c, D4f) were added and all five are caught, so all 46 are. A harness check that reads the shipping constant it gates is a tautology; that is the lesson recorded here. Quill.exe was never launched; neither `library.json` nor `%LOCALAPPDATA%\Quill\paint` was touched; nothing was merged or pushed.
+### 60.15 The owner's rulings of 2026-10-29 and 2026-10-19 (BINDING; they supersede what is named)
+
+**OWNER RULING 2026-10-29, U1 - every pen and tool on an opaque disc in the page's exact colour.** *(SUPERSEDED 2026-11-02 by 60.18: the owner's test of `8163806` - "the pen previews sit by themselves, REMOVE the circle they sit on" - took the discs away and made the whole dial the page's colour; the pen outline went with them, white ink on a white page being invisible on purpose. The page's exact colour and the grain stay; they moved from the ten discs to the one dial.)* The owner, looking at today's main dial (`images/1.png`): *"Make the pens and tool icons have an opaque background that mimic the page colour (as you can see in the picture the circles look horrible)."* Every pen and tool (the eraser, lasso, text, the others, and the empty cell's +) sits on an OPAQUE DISC in the EXACT colour of the page, carrying the page's grain (the paper itself), standing out against the RING, which keeps today's main look (the dark shell). **Supersedes** the 2026-09-29 ruling's ring ("the ring's tool sectors are filled with the page background colour plus a fine grain", 60.1) and the orchestrator's tone-of-the-page seats and page-keyed popped sector of default 1 (60.13): the grain moves from the ring to the discs, and the discs are the page colour byte for byte (no tone, no tint). What stays: the grain's measure (4.0 L* peak to peak, one ink, still, baked once per colour and size at one texel per physical pixel), the 10 separators, the hover wash and the outer hairline on the ring. Legibility on every paper and theme: the neutral glyphs are the page's ink held to 3:1 on the disc at BOTH ends of the grain; a pen glyph keeps its own colour and gets the contrasting white-or-black outline the owner ruled for the pen icon (branch `penicon-outline-contrast`, `9267a9e`: `Icons.Mark`'s second stroked copy behind the silhouette, 1.2 grid units thick) exactly where that colour is under 3:1 on the disc (54 of 100 pen/paper pairs, none under 3:1 once outlined); the + is the glyph ink at 45 % or the least 5 % step that reaches 3:1.
+
+**OWNER RULING 2026-10-29, U2 - the colour arcs fill the whole slice, with flat caps.** *"Each pen's colour arc fills its WHOLE slice edge to edge with SQUARE (flat) caps, so neighbouring pens' colours meet in one continuous band; tools without a colour (eraser, lasso, text, empty) leave their slice empty."* **Supersedes** 11.2 item 9's 58 % span with round caps (`ArcSpanFrac` 0.58). Now `ArcSpanFrac` is 1.0 (the whole 36 degree slice), the caps are flat, each arc runs 0.3 degrees past its slice edge on both sides (half a pixel of the band at the rim, so two flat ends meeting on a radius leave no anti-aliased seam), the arcs are painted over the discs and the popped sector, and each separator starts outside the band. The band is r 56.8 to 59.4 DIP; the size digits' line box starts at r 85.0, 25.6 DIP clear, so no digit had to move (the owner's condition was: if they collided, move the digit, not the arc).
+
+**OWNER RULING 2026-10-19 - all fourteen orchestrator defaults accepted** (scratchpad `DIAL-DEFAULTS-FOR-OWNER.md`; they are rulings of the owner from that day): 1 seats and popped sector keyed to the page *(in part superseded by U1: the discs ARE the page, the popped sector is checked against the ring and the disc, 60.16)*; 2 the triangle matches the owner's pictures (16 % on a dark plate, 20 % on a light one); 3 a smaller triangle on Search and Order; 4 the tray's dividers, grip and arrows follow the page; 5 touch mode keeps the 44 x 42 minimum and the column scrolls; 6 touch mode x dial size multiplies (100 % shows as 110 %); 7 Settings captions at 4.5:1 *(and, ruled the same day: field tags and switch/chip off-states too)*; 8 the empty + at 3:1; 9 the scrub preview scales with the dial; 10 where the layout model and WinUI disagree the live layout wins; 11 a half-pixel-softened grain is cured by snapping the dial's centre (the screen showed a different cause, 60.16 D2); 12 every button that opens a menu carries the triangle unless it is round, the leg sized to the button and never touching the glyph *(the owner's own words had been "square buttons"; the screen run found the menu buttons of the bars are not all square, and the orchestrator's default 12 of 2026-10-13, accepted with the others, covers them)*; 13 tray dividers at least 1.5:1; 14 the tray hides by sliding to its own edge. Also ruled the same day: Settings FIELD TAGS and SWITCH (chip/icon/sub-tab) OFF-STATES rise from `OnPanelMuted` (3.03:1 on Blueprint) to at least 4.5:1 on every paper and theme, with a gate and a control (60.16, 6a).
+
+**What is NOT an owner ruling in 60.16, and is labelled so there:** the builders' numbers (`MenuMarkModel.MaxAspect` 1.6, `MinSide` 12, `MinShownLeg` 3, `GlyphGap` 1; the tray's `ChromeClear` 60 DIP; the wheel's 49/3 DIP line; the plate estimate's 32 % / 31 % cover; the divider search aim of 1.56; `DotAgree` / `DotStale`), each overrulable.
+
+### 60.16 The fix round after the screen check, 2026-10-29 (branch `dial-menus-tray`, from `d321298`)
+
+*Built after the maximized screen run of `d321298` (RUN-LOG of run 31, `scratchpad/vp31/RUN-LOG.md`: seven items PASSED - A1, A3, A4, A6, A8, C, E - and seven FAILED - A2, A5, A7, B1, B2, D1, D2 - carrying fourteen defects). **Quill was not launched for any of it.** Where a harness model and the screen differed, the screen won and the model was corrected. Every pin below catches deletion, gross edits and some added calls; the SCREEN RUN is the wiring gate (60.17).*
+
+**What was kept from an earlier, cut-off attempt (two WIP commits already on the branch when this round started).** `e123f40` (U1, U2, A5, D2, A2: `DialRing` rewritten around discs, the ring back to the shell's look, flat full-width arcs, the drawn scale written whenever it is off the size, the grain baked only once the rasterization scale is known, separator floor 12 L*, 12 new controls `RING DISC GRAIN HOVER INK SEP GLYPH OUTLINE ARC POP DRAWN BAKE`) was read, rebuilt and its harness and controls run again: kept whole. `d8aaae8` (A7's menu centring, `DialReach.MenuShift`, `ToolWheel.ShowOnDial` and `CentreMenu`, saved by the orchestrator marked UNVERIFIED after a session limit) was read line by line, kept, and given its harness checks and control `MENU`. Nothing was left half-mutated; no earlier WIP was discarded.
+
+| item | the screen run's measurement | what changed | gate and control |
+|---|---|---|---|
+| U1 | (owner picture) | *SUPERSEDED 2026-11-02 (60.18): no discs; the whole dial is the page's colour.* Discs in the page's exact colour with the page's grain; ring = main's look; glyph ink and pen outline per 60.15 | `DialProof` sections 1 to 3, literal floors (hover 4.5 L*, separator 12, edge 22, label 4.5:1, glyph 3:1, popped sector 2.8:1); controls `RING DISC GRAIN HOVER INK SEP GLYPH OUTLINE POP PLUS` |
+| U2 | (owner picture) | `ArcSpanFrac` 1.0, flat caps, 0.3 degree overlap, band clear of the digits by 25.6 DIP | literal 1.0 and the cap and order pins; control `ARC` |
+| A5 | relaunch with `DialScale` 1.35: slider 135, placement 135 %, drawn at 100 % (530 x 530) | `SyncScale` compares the TRANSFORM itself to the size on every call (`DialSize.NeedsDraw`) and writes it whenever it is off; `Drop`'s animation holds nothing over a later write | `NeedsDraw` unit checks and the pin; control `DRAWN` |
+| A7 menus | Mouse-mode and Shape menus: top-left on the dot, centre 81 / 86 DIP right of it at every size (spec 12) | a `MenuFlyout` opened with `ShowAt(element, point)` is a context-menu anchor and ignores Placement; `ShowOnDial` measures the open presenter and moves it by `DialReach.MenuShift` (centred on the dot, held inside the window), undone on close | `DialProof` 4d: centred to within 0.000000 DIP at 3 docks x 6 sizes x 3 widths, never leaves the window; the two measured menus move exactly 81 and 86 DIP; control `MENU` |
+| A7 colour wheel | ring centre 5.2 / 3.2 DIP off the dot at 70 %, 4.9 / 2.4 off at 110 %, within 0.3 at 100 % and 160 % | **cause NOT found by reading**: `DotRootPoint` is `_centre` through the host's transform, and `ColorWheel.Layout` puts the ring centre on exactly that anchor; nothing in either path depends on the size. So the anchor is now the dot AS DRAWN: its own element's centre through the root transform, taken over the maths by `DialReach.DotAnchor` when they differ by 0.25 DIP or more and by under 40 DIP (further is a layout pass that has not run). *If the maths was right and the ring was drawn off its anchor, this changes nothing: the recheck (60.17 A7) separates the two with the app's own `QUILL_GEOM_PROBE` lines `DIAL-DOT`, `DIAL-DOT-ELEMENT` and `WHEEL-CENTRE`.* | `DialProof`: within 1 DIP at the four measured offsets, unchanged where the two agree, ignored when stale; control `DOT` |
+| B1a colour | #4F5052 on #242225 = 1.96:1 (dark), #A2A2A1 on #FCFCFB = 2.49:1 (light); 8.6 to 8.8:1 on the dark bar under ThemeSource Page on Blueprint and Brown Paper (spec 1.26 to 1.69; pictures 1.42 and 1.61) | the token was computed against `PageTheme.Surface`, which under Page is the PAGE's tone, not the plate the button stands on. The shell sites now use `PageTheme.ShellPlate(IsDark)` (#242225 / #FCFCFB, the two plates the run read off the real `CardBrush` bars) and `ShellInk`: the shell triangle is #414044 dark (1.5:1) and #C8C9C9 light (1.6:1) on every paper and every theme source | `MenuMarkProof` 3: literal band 1.26 to 1.69 on the real plate for 10 papers x 3 theme sources, exactly two colours, and 1.2 to 1.8 over a plate 4 L* either side; control `SURFACE` reproduces the screen's #4F5052 and #A2A2A1 exactly |
+| B1b position | on 30 DIP buttons, the ellipsis and touch mode the triangle sat in the CONTENT box's corner, 4 to 12 DIP in, 0.5 DIP from the glyph | the host the triangle shares with the glyph shrank to the content because `ContentPresenter` centres its child by the button's content alignment: both alignments are now Stretch; the leg is cut to the room the glyph's measured ink box leaves (`MenuMarkModel.LegFor`, `InkCorner`), never drawn under 3 DIP, and the margin takes the button's border off the inset | pure checks on every measured button; pins on `Wrap` and `InkCorner`; controls `STRETCH NOROOM` |
+| B1c coverage | none on Search and Order (19 x 15), Highlight (47.5 x 32), gallery menu (40 x 29), gallery search (38 x 27), accent + (34 x 22) | orchestrator default 12 (owner-accepted 2026-10-19): every menu button that is not round carries the triangle. `MinSide` 12 (was 16), `MaxAspect` 1.6 (was 1.25; builders' number: between the + at 1.55 and a text button at 1.88); the Zoom button (66 x 30, its own chevron) and the text buttons stay out | the shapes table holds all five at their measured sizes; `Qualifies` is tested at exactly 12, 16 and 1.6:1; control `ASPECT` |
+| B2a | Hide faded out in place | hiding slides the tray its width plus its 12 DIP margin toward its edge in 180 ms while it fades (`TraySlide`, `PenTrayModel.HideTravel`); shown again mid-hide it comes back | pin and unit checks; control `HIDE` |
+| B2b | 20 pens: 819 DIP, top 57 DIP, under the chrome gallery button (it ends 52 DIP down) | with the chrome bars up the tray's top margin is 60 (52 + 8) and the pens' scroller takes what is left (20 pens: 783 DIP, scroller 453; touch 771 and 397); bottom inset 24 | `PenTrayProof` 4b; control `CHROME` |
+| B2c | one wheel notch 49 DIP over the pens, the panel handler's own step 56 | the panel's handler takes the platform's step: `SPI_GETWHEELSCROLLLINES` (3) x 49/3 DIP (measured), 0 meaning one screen | literals 49 / 81.67 / viewport; control `WHEEL` |
+| B2d | a short pen press after a pen-drag scroll reset 65 % to 0 % | the rebuild's restore ran a tick early, before the new content had an extent, and the clamp took it to 0; it now waits for a layout pass and asks again after each until the offset holds or eight have passed (`PenTrayKeepScroll`, `KeepOffset`) | pins and the clamp; control `KEEP` |
+| B2e | grip dots kept the launch page's tint (1.23:1 on Darkprint) | the tracked shapes were `WeakReference`s to wrappers nothing in managed code held, which can die while the element lives; the retint dropped the grip's entry. Now held strongly, one list per builder (`PenTrayDress`, `PenTrayBuild`), cleared by its own rebuild | pins on the sink, both clears and the loop; control `RETINT` |
+| B2f | dividers 1.26 to 1.29:1 on four real plates | floor 1.5 (default 13), search aim 1.56; and the plate estimate is now fitted to the screen: a tint at 32 % (dark) / 31 % (light) fits the ten plates the run read to under 0.9 L* (the brush says 18 / 26 %, which put the estimate up to 24 L* too pale) | 13 real plates as literals: estimate within 1.5 L*, divider at least 1.5:1 and marks at least 3:1 ON THE REAL PLATE; the tints equal App.xaml's; control `PLATE` |
+| A2 | separators 9.0 to 10.6 L* off the ring on Blueprint and Brown Paper (gate 10) | floor 12 (the model and the compositor differ by about 1 L*) *(superseded 2026-11-02 by 60.18: the owner asked for lines about 30 % as opaque, held to a 3.5 L* floor)* | literal 12; control `SEP` |
+| D2 | first bake soft (autocorrelation 0.67 to 0.72; 1 texel per DIP stretched 2x) | no bake until the XamlRoot (and its rasterization scale) exists; re-bake on a scale change | pin; control `BAKE` |
+| D1 | scrolled tray: live viewport 489 vs model 487 (20 pens), touch 433 vs 443 | the formulas were right, the canvas was not (865 for both); `CanvasNormal` 867 and `CanvasTouch` 855, gated as literals at the live PenRow and viewport numbers | `PenTrayProof` 4b |
+| 6a | field tags and off-states at `OnPanelMuted` (3.03:1 on Blueprint) | `OffInk` = `OnPanelCaption` on the field tags and the eight off-state sites (sub-tab, surface icons, eraser / mouse / finger cells, circle labels); `OnPanelMuted` is left on the disabled things (a disabled label, the disabled tap-and-hold marks) and the toggle's off TRACK (a fill, not an ink: see open questions) | worst over papers and themes at least 4.5:1 as a literal; a pin that counts the eight sites; control `OFFINK` |
+| 6 | gates that a mutant lowering `DialRing.TextFloor` or `PageTheme.TextFloor` to 3.0 passed; the active seat against the popped sector (1.63 / 1.59:1); unpinned seat hexes, `TrayPaint`, the retint loop, the wheel direction, the acrylic constants; `Qualifies` at exactly 16.0 | both floors are gated as the literal 4.5 and the other floors too; with the discs on the page the popped sector is held 2.8:1 off the ring AND the disc under it (weakest 3.17:1, Darkprint under a light shell; Blueprint and Brown Paper 3.27 and 3.18:1 where they were 1.63 and 1.59); the seats are gone; `TrayPaint` fill vs stroke, the retint loop and the sink are pinned; the wheel direction is checked by sign; the tints are tied to App.xaml; `Qualifies` at 16.0 | as stated; hand mutants below |
+| stale figure | 60.13 default 9 said 57 to 156 DIP from 70 % to 176 % | corrected in place (60.13) to the measured 57.4 to 140.9 DIP from 70 % to 160 % | - |
+
+**Mutants of the shipping source** are recorded in the run of record at the end of this section.
+
+### 60.17 The recheck plan, 2026-10-29 fixes (ONLY the items above; maximized; scratch libraries only)
+
+*Run by one agent, literally, once. Method and numbers of the BEFORE are in `scratchpad/vp31/RUN-LOG.md` (run 31): same helpers (`L.ps1`, `launch.ps1`, `guard.ps1`, `tri.py`, `penx.py`, `grain2.py`, `sp.ps1`), same seeds (`s-data`, `b-data`, `t-data`, `c2-data`, each reseeded per launch; 12 pens, 20 for B2c), same maximized 2880 x 1800 client at 200 % (about 1440 x 867 DIP). Colour reads are the centre pixel of a flat area at PHYSICAL pixels. "Expected" is what the harness computed; a screen value outside the stated tolerance is a FAIL, not a note.*
+
+```
+RECHECK, DIAL / MENUS / PEN TRAY FIX ROUND. HYGIENE: scratch libraries only (QUILL_DATA_FOLDER under a new vp folder); never the owner's library.json or %LOCALAPPDATA%\Quill\paint (guard.ps1 MATCH before the first launch and after EVERY close); the Oil/paint tool is never selected (select Ink before any stroke); close politely; no crash.log. The owner's mouse cannot draw ink (injected drags leave none): use the mid-canvas control before calling a stroke test failed.
+BUILD: tip of dial-menus-tray, Debug x64 (git rev-parse --short HEAD). Reference for "main's dial": the f843f32 build used in run 31.
+
+R1  U1 DISCS. Default page, then Blueprint, Brown Paper, Darkprint, Plain White; app theme dark, light, ThemeSource Page. Every pen and tool disc: centre-patch mean (20 x 20 px, inside the disc, clear of the glyph) within 2 levels of the PAGE hex (default #FAF9F5, Plain White #FCFCFC, Blueprint #2E80C2, Brown Paper #A9713F, Darkprint #262B31); spread (max - min L*) 3.5 to 4.5; the ring outside the discs: dark shell = the page under the dial's shadow, expect #CDCCC9 (default), #CFCFCF (Plain White), #26699F (Blueprint), #8B5D34 (Brown Paper), #1F2328 (Darkprint) each +-3 levels; light shell = #E7E6E2 +-3; under Page = the page-keyed grey of the DialProof table (e.g. #EAE9E5 default). BEFORE (run 31): the ring was the page colour and the seats a different tone. The pictures: 1.png against the new look, pens and tools stand out of the dark ring.
+R2  U1 GLYPHS. Neutral glyph ink (eraser, lasso, text, others) +-3 levels: #141414 on the light stocks and the default page, #F2F2F2 on Blueprint, Brown Paper and Darkprint; each at least 3:1 on its disc (weakest expected 3.18:1, Brown Paper). Pens: on the default page 4 of the 10 colour pens carry a black outline (#000000) and the other 6 do not; on Blueprint and Brown Paper 8 of 10; on Darkprint 5 of 10 with a WHITE outline (#FFFFFF); every pen reads at least 3:1 either as itself or off its outline. The empty +: ink at 50 % (45 % on Darkprint) on the light stocks and 95 % on Blueprint and Brown Paper, at least 3.03:1.
+R3  U2 ARCS. With 5 pens and 2 neighbours in adjacent slices: each coloured pen's band spans its whole 36 degree slice (36.3 +-1 degree), edge to edge, flat ends; along the band's radius (r 58.1 DIP x the dial's scale, at 100 % about 116 px) across the boundary between two coloured slices NO shell-coloured pixel lies between the two colours (the run of the two colours is continuous); a slice with no colour (eraser, lasso, text, an empty cell) has NO band pixel; the nearest size digit stands at least 20 DIP x scale from the band (expected 25.6 DIP); the separators do not cross the band.
+R4  A5. Set the dial size to 135 % in Settings, close, relaunch: the slider reads 135 and the ToolWheel rect is 715 +-2 px square (530 x 1.35; BEFORE: 530 x 530), the hairline radius 131.6 +-1.5 DIP (BEFORE: 97.5 at 135 %), the placement as before. Repeat with 70 % (371 px) and touch mode at 100 % (583 px).
+R5  A7 MENUS. At 70, 100, 160 % and touch 110 %: hold the slots assigned to Mouse mode and Shape and press them: each menu's horizontal centre within 1.5 DIP of the dot centre (BEFORE: +81.0 to +86.5 DIP; spec 12; expected about 0), its top edge 0 to 1 DIP below the dot, the menu inside the window; the assignment list still within 0.5 DIP (unchanged); the menu does not visibly jump after it opens (record what is seen); the Shape menu opened from the top bar afterwards is where it always was (the move is undone on close).
+R6  A7 COLOUR WHEEL. At the same four sizes press the dot with QUILL_GEOM_PROBE=1: the ring centre within 1 DIP of the dot centre (BEFORE: 5.2 / 3.2 and 4.9 / 2.4 DIP off at 70 % and 110 %). Whatever the result, record the three probe lines DIAL-DOT, DIAL-DOT-ELEMENT and WHEEL-CENTRE (root DIP): if DIAL-DOT and DIAL-DOT-ELEMENT differ and WHEEL-CENTRE follows the element, the fix works; if all three agree and the ring is still off, the ring is drawn off its anchor and the cause is in ColorWheel.
+R7  B1 COLOUR. Triangles on the shell buttons (classic layout, RadialToolDial off: AppMenu, Shape, AI, Page settings, Export; writing bar A, Highlight, omega; notebook panel Search, Order, +; gallery app menu and search): dark theme #414044 +-3 levels on the real plate (#242225 +-3), 1.26 to 1.69:1 (expected 1.5), light theme #C8C9C9 +-3 on #FCFCFB, 1.26 to 1.69 (expected 1.6); UNDER ThemeSource Page on Blueprint, Brown Paper and Darkprint the SAME two hexes (BEFORE: #4F5052 1.96:1, #A2A2A1 2.49:1, and 8.61 / 8.82 / 2.90:1 on the dark bar under Page). Chrome-bar AI and Import and the Settings ellipsis unchanged (1.34 to 1.64:1, 1.58:1).
+R8  B1 POSITION AND COVERAGE (tri.py). Right angle 2 +-1 DIP from the BUTTON's own bottom-right corner on plated buttons and 1 +-1 DIP on Search, Order and the + (BEFORE: 4 to 12 DIP in, on the content box); legs: 7 DIP on the 30 DIP buttons and Highlight, 7 on the gallery menu (40 x 29), 6 on gallery search (38 x 27), 4 on the + (34 x 22), 3 on Search and Order (19 x 15), 10 in touch mode (44 x 42); each +-1 DIP; the gap from the triangle's nearest pixel to the glyph's ink at least 1 DIP on every button (BEFORE: 0.5 DIP on Export, Page settings, the app icon, the ellipsis); every one of Search, Order, Highlight, gallery app menu, gallery search and the + SHOWS a triangle (BEFORE: none); none on Zoom, Text, Comment, Bold, Dictate, Settings and Help; a click on the triangle opens the menu; only the triangle pixels differ from f843f32.
+R9  B2 HIDE. Left and right docks: burst-capture hide (25 ms frames): the tray's x moves toward its edge by at least 150 DIP over about 180 ms and the panel is gone after; BEFORE: x constant, pale. Show comes back from the edge as before. Hide then show within 100 ms: the tray returns and is not left off screen.
+R10 B2 SPACE (20 pens, left dock, chrome bars up). PenRow top at least 60 DIP below the canvas top (clear of the notebook-gallery button by at least 8 DIP, expected 60), PenRow height 783 +-2 DIP (BEFORE 819), the pens' scroller 453 +-2, the bottom 24 DIP above the canvas bottom; touch mode: 771 +-2 and 397 +-2 (BEFORE 807 and 433); 12 pens normal: 664 +-2, no arrows (unchanged). Classic layout (chrome bars off): 819 and 489 as before.
+R11 B2 WHEEL. One notch over the pens: 49 +-1.5 DIP (UIA ScrollPattern; BEFORE it was 71.0 % of a 69 DIP range, and the range is now 105 DIP at 20 pens with the chrome up, so 46.7 % - compute from the live range); one notch over the grip, the block and the buttons: the same 49 +-1.5 DIP (BEFORE 56 there); only once per notch.
+R12 B2 KEEP. Scroll the pens to about 65 % with the synthetic pen, then press-release a pen (3 DIP move): the pen is selected and the scroll stays 65 +-1 % (BEFORE 0 %); repeat with a mouse click and a touch tap.
+R13 B2 TINT. Launch on the default page (dark): switch pages to Blueprint, Brown Paper, Darkprint, then Plain White: grip dots, hide arrow and end arrows take the page's mark hex each time, +-3 levels: dark app theme #141414 on the light stocks and the default page, #F2F2F2 on Blueprint, Brown Paper and Darkprint; light app theme #141414 (default page), #333233 Blueprint, #353435 Brown Paper, #F2F2F2 Darkprint; at least 3:1 on the real plate (expected 4.65 to 17.19:1; BEFORE 1.23:1 on Darkprint, 2.00 to 2.24:1 on the light stocks after launching on Darkprint). Launch on Darkprint and go to the light stocks: the same. Dividers: at least 1.5:1 on the real plate on all 13 cases of run 31 (expected 1.54 to 1.93; BEFORE 1.26 to 1.29 on four).
+R14 A2 SEPARATORS. Blueprint and Brown Paper under dark, light and Page: every separator at least 10 L* off the ring (expected 11 to 13; BEFORE 9.0 to 10.6); the other papers unchanged at 11 or more.
+R15 D2 GRAIN. The FIRST screenshot after launch: lag-1 autocorrelation of the disc grain at most 0.35 and best fit 1 texel per physical pixel at offset 0,0 (BEFORE 0.67 to 0.72, best fit 1 texel per DIP stretched 2x); after a pinch or a slider change unchanged (0.17 to 0.28).
+R16 D1 NUMBERS. The scrolled tray's live pens viewport equals the model's to within 1 DIP in the four configurations of R10 (the model: 453 / 397 chrome up, 489 / 433 classic).
+R17 6a SETTINGS. Blueprint, dark app theme, every tab: every field tag and every off state (sub-tab names, the surface icons, eraser / mouse / finger cells, the Circle labels) at least 4.5:1 on the panel (expected #33393F on #8CA4B8 = 4.52:1; BEFORE OnPanelMuted at 3.03:1); Plain White: #555555 on #CACACA = 4.55:1; captions unchanged (59 per paper, worst 4.52:1). A disabled cell (Bar chosen, a tap-and-hold mark) stays muted.
+R18 REGRESSIONS (one pass each, as in run 31): A4 slider live at 371 / 530 / 848 px and Reset; A6 pinch stops at 70 % and 160 %; A8 hoop outer edge 139 / 201 / 328 / 223 DIP +-8; B2a/b left and right pens lie nib to the page, the live pen slides 10 DIP, the 2 x 4 block, 3 dividers; top and bottom docks 0 and 13 px different from f843f32; hygiene as stated.
+REPORT each of R1 to R18 as PASS / FAIL with the measured numbers beside the expected ones, and say what was NOT checked.
+```
+
+**Mutants and the run of record, 2026-10-29 (fix round, tip of `dial-menus-tray`).** Quill built `--no-incremental` from deleted `bin`/`obj` with **0 warnings and 0 errors**. 18 harnesses positive from fresh output (`DialProof` 164 PASS, `MenuMarkProof` 103, `PenTrayProof` 193, and the fifteen others) and **84 negative controls, every one built and exited 1** (a control that did not build exits 2 and would have been read as a build failure, none did). The tool directories end holding the positive builds. 26 hand mutants of the shipping source were run in two disposable copies (deleted afterwards, logs kept in the scratchpad): `DialRing.TextFloor` and `PageTheme.TextFloor` lowered to 3.0, the shell plate token changed, `MinSide` 16, `MaxAspect` 1.25, `Wrap` without Stretch, `LegFor` ignoring the room, `GlyphGap` 0, `RuleFloor` 1.3, the 18 % plate estimate, `ChromeClear` 24, the 56 DIP wheel line, `PenTrayFit` forgetting the chrome, the keep-scroll handler never released, `TrayInked` tracking only the build list, `HideTravel` reversed, `DotRootPoint` dropping the drawn dot, `FieldTag` and one off state back on `OnPanelMuted`, `NeedsDraw` never asking for a write, `CanvasNormal` 865, `DefaultWheelLines` 5, `KeepOffset` unclamped, the hide slide dropped, and the shell ground back to the page surface - **all 26 are caught**. One survived the first pass: dropping the clamp in `DialReach.MenuShift` that holds a menu inside the window (N19); no check put a dot near a window edge. `DialProof` now asserts the literal shifts (-20 at the left edge, -162 at the right, -86 when the window is narrower than the menu) and the mutant goes red. *What this proves and what it does not: pins and counts catch deletion, gross edits and some added calls; the screen run (60.17) is the wiring gate. Quill was not launched for any of this.*
+
+
+### 60.18 Dial revamp, stage 1 - 2026-11-02 (branch `dial-menus-tray`, from `8163806`)
+
+*The owner's three most important points of his test of `8163806` (REQUESTS.md of 2026-11-01, D1 to D7 and the "from the test" lines) and what goes with them. **SUPERSEDES the 2026-10-29 opaque discs (U1, 60.15) and the pen-outline-on-the-dial rule**; the colour bands, the sizes, the menus, the triangles and the tray are untouched. **Quill was not launched for any of it** (the owner checks on screen himself). Wording rule: the pins catch deletion and gross edits; the colours and the geometry are computed by `tools/DialProof` from the shipping `DialRing.cs`; the owner's screen check is the wiring gate.*
+
+**What the owner asked (binding: RULINGS 2026-11-01 and 2026-11-02).** D2, most important: pens and tools sit BY THEMSELVES on the ring, with no disc, circle or plate under them. The whole dial, ring and centre, takes the page's EXACT colour on every paper (a totally black page gives a totally black dial, never a lifted grey; text and glyphs keep their contrast floors), keeping the page grain where it is still subtle, and the dial's drop shadow goes. D1: each pen is shown as its PREVIEW, the mark that pen makes, in its own colour, drawn on the page-coloured ring; white ink on a white page is invisible, on purpose, and no outline is added. D6, second most important: the selected slot lights up in the selected PEN's colour (the slice fills with it) and that pen's preview is drawn black or white, whichever contrasts more. D7, third: the selection does not pop out; it only lights up. D3: undo and redo leave the inner disc for the OUTER ring, left side, transparent, dimmed when unavailable, live. The separators between slices are about 30 % as opaque as before, still visible on every paper.
+
+| item | what was built | gate and control |
+|---|---|---|
+| D2 no discs, no shadow | `ToolWheel`'s ten seats, their ten grain images, the centre disc, the shadow ellipse and `ShadowBrush` are gone. `BuildWheel` lays ONE face (an ellipse the dial's size), ONE grain image over it, the ten slices, the separators, the outer hairline, the colour bands, the marks and labels, the centre, the two icons | pins: none of `_seat`, `_disc`, `SeatSize`, `_shadow`, `ShadowBrush`, `PlateFor`; the build order; controls `DISC` `SHADOW` (source text) |
+| the whole dial in the page's colour | `DialRing.Face(ground)` is the page's ground, alpha 255, byte for byte, on every paper and for black, white, the shell's #0F0E10 and mid greys; `DialRing.Ring(ground)` keys hover, separators, hairline, text and glyph inks to the page and to NOTHING in the shell (the `Shell` type, `ShellNow` and `PopFill` are deleted; `DialRing.cs` names no shell token). The grain is ONE bitmap of the whole dial (`BakeFace`) at one texel per physical pixel: 3.83 to 4.17 L* peak to peak on the nine papers, the default page and the extremes, one ink, still, nothing outside the circle; **a ground under 5 L* (black, #0F0E10) bakes no grain, so a black page is black in every pixel** | section 1: fill equals the ground exactly on 18 grounds; the black page's face and every texel of its overlay equal #000000; spread 3.5 to 4.5; theme independence over 18 grounds x 3 shells; controls `FACE` `BLACK` `GRAIN` `THEME` |
+| D1 previews | a pen's slot is the existing hand-authored stroke silhouette for its type (taper, chisel, grain, round) in the pen's own colour, with NO outline (`DialRing.PenGlyph`, `OutlineInk` and the outline arguments are gone), scaled by the pen's size: `DialRing.PreviewScale` runs 66 % of the mark box for a 1 px pen to 100 % for a 24 px pen by the square root of the size | unselected preview equals the pen colour on 18 grounds x 24 pens; white on Plain White is 1.03:1 (invisible), black on black 1.00:1; scale monotone and bounded; pin that no `outline:` remains; control `OUTLINE` (source text) |
+| D6 light-up | the selected slice fills with `DialRing.LightUp`: the pen's own colour, opaque, exact; the preview and the size label on it are `DialRing.BestInk` (black or white, whichever contrasts more; 4.583:1 is the worst any colour can get) | 432 (ground, pen) pairs exact; 24 pens (light, dark, mid around #767676) and 4096 colours across the sRGB cube, each at least 4.5:1 and never the worse ink, against an INDEPENDENT oracle (WCAG luminance written out in the harness); controls `LIGHT` `SELINK` |
+| D7 no pop | `_pop`, `_flash`, `PopGeometry`, `Rise`, the pop/flash scales, `PopCorner`, the three pop translates and `_active` are deleted; a slice is a fixed annular sector from `RingIn` to `RingOut`; `PopOut` (1.19 R) stays only as the rim's outer edge (the drag band and the dial's reach: footprint, shield and pane clearance unchanged) | pins (no popped sector, flash, rise, translate; `Aim` has no rim of its own for a slice); control `POP` (source text) |
+| D3 undo and redo | off the inner disc: two transparent 18 DIP icons on the outer band (the 18.6 DIP rim between the ring's edge and `PopOut`), centred at r 107.3, undo at bearing 284 and redo at 256 (upper-left and lower-left of nine o'clock, as in the picture), each pressable 10 degrees either side (a 4 degree gap), the rest of the rim still the grip. Icons in the page's glyph ink (they stand on the page, not on the face), at `DialRing.UnavailableOpacity` 0.35 while there is nothing to undo or redo, repainted live by the existing `UndoManager.Changed` hook. The bottom quarter of the centre, where they were, is an inert hub that claims the press *(Stage 1 fix round, 2026-11-15: `SatHalf` widened from 10 to 11.85 degrees so each span hits 44.4 DIP arc / 44.1 DIP chord, leaving a 4.3 degree gap and matching `TouchTarget = 44.0`; bearings mirror across 0/180 when docked right)* *(SUPERSEDED 2026-11-25 by §60.20: Undo and Redo moved into the 10-segment ring, leaving 8 tool slots and returning the outer rim to plain grip)* | section 3: wholly on the band, inside the footprint, on the left, undo above redo, spans apart; 3:1 on the page on every ground when available; dimmed 1.66:1 (worst paper) and 1.23:1 (a pure red page); pins on `BuildWheel`, `Aim`, `Refresh`, `Button`; controls `UNDO` (the bearing moved to the right side) |
+| ring separators | alpha from 11 up to the least that stands 3.6 L* off the face: 30 % of the old line's alpha 36 / 12 L* (`SeparatorShare`), so 31 to 33 % of what the old rule needed on the nine papers and the default page (32 % Plain White: 38 to 12; 31 % Blueprint: 70 to 22; 39 % black: 36 to 14), 49 % on a pure blue page (a primary needs more alpha to stand its floor) | literal floor 3.5 L* on every ground, the share 20 to 42 % on the papers (55 % on the extremes), measured against the old rule written out in the harness; controls `SEP` `FAINT` |
+| text and glyphs | `DialRing.Ink` (size labels, the centre's readouts) at 4.5:1 and `GlyphInk` (tools, the +, undo and redo) at 3:1, both at the flat and the grain-peak pixel, on every ground including black (weakest: 4.51:1 text on Blueprint, 3.08:1 glyph on #808080, 3.02:1 the + on #767676); the hover wash 4.53 to 10.76 L*; the outer hairline 22.0 L* or more | literals 4.5 / 3 / 4.5 L* / 22 L*; controls `GLYPH` `PLUS` |
+
+**Builder's choices from stage 1 (resolved in §60.19).**
+1. *What a tool with no colour (eraser, lasso, text, a command) lights up in.* `DialRing.ToolLight`: the page's ink laid over the page in the least 5 % step that is 15 L* off the face, with a black or white glyph by contrast (Plain White `#CECECE` with black, Blueprint `#7CAED5` with black, Darkprint `#4F5358` with white, black `#303030` with white). *(Accepted as an OWNER RULING on 2026-11-02; see §60.19.)*
+2. *The grain on near-black.* None under 5 L* (so black and #0F0E10 are flat). Above it the 4 L* grain stays (#1A1A1A has it). *(Recorded as an ORCHESTRATOR DEFAULT in §60.19.)*
+3. *The preview's shape.* The four existing stroke silhouettes scaled by the pen's size; the soft dabs and scribbles of the reference wait for the icon overhaul (D5, its own stage, design sheet first). *(Superseded by §60.19 Item 2: real brush-engine previews.)*
+4. *No line between the ring and the centre.* The whole dial is one face, so nothing separates them except the colour bands and the separators' inner ends. *(Recorded as an ORCHESTRATOR DEFAULT in §60.19.)*
+5. *Undo and redo dock placement.* Initially left-only; *(superseded by OWNER RULING 2026-11-02 in §60.19: ~44 DIP touch targets and mirrored to the right side on right-column docks)*.
+6. *No light-up fade.* The slice fills at once; the old rise-and-flash animation went with the pop. *Hover* on the two icons shows nothing (transparent). *(Both recorded as ORCHESTRATOR DEFAULTS in §60.19.)*
+7. *The dimmed icons are 0.35 opaque*, 1.23 to 1.66:1 against the page; that is the owner's "less opaque" and is a literal.
+
+**Superseded rules, recorded where they stand.** 60.1 (the ring in the page's colour; then main's ring, 60.15), 60.15 U1 (the discs, the pen outline, the neutral glyphs on a disc), 60.16's U1 row and its `RING DISC GRAIN HOVER INK SEP GLYPH OUTLINE POP` controls (replaced by the controls below), the popped sector and its `PopFloor` 2.8:1 gate, 11.2 item 7 (the rise), 10.2 item 5 and 11.22 item 1 (undo and redo in the disc), `DialRing.Discs`, `Fill`, `PenGlyph`, `OutlineInk`, `PopFill`, `PopLabel`, `RingBackdrop`, `RingFillOf`, `Shell`. `SeatProof`'s shadow and seat pins now assert that they are GONE; `PagePlate.Seat` and its arithmetic stay as the record of section 34. Unchanged and still gated: the colour bands (U2, edge to edge, flat caps), the size and pinch, the placement, every flyout anchor, the scrub preview.
+
+**What the harness proves, and what it does not.** `DialProof` (sections 1 to 3 are new): the arithmetic of every colour above from the shipping `DialRing.cs`, and the geometry of the two icons from the shipping source's constants. It proves NOTHING about wiring: that the face is a fill the compositor draws, that the grain image lands on the dial, that the lit slice is the pen's colour on the screen, that a press on the icon undoes, that a press on the hub does not ink, that the dial is untouched by the theme. The screen check is the wiring gate, and **a clean build is not evidence** (items have passed every checker and been wrong on screen before).
+
+**Negative controls (each builds and exits 1).** New or re-made: `FACE` (a tone of the page), `BLACK` (the grain lifted onto black), `SEP` (the old line), `FAINT` (a line too faint to see), `THEME` (keyed to the app theme), `LIGHT` (a fixed accent), `SELINK` (the selected preview in the pen colour), `DISC` `SHADOW` `POP` `OUTLINE` (source text), `UNDO` (undo on the right). Kept and still red: `GRAIN GLYPH CLAMP PANE PINCH SETTINGS PREVIEW CAPTION PLUS COMMIT RESTING ANCHOR ARC DRAWN BAKE MENU DOT OFFINK`. Retired with what they guarded: `RING HOVER INK SEAT` and the old `SEP`, `DISC`, `POP`, `OUTLINE`.
+
+**The owner's screen check of stage 1 (scratch library `vp40-dial`: one page per paper; the White, Black, Blue, Brown, Grey and Crimson pens, the eraser, the lasso, the text tool and one empty slot).** The Debug build of the tip of `dial-menus-tray`, the library from a TEST shortcut, never your own library.
+1. *No circles (D2).* Open any page. Look at the pens and tools on the ring: nothing is behind any of them, no disc, no circle, no plate; each stands straight on the ring. The empty slot shows a faint + on the ring.
+2. *The whole dial is the page (the test).* On EACH page the ring AND the centre are the colour of the page (a very fine grain, no more), and there is no soft shadow around the dial; only a thin outer line says where it ends. On the black page the dial is plain black, no grey speckle.
+3. *Pen previews (D1).* Each pen shows its own mark in its own colour. The white pen on a white page is invisible (on purpose); the black pen on the black page the same. Change a pen's size in the Brushes window: its mark gets bigger or smaller.
+4. *The slot lights up (D6).* Tap each pen in turn: its slice fills, edge to edge, with that pen's colour and its mark turns black or white (the Black pen: a black slice, white mark; the White pen: a white slice, black mark; Blue, Brown, Crimson, Grey: the one that reads). The size number on it is black or white too. Tap the eraser, the lasso and the text tool: the slice goes a light grey step of the page (tell me if you want another colour).
+5. *It does not pop (D7).* Nothing moves, grows or sticks out when you tap; the slice stays exactly in the ring.
+6. *Undo and redo (D3).* Nothing is in the bottom of the centre. On the dial's LEFT, outside the ring, two arrows: undo above, redo below, no background. With a clean page both are dim; draw a stroke and undo goes bright; press it and redo goes bright and undo dims; each does its job. Press the empty bottom of the centre: nothing happens and no ink is drawn.
+7. *The lines between slices.* Much fainter than before and still visible on Blueprint, Brown Paper, Darkprint and the white papers.
+8. *Still as before.* Size after a restart, the Mouse-mode and Shape menus centred on the dial, the colour bands edge to edge, the triangles, the pen tray, Settings text, the pinch.
+
+**Mutants of the shipping source, and the run of record, 2026-11-02.** Quill built `--no-incremental` (Debug x64) with **0 warnings and 0 errors**. Eighteen harnesses positive from fresh output (`DialProof` 189 PASS lines, `MenuMarkProof` 104, `PenTrayProof` 194, `PlacementProof` 49, `SeatProof` and the thirteen others all exit 0; `MenuMarkProof` builds with one old warning, CS8321 on an unused local function in its own code) and **30 negative controls of `DialProof`, every one built (0 errors, 0 warnings) and exited 1**: the 12 new or re-made ones and the 18 kept ones listed above. 25 hand mutants of the shipping source (`DialRing.cs` and `ToolWheel.cs`) were run in one disposable copy under the temp folder (deleted afterwards, the log kept in the scratchpad): the face a tone of the page, the grain reaching black, the separator at its old alpha, at its old floor and too faint, the lit slice not the pen's colour, the selected preview keeping the pen colour, `BestInk` choosing the worse ink, an unbounded preview scale, the text floor at 3, the undo icons not dimmed, the tool light-up floor at 4 L*, undo on the right, undo and redo inside the ring at r 70, not dimmed, no longer repainted live, always available, the face in the shell's ground, the selected slice not lit, the selected preview not black or white, the preview ignoring the pen's size, the lit label in the face ink, an outlined preview, the undo hit span removed from `Aim`, the grain baked before the scale is known - **all 25 are caught**. The first pass of the last thirteen was discarded: the runner restored only the file it was about to change, so mutant 12 stayed in `DialRing.cs` and every later result was red for that reason; it restores both files before each mutant now and the thirteen were re-run, each red for its own gate. **What none of this proves:** the screen. Nothing was launched.
+
+### 60.19 Dial revamp, stage 1 fix round - 2026-11-15
+
+Six items closing the gaps left after §60.18, before the owner's maximized screen pass (`TODO` rows `10.50` to `10.56`).
+
+- **Item 1 — Empty `+` mark opacity, live hover wash, full `RingLook` contract, and theme-independence (`DialRing.cs`, `DialProof`).** `MarkOpacity` and `HoverWash` are pinned and tested against all ten grounds; `DialProof` section 2 now checks all 15 fields of `RingLook` and verifies `RingUncached` / `Face` / `LightUp` invariance across dark and light app themes. Controls: `EMPTYPLUS`, `EMPTYHOVER`, `THEME`.
+- **Item 2 — Real textured and scribbled pen previews + `InkSurface.MaxStrokeWidth` parity (`DialPenPreview.cs`, `InkSurface.cs`, `ToolWheel.cs`, `DialProof`).** `DialPenPreview` (`Box = 23`, `MinWidth = 1.2`, `DabCap = 15.0`, `ScribbleCap = 12.0`) renders 5 textured dabs (`16`-point path) and 10 scribbles (`40`-point path) via `InkSurface.RenderStrokeTo`, covers all `15` `PenType`s with distinct previews, compresses size cleanly through `Soft(w, cap)` across `1` to `50` DIP inside `Box = 23`, keeps colour exact on unselected slots (white-on-white `< 1.2` contrast ratio on purpose) and switches to black or white on selected slices, keys the `Cache<T>` on all `8` edit axes (`PenType`, `Size`, `Opacity`, `Sens`, `PressureResponse`, `Ink`, `Selected`, `Px`: `8/8` distinct keys), and holds `100` frames at `1` bake (`0` per-frame re-bakes). `InkSurface.MaxStrokeWidth(PenStroke)` matches `DrawStroke` for `Highlighter` (`s.Size * 2.4f`), `Monoline` (`Math.Max(0.6f, s.Size)`), `Watercolor` (`ww = Math.Max(1.5f, s.Size * 2.2f); n == 1 ? ww : ww * 1.5f`), `Pencil` (`Math.Max(0.6f, s.Size * (0.45f + 0.7f * sens * prAvg))`), `Crayon` (`Math.Max(1.2f, s.Size * (0.9f + 0.7f * sens * prAvg))`), and single-point `n == 1` (`Math.Max(1.2f, SegmentWidth(...))`). Controls: `PENDISTINCT`, `PENSIZE`, `PENCOLOUR`, `PENCACHE`, `PERFRAME`.
+- **Item 3 — 44 DIP undo/redo touch targets and right-dock mirroring (`DialRing.cs`, `ToolWheel.cs`, `DialProof`).** `SatHalf` is widened to `11.85` degrees (`TouchTarget = 44.0`), giving `44.4 DIP` arc (`44.1 DIP` chord) with a `4.3` degree gap between undo (`284`) and redo (`256`) on the left, and `SatOnRight(col > 0)` / `SatBearing` / `SatHit` mirror both onto the right-hand side of the outer band when docked right. Controls: `SATTARGET`, `SATMIRROR`, `SATSWAP`, `UNDO`. *(SUPERSEDED 2026-11-25 by §60.20: outer-rim satellites replaced by Undo and Redo segments inside the 10-segment ring.)*
+- **Item 4 — Colourless tool slice light-up, checked without breaking §60.18.** Neutral tools keep the `15 L*` step off the face in `DialRing.LightUp`.
+- **Item 5 — DPI refresh in `SyncGrain`, `ShowColourPicker` ground fallback, and hoop ink parity (`ToolWheel.cs`, `DialProof`).** `SyncGrain` (`root.Changed`) triggers a refresh whenever `PreviewPx() != wasPx` so pen preview rasters follow DPI scale changes; `ShowColourPicker` falls back to `DialRing.Ring(PageGround).Ink` instead of `PageTheme.OnSurface`; `T33` / `T34` source pins guard dot colour and centring.
+- **Item 6 — Exact source pins on surviving mutation holes (`tools/DialProof/Program.cs`).** Added and tightened pins for T08, T17/T18, T23, T24/T25, T33, T34, including exact `if (s.Pen == PenType.Watercolor)` and sibling `s.Pen == ...` checks in `InkSurface.MaxStrokeWidth`. Controls: `T08`, `T33`, `T34`.
+
+**OWNER RULINGS vs ORCHESTRATOR DEFAULTS vs PARKED.**
+- **OWNER RULINGS (carried from §60.18, 2026-11-01/02 rulings, and the stage-1 fix brief):** one flat page-coloured dial face (`DialRing.Face`) with zero discs and zero drop shadow; real stroke pen preview with no outline; pen-colour slice fill with black/white contrast flip on selection and zero pop; `15 L*` neutral tool slice light-up (`DialRing.ToolLight`, owner ruling 2026-11-02); undo/redo on the outer rim with ~`44 DIP` touch targets (`SatHalf = 11.85` -> `44.4 DIP` arc / `44.1 DIP` chord, `4.3` degree gap) and mirrored to the right side on right-column docks (`DialRing.SatOnRight`, owner ruling 2026-11-02; *superseded 2026-11-25 by §60.20*).
+- **ORCHESTRATOR DEFAULTS (may be overruled after the screen run):** light-up stays instant (no fade); no hover cue on undo/redo; no hairline between ring and centre; no grain under `5 L*` (`GrainFlatBelow = 5.0`); the separator share on pure blue (`49%`) accepted for the floor; `MarkOpacity` and `HoverWash` values in `DialRing`; `DialPenPreview.Soft` compression with `DabCap = 15.0`, `ScribbleCap = 12.0`, `MinWidth = 1.2`, `Box = 23`; `SyncGrain` `PreviewPx() != wasPx` DPI refresh and `ShowColourPicker` `DialRing.Ring(PageGround).Ink` fallback; `InkSurface.MaxStrokeWidth` per-pen parity with `DrawStroke`.
+- **PARKED:** `PenType.Oil` offscreen vector fallback — `InkSurface.RenderStrokeTo` falls back to `SegmentWidth`'s default `s.Size` round vector dab because `OilBrush` requires `PaintTileStore`.
+
+**Honest limits and missing inputs.** `ww2xjqk42.output` (prior log in the temp task directory) and `scratchpad\vp40-dial` did not exist in the workspace or temp directory during this round; §60.18's screen checklist supplied the `vp40-dial` setup. Nothing was launched on screen (`Quill.exe` never started).
+
+**Run of record, 2026-11-15.**
+- `Quill.csproj` (`Debug`, `Platform=x64`, `--no-incremental`): **0 warnings, 0 errors** (`00:01:10.60`, free disk `17.58 GB`).
+- **18 tool harnesses rebuilt from clean `bin`/`obj`:** 15 non-off-limits harnesses ran and exited `0` (`BitmapGateProof` 39 checks, `DialProof` PASS, `ExportRotRoundTrip` 37 checks, `HandleProof` PASS, `MenuMarkProof` PASS, `PanelProof` PASS, `PaperProof` `ALL THRESHOLDS MET`, `PasteEngineProof` 189 checks, `PasteProof` 246 checks, `PenTrayProof` PASS, `PlacementProof` PASS, `SeatProof` PASS, `TextColourRoundTrip` 74 checks, `TrimEngineProof` 20 checks, `VeilRoundTrip` 29 checks); 3 off-limits harnesses (`CloneRoundTrip`, `LayerRoundTrip`, `TextRotRoundTrip`) built only with `0` errors and were never run.
+- **43/43 `DialProof` negative controls** (`13` new + `30` existing) built (`0` errors) and exited `1`; clean positive `DialProof` rebuilt and passed (`RESULT: PASS`) after the final line-1703 `MaxStrokeWidth` pin tightening.
+- **12/12 targeted hand source mutants** in a disposable temp copy (deleted afterwards) were caught (`M1_Item1_MarkOpacity`, `M2_Item1_HoverWash`, `M3_Item2_PenIsDab`, `M5_Item3_TouchTarget`, `M6_Item3_SatMirror`, `M7_Item5_HoopInkShell`, `M8_Item6_T08_PageGround`, `M9_Item6_T17_UndoSwap`, `M10_Item6_T23_ScalePop`, `M12_Item6_T24_DropShadow`, `M13_Item6_T33_DotColour`, `M14_Item6_T34_OffCentre`); an automated first-occurrence text replace for `M4_Item2_MaxWidthWatercolor` matched `DrawStroke` earlier in `InkSurface.cs` rather than `MaxStrokeWidth`, which led to tightening the `MaxStrokeWidth` source pin directly on `if (s.Pen == PenType.Watercolor)`.
+- **What none of this proves:** the screen. Nothing was launched.
+
+### 60.20 Owner ruling 2026-11-25: Undo and Redo in the ring, 8 tool slots
+
+*Binding owner ruling of 2026-11-25 (`TODO` rows `10.57` and `10.58`), built on branch `dial-menus-tray`. **SUPERSEDES the 2026-11-02 outer-rim satellite placement (§60.18 D3, §60.19 Item 3) and 11.2 item 11's ten customisable tool slots.** All other stage-1 rulings (one page-coloured face, zero discs, zero drop shadow, real pen previews without outlines, pen-colour slice light-up, `15 L*` colourless tool light-up, zero pop, `30 %` separators) remain unchanged. **Quill was not launched for any of this.***
+
+**What the owner ruled (binding, 2026-11-25).**
+- **Ring (`10` equal `36`-degree segments = `8` tool slots + Undo + Redo):** `DialRing.Segments = 10` (`ToolWheel.Segments = 10`, `Span = 36.0`), with `DialRing.ToolSlots = 8` (`ToolWheel.Slots = 8`) customisable tool slots and `2` fixed action segments for Undo and Redo. The dial no longer has `10` tool slots.
+- **Position (`9 o'clock` seam):** with `0` degrees at `3 o'clock` (counter-clockwise horizon convention) and `180` degrees at `9 o'clock`, the dividing line between Undo and Redo lies at `180` degrees (`270` compass bearing). Undo occupies the segment ABOVE that line (`seg 9`: `144..180` horizon = `270..306` bearing, midline `288` bearing); Redo occupies the segment BELOW (`seg 8`: `180..216` horizon = `234..270` bearing, midline `252` bearing). Segment edges fall at `180 +/- 36k` horizon degrees (`270 +/- 36k` bearings; `Sector0 = 324` bearing, `Segment0Start = 306` bearing).
+- **Right dock (`3 o'clock` mirror):** when docked in the right column (`DialRing.PairOnRight(col > 0)`), the pair mirrors to `0` degrees (`3 o'clock`, `90` compass bearing), with Undo still above (`seg 3`: `0..36` horizon = `54..90` bearing, midline `72` bearing) and Redo below (`seg 4`: `324..360` horizon = `90..126` bearing, midline `108` bearing).
+- **Look:** Undo and Redo sit in the ring at the tools' own icon radius (`MarkR = 72.1`, `MarkBox = 23`), drawn with `Icons.UndoRound` (mirrored for Redo) in `ring.GlyphInk`. Neither has a disc behind it or any background of its own (`_sector[s].Fill = Colors.Transparent`, `_rimArc[s].Opacity = 0`, `_label[s].Opacity = 0`), each dims to `DialRing.UnavailableOpacity = 0.35` when `_surface.UndoManager.CanUndo` / `CanRedo` is false, and neither selection light-up nor hover wash ever lands on them.
+- **Behaviour:** the whole `36`-degree annular segment (`RingIn = 56.8` to `RingOut = 98.0`, `45.2 DIP` arc / `44.7 DIP` chord at `MarkR`) is the touch target (`DialRing.RingHit`). A tap runs `_surface.Undo()` or `_surface.Redo()`; press-and-hold (`_assign` arms only on `Zone.Sector`) and right-click (`RightTapped` swallows `Zone.Undo` and `Zone.Redo`, and `OnPressed` right-button handling acts only on `Zone.Sector`) open nothing.
+- **Gone:** the outer-rim satellites and pressable rim arcs (`UndoMid`, `RedoMid`, `SatR`, `SatHalf`, `SatSize`, `_undoArt`, `_redoArt`, `_satRight`, `PlaceSatellites`, `Button`, `SatHit`, `SatBearing`, `SatOnRight`, `SatZone`, `TouchTarget`) are deleted. The `18.6 DIP` outer rim (`RingOut` to `PopOut + 2`) returns to plain `Zone.Grip` across all `360` degrees.
+- **Tools and persisted settings:** the `8` tool slots keep their clockwise order and positions from `seg 0` (`324` bearing), replacing the two `9 o'clock` slots (`8` and `9`, which in `DefaultSlots` were the two empty `+` cells). Saved `Library.WheelSlots` lists with `10` entries load as `8` through `DialRing.ResolveStoredSlots`: entries `0..7` keep their exact clockwise order (empty slots inside `0..7` are preserved without reflowing), and any pen or tool saved in removed slots `8+` is dropped without error. No user-facing localisation string was added or changed.
+
+**Orchestrator default (may be overruled after the screen run).** On right-column docks (`onRight == true`), where Undo and Redo occupy `seg 3` and `seg 4` at `3 o'clock`, tool slots `0..7` preserve their clockwise order from `seg 0` by stepping over the Undo/Redo pair (`DialRing.SlotSegment`: segments `0, 1, 2, 5, 6, 7, 8, 9` for slots `0..7`).
+
+**What the harnesses prove, and what they do not.** `tools/DialProof` (Sections 3, 6 and 7) and `tools/SeatProof` (Section 0) verify from the linked `DialRing.cs` and source-scanned `ToolWheel.cs` that there are `10` equal `36`-degree segments with edges at `180 +/- 36k` horizon degrees, Undo sits above `180` (`seg 9`) and Redo below (`seg 8`) on left/centre docks and mirrors to `0` degrees (`seg 3` above, `seg 4` below) on right docks, `RingHit` resolves all `10` segments and both boundaries (`180` and `0` degrees), all outer-rim satellite symbols are absent and `Aim` returns `Zone.Grip` across `RingOut..PopOut`, hold/right-click on Undo/Redo opens nothing, and `10`-slot `WheelSlots` payloads load cleanly as `8` slots. Per the owner's 2026-11-25 rule, no mutation testing was run (mutants apply only to save/sync code). Nothing was launched on screen; the owner's screen pass remains the wiring gate.
 
 ## 62 Data-safety wave A: a parked save, the autosave cap, logoff, a recording at close, a missing storage folder, and a read error - 2026-10-19
 
@@ -14037,3 +18506,9 @@ The review of the fix round (Opus, verdict *holds-with-caveats*, 2026-10-19) rep
 **What this round did not change, and why.** No decision beyond the six minors. The owner's acceptance of the two round-2 defaults is recorded, not extended: re-pointing by the same file name is still the only re-pointing, and relative audio paths and the two-PC rewrite (62.9, 8-9) are still open questions. Nothing was added to the save path, the read path, the audio folder or the settings.
 
 **Honest limits of the new gates.** The window's own expression (`DispatcherQueue.HasThreadAccess`) and its mapping of the veil's answers onto controls are text; a pin catches `|| true` and a swapped argument, and the screen run (steps 8, 10, 15, 16) is the wiring gate. The thread rule of the hook is proved on a message-only window that is never shown; that Windows lists Quill at a real shutdown is still NOT ESTABLISHED. The step-10 observation needs a Windows build on which `ShutdownBlockReasonQuery` works across processes (it did on 26300).
+
+### 62.14 Hotfix: a text flush that throws no longer stops the save (audit item 20.10, 2026-11-02; hardened 2026-11-13 + 2026-11-17 + 2026-11-19 + 2026-11-22 + 2026-11-23 + 2026-11-24)
+
+**The defect.** On `main`, `MainWindow.SaveNow` ran `Surface.FlushTexts(releasing)` directly in front of `LibraryStore.Save(_library)` unguarded. If RichEdit text flushing threw (e.g. an invalid COM pointer or text range during box teardown), `SaveNow` was aborted before reaching `LibraryStore.Save`. At window close (`Closed`) or OS shutdown (`WM_QUERYENDSESSION` / `WM_ENDSESSION`), the flush exception skipped the library save, paint flush, and file flush, discarding unsaved session work. Settings storage folder change (`changeBtn.Click`) and merge reload (`RunForeignMerge`) had similar unprotected flush calls. Follow-up reviews on `ag/save-flush` found remaining gaps: throwing `logProblem`/`onFlushOutcome` callbacks would escape `FlushAndSave`; `InkSurface.FlushTexts` aborted on the first throwing text box; `RunForeignMerge` caught the first flush but then called `Surface.LoadPage(_curPage)` -> `RebuildTextLayer()` which flushed unguarded and re-threw past `ScheduleSave()`; Round 2's blanket conversion caused 19 in-page and export callers to tear down `_textUi` or snapshot stale `t.Rtf`; Round 3's 3-second drop-hold in `ShowStatus` + `ReportStorageProblems()` pre-latching could permanently lose `ConflictWarning`/`RepairNotice` or display `"Everything else was saved."` while `LibraryStore.WriteError` was set and hidden for 60 s; and leaving a page (or re-clicking the already-open page) or closing the window tore down an unflushable `RichEditBox` without asking, silently dropping live typed edits since its last clean save.
+
+**The fix.** Pure helper `TextFlushSafety.FlushAndSave(flush, save, logProblem, onFlushOutcome)` in `DataSafety.cs` runs the text flush; if it throws, wraps `logProblem(ex)` and `onFlushOutcome?.Invoke(flushOk)` in `try { ... } catch { }` so failing callbacks never skip `save()` or escape, STILL runs `save()`, and reports the flush outcome. `TextFlushSafety.TryFlush(flush, logProblem, onFlushOutcome)` provides the same callback-safe guard for non-save callers and returns whether the flush succeeded. `TextFlushSafety.FlushAll` in `DataSafety.cs` (called by `InkSurface.FlushTexts`) flushes every text box on the page even if one or more throw, keeps the failing box's previous `model.Rtf` untouched, records the first failing box id (`_lastFailedFlushBoxId`), and throws one `AggregateException` naming how many boxes failed after the loop completes. `TextFlushOp` (`SaveOrForcedReload`, `InPageRebuildOrSnapshot`, `ExportOrAiSwitch`), `TextFlushSafety.ShouldProceed(op, flushOk)`, and `TextFlushSafety.FlushThen(...)` enforce the abort-vs-continue split: saves (`SaveNow`, `changeBtn.Click`) and forced reloads (`LoadPage` with `forceTeardown: true`, `RunForeignMerge`) keep going; all 18 in-page mutating/teardown/undo-snapshot callers in `InkSurface` plus `RebuildTextLayer(notifyFlushOutcome: true, forceTeardown: false)` and `MainWindow.ApplyTextContrast`, all `ExportWindow` raster/vector/native paths (`TryFlushForExport`), and all page-switching exports / AI actions stop BEFORE teardown, undo snapshot, page switch, or AI request (zero unguarded `FlushTexts()` remain across `MainWindow.xaml.cs` and `ExportWindow.cs`). `InkSurface.DeleteSelection()` and `CopySelection()` return `bool`, and every caller in `MainWindow` stops on `false`. Round 4a implements owner rulings R1-R4 (`Status.TextFlushFailed`, `Status.TextFlushStopped`, pure `StatusLineQueue` over all `207` classified status call sites with conditional latching and queue drop on close/session end, and `WriteError` priority). Round 4b implements owner rulings L1-L3 via pure `PageLeaveClosePolicy` (`DecideLeavePage`, `DecideCloseWindow`, `InterpretPromptAnswer`, `GateLeavePageAsync`, `GateCloseWindowAsync`) and `TextFlushNoticePolicy.MarkPageTold` in `DataSafety.cs`, plus 8 owner-approved dialog keys (`Dialog.TextFlushLeave.*`, `Dialog.TextFlushClose.*`) in `en-US`, `tr`, `it` `Resources.resw`: every user route that leaves or tears down the current page (zero bare `SwitchToPage(` calls remain; every navigation, create, PDF import, and delete handler is gated BEFORE any mutation or delete, with delete pre-gates kept to one call before the delete road) asks L1 (`"Stay on page"` default/Esc vs `"Leave anyway"`), returning focus to the unflushable box (`InkSurface.FocusUnflushableTextBox()`) on Stay and marking the page told on Leave anyway (no `TextFlushFailed` on arrival); every user click on the already-open page does nothing (L2: no save-and-reload, no prompt, while internal reloads stay as-is and export loops stop with `Status.TextFlushStopped` if `SwitchToPageInternal` returns false); and every close route (`AppWindow.Closing`, `WinClose_Click`, `LoadQuit_Click`; `Window.Closed` untouched) asks L3 (`"Stay in Quill"` default/Esc vs `"Close anyway"`) BEFORE any save, recording stop, or teardown, while OS session end (`WM_QUERYENDSESSION`/`WM_ENDSESSION` with `_sessionEnding`) never asks and still closes. Single-dialog locking (`_leaveOrCloseDialogOpen`) prevents concurrent prompts, treats inability to show a dialog (`XamlRoot == null` or another `ContentDialog` open) as Stay without throwing, and blocks `SwitchToPageInternal` and `RunForeignMerge` page reload while a prompt is up. Whole-member pins in `MemberPins.cs` (UTF-8 without BOM) protect `34` members, and `85` compiling negative controls (`414` static `Check(` call sites) are declared and checked by build in `tools/DataSafetyProof`, backed by a standalone pure `%TEMP%` runtime and mutation harness (`118/118` mutants killed: `102` Round 1-4a + `16` new Round-4b), all 8 allowed `tools/` harnesses passing, and `main:tools/LocProof` verified `101/101` in `%TEMP%` at `158` / `159` keys. **Round 4c (2026-11-24, answer to the independent review of `9b08c2c`)**: `tools/DataSafetyProof/DataSafetyProof.csproj` no longer keeps a hand-written list of which controls mutate which file: the three mutable sources are `MutableSource` items and the target `ChooseSources` compiles a mutated copy if and only if a `MutateFile` rule wrote it for this `-p:Control`; a control that names no rule, or whose mutated copy would not reach the compiler, FAILS the build (round 4b's nine `r4b_*` controls had been compiled UNMUTATED and passed as nothing). `r3_queue_jump` and the 20 surviving reviewer mutants are caught by behaviour checks in `DataSafety.cs` (queue-jump after expiry, the 3 s Stopped hold against an ordinary line, `ReleaseHoldForPage`, `DismissCurrent`, `Clear()`, `UntellPage`, `GateCloseWindowAsync` on a clean flush) and by comment-stripped whole-member / fragment pins on the `MainWindow.xaml.cs` wiring. `TextFlushNoticePolicy.MarkPageTold` is now a one-shot departure token: it never marks the page told, so under `WriteError` nothing is left marked ("Only save-failed"), it is spent by the first recorded outcome of that page (the departure save) and dropped by `SwitchToPageInternal`, so a later failure of any box on the revisited page is announced again under the at-most-once rule. `StatusLineQueue.SameSerious` compares `PageId` and a `WriteError` reports every evicted page (`StatusSubmitResult.InvalidatedPageIds`). Closing the gallery refreshes the open page's crumb and notebook accent without reloading it (`RefreshOpenPageChrome`). `99` controls, `434` static `Check(` call sites, `34` whole-member pins plus `13` comment-stripped fragment pins.

@@ -109,6 +109,12 @@ public sealed partial class MainWindow : Window
     // waiting. ScheduleSave caps the debounce against it; SaveNow clears it.
     private long? _pendingSinceTs;
     private SessionEndHook? _sessionEnd;
+    private readonly TextFlushNoticePolicy _textFlushNotice = new();
+    private readonly StatusLineQueue _statusQueue = new();
+    private volatile bool _closingOrSessionEnd;
+    private volatile bool _sessionEnding;
+    private bool _leaveOrCloseDialogOpen;
+    private bool _allowCloseWithoutPrompt;
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromSeconds(1.2) };
     private Button? _eraserChip;
@@ -171,6 +177,8 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "Quill";
+        // round 10 (59.68): the clipboard probe opens the clipboard with THIS window, never NULL
+        try { _clipboardOwner = WinRT.Interop.WindowNative.GetWindowHandle(this); } catch { }
         try
         {
             var icon = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
@@ -242,6 +250,7 @@ public sealed partial class MainWindow : Window
         // switches them on only when GlowMode == "Comet".
         AttachCometRim(PenRow);
         AttachCometRim(NotebookPanel);   // floating panels only — never the docked top bar
+        AttachMenuMarks();
         // the rims stay idle until FinishStartup reads the saved GlowMode
 
         // nothing that escapes the canvas row (unclipped text-box overlays) may
@@ -287,11 +296,16 @@ public sealed partial class MainWindow : Window
         // on the status line, with a one-tap action that shows the layer
         // ("Show them" when the message names several, §58.12).
         Surface.CreationRefused += (page, message, keys) =>
-            ShowStatus(message, LayerGate.ShowActionFor(keys.Length), () =>
+            ShowProblem(message, LayerGate.ShowActionFor(keys.Length), () =>
             {
                 var shown = Surface.ShowLayers(page, keys);
                 if (shown != null) ShowStatus(shown);
             });
+        Surface.TextFlushOutcome += (pageId, ok) => NotifyTextFlushOutcome(pageId, ok, allowNotice: true);
+        Surface.TextFlushStopped += pageId => NotifyTextFlushStopped(pageId);
+        // §59.4 (TODO 8.20): a focused box's own Paste event is the ONE owner of
+        // a paste into it - Ctrl+V, Shift+Insert and the box's context menu.
+        Surface.TextBoxPasting += OnTextBoxPaste;
         _audioRecorder.ElapsedChanged += elapsed => { DispatcherQueue.TryEnqueue(() => AudioTimeText.Text = elapsed.ToString(@"m\:ss")); };
         // when playback finishes, restore the play icon and un-hide the ink (#55)
         _audioPlayer.PlaybackEnded += () => DispatcherQueue.TryEnqueue(() =>
@@ -340,12 +354,20 @@ public sealed partial class MainWindow : Window
         _statusTimer.Tick += (_, _) =>
         {
             _statusTimer.Stop();
-            FadeOut(StatusText, 220);
+            var next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
+            if (next != null && DisplayQueuedStatusEntry(next)) return;
+            // §59.1: the PLATE fades, not just the words - a plate left behind
+            // with nothing on it would be an empty grey pill on the page.
+            FadeOut(StatusPlate, 220);
             // §58.11: an action belongs to the message it came with and goes
             // with it.
             _statusAction = null;
             StatusAction.Visibility = Visibility.Collapsed;
         };
+        // §59.1: a page turn under a message that is still up re-resolves the
+        // line against the new page's plate. Marshalled because Changed is
+        // raised from whichever thread moved the ground.
+        PageTheme.Changed += () => DispatcherQueue.TryEnqueue(PaintStatusLine);
         _zoomTimer.Tick += (_, _) => { _zoomTimer.Stop(); FadeOut(ZoomBorder, 180); };
         // §56: closing releases every live text box, so the last SaveNow's flush
         // is a releasing one (trim on next edit only).
@@ -356,13 +378,19 @@ public sealed partial class MainWindow : Window
         // seconds but can never stop the save that follows it.
         Closed += (_, _) =>
         {
+            _closingOrSessionEnd = true;
+            _statusQueue.Clear();
+            _statusTimer.Stop();
             CaptureWindowPlacement();
             CommitRecordingForShutdown(4000);
-            SaveNow(releasing: true);
+            SaveNow(releasing: true, allowNotice: false);
             Surface.FlushPaint();
             LibraryStore.Flush();
             try { LibraryStore.WriteInFlightChanged -= OnLibraryWriteInFlight; _sessionEnd?.Dispose(); } catch { }
         };
+        // Audit 20.10 round 4b (L3): ask before any save, recording stop or teardown
+        // when closing via Alt+F4, taskbar close, system menu or WM_CLOSE.
+        try { AppWindow.Closing += OnAppWindowClosing; } catch { }
         // Finding 10 (orchestrator default 1): Windows logoff / shutdown sends
         // WM_QUERYENDSESSION and WM_ENDSESSION and no WM_CLOSE, so Closed above
         // never ran there. The HWND exists once the root has loaded.
@@ -613,8 +641,14 @@ public sealed partial class MainWindow : Window
         // elsewhere. settings.json is rewritten the moment a setting changes, so
         // it is the fresher of the two and wins for settings (#settings-persistence).
         LibraryStore.ApplySettings(_library);
+        // round 11 (59.72, the owner's ruling of 2026-10-20): the ONE-TIME sweep of the empty text boxes the old
+        // bug left behind runs here, once per library, BEFORE the op-log shadow is primed: the removals are this
+        // PC's own housekeeping (each PC sweeps its copy when it first opens it), not edits announced to the
+        // owner's other PCs as deletes. Nothing else ever removes an empty box.
+        bool swept = RunEmptyBoxSweep();
         SyncLog.Initialize(_library);   // op-log shadow: only post-launch edits log (#collab)
         LibraryStore.EnableSaving();    // the single point where writing becomes legal
+        if (swept) LibraryStore.Save(_library);   // the record that the sweep is done must reach the disk
         FinishStartup();
 
         // Data-safety wave A: say so when a recording was re-attached (finding 11)
@@ -634,7 +668,7 @@ public sealed partial class MainWindow : Window
                 // what REALLY happened: "Recovered" for a take attached to a page that
                 // had none, "Re-linked" for a path that moved with the folder
                 // round 3: whether to show it is AudioTakeAdoption.Announce (driven by the harness), not an inline test
-                AudioTakeAdoption.Announce(rec, said => ShowStatus(said));
+                AudioTakeAdoption.Announce(rec, said => ShowProblem(said));
             }
             if (LibraryStore.LoadNotice is { } notice) _ = ShowLoadNoticeAsync(notice);
         }
@@ -663,7 +697,22 @@ public sealed partial class MainWindow : Window
             };
             await dlg.ShowAsync();
         }
-        catch { try { ShowStatus(notice.Split('\n')[0]); } catch { } }
+        catch { try { ShowProblem(notice.Split('\n')[0]); } catch { } }
+    }
+
+    /// <summary>ROUND 11 (59.72): runs <see cref="LeftoverBoxes.SweepOnce"/> over the library just loaded,
+    /// logging each removal to <c>removed-empty-boxes.log</c> beside the library (not crash.log: it is not a
+    /// fault). True when the sweep ran and the library changed (it must be saved). A failure never stops the
+    /// library from opening: the record stays unset and the next open tries again.</summary>
+    private bool RunEmptyBoxSweep()
+    {
+        try
+        {
+            var r = LeftoverBoxes.SweepOnce(_library, DateTime.Now,
+                lines => System.IO.File.AppendAllLines(System.IO.Path.Combine(LibraryStore.Dir, "removed-empty-boxes.log"), lines));
+            return r.Ran;
+        }
+        catch { return false; }
     }
 
     // The half of the constructor that needs a real library.
@@ -948,7 +997,7 @@ public sealed partial class MainWindow : Window
             // so Help is one surface with three doors rather than three surfaces.
             ToggleHelp = ToggleShortcutsPanel,
             ImportPdf = () => ImportPdf_Click(this, new RoutedEventArgs()),
-            PasteImage = () => _ = PasteImageAsync(),
+            PasteImage = PasteImageFromCommand,
             PickOpen = PickOpenFileAsync,
             PickSave = (ext, name) => PickSaveFileAsync(ext, name),
             RightDockWidth = () => _settingsWin?.OccupiedRightWidth ?? 0,
@@ -991,7 +1040,7 @@ public sealed partial class MainWindow : Window
         _selChrome = SelectionChrome.Attach(CanvasArea, Surface, new SelectionChrome.Host
         {
             Duplicate = () => Surface.DuplicateSelection(),
-            Delete = () => { if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus("The selection is locked"); },
+            Delete = () => { if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem("The selection is locked"); return; } },
             ToggleLock = () => Surface.ToggleSelectionLock(),
             Flip = horizontal => Surface.FlipSelection(horizontal),
             Rotate = () => Surface.RotateSelectionQuarter(),
@@ -1085,7 +1134,17 @@ public sealed partial class MainWindow : Window
         _chromeBars.Layout.Register("notebooks", NotebookPanel, PanelLayout.Anchor.TopLeft, movable: true, order: 10);
         _chromeBars.Layout.Register("penrow", PenRow);
         _chromeBars.Layout.Register("calc", CalcPanel);
-        _chromeBars.Layout.RegisterByAutomationId("dial", CanvasArea, "ToolWheel");
+        // §59.2 (TODO 8.21): "Panels open clear of the dial". The dial joins as a
+        // DISC the solver reads on every pass, and announces its own moves -
+        // it used to join by automation id as a rectangle whose Visibility never
+        // changes (the dial hides by collapsing its parent layer), so a panel
+        // could be placed, and left, on top of it.
+        if (_toolWheel != null)
+        {
+            var wheel = _toolWheel;
+            _chromeBars.Layout.RegisterDial(() => wheel.Disc);
+            wheel.DiscChanged += () => _chromeBars?.Layout.Invalidate();
+        }
         _chromeBars.Layout.RegisterByAutomationId("penbar", CanvasArea, "PenBar");
         // Section 9.3 asks for the floating bars and any open pane to be pushed
         // aside while the COPIC wheel is up. The wheel reports itself as an
@@ -1169,7 +1228,11 @@ public sealed partial class MainWindow : Window
                 // exemption is lifted for that mode and only that mode.
                 if (id == "dial" && !ColorPickerService.DimIncludesDial) continue;
                 if (id != "dial" && Array.IndexOf(DimExempt, id) >= 0) continue;
-                if (layout.Element(id) is { Visibility: Visibility.Visible } el)
+                // §59.2: the dial no longer joins the solver as an element (it is
+                // a disc there now), so its element comes from the dial itself -
+                // the same canvas the old automation-id lookup found.
+                var found = id == "dial" ? _toolWheel?.DialCanvas : layout.Element(id);
+                if (found is { Visibility: Visibility.Visible } el)
                     yield return (id, el);
             }
 
@@ -1198,7 +1261,7 @@ public sealed partial class MainWindow : Window
 
     private void LogStartupFault(string what, Exception? ex)
     {
-        if (ex != null) ShowStatus("Part of the interface could not be built (" + what + "): " + ex.Message);
+        if (ex != null) ShowProblem("Part of the interface could not be built (" + what + "): " + ex.Message);
         try
         {
             System.IO.File.AppendAllText(System.IO.Path.Combine(LibraryStore.Dir, "crash.log"),
@@ -1349,7 +1412,7 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    private void LoadQuit_Click(object sender, RoutedEventArgs e) => Close();
+    private async void LoadQuit_Click(object sender, RoutedEventArgs e) => await RequestWindowCloseAsync();
 
     // ---- unified glow engine (#1/#4-batch3): ONE timer drives every glow
     // brush (shared rims + per-card hover glows), so Breathe is a pure sine
@@ -2347,6 +2410,8 @@ public sealed partial class MainWindow : Window
     /// <see cref="SessionEnd.Decide"/>; this is the wiring.</summary>
     private void OnSessionEndMessage(uint message, long wParam)
     {
+        bool prevClosing = _closingOrSessionEnd;
+        _closingOrSessionEnd = true;
         try
         {
             switch (SessionEnd.Decide(message, wParam))
@@ -2354,15 +2419,17 @@ public sealed partial class MainWindow : Window
                 case SessionEndAction.SaveLibrary:
                     // WM_QUERYENDSESSION: the session may still be cancelled, so the
                     // recording is left running; the notes are written now.
-                    SaveNow();
+                    SaveNow(allowNotice: false);
                     LibraryStore.Flush();
                     break;
                 case SessionEndAction.EndSession:
                     // WM_ENDSESSION, wParam set: the process can be killed as soon as
-                    // this returns. Finish a running recording, then save what is
-                    // still unsaved (the commit itself is one such change).
+                    // this returns. Drop any queued status lines, finish a running
+                    // recording, then save what is still unsaved.
+                    _sessionEnding = true;
+                    _statusQueue.Clear();
                     CommitRecordingForShutdown(2000);
-                    if (_pendingSinceTs != null) SaveNow();
+                    if (_pendingSinceTs != null) SaveNow(allowNotice: false);
                     LibraryStore.Flush();
                     break;
             }
@@ -2370,6 +2437,10 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             LibraryStore.LogNote($"session end ({message:X}): the save failed: {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            _closingOrSessionEnd = prevClosing;
         }
     }
 
@@ -2395,12 +2466,32 @@ public sealed partial class MainWindow : Window
     /// text box is about to be torn down (a page switch, the window closing), so
     /// the flush may drop an EDITED box's trailing empty paragraphs. One flush,
     /// not a releasing flush followed by an ordinary one.</summary>
-    private void SaveNow(bool releasing = false)
+    private void SaveNow(bool releasing = false, bool allowNotice = true)
     {
         if (!_libraryReady) return;
-        Surface.FlushTexts(releasing);
-        LibraryStore.Save(_library);
+        // round 8 (59.61): a release never raises a box's LostFocus, so a box THIS PAGE VISIT made
+        // (the Text tool's, or a paste's) that is empty NOW is discarded here, as LostFocus would
+        // have done it. NOT "empty when first reached": a Text-tool box is reached after its first
+        // key, so that baseline is never empty (the first round 8 attempt's rule, 59.61). A box that
+        // was on the page when it was loaded is kept, emptied by hand or not (open question 59.67).
+        if (releasing) { try { Surface.DiscardEmptyBoxesOnRelease(); } catch { } }   // never lets the save fail
+        // Audit 20.10: if a text flush throws (e.g. disposed COM RichEdit pointer),
+        // log it once to crash.log but STILL save the library so an exit or close
+        // never discards the user's unsaved notes. If one box throws, the rest of the
+        // page still flushes; when saving outside close/shutdown, tell the user once per page.
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = true;
+        TextFlushSafety.FlushAndSave(
+            () => Surface.FlushTexts(releasing),
+            () => LibraryStore.Save(_library),
+            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
+            ok => flushOk = ok);
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+        // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
+        // save shows ONLY the write error (never "Everything else was saved.") without counting the
+        // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
+        // the hold in _statusQueue instead of being overwritten unseen.
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice);
         // A save that had to repair the model, or could not serialise it, says so
         // here, on the UI thread, in the same breath - not up to 20 s later when
         // the sync timer polls, which a close would never reach. SaveNow also runs
@@ -2408,12 +2499,105 @@ public sealed partial class MainWindow : Window
         try { ReportStorageProblems(); } catch { }
     }
 
+    private void NotifyTextFlushOutcome(Guid pageId, bool flushSucceeded, bool allowNotice)
+    {
+        bool writeErrorActive = LibraryStore.WriteError != null;
+        bool shouldNotify = _textFlushNotice.RecordOutcome(
+            pageId, flushSucceeded, allowNotice && !_closingOrSessionEnd, writeErrorActive);
+        if (flushSucceeded)
+        {
+            TextFlushNoticePolicy.DispatchNotice(
+                DispatcherQueue.HasThreadAccess,
+                () => _closingOrSessionEnd,
+                () =>
+                {
+                    var next = _statusQueue.ReleaseHoldForPage(pageId, DateTime.UtcNow, _closingOrSessionEnd);
+                    if (next != null) DisplayQueuedStatusEntry(next);
+                },
+                work => DispatcherQueue.TryEnqueue(() => work()));
+            return;
+        }
+        if (!shouldNotify) return;
+        TextFlushNoticePolicy.DispatchNotice(
+            DispatcherQueue.HasThreadAccess,
+            () => _closingOrSessionEnd,
+            () =>
+            {
+                if (LibraryStore.WriteError != null)
+                {
+                    _textFlushNotice.UntellPage(pageId);
+                    return;
+                }
+                var now = DateTime.UtcNow;
+                var entry = new StatusEntry(
+                    Loc.T(TextFlushNoticePolicy.MessageKey),
+                    StatusSeverity.Serious,
+                    Kind: StatusEntryKind.TextFlushFailed,
+                    PageId: pageId);
+                var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+                if (res.Outcome == StatusSubmitOutcome.ShownNow && res.ToShow != null)
+                {
+                    if (DisplayStatusEntry(res.ToShow))
+                        _textFlushNotice.RecordNoticeShown(pageId, now);
+                    else
+                    {
+                        _statusQueue.DismissCurrent();
+                        _textFlushNotice.UntellPage(pageId);
+                    }
+                }
+                else if (res.Outcome == StatusSubmitOutcome.Dropped)
+                {
+                    _textFlushNotice.UntellPage(pageId);
+                }
+            },
+            work => DispatcherQueue.TryEnqueue(() => work()));
+    }
+
+    private void NotifyTextFlushStopped(Guid pageId)
+    {
+        if (!_textFlushNotice.RecordStopped(!_closingOrSessionEnd)) return;
+        TextFlushNoticePolicy.DispatchNotice(
+            DispatcherQueue.HasThreadAccess,
+            () => _closingOrSessionEnd,
+            () =>
+            {
+                var now = DateTime.UtcNow;
+                var entry = new StatusEntry(
+                    Loc.T(TextFlushNoticePolicy.StoppedMessageKey),
+                    StatusSeverity.Serious,
+                    Kind: StatusEntryKind.TextFlushStopped,
+                    PageId: pageId);
+                var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+                if (res.Outcome == StatusSubmitOutcome.ShownNow && res.ToShow != null)
+                {
+                    if (DisplayStatusEntry(res.ToShow))
+                        _textFlushNotice.RecordStoppedShown(pageId, now);
+                    else
+                        _statusQueue.DismissCurrent();
+                }
+            },
+            work => DispatcherQueue.TryEnqueue(() => work()));
+    }
+
+    private bool TryFlushSurfaceTexts(string context, bool releasing = false, bool notify = true, bool stopOnFail = false)
+    {
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        return TextFlushSafety.TryFlush(
+            () => Surface.FlushTexts(releasing),
+            ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed ({context}): {ex.GetType().Name}: {ex.Message}"),
+            notify ? ok =>
+            {
+                if (!ok && stopOnFail) NotifyTextFlushStopped(pageId);
+                else NotifyTextFlushOutcome(pageId, ok, allowNotice: true);
+            } : null);
+    }
+
     /// <summary>A soft delete that could not be filed in the trash is ABORTED,
     /// not committed — say so, rather than leaving the user thinking it worked.</summary>
     private void ReportDeleteFailed(string name)
     {
-        ShowStatus($"“{name}” was NOT deleted: the trash could not be written " +
-                   $"({LibraryStore.TrashError ?? "unknown error"}). Nothing was removed.");
+        ShowProblem($"“{name}” was NOT deleted: the trash could not be written " +
+                    $"({LibraryStore.TrashError ?? "unknown error"}). Nothing was removed.");
     }
 
     // Saving happens on a worker thread, so failures are reported by polling
@@ -2424,9 +2608,10 @@ public sealed partial class MainWindow : Window
     private void ReportStorageProblems()
     {
         // The save repaired invalid numbers in the model (or loaded a library that
-        // carried them). It still saved, so this is information, not an error.
+        // carried them). Latch ONLY if the line was shown or queued (never dropped).
         var rn = LibraryStore.RepairNotice;
-        if (rn != null && rn != _shownRepair) { _shownRepair = rn; ShowStatus(rn.Replace("\n", " ")); }
+        if (rn != null && rn != _shownRepair && ShowProblem(rn.Replace("\n", " ")))
+            _shownRepair = rn;
         var we = LibraryStore.WriteError;
         if (we != null)
         {
@@ -2434,43 +2619,149 @@ public sealed partial class MainWindow : Window
             // Announcing it once would let the status bar fade after a few seconds
             // and leave the app looking healthy for the rest of the session, so
             // the warning is repeated for as long as the condition lasts.
-            if (we != _shownWriteError ||
-                DateTime.UtcNow - _shownWriteErrorAt > TimeSpan.FromSeconds(60))
+            if ((we != _shownWriteError ||
+                 DateTime.UtcNow - _shownWriteErrorAt > TimeSpan.FromSeconds(60)) &&
+                ShowWriteError(we.Replace("\n", " ")))
             {
                 _shownWriteError = we;
                 _shownWriteErrorAt = DateTime.UtcNow;
-                ShowStatus(we.Replace("\n", " "));
             }
             return;
         }
         _shownWriteError = null;
         var cw = LibraryStore.ConflictWarning;
-        if (cw != null && cw != _shownConflict) { _shownConflict = cw; ShowStatus(cw.Replace("\n", " ")); }
+        if (cw != null && cw != _shownConflict && ShowProblem(cw.Replace("\n", " ")))
+            _shownConflict = cw;
     }
 
-    private void ShowStatus(string message) => ShowStatus(message, null, null);
+    private void ShowStatus(string message) => SubmitStatusEntry(new StatusEntry(message, StatusSeverity.Ordinary, Kind: StatusEntryKind.Ordinary));
 
     // §58.11 R1: the status line's one optional action, and the message it
     // belongs to. Replaced by the next message, cleared when the line fades.
     private Action? _statusAction;
 
-    /// <summary>The status line, optionally with ONE action beside the message
-    /// (§58.11 R1: "Show it" after a creation the hidden active layer
-    /// refused). A message with an action stays up for 6 s rather than 3, so
-    /// there is time to reach the button; any later message replaces both.</summary>
-    private void ShowStatus(string message, string? actionLabel, Action? action)
+    /// <summary>Audit 20.10 round 4a (R3): a serious status line (failure, refusal,
+    /// or warning about the user's data), optionally with ONE action beside the message
+    /// (§58.11 R1: "Show it" stays up for 6 s). Waits in FIFO order behind any active
+    /// hold rather than being dropped. Returns true if shown or guaranteed to be shown.</summary>
+    private bool ShowProblem(string message, string? actionLabel = null, Action? action = null) =>
+        SubmitStatusEntry(new StatusEntry(message, StatusSeverity.Serious, actionLabel, action, StatusEntryKind.Serious));
+
+    /// <summary>Audit 20.10 round 4a (R4): reports <c>LibraryStore.WriteError</c>. If
+    /// <c>Status.TextFlushFailed</c> ("Everything else was saved.") is currently on screen,
+    /// replaces it at once and untells that page.</summary>
+    private bool ShowWriteError(string message) =>
+        SubmitStatusEntry(new StatusEntry(message, StatusSeverity.Serious, Kind: StatusEntryKind.WriteError));
+
+    private bool SubmitStatusEntry(StatusEntry entry)
+    {
+        var now = DateTime.UtcNow;
+        var res = _statusQueue.Submit(entry, now, _closingOrSessionEnd);
+        foreach (var invalidatedPage in res.InvalidatedPageIds)
+            _textFlushNotice.UntellPage(invalidatedPage);
+        if (entry.Kind == StatusEntryKind.WriteError)
+            _textFlushNotice.OnWriteErrorDetected(now);
+        if (res.Outcome == StatusSubmitOutcome.Dropped) return false;
+        if (res.Outcome == StatusSubmitOutcome.Queued) return true;
+        if (res.ToShow == null) return false;
+        if (!DisplayStatusEntry(res.ToShow))
+        {
+            _statusQueue.DismissCurrent();
+            return false;
+        }
+        return true;
+    }
+
+    private bool DisplayQueuedStatusEntry(StatusEntry? next)
+    {
+        while (next != null)
+        {
+            if (next.Kind == StatusEntryKind.TextFlushFailed && LibraryStore.WriteError != null)
+            {
+                _textFlushNotice.UntellPage(next.PageId);
+                next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
+                continue;
+            }
+            if (DisplayStatusEntry(next))
+            {
+                if (next.Kind == StatusEntryKind.TextFlushFailed)
+                    _textFlushNotice.RecordNoticeShown(next.PageId, DateTime.UtcNow);
+                else if (next.Kind == StatusEntryKind.TextFlushStopped)
+                    _textFlushNotice.RecordStoppedShown(next.PageId, DateTime.UtcNow);
+                return true;
+            }
+            if (next.Kind == StatusEntryKind.TextFlushFailed)
+                _textFlushNotice.UntellPage(next.PageId);
+            next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
+        }
+        return false;
+    }
+
+    private bool DisplayStatusEntry(StatusEntry entry)
+    {
+        try
+        {
+            ShowStatusCore(entry.Message, entry.ActionLabel, entry.Action, entry.Duration);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void ShowStatusCore(string message, string? actionLabel, Action? action, TimeSpan? duration = null)
     {
         StatusText.Text = message;
         bool withAction = action != null && !string.IsNullOrEmpty(actionLabel);
         _statusAction = withAction ? action : null;
-        StatusAction.Content = withAction ? actionLabel : null;
+        // §59.1: the label is a TextBlock with its OWN foreground rather than a
+        // string. A string content takes the HyperlinkButton template's
+        // theme-resource foreground, which changes per visual state and was
+        // measured at 1.77:1 on screen; an explicit Foreground on the TextBlock
+        // outranks the inherited one in every state. The automation name is set
+        // explicitly so UIA still reads "Show it".
+        StatusAction.Content = withAction ? new TextBlock { Text = actionLabel } : null;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(StatusAction, withAction ? actionLabel : "");
         StatusAction.Visibility = withAction ? Visibility.Visible : Visibility.Collapsed;
+        PaintStatusLine();
         // slide-fade entrance instead of an instant text swap (#anim-roadmap)
-        if (StatusText.Visibility != Visibility.Visible || StatusText.Opacity < 0.99)
-            FadeIn(StatusText, 150, pop: false, slideY: 10);
+        if (StatusPlate.Visibility != Visibility.Visible || StatusPlate.Opacity < 0.99)
+            FadeIn(StatusPlate, 150, pop: false, slideY: 10);
         _statusTimer.Stop();
-        _statusTimer.Interval = TimeSpan.FromSeconds(withAction ? 6 : 3);
+        _statusTimer.Interval = duration ?? TimeSpan.FromSeconds(withAction ? 6 : 3);
         _statusTimer.Start();
+    }
+
+    /// <summary>§59.1 (TODO 8.19): EVERY COLOUR ON THE STATUS LINE, RESOLVED
+    /// AGAINST THE PLATE IT IS DRAWN ON.
+    ///
+    /// <para>The plate is <see cref="PageTheme.StatusPlate"/> (the page-derived
+    /// panel fill), the words <see cref="PageTheme.StatusInk"/> and the action
+    /// <see cref="PageTheme.StatusAction"/> - both judged against that plate
+    /// and held to 4.5:1 by <c>tools/PanelProof</c> section 12 over every
+    /// shipped paper, both app themes and every accent preset. Nothing here
+    /// reads the app theme: the old <c>{ThemeResource InkBrush}</c> is what put
+    /// #F4F2EC on a #FAF9F5 page.</para>
+    ///
+    /// <para>The element theme follows the PLATE, so the HyperlinkButton's own
+    /// pointer-over fill is the one <see cref="PageTheme.HoverOver"/> assumed
+    /// when the action colour was resolved.</para>
+    ///
+    /// <para>Run on every message (so a changed accent is always current) and on
+    /// <see cref="PageTheme.Changed"/> (a page turn under a message that is
+    /// still up).</para></summary>
+    private void PaintStatusLine()
+    {
+        try
+        {
+            StatusPlateFill.Background = new SolidColorBrush(PageTheme.StatusPlate);
+            StatusText.Foreground = new SolidColorBrush(PageTheme.StatusInk);
+            if (StatusAction.Content is TextBlock label)
+                label.Foreground = new SolidColorBrush(PageTheme.StatusAction);
+            StatusPlate.RequestedTheme = PageTheme.PanelIsDark ? ElementTheme.Dark : ElementTheme.Light;
+        }
+        catch { }
     }
 
     private void StatusAction_Click(object sender, RoutedEventArgs e)
@@ -2478,7 +2769,13 @@ public sealed partial class MainWindow : Window
         var act = _statusAction;
         _statusAction = null;
         StatusAction.Visibility = Visibility.Collapsed;
+        _statusQueue.DismissCurrent();
         act?.Invoke();
+        if (!_statusQueue.HasCurrent)
+        {
+            var next = _statusQueue.OnTimerElapsed(DateTime.UtcNow, _closingOrSessionEnd);
+            if (next != null) DisplayQueuedStatusEntry(next);
+        }
     }
 
     // =======================================================================
@@ -3107,7 +3404,107 @@ public sealed partial class MainWindow : Window
         try { ShowWindowNative(WinRT.Interop.WindowNative.GetWindowHandle(this), SW_MINIMIZE); } catch { }
     }
 
-    private void WinClose_Click(object sender, RoutedEventArgs e) => Close();
+    private async void WinClose_Click(object sender, RoutedEventArgs e) => await RequestWindowCloseAsync();
+
+    // ---- Audit 20.10 round 4b (L1 / L2 / L3): leave-page & close-window gates ----
+
+    private void CompleteWindowClose()
+    {
+        _allowCloseWithoutPrompt = true;
+        Close();
+    }
+
+    private async Task<bool?> TryShowTextFlushPromptAsync(string titleKey, string bodyKey, string stayKey, string proceedKey)
+    {
+        try
+        {
+            var xamlRoot = RootGrid?.XamlRoot;
+            if (xamlRoot == null) return null;
+            var dlg = new ContentDialog
+            {
+                Title = Loc.T(titleKey),
+                Content = new TextBlock
+                {
+                    Text = Loc.T(bodyKey),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 440,
+                },
+                PrimaryButtonText = Loc.T(proceedKey),
+                CloseButtonText = Loc.T(stayKey),
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = xamlRoot,
+            };
+            var res = await dlg.ShowAsync();
+            if (_closingOrSessionEnd || _sessionEnding) return null;
+            return res == ContentDialogResult.Primary;
+        }
+        catch
+        {
+            // Another ContentDialog is already open, or XamlRoot cannot host a dialog -> STAY.
+            return null;
+        }
+    }
+
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_allowCloseWithoutPrompt) return;
+        bool isSessionEnd = _closingOrSessionEnd || _sessionEnding;
+        bool hasCurrentPage = _libraryReady && _curPage != null;
+        if (PageLeaveClosePolicy.DecideCloseWindow(hasCurrentPage, flushOk: false, isSessionEnd) == CloseWindowDecision.Proceed)
+            return;
+        if (_leaveOrCloseDialogOpen)
+        {
+            args.Cancel = true;
+            return;
+        }
+        bool flushOk = TryFlushSurfaceTexts("close window", releasing: false, notify: false);
+        if (PageLeaveClosePolicy.DecideCloseWindow(hasCurrentPage, flushOk, isSessionEnd) == CloseWindowDecision.Proceed)
+        {
+            _allowCloseWithoutPrompt = true;
+            return;
+        }
+        args.Cancel = true;
+        _ = AskCloseAfterCancelAsync();
+    }
+
+    private Task<bool> AskCloseAfterCancelAsync()
+    {
+        return PageLeaveClosePolicy.GateCloseWindowAsync(
+            hasCurrentPage: _libraryReady && _curPage != null,
+            isSessionEnd: _closingOrSessionEnd || _sessionEnding,
+            tryCheckFlush: () => false,
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.CloseTitleKey,
+                PageLeaveClosePolicy.CloseBodyKey,
+                PageLeaveClosePolicy.CloseStayKey,
+                PageLeaveClosePolicy.CloseGoKey),
+            performClose: CompleteWindowClose,
+            onStay: () => Surface.FocusUnflushableTextBox());
+    }
+
+    private Task<bool> RequestWindowCloseAsync()
+    {
+        if (_allowCloseWithoutPrompt)
+        {
+            Close();
+            return Task.FromResult(true);
+        }
+        return PageLeaveClosePolicy.GateCloseWindowAsync(
+            hasCurrentPage: _libraryReady && _curPage != null,
+            isSessionEnd: _closingOrSessionEnd || _sessionEnding,
+            tryCheckFlush: () => TryFlushSurfaceTexts("close window", releasing: false, notify: false),
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.CloseTitleKey,
+                PageLeaveClosePolicy.CloseBodyKey,
+                PageLeaveClosePolicy.CloseStayKey,
+                PageLeaveClosePolicy.CloseGoKey),
+            performClose: CompleteWindowClose,
+            onStay: () => Surface.FocusUnflushableTextBox());
+    }
 
     private void ApplyTitleBarColors(bool dark)
     {
@@ -3147,6 +3544,44 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         ScheduleSave();
         ShowStatus(_library.Theme == "Dark" ? "Dark mode on." : "Light mode on.");
+    }
+
+    // =======================================================================
+    // §60.8: THE MENU TRIANGLE on every square XAML button that opens a
+    // dropdown. One statement per site, so tools/MenuMarkProof can pin each by
+    // name and COUNT them against the flyout-owning buttons in MainWindow.xaml
+    // (it fails on one that is neither here nor excluded with a reason). The two
+    // code-built bars (ChromeBars' AI and Import) and Settings' page-size
+    // ellipsis draw theirs where they build the button. Not here, with the
+    // reason: ZoomBtn (a DropDownButton - wide, with its own chevron), the
+    // gallery's text buttons (GallerySaveBtn "Save...", CalcConstBtn "Const").
+    // The colour is the shell's (ShellPlate / ShellInk) because these buttons
+    // stand on the shell's glass (CardBrush, whose real colour is PageTheme.ShellPlate -
+    // the screen run measured the triangle against PageTheme.Surface and it was
+    // 1.96:1 and, under ThemeSource Page, 8.8:1); the accent "+" stands on the accent.
+    // Whether a button carries one is decided on its MEASURED size by MenuMarkModel,
+    // on every layout, so touch mode's 44 x 42 keeps the mark; since the screen run
+    // (orchestrator default 12) every button that opens a menu carries it unless it
+    // is round, which takes in Search, Order, Highlight, the gallery buttons and the +.
+    // =======================================================================
+    private static (Color Plate, Color Ink) ShellGrounds() => (PageTheme.ShellPlate(PageTheme.IsDark), PageTheme.ShellInk(PageTheme.IsDark));
+    private static (Color Plate, Color Ink) AccentGrounds() => (PageTheme.Accent, Colors.White);
+
+    private void AttachMenuMarks()
+    {
+        MenuMark.Attach(TopBarAppMenuBtn, ShellGrounds);
+        MenuMark.Attach(ShapeBtn, ShellGrounds);
+        MenuMark.Attach(BtnAi, ShellGrounds);
+        MenuMark.Attach(PageSettingsBtn, ShellGrounds);
+        MenuMark.Attach(ExportBtn, ShellGrounds);
+        MenuMark.Attach(TextColourBtn, ShellGrounds);
+        MenuMark.Attach(HighlightBtn, ShellGrounds);
+        MenuMark.Attach(SymbolBtn, ShellGrounds);
+        MenuMark.Attach(SearchBtn, ShellGrounds);
+        MenuMark.Attach(OrderBtn, ShellGrounds);
+        MenuMark.Attach(AddMenuBtn, AccentGrounds);
+        MenuMark.Attach(GalleryAppMenuBtn, ShellGrounds);
+        MenuMark.Attach(GallerySearchBtn, ShellGrounds);
     }
 
     // =======================================================================
@@ -3195,6 +3630,7 @@ public sealed partial class MainWindow : Window
                 break;
         }
         PenRow.RenderTransform = null;
+        PenTrayApply(dock);   // [tray]
     }
 
     private void SetShowBtn(HorizontalAlignment h, VerticalAlignment v, Thickness m)
@@ -3227,15 +3663,10 @@ public sealed partial class MainWindow : Window
     // =======================================================================
     private void SeedPens()
     {
-        OilBrush.SeedOilPreset(_library);   // one-time; reaches existing libraries too
-        if (_library.Pens.Count > 0) return;
-        _library.Pens.AddRange(new[]
-        {
-            new PenPreset { Name = "Ink",          Pen = PenType.Standard,    Color = "#141413", Size = 3.5f, Sens = 1f },
-            new PenPreset { Name = "Sky note",     Pen = PenType.Standard,    Color = "#6A9BCC", Size = 3.5f, Sens = 1f },
-            new PenPreset { Name = "Red fountain", Pen = PenType.Fountain,    Color = "#D32F2F", Size = 5f,   Sens = 1.4f },
-            new PenPreset { Name = "Marker",       Pen = PenType.Highlighter, Color = "#FBC02D", Size = 6f,   Sens = 1f }
-        });
+        // round 10 (59.68): the first-run pens FIRST (Ink is Pens[0] and is what launch selects), then the
+        // one-time Oil seed that reaches existing libraries; before this the Oil seed ran first, made the
+        // count 1, and a fresh library never got the first-run pens and started on Oil
+        PenSeeding.Seed(_library);
     }
 
     // Original vector silhouettes for every pen type (#15-batch2) — no more
@@ -3335,6 +3766,7 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, TranslateTransform> _toolLifts = new();
     private void RefreshPenSelection()
     {
+        if (PenTrayRefresh()) return;   // [tray]
         bool penMode = Surface.Tool == ToolType.Pen;
         foreach (var kv in _penLifts)
             kv.Value.Y = (penMode && kv.Key == _activePresetId) ? -8 : 0;
@@ -3369,6 +3801,7 @@ public sealed partial class MainWindow : Window
 
     private void BuildPenStrip()
     {
+        if (PenTrayBuild()) return;   // [tray]
         PresetPanel.Children.Clear();
         // 17.21: the eraser chip is ToolOrder[0] and stays exactly where it has
         // always been - first cell, immediately before the shelf. It is not
@@ -3993,7 +4426,7 @@ public sealed partial class MainWindow : Window
             {
                 if (_library.Pens.Count <= 1)
                 {
-                    ShowStatus("Keep at least one pen — add another first.");
+                    ShowProblem("Keep at least one pen — add another first.");
                     return;
                 }
                 fly.Hide();
@@ -4266,6 +4699,7 @@ public sealed partial class MainWindow : Window
         object? item = args.InvokedItem;
         if (item is TreeViewNode node) item = node.Content;
         if (item == null) return;
+        var prevSel = _selNode;
         _selNode = FindNode(item);
 
         if (item is NotePage page)
@@ -4273,10 +4707,23 @@ public sealed partial class MainWindow : Window
             var (nb, sec) = FindContext(page);
             if (nb != null && sec != null)
             {
-                if (!await EnsureUnlockedAsync(nb)) return; // password gate (#23)
-                SwitchToPage(nb, sec, page);
+                if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+                    return;
+                if (!await EnsureUnlockedAsync(nb))
+                {
+                    RestoreTreeSelection(prevSel);
+                    return;
+                }
+                if (await SwitchToPageUserAsync(nb, sec, page) == LeavePageResult.Stay)
+                    RestoreTreeSelection(prevSel);
             }
         }
+    }
+
+    private void RestoreTreeSelection(TreeViewNode? prevSel)
+    {
+        _selNode = prevSel;
+        try { NotebookTree.SelectedNode = prevSel; } catch { }
     }
 
     // ---- password locking (#23) ----
@@ -4307,7 +4754,7 @@ public sealed partial class MainWindow : Window
         var pw = await PromptPasswordAsync($"“{nb.Name}” is locked");
         if (pw == null) return false;
         if (HashPw(pw) == nb.PasswordHash) { _unlockedNotebooks.Add(nb.Id); return true; }
-        ShowStatus("Incorrect password.");
+        ShowProblem("Incorrect password.");
         return false;
     }
 
@@ -4334,7 +4781,7 @@ public sealed partial class MainWindow : Window
                 ScheduleSave();
                 ShowStatus($"“{nb.Name}” is unlocked.");
             }
-            else ShowStatus("Incorrect password.");
+            else ShowProblem("Incorrect password.");
         }
     }
 
@@ -4395,7 +4842,7 @@ public sealed partial class MainWindow : Window
         var (nb, sec, pg) = FindPageById(_library.LastPageId);
         if (pg != null && nb!.PasswordHash == null)
         {
-            SwitchToPage(nb, sec!, pg);
+            SwitchToPageInternal(nb, sec!, pg);
             return;
         }
         foreach (var n in _library.Notebooks)
@@ -4405,7 +4852,7 @@ public sealed partial class MainWindow : Window
             var s = n.Sections[0];
             if (s.Pages.Count == 0) s.Pages.Add(NewPage("Page 1"));
             BuildTree();
-            SwitchToPage(n, s, s.Pages[0]);
+            SwitchToPageInternal(n, s, s.Pages[0]);
             return;
         }
         OpenFirstPage();
@@ -4429,11 +4876,60 @@ public sealed partial class MainWindow : Window
         if (sec.Pages.Count == 0)
             sec.Pages.Add(NewPage("Page 1"));
         if (seeded) BuildTree();   // the tree was built before the notebook existed
-        SwitchToPage(nb, sec, sec.Pages[0]);
+        SwitchToPageInternal(nb, sec, sec.Pages[0]);
     }
 
-    private void SwitchToPage(Notebook nb, Section sec, NotePage page)
+    private bool ContainsCurrentPage(object? target)
     {
+        if (_curPage == null || target == null) return false;
+        return target switch
+        {
+            NotePage pg => ReferenceEquals(pg, _curPage),
+            Section sec => sec.Pages.Contains(_curPage),
+            Notebook nb => nb.Sections.Any(s => s.Pages.Contains(_curPage)),
+            _ => false,
+        };
+    }
+
+    private Task<LeavePageResult> GateLeaveCurrentPageAsync(Guid targetPageId)
+    {
+        return PageLeaveClosePolicy.GateLeavePageAsync(
+            currentPageId: _curPage?.Id ?? Guid.Empty,
+            targetPageId: targetPageId,
+            route: LeavePageRoute.User,
+            tryCheckFlush: () => TryFlushSurfaceTexts("leave page", releasing: false, notify: false),
+            isPromptOpen: () => _leaveOrCloseDialogOpen,
+            setPromptOpen: open => _leaveOrCloseDialogOpen = open,
+            askUser: () => TryShowTextFlushPromptAsync(
+                PageLeaveClosePolicy.LeaveTitleKey,
+                PageLeaveClosePolicy.LeaveBodyKey,
+                PageLeaveClosePolicy.LeaveStayKey,
+                PageLeaveClosePolicy.LeaveGoKey),
+            markPageTold: id => _textFlushNotice.MarkPageTold(id),
+            onStay: () =>
+            {
+                if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+                Surface.FocusUnflushableTextBox();
+            });
+    }
+
+    private async Task<bool> ConfirmLeaveForDeleteAsync(object? target)
+    {
+        if (!ContainsCurrentPage(target)) return true;
+        return await GateLeaveCurrentPageAsync(Guid.Empty) == LeavePageResult.Proceed;
+    }
+
+    private async Task<LeavePageResult> SwitchToPageUserAsync(Notebook nb, Section sec, NotePage page, Action? beforeSwitch = null)
+    {
+        var gate = await GateLeaveCurrentPageAsync(page.Id);
+        if (gate != LeavePageResult.Proceed) return gate;
+        beforeSwitch?.Invoke();
+        return SwitchToPageInternal(nb, sec, page) ? LeavePageResult.Proceed : LeavePageResult.Stay;
+    }
+
+    private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)
+    {
+        if (_leaveOrCloseDialogOpen) return false;
         if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); ScheduleSave(); }
         bool pageChanged = !ReferenceEquals(_curPage, page);
         // §56: LoadPage below tears every live text box down, so this flush is a
@@ -4442,6 +4938,8 @@ public sealed partial class MainWindow : Window
         // cannot do it: by then _page is the NEW page and the old boxes have no
         // model to write to.)
         if (_curPage != null) SaveNow(releasing: true);
+        // Round 4c: the "Leave anyway" token (MarkPageTold) is good for THIS departure save only.
+        _textFlushNotice.ClearDepartureTokens();
         _curNb = nb;
         _curSec = sec;
         _curPage = page;
@@ -4494,6 +4992,7 @@ public sealed partial class MainWindow : Window
         UpdateFormatBarVisibility();
         ExpandCurrentInTree();
         SyncAudioPlaybackStateForCurrentPage();
+        return true;
     }
 
     private async Task<string?> PromptAsync(string title, string initial)
@@ -4532,6 +5031,7 @@ public sealed partial class MainWindow : Window
     {
         var name = await PromptAsync("New notebook", $"Notebook {_library.Notebooks.Count + 1}");
         if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
         var nb = new Notebook { Name = name };
         var sec = new Section { Name = "Section 1" };
         var pg = NewPage("Page 1");
@@ -4539,7 +5039,7 @@ public sealed partial class MainWindow : Window
         nb.Sections.Add(sec);
         _library.Notebooks.Add(nb);
         BuildTree();
-        SwitchToPage(nb, sec, pg);
+        SwitchToPageInternal(nb, sec, pg);
         ScheduleSave();
     }
 
@@ -4549,12 +5049,13 @@ public sealed partial class MainWindow : Window
         if (nb == null) { ShowStatus("Select a notebook first."); return; }
         var name = await PromptAsync("New section", $"Section {nb.Sections.Count + 1}");
         if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
         var sec = new Section { Name = name };
         var pg = NewPage("Page 1");
         sec.Pages.Add(pg);
         nb.Sections.Add(sec);
         BuildTree();
-        SwitchToPage(nb, sec, pg);
+        SwitchToPageInternal(nb, sec, pg);
         ScheduleSave();
     }
 
@@ -4564,10 +5065,11 @@ public sealed partial class MainWindow : Window
         if (nb == null || sec == null) { ShowStatus("Select a section (or a page in it) first."); return; }
         var name = await PromptAsync("New page", $"Page {sec.Pages.Count + 1}");
         if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
         var pg = NewPage(name);
         sec.Pages.Add(pg);
         BuildTree();
-        SwitchToPage(nb, sec, pg);
+        SwitchToPageInternal(nb, sec, pg);
         ScheduleSave();
     }
 
@@ -4628,11 +5130,13 @@ public sealed partial class MainWindow : Window
         {
             case Notebook nb:
                 if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
+                if (!await ConfirmLeaveForDeleteAsync(nb)) return;
                 if (!LibraryStore.DeleteNotebook(_library, nb)) { ReportDeleteFailed(nb.Name); return; }
                 break;
             case Section sec:
             {
                 if (!await ConfirmAsync($"Move section “{sec.Name}” and all its pages to the trash?")) return;
+                if (!await ConfirmLeaveForDeleteAsync(sec)) return;
                 var owner = _library.Notebooks.FirstOrDefault(n => n.Sections.Contains(sec));
                 if (owner != null && !LibraryStore.DeleteSection(_library, owner, sec))
                 { ReportDeleteFailed(sec.Name); return; }
@@ -4641,6 +5145,7 @@ public sealed partial class MainWindow : Window
             case NotePage pg:
             {
                 if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
+                if (!await ConfirmLeaveForDeleteAsync(pg)) return;
                 var (nb2, sec2) = FindContext(pg);
                 if (nb2 != null && sec2 != null && !LibraryStore.DeletePage(_library, nb2, sec2, pg))
                 { ReportDeleteFailed(pg.Name); return; }
@@ -4899,9 +5404,24 @@ public sealed partial class MainWindow : Window
     private async void SearchResult_Click(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not SearchHit hit) return;
+        if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, hit.Page.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+        {
+            // the page is already open: just put the gallery and the flyout away, no reload
+            SearchBtn.Flyout?.Hide();
+            if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+            return;
+        }
         if (!await EnsureUnlockedAsync(hit.Nb)) return;
-        BuildTree();
-        SwitchToPage(hit.Nb, hit.Sec, hit.Page);
+        if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)
+        {
+            SearchBtn.Flyout?.Hide();   // Stay: the gallery close already happened in onStay
+            return;
+        }
+
+        // the search flyout is anchored to the gallery's button when the gallery is up: put both away
+        // BEFORE the jump so the page is on screen when it centres
+        SearchBtn.Flyout?.Hide();
+        if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
 
         // jump to the exact spot the text was found (#46)
         try
@@ -5026,7 +5546,7 @@ public sealed partial class MainWindow : Window
             var bounds = Surface.SelectionBoundsWorld;
             ShowStatus("Reading your handwriting…");
             var text = await RecognizeStrokesAsync(strokes);
-            if (string.IsNullOrWhiteSpace(text)) { ShowStatus("Couldn't read that handwriting — try selecting a full word or line."); return; }
+            if (string.IsNullOrWhiteSpace(text)) { ShowProblem("Couldn't read that handwriting — try selecting a full word or line."); return; }
 
             if (math)
             {
@@ -5040,11 +5560,7 @@ public sealed partial class MainWindow : Window
             // been hidden meanwhile. Never delete the handwriting and then have
             // the text refused.
             if (!Surface.CanCreateOnActiveLayer()) return;
-            if (!Surface.DeleteSelection())
-            {
-                if (Surface.SelectionLocked) ShowStatus("The selection is locked");
-                return;
-            }
+            if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem("The selection is locked"); return; }   // undoable; Audit 20.10: stop on failed flush
             double x = bounds.IsEmpty ? 100 : bounds.X;
             double y = bounds.IsEmpty ? 100 : bounds.Y;
             double w = bounds.IsEmpty ? 320 : Math.Max(220, bounds.Width + 60);
@@ -5054,7 +5570,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowStatus("Convert failed: " + ex.Message);
+            ShowProblem("Convert failed: " + ex.Message);
         }
     }
 
@@ -5086,30 +5602,11 @@ public sealed partial class MainWindow : Window
                "\\f0\\cf1\\fs" + halfPts + " " + body + "}";
     }
 
-    private static string RtfToText(string rtf)
-    {
-        if (string.IsNullOrEmpty(rtf)) return "";
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{' || c == '}') continue;
-            if (c == '\\')
-            {
-                // skip a control word and an optional trailing space
-                i++;
-                while (i < rtf.Length && (char.IsLetter(rtf[i]))) i++;
-                if (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i])))
-                    while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                if (i < rtf.Length && rtf[i] != ' ') i--; // step back if not the trailing space
-                sb.Append(' ');
-                continue;
-            }
-            if (c is '\r' or '\n') { sb.Append(' '); continue; }
-            sb.Append(c);
-        }
-        return sb.ToString();
-    }
+    // §59.5 (TODO 8.22): search, the Markdown export and the AI page context.
+    // This was the gallery card's leaky walker a second time - it kept the font
+    // names, colour-table semicolons and generator string of every box - so it
+    // now reads the RTF the same way the card does.
+    private static string RtfToText(string rtf) => RtfPlainText.Extract(rtf);
 
     // =======================================================================
     // Notebook gallery (#16)
@@ -5157,6 +5654,18 @@ public sealed partial class MainWindow : Window
         BtnSidebar.Visibility = Visibility.Visible;
         BtnSettings.Visibility = Visibility.Collapsed;
         CrumbText.Visibility = Visibility.Visible;
+        RefreshOpenPageChrome();
+    }
+
+    // Round 4c (suspect d): a click on the open page no longer reloads it, so a notebook renamed or
+    // recoloured in the gallery is no longer refreshed by that reload. Refresh the crumb text and the
+    // notebook accent here, WITHOUT reloading the page (nothing on the canvas is touched).
+    private void RefreshOpenPageChrome()
+    {
+        if (_curPage == null) return;
+        RefreshCrumb();
+        if (_library.AccentFollow == "Notebook" && _curNb != null)
+            try { ApplyAccentLive(ColorUtil.Parse(_curNb.Color)); } catch { }
     }
 
     private void CloseGallery_Click(object sender, RoutedEventArgs e) => CloseGallery();
@@ -5517,9 +6026,11 @@ public sealed partial class MainWindow : Window
         {
             if (!await EnsureUnlockedAsync(nb)) return;
             var from = BoundsInCanvas(card);
-            OpenNotebook(nb);
+            var res = await OpenNotebookAsync(nb);
+            if (res == LeavePageResult.Stay) return;
             CloseGallery();
-            MorphCardToPage(from, ColorUtil.Parse(nb.Color));
+            if (res == LeavePageResult.Proceed)
+                MorphCardToPage(from, ColorUtil.Parse(nb.Color));
         };
         fly.Items.Add(openItem);
         fly.Items.Add(new MenuFlyoutSeparator());
@@ -5601,6 +6112,7 @@ public sealed partial class MainWindow : Window
         {
             if (!await EnsureUnlockedAsync(nb)) return;
             if (!await ConfirmAsync($"Move notebook “{nb.Name}” and everything inside it to the trash?")) return;
+            if (!await ConfirmLeaveForDeleteAsync(nb)) return;
             if (!LibraryStore.DeleteNotebook(_library, nb)) { ReportDeleteFailed(nb.Name); return; }
             _selNode = null;
             BuildTree();
@@ -5690,6 +6202,7 @@ public sealed partial class MainWindow : Window
             delSec.Click += async (_, _) =>
             {
                 if (!await ConfirmAsync($"Move section “{s0.Name}” and all its pages to the trash?")) return;
+                if (!await ConfirmLeaveForDeleteAsync(s0)) return;
                 if (!LibraryStore.DeleteSection(_library, nb, s0)) { ReportDeleteFailed(s0.Name); return; }
                 ScheduleSave(); BuildTree();
                 if (_curPage != null && FindContext(_curPage).Item1 == null) OpenFirstPage();
@@ -5778,14 +6291,15 @@ public sealed partial class MainWindow : Window
             ? "This page is open right now"
             : "Open this page · right-click to rename or delete");
 
-        chip.Click += (_, _) =>
+        chip.Click += async (_, _) =>
         {
             // measured while the gallery is still up, then grown into the page (C3)
             var from = BoundsInCanvas(chip);
-            BuildTree();
-            SwitchToPage(nb, sec, pg);
+            var res = await SwitchToPageUserAsync(nb, sec, pg, beforeSwitch: BuildTree);
+            if (res == LeavePageResult.Stay) return;
             CloseGallery();
-            MorphCardToPage(from, ColorUtil.Parse(nb.Color));
+            if (res == LeavePageResult.Proceed)
+                MorphCardToPage(from, ColorUtil.Parse(nb.Color));
         };
 
         var fly = new MenuFlyout();
@@ -5807,6 +6321,7 @@ public sealed partial class MainWindow : Window
         del.Click += async (_, _) =>
         {
             if (!await ConfirmAsync($"Move page “{pg.Name}” to the trash?")) return;
+            if (!await ConfirmLeaveForDeleteAsync(pg)) return;
             var (delNb, _) = FindContext(pg);
             if (delNb != null && !LibraryStore.DeletePage(_library, delNb, sec, pg))
             { ReportDeleteFailed(pg.Name); return; }
@@ -5835,12 +6350,13 @@ public sealed partial class MainWindow : Window
     {
         var name = await PromptAsync("New page", $"Page {sec.Pages.Count + 1}");
         if (name == null) return;
+        if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
         var pg = NewPage(name);
         sec.Pages.Add(pg);
         BuildTree();
         ScheduleSave();
         var from = BoundsInCanvas(origin);
-        SwitchToPage(nb, sec, pg);   // creating a page means "work on it now"
+        SwitchToPageInternal(nb, sec, pg);   // creating a page means "work on it now"
         CloseGallery();
         MorphCardToPage(from, ColorUtil.Parse(nb.Color));
     }
@@ -5888,7 +6404,12 @@ public sealed partial class MainWindow : Window
                 }
             };
             var target = (nb, sec, pg);
-            chip.Click += (_, _) => { SwitchToPage(target.nb, target.sec!, target.pg); CloseGallery(); };
+            chip.Click += async (_, _) =>
+            {
+                var res = await SwitchToPageUserAsync(target.nb, target.sec!, target.pg);
+                if (res == LeavePageResult.Stay) return;
+                CloseGallery();
+            };
             row.Children.Add(chip);
         }
         if (shown == 0) return;
@@ -6113,22 +6634,34 @@ public sealed partial class MainWindow : Window
     {
         var (nb, sec, pg) = FindPageById(_library.LastPageId);
         if (pg == null) { CloseGallery(); return; }
+        if (PageLeaveClosePolicy.DecideLeavePage(_curPage?.Id ?? Guid.Empty, pg.Id, flushOk: false, LeavePageRoute.User) == LeavePageDecision.Nothing)
+        {
+            CloseGallery();
+            return;
+        }
         if (!await EnsureUnlockedAsync(nb!)) return;
         var from = BoundsInCanvas(GalleryContinueBtn);
-        BuildTree();
-        SwitchToPage(nb!, sec!, pg);
+        var res = await SwitchToPageUserAsync(nb!, sec!, pg, beforeSwitch: BuildTree);
+        if (res == LeavePageResult.Stay) return;
         CloseGallery();
-        MorphCardToPage(from, ColorUtil.Parse(nb!.Color));
+        if (res == LeavePageResult.Proceed)
+            MorphCardToPage(from, ColorUtil.Parse(nb!.Color));
     }
 
-    private void OpenNotebook(Notebook nb)
+    private async Task<LeavePageResult> OpenNotebookAsync(Notebook nb)
     {
+        var existingTarget = nb.Sections.Count > 0 && nb.Sections[0].Pages.Count > 0
+            ? nb.Sections[0].Pages[0]
+            : null;
+        var gate = await GateLeaveCurrentPageAsync(existingTarget?.Id ?? Guid.Empty);
+        if (gate != LeavePageResult.Proceed) return gate;
         if (nb.Sections.Count == 0) nb.Sections.Add(new Section { Name = "Section 1" });
         var sec = nb.Sections[0];
         if (sec.Pages.Count == 0) sec.Pages.Add(NewPage("Page 1"));
         BuildTree();
-        SwitchToPage(nb, sec, sec.Pages[0]);
+        if (!SwitchToPageInternal(nb, sec, sec.Pages[0])) return LeavePageResult.Stay;
         ScheduleSave();
+        return LeavePageResult.Proceed;
     }
 
     private async void GalleryNewNotebook_Click(object sender, RoutedEventArgs e)
@@ -6179,7 +6712,7 @@ public sealed partial class MainWindow : Window
             // The command palette swallows exceptions from the commands it runs,
             // so a failure here would otherwise be a settings button that simply
             // does nothing. Surface it instead.
-            ShowStatus("Settings could not open: " + ex.Message);
+            ShowProblem("Settings could not open: " + ex.Message);
             try
             {
                 System.IO.File.AppendAllText(
@@ -6288,6 +6821,7 @@ public sealed partial class MainWindow : Window
                     SelectTool = SelectTool,
                     Save = ScheduleSave,
                     Status = ShowStatus,
+                    StatusProblem = msg => ShowProblem(msg),
                     SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; },
                 });
                 // The dial and the pen row change the selection too, so the
@@ -6298,7 +6832,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowStatus("The Brushes panel could not open: " + ex.Message);
+            ShowProblem("The Brushes panel could not open: " + ex.Message);
             return null;
         }
     }
@@ -6375,12 +6909,18 @@ public sealed partial class MainWindow : Window
             DialDock = () => _toolWheel?.Dock ?? DialAnchor.TopLeft,
             SetDialDock = a => _toolWheel?.SetDock(a),
             DialDockChanged = cb => { if (_toolWheel != null) _toolWheel.DockChanged += cb; },
+            // §60: the dial's size, through the dial - the slider here and a
+            // two-finger pinch on the dial are two writers of one field.
+            DialScale = () => _toolWheel?.UserScale ?? DialSize.Default,
+            SetDialScale = v => _toolWheel?.SetUserScale(v),
+            DialScaleChanged = cb => { if (_toolWheel != null) _toolWheel.ScaleChanged += cb; },
             ApplyTheme = ApplyTheme,
             Save = ScheduleSave,
             TouchDraw = () => TouchDrawToggle.IsChecked == true,
             SetTouchDraw = v => { TouchDrawToggle.IsChecked = v; TouchDraw_Click(this, new RoutedEventArgs()); },
             FillLegacySettings = p => { _ = ShowSettingsDialogAsync(p); },
             Status = ShowStatus,
+            StatusProblem = msg => ShowProblem(msg),
         };
 
     // Returns true when the language changed and the dialog should be reopened.
@@ -6400,9 +6940,18 @@ public sealed partial class MainWindow : Window
         {
             var f = await PickFolderAsync();
             if (f == null) return;
-            Surface.FlushTexts();
-            LibraryStore.SetDataFolder(f, _library);
+            // Audit 20.10: if a text flush throws, log it and still save into the new folder.
+            // Healthy boxes still flush; notify once per page after the save when not closing.
+            var pageId = _curPage?.Id ?? Guid.Empty;
+            bool flushOk = true;
+            TextFlushSafety.FlushAndSave(
+                () => Surface.FlushTexts(),
+                () => LibraryStore.SetDataFolder(f, _library),
+                ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed before changing storage folder: {ex.GetType().Name}: {ex.Message}"),
+                ok => flushOk = ok);
             folderText.Text = LibraryStore.Dir;
+            NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
+            try { ReportStorageProblems(); } catch { }
             ShowStatus(Loc.T("Status.StorageUpdated"));
         };
         panel.Children.Add(changeBtn);
@@ -6984,7 +7533,7 @@ public sealed partial class MainWindow : Window
     {
         var legacyPath = System.IO.Path.Combine(LibraryStore.LegacyDir, "library.json");
         var src = LibraryStore.LoadFrom(legacyPath) ?? LibraryStore.LoadFrom(legacyPath + ".bak");
-        if (src == null) { ShowStatus("No notebooks found in the previous location."); return; }
+        if (src == null) { ShowProblem("No notebooks found in the previous location."); return; }
         int n = LibraryStore.Merge(_library, src);
         BuildTree();
         SaveNow();
@@ -6994,7 +7543,7 @@ public sealed partial class MainWindow : Window
     private void ImportFromFile(string path)
     {
         var src = LibraryStore.LoadFrom(path);
-        if (src == null) { ShowStatus("That file didn't contain any notebooks."); return; }
+        if (src == null) { ShowProblem("That file didn't contain any notebooks."); return; }
         int n = LibraryStore.Merge(_library, src);
         BuildTree();
         SaveNow();
@@ -7668,7 +8217,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ShowStatus("The History panel could not open: " + ex.Message);
+            ShowProblem("The History panel could not open: " + ex.Message);
             return null;
         }
     }
@@ -7704,8 +8253,7 @@ public sealed partial class MainWindow : Window
         }
         if (Surface.HasDeletable)
         {
-            if (!Surface.DeleteSelection() && Surface.SelectionLocked)
-                ShowStatus("The selection is locked");
+            if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem("The selection is locked"); args.Handled = true; return; }
             args.Handled = true;
         }
         else
@@ -7726,36 +8274,63 @@ public sealed partial class MainWindow : Window
         args.Handled = true;
     }
 
+    /// <summary>§59.10 (TODO 8.20, screen run 27: Ctrl+Shift+V typed "yy"): the
+    /// paste-as-plain-text key. It used to type the text itself AND the box
+    /// pasted as well. The box's own Paste event now owns the plain paste too
+    /// (<see cref="OnTextBoxPaste"/> reads the chord); this handler may also
+    /// paste, in case the box does not raise its event for this key, and the
+    /// two share one <see cref="PasteOnce"/> claim so exactly one of them
+    /// inserts, in either order. The decision is
+    /// <see cref="PasteRoute.ForPlainAccelerator"/>.</summary>
     private void PastePlainTextAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        var box = Surface.ActiveTextBox;
+        var clip = ReadClipboardShape();
+        bool fresh = TextBoxFocused && _pasteOnce.TryClaim(Environment.TickCount64);
+        switch (PasteRoute.ForPlainAccelerator(TextBoxFocused, clip, fresh))
         {
-            args.Handled = true;
-            PastePlainText();
-        }
-        else
-        {
-            args.Handled = false;
+            case PasteAction.TextIntoBox:
+                args.Handled = true;
+                _ = PasteTextIntoBoxAsync(box, clip, plain: true);
+                return;
+            case PasteAction.Swallow:
+                args.Handled = true;    // this key press already pasted
+                return;
+            default:
+                args.Handled = false;
+                return;
         }
     }
 
-    private async void PastePlainText()
+    /// <summary>The canvas menu's "Paste as plain text" (a click, one
+    /// request): through the same one inserter as every other paste, into the
+    /// box that was focused when the menu OPENED (§59.19).</summary>
+    private void PastePlainText(MenuBox? opened)
     {
-        var activeBox = Surface.ActiveTextBox;
-        if (activeBox == null) return;
-        try
-        {
-            var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
-            if (content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
-            {
-                var text = await content.GetTextAsync();
-                activeBox.Document.Selection.TypeText(text);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowStatus("Failed to paste plain text: " + ex.Message);
-        }
+        var box = ReclaimMenuBox(opened);
+        var clip = ReadClipboardShape();
+        if (PasteRoute.ForContextMenuPlain(box != null, clip) == PasteAction.TextIntoBox)
+            _ = PasteTextIntoBoxAsync(box, clip, plain: true);
+    }
+
+    /// <summary>§59.19 (older bug): the box that had the keyboard when the
+    /// canvas menu opened, and its selection. A <c>MenuFlyout</c> takes the
+    /// focus as it opens, and the box gives up being the active box on the
+    /// next tick, so by the time an item is clicked the box no longer looks
+    /// focused - the menu's Paste went to the canvas and its Paste as plain
+    /// text did nothing.</summary>
+    private sealed record MenuBox(RichEditBox Box, int Start, int End);
+
+    /// <summary>§59.19: the menu's box, focused again with its selection put
+    /// back, if it is still on the page (<see cref="PasteRoute.MenuBoxFocused"/>);
+    /// otherwise null and the canvas routes as before.</summary>
+    private RichEditBox? ReclaimMenuBox(MenuBox? opened)
+    {
+        if (!PasteRoute.MenuBoxFocused(opened != null, opened != null && Surface.IsLiveTextBox(opened.Box))) return null;
+        var box = opened!.Box;
+        try { box.Focus(FocusState.Programmatic); } catch { }
+        try { box.Document.Selection.SetRange(opened.Start, opened.End); } catch { }
+        return box;
     }
 
     // =======================================================================
@@ -7888,7 +8463,9 @@ public sealed partial class MainWindow : Window
         // it into the model BEFORE snapshotting or comparing. The old order
         // flipped the model and then flushed the editor over the top, which
         // silently discarded the flip for the box being edited.
-        try { Surface.FlushTexts(); } catch { }
+        // Audit 20.10: if the flush fails, stop BEFORE snapshotting _contrastBaseline,
+        // rewriting t.Rtf, or calling RebuildTextLayer(), so live typed text stays on screen.
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("text contrast", stopOnFail: true))) return;
 
         _contrastBaseline ??= _curPage.Texts.ToDictionary(t => t.Id, t => t.Rtf ?? "");
 
@@ -8404,6 +8981,7 @@ public sealed partial class MainWindow : Window
         _penBar?.SetVisible(conceptsBar);
         _chromeBars?.SetVisible(surfaceOn);   // the floating bars are chrome for both (V3 I)
         // slide in from the bottom edge the dock lives on, like the other bars
+        if (PenTrayFadeIn(showRow)) { } else   // [tray]
         if (showRow) FadeIn(PenRow, slideY: 24); else FadeOut(PenRow);
         if (showChip) FadeIn(PenRowShowBtn); else FadeOut(PenRowShowBtn);
         // 15.3's fold depends on whether the floating clusters are up, and this
@@ -9289,7 +9867,7 @@ public sealed partial class MainWindow : Window
         var menu = new MenuFlyout();
 
         var whole = new MenuFlyoutItem { Text = $"Whole notebook “{nb.Name}” (PDF)" };
-        whole.Click += (_, _) => ExportFromGallery(nb, null, null);
+        whole.Click += async (_, _) => await ExportFromGalleryAsync(nb, null, null);
         menu.Items.Add(whole);
         menu.Items.Add(new MenuFlyoutSeparator());
 
@@ -9298,14 +9876,14 @@ public sealed partial class MainWindow : Window
             var s = sec;
             var sub = new MenuFlyoutSubItem { Text = $"Section “{s.Name}”" };
             var secPdf = new MenuFlyoutItem { Text = "Whole section (PDF)" };
-            secPdf.Click += (_, _) => ExportFromGallery(nb, s, null);
+            secPdf.Click += async (_, _) => await ExportFromGalleryAsync(nb, s, null);
             sub.Items.Add(secPdf);
             if (s.Pages.Count > 0) sub.Items.Add(new MenuFlyoutSeparator());
             foreach (var pg in s.Pages)
             {
                 var p = pg;
                 var pageItem = new MenuFlyoutItem { Text = $"Page “{p.Name}” (PDF)" };
-                pageItem.Click += (_, _) => ExportFromGallery(nb, s, p);
+                pageItem.Click += async (_, _) => await ExportFromGalleryAsync(nb, s, p);
                 sub.Items.Add(pageItem);
             }
             menu.Items.Add(sub);
@@ -9314,12 +9892,12 @@ public sealed partial class MainWindow : Window
     }
 
     // Navigates to the chosen scope, then drives the existing export pipeline.
-    private void ExportFromGallery(Notebook nb, Section? sec, NotePage? page)
+    private async Task ExportFromGalleryAsync(Notebook nb, Section? sec, NotePage? page)
     {
         var targetSec = sec ?? nb.Sections.FirstOrDefault();
         var targetPage = page ?? targetSec?.Pages.FirstOrDefault();
         if (targetSec == null || targetPage == null) { ShowStatus("Nothing to export — this notebook has no pages."); return; }
-        SwitchToPage(nb, targetSec, targetPage);
+        if (await SwitchToPageUserAsync(nb, targetSec, targetPage) == LeavePageResult.Stay) return;
         if (page != null) ExportVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
         else if (sec != null) ExportSectionVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
         else ExportNotebookVectorPdf_Click(GallerySaveBtn, new RoutedEventArgs());
@@ -9531,7 +10109,7 @@ public sealed partial class MainWindow : Window
             else next = "☐ " + body;
             para.SetText(TextSetOptions.None, next + tail);
         }
-        catch { ShowStatus("Couldn't update the checklist here."); }
+        catch { ShowProblem("Couldn't update the checklist here."); }
         box.Focus(FocusState.Programmatic);
     }
 
@@ -9550,7 +10128,7 @@ public sealed partial class MainWindow : Window
         if (url == null) return;
         if (!url.Contains("://")) url = "https://" + url;
         try { sel.Link = "\"" + url + "\""; }
-        catch { ShowStatus("Couldn't add that link."); return; }
+        catch { ShowProblem("Couldn't add that link."); return; }
         box.Focus(FocusState.Programmatic);
         ShowStatus("Link added. Ctrl+click it to open.");
     }
@@ -9749,6 +10327,7 @@ public sealed partial class MainWindow : Window
     {
         // §58.11 R1: refuse before the dialog, not after the user has filled it.
         if (!Surface.CanCreateOnActiveLayer()) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("insert table", stopOnFail: true))) return;
         var rows = new NumberBox { Header = "Rows", Value = 3, Minimum = 1, Maximum = 20, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
         var cols = new NumberBox { Header = "Columns", Value = 3, Minimum = 1, Maximum = 12, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
         var panel = new StackPanel { Spacing = 10, Width = 260 };
@@ -9864,6 +10443,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         // §58.11 R1: a NEW equation lands on the active layer; refuse before
         // the editor opens. Editing an existing one creates nothing.
         if (existing == null && !Surface.CanCreateOnActiveLayer()) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("equation", stopOnFail: true))) return;
         string? latex = null;
         string? initial = existing?.EquationLatex;
         byte[]? webShot = null;
@@ -9964,6 +10544,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         // the built-in renderer (#roughedge — offline used to be blind)
         latex ??= await PromptLatexWithPreviewAsync(initial ?? @"x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}");
         if (string.IsNullOrWhiteSpace(latex)) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("equation", stopOnFail: true))) return;
 
         // Preferred path: crop the MathLive screenshot to the formula (#14-batch3)
         try
@@ -10017,7 +10598,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                         await System.IO.File.WriteAllBytesAsync(shotPath, outBytes);
                     }
                     if (existing != null)
-                        Surface.UpdateEquationImage(existing, shotPath, pw / s, ph / s, latex);
+                    {
+                        if (!Surface.UpdateEquationImage(existing, shotPath, pw / s, ph / s, latex))
+                            return;
+                    }
                     else if (!Surface.InsertImage(shotPath, pw / s, ph / s, latex))
                         return;   // §58.11 R1: refused; its message is up
                     ShowStatus(existing == null
@@ -10045,7 +10629,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 using (var bmp = await Microsoft.Graphics.Canvas.CanvasBitmap.LoadAsync(device, filePath))
                 {
                     if (existing != null)
-                        Surface.UpdateEquationImage(existing, filePath, bmp.Size.Width, bmp.Size.Height, latex);
+                    {
+                        if (!Surface.UpdateEquationImage(existing, filePath, bmp.Size.Width, bmp.Size.Height, latex))
+                            return;
+                    }
                     else if (!Surface.InsertImage(filePath, bmp.Size.Width, bmp.Size.Height, latex))
                         return;   // §58.11 R1: refused; its message is up
                 }
@@ -10057,7 +10644,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch { }
 
-        if (existing != null) { ShowStatus("Could not re-render the equation."); return; }
+        if (existing != null) { ShowProblem("Could not re-render the equation."); return; }
         var unicode = LatexToUnicode(latex);
         var centre = Surface.ScreenToWorld(new Point(Surface.ActualWidth / 2, Surface.ActualHeight / 2));
         if (!Surface.AddTextElement(centre.X - 160, centre.Y - 20, 360,
@@ -10214,6 +10801,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
             var file = await picker.PickSingleFileAsync();
             if (file == null) return;
+            if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;
 
             ShowStatus("Importing PDF…");
             var doc = await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(file);
@@ -10291,12 +10879,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _curNb.Sections.Add(sec);
             BuildTree();
             ScheduleSave();
-            if (sec.Pages.Count > 0) SwitchToPage(_curNb, sec, sec.Pages[0]);
+            if (sec.Pages.Count > 0) SwitchToPageInternal(_curNb, sec, sec.Pages[0]);
             ShowStatus($"Imported {sec.Pages.Count} PDF pages into “{sec.Name}” — ink over them freely.");
         }
         catch
         {
-            ShowStatus("Couldn't import that PDF.");
+            ShowProblem("Couldn't import that PDF.");
         }
     }
 
@@ -10314,9 +10902,15 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void CopyPageImage_Click(object sender, RoutedEventArgs e)
     {
-        Surface.FlushTexts();
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = TryFlushSurfaceTexts("copy page image", notify: false);
         var cap = await CapturePageAsync();
-        if (cap == null) return;
+        if (cap == null)
+        {
+            NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
+            return;
+        }
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
         try
         {
             var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
@@ -10331,7 +10925,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Couldn't copy the page.");
+            ShowProblem("Couldn't copy the page.");
         }
     }
 
@@ -10340,9 +10934,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (_curSec == null || _curNb == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        Surface.FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export section PNGs", stopOnFail: true))) return;
         var keep = (_curNb, _curSec, _curPage);
         int n = 0;
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -10351,7 +10946,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             {
                 var (nb, sec) = FindContext(pg);
                 if (nb == null || sec == null) continue;
-                SwitchToPage(nb, sec, pg);
+                if (!SwitchToPageInternal(nb, sec, pg))
+                {
+                    NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                    aborted = true;
+                    break;
+                }
                 ShowStatus($"Exporting image {n + 1} of {pages.Count}…");
                 var cap = await CapturePageAsync();
                 if (cap == null) continue;
@@ -10361,10 +10961,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         finally
         {
-            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            if (!ReferenceEquals(_curPage, keep.Item3))
+                SwitchToPageInternal(keep.Item1, keep.Item2, keep.Item3);
             _suppressPageFade = false;
         }
-        ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
+        if (!aborted) ShowStatus($"Exported {n} PNG{(n == 1 ? "" : "s")}.");
     }
 
     private async void ExportNotebookMarkdown_Click(object sender, RoutedEventArgs e)
@@ -10386,7 +10987,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (_curNb == null || _curSec == null || _curPage == null) return;
         var folder = await PickFolderAsync();
         if (folder == null) return;
-        Surface.FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export markdown", stopOnFail: true))) return;
         var keep = (_curNb, _curSec, _curPage);
         var nbDir = System.IO.Path.Combine(folder, Sanitize(title));
         var imgDir = System.IO.Path.Combine(nbDir, "images");
@@ -10394,6 +10995,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var md = new System.Text.StringBuilder();
         md.AppendLine($"# {title}");
         int n = 0;
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -10402,7 +11004,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 md.AppendLine().AppendLine($"## {sec.Name}");
                 foreach (var pg in sec.Pages)
                 {
-                    SwitchToPage(_curNb, sec, pg);
+                    if (!SwitchToPageInternal(_curNb, sec, pg))
+                    {
+                        NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                        aborted = true;
+                        break;
+                    }
                     ShowStatus($"Exporting page {++n}…");
                     var cap = await CapturePageAsync();
                     string img = $"images/{n:00}-{Sanitize(pg.Name)}.png";
@@ -10416,15 +11023,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
                     if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
                 }
+                if (aborted) break;
             }
-            File.WriteAllText(System.IO.Path.Combine(nbDir, $"{Sanitize(title)}.md"), md.ToString());
+            if (!aborted)
+                File.WriteAllText(System.IO.Path.Combine(nbDir, $"{Sanitize(title)}.md"), md.ToString());
         }
         finally
         {
-            SwitchToPage(keep.Item1, keep.Item2, keep.Item3);
+            if (!ReferenceEquals(_curPage, keep.Item3))
+                SwitchToPageInternal(keep.Item1, keep.Item2, keep.Item3);
             _suppressPageFade = false;
         }
-        ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
+        if (!aborted) ShowStatus($"Exported {n} page{(n == 1 ? "" : "s")} as Markdown with images.");
     }
 
     // ---- vector PDF export (the raster PDF path was retired in #45) ----
@@ -10450,6 +11060,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (file == null) return;
 
         var vpages = await CollectVectorPagesAsync(pages);
+        if (vpages == null) return;
         if (vpages.Count == 0) { ShowStatus("Nothing to export."); return; }
         try
         {
@@ -10458,17 +11069,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not save the PDF. Check the location and try again.");
+            ShowProblem("Could not save the PDF. Check the location and try again.");
         }
     }
 
     // Walks the given pages through the live surface and flattens each into the
     // vector page model shared by the PDF, SVG and HTML exporters (#24-batch2).
-    private async Task<List<PdfVectorPage>> CollectVectorPagesAsync(List<NotePage> pages)
+    private async Task<List<PdfVectorPage>?> CollectVectorPagesAsync(List<NotePage> pages)
     {
-        Surface.FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector", stopOnFail: true))) return null;
         var (keepNb, keepSec, keepPage) = (_curNb!, _curSec!, _curPage!);
         var vpages = new List<PdfVectorPage>();
+        bool aborted = false;
         _suppressPageFade = true;
         try
         {
@@ -10476,18 +11088,29 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             {
                 var (nb, sec) = FindContext(pg);
                 if (nb == null || sec == null) continue;
-                SwitchToPage(nb, sec, pg);
+                if (!SwitchToPageInternal(nb, sec, pg))
+                {
+                    NotifyTextFlushStopped(_curPage?.Id ?? Guid.Empty);
+                    aborted = true;
+                    break;
+                }
                 ShowStatus($"Exporting page {vpages.Count + 1} of {pages.Count}…");
                 var vp = await Surface.BuildVectorPageAsync(28);
-                if (vp != null) vpages.Add(vp);
+                if (vp == null)
+                {
+                    aborted = true;
+                    break;
+                }
+                vpages.Add(vp);
             }
         }
         finally
         {
-            SwitchToPage(keepNb, keepSec, keepPage);
+            if (!ReferenceEquals(_curPage, keepPage))
+                SwitchToPageInternal(keepNb, keepSec, keepPage);
             _suppressPageFade = false;
         }
-        return vpages;
+        return aborted ? null : vpages;
     }
 
     // ---- SVG: the honest "vector PNG" (#18-batch2). PNG is raster by
@@ -10498,13 +11121,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var file = await PickSaveFileAsync(".svg", "SVG vector image");
         if (file == null) return;
         var vpages = await CollectVectorPagesAsync(new List<NotePage> { _curPage });
+        if (vpages == null) return;
         if (vpages.Count == 0) { ShowStatus("Nothing to export."); return; }
         try
         {
             await FileIO.WriteTextAsync(file, HtmlSvgExporter.PageToSvg(vpages[0]));
             ShowStatus($"Exported {file.Name} — a true vector image, crisp at any zoom.");
         }
-        catch { ShowStatus("Could not save the SVG. Check the location and try again."); }
+        catch { ShowProblem("Could not save the SVG. Check the location and try again."); }
     }
 
     // ---- HTML with vector pages, for every scope (#24-batch2) ----
@@ -10527,13 +11151,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var file = await PickSaveFileAsync(".html", "HTML document");
         if (file == null) return;
         var vpages = await CollectVectorPagesAsync(pages);
+        if (vpages == null) return;
         if (vpages.Count == 0) { ShowStatus("Nothing to export."); return; }
         try
         {
             await FileIO.WriteTextAsync(file, HtmlSvgExporter.BuildHtml(title, vpages));
             ShowStatus($"Exported {vpages.Count} vector page{(vpages.Count == 1 ? "" : "s")} to {file.Name} — opens in any browser.");
         }
-        catch { ShowStatus("Could not save the HTML. Check the location and try again."); }
+        catch { ShowProblem("Could not save the HTML. Check the location and try again."); }
     }
 
     // Stage 1 collaboration (#collab): fold other devices' ops into the local
@@ -10547,12 +11172,19 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (changed.Count == 0) return;
             BuildTree();
             if (GalleryPanel.Visibility == Visibility.Visible) BuildGallery();
-            if (_curPage != null && changed.Contains(_curPage.Id))
+            Guid mergedPageId = Guid.Empty;
+            bool flushOk = true;
+            if (_curPage != null && changed.Contains(_curPage.Id) && !_leaveOrCloseDialogOpen)
             {
-                Surface.FlushTexts();
+                mergedPageId = _curPage.Id;
+                // Audit 20.10: text flush exception must not abort reloading and saving the merged state.
+                // The unflushable box's live text cannot be read, so its model.Rtf keeps its last good
+                // flush while healthy boxes still flush; LoadPage then reloads the page from the model.
+                flushOk = TryFlushSurfaceTexts("foreign merge", releasing: true, notify: false);
                 Surface.LoadPage(_curPage);   // re-render the merged content
             }
             ScheduleSave();                    // persist the merged state
+            if (mergedPageId != Guid.Empty) NotifyTextFlushOutcome(mergedPageId, flushOk, allowNotice: true);
             ShowStatus("Synced changes from another device.");
         }
         catch { }
@@ -10774,10 +11406,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // a writing assistant over the current page, via the provider configured
     // in Settings (Claude / OpenAI / Gemini / local OpenAI-compatible server).
     // =======================================================================
-    private string PageContextText()
+    private string? PageContextText()
     {
         if (_curPage == null) return "";
-        Surface.FlushTexts();
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context", stopOnFail: true))) return null;
         var texts = string.Join("\n\n",
             _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
         var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
@@ -10806,7 +11438,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch (Exception ex)
         {
-            ShowStatus("AI request failed: " + ex.Message);
+            ShowProblem("AI request failed: " + ex.Message);
             return null;
         }
     }
@@ -10919,6 +11551,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var key = AiService.GetKey(_library.AiProvider);
         if (string.IsNullOrEmpty(key) && _library.AiProvider != "Local")
         { ShowStatus("Add your API key in Settings first."); return; }
+        if (AiSeePage.IsChecked == true && _library.AiProvider != "Local" && _curPage != null &&
+            !TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("export vector", stopOnFail: true)))
+            return;
 
         AiInput.Text = "";
         if (_aiPendingText.Length > 0) { q += _aiPendingText; _aiPendingText = ""; }
@@ -10947,7 +11582,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     // the page as a vector PDF: real geometry and selectable
                     // text instead of a flat screenshot (#9-batch4)
                     var vp = await CollectVectorPagesAsync(new List<NotePage> { _curPage });
-                    if (vp.Count > 0)
+                    if (vp is { Count: > 0 })
                         atts.Add(new AiService.AiAttachment(PdfExporter.CreateVector(vp), "application/pdf", "page.pdf"));
                 }
             }
@@ -11018,7 +11653,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _aiAttachNames.Add(file.Name);
             UpdateAiAttachChip();
         }
-        catch (Exception ex) { ShowStatus("Could not attach: " + ex.Message); }
+        catch (Exception ex) { ShowProblem("Could not attach: " + ex.Message); }
     }
 
     private void UpdateAiAttachChip()
@@ -11033,6 +11668,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void AiSummarize_Click(object sender, RoutedEventArgs e)
     {
         var ctx = PageContextText();
+        if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to summarise (handwriting needs OCR first: lasso it and convert)."); return; }
         var r = await RunAiAsync(AiSystem, "Summarise these lecture notes in a short paragraph followed by 3-6 bullet points:\n\n" + ctx);
         if (r != null) await ShowAiResultAsync("Summary", r);
@@ -11041,6 +11677,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void AiActions_Click(object sender, RoutedEventArgs e)
     {
         var ctx = PageContextText();
+        if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to scan for action items."); return; }
         var r = await RunAiAsync(AiSystem, "List every action item, task, deadline or follow-up implied by these notes, one per line starting with '- ':\n\n" + ctx);
         if (r != null) await ShowAiResultAsync("Action items", r);
@@ -11049,6 +11686,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void AiTags_Click(object sender, RoutedEventArgs e)
     {
         var ctx = PageContextText();
+        if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to tag."); return; }
         var r = await RunAiAsync(AiSystem, "Suggest 3-8 short topic tags for these notes, comma-separated, lowercase:\n\n" + ctx);
         if (r != null) await ShowAiResultAsync("Smart tags", r);
@@ -11059,6 +11697,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         var q = await PromptAsync("Ask about this page", "");
         if (string.IsNullOrWhiteSpace(q)) return;
         var ctx = PageContextText();
+        if (ctx == null) return;
         var r = await RunAiAsync(AiSystem, "Notes:\n" + ctx + "\n\nQuestion: " + q + "\nAnswer using the notes where possible.");
         if (r != null) await ShowAiResultAsync(q, r);
     }
@@ -11086,7 +11725,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     // Resolves a [[Note Name]] to a page by name across every notebook and
     // opens it; ambiguity opens the first match and says how many exist (#31-batch2).
-    private void OpenLinkedPage(string name)
+    private async Task OpenLinkedPageAsync(string name)
     {
         var matches = new List<(Notebook nb, Section sec, NotePage pg)>();
         foreach (var nb in _library.Notebooks)
@@ -11100,7 +11739,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             return;
         }
         var (n0, s0, p0) = matches[0];
-        SwitchToPage(n0, s0, p0);
+        var res = await SwitchToPageUserAsync(n0, s0, p0);
+        if (res != LeavePageResult.Proceed)
+        {
+            if (res == LeavePageResult.Nothing && GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+            return;
+        }
         if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
         ShowStatus(matches.Count == 1
             ? $"Opened “{p0.Name}”."
@@ -11163,10 +11807,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 foreach (var pg in sec.Pages)
                 {
                     var (n0, s0, p0) = (nb, sec, pg);
-                    Add($"Open: {n0.Name} ▸ {s0.Name} ▸ {p0.Name}", () =>
+                    Add($"Open: {n0.Name} ▸ {s0.Name} ▸ {p0.Name}", async () =>
                     {
-                        SwitchToPage(n0, s0, p0);
-                        if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();
+                        var res = await SwitchToPageUserAsync(n0, s0, p0);
+                        if (res != LeavePageResult.Stay && GalleryPanel.Visibility == Visibility.Visible)
+                            CloseGallery();
                     });
                 }
 
@@ -11189,12 +11834,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         panel.Children.Add(list);
         var dlg = new ContentDialog { Title = "Command palette", Content = panel, CloseButtonText = "Cancel", XamlRoot = RootGrid.XamlRoot };
 
+        PaletteCmd? chosen = null;
         void Run(object? item)
         {
             if (item is ListViewItem lvi && lvi.Tag is PaletteCmd c)
             {
+                chosen = c;
                 dlg.Hide();
-                try { c.Run(); } catch { }
             }
         }
         list.ItemClick += (_, e) => Run(e.ClickedItem);
@@ -11209,6 +11855,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         };
         dlg.Opened += (_, _) => box.Focus(FocusState.Programmatic);
         await dlg.ShowAsync();
+        if (chosen != null)
+        {
+            try { chosen.Run(); } catch { }
+        }
     }
 
     // Voice-to-text (#26-batch2): Windows' built-in dictation engine.
@@ -11221,7 +11871,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (!ok)
             {
                 BtnDictate.IsChecked = false;
-                ShowStatus("Dictation couldn't start: " + (_dictation.LastError ?? "unknown error."));
+                ShowProblem("Dictation couldn't start: " + (_dictation.LastError ?? "unknown error."));
                 return;
             }
             ShowStatus("Dictating — speak, and the text lands in the focused text box (or a new one).");
@@ -11240,6 +11890,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         bool textSel = box != null && box.FocusState != FocusState.Unfocused &&
                        HasTextSelection(box);
         var world = Surface.ScreenToWorld(pos);
+        // §59.19: remembered NOW - the menu takes the focus as it opens.
+        MenuBox? opened = null;
+        if (box != null && box.FocusState != FocusState.Unfocused)
+        {
+            try { var s = box.Document.Selection; opened = new MenuBox(box, s.StartPosition, s.EndPosition); }
+            catch { opened = new MenuBox(box, 0, 0); }
+        }
 
         var copy = new MenuFlyoutItem { Text = "Copy", Icon = new FontIcon { Glyph = "" } };
         copy.IsEnabled = textSel || Surface.HasCanvasSelection;
@@ -11252,13 +11909,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         menu.Items.Add(cut);
 
         var paste = new MenuFlyoutItem { Text = "Paste", Icon = new FontIcon { Glyph = "" } };
-        paste.Click += (_, _) => ContextPaste(world);
+        paste.Click += (_, _) => ContextPaste(world, opened);
         menu.Items.Add(paste);
 
-        if (box != null && box.FocusState != FocusState.Unfocused)
+        if (opened != null)
         {
             var pastePlain = new MenuFlyoutItem { Text = "Paste as plain text" };
-            pastePlain.Click += (_, _) => PastePlainText();
+            pastePlain.Click += (_, _) => PastePlainText(opened);
             menu.Items.Add(pastePlain);
         }
         // right-clicked a typed equation -> reopen it in the editor with its
@@ -11277,7 +11934,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             var ln = linkName;
             var go = new MenuFlyoutItem { Text = $"Open [[{ln}]]" };
-            go.Click += (_, _) => OpenLinkedPage(ln);
+            go.Click += async (_, _) => await OpenLinkedPageAsync(ln);
             menu.Items.Add(go);
         }
 
@@ -11293,7 +11950,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (Surface.HasCanvasSelection)
         {
             var del = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "" } };
-            del.Click += (_, _) => { if (!Surface.DeleteSelection() && Surface.SelectionLocked) ShowStatus("The selection is locked"); };
+            del.Click += (_, _) => { if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem("The selection is locked"); return; } };
             menu.Items.Add(del);
         }
 
@@ -11419,9 +12076,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             Surface.CommitActiveSelection();
             if (Surface.HasCanvasSelection)
             {
-                Surface.CopySelection();
-                await PushSelectionToClipboardAsync();
-                ShowStatus("Copied — right-click where you want to paste.");
+                if (!Surface.CopySelection()) return;
+                // round 8 (59.58): only the copy that is the current one says anything
+                var pushed = await PushSelectionToClipboardAsync();
+                if (pushed == PushOutcome.Landed) ShowStatus("Copied — right-click where you want to paste.");
+                else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);
             }
         }
     }
@@ -11438,57 +12097,191 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             Surface.CommitActiveSelection();
             if (Surface.HasCanvasSelection)
             {
-                if (Surface.SelectionLocked)
-                {
-                    ShowStatus("The selection is locked");
-                    return;
-                }
-                Surface.CopySelection();
-                await PushSelectionToClipboardAsync();
-                if (Surface.DeleteSelection())
-                    ShowStatus("Cut — right-click where you want to paste.");
-                else if (Surface.SelectionLocked)
-                    ShowStatus("The selection is locked");
+                if (!Surface.CopySelection()) return;
+                var cutTarget = Surface.CaptureCutTarget();   // round 10 (59.68): WHAT was copied, by identity, now
+                string? cutToken = InkSurface.CanvasClipboardToken;
+                // round 8 (59.58): the selection is deleted ONLY after this cut's own copy landed.
+                // round 10 (59.68): and exactly what it copied. save-flush: DeleteCutTarget stops (false, and
+                // the flush's own notice) when a text box cannot be flushed - then nothing was cut
+                var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));
+                if (cut == CutResult.Cut) ShowStatus("Cut — right-click where you want to paste.");
+                else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);
+                else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);
             }
         }
     }
 
-    private async void ContextPaste(System.Numerics.Vector2 world)
+    private async void ContextPaste(System.Numerics.Vector2 world, MenuBox? opened)
     {
-        var box = Surface.ActiveTextBox;
-        if (box != null && box.FocusState != FocusState.Unfocused)
+        // §59.4: the same decision as Ctrl+V and the box's own Paste event, so a
+        // focused box gets markdown conversion and one paste here too.
+        // §59.19: "focused" means focused when the menu OPENED, and that box
+        // is given the focus back.
+        // round 10 (59.68): a copy still being written lands first (bounded)
+        if (CopyIsLanding) await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);
+        var box = ReclaimMenuBox(opened);
+        bool boxFocused = box != null;
+        // round 8 (59.58): a clipboard another program holds is read again (the first read is made
+        // before anything is awaited) and, if it stays held, is a busy clipboard - not an empty one
+        var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);
+        if (read.Failed) { ShowProblem(ClipboardBusyPaste); return; }
+        var clip = read.Value;
+        switch (PasteRoute.ForContextMenu(boxFocused, clip))
         {
-            try { box.Document.Selection.Paste(0); } catch { }
-            return;
+            case PasteAction.TextIntoBox: await PasteTextIntoBoxAsync(box, clip, plain: false); return;
+            case PasteAction.CanvasImage: await PasteImageAsync(world, clip.HasCanvasMark); return;
+            case PasteAction.TextIntoNewBox:
+                // §59.35 (owner's ruling): text from elsewhere is a NEW box at the click point
+                await PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(world, null, Surface.ViewCentreWorld));
+                return;
+            default: ShowStatus("Nothing to paste."); return;
         }
-        bool hasBitmap = false;
-        try
-        {
-            hasBitmap = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent()
-                .Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap);
-        }
-        catch { }
-        if (hasBitmap) { await PasteImageAsync(world); return; }
-        if (InkSurface.HasCanvasClipboard) { Surface.PasteCanvasAt(world); return; }
-        ShowStatus("Nothing to paste.");
     }
 
-    private async Task PushSelectionToClipboardAsync()
+    /// <summary>§59.45: what a copy says when the system clipboard could not be
+    /// written (another program held it for the whole retry): the copy is in
+    /// Quill's memory but nothing on the clipboard says so, so a paste could not
+    /// bring the ink back.</summary>
+    private const string ClipboardBusyCopy = "Copied, but another program is holding the clipboard - press Ctrl+C again.";
+    private const string ClipboardBusyCut = "Not cut: another program is holding the clipboard - try again.";
+    /// <summary>ROUND 11 (59.72; an orchestrator default, not the owner's words): a cut whose copy landed but
+    /// that had nothing left to remove (every copied element had left the page meanwhile, or one is padlocked).</summary>
+    private const string CutNothingRemoved = "Copied, but nothing was removed: what was cut is padlocked or no longer on the page.";
+    /// <summary>Round 8 (59.58): what a paste says when the clipboard could not be read
+    /// after the bounded retries (<see cref="ClipboardFlow.ReadWithRetryAsync"/>) or its
+    /// mark stayed unreadable (<see cref="OwnCopy.Busy"/>). Never "Nothing to paste." and
+    /// never a picture of Quill's own copy.</summary>
+    private const string ClipboardBusyPaste = "Another program is holding the clipboard - try again.";
+
+    /// <summary>ROUND 10 (59.68, the owner's ruling of 2026-10-19): the push of the newest copy,
+    /// while it is being written. A paste pressed meanwhile waits for it
+    /// (<see cref="ClipboardFlow.WaitForCopyAsync"/>, at most <see cref="ClipboardFlow.CopyWaitMs"/>)
+    /// instead of reading the clipboard the copy is about to replace.</summary>
+    private Task<PushOutcome>? _copyInFlight;
+    private bool CopyIsLanding => _copyInFlight is { IsCompleted: false };
+
+    /// <summary>Every canvas copy and cut writes through here: the push runs (to its first await,
+    /// as before) and is remembered as the copy in flight.</summary>
+    private Task<PushOutcome> PushSelectionToClipboardAsync()
     {
+        var push = WriteSelectionToClipboardAsync();
+        _copyInFlight = push;
+        return push;
+    }
+
+    /// <summary>A canvas copy on the system clipboard: a PNG for other apps,
+    /// and (§59.19) Quill's private mark with this copy's token, so Quill's
+    /// own paste can bring back the editable ink and shapes instead of the
+    /// PNG. The token is read before the first await: it is the copy that
+    /// asked for this push. A selection too large to render still gets the
+    /// mark alone, so the clipboard never goes on holding an older picture
+    /// that a paste would take for this copy.
+    ///
+    /// <para>§59.45 (round 6): setting the content threw silently before,
+    /// whatever the reason - another process holding the clipboard (clipboard
+    /// history opens it right after a change) - and the clipboard then went on
+    /// holding the PREVIOUS copy's picture and mark. It is tried again for up to
+    /// 600 ms (<see cref="CanvasCopyMark.RetryDelayMs"/>), and a copy that never
+    /// lands says so.</para>
+    ///
+    /// <para>ROUND 8 (59.58): the answer is a <see cref="PushOutcome"/>, not a
+    /// bool. Round 6 returned TRUE when a newer copy had taken over ("its push
+    /// owns the clipboard"), and a cut read that as "the copy landed": screen
+    /// run 30 step 6 e saw "Cut." at +142 ms and the stroke gone while the newer
+    /// push was still failing, and "Not cut" at +699 ms. Only
+    /// <see cref="PushOutcome.Landed"/> - this copy's own <c>SetContent</c>
+    /// returned - says the clipboard holds it. The loop is
+    /// <see cref="ClipboardFlow.PushAsync"/>, which tools/PasteProof runs with a
+    /// scripted clipboard.</para></summary>
+    private async Task<PushOutcome> WriteSelectionToClipboardAsync()
+    {
+        string? token = InkSurface.CanvasClipboardToken;
         try
         {
             var cap = await Surface.CaptureSelectionAsync();
-            if (cap == null) return;
-            var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
-            var enc = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
-            enc.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
-                (uint)cap.Value.Width, (uint)cap.Value.Height, 96, 96, cap.Value.Pixels);
-            await enc.FlushAsync();
-            var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
+            Windows.Storage.Streams.InMemoryRandomAccessStream? stream = null;
+            if (cap != null)
+            {
+                stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+                var enc = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
+                enc.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                    (uint)cap.Value.Width, (uint)cap.Value.Height, 96, 96, cap.Value.Pixels);
+                await enc.FlushAsync();
+            }
+            // a package for each try: the mark must never cost other apps the PNG
+            Windows.ApplicationModel.DataTransfer.DataPackage Package(out bool marked)
+            {
+                var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                marked = false;
+                try { if (token != null) { dp.SetData(CanvasCopyMark.Format, CanvasCopyMark.Payload(token)); marked = true; } } catch { }
+                if (stream != null)
+                    dp.SetBitmap(Windows.Storage.Streams.RandomAccessStreamReference.CreateFromStream(stream));
+                return dp;
+            }
+            var first = Package(out bool markedFirst);
+            // §59.19 (round 4): the decision is CanvasCopyMark.ShouldPush,
+            // which tools/PasteProof checks; with no picture the mark alone.
+            // Round 8: nothing to put on the clipboard is not a copy that landed.
+            if (!CanvasCopyMark.ShouldPush(markedFirst, cap != null)) return PushOutcome.Failed;
+            return await ClipboardFlow.PushAsync(token, () => InkSurface.CanvasClipboardToken,
+                attempt =>
+                {
+                    try { Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(attempt == 0 ? first : Package(out _)); return true; }
+                    catch { return false; }
+                }, Task.Delay);
         }
-        catch { }
+        catch { return PushOutcome.Failed; }
+    }
+
+    /// <summary>One try of the mark read of <see cref="ClipboardFlow.ReadOwnAsync"/>:
+    /// the token asked afresh (a copy made while we wait is the current one) and a
+    /// fresh view of the clipboard each time. §59.45 (round 6): a read that THROWS,
+    /// or that finds no mark when the shape read at the same key press saw one, is
+    /// tried again (40, 80, 160, 320 ms) instead of being taken for "not ours" -
+    /// which pasted Quill's own fresh copy as a PICTURE in screen run 29. A mark
+    /// that is read and carries ANOTHER token is final at once
+    /// (<see cref="CanvasCopyMark.ShouldRetry"/>). ROUND 8 (59.58): when every try
+    /// fails the answer is <see cref="OwnCopy.Busy"/> - "Another program is holding
+    /// the clipboard - try again." - not "not ours", and so never a picture of
+    /// Quill's own copy.</summary>
+    private static async Task<CanvasCopyMark.MarkRead> ReadMarkOnceAsync()
+    {
+        string? token = InkSurface.CanvasClipboardToken;
+        if (token == null) return CanvasCopyMark.MarkRead.Stale;   // no canvas copy in memory: nothing is ours, and that is final
+        Windows.ApplicationModel.DataTransfer.DataPackageView content;
+        try { content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent(); }
+        catch { return CanvasCopyMark.MarkRead.Busy; }
+        return await ReadMarkAsync(content, token);
+    }
+
+    /// <summary>One read of the mark: no mark, Quill's current token, another
+    /// token, or a read that threw (<see cref="CanvasCopyMark.MarkRead"/>).</summary>
+    private static async Task<CanvasCopyMark.MarkRead> ReadMarkAsync(Windows.ApplicationModel.DataTransfer.DataPackageView content, string token)
+    {
+        try
+        {
+            if (!content.Contains(CanvasCopyMark.Format)) return CanvasCopyMark.MarkRead.NoMark;
+            object data = await content.GetDataAsync(CanvasCopyMark.Format);
+            string? mark = data switch
+            {
+                string s => s,
+                byte[] b => CanvasCopyMark.FromBytes(b),
+                Windows.Storage.Streams.IRandomAccessStream st => CanvasCopyMark.FromBytes(await ReadAllAsync(st)),
+                Windows.Storage.Streams.IRandomAccessStreamReference r => CanvasCopyMark.FromBytes(await ReadAllAsync(await r.OpenReadAsync())),
+                Windows.Storage.Streams.IBuffer buf => CanvasCopyMark.FromBytes(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.ToArray(buf)),
+                _ => data?.ToString(),
+            };
+            return CanvasCopyMark.Judge(true, mark, token);
+        }
+        catch { return CanvasCopyMark.MarkRead.Busy; }
+
+        static async Task<byte[]> ReadAllAsync(Windows.Storage.Streams.IRandomAccessStream st)
+        {
+            using var s = st.AsStreamForRead();
+            using var ms = new MemoryStream();
+            await s.CopyToAsync(ms);
+            return ms.ToArray();
+        }
     }
 
     private void SetSelectionFont(string font)
@@ -12278,16 +13071,35 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private bool TextBoxFocused =>
         Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused;
 
+    /// <summary>§59.35 / §59.37: a text control that is not the active canvas
+    /// box has the keyboard - Settings, the calculator, the chat. It pastes
+    /// into itself; Ctrl+V must not also paste onto the canvas by any route
+    /// (<see cref="PasteRoute.ForAccelerator"/>). A canvas box that has the
+    /// focus without being the active box counts here too: its own Paste event
+    /// (<see cref="OnTextBoxPaste"/>) is then the one paste.</summary>
+    private bool OtherTextInputFocused
+    {
+        get
+        {
+            try { return FocusManager.GetFocusedElement(RootGrid.XamlRoot) is TextBox or PasswordBox or RichEditBox or AutoSuggestBox; }
+            catch { return false; }
+        }
+    }
+
     private async void CopyAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         if (TextBoxFocused) { args.Handled = false; return; } // text box keeps its own Ctrl+C
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
-            Surface.CopySelection();
-            await PushSelectionToClipboardAsync();
-            ShowStatus("Copied.");
+            // round 8 (59.58): Handled BEFORE the first await. Set afterwards (as it was) it is set
+            // after the handler has returned, so the key press stayed unhandled and was processed a
+            // second time - two copies, two pushes, the older one superseded (screen run 30 step 6).
             args.Handled = true;
+            if (!Surface.CopySelection()) return;   // save-flush: a copy that did not happen (failed guarded flush) says so itself
+            var pushed = await PushSelectionToClipboardAsync();
+            if (pushed == PushOutcome.Landed) ShowStatus("Copied.");
+            else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);
         }
         else args.Handled = false;
     }
@@ -12298,201 +13110,295 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
-            if (Surface.SelectionLocked)
-            {
-                ShowStatus("The selection is locked");
-                args.Handled = true;
-                return;
-            }
-            Surface.CopySelection();
-            await PushSelectionToClipboardAsync();
-            if (Surface.DeleteSelection())
-                ShowStatus("Cut.");
-            else if (Surface.SelectionLocked)
-                ShowStatus("The selection is locked");
-            args.Handled = true;
+            args.Handled = true;   // round 8 (59.58): before the first await, see CopyAccel_Invoked
+            if (!Surface.CopySelection()) return;   // save-flush: a copy that did not happen (failed guarded flush) says so itself
+            var cutTarget = Surface.CaptureCutTarget();   // round 10 (59.68): WHAT was copied, by identity, now
+            string? cutToken = InkSurface.CanvasClipboardToken;
+            // §59.45 / round 8 (59.58): a cut whose copy did not LAND is not made - nothing could
+            // paste the ink back, so deleting it would lose it. ClipboardFlow.CutAsync deletes only
+            // after PushOutcome.Landed: not on a failed push, and not on a push a newer copy superseded.
+            // Round 10 (59.68): and it deletes exactly cutTarget, not whatever is selected by then.
+            // save-flush: DeleteCutTarget stops (false, and the flush's own notice) when a text box cannot be flushed
+            var cut = await ClipboardFlow.CutAsync(PushSelectionToClipboardAsync, () => cutToken == InkSurface.CanvasClipboardToken, () => Surface.DeleteCutTarget(cutTarget));
+            if (cut == CutResult.Cut) ShowStatus("Cut.");
+            else if (cut == CutResult.NotCut) ShowProblem(ClipboardBusyCut);
+            else if (cut == CutResult.NothingRemoved && !Surface.LastCutStoppedByFlush) ShowProblem(CutNothingRemoved);
         }
         else args.Handled = false;
     }
 
-    private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    // §59.4 / §59.10 (TODO 8.20): what the clipboard holds, read synchronously -
+    // the box's Paste event must decide before its first await. RTF and HTML
+    // are read so that rich text from Word or a browser keeps its own
+    // formatting instead of being converted from its plain form.
+    private static ClipboardShape ReadClipboardShape() => ReadClipboardShapeChecked().Shape;
+
+    // round 9 (59.64): whether the clipboard can be opened tells a clipboard another program holds
+    // from one that is empty. Opened and closed at once; the owner is the current task.
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CloseClipboard();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetOpenClipboardWindow();
+
+    /// <summary>Round 10 (59.68): Quill's main window, set once in the constructor. Zero when it
+    /// could not be read - the probe then says "opens" and never falls back to NULL.</summary>
+    private static IntPtr _clipboardOwner;
+
+    /// <summary>ROUND 9 (59.64), the window made Quill's OWN in ROUND 10 (59.68): true when the
+    /// clipboard opens (nobody holds it). It opens with Quill's window, never NULL: on this Windows
+    /// build an <c>OpenClipboard(NULL)</c> is granted while another program holds the clipboard
+    /// with <c>OpenClipboard(NULL)</c>, and the probe's close then ended that program's session
+    /// (the round 9 recheck, measured without Quill). A session this probe did not open is never
+    /// closed (<see cref="ClipboardFlow.ProbeOpens"/>). A probe that cannot run says "opens": it
+    /// must not turn every empty clipboard into a busy one.</summary>
+    private static bool ClipboardOpens()
     {
-        bool hasBitmap = false, hasText = false;
+        try { return ClipboardFlow.ProbeOpens(_clipboardOwner, GetOpenClipboardWindow, OpenClipboard, CloseClipboard); }
+        catch { return true; }
+    }
+
+    /// <summary>One look through the WinRT clipboard view: what it holds, and whether reading it threw.</summary>
+    private static ClipboardLook LookAtClipboard()
+    {
+        bool hasBitmap = false, hasText = false, hasRtf = false, hasHtml = false, hasMark = false, threw = false;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             hasBitmap = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap);
             hasText = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text);
+            hasRtf = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf);
+            hasHtml = content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Html);
+            // §59.35: Quill's own canvas-copy mark is on the clipboard (presence only)
+            hasMark = content.Contains(CanvasCopyMark.Format);
         }
-        catch { }
-
-        if (hasBitmap)
-        {
-            // images always become resizable canvas objects
-            args.Handled = true;
-            _ = PasteImageAsync();
-            return;
-        }
-        // A blinking Text caret is not yet a focused box, but paste must still
-        // land there — materialise it and paste into it (#5, VERY IMPORTANT).
-        if (TextBoxFocused || (Surface.HasPendingText && hasText))
-        {
-            args.Handled = true;
-            _ = HandleTextPasteAsync(args);
-            return;
-        }
-        if (InkSurface.HasCanvasClipboard)
-        {
-            // paste copied / cut writings or shapes near the centre of the view
-            Surface.PasteCanvasAtViewCenter();
-            args.Handled = true;
-            return;
-        }
-        args.Handled = false;
+        catch { threw = true; }
+        return new ClipboardLook(
+            new ClipboardShape(hasBitmap, hasText, InkSurface.HasCanvasClipboard, hasRtf, hasHtml, hasMark), threw);
     }
 
-    private async Task HandleTextPasteAsync(KeyboardAcceleratorInvokedEventArgs args)
+    /// <summary>ROUND 8 (59.58), told apart differently in ROUND 9 (59.64): the same read, told
+    /// apart from "nothing there" by what actually failed. A look that THREW, or a clipboard that
+    /// holds nothing Quill can use and WILL NOT OPEN, is a clipboard another program holds and
+    /// comes back <c>Failed</c> (<see cref="ClipboardFlow.ReadChecked"/>); one that opens and holds
+    /// nothing usable is empty. It used to come back as an empty shape, and Ctrl+V answered
+    /// "Nothing to paste." at once, before any retry (screen run 30 step 6 b and c); round 8's
+    /// count of formats then called an emptied-by-Clear() clipboard held (run 31 step 2 e).</summary>
+    private static (ClipboardShape Shape, bool Failed) ReadClipboardShapeChecked()
+        => ClipboardFlow.ReadChecked(LookAtClipboard, ClipboardOpens);
+
+    /// <summary>§59.4 (TODO 8.20): ONE CTRL+V, ONE PASTE. The decision is
+    /// <see cref="PasteRoute.ForAccelerator"/>. With a text box focused this
+    /// does NOTHING: the RichEditBox pastes on its own whatever this handler
+    /// says (the old code set Handled and pasted a second time, which is the
+    /// double paste run 26 saw and the owner confirmed), so the box's own
+    /// Paste event, <see cref="OnTextBoxPaste"/>, is the one owner.</summary>
+    private void PasteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
+        // round 10 (59.68): a copy still being written lands first (bounded), then the paste reads
+        // the clipboard. Only a paste this window owns: a box or another text control pastes itself.
+        if (PasteRoute.WaitsForCopy(CopyIsLanding, TextBoxFocused, OtherTextInputFocused))
+        {
+            args.Handled = true;
+            _ = PasteAfterCopyAsync();
+            return;
+        }
+        var read = ReadClipboardShapeChecked();
+        args.Handled = RunAcceleratorPaste(read.Shape, read.Failed);
+    }
+
+    /// <summary>The window's Ctrl+V, once the clipboard's shape is known (or known to
+    /// be unreadable, round 8). True when this handler owns the key press. The
+    /// decision is <see cref="PasteRoute.ForAccelerator"/>; nothing is inserted here.</summary>
+    private bool RunAcceleratorPaste(ClipboardShape clip, bool readFailed)
+    {
+        switch (PasteRoute.ForAccelerator(TextBoxFocused, Surface.HasPendingText, clip, OtherTextInputFocused, readFailed))
+        {
+            case PasteAction.RetryRead:
+                // round 8 (59.58): the clipboard could not be read. NOT "Nothing to paste.": the
+                // whole read is tried again with the bounded backoff, and a clipboard that stays
+                // held says so. The key press is ours meanwhile.
+                _ = PasteAfterBusyClipboardAsync();
+                return true;
+            case PasteAction.CanvasImage:
+                // no box focused: images become resizable canvas objects
+                _ = PasteImageAsync(null, clip.HasCanvasMark);
+                return true;
+            case PasteAction.TextIntoBox:
+                // A blinking Text caret is not yet a focused box, but paste must
+                // still land there — materialise it and paste into it (#5, VERY
+                // IMPORTANT). No box has the key, so nothing else pastes.
+                _ = PasteTextIntoBoxAsync(null, clip, plain: false);
+                return true;
+            case PasteAction.TextIntoNewBox:
+                // §59.35 (owner's ruling): text from elsewhere, no box, no caret:
+                // a NEW box at the pointer (the view centre if it is off the
+                // page). Quill's old canvas copy is not pasted over it.
+                _ = PasteTextIntoBoxAsync(null, clip, plain: false, PasteRoute.NewBoxAt(null, Surface.PointerWorld, Surface.ViewCentreWorld));
+                return true;
+            case PasteAction.NothingToPaste:
+                // §59.37: no box, no other text control, nothing pasteable:
+                // the words the canvas menu's Paste says for the same clipboard.
+                ShowStatus("Nothing to paste.");
+                return true;
+            default:
+                // LeaveToBox and NotMine: not this handler's paste (NotMine
+                // is also another text control owning the key, §59.37)
+                return false;
+        }
+    }
+
+    /// <summary>Round 8 (59.58): Ctrl+V's read, tried again. A second key press while this
+    /// runs is swallowed (it would paste a second time once the clipboard opened).</summary>
+    private bool _pasteRetrying;
+
+    private async Task PasteAfterBusyClipboardAsync()
+    {
+        if (_pasteRetrying) return;
+        _pasteRetrying = true;
+        try
+        {
+            var read = await ClipboardFlow.ReadWithRetryAsync(ReadClipboardShapeChecked, Task.Delay);
+            if (read.Failed) { ShowProblem(ClipboardBusyPaste); return; }
+            RunAcceleratorPaste(read.Value, false);
+        }
+        finally { _pasteRetrying = false; }
+    }
+
+    /// <summary>Round 10 (59.68): Ctrl+V pressed while a copy is still being written. Waits for the
+    /// copy (at most <see cref="ClipboardFlow.CopyWaitMs"/>), reads the clipboard once, and then
+    /// routes as Ctrl+V always does. A second key press meanwhile is swallowed (it would paste a
+    /// second time); the guard is released before the routing, which sets its own if it must retry.</summary>
+    private async Task PasteAfterCopyAsync()
+    {
+        if (_pasteRetrying) return;
+        _pasteRetrying = true;
+        (ClipboardShape Shape, bool Failed) read;
+        try
+        {
+            await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);
+            read = ReadClipboardShapeChecked();
+        }
+        finally { _pasteRetrying = false; }
+        RunAcceleratorPaste(read.Shape, read.Failed);
+    }
+
+    /// <summary>§59.10: one claim per key press, shared by the box's Paste
+    /// event and the plain-paste accelerator.</summary>
+    private readonly PasteOnce _pasteOnce = new();
+
+    /// <summary>§59.10: is the paste-as-plain-text chord (Ctrl+Shift+V unless
+    /// the user rebound it) held right now? Read from the keyboard state, so it
+    /// is right whichever handler of the key press runs first.</summary>
+    private bool PlainPasteChordHeld()
+    {
+        try
+        {
+            var down = Windows.UI.Core.CoreVirtualKeyStates.Down;
+            bool Down(VKey k) => (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k) & down) == down;
+            var mods = VMod.None;
+            if (Down(VKey.Control)) mods |= VMod.Control;
+            if (Down(VKey.Shift)) mods |= VMod.Shift;
+            if (Down(VKey.Menu)) mods |= VMod.Menu;
+            foreach (var b in EffectiveBinds(KeyPresetId(_library.KeyPreset)))
+                if (b.Id == "PastePlain" && PasteRoute.ChordHeld(Down(b.Key), (int)b.Mods, (int)mods))
+                    return true;
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>§59.4 / §59.10 (TODO 8.20): the focused box's own Paste event -
+    /// raised before anything is inserted, for Ctrl+V, Shift+Insert, the box's
+    /// context menu, and Ctrl+Shift+V if the box treats that as a paste. The
+    /// decision is <see cref="PasteRoute.ForBoxPasteEvent"/>; <c>Handled</c> is
+    /// set, before any await, whenever this handler does the paste itself or
+    /// the key press has already pasted, and then the box's own paste does not
+    /// run.</summary>
+    private void OnTextBoxPaste(RichEditBox box, TextControlPasteEventArgs e)
+    {
+        var clip = ReadClipboardShape();
+        bool plain = PlainPasteChordHeld();
+        bool fresh = _pasteOnce.TryClaim(Environment.TickCount64);
+        switch (PasteRoute.ForBoxPasteEvent(clip, fresh, plain))
+        {
+            case PasteAction.CanvasImage:
+                e.Handled = true;
+                _ = PasteImageAsync(null, clip.HasCanvasMark);
+                return;
+            case PasteAction.TextIntoBox:
+                e.Handled = true;
+                _ = PasteTextIntoBoxAsync(box, clip, plain);
+                return;
+            case PasteAction.Swallow:
+                e.Handled = true;       // this key press already pasted
+                return;
+            default:
+                return;   // BoxDefault: the box's own paste runs, once
+        }
+    }
+
+    /// <summary>§59.4 / §59.10 / §59.19: THE one place clipboard text goes into
+    /// a box. Null target: the pending Text caret is materialised AFTER the
+    /// clipboard read, so the key that asked for it has finished routing
+    /// first. <see cref="PasteRoute.ForText"/> chooses the format and
+    /// <see cref="BoxPaste.Insert"/> inserts it, once - RTF with its own
+    /// formatting, markdown converted (a block on lines of its own, the
+    /// caret's look put back), anything else as words in the box's own format.
+    /// §59.19: Quill no longer calls <c>Selection.Paste</c>, which took a
+    /// clipboard's bitmap over its text; tools/PasteEngineProof runs
+    /// <c>BoxPaste</c> against the engine.</summary>
+    private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)
+    {
+        string? text = null, rtf = null;
         try
         {
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             if (content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text))
-            {
-                var text = await content.GetTextAsync();
-
-                // a pending Text caret becomes the paste target (#5-batch4)
-                var target = Surface.ActiveTextBox;
-                if (target == null && Surface.HasPendingText) target = Surface.MaterializePendingText();
-
-                // Check if it looks like markdown
-                bool isMarkdown = text.Contains("**") || text.Contains("~~") || text.Contains("`") ||
-                                  text.Split('\n').Any(l => l.StartsWith("#") || l.StartsWith("- ") || l.StartsWith("* "));
-
-                if (isMarkdown && target != null)
-                {
-                    string rtf = MarkdownToRtf(text);
-                    target.Document.Selection.SetText(Microsoft.UI.Text.TextSetOptions.FormatRtf, rtf);
-                    ShowStatus("Markdown pasted as rich text.");
-                }
-                else
-                {
-                    target?.Document.Selection.Paste(0);
-                }
-            }
+                text = await content.GetTextAsync();
+            if (!plain && clip.HasRtf && content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Rtf))
+                rtf = await content.GetRtfAsync();
         }
         catch { }
-    }
 
-    private string MarkdownToRtf(string md)
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.Append(@"{\rtf1\ansi\ansicpg1252\deff0\deflang1033{\fonttbl{\f0\fnil\fcharset0 " + _library.DefaultFont + @";}{\f1\fnil\fcharset0 Courier New;}}");
-        sb.Append(@"{\colortbl ;\red26\green26\blue26;}");
-        sb.Append(@"\viewkind4\uc1\pars ");
-
-        var lines = md.Split('\n');
-        foreach (var rawLine in lines)
+        // a pending Text caret becomes the paste target (#5-batch4). §59.35:
+        // with no caret and a point (text from elsewhere, no box), a NEW box
+        // there, made the way the Text tool makes one. §59.46: a point wins over
+        // a pending caret - the canvas menu is the only route that passes one,
+        // and a right-click removes the caret before the menu opens (screen run
+        // 29, steps 18 and E4), so no caret is pending when it does.
+        bool madeHere = false;
+        if (target == null)
         {
-            var line = rawLine.TrimEnd('\r');
-            if (string.IsNullOrWhiteSpace(line))
+            if (text == null)
             {
-                sb.Append(@"\par ");
-                continue;
+                if (newBoxAt != null) ShowStatus("Could not paste that text.");
+                return;
             }
-
-            // Headings
-            if (line.StartsWith("# "))
-            {
-                sb.Append(@"\fs40\b ");
-                sb.Append(EscapeRtf(line[2..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-            if (line.StartsWith("## "))
-            {
-                sb.Append(@"\fs32\b ");
-                sb.Append(EscapeRtf(line[3..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-            if (line.StartsWith("### "))
-            {
-                sb.Append(@"\fs28\b ");
-                sb.Append(EscapeRtf(line[4..]));
-                sb.Append(@"\b0\fs" + (int)(_library.DefaultFontSize * 2) + @"\par ");
-                continue;
-            }
-
-            // List items
-            bool isList = false;
-            string content = line;
-            if (line.StartsWith("- "))
-            {
-                isList = true;
-                content = line[2..];
-            }
-            else if (line.StartsWith("* "))
-            {
-                isList = true;
-                content = line[2..];
-            }
-
-            if (isList)
-            {
-                sb.Append(@"{\pntext\f0\'B7\tab}{\*\pn\pnlvlblt\pnf0\pnindent0{\pntxtb\'B7}}\fi-360\li360 ");
-            }
-
-            string formatted = FormatInlineRtf(content);
-            sb.Append(formatted);
-            sb.Append(@"\par ");
+            target = newBoxAt is { } at ? Surface.SpawnTextBoxAt(at)
+                   : Surface.HasPendingText ? Surface.MaterializePendingText() : null;
+            if (target == null) return;   // §58.11 R1 refused it, and said so
+            madeHere = true;
+            // §59.42: the box is a moment old and has not been through its
+            // template; the paste goes in after it has (an existing box's
+            // heading is 20 pt, a new box's was 12).
+            await Surface.WhenBoxLoadedAsync(target);
+            if (!Surface.IsLiveTextBox(target)) return;
         }
-        sb.Append("}");
-        return sb.ToString();
-    }
 
-    private string EscapeRtf(string s)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (var c in s)
-        {
-            if (c == '\\' || c == '{' || c == '}') sb.Append('\\').Append(c);
-            else if (c > 127) sb.Append(@"\u" + (int)c + "?");
-            else sb.Append(c);
-        }
-        return sb.ToString();
-    }
-
-    private string FormatInlineRtf(string s)
-    {
-        string r = EscapeRtf(s);
-        r = ReplacePattern(r, "**", @"\b ", @"\b0 ");
-        r = ReplacePattern(r, "__", @"\b ", @"\b0 ");
-        r = ReplacePattern(r, "*", @"\i ", @"\i0 ");
-        r = ReplacePattern(r, "_", @"\i ", @"\i0 ");
-        r = ReplacePattern(r, "~~", @"\strike ", @"\strike0 ");
-        r = ReplacePattern(r, "`", @"{\f1 ", @" }");
-        return r;
-    }
-
-    private string ReplacePattern(string text, string pattern, string startRtf, string endRtf)
-    {
-        var sb = new System.Text.StringBuilder();
-        int pos = 0;
-        bool state = false;
-        while (pos < text.Length)
-        {
-            int idx = text.IndexOf(pattern, pos);
-            if (idx < 0)
-            {
-                sb.Append(text[pos..]);
-                break;
-            }
-            sb.Append(text[pos..idx]);
-            sb.Append(state ? endRtf : startRtf);
-            state = !state;
-            pos = idx + pattern.Length;
-        }
-        return sb.ToString();
+        var done = BoxPaste.Insert(target.Document, PasteRoute.ForText(text, clip, plain), text, rtf,
+                                   _library.DefaultFont, _library.DefaultFontSize);
+        // §59.42: a box this paste made is taken off whole by the one Ctrl+Z.
+        if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);
+        if (done == BoxPasteOutcome.Markdown) ShowStatus("Markdown pasted as rich text.");
+        // §59.19 (round 4): nothing went in - no words, an RTF that was not
+        // RTF or inserted nothing and no words beside it - is always said.
+        else if (done == BoxPasteOutcome.Nothing) ShowStatus("Could not paste that text.");
     }
 
     /// <summary>CONCEPTS-REF 16.2's paperclip. The bar offers it only when the
@@ -12537,14 +13443,45 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not replace that attachment.");
+            ShowProblem("Could not replace that attachment.");
         }
     }
 
-    private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft = null)
+    /// <summary>The command palette's "paste image": no key press routed it, so the shape is read
+    /// here. A shape that could not be read is treated as having seen the mark (the mark is then
+    /// read with the retries, and a clipboard that stays held says so).</summary>
+    private void PasteImageFromCommand() => _ = PasteImageFromCommandAsync();
+
+    /// <summary>Round 10 (59.68): a copy still being written lands first (bounded); the shape is
+    /// read after it.</summary>
+    private async Task PasteImageFromCommandAsync()
+    {
+        if (CopyIsLanding) await ClipboardFlow.WaitForCopyAsync(_copyInFlight, ClipboardFlow.CopyWaitMs, Task.Delay);
+        var read = ReadClipboardShapeChecked();
+        await PasteImageAsync(null, read.Failed || read.Shape.HasCanvasMark);
+    }
+
+    /// <summary>Every route's image answer (<see cref="PasteAction.CanvasImage"/>)
+    /// lands here. §59.19 (older bug): when the clipboard holds Quill's own
+    /// current canvas copy, the canvas clipboard - editable ink and shapes -
+    /// is pasted where the image would have gone (<see cref="PasteRoute.ForImage"/>);
+    /// any other picture is a picture. Round 8 (59.58): the answer is
+    /// <see cref="ClipboardFlow.ImageAnswerAsync"/>, which reads the mark with the
+    /// bounded retries and says BUSY, not "a picture", when it stays unreadable.</summary>
+    private async Task PasteImageAsync(System.Numerics.Vector2? worldTopLeft, bool shapeSawMark)
     {
         try
         {
+            // §59.45: <paramref name="shapeSawMark"/> is whether the routing key press's own shape
+            // read saw the mark (the same moment).
+            var answer = await ClipboardFlow.ImageAnswerAsync(shapeSawMark, InkSurface.HasCanvasClipboard, ReadMarkOnceAsync, Task.Delay);
+            if (answer == ClipboardFlow.ImageAnswer.Busy) { ShowProblem(ClipboardBusyPaste); return; }
+            if (answer == ClipboardFlow.ImageAnswer.CanvasInk)
+            {
+                bool pasted = worldTopLeft is { } at ? Surface.PasteCanvasAt(at) : Surface.PasteCanvasAtViewCenter();
+                if (pasted) ShowStatus("Pasted.");
+                return;
+            }
             var content = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
             if (!content.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.Bitmap))
             {
@@ -12592,7 +13529,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not paste that image.");
+            ShowProblem("Could not paste that image.");
         }
     }
 
@@ -12620,7 +13557,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not capture the page. Try again.");
+            ShowProblem("Could not capture the page. Try again.");
             return null;
         }
     }
@@ -12659,12 +13596,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void ExportPng_Click(object sender, RoutedEventArgs e)
     {
-        Surface.FlushTexts();
+        var pageId = _curPage?.Id ?? Guid.Empty;
+        bool flushOk = TryFlushSurfaceTexts("export PNG", notify: false);
         var capture = await CapturePageAsync();
-        if (capture == null) return;
+        if (capture == null) { NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true); return; }
         var file = await PickSaveFileAsync(".png", "PNG image");
-        if (file == null) return;
+        if (file == null) { NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true); return; }
 
+        NotifyTextFlushOutcome(pageId, flushOk, allowNotice: true);
         try
         {
             using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
@@ -12678,7 +13617,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch
         {
-            ShowStatus("Could not save the PNG. Check the location and try again.");
+            ShowProblem("Could not save the PNG. Check the location and try again.");
         }
     }
 
@@ -12812,7 +13751,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 _recordingPage = null;
                 _recordingPath = null;
                 AudioRecordBtn.IsChecked = false;
-                ShowStatus($"Failed to start recording: {ex.Message}");
+                ShowProblem($"Failed to start recording: {ex.Message}");
             }
         }
         else
@@ -12827,7 +13766,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             }
             catch (Exception ex)
             {
-                ShowStatus($"Error saving recording: {ex.Message}");
+                ShowProblem($"Error saving recording: {ex.Message}");
             }
         }
     }
@@ -12896,7 +13835,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             // nothing captured: drop only the empty placeholder we created
             try { if (System.IO.File.Exists(path)) System.IO.File.Delete(path); } catch { }
-            ShowStatus(page.AudioFile != null
+            ShowProblem(page.AudioFile != null
                 ? "Nothing was captured — the existing recording is unchanged."
                 : "Nothing was captured.");
             return;
@@ -12982,7 +13921,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
         catch (Exception ex)
         {
-            ShowStatus($"Failed to save audio file: {ex.Message}");
+            ShowProblem($"Failed to save audio file: {ex.Message}");
         }
     }
 

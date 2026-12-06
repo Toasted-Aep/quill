@@ -43,6 +43,8 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <!-- Round 7: StoredToRestore compares words (RtfPlainText) so it never puts an empty or older text over a box that shows something else. -->
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
     <Compile Include="..\..\src\Quill\Services\TextTrim.cs" Link="TextTrim.cs" />
   </ItemGroup>
 
