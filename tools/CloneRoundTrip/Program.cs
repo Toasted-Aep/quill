@@ -94,7 +94,8 @@ var srcStroke = new PenStroke
     Pen = PenType.Crayon, Color = "#B4530A", Size = 7.25f, Sens = 0.625f, Opacity = 0.4f,
     Points = { new StrokePoint(10, 20, 0.3f), new StrokePoint(40, 55, 0.9f) },
     Locked = true, LayerKey = 5, CreatedTicks = 638000000000000001,
-    PressureCurve = new List<float> { 0.25f, 0.4f, 0.5f, 0.6f, 0.75f, 0.8f }
+    PressureCurve = new List<float> { 0.25f, 0.4f, 0.5f, 0.6f, 0.75f, 0.8f },
+    Rv = 1, Seed = 1234567, ArcStart = 42.5f
 };
 var srcShape = new ShapeElement
 {

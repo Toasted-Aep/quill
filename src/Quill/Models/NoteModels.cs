@@ -96,6 +96,23 @@ public class PenStroke
     public int LayerKey { get; set; }
     public long CreatedTicks { get; set; } = DateTime.UtcNow.Ticks;
     public List<float>? PressureCurve { get; set; }
+    /// <summary>Pen overhaul render version (CONCEPTS-REF 63). 0 or absent = the
+    /// frozen legacy vector renderer (<see cref="Quill.Controls.LegacyStrokeRenderer"/>),
+    /// so every saved stroke in an existing library keeps its exact look and costs
+    /// zero extra bytes on disk.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonConverter(typeof(TolerantIntConverter))]
+    public int Rv { get; set; }
+    /// <summary>Per-stroke grain seed for stamped renderers (<c>Rv &gt;= 1</c>),
+    /// persisted because <see cref="CloneWithPoints"/> assigns a fresh <see cref="Id"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonConverter(typeof(TolerantIntConverter))]
+    public int Seed { get; set; }
+    /// <summary>Arc length already walked ahead of this stroke's first point, so
+    /// an eraser fragment continues the parent stroke's stamp sequence without
+    /// shifting grain at the cut.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public float ArcStart { get; set; }
 
     [JsonIgnore]
     public float MinY
@@ -161,7 +178,8 @@ public class PenStroke
     {
         Pen = Pen, Color = Color, Size = Size, Sens = Sens, Opacity = Opacity, Points = pts,
         Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,
-        PressureCurve = PressureCurve != null ? new List<float>(PressureCurve) : null
+        PressureCurve = PressureCurve != null ? new List<float>(PressureCurve) : null,
+        Rv = Rv, Seed = Seed, ArcStart = ArcStart
     };
 }
 
