@@ -185,6 +185,33 @@ public sealed class InkSurface : UserControl
     private float _inkCacheBuiltZoom = 1f;   // ViewZoom when the cache was rendered (#55)
     private bool _inkCacheDirty = true;
 
+    // ---- CONCEPTS-REF 63: stamped pen engine cache + wet tile accumulator ---
+    private readonly StrokeBitmapCache _strokeCache = new();
+    private readonly WetStampBuffer _wetStamp = new();
+    private PenQualityLevel _penQualityLevel = PenQualityLevel.Normal;
+    private int _wetSeed = 1;
+    private bool _inCanvasDraw;
+    private long _lastViewChangeMs;
+
+    public string PenQuality
+    {
+        get => PenRenderVersion.FormatQuality(_penQualityLevel);
+        set
+        {
+            var next = PenRenderVersion.ParseQuality(value);
+            if (_penQualityLevel == next) return;
+            _penQualityLevel = next;
+            _strokeCache.Clear();
+            _wetStamp.Reset();
+            _inkCacheDirty = true;
+            _canvas?.Invalidate();
+        }
+    }
+
+    private bool IsViewMoving =>
+        _mousePanning || _touchPanActive || _zoomSettleTimer.IsEnabled ||
+        Environment.TickCount64 - _lastViewChangeMs < 200;
+
     // true while a pen is hovering with its eraser engaged (button/inverted) so
     // we can show the eraser ring before it touches down.
     private bool _penEraserHover;
@@ -627,14 +654,19 @@ public sealed class InkSurface : UserControl
         _zoomSettleTimer.Tick += (_, _) =>
         {
             _zoomSettleTimer.Stop();
+            bool needRepaint = false;
             if (_page != null && _page.Strokes.Count >= InkCacheThreshold &&
                 Math.Abs(ViewZoom - _inkCacheBuiltZoom) > 0.01f)
             {
                 _inkCacheDirty = true;
-                _canvas.Invalidate();
+                needRepaint = true;
             }
+            if (_strokeCache.NeedsLodRefresh(ViewZoom))
+                needRepaint = true;
+            if (needRepaint)
+                _canvas.Invalidate();
         };
-        Unloaded += (_, _) => { FlushPaint(); _canvas.RemoveFromVisualTree(); };
+        Unloaded += (_, _) => { FlushPaint(); _strokeCache.Clear(); _wetStamp.Dispose(); _canvas.RemoveFromVisualTree(); };
     }
 
     // =======================================================================
@@ -817,6 +849,12 @@ public sealed class InkSurface : UserControl
         _textTransform.TranslateX = ViewOffset.X;
         _textTransform.TranslateY = ViewOffset.Y;
         TrackViewVelocity();
+        if (!ExportChromeless)
+        {
+            _lastViewChangeMs = Environment.TickCount64;
+            _zoomSettleTimer.Stop();
+            _zoomSettleTimer.Start();
+        }
         _canvas.Invalidate();
         ViewChanged?.Invoke();
     }
@@ -907,6 +945,7 @@ public sealed class InkSurface : UserControl
         }
         catch { }
         _inkCacheDirty = true;   // fresh page, fresh ink cache (#43)
+        _wetStamp.Reset();
         _gridDirty = true;       // fresh page, fresh spatial index
         UndoManager.Clear();
         ClearSelection();
@@ -1947,11 +1986,15 @@ public sealed class InkSurface : UserControl
                     _resumedStroke = resume;
                     _resumedAction = discarded ? top : null;
                     RemoveStroke(resume);
+                    _wetSeed = resume.Seed != 0 ? resume.Seed : StampRenderer.NextSeed();
+                    _wetStamp.Reset();
                     _wet = new List<StrokePoint>(resume.Points) { new(pos.X, pos.Y, props.Pressure) };
                     _lastCommitted = null;
                 }
                 else
                 {
+                    _wetSeed = StampRenderer.NextSeed();
+                    _wetStamp.Reset();
                     _wet = new List<StrokePoint> { new(pos.X, pos.Y, props.Pressure) };
                 }
                 _wetStart = pos;
@@ -2485,7 +2528,7 @@ public sealed class InkSurface : UserControl
                             mnX = Math.Min(mnX, _wet[i].X); mxX = Math.Max(mxX, _wet[i].X);
                             mnY = Math.Min(mnY, _wet[i].Y); mxY = Math.Max(mxY, _wet[i].Y);
                         }
-                        double pad = PenSize * 3f * ViewZoom + 12;
+                        double pad = Math.Max(PenSize * 3f, StampRenderer.PadFor(Pen, PenSize)) * ViewZoom + 12;
                         InvalidateScreenRect(new Rect(
                             mnX * ViewZoom + ViewOffset.X - pad, mnY * ViewZoom + ViewOffset.Y - pad,
                             (mxX - mnX) * ViewZoom + 2 * pad, (mxY - mnY) * ViewZoom + 2 * pad));
@@ -2819,6 +2862,7 @@ public sealed class InkSurface : UserControl
                     }
                     if (!bounceDot)
                     {
+                        int rv = PenRenderVersion.LatestRv(Pen);
                         var stroke = new PenStroke
                         {
                             Pen = Pen,
@@ -2830,7 +2874,12 @@ public sealed class InkSurface : UserControl
                             PressureCurve = EffectivePressureCurve(),
                             // 18.9 seam 5: new ink lands on the ACTIVE layer.
                             LayerKey = ActiveLayerKey,
+                            Rv = rv,
+                            Seed = rv > 0 ? _wetSeed : 0,
                         };
+                        _wetStamp.Reset();
+                        if (PenRenderVersion.UsesStampEngine(stroke))
+                            _strokeCache.WarmBake(_canvas, stroke, Veil(PenColor, !IsSubject(stroke)), _penQualityLevel, ViewZoom);
                         PushAction(new AddStrokeAction(stroke), _page);
                         changed = true;
                         _lastCommitted = stroke;
@@ -3130,6 +3179,7 @@ public sealed class InkSurface : UserControl
         _activePointer = null;
         _gestureTool = null;
         _wet = null;
+        _wetStamp.Reset();
         _spacing = false;
         _mousePanning = false;
         // An ABANDONED sweep - capture lost, tool switched mid-drag, a second
@@ -5960,22 +6010,30 @@ public sealed class InkSurface : UserControl
         // one repaint say the same thing.
         int failed = 0, total = 0;
         Exception? first = null;
-        foreach (var region in args.InvalidatedRegions)
+        _inCanvasDraw = !ExportChromeless;
+        try
         {
-            total++;
-            try
+            foreach (var region in args.InvalidatedRegions)
             {
-                using var ds = sender.CreateDrawingSession(region);
-                if (blur > 0f) DrawRegionBlurred(sender, ds, region, blur);
-                else DrawRegion(ds, region);
+                total++;
+                try
+                {
+                    using var ds = sender.CreateDrawingSession(region);
+                    if (blur > 0f) DrawRegionBlurred(sender, ds, region, blur);
+                    else DrawRegion(ds, region);
+                }
+                catch (Exception ex)
+                {
+                    // A silently dropped region shows BLANK content — the "invisible
+                    // ink" failure class (#inkfix3). Nothing here swallows it.
+                    failed++;
+                    first ??= ex;
+                }
             }
-            catch (Exception ex)
-            {
-                // A silently dropped region shows BLANK content — the "invisible
-                // ink" failure class (#inkfix3). Nothing here swallows it.
-                failed++;
-                first ??= ex;
-            }
+        }
+        finally
+        {
+            _inCanvasDraw = false;
         }
 
         // §27.1: every session opened above is closed by here, so the
@@ -6509,7 +6567,7 @@ public sealed class InkSurface : UserControl
                 }
 
                 s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-                float pad = s.Size * 2.5f + 6f;
+                float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : s.Size * 2.5f + 6f;
                 if (bx1 + off.X >= visMinX - pad && bx0 + off.X <= visMaxX + pad &&
                     by1 + off.Y >= visMinY - pad && by0 + off.Y <= visMaxY + pad)
                 {
@@ -6526,6 +6584,7 @@ public sealed class InkSurface : UserControl
         // vector preview — drawing both would double the mark.
         if (_gestureTool == ToolType.Pen && !OilGestureActive)
         {
+            int wetRv = PenRenderVersion.LatestRv(Pen);
             var temp = new PenStroke
             {
                 Pen = Pen,
@@ -6534,7 +6593,9 @@ public sealed class InkSurface : UserControl
                 Sens = PenSensitivity,
                 Opacity = PenOpacity >= 0.999f ? (float?)null : PenOpacity,
                 Points = RulerMode ? BuildRulerPoints(_wetStart, _wetEnd) : (_wet ?? new List<StrokePoint>()),
-                PressureCurve = EffectivePressureCurve()
+                PressureCurve = EffectivePressureCurve(),
+                Rv = wetRv,
+                Seed = wetRv > 0 ? _wetSeed : 0,
             };
             // 16.7, THE MID-STROKE CASE. Ink under the nib is not yet part of
             // the page, so it never fades - a stroke begun while an attachment
@@ -7167,6 +7228,21 @@ public sealed class InkSurface : UserControl
         // below is derived from this local, so fading the page is one call on
         // one local variable and cannot reach `s.Color`.
         var color = Veil(ColorUtil.Parse(s.Color), !veil);
+        if (PenRenderVersion.UsesStampEngine(s))
+        {
+            if (_inCanvasDraw && pointLimit == null)
+            {
+                if (!RulerMode && _wet != null && ReferenceEquals(s.Points, _wet) && offset == Vector2.Zero)
+                    _wetStamp.DrawIncremental(ds, rc, s, color, _penQualityLevel, ViewZoom);
+                else
+                    _strokeCache.DrawCached(ds, rc, s, offset, color, lm, _penQualityLevel, ViewZoom, IsViewMoving);
+            }
+            else
+            {
+                StampRenderer.DrawDirect(ds, rc, s, offset, n, color, lm, _penQualityLevel);
+            }
+            return;
+        }
         LegacyStrokeRenderer.Draw(ds, rc, s, offset, n, color, lm, _roundStyle, _flatStyle);
     }
 
@@ -7205,6 +7281,7 @@ public sealed class InkSurface : UserControl
     {
         int n = s.Points.Count;
         if (n == 0) return 0f;
+        if (PenRenderVersion.UsesStampEngine(s)) return PenRenderVersion.MaxStampWidth(s);
         if (s.Pen == PenType.Highlighter) return s.Size * 2.4f;
         if (s.Pen == PenType.Monoline) return Math.Max(0.6f, s.Size);
         if (s.Pen == PenType.Watercolor)
@@ -7237,6 +7314,7 @@ public sealed class InkSurface : UserControl
     /// changes the preview for the real reason rather than a mimicked one.</summary>
     public PenStroke PreviewCircle(Vector2 centre, float radius, int segments = 200)
     {
+        int rv = PenRenderVersion.LatestRv(Pen);
         var s = new PenStroke
         {
             Pen = Pen,
@@ -7244,7 +7322,9 @@ public sealed class InkSurface : UserControl
             Size = PenSize,
             Sens = PenSensitivity,
             Opacity = PenOpacity >= 0.999f ? (float?)null : PenOpacity,
-            PressureCurve = EffectivePressureCurve()
+            PressureCurve = EffectivePressureCurve(),
+            Rv = rv,
+            Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
         };
         var pts = s.Points;
         var smooth = centre + new Vector2(0, -radius);
@@ -9853,9 +9933,17 @@ public sealed class InkSurface : UserControl
             FlattenShape(sh, paths);
 
         // ---- ink strokes ----
+        var inkImages = new List<PdfVectorImage>();
         foreach (var s in _page.Strokes)
         {
             if (s.Points.Count == 0) continue;
+            if (PenRenderVersion.UsesStampEngine(s))
+            {
+                float lm = LayerMultiplier(s.LayerKey);
+                if (lm > 0f && StampRenderer.RenderExportImage(_canvas, s, ColorUtil.Parse(s.Color), lm, _penQualityLevel) is { } inkImg)
+                    inkImages.Add(inkImg);
+                continue;
+            }
             var pts = new List<(float X, float Y)>(s.Points.Count);
             foreach (var p in s.Points) pts.Add((p.X, p.Y));
             if (pts.Count == 1) pts.Add((pts[0].X + 0.2f, pts[0].Y + 0.2f)); // dot taps
@@ -9863,7 +9951,8 @@ public sealed class InkSurface : UserControl
             paths.Add(new PdfVectorPath(pts, s.Color, s.Size * (hl ? 1.6f : 1f), false, hl ? 0.35f : 1f));
         }
 
-        return new PdfVectorPage(w, h, minX, minY, _page.Background, paths, dots, images, texts);
+        return new PdfVectorPage(w, h, minX, minY, _page.Background, paths, dots, images, texts,
+                                 inkImages.Count > 0 ? inkImages : null);
     }
 
     /// <summary>Greedy word wrap that respects run boundaries: each token measures
@@ -11135,9 +11224,16 @@ public sealed class InkSurface : UserControl
                         case PenStroke s:
                         {
                             var color = ThumbFade(forceInk ?? ColorUtil.Parse(s.Color), lm);
-                            for (int i = 1; i < s.Points.Count; i++)
+                            if (PenRenderVersion.UsesStampEngine(s))
                             {
-                                ds.DrawLine(new Vector2(s.Points[i - 1].X, s.Points[i - 1].Y), new Vector2(s.Points[i].X, s.Points[i].Y), color, s.Size);
+                                StampRenderer.DrawDirect(ds, device, s, Vector2.Zero, s.Points.Count, color, 1f, PenQualityLevel.Fast);
+                            }
+                            else
+                            {
+                                for (int i = 1; i < s.Points.Count; i++)
+                                {
+                                    ds.DrawLine(new Vector2(s.Points[i - 1].X, s.Points[i - 1].Y), new Vector2(s.Points[i].X, s.Points[i].Y), color, s.Size);
+                                }
                             }
                             break;
                         }
@@ -11309,7 +11405,7 @@ public sealed class InkSurface : UserControl
                     {
                         if (cacheMulti && cachePlan.BucketOf(s.LayerKey) != step.Bucket) continue;
                         s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-                        float pad = s.Size * 2.5f + 6f;
+                        float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : s.Size * 2.5f + 6f;
                         if (bx1 < world.Left - pad || bx0 > world.Right + pad ||
                             by1 < world.Top - pad || by0 > world.Bottom + pad) continue;
                         DrawStroke(cds, sender, s, Vector2.Zero, null);

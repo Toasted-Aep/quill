@@ -85,6 +85,22 @@ public static class HtmlSvgExporter
             sb.Append("/>");
         }
 
+        if (pg.InkImages is { Count: > 0 } inkImgs)
+        {
+            foreach (var im in inkImgs)
+            {
+                try
+                {
+                    var png = MiniPng.FromBgra(im.Bgra8, im.PixW, im.PixH);
+                    sb.Append("<image x=\"").Append(X(im.X)).Append("\" y=\"").Append(Y(im.Y))
+                      .Append("\" width=\"").Append(N(im.W)).Append("\" height=\"").Append(N(im.H))
+                      .Append('"').Append(Turn(im.Angle, im.CentreX, im.CentreY))
+                      .Append(" href=\"data:image/png;base64,").Append(Convert.ToBase64String(png)).Append("\"/>");
+                }
+                catch { /* an unencodable stamped stroke image must not sink the whole export */ }
+            }
+        }
+
         foreach (var t in pg.Texts)
         {
             var runs = t.Runs is { Count: > 0 } r

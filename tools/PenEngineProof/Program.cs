@@ -403,6 +403,427 @@ try
               msPerFrame > 0 && msPerFrame < 500,
               $"{msPerFrame:F2} ms/frame ({msPerFrame / denseStrokeCount:F4} ms/stroke)");
     }
+
+    // =======================================================================
+    // 5. Step 2: StampRenderer, Pencil Rv=1 vs Rv=0, Incremental & ArcStart Parity
+    // =======================================================================
+    {
+        bool onlyPencilEnabledInStep2 = PenRenderVersion.LatestRv(PenType.Pencil) == 1;
+        foreach (var pt in legacyVectorPens)
+        {
+            if (pt != PenType.Pencil && PenRenderVersion.LatestRv(pt) != 0)
+                onlyPencilEnabledInStep2 = false;
+        }
+        var oldPencil = new PenStroke
+        {
+            Pen = PenType.Pencil, Rv = 0, Color = "#1A1A1A", Size = 6f, Sens = 1f,
+            Points = new List<StrokePoint>
+            {
+                new(20f, 40f, 0.10f), new(80f, 44f, 0.35f), new(140f, 38f, 0.70f), new(200f, 42f, 0.98f)
+            }
+        };
+        var newPencil = oldPencil.CloneWithPoints(new List<StrokePoint>(oldPencil.Points));
+        newPencil.Rv = 1;
+        newPencil.Seed = 424242;
+
+        Check("Pencil Rv routing: old Pencil (Rv=0) uses LegacyStrokeRenderer while new Pencil (Rv=1) uses StampRenderer",
+              !PenRenderVersion.UsesStampEngine(oldPencil) && PenRenderVersion.UsesStampEngine(newPencil) &&
+              PenRenderVersion.LatestRv(PenType.Pencil) == 1,
+              $"onlyPencilInStep2={onlyPencilEnabledInStep2}");
+
+        // Render old vs new Pencil, white-on-black, determinism, and pressure ramp density
+        byte[] RenderStamped(PenStroke st, Color bg, Color ink, PenQualityLevel q = PenQualityLevel.Normal)
+        {
+            using var rt = new CanvasRenderTarget(device, 240, 96, 96f);
+            using (var ds = rt.CreateDrawingSession())
+            {
+                ds.Clear(bg);
+                if (PenRenderVersion.UsesStampEngine(st))
+                    StampRenderer.DrawDirect(ds, rt, st, Vector2.Zero, st.Points.Count, ink, 1f, q);
+                else
+                    LegacyStrokeRenderer.Draw(ds, rt, st, Vector2.Zero, st.Points.Count, ink, 1f);
+            }
+            return rt.GetPixelBytes();
+        }
+
+        // Smooth 80-point pressure ramp from p=0.05 (left) to p=0.98 (right)
+        var rampPts = new List<StrokePoint>(81);
+        for (int i = 0; i <= 80; i++)
+        {
+            float t = i / 80f;
+            rampPts.Add(new StrokePoint(20f + t * 200f, 48f + 4f * MathF.Sin(t * 6f), 0.05f + 0.93f * t));
+        }
+        var rampNewA = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 77777, Color = "#1A1A1A", Size = 6f, Sens = 1f, Points = rampPts };
+        var rampNewB = rampNewA.CloneWithPoints(new List<StrokePoint>(rampPts));
+        var rampDiffSeed = rampNewA.CloneWithPoints(new List<StrokePoint>(rampPts));
+        rampDiffSeed.Seed = 88888;
+        var rampOld = rampNewA.CloneWithPoints(new List<StrokePoint>(rampPts));
+        rampOld.Rv = 0;
+        rampOld.Seed = 0;
+
+        byte[] pxOld = RenderStamped(rampOld, Colors.White, Color.FromArgb(255, 26, 26, 26));
+        byte[] pxNewA = RenderStamped(rampNewA, Colors.White, Color.FromArgb(255, 26, 26, 26));
+        byte[] pxNewB = RenderStamped(rampNewB, Colors.White, Color.FromArgb(255, 26, 26, 26));
+        byte[] pxDiff = RenderStamped(rampDiffSeed, Colors.White, Color.FromArgb(255, 26, 26, 26));
+        byte[] pxWhiteOnDark = RenderStamped(rampNewA, Color.FromArgb(255, 18, 18, 20), Colors.White);
+
+        // Compare darkness summed on left quarter (light pressure) vs right quarter (heavy pressure)
+        long lightInkSum = 0, heavyInkSum = 0, whiteOnDarkSum = 0;
+        for (int y = 0; y < 96; y++)
+        {
+            for (int x = 0; x < 240; x++)
+            {
+                int idx = (y * 240 + x) * 4;
+                int darkness = 255 - pxNewA[idx];
+                if (x is >= 25 and < 70) lightInkSum += darkness;
+                else if (x is >= 170 and < 215) heavyInkSum += darkness;
+                whiteOnDarkSum += Math.Max(0, pxWhiteOnDark[idx] - 20);
+            }
+        }
+
+        Check("Stamped Pencil (Rv=1) is deterministic per Seed, distinct from Rv=0 and other Seeds, responds to intra-stroke pressure, and renders cleanly white-on-dark",
+              pxNewA.AsSpan().SequenceEqual(pxNewB) &&
+              !pxNewA.AsSpan().SequenceEqual(pxOld) &&
+              !pxNewA.AsSpan().SequenceEqual(pxDiff) &&
+              lightInkSum > 200 && heavyInkSum > lightInkSum * 3 && whiteOnDarkSum > 1000,
+              $"lightInk={lightInkSum}, heavyInk={heavyInkSum} ({(double)heavyInkSum / Math.Max(1, lightInkSum):F1}x), whiteOnDark={whiteOnDarkSum}");
+
+        // Incremental chunked sprite collection == full one-shot sprite collection
+        var fullSprites = new List<StampRenderer.SpriteCmd>();
+        StampRenderer.CollectSprites(rampNewA, Vector2.Zero, 0, rampNewA.Points.Count, 0f,
+            Color.FromArgb(255, 26, 26, 26), 1f, PenQualityLevel.Normal, fullSprites);
+
+        var incSprites = new List<StampRenderer.SpriteCmd>();
+        float runningArc = 0f;
+        int cursor = 1;
+        while (cursor < rampNewA.Points.Count)
+        {
+            int next = Math.Min(rampNewA.Points.Count, cursor + 3);
+            (_, _, runningArc) = StampRenderer.CollectSprites(
+                rampNewA, Vector2.Zero, cursor, next, runningArc,
+                Color.FromArgb(255, 26, 26, 26), 1f, PenQualityLevel.Normal, incSprites);
+            cursor = next;
+        }
+
+        bool incExact = fullSprites.Count == incSprites.Count && fullSprites.Count > 50;
+        if (incExact)
+        {
+            for (int i = 0; i < fullSprites.Count; i++)
+            {
+                if (Vector2.Distance(fullSprites[i].Position, incSprites[i].Position) > 1e-4f ||
+                    fullSprites[i].SourceRect != incSprites[i].SourceRect ||
+                    MathF.Abs(fullSprites[i].Rotation - incSprites[i].Rotation) > 1e-4f ||
+                    Vector4.Distance(fullSprites[i].PremulTint, incSprites[i].PremulTint) > 1e-5f)
+                {
+                    incExact = false;
+                    break;
+                }
+            }
+        }
+        Check("Incremental wet-path chunked walk produces identical sprites to full commit bake",
+              incExact, $"sprites={fullSprites.Count}");
+
+        // ArcStart eraser-cut grain continuity: cut straight stamped stroke at midpoint,
+        // verify right fragment's sprites match parent stroke's sprites over x >= 130
+        var straightPts = new List<StrokePoint>();
+        for (int i = 0; i <= 40; i++) straightPts.Add(new StrokePoint(20f + i * 5f, 50f, 0.7f));
+        var straightParent = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 314159, Size = 6f, Sens = 1f, Points = straightPts };
+        var cutFrags = StrokeFragmenter.Split(straightParent, EraserStyle.HardMask, new Vector2(120f, 30f), new Vector2(120f, 70f), 8f);
+
+        var parentSprites = new List<StampRenderer.SpriteCmd>();
+        var rightFragSprites = new List<StampRenderer.SpriteCmd>();
+        StampRenderer.CollectSprites(straightParent, Vector2.Zero, 0, straightParent.Points.Count, 0f, Colors.Black, 1f, PenQualityLevel.Normal, parentSprites);
+        if (cutFrags is { Count: 2 })
+            StampRenderer.CollectSprites(cutFrags[1], Vector2.Zero, 0, cutFrags[1].Points.Count, cutFrags[1].ArcStart, Colors.Black, 1f, PenQualityLevel.Normal, rightFragSprites);
+
+        var tailParent = parentSprites.Where(sp => sp.Position.X >= 145f).ToList();
+        var tailFrag = rightFragSprites.Where(sp => sp.Position.X >= 145f).ToList();
+        bool arcCutExact = tailParent.Count == tailFrag.Count && tailParent.Count > 20;
+        if (arcCutExact)
+        {
+            for (int i = 0; i < tailParent.Count; i++)
+            {
+                if (Vector2.Distance(tailParent[i].Position, tailFrag[i].Position) > 1e-4f ||
+                    tailParent[i].SourceRect != tailFrag[i].SourceRect)
+                {
+                    arcCutExact = false;
+                    break;
+                }
+            }
+        }
+        Check("Erased fragment carrying ArcStart preserves exact grain positions & shapes past the cut",
+              arcCutExact, $"tailSprites={tailFrag.Count}");
+
+        // Quality levels Fast < Normal < High sprite count
+        var spFast = new List<StampRenderer.SpriteCmd>();
+        var spNorm = new List<StampRenderer.SpriteCmd>();
+        var spHigh = new List<StampRenderer.SpriteCmd>();
+        StampRenderer.CollectSprites(rampNewA, Vector2.Zero, 0, rampNewA.Points.Count, 0f, Colors.Black, 1f, PenQualityLevel.Fast, spFast);
+        StampRenderer.CollectSprites(rampNewA, Vector2.Zero, 0, rampNewA.Points.Count, 0f, Colors.Black, 1f, PenQualityLevel.Normal, spNorm);
+        StampRenderer.CollectSprites(rampNewA, Vector2.Zero, 0, rampNewA.Points.Count, 0f, Colors.Black, 1f, PenQualityLevel.High, spHigh);
+        Check("PenQualityLevel scales sprite density monotonically (Fast < Normal < High)",
+              spFast.Count > 0 && spFast.Count < spNorm.Count && spNorm.Count < spHigh.Count,
+              $"Fast={spFast.Count}, Normal={spNorm.Count}, High={spHigh.Count}");
+    }
+
+    // =======================================================================
+    // 6. Step 2 Section 3 Performance Budgets & 96 MB LRU Cache Proof
+    // =======================================================================
+    {
+        var inkCol = Color.FromArgb(255, 26, 26, 26);
+
+        // Budget 1: Wet stroke incremental drawing (<= 3.0 ms/frame budget, < 1.0 ms aim)
+        using var wetRt = new CanvasRenderTarget(device, 1024, 512, 96f);
+        using var wetBuf = new WetStampBuffer();
+        var wetPts = new List<StrokePoint>(404) { new(30f, 240f, 0.35f) };
+        var wetStroke = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 555123, Color = "#1A1A1A", Size = 6f, Sens = 1f, Points = wetPts };
+
+        // Warmup GPU sprite batch & pooled tile
+        wetPts.Add(new StrokePoint(33f, 241f, 0.4f));
+        using (var wds = wetRt.CreateDrawingSession())
+        {
+            wds.Clear(Colors.White);
+            wetBuf.DrawIncremental(wds, wetRt, wetStroke, inkCol, PenQualityLevel.Normal, 1f);
+        }
+        _ = wetRt.GetPixelBytes(0, 0, 1, 1);
+        wetBuf.Reset();
+        wetPts.Clear();
+        wetPts.Add(new StrokePoint(30f, 240f, 0.35f));
+
+        const int wetFrames = 100;
+        const int newPtsPerFrame = 4;
+        var frameTimesMs = new double[wetFrames];
+        int totalWetStamps = 0;
+        var swWet = new Stopwatch();
+
+        for (int f = 0; f < wetFrames; f++)
+        {
+            for (int k = 0; k < newPtsPerFrame; k++)
+            {
+                int idx = wetPts.Count;
+                float t = idx / 400f;
+                wetPts.Add(new StrokePoint(
+                    30f + t * 920f,
+                    240f + 95f * MathF.Sin(t * MathF.Tau * 3f),
+                    0.2f + 0.75f * MathF.Sin(t * MathF.PI)));
+            }
+            swWet.Restart();
+            using (var ds = wetRt.CreateDrawingSession())
+            {
+                ds.Clear(Colors.White);
+                var (st, _) = wetBuf.DrawIncremental(ds, wetRt, wetStroke, inkCol, PenQualityLevel.Normal, 1f);
+                totalWetStamps += st;
+            }
+            _ = wetRt.GetPixelBytes(0, 0, 1, 1);
+            swWet.Stop();
+            frameTimesMs[f] = swWet.Elapsed.TotalMilliseconds;
+        }
+        Array.Sort(frameTimesMs);
+        double wetAvgMs = frameTimesMs.Average();
+        double wetP95Ms = frameTimesMs[(int)(wetFrames * 0.95)];
+        Console.WriteLine($"BENCHMARK [WetStroke Pencil Rv=1, {newPtsPerFrame} new pts/frame over {wetFrames} frames]: avg={wetAvgMs:F3} ms/frame, p95={wetP95Ms:F3} ms/frame (budget <= 3.0 ms, aim < 1.0 ms; totalStamps={totalWetStamps})");
+        Check("Section 3 Budget — Wet stroke incremental frame time <= 3.0 ms",
+              wetAvgMs <= 3.0 && totalWetStamps > 500,
+              $"avg={wetAvgMs:F3} ms, p95={wetP95Ms:F3} ms, totalStamps={totalWetStamps}");
+
+        // Budget 2: Commit bake for a 2,000-stamp Pencil stroke (<= 25.0 ms budget)
+        // At Size=6, spacing = 0.72 world px -> 2,000 stamps = 1,440 world px arc length
+        var commitPts = new List<StrokePoint>(601);
+        for (int i = 0; i <= 600; i++)
+        {
+            float t = i / 600f;
+            commitPts.Add(new StrokePoint(
+                40f + t * 1360f,
+                180f + 75f * MathF.Sin(t * MathF.Tau * 2.5f),
+                0.25f + 0.75f * MathF.Sin(t * MathF.PI)));
+        }
+        var commitStroke = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 909090, Color = "#1A1A1A", Size = 6f, Sens = 1f, Points = commitPts };
+
+        using var cache = new StrokeBitmapCache();
+        Check("StrokeBitmapCache default cap is 96 MB",
+              cache.MaxBytes == 96L * 1024 * 1024, $"{cache.MaxBytes / (1024 * 1024)} MB");
+
+        const int commitRuns = 5;
+        double commitBestOrAvgMs = 0;
+        int commitStamps = 0, commitSprites = 0;
+        for (int r = 0; r < commitRuns; r++)
+        {
+            cache.Clear();
+            var swCommit = Stopwatch.StartNew();
+            (commitStamps, commitSprites) = cache.WarmBake(device, commitStroke, inkCol, PenQualityLevel.Normal, 1f);
+            _ = wetRt.GetPixelBytes(0, 0, 1, 1); // ensure GPU queue flush
+            swCommit.Stop();
+            commitBestOrAvgMs += swCommit.Elapsed.TotalMilliseconds;
+        }
+        double commitAvgMs = commitBestOrAvgMs / commitRuns;
+        Console.WriteLine($"BENCHMARK [CommitBake Pencil Rv=1, {commitStamps} stamps / {commitSprites} sprites]: {commitAvgMs:F2} ms (budget <= 25.0 ms)");
+        Check("Section 3 Budget — Commit bake for ~2,000-stamp stroke <= 25.0 ms",
+              commitStamps >= 1950 && commitAvgMs <= 25.0,
+              $"{commitAvgMs:F2} ms for {commitStamps} stamps ({commitSprites} sprites)");
+
+        // Budget 3 & 4: Dense page of 220 cached stamped strokes (<= 6.0 ms/frame, 0 stamps on idle & pan/zoom)
+        cache.Clear();
+        const int cachedPageStrokes = 220;
+        var pageRng = new Random(1337);
+        var stampedPage = new List<PenStroke>(cachedPageStrokes);
+        for (int i = 0; i < cachedPageStrokes; i++)
+        {
+            float ox = (float)(pageRng.NextDouble() * 1580.0 + 40.0);
+            float oy = (float)(pageRng.NextDouble() * 900.0 + 40.0);
+            var pts = new List<StrokePoint>(50);
+            for (int j = 0; j < 50; j++)
+            {
+                float t = j / 49f;
+                pts.Add(new StrokePoint(
+                    ox + t * 240f,
+                    oy + 22f * MathF.Sin(t * MathF.Tau * 1.5f),
+                    0.2f + 0.75f * MathF.Sin(t * MathF.PI)));
+            }
+            var st = new PenStroke
+            {
+                Pen = PenType.Pencil, Rv = 1, Seed = 10000 + i,
+                Color = "#1A1A1A", Size = 5f, Sens = 1f, Points = pts
+            };
+            stampedPage.Add(st);
+            cache.WarmBake(device, st, inkCol, PenQualityLevel.Normal, 1f);
+        }
+
+        using (var pageRt = new CanvasRenderTarget(device, 1920, 1080, 96f))
+        {
+            // Warmup frame
+            using (var wds = pageRt.CreateDrawingSession())
+            {
+                wds.Clear(Colors.White);
+                foreach (var st in stampedPage)
+                    cache.DrawCached(wds, pageRt, st, Vector2.Zero, inkCol, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
+            }
+            _ = pageRt.GetPixelBytes(0, 0, 1, 1);
+
+            // Measure 10 settled dense-page frames
+            cache.ResetFrameStats();
+            const int pageFrames = 10;
+            var swPage = Stopwatch.StartNew();
+            for (int f = 0; f < pageFrames; f++)
+            {
+                using (var ds = pageRt.CreateDrawingSession())
+                {
+                    ds.Clear(Colors.White);
+                    foreach (var st in stampedPage)
+                        cache.DrawCached(ds, pageRt, st, Vector2.Zero, inkCol, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
+                }
+                _ = pageRt.GetPixelBytes(0, 0, 1, 1);
+            }
+            swPage.Stop();
+            double pageMs = swPage.Elapsed.TotalMilliseconds / pageFrames;
+            int idleStamps = cache.LastFrameStamps;
+            int idleBakes = cache.LastFrameBakes;
+            double cacheMb = cache.CurrentBytes / (1024.0 * 1024.0);
+            Console.WriteLine($"BENCHMARK [DenseStampedPage {cachedPageStrokes} cached Pencil strokes @ 1920x1080]: {pageMs:F2} ms/frame, newStamps={idleStamps}, cache={cacheMb:F1} MB / 96 MB (budget <= 6.0 ms, 0 stamps)");
+            Check("Section 3 Budget — Dense page (220 cached stamped strokes) <= 6.0 ms/frame with 0 idle stamps",
+                  pageMs <= 6.0 && idleStamps == 0 && idleBakes == 0 && cache.EntryCount == cachedPageStrokes,
+                  $"{pageMs:F2} ms/frame, stamps={idleStamps}, entries={cache.EntryCount}, mem={cacheMb:F1} MB");
+
+            // Budget 4: Pan & zoom to 2.2x with isPanningOrZooming=true -> MUST do 0 stamps!
+            cache.ResetFrameStats();
+            var swPanZoom = Stopwatch.StartNew();
+            using (var pzDs = pageRt.CreateDrawingSession())
+            {
+                pzDs.Clear(Colors.White);
+                pzDs.Transform = Matrix3x2.CreateScale(2.2f) * Matrix3x2.CreateTranslation(-300f, -200f);
+                foreach (var st in stampedPage)
+                    cache.DrawCached(pzDs, pageRt, st, Vector2.Zero, inkCol, 1f, PenQualityLevel.Normal, 2.2f, isPanningOrZooming: true);
+            }
+            _ = pageRt.GetPixelBytes(0, 0, 1, 1);
+            swPanZoom.Stop();
+            int panZoomStamps = cache.LastFrameStamps;
+            bool needsSharpAfterZoom = cache.NeedsLodRefresh(2.2f);
+            Console.WriteLine($"BENCHMARK [PanZoom 2.2x active frame across {cachedPageStrokes} strokes]: {swPanZoom.Elapsed.TotalMilliseconds:F2} ms, newStamps={panZoomStamps} (budget: 0 stamps)");
+            Check("Section 3 Budget — Pan and zoom frame emits 0 stamps and schedules sharp LOD refresh on settle",
+                  panZoomStamps == 0 && cache.LastFrameBakes == 0 && needsSharpAfterZoom,
+                  $"{swPanZoom.Elapsed.TotalMilliseconds:F2} ms, stamps={panZoomStamps}, needsLodRefresh={needsSharpAfterZoom}");
+        }
+
+        // Budget 5: LRU memory cap eviction & transparent re-bake when next visible
+        using var smallCache = new StrokeBitmapCache(maxBytes: 6L * 1024 * 1024); // 6 MB cap
+        using var lruRt = new CanvasRenderTarget(device, 800, 600, 96f);
+        for (int i = 0; i < 60; i++)
+            smallCache.WarmBake(device, stampedPage[i], inkCol, PenQualityLevel.Normal, 2.0f);
+
+        bool capRespected = smallCache.CurrentBytes <= smallCache.MaxBytes && smallCache.TotalEvictions > 0;
+        bool oldestEvicted = !smallCache.IsCached(stampedPage[0].Id);
+        smallCache.ResetFrameStats();
+        using (var lds = lruRt.CreateDrawingSession())
+        {
+            lds.Clear(Colors.White);
+            smallCache.DrawCached(lds, lruRt, stampedPage[0], Vector2.Zero, inkCol, 1f, PenQualityLevel.Normal, 2.0f, isPanningOrZooming: false);
+        }
+        bool rebakedCleanly = smallCache.IsCached(stampedPage[0].Id) && smallCache.LastFrameBakes == 1 && smallCache.CurrentBytes <= smallCache.MaxBytes;
+        Check("Section 3 Budget — LRU cache enforces byte cap, evicts oldest bitmaps, and re-bakes evicted stroke on next draw",
+              capRespected && oldestEvicted && rebakedCleanly,
+              $"bytes={smallCache.CurrentBytes}/{smallCache.MaxBytes}, evictions={smallCache.TotalEvictions}, rebaked={rebakedCleanly}");
+    }
+
+    // =======================================================================
+    // 7. Step 2 Settings Persistence & Export Parity (PNG / SVG / Vector PDF)
+    // =======================================================================
+    {
+        // PenQuality in Library + LibraryStore.SettingFields mirror
+        var qLib = LibraryStore.Load();
+        bool defaultNormal = qLib.PenQuality == "Normal" && PenRenderVersion.ParseQuality(qLib.PenQuality) == PenQualityLevel.Normal;
+        qLib.PenQuality = "High";
+        LibraryStore.PersistSettings(qLib);
+        string settingsJson = File.ReadAllText(Path.Combine(scratch, "settings.json"), Encoding.UTF8);
+        bool mirroredInSettings = settingsJson.Contains("\"PenQuality\"", StringComparison.Ordinal) &&
+                                  settingsJson.Contains("\"High\"", StringComparison.Ordinal);
+        bool tolerantUnknown = PenRenderVersion.ParseQuality("UnknownFutureMode") == PenQualityLevel.Normal;
+        qLib.PenQuality = "Normal";
+        LibraryStore.PersistSettings(qLib);
+        Check("PenQuality defaults to Normal, rides LibraryStore.SettingFields in settings.json, and tolerates unknown strings",
+              defaultNormal && mirroredInSettings && tolerantUnknown);
+
+        // Export parity: vector-only page produces byte-identical PDF & SVG; page with stamped Pencil embeds RGBA mark in both SVG and PDF (/SMask)
+        var exportPts = new List<StrokePoint>();
+        for (int i = 0; i <= 50; i++)
+        {
+            float t = i / 50f;
+            exportPts.Add(new StrokePoint(60f + t * 180f, 80f + 18f * MathF.Sin(t * 6f), 0.25f + 0.70f * t));
+        }
+        var exportStroke = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 246810, Color = "#1F4FD8", Size = 6f, Sens = 1f, Points = exportPts };
+        var exportImg = StampRenderer.RenderExportImage(device, exportStroke, ColorUtil.Parse(exportStroke.Color), 1f, PenQualityLevel.Normal);
+
+        int nonZeroAlphaPx = 0;
+        if (exportImg != null)
+        {
+            for (int i = 3; i < exportImg.Bgra8.Length; i += 4)
+                if (exportImg.Bgra8[i] > 0) nonZeroAlphaPx++;
+        }
+
+        var plainPaths = new List<PdfVectorPath>
+        {
+            new(new List<(float, float)> { (20f, 20f), (120f, 40f) }, "#1A1A1A", 2f, false, 1f)
+        };
+        var pgPlainA = new PdfVectorPage(320, 200, 0, 0, "#FFFFFF", plainPaths, new(), new(), new());
+        var pgPlainB = new PdfVectorPage(320, 200, 0, 0, "#FFFFFF", plainPaths, new(), new(), new(), null);
+        byte[] pdfPlainA = PdfExporter.CreateVector(new[] { pgPlainA });
+        byte[] pdfPlainB = PdfExporter.CreateVector(new[] { pgPlainB });
+        string svgPlainA = HtmlSvgExporter.PageToSvg(pgPlainA);
+        string svgPlainB = HtmlSvgExporter.PageToSvg(pgPlainB);
+
+        var pgStamped = new PdfVectorPage(320, 200, 0, 0, "#FFFFFF", plainPaths, new(), new(), new(),
+            exportImg != null ? new List<PdfVectorImage> { exportImg } : null);
+        byte[] pdfStamped = PdfExporter.CreateVector(new[] { pgStamped });
+        string pdfText = Encoding.Latin1.GetString(pdfStamped);
+        string svgStamped = HtmlSvgExporter.PageToSvg(pgStamped);
+
+        Check("Export path: stamped Pencil renders straight-alpha export image, embeds PNG in SVG and /SMask XObject in Vector PDF, and leaves plain pages byte-identical",
+              exportImg != null && nonZeroAlphaPx > 200 &&
+              pdfPlainA.AsSpan().SequenceEqual(pdfPlainB) && svgPlainA == svgPlainB &&
+              svgStamped.Contains("data:image/png;base64,", StringComparison.Ordinal) &&
+              pdfText.Contains("/InkIm0 ", StringComparison.Ordinal) &&
+              pdfText.Contains("/SMask ", StringComparison.Ordinal) &&
+              pdfText.Contains("/DeviceGray", StringComparison.Ordinal),
+              $"nonZeroAlphaPx={nonZeroAlphaPx}, pdfBytes={pdfStamped.Length}, svgLen={svgStamped.Length}");
+    }
 }
 finally
 {

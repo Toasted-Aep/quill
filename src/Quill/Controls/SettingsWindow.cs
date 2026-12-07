@@ -122,6 +122,7 @@ public sealed class SettingsWindow
         public Action<EraserStyle>? SetEraserStyle { get; init; }
         public Action<double>? SetEraserSize { get; init; }
         public Action<bool>? SetShapeRecognition { get; init; }
+        public Action<string>? SetPenQuality { get; init; }
 
         /// <summary>The pen the Stylus tab's pressure curve belongs to, and the
         /// call that makes an edit to it live. Deliberately the SAME ApplyPreset
@@ -2644,6 +2645,8 @@ public sealed class SettingsWindow
 
         lib.ThemeSource = "Manual";
         lib.Theme = "Dark";
+        lib.PenQuality = "Normal";
+        _h.SetPenQuality?.Invoke("Normal");
 
         ToolSurfaceService.Set(ToolSurface.Wheel);
         _h.SetTouchDraw(false);
@@ -2861,6 +2864,32 @@ public sealed class SettingsWindow
             tip: "The artboard is a reference frame for exports today; it cannot be dragged."));
         box.Children.Add(ToggleRow("Enable hover brush previews", false, _ => { }, enabled: false,
             tip: "Quill draws no hover preview under the pen yet."));
+
+        var lib = _h.Library();
+        var curQ = PenRenderVersion.ParseQuality(lib.PenQuality);
+        box.Children.Add(Spacer(14));
+        box.Children.Add(SubHead(Loc.T("Settings.PenQuality.Header")));
+        box.Children.Add(Caption(Loc.T("Settings.PenQuality.Desc")));
+        var qStrip = Strip();
+        foreach (var (level, key, badge) in new[]
+        {
+            (PenQualityLevel.Fast, "PenQuality.Fast", "1x"),
+            (PenQualityLevel.Normal, "PenQuality.Normal", "2x"),
+            (PenQualityLevel.High, "PenQuality.High", "3x"),
+        })
+        {
+            var lv = level;
+            bool on = curQ == lv;
+            qStrip.Children.Add(Circle(SwatchD, Loc.T(key), on, () =>
+            {
+                string stored = PenRenderVersion.FormatQuality(lv);
+                lib.PenQuality = stored;
+                _h.SetPenQuality?.Invoke(stored);
+                _h.Save();
+                Touch("Preferences");
+            }, inner: DiscText(badge, 18)));
+        }
+        box.Children.Add(HRow(qStrip, "penquality"));
         return box;
     }
 

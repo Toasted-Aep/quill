@@ -766,6 +766,7 @@ public sealed partial class MainWindow : Window
         Surface.ShapeRecognition = _library.ShapeRecognition;
         Surface.PenRepairBridge = _library.PenRepairBridge;
         Surface.MotionBlur = _library.MotionBlur;
+        Surface.PenQuality = _library.PenQuality;
         Surface.ShowCommentsAlways = _library.ShowCommentPins;
         // §3.3 / K.14: HandDrawMode had exactly one writer - TouchDraw_Click -
         // and ChromeBars lifts TouchDrawToggle off the top bar, so on a fresh
@@ -6894,6 +6895,7 @@ public sealed partial class MainWindow : Window
             SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; },
             SetEraserSize = v => Surface.EraserSize = v,
             SetShapeRecognition = v => Surface.ShapeRecognition = v,
+            SetPenQuality = q => { _library.PenQuality = q; Surface.PenQuality = q; },
             MouseMode = () => Surface.MouseMode.ToString(),
             SetMouseMode = t =>
             {
@@ -7262,6 +7264,31 @@ public sealed partial class MainWindow : Window
         };
         panel.Children.Add(motionBlur);
         panel.Children.Add(new TextBlock { Text = Loc.T("Settings.MotionBlur.Desc"), FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap });
+
+        // ---- pen overhaul quality safety valve (CONCEPTS-REF 63) ----
+        var qualityLevels = new[] { PenQualityLevel.Fast, PenQualityLevel.Normal, PenQualityLevel.High };
+        var penQualityCombo = new ComboBox
+        {
+            Header = Loc.T("Settings.PenQuality.Header"),
+            Width = 220,
+            ItemsSource = new[]
+            {
+                Loc.T("PenQuality.Fast"),
+                Loc.T("PenQuality.Normal"),
+                Loc.T("PenQuality.High"),
+            },
+            SelectedIndex = (int)PenRenderVersion.ParseQuality(_library.PenQuality),
+        };
+        penQualityCombo.SelectionChanged += (_, _) =>
+        {
+            int idx = Math.Clamp(penQualityCombo.SelectedIndex, 0, qualityLevels.Length - 1);
+            string q = PenRenderVersion.FormatQuality(qualityLevels[idx]);
+            _library.PenQuality = q;
+            Surface.PenQuality = q;
+            ScheduleSave();
+        };
+        panel.Children.Add(penQualityCombo);
+        panel.Children.Add(new TextBlock { Text = Loc.T("Settings.PenQuality.Desc"), FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap });
 
         // ---- comment pins outside comment mode (#A3) ----
         var pinsToggle = new ToggleSwitch { Header = Loc.T("Settings.CommentPins.Header"), IsOn = _library.ShowCommentPins };

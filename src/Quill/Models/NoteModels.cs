@@ -10,6 +10,91 @@ public enum PenType
     // member anywhere but the end silently repaints every saved stroke.
     Oil
 }
+
+/// <summary>Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision
+/// 2026-11-30: smoothness first, Normal by default).</summary>
+public enum PenQualityLevel
+{
+    Fast = 0,
+    Normal = 1,
+    High = 2
+}
+
+/// <summary>Pure Win2D-free rules for stamped pen render versions, preview seeding,
+/// quality parsing, and maximum mark width so headless proofs (<c>DialProof</c>) and
+/// <c>InkSurface</c> ask the exact same authority.</summary>
+public static class PenRenderVersion
+{
+    public const int PreviewSeed = 0x51A7F00D;
+
+    public static int LatestRv(PenType pen) => pen switch
+    {
+        PenType.Pencil => 1,
+        _ => 0
+    };
+
+    public static bool UsesStampEngine(PenStroke s) =>
+        s.Rv >= 1 && s.Pen == PenType.Pencil;
+
+    public static PenQualityLevel ParseQuality(string? value)
+    {
+        if (string.Equals(value, "Fast", StringComparison.OrdinalIgnoreCase)) return PenQualityLevel.Fast;
+        if (string.Equals(value, "High", StringComparison.OrdinalIgnoreCase)) return PenQualityLevel.High;
+        return PenQualityLevel.Normal;
+    }
+
+    public static string FormatQuality(PenQualityLevel q) => q switch
+    {
+        PenQualityLevel.Fast => "Fast",
+        PenQualityLevel.High => "High",
+        _ => "Normal"
+    };
+
+    public static float EvaluateStampedPressure(PenStroke s, float rawPr)
+    {
+        float pr = rawPr <= 0.01f ? 0.5f : rawPr;
+        if (s.PressureCurve is { Count: >= 3 } pc)
+        {
+            float t = Math.Clamp(pr, 0f, 1f);
+            if (pc.Count >= 6)
+            {
+                Span<float> xs = stackalloc float[5] { 0f, pc[0], pc[2], pc[4], 1f };
+                Span<float> ys = stackalloc float[5] { 0f, pc[1], pc[3], pc[5], 1f };
+                pr = ys[4];
+                for (int k = 1; k < 5; k++)
+                    if (t <= xs[k])
+                    {
+                        float dx = Math.Max(1e-4f, xs[k] - xs[k - 1]);
+                        pr = ys[k - 1] + (ys[k] - ys[k - 1]) * (t - xs[k - 1]) / dx;
+                        break;
+                    }
+            }
+            else
+            {
+                float mid = pc[1];
+                pr = 2f * (1f - t) * t * mid + t * t;
+            }
+        }
+        return s.Sens <= 0.01f ? 0.85f : Math.Clamp(pr * s.Sens, 0.03f, 1f);
+    }
+
+    public static float MaxStampWidth(PenStroke s)
+    {
+        int n = s.Points.Count;
+        if (n == 0) return 0f;
+        float pMax = 0.03f;
+        for (int i = 0; i < n; i++)
+        {
+            float p = EvaluateStampedPressure(s, s.Points[i].Pressure);
+            if (p > pMax) pMax = p;
+        }
+        return s.Pen switch
+        {
+            PenType.Pencil => Math.Max(0.6f, s.Size * (0.58f + 0.92f * pMax)),
+            _ => Math.Max(0.6f, s.Size)
+        };
+    }
+}
 // APPENDED ONLY, like GridType above. Nothing serialises ToolType as an
 // integer today - a dial sector and a pen-row cell both store "tool:<tag>" by
 // NAME - but appending costs nothing and keeps that guarantee if one ever does.
@@ -831,6 +916,10 @@ public class Library
     public bool PenRepairBridge { get; set; }
     // Motion blur (#A5): soften the page while it pans/zooms, sharpening as it stops.
     public bool MotionBlur { get; set; }
+    // Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision 2026-11-30):
+    // Fast | Normal | High. Stored as a string so an unrecognised value degrades to
+    // Normal rather than making library.json undeserializable.
+    public string PenQuality { get; set; } = "Normal";
     // show comment pins even when the Comment tool is not active (#A3)
     public bool ShowCommentPins { get; set; }
     // Hold-still shape recognition (the Precision panel's "Recognition" switch,

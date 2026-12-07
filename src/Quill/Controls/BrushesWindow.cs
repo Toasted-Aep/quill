@@ -624,6 +624,7 @@ public sealed class BrushesWindow
 
         PenStroke Lay(float size, float pad, float amp)
         {
+            int rv = PenRenderVersion.LatestRv(pen.Pen);
             var st = new PenStroke
             {
                 Pen = pen.Pen,
@@ -632,6 +633,8 @@ public sealed class BrushesWindow
                 Sens = pen.Sens,
                 Opacity = pen.Opacity >= 0.999f ? (float?)null : pen.Opacity,
                 PressureCurve = pen.PressureCurve,
+                Rv = rv,
+                Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
             };
             // An S-sweep: two gentle lobes, which is enough for a chisel nib to
             // show its angle and for a tapering nib to show both ends of its taper.
@@ -779,12 +782,15 @@ public sealed class BrushesWindow
             {
                 // Lower-left to upper-right, the same diagonal Icons' authored
                 // silhouettes use, so a cell that falls back looks the same.
+                int rv = PenRenderVersion.LatestRv(type);
                 var s = new PenStroke
                 {
                     Pen = type,
                     Color = ColorUtil.ToHex(ink),
                     Size = 3.4f,
                     Sens = 1f,
+                    Rv = rv,
+                    Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
                 };
                 const int N = 48;
                 for (int i = 0; i <= N; i++)

@@ -329,6 +329,7 @@ static float MaxStrokeWidthForProof(PenStroke s)
 {
     int n = s.Points.Count;
     if (n == 0) return 0f;
+    if (PenRenderVersion.UsesStampEngine(s)) return PenRenderVersion.MaxStampWidth(s);
     if (s.Pen == PenType.Highlighter) return s.Size * 2.4f;
     if (s.Pen == PenType.Monoline) return Math.Max(0.6f, s.Size);
     if (s.Pen == PenType.Watercolor)

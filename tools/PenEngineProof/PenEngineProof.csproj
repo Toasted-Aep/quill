@@ -37,6 +37,11 @@
     <Compile Include="..\..\src\Quill\Controls\LegacyStrokeRenderer.cs" Link="LegacyStrokeRenderer.cs" />
     <Compile Include="..\..\src\Quill\Controls\PaperTooth.cs" Link="PaperTooth.cs" />
     <Compile Include="..\..\src\Quill\Controls\StampAtlas.cs" Link="StampAtlas.cs" />
+    <Compile Include="..\..\src\Quill\Controls\StampRenderer.cs" Link="StampRenderer.cs" />
+    <Compile Include="..\..\src\Quill\Controls\StrokeBitmapCache.cs" Link="StrokeBitmapCache.cs" />
+    <Compile Include="..\..\src\Quill\Services\FontSubsetter.cs" Link="FontSubsetter.cs" />
+    <Compile Include="..\..\src\Quill\Services\PdfExporter.cs" Link="PdfExporter.cs" />
+    <Compile Include="..\..\src\Quill\Services\HtmlSvgExporter.cs" Link="HtmlSvgExporter.cs" />
     <Compile Include="..\..\src\Quill\Services\LibraryStore.cs" Link="LibraryStore.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
     <Compile Include="..\..\src\Quill\Services\DataSafety.cs" Link="DataSafety.cs" />
