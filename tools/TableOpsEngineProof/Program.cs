@@ -155,6 +155,7 @@ internal static class Program
         readonly Dictionary<Guid, string?> _reached = new();
         readonly HashSet<Guid> _touched = new();
         readonly Dictionary<Guid, string> _trimRefused = new();
+        readonly Dictionary<Guid, string> _storedBeforeEdit = new();
 
         public Surface(NotePage page) { Page = page; }
 
@@ -168,9 +169,11 @@ internal static class Program
                 bool touched = _touched.Contains(id);
                 _reached.TryGetValue(id, out string? baseline);
                 _trimRefused.TryGetValue(id, out string? refusedLive);
+                _storedBeforeEdit.TryGetValue(id, out string? storedBeforeEdit);
                 TextTrim.FlushBox(doc, model.Rtf, reached, touched, baseline, releasing,
-                                  model.TableId != null, ref refusedLive, out _, out string? toStore);
+                                  model.TableId != null, ref refusedLive, ref storedBeforeEdit, out _, out string? toStore);
                 if (refusedLive is null) _trimRefused.Remove(id); else _trimRefused[id] = refusedLive;
+                if (storedBeforeEdit is null) _storedBeforeEdit.Remove(id); else _storedBeforeEdit[id] = storedBeforeEdit;
                 if (toStore != null) model.Rtf = toStore;
             }
         }
@@ -181,6 +184,7 @@ internal static class Program
             _reached.Clear();
             _touched.Clear();
             _trimRefused.Clear();
+            _storedBeforeEdit.Clear();
             ActiveTextBox = null;
         }
         public void Rebuild()
@@ -346,20 +350,92 @@ internal static class Program
                 $"s00={Esc(s00)} untouched={untouchedStaysEmpty} unedited={reachedUneditedStaysEmpty} after={Esc(s00After)}");
         }
 
-        // 2. Existing empty cells saved on old build (1 \par and multi-\par pure default) load to 1 paragraph with CanUndo == false
+        // 2. Owner ruling 2026-12-01: ONLY the single phantom trailing paragraph is removed in every cell;
+        //    blank lines the user typed stay in empty cells too (1 \par -> "\r", 2 \par -> "\r\r", 3 \par -> "\r\r\r")
         {
-            string oldEmpty1 = Rtf(NewDoc());
-            string oldEmpty3 = Rtf(Typed("\r\r"));
+            string oldEmpty1 = Rtf(NewDoc());        // 1 \par
+            string oldEmpty2 = Rtf(Typed("\r"));     // 2 \par (1 typed Enter)
+            string oldEmpty3 = Rtf(Typed("\r\r"));   // 3 \par (2 typed Enters)
             var d1 = LoadCell(oldEmpty1);
+            var d2 = LoadCell(oldEmpty2);
             var d3 = LoadCell(oldEmpty3);
-            string s1 = Story(d1), s3 = Story(d3);
-            bool u1 = !d1.CanUndo(), u3 = !d3.CanUndo();
-            // Round-trip save & reload stays 1 paragraph
+            string s1 = Story(d1), s2 = Story(d2), s3 = Story(d3);
+            bool u1 = !d1.CanUndo(), u2 = !d2.CanUndo(), u3 = !d3.CanUndo();
+            // Round-trip save & reload preserves exact paragraph count (never grows, never collapses)
             var d1rt = LoadCell(Rtf(d1));
+            var d2rt = LoadCell(Rtf(d2));
             var d3rt = LoadCell(Rtf(d3));
-            Check("[E9.existing.empty] Existing empty cell RTF (1 \\par and multi-\\par pure default) loads to 1 paragraph with clean undo",
-                s1 == "\r" && s3 == "\r" && u1 && u3 && Story(d1rt) == "\r" && Story(d3rt) == "\r",
-                $"s1={Esc(s1)} s3={Esc(s3)} canUndo=({!u1},{!u3})");
+            Check("[E9.existing.empty] Empty cell RTF drops only SetText's 1 phantom paragraph (1 \\par -> 1 line, 2 \\par -> 2 lines, 3 \\par -> 3 lines) with clean undo",
+                s1 == "\r" && s2 == "\r\r" && s3 == "\r\r\r" &&
+                u1 && u2 && u3 &&
+                Story(d1rt) == "\r" && Story(d2rt) == "\r\r" && Story(d3rt) == "\r\r\r",
+                $"s1={Esc(s1)} s2={Esc(s2)} s3={Esc(s3)} canUndo=({!u1},{!u2},{!u3})");
+        }
+
+        // 2b. Owner ruling 2026-12-01: empty cell with 2 and with 3 typed blank lines (and 1 typed Enter = 2 lines),
+        //     both plain and centred, survive load, flush (non-releasing and releasing), save, and reload.
+        {
+            var fails = new List<string>();
+            foreach (int typedEnters in new[] { 1, 2, 3 })
+            {
+                foreach (bool centred in new[] { false, true })
+                {
+                    string expectedStory = new string('\r', typedEnters + 1);
+                    var (page, _, cells) = Table(1, 1);
+                    var cell = cells[0, 0];
+                    var s = new Surface(page);
+                    s.Rebuild();
+                    s.Type(cell, new string('\r', typedEnters));
+                    var liveDoc = s.Ui[cell.Id];
+                    if (centred)
+                    {
+                        var rAll = liveDoc.GetRange(0, expectedStory.Length);
+                        rAll.ParagraphFormat.Alignment = ParagraphAlignment.Center;
+                    }
+                    // Non-releasing flush, then releasing flush + rebuild (LoadCellDocument)
+                    s.FlushTexts(releasing: false);
+                    s.FlushTexts(releasing: true);
+                    s.Rebuild();
+                    var loaded1 = s.Ui[cell.Id];
+                    string st1 = Story(loaded1);
+                    bool undo1Clean = !loaded1.CanUndo();
+                    bool align1Ok = true;
+                    for (int pIdx = 0; pIdx < expectedStory.Length; pIdx++)
+                    {
+                        var wantAlign = centred ? ParagraphAlignment.Center : loaded1.GetRange(0, 1).ParagraphFormat.Alignment;
+                        var gotAlign = loaded1.GetRange(pIdx, pIdx + 1).ParagraphFormat.Alignment;
+                        if (centred && gotAlign != ParagraphAlignment.Center) align1Ok = false;
+                        if (!centred && gotAlign == ParagraphAlignment.Center) align1Ok = false;
+                        _ = wantAlign;
+                    }
+
+                    // Reach again, releasing flush, LibraryStore save+reload into a fresh Surface
+                    s.Reach(cell);
+                    s.FlushTexts(releasing: true);
+                    var reloadedPage = SaveReload(page);
+                    var reloadedCell = reloadedPage.Texts.Single(t => t.Id == cell.Id);
+                    var s2 = new Surface(reloadedPage);
+                    s2.Rebuild();
+                    var loaded2 = s2.Ui[reloadedCell.Id];
+                    string st2 = Story(loaded2);
+                    bool undo2Clean = !loaded2.CanUndo();
+                    bool align2Ok = true;
+                    for (int pIdx = 0; pIdx < expectedStory.Length; pIdx++)
+                    {
+                        var gotAlign = loaded2.GetRange(pIdx, pIdx + 1).ParagraphFormat.Alignment;
+                        if (centred && gotAlign != ParagraphAlignment.Center) align2Ok = false;
+                        if (!centred && gotAlign == ParagraphAlignment.Center) align2Ok = false;
+                    }
+
+                    if (st1 != expectedStory || !undo1Clean || !align1Ok ||
+                        st2 != expectedStory || !undo2Clean || !align2Ok)
+                    {
+                        fails.Add($"enters={typedEnters},centred={centred}: st1={Esc(st1)} st2={Esc(st2)} u=({undo1Clean},{undo2Clean}) align=({align1Ok},{align2Ok})");
+                    }
+                }
+            }
+            Check("[E9.empty.blanklines] Owner ruling 2026-12-01: empty cells with 2 and 3 typed blank lines (plain and centred) survive load, flush, save, and reload",
+                fails.Count == 0, string.Join(" | ", fails));
         }
 
         // 3. Typed 1-line cell stays 1 paragraph across 5 save/reload/edit round trips (no growth, clean undo)
