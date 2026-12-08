@@ -82,14 +82,17 @@ public static class TextTrim
         toStore = null;
         // An empty table cell is normal and persists on the page; do not flush
         // an empty WinUIEdit RTF stub (which carries a trailing \par) into an
-        // untouched or unedited empty cell.
-        if (isTableCell && string.IsNullOrEmpty(stored) && !touched && !reached)
+        // untouched or unedited empty cell. Still save content if an unfocused
+        // empty cell received a drop or edit without firing GotFocus.
+        if (isTableCell && string.IsNullOrEmpty(stored) && !touched && !reached &&
+            !DocumentHasEmptyCellEdit(doc))
             return FlushOutcome.NotRead;
         if (!TextFlushPolicy.NeedsTheDocument(stored, reached, touched)) return FlushOutcome.NotRead;
         doc.GetText(TextGetOptions.FormatRtf, out string rtf);
         live = rtf;
         if (isTableCell && string.IsNullOrEmpty(stored) && !touched && baseline != null &&
-            string.Equals(baseline, rtf, System.StringComparison.Ordinal))
+            string.Equals(baseline, rtf, System.StringComparison.Ordinal) &&
+            !DocumentHasEmptyCellEdit(doc))
             return FlushOutcome.NotWritten;
         if (!TextFlushPolicy.ShouldWriteBack(stored, reached, touched, baseline, rtf)) return FlushOutcome.NotWritten;
         // 56.9: the restore's extra paragraph is not an edit.
@@ -168,6 +171,18 @@ public static class TextTrim
                 break;
         }
         return outcome;
+    }
+
+    private static bool DocumentHasEmptyCellEdit(RichEditTextDocument doc)
+    {
+        try
+        {
+            var story = doc.GetRange(0, 0);
+            story.Expand(TextRangeUnit.Story);
+            story.GetText(TextGetOptions.None, out string plain);
+            return plain.Length > 1;
+        }
+        catch { return true; }
     }
 
     /// <summary>Loads a table cell's stored RTF into <paramref name="doc"/> and

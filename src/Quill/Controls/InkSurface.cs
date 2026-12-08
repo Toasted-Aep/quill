@@ -11058,6 +11058,7 @@ public sealed class InkSurface : UserControl
         //   be identical, so a box the user has already typed into answers
         //   false and is left alone. A restore cannot overwrite a keystroke.
         bool coloursRestored = false;
+        bool restoringColours = false;
         int probeLoadedCount = 0;
         box.Loaded += (_, _) =>
         {
@@ -11081,12 +11082,17 @@ public sealed class InkSurface : UserControl
                     GeometryProbe.Write("[3.3]", $"id={t.Id} loaded#{probeLoadedCount} lost={lost} live={ProbeCtbl(live)} built={ProbeCtbl(builtFrom)}"
                         + $"{System.Environment.NewLine}      why: {RtfRunParser.RunColoursLostWhy(builtFrom, live)}");
                 if (!lost) return;
-                if (t.TableId != null) TextTrim.LoadCellDocument(box.Document, builtFrom);
-                else box.Document.SetText(TextSetOptions.FormatRtf, builtFrom);
-                // 25.2's order, repeated: the field still wins over the RTF, so
-                // a box that has a whole-box colour is re-stamped after the
-                // words go back in exactly as it was on the way through above.
-                if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+                restoringColours = true;
+                try
+                {
+                    if (t.TableId != null) TextTrim.LoadCellDocument(box.Document, builtFrom);
+                    else box.Document.SetText(TextSetOptions.FormatRtf, builtFrom);
+                    // 25.2's order, repeated: the field still wins over the RTF, so
+                    // a box that has a whole-box colour is re-stamped after the
+                    // words go back in exactly as it was on the way through above.
+                    if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+                }
+                finally { restoringColours = false; }
                 if (GeometryProbe.On)
                     GeometryProbe.Write("[3.3]", $"id={t.Id} RESTORED");
             }
@@ -11291,8 +11297,20 @@ public sealed class InkSurface : UserControl
         // §59.4 (TODO 8.20): the box's own Paste event goes to MainWindow, which
         // is the one owner of a paste into a focused box.
         box.Paste += (_, e) => TextBoxPasting?.Invoke(box, e);
+        box.AddHandler(UIElement.DropEvent, new DragEventHandler((_, _) => NoteTextTouched(t.Id)), true);
         box.TextChanged += (_, _) =>
         {
+            if (!restoringColours && t.TableId != null && string.IsNullOrEmpty(t.Rtf))
+            {
+                try
+                {
+                    var st = box.Document.GetRange(0, 0);
+                    st.Expand(Microsoft.UI.Text.TextRangeUnit.Story);
+                    st.GetText(TextGetOptions.None, out string storyPlain);
+                    if (storyPlain.Length > 1) NoteTextTouched(t.Id);
+                }
+                catch { NoteTextTouched(t.Id); }
+            }
             // typing never moves ink: raise the change without nuking the
             // ink cache, which stuttered text entry on big pages (#13-batch4)
             _inkCacheTextOnly = true;

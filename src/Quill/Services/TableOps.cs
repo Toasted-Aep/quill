@@ -1341,7 +1341,9 @@ public static class TableOps
         return w;
     }
 
-    public const double CellLineHeightFactor = 1.25;
+    // Font single-line metrics (e.g. Lora ~1.28em, Segoe UI ~1.33em) multiplied by
+    // BuildTextUi's 1.25x line spacing need ~1.60-1.66em so line 1 is never clipped.
+    public const double CellLineHeightFactor = 1.65;
     public const double CellBoxPaddingHorizontal = 12.0;
     public const double CellBoxPaddingTop = 8.0;
     public const double CellBoxPaddingBottom = 10.0;

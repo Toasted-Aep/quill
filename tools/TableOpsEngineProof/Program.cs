@@ -2147,6 +2147,60 @@ internal static class Program
                 delKeptCells && delUndone && delRedone && typableAtOnce && cutCopiedFirst && cutClearedTypable && cutUndone,
                 $"del=({delKeptCells},{delUndone},{delRedone}) type={typableAtOnce} cut=({cutCopiedFirst},{cutClearedTypable},{cutUndone})");
         }
+
+        // 5. Item 5a: text dropped onto an unfocused empty cell (without GotFocus, OR with GotFocus after drop) is saved
+        {
+            var (page, table, cells) = Table(2, 2);
+            var s = new Surface(page);
+            s.Rebuild();
+            // Case 1: drop straight into unfocused empty cell (0,0) — reached=false, touched=false
+            s.Ui[cells[0, 0].Id].GetRange(0, 0).Text = "DroppedNoFocus";
+            // Case 2: drop into empty cell (0,1), then GotFocus fires AFTER drop (baseline == dropped RTF!)
+            s.Ui[cells[0, 1].Id].GetRange(0, 0).Text = "DroppedLateFocus";
+            s.Reach(cells[0, 1]);
+            // Case 3: untouched empty cell (1,0) stays Rtf == ""
+            // Case 4: focused-then-blurred empty cell (1,1) stays Rtf == ""
+            s.Reach(cells[1, 1]);
+            s.FlushTexts(releasing: false);
+            bool saved1 = ModelPlain(cells[0, 0]) == "DroppedNoFocus";
+            bool saved2 = ModelPlain(cells[0, 1]) == "DroppedLateFocus";
+            bool untouchedEmpty = cells[1, 0].Rtf == "";
+            bool uneditedEmpty = cells[1, 1].Rtf == "";
+            var re = SaveReload(page);
+            var rc00 = re.Texts.Single(x => x.Id == cells[0, 0].Id);
+            var rc01 = re.Texts.Single(x => x.Id == cells[0, 1].Id);
+            var rc10 = re.Texts.Single(x => x.Id == cells[1, 0].Id);
+            bool persisted = ModelPlain(rc00) == "DroppedNoFocus" && ModelPlain(rc01) == "DroppedLateFocus" && rc10.Rtf == "";
+            Check("[E10.empty_drop] Item 5a: text dropped onto an unfocused empty cell (with or without late GotFocus) is saved and survives reload, while untouched empty cells stay empty",
+                saved1 && saved2 && untouchedEmpty && uneditedEmpty && persisted,
+                $"noFocus={saved1} lateFocus={saved2} untouched={untouchedEmpty} unedited={uneditedEmpty} persisted={persisted}");
+        }
+
+        // 6. Item 5b: measure real WinUIEdit.dll 1-line height at 12pt (16 DIP = RichEditBox.FontSize 16) with 1.25x line spacing
+        {
+            double Measure1LineDip(string font, float sizePt, float mult)
+            {
+                var d = Engine.NewDoc(300, out uint dpi);
+                var dcf = d.GetDefaultCharacterFormat();
+                dcf.Name = font;
+                dcf.Size = sizePt;
+                d.SetDefaultCharacterFormat(dcf);
+                var dpf = d.GetDefaultParagraphFormat();
+                dpf.SetLineSpacing(LineSpacingRule.Multiple, mult);
+                d.SetDefaultParagraphFormat(dpf);
+                d.GetRange(0, 0).Text = "Agypq";
+                double scale = dpi > 0 ? dpi / 96.0 : 1.0;
+                return MeasureDocHeight(d) / scale;
+            }
+            double lora12Dip = Measure1LineDip("Lora", 12f, 1.25f);
+            double segoe12Dip = Measure1LineDip("Segoe UI", 12f, 1.25f);
+            double georgia12Dip = Measure1LineDip("Georgia", 12f, 1.25f);
+            double loraMetricDip = 16.0 * 1.28 * 1.25; // Google Fonts Lora (ascent+descent=1280/1000) x 1.25 line spacing
+            double avail = TableOps.CellBoxHeight(TableOps.NewRowHeight(16.0)) - TableOps.CellBoxPaddingTop - TableOps.CellBoxPaddingBottom;
+            Check("[E10.lora16.fit] Item 5b: a new empty row at fontSize=16 (12pt) fits line 1 unclipped under WinUIEdit 1.25x spacing (Lora, Segoe UI, Georgia)",
+                avail >= lora12Dip && avail >= segoe12Dip && avail >= georgia12Dip && avail >= loraMetricDip,
+                $"NewRowHeight(16)={TableOps.NewRowHeight(16.0):F2} avail={avail:F2} LoraWinUIEdit={lora12Dip:F2} LoraTtf={loraMetricDip:F2} Segoe={segoe12Dip:F2} Georgia={georgia12Dip:F2}");
+        }
     }
 }
 
@@ -2169,12 +2223,14 @@ static class Engine
         if (wc.lpfnWndProc == IntPtr.Zero || RegisterClassExW(ref wc) == 0)
             throw new InvalidOperationException("RichEditWndProc not registered");
     }
-    public static RichEditTextDocument NewDoc(int widthPx = 400)
+    public static RichEditTextDocument NewDoc(int widthPx = 400) => NewDoc(widthPx, out _);
+    public static RichEditTextDocument NewDoc(int widthPx, out uint dpi)
     {
         const uint ES_MULTILINE = 0x4, ES_WANTRETURN = 0x1000, EM_GETOLEINTERFACE = 0x0400 + 60;
         IntPtr hwnd = CreateWindowExW(0, "QuillTableOpsEngineProof", "", ES_MULTILINE | ES_WANTRETURN,
                                       0, 0, Math.Max(16, widthPx), 2000, new IntPtr(-3), IntPtr.Zero, _inst, IntPtr.Zero);
         if (hwnd == IntPtr.Zero) throw new InvalidOperationException("CreateWindowEx failed");
+        dpi = GetDpiForWindow(hwnd);
         SendMessageW(hwnd, EM_GETOLEINTERFACE, IntPtr.Zero, out IntPtr ole);
         if (ole == IntPtr.Zero) throw new InvalidOperationException("EM_GETOLEINTERFACE returned nothing");
         Guid iid = typeof(RichEditTextDocument).Assembly.GetType("Microsoft.UI.Text.ITextDocument")!.GUID;
@@ -2196,4 +2252,5 @@ static class Engine
     static extern IntPtr CreateWindowExW(uint ex, string cls, string name, uint style, int x, int y, int w, int h,
                                          IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, out IntPtr l);
+    [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr h);
 }

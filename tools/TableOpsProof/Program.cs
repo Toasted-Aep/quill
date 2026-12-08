@@ -1832,10 +1832,11 @@ internal static class Program
         // 10a: No fixed row minimum height; row never below its text; existing tables keep saved sizes
         {
             bool noFloorNewRow =
-                Math.Abs(TableOps.NewRowHeight(8, 0) - 10.0) < 0.001 &&
+                Math.Abs(TableOps.NewRowHeight(8, 0) - (8 * TableOps.CellLineHeightFactor)) < 0.001 &&
                 TableOps.NewRowHeight(8) < 44.0 &&
                 TableOps.NewRowHeight(12) < 44.0 &&
-                Math.Abs(TableOps.NewRowHeight(16) - (16 * 1.25 + TableOps.DefaultCellVerticalPadding)) < 0.001 &&
+                Math.Abs(TableOps.NewRowHeight(16) - (16 * TableOps.CellLineHeightFactor + TableOps.DefaultCellVerticalPadding)) < 0.001 &&
+                TableOps.CellBoxHeight(TableOps.NewRowHeight(16)) - TableOps.CellBoxPaddingTop - TableOps.CellBoxPaddingBottom >= 16.0 * 1.28 * 1.25 &&
                 Math.Abs(TableOps.CellBoxHeight(14) - 10.0) < 0.001 &&
                 Math.Abs(TableOps.CellBoxHeight(4) - 0.0) < 0.001;
 
