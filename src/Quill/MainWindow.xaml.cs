@@ -2647,6 +2647,7 @@ public sealed partial class MainWindow : Window
     /// not committed — say so, rather than leaving the user thinking it worked.</summary>
     private void ReportDeleteFailed(string name)
     {
+        _textFlushNotice.ClearDepartureTokens();
         ShowProblem($"“{name}” was NOT deleted: the trash could not be written " +
                     $"({LibraryStore.TrashError ?? "unknown error"}). Nothing was removed.");
     }
@@ -5215,6 +5216,8 @@ public sealed partial class MainWindow : Window
             BuildTree();
             if (_curPage == null || FindContext(_curPage).Item1 == null)
                 OpenFirstPage();
+            else
+                _textFlushNotice.ClearDepartureTokens();
             ScheduleSave();
         });
     }
@@ -6179,6 +6182,7 @@ public sealed partial class MainWindow : Window
                 _selNode = null;
                 BuildTree();
                 if (_curPage == null || FindContext(_curPage).Item1 == null) OpenFirstPage();
+                else _textFlushNotice.ClearDepartureTokens();
                 ScheduleSave();
                 BuildGallery();
             });
@@ -6271,6 +6275,7 @@ public sealed partial class MainWindow : Window
                 {
                     ScheduleSave(); BuildTree();
                     if (_curPage != null && FindContext(_curPage).Item1 == null) OpenFirstPage();
+                    else _textFlushNotice.ClearDepartureTokens();
                     BuildGallery();
                 });
             };
@@ -6393,6 +6398,7 @@ public sealed partial class MainWindow : Window
             {
                 ScheduleSave(); BuildTree();
                 if (ReferenceEquals(pg, _curPage)) OpenFirstPage();
+                else _textFlushNotice.ClearDepartureTokens();
                 BuildGallery();
             });
         };
@@ -10934,10 +10940,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             BuildTree();
             ScheduleSave();
             if (sec.Pages.Count > 0) SwitchToPageInternal(_curNb, sec, sec.Pages[0]);
+            else _textFlushNotice.ClearDepartureTokens();
             ShowStatus($"Imported {sec.Pages.Count} PDF pages into “{sec.Name}” — ink over them freely.");
         }
         catch
         {
+            _textFlushNotice.ClearDepartureTokens();
             ShowProblem("Couldn't import that PDF.");
         }
     }
@@ -13432,7 +13440,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             if (text == null)
             {
-                if (newBoxAt != null) ShowStatus("Could not paste that text.");
+                if (newBoxAt != null) ShowProblem("Could not paste that text.");
                 return;
             }
             target = newBoxAt is { } at ? Surface.SpawnTextBoxAt(at)
@@ -13453,7 +13461,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (done == BoxPasteOutcome.Markdown) ShowStatus("Markdown pasted as rich text.");
         // §59.19 (round 4): nothing went in - no words, an RTF that was not
         // RTF or inserted nothing and no words beside it - is always said.
-        else if (done == BoxPasteOutcome.Nothing) ShowStatus("Could not paste that text.");
+        else if (done == BoxPasteOutcome.Nothing) ShowProblem("Could not paste that text.");
     }
 
     /// <summary>CONCEPTS-REF 16.2's paperclip. The bar offers it only when the
@@ -13901,7 +13909,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             return true;
         });
         if (run == DeleteRun.StopUndecided)
+        {
+            _textFlushNotice.ClearDepartureTokens();
             ShowStatus("The recording on this page is still being stopped, so nothing was moved to the trash. Try again in a moment.");
+        }
     }
 
     /// <summary>Finding 11 (orchestrator default 2): closing the window while a recording was running lost it, because the page was linked
