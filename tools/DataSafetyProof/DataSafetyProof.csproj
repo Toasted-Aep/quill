@@ -1224,6 +1224,31 @@
     <MutateFile Condition="'$(Control)' == 'r4c_invalidate_shown_dropped'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="Invalidate(_current.PageId, atFront: true);"
                 Replace="_ = _current;" />
+    <!-- Speed round 2, step 1 (F5): quiet-moment autosave policy controls -->
+    <MutateFile Condition="'$(Control)' == 'f5_nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long untilCapMs = maxMs - pendingMs;"
+                Replace="long untilCapMs = long.MaxValue / 2;" />
+    <MutateFile Condition="'$(Control)' == 'f5_nocap_clamp'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long waitMs = wantedMs &lt; untilCapMs ? wantedMs : untilCapMs;"
+                Replace="long waitMs = wantedMs;" />
+    <MutateFile Condition="'$(Control)' == 'f5_noquiet'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (sinceInputMs &lt; quietMs)"
+                Replace="if (false &amp;&amp; sinceInputMs &lt; quietMs)" />
+    <MutateFile Condition="'$(Control)' == 'f5_flip_quiet'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (sinceInputMs &lt; quietMs)"
+                Replace="if (sinceInputMs &gt; quietMs)" />
+    <MutateFile Condition="'$(Control)' == 'f5_flip_cap_min'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long waitMs = wantedMs &lt; untilCapMs ? wantedMs : untilCapMs;"
+                Replace="long waitMs = wantedMs &gt; untilCapMs ? wantedMs : untilCapMs;" />
+    <MutateFile Condition="'$(Control)' == 'f5_flip_wanted_max'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long wantedMs = untilDebounceMs &gt; untilQuietMs ? untilDebounceMs : untilQuietMs;"
+                Replace="long wantedMs = untilDebounceMs &lt; untilQuietMs ? untilDebounceMs : untilQuietMs;" />
+    <MutateFile Condition="'$(Control)' == 'f5_nodebounce_last'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long changeMs = lastChangeMs ?? firstUnsavedMs;"
+                Replace="long changeMs = firstUnsavedMs;" />
+    <MutateFile Condition="'$(Control)' == 'f5_drop_input'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="System.Threading.Volatile.Write(ref _lastInputMsPlusOne, clamped + 1L);"
+                Replace="_ = clamped;" />
   </Target>
 
 </Project>

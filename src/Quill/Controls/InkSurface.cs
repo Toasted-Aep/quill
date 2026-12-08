@@ -812,10 +812,10 @@ public sealed class InkSurface : UserControl
             _page.ViewY = ViewOffset.Y;
             _page.ViewZoom = ViewZoom;
         }
-        _textTransform.ScaleX = ViewZoom;
-        _textTransform.ScaleY = ViewZoom;
-        _textTransform.TranslateX = ViewOffset.X;
-        _textTransform.TranslateY = ViewOffset.Y;
+        if (_textTransform.ScaleX != ViewZoom) _textTransform.ScaleX = ViewZoom;
+        if (_textTransform.ScaleY != ViewZoom) _textTransform.ScaleY = ViewZoom;
+        if (_textTransform.TranslateX != ViewOffset.X) _textTransform.TranslateX = ViewOffset.X;
+        if (_textTransform.TranslateY != ViewOffset.Y) _textTransform.TranslateY = ViewOffset.Y;
         TrackViewVelocity();
         _canvas.Invalidate();
         ViewChanged?.Invoke();
@@ -828,11 +828,13 @@ public sealed class InkSurface : UserControl
             _gestureTool == null && !_replaying &&
             // a palm resting near an active pen must not pan the page (#inkfix)
             Environment.TickCount64 - _lastPenSeenMs > 400;
+        if (_touchPanActive) AutosavePolicy.NoteInput();
     }
 
     private void OnManipDelta(object sender, ManipulationDeltaRoutedEventArgs e)
     {
         if (!_touchPanActive || _gestureTool != null) return;
+        AutosavePolicy.NoteInput();
         // While the ruler is shown, a two-finger twist tilts it to any angle (#21).
         if (RulerMode && Math.Abs(e.Delta.Rotation) > 0.01)
         {
@@ -840,16 +842,28 @@ public sealed class InkSurface : UserControl
             RulerAngleChanged?.Invoke(RulerAngle);
             _canvas.Invalidate();
         }
-        if (Math.Abs(e.Delta.Scale - 1f) > 0.001f)
+        bool scaled = Math.Abs(e.Delta.Scale - 1f) > 0.001f;
+        var pan = new Vector2((float)e.Delta.Translation.X, (float)e.Delta.Translation.Y);
+        if (scaled)
         {
             var pivot = new Vector2((float)e.Position.X, (float)e.Position.Y);
-            ZoomAround(pivot, ViewZoom * e.Delta.Scale);
+            float newZoom = Math.Clamp(ViewZoom * e.Delta.Scale, MinZoom, MaxZoom);
+            var world = ToWorld(pivot);
+            ViewZoom = newZoom;
+            ViewOffset = pivot - world * newZoom + pan;
+            OnViewChanged();
+            _zoomSettleTimer.Stop();
+            _zoomSettleTimer.Start();
         }
-        PanBy(new Vector2((float)e.Delta.Translation.X, (float)e.Delta.Translation.Y));
+        else if (pan != Vector2.Zero)
+        {
+            PanBy(pan);
+        }
     }
 
     private void OnPointerWheel(object sender, PointerRoutedEventArgs e)
     {
+        AutosavePolicy.NoteInput();
         var pp = e.GetCurrentPoint(_canvas);
         int wheel = pp.Properties.MouseWheelDelta;
         var mods = e.KeyModifiers;
@@ -1623,6 +1637,7 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null || _replaying) return;
         CancelPendingText(); // a fresh press dismisses any blinking caret
+        AutosavePolicy.NoteInput();
         // _skipNextRightTap is a one-shot that is only ever cleared by being
         // CONSUMED, so a gesture that arms it and then draws no RightTapped -
         // the barrel button's, which the recogniser raises unreliably over a
@@ -2397,6 +2412,7 @@ public sealed class InkSurface : UserControl
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (_page == null) return;
+        AutosavePolicy.NoteInput();
         if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Pen)
             _lastPenSeenMs = Environment.TickCount64;   // pen hover counts (#inkfix)
         var pp = e.GetCurrentPoint(_canvas);
@@ -2647,6 +2663,7 @@ public sealed class InkSurface : UserControl
 
     private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        AutosavePolicy.NoteInput();
         if (_activePointer == null || e.Pointer.PointerId != _activePointer) return;
         CommitGesture(GestureEnd.Lift);
         _canvas.ReleasePointerCaptures();

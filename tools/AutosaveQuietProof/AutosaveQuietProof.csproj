@@ -1,0 +1,134 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Speed round 2, step 1 (F1 + F5; owner rulings 2026-11-30):
+       Pure headless proof of AutosavePolicy (NextDelay, QuietDelay, NoteInput) and
+       source pins for MainWindow.OnViewChanged, MainWindow.OnSaveTimerTick, InkSurface
+       and ToolWheel input feeds. Links the shipping DataSafety.cs directly; touches no
+       disk files outside build output, creates no windows, and changes no environment.
+
+       Negative controls (-p:Control=<name>, mutating obj/mutant/DataSafety.cs):
+         nocap              - NextDelay ignores the 10 s cap
+         f5_nocap           - QuietDelay ignores the 10 s cap
+         f5_nocap_clamp     - QuietDelay does not clamp quiet/debounce wait to remaining cap
+         f5_noquiet         - QuietDelay ignores the 600 ms quiet window
+         f5_flip_quiet      - QuietDelay flips the quiet-window comparison (< to >)
+         f5_flip_cap_min    - QuietDelay flips the cap clamp comparison (< to >)
+         f5_flip_wanted_max - QuietDelay flips the debounce/quiet max comparison (> to <)
+         f5_nodebounce_last - QuietDelay ignores lastChangeMs (can save before latest edit's debounce)
+         f5_drop_input      - NoteInputAt drops the recorded input timestamp
+
+       Wiring negative controls (-p:Wiring=<name>, mutating the read source string in memory):
+         w_view_saves       - MainWindow.OnViewChanged calls ScheduleSave() again
+         w_tick_direct      - MainWindow._saveTimer.Tick calls SaveNow() directly instead of OnSaveTimerTick
+         w_no_canvas_feed   - InkSurface omits one AutosavePolicy.NoteInput() site
+         w_no_dial_feed     - ToolWheel omits one AutosavePolicy.NoteInput() site
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>AutosaveQuietProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
+    <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Wiring)' != ''">
+    <DefineConstants>$(DefineConstants);WIRING_$(Wiring)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+    <MutableSource Include="Safety" Src="$(SafetySrc)" Mut="$(SafetyMut)" LinkName="DataSafety.cs" />
+  </ItemGroup>
+
+  <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Dest ParameterType="System.String" Required="true" />
+      <Find ParameterType="System.String" Required="true" />
+      <Replace ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text = System.IO.File.ReadAllText(Source).Replace("\r\n", "\n");
+        var find = Find.Replace("\r\n", "\n");
+        var replace = Replace.Replace("\r\n", "\n");
+        if (find == replace)
+        {
+            Log.LogError("negative control: Find and Replace are identical in " + Source + ": " + Find);
+            return false;
+        }
+        int at = text.IndexOf(find, System.StringComparison.Ordinal);
+        if (at < 0 || text.IndexOf(find, at + 1, System.StringComparison.Ordinal) >= 0)
+        {
+            Log.LogError("negative control: text to mutate not found uniquely in " + Source + ": " + Find);
+            return false;
+        }
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Dest));
+        System.IO.File.WriteAllText(Dest, text.Replace(find, replace), new System.Text.UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="CleanMutants" BeforeTargets="ChooseSources">
+    <Delete Files="@(MutableSource->'%(Mut)')" />
+  </Target>
+
+  <Target Name="ChooseSources" BeforeTargets="CoreCompile" DependsOnTargets="CleanMutants;MutateSources">
+    <ItemGroup>
+      <WrittenMutant Include="$(MSBuildProjectDirectory)\obj\mutant\*.cs" />
+      <MutatedNow Include="@(MutableSource)" Condition="Exists('%(Mut)')" />
+    </ItemGroup>
+    <PropertyGroup>
+      <WrittenMutantCount>@(WrittenMutant->Count())</WrittenMutantCount>
+      <MutatedNowCount>@(MutatedNow->Count())</MutatedNowCount>
+    </PropertyGroup>
+    <Error Condition="'$(Control)' != '' And '$(WrittenMutantCount)' == '0'"
+           Text="negative control '$(Control)' mutated NOTHING." />
+    <Error Condition="'$(WrittenMutantCount)' != '$(MutatedNowCount)'"
+           Text="negative control '$(Control)': $(WrittenMutantCount) written vs $(MutatedNowCount) matched." />
+    <ItemGroup>
+      <Compile Include="%(MutableSource.Mut)" Link="%(MutableSource.LinkName)" Condition="Exists('%(MutableSource.Mut)')" />
+      <Compile Include="%(MutableSource.Src)" Link="%(MutableSource.LinkName)" Condition="!Exists('%(MutableSource.Mut)')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="MutateSources" Condition="'$(Control)' != ''">
+    <MutateFile Condition="'$(Control)' == 'nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="var d = debounce &lt; untilCap ? debounce : untilCap;"
+                Replace="var d = debounce;" />
+    <MutateFile Condition="'$(Control)' == 'f5_nocap'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long untilCapMs = maxMs - pendingMs;"
+                Replace="long untilCapMs = long.MaxValue / 2;" />
+    <MutateFile Condition="'$(Control)' == 'f5_nocap_clamp'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long waitMs = wantedMs &lt; untilCapMs ? wantedMs : untilCapMs;"
+                Replace="long waitMs = wantedMs;" />
+    <MutateFile Condition="'$(Control)' == 'f5_noquiet'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (sinceInputMs &lt; quietMs)"
+                Replace="if (false &amp;&amp; sinceInputMs &lt; quietMs)" />
+    <MutateFile Condition="'$(Control)' == 'f5_flip_quiet'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="if (sinceInputMs &lt; quietMs)"
+                Replace="if (sinceInputMs &gt; quietMs)" />
+    <MutateFile Condition="'$(Control)' == 'f5_flip_cap_min'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long waitMs = wantedMs &lt; untilCapMs ? wantedMs : untilCapMs;"
+                Replace="long waitMs = wantedMs &gt; untilCapMs ? wantedMs : untilCapMs;" />
+    <MutateFile Condition="'$(Control)' == 'f5_flip_wanted_max'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long wantedMs = untilDebounceMs &gt; untilQuietMs ? untilDebounceMs : untilQuietMs;"
+                Replace="long wantedMs = untilDebounceMs &lt; untilQuietMs ? untilDebounceMs : untilQuietMs;" />
+    <MutateFile Condition="'$(Control)' == 'f5_nodebounce_last'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="long changeMs = lastChangeMs ?? firstUnsavedMs;"
+                Replace="long changeMs = firstUnsavedMs;" />
+    <MutateFile Condition="'$(Control)' == 'f5_drop_input'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="System.Threading.Volatile.Write(ref _lastInputMsPlusOne, clamped + 1L);"
+                Replace="_ = clamped;" />
+  </Target>
+
+</Project>

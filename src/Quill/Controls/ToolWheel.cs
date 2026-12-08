@@ -580,7 +580,7 @@ public sealed class ToolWheel
 
         // §1.7 - the value popover. One instance for the life of the dial: WinUI
         // allows an element exactly one parent, and re-adding a live one throws.
-        _popover.ValueChanged += Refresh;
+        _popover.ValueChanged += () => { AutosavePolicy.NoteInput(); Refresh(); };
         // 10.2 item 9: the card can go down without the dial asking, so the
         // preview is driven off the card rather than off the gesture.
         _popover.Closed += SyncPreview;
@@ -615,6 +615,7 @@ public sealed class ToolWheel
         _shield.PointerReleased += OnReleased;
         _shield.PointerCanceled += OnLost;
         _shield.PointerCaptureLost += OnLost;
+        _shield.PointerWheelChanged += (_, _) => { if (_on) AutosavePolicy.NoteInput(); };
         _shield.PointerExited += (_, _) => { if (!_pressed) ClearHover(); };
         _shield.RightTapped += (_, e) =>
         {
@@ -2024,6 +2025,7 @@ public sealed class ToolWheel
     private void OnPressed(object sender, PointerRoutedEventArgs e)
     {
         if (!_on || e.Handled) return;
+        AutosavePolicy.NoteInput();
         var pt = e.GetCurrentPoint(_host);
         var (z, idx) = Aim(pt.Position);
         if (z == Zone.None) return;                 // the empty band: never claim it
@@ -2105,6 +2107,7 @@ public sealed class ToolWheel
     private void OnMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_on) return;
+        AutosavePolicy.NoteInput();
         uint movedId = e.Pointer.PointerId;
         var at = e.GetCurrentPoint(_host).Position;
         var pinched = _pinch.Move(movedId, at.X, at.Y);
@@ -2161,6 +2164,7 @@ public sealed class ToolWheel
     private void OnReleased(object sender, PointerRoutedEventArgs e)
     {
         if (!_on) return;
+        AutosavePolicy.NoteInput();
         double pinchScale = _pinch.Scale;
         switch (_pinch.Up(e.Pointer.PointerId))
         {

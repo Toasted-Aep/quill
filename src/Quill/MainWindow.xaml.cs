@@ -108,6 +108,7 @@ public sealed partial class MainWindow : Window
     // (a Stopwatch timestamp, immune to clock changes), or null when nothing is
     // waiting. ScheduleSave caps the debounce against it; SaveNow clears it.
     private long? _pendingSinceTs;
+    private long? _lastChangeTs;
     private SessionEndHook? _sessionEnd;
     private readonly TextFlushNoticePolicy _textFlushNotice = new();
     private readonly StatusLineQueue _statusQueue = new();
@@ -118,7 +119,7 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromSeconds(1.2) };
     private Button? _eraserChip;
-    private string _lastZoomPct = "100%";
+    private int _lastZoomPctNum = 100;
     private bool _calcReady;
     private long _progValue;
     private bool _progHasValue;
@@ -353,7 +354,7 @@ public sealed partial class MainWindow : Window
             ShowStatus("Dictation stopped.");
         });
 
-        _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
+        _saveTimer.Tick += (_, _) => OnSaveTimerTick();
         _statusTimer.Tick += (_, _) =>
         {
             _statusTimer.Stop();
@@ -2443,11 +2444,40 @@ public sealed partial class MainWindow : Window
         // the first unsaved change, whichever is shorter.
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         _pendingSinceTs ??= now;
+        _lastChangeTs = now;
         _saveTimer.Stop();
         _saveTimer.Interval = AutosavePolicy.NextDelay(
             TimeSpan.FromSeconds(Math.Clamp(_library.AutosaveSeconds, 0.5, 10)),
             System.Diagnostics.Stopwatch.GetElapsedTime(_pendingSinceTs.Value, now));
         _saveTimer.Start();
+    }
+
+    /// <summary>Speed round 2, step 1 (F5; owner ruling 2026-11-30): the autosave
+    /// timer waits for a 600 ms quiet window on the canvas and dial, bounded by the
+    /// 10 s cap measured from <see cref="_pendingSinceTs"/>. Explicit SaveNow calls
+    /// (page switch, close, session end, import) keep saving immediately.</summary>
+    private void OnSaveTimerTick()
+    {
+        _saveTimer.Stop();
+        if (_pendingSinceTs is long sinceTs)
+        {
+            long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            long nowMs = AutosavePolicy.TimestampToMs(nowTs);
+            long firstUnsavedMs = AutosavePolicy.TimestampToMs(sinceTs);
+            long lastChangeMs = _lastChangeTs is long changeTs && changeTs >= sinceTs
+                ? AutosavePolicy.TimestampToMs(changeTs)
+                : firstUnsavedMs;
+            long debounceMs = (long)Math.Round(Math.Clamp(_library.AutosaveSeconds, 0.5, 10) * 1000.0);
+            var wait = AutosavePolicy.QuietDelay(
+                nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);
+            if (wait > TimeSpan.Zero)
+            {
+                _saveTimer.Interval = wait;
+                _saveTimer.Start();
+                return;
+            }
+        }
+        SaveNow();
     }
 
     // ---- Windows logoff / shutdown (finding 10, orchestrator default 1) -------
@@ -8425,17 +8455,24 @@ public sealed partial class MainWindow : Window
 
     private void OnViewChanged()
     {
-        var pct = $"{Math.Round(Surface.ViewZoom * 100)}%";
-        ZoomText.Text = pct;
-        ZoomBtnText.Text = pct;
-        if (pct != _lastZoomPct)
+        int pctNum = (int)Math.Round(Surface.ViewZoom * 100);
+        if (pctNum != _lastZoomPctNum)
         {
-            _lastZoomPct = pct;
+            _lastZoomPctNum = pctNum;
+            var pct = $"{pctNum}%";
+            ZoomText.Text = pct;
+            ZoomBtnText.Text = pct;
             FadeIn(ZoomBorder, 120, pop: false);
             _zoomTimer.Stop();
             _zoomTimer.Start();
         }
-        ScheduleSave();
+        // Speed round 2, step 1 (F1; owner ruling 2026-11-30): a pan, zoom or page
+        // load does NOT schedule a save. ScheduleSave ran LibraryStore.PersistSettings
+        // on every view delta (120 to 240 a second) and restarted _saveTimer, so a pan
+        // after a stroke pushed that stroke's save back and a pan alone queued a full
+        // library write 1.5 s later. InkSurface.OnViewChanged has already written
+        // ViewX, ViewY and ViewZoom into the page model, so the view rides every later
+        // save, page switch, close and session-end save.
     }
 
     // =======================================================================
