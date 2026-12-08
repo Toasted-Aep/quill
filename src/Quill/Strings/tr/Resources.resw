@@ -532,4 +532,25 @@
   <data name="Picker.MixTip" xml:space="preserve">
     <value>Seçeceğiniz sonraki rengi, geçerli renkle boya gibi karıştırın</value>
   </data>
+  <data name="Pen.Charcoal" xml:space="preserve">
+    <value>Kömür</value>
+  </data>
+  <data name="Pen.Airbrush" xml:space="preserve">
+    <value>Püskürtme</value>
+  </data>
+  <data name="Settings.PenQuality.Header" xml:space="preserve">
+    <value>Kalem doku kalitesi</value>
+  </data>
+  <data name="Settings.PenQuality.Desc" xml:space="preserve">
+    <value>Hızlı, yoğun sayfalarda çizimi akıcı tutar; Yüksek daha ince doku ekler.</value>
+  </data>
+  <data name="PenQuality.Fast" xml:space="preserve">
+    <value>Hızlı</value>
+  </data>
+  <data name="PenQuality.Normal" xml:space="preserve">
+    <value>Dengeli</value>
+  </data>
+  <data name="PenQuality.High" xml:space="preserve">
+    <value>Yüksek</value>
+  </data>
 </root>

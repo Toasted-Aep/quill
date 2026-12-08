@@ -111,8 +111,8 @@ var allKeys = rawEntriesByLang.Values
     .Distinct(StringComparer.Ordinal)
     .ToList();
 
-Check("Union of all .resw keys is 158 keys",
-      allKeys.Count == 158,
+Check("Union of all .resw keys is 165 keys",
+      allKeys.Count == 165,
       $"allKeys.Count={allKeys.Count}");
 
 foreach (var (tag, _) in Loc.Languages)
@@ -160,17 +160,17 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 158 keys",
-      trMap.Count == 158 && itMap.Count == 158 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 165 keys",
+      trMap.Count == 165 && itMap.Count == 165 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
-Check("All 158 en-US keys are present in tr/Resources.resw (0 missing)",
-      enMap.Count == 158 && trMap.Count == 158 && missingInTr.Count == 0,
+Check("All 165 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 165 && trMap.Count == 165 && missingInTr.Count == 0,
       $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
-Check("All 158 en-US keys are present in it/Resources.resw (0 missing)",
-      enMap.Count == 158 && itMap.Count == 158 && missingInIt.Count == 0,
+Check("All 165 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 165 && itMap.Count == 165 && missingInIt.Count == 0,
       $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
 Check("tr/Resources.resw keys follow the exact same ordering as en-US",
@@ -273,9 +273,9 @@ Check("[it] 5 Italian review wording decisions (2026-11-11) are pinned exactly",
 // ---------------------------------------------------------------------------
 var expectedListHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 {
-    ["en-US"] = "f2f924ce1a7a8c9d981762692f500cad59a52ae530bdd80016b9568ebff53171",
-    ["tr"] = "326f85cb83cf6e726c2b71132b85b808df945e99f96a70236e1af4a11a7bc68c",
-    ["it"] = "37b5fa87fbeb5ac9b826dfcf75c3374c78fdce5a88a976ee357425aaf9b21594"
+    ["en-US"] = "b274b9fefd7af02322b2854ec628224a3092853b45a720dc3f561ee5ecb512e2",
+    ["tr"] = "0b0142dd7438d5c9b5d3b4ca862b7aa55ea553de6c804ad89736fa1cfe330f0a",
+    ["it"] = "1b621d07d94c34c9f2ebac679662a92d16014973564187773438fcfc390b1389"
 };
 
 static Dictionary<string, string> ParseBaseline(string text) =>
@@ -321,11 +321,11 @@ foreach (var (tag, _) in Loc.Languages)
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (158), tr (158), and it (158)",
+Check("Loc._tables loaded en-US (165), tr (165), and it (165)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 158 &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 158 &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 158,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 165 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 165 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 165,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -798,6 +798,13 @@ Wheel.Set.Opacity=Opacity
 Wheel.Set.Smoothness=Smoothness
 Picker.MixLabel=MIX
 Picker.MixTip=Mix the next colour you pick into the current one, as paint
+Pen.Charcoal=Charcoal
+Pen.Airbrush=Airbrush
+Settings.PenQuality.Header=Pen texture quality
+Settings.PenQuality.Desc=Fast keeps drawing smooth on busy pages; High adds finer grain.
+PenQuality.Fast=Fast
+PenQuality.Normal=Normal
+PenQuality.High=High
 """;
 
     private const string BaselineTr = """
@@ -959,6 +966,13 @@ Wheel.Set.Opacity=Opaklık
 Wheel.Set.Smoothness=Düzgünlük
 Picker.MixLabel=KARIŞIM
 Picker.MixTip=Seçeceğiniz sonraki rengi, geçerli renkle boya gibi karıştırın
+Pen.Charcoal=Kömür
+Pen.Airbrush=Püskürtme
+Settings.PenQuality.Header=Kalem doku kalitesi
+Settings.PenQuality.Desc=Hızlı, yoğun sayfalarda çizimi akıcı tutar; Yüksek daha ince doku ekler.
+PenQuality.Fast=Hızlı
+PenQuality.Normal=Dengeli
+PenQuality.High=Yüksek
 """;
 
     private const string BaselineIt = """
@@ -1120,5 +1134,12 @@ Wheel.Set.Opacity=Opacità
 Wheel.Set.Smoothness=Fluidità
 Picker.MixLabel=MISCELA
 Picker.MixTip=Miscela il prossimo colore scelto con quello attuale, come pittura
+Pen.Charcoal=Carboncino
+Pen.Airbrush=Aerografo
+Settings.PenQuality.Header=Qualità trama penne
+Settings.PenQuality.Desc=Veloce mantiene il tratto fluido sulle pagine dense; Alta aggiunge una grana più fine.
+PenQuality.Fast=Veloce
+PenQuality.Normal=Normale
+PenQuality.High=Alta
 """;
 }
