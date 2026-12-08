@@ -714,17 +714,18 @@ public sealed class BrushesWindow
         PenType.Standard, PenType.Ballpoint, PenType.Rollerball, PenType.Gel,
         PenType.Monoline, PenType.Fountain, PenType.Calligraphy, PenType.FeltTip,
         PenType.Marker, PenType.Highlighter, PenType.Brush, PenType.Watercolor,
-        PenType.Pencil, PenType.Crayon,
+        PenType.Pencil, PenType.Charcoal, PenType.Crayon, PenType.Airbrush,
     };
 
-    /// <summary>Display names. Quill has no resource strings for the pen types —
-    /// the enum member name is what everything else shows — so the two-word ones
-    /// are spelt out here and the rest fall through to the member name.</summary>
+    /// <summary>Display names, using localized strings for the new pens and
+    /// established labels for the classic brushes.</summary>
     private static string NameOf(PenType t) => t switch
     {
         PenType.Standard => "Pen",
         PenType.FeltTip => "Felt Tip",
         PenType.Watercolor => "Watercolour",
+        PenType.Charcoal => Helpers.Loc.T("Pen.Charcoal"),
+        PenType.Airbrush => Helpers.Loc.T("Pen.Airbrush"),
         _ => t.ToString(),
     };
 

@@ -63,7 +63,8 @@ public static class DialPenPreview
     /// ones are Pencil, Crayon, Watercolor and Brush, and Oil, whose real mark is a paint blob. The
     /// rest show a scribble.</summary>
     public static bool IsDab(PenType t) =>
-        t is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush or PenType.Oil;
+        t is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush or PenType.Oil
+          or PenType.Charcoal or PenType.Airbrush;
 
     private static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 

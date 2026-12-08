@@ -3690,6 +3690,8 @@ public sealed partial class MainWindow : Window
         PenType.Calligraphy => "M4 20 C5.6 14.6 8.8 9.6 13.6 5.4 C15.6 3.7 17.6 2.7 19.6 2.3 C19.3 4 18.6 5.8 17.6 7.6 L15.8 7.5 L16.8 9 C16 10.3 15 11.6 13.9 12.8 L12.1 12.7 L13.1 14.2 C11.9 15.4 10.5 16.5 9 17.5 L7.3 17.3 L8.2 18.6 C6.9 19.3 5.5 19.8 4 20 Z M5.4 18.6 C7.6 13.9 10.8 9.5 16.9 4.5 L17.4 5 C11.6 10 8.4 14.4 6 19 Z",
         PenType.Marker => "M12.4 3.2 20.8 11.6 15.6 16.8 7.2 8.4 Z M13.9 4.7 19.3 10.1 18.5 10.9 13.1 5.5 Z M12.8 8.6 15.4 11.2 13.6 13 11 10.4 Z M7.2 8.4 15.6 16.8 11 18.2 5.8 18.2 5.8 13 Z M7.9 12.6 11.4 16.1 10.6 16.9 7.1 13.4 Z",
         PenType.FeltTip => "M14.6 3 21 9.4 17.2 13.2 10.8 6.8 Z M15.9 4.3 19.7 8.1 19 8.8 15.2 5 Z M10.8 6.8 17.2 13.2 15.6 14.8 9.2 8.4 Z M9.2 8.4 15.6 14.8 7.3 18.1 5.9 16.7 Z M7.3 18.1 5.9 16.7 4 20 Z M12.2 10 13.6 11.4 6.9 16.5 6.3 15.9 Z",
+        PenType.Charcoal => "M15.4 3.4 L20.6 8.6 L9.8 19.4 L4.4 18.8 L5.2 13.6 Z M13.4 6.8 L17.2 10.6 L15.8 12.0 L12.0 8.2 Z M3.2 21.0 a1.0 1.0 0 1 0 0.01 0 Z M7.4 21.4 a0.8 0.8 0 1 0 0.01 0 Z",
+        PenType.Airbrush => "M15.8 3.2 L20.8 8.2 L13.4 15.6 L10.2 14.8 L9.2 13.8 L8.4 10.6 Z M9.2 13.8 L10.2 14.8 L6.8 17.2 Z M4.6 17.4 a0.9 0.9 0 1 0 0.01 0 Z M3.2 19.8 a1.0 1.0 0 1 0 0.01 0 Z M6.4 20.4 a0.85 0.85 0 1 0 0.01 0 Z",
         // Standard: kept v1 by request (16-grid)
         _ => "M3.5 12.5 L5 9 L11.5 2.5 L13.5 4.5 L7 11 Z M12.3 1.7 L14.3 3.7 L15 3 A1.4 1.4 0 0 0 13 1 Z"
     };
@@ -3713,6 +3715,10 @@ public sealed partial class MainWindow : Window
             "M8.5 2 H21.5 V5 H8.5 Z M8.5 28 H21.5 L18 42 H12 Z"),
         PenType.Calligraphy => ("M10 7.5 H20 V28 L15 33 L10 28 Z",
             "M10 3 H20 V6.5 H10 Z M12 33 L20 37 L17.5 43 L13.5 41 Z"),
+        PenType.Charcoal => ("M9.5 7 H20.5 V29 L19 31.5 H11 L9.5 29 Z",
+            "M9.5 3 H20.5 V6.4 H9.5 Z M11 31.5 H19 L17.4 42.5 L12.2 41.2 Z"),
+        PenType.Airbrush => ("M10.5 6.5 H19.5 V28 L17.2 33.5 H12.8 L10.5 28 Z",
+            "M10.5 2.8 H19.5 V6 H10.5 Z M13.4 33.5 H16.6 L15 39.5 Z M15 41.6 a1.2 1.2 0 1 0 0.01 0 Z M12.2 43.2 a0.9 0.9 0 1 0 0.01 0 Z M17.8 43.2 a0.9 0.9 0 1 0 0.01 0 Z"),
         _ => ("M10 7.5 H20 V30 L15 36 L10 30 Z",
             "M10 3 H20 V6.5 H10 Z M15 43.5 L11.6 36 H18.4 Z")
     };
@@ -4068,7 +4074,8 @@ public sealed partial class MainWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Stretch
             };
             string[] penNames = { "Standard pen", "Brush pen", "Fountain pen", "Highlighter", "Pencil", "Marker (chisel)", "Calligraphy",
-                                  "Crayon", "Watercolour", "Monoline", "Rollerball", "Gel pen", "Ballpoint", "Felt-tip" };
+                                  "Crayon", "Watercolour", "Monoline", "Rollerball", "Gel pen", "Ballpoint", "Felt-tip",
+                                  "Oil", Loc.T("Pen.Charcoal"), Loc.T("Pen.Airbrush") };
             for (int ti = 0; ti < penNames.Length; ti++)
             {
                 var rowPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

@@ -8,7 +8,9 @@ public enum PenType
     Crayon, Watercolor, Monoline, Rollerball, Gel, Ballpoint, FeltTip,
     // APPENDED, never inserted: PenType serialises as its integer, so adding a
     // member anywhere but the end silently repaints every saved stroke.
-    Oil
+    Oil,
+    Charcoal,
+    Airbrush
 }
 
 /// <summary>Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision
@@ -29,12 +31,12 @@ public static class PenRenderVersion
 
     public static int LatestRv(PenType pen) => pen switch
     {
-        PenType.Pencil => 1,
+        PenType.Pencil or PenType.Charcoal or PenType.Airbrush => 1,
         _ => 0
     };
 
     public static bool UsesStampEngine(PenStroke s) =>
-        s.Rv >= 1 && s.Pen == PenType.Pencil;
+        s.Rv >= 1 && s.Pen is PenType.Pencil or PenType.Charcoal or PenType.Airbrush;
 
     public static PenQualityLevel ParseQuality(string? value)
     {
@@ -91,6 +93,8 @@ public static class PenRenderVersion
         return s.Pen switch
         {
             PenType.Pencil => Math.Max(0.6f, s.Size * (0.58f + 0.92f * pMax)),
+            PenType.Charcoal => Math.Max(1.0f, s.Size * (1.15f + 1.95f * pMax)),
+            PenType.Airbrush => Math.Max(1.2f, s.Size * (1.80f + 2.20f * pMax)),
             _ => Math.Max(0.6f, s.Size)
         };
     }
@@ -920,6 +924,10 @@ public class Library
     // Fast | Normal | High. Stored as a string so an unrecognised value degrades to
     // Normal rather than making library.json undeserializable.
     public string PenQuality { get; set; } = "Normal";
+    // One-time seed record for Charcoal and Airbrush presets (CONCEPTS-REF 63),
+    // written only when true so untouched pre-overhaul fixtures gain zero bytes.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OverhaulPensSeeded { get; set; }
     // show comment pins even when the Comment tool is not active (#A3)
     public bool ShowCommentPins { get; set; }
     // Hold-still shape recognition (the Precision panel's "Recognition" switch,

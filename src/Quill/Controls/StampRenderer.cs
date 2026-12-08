@@ -55,6 +55,8 @@ public static class StampRenderer
         return pen switch
         {
             PenType.Pencil => Math.Max(4f, sz * 1.8f + 4f),
+            PenType.Charcoal => Math.Max(6f, sz * 3.2f + 6f),
+            PenType.Airbrush => Math.Max(6f, sz * 2.5f + 6f),
             _ => Math.Max(4f, sz * 2.5f + 6f)
         };
     }
@@ -71,6 +73,8 @@ public static class StampRenderer
         return s.Pen switch
         {
             PenType.Pencil => Math.Max(0.5f, sz * 0.12f * qMul),
+            PenType.Charcoal => Math.Max(0.65f, sz * 0.18f * qMul),
+            PenType.Airbrush => Math.Max(0.65f, sz * 0.22f * qMul),
             _ => Math.Max(0.6f, sz * 0.16f * qMul)
         };
     }
@@ -313,6 +317,12 @@ public static class StampRenderer
             case PenType.Pencil:
                 EmitPencilStamp(s.Size, worldPos, offset, pr, ang, ref rng, rNorm, gNorm, bNorm, op, quality, dest);
                 break;
+            case PenType.Charcoal:
+                EmitCharcoalStamp(s.Size, worldPos, offset, pr, ref rng, rNorm, gNorm, bNorm, op, quality, dest);
+                break;
+            case PenType.Airbrush:
+                EmitAirbrushStamp(s.Size, worldPos, offset, pr, speed, ref rng, rNorm, gNorm, bNorm, op, quality, dest);
+                break;
         }
     }
 
@@ -389,6 +399,179 @@ public static class StampRenderer
                 rot,
                 new Vector2(scale, scale),
                 flakeR * 1.9f));
+        }
+    }
+
+    /// <summary>
+    /// Soft vine/willow charcoal: three layered grain passes per stamp — faint wide
+    /// smudge blobs, paper-tooth-gated crumbly grain blobs of varied aspect and
+    /// rotation, and loose dust specks thrown beyond the stroke edge.
+    /// </summary>
+    private static void EmitCharcoalStamp(
+        float size,
+        Vector2 worldPos,
+        Vector2 offset,
+        float pr,
+        ref StampRng rng,
+        float rNorm,
+        float gNorm,
+        float bNorm,
+        float op,
+        PenQualityLevel quality,
+        List<SpriteCmd> dest)
+    {
+        // Quality safety valve (owner decision 3): Normal trims per-stamp blob/speck count
+        // with alpha compensation so a 2,000-stamp Charcoal commit stays well under 25 ms;
+        // High enables the full 14-sprite three-layer density, Fast drops to 4 sprites.
+        (int smudges, int grains, int specks, float smudgeComp, float grainComp) = quality switch
+        {
+            PenQualityLevel.Fast => (1, 2, 1, 1.90f, 1.75f),
+            PenQualityLevel.High => (3, 7, 4, 0.72f, 0.76f),
+            _ => (1, 4, 2, 1.85f, 1.22f)
+        };
+
+        float rad = Math.Max(0.5f, size * (0.55f + 1.0f * pr));
+
+        // Layer 1: faint wide smudge blobs
+        for (int k = 0; k < smudges; k++)
+        {
+            float wx = worldPos.X + (rng.NextFloat() - 0.5f) * rad * 1.4f;
+            float wy = worldPos.Y + (rng.NextFloat() - 0.5f) * rad * 1.4f;
+            float alpha = Math.Clamp((0.035f + 0.04f * pr) * op * smudgeComp, 0f, 1f);
+            float blobR = rad * (0.7f + 0.5f * rng.NextFloat());
+            float rot = rng.NextFloat() * MathF.Tau;
+            float aspect = 0.90f + 0.36f * rng.NextFloat();
+            int cell = StampAtlas.BlobStart + (int)(rng.NextUInt() & (StampAtlas.BlobCount - 1));
+            float sY = Math.Max(0.015f, blobR / 18f);
+            float sX = sY * aspect;
+
+            dest.Add(new SpriteCmd(
+                new Vector2(wx + offset.X, wy + offset.Y),
+                StampAtlas.SourceRect(cell),
+                PremulTint(rNorm, gNorm, bNorm, alpha),
+                rot,
+                new Vector2(sX, sY),
+                blobR * 1.4f));
+        }
+
+        // Layer 2: tooth-gated crumbly grain blobs
+        for (int k = 0; k < grains; k++)
+        {
+            float wx = worldPos.X + (rng.NextFloat() - 0.5f) * rad * 1.5f;
+            float wy = worldPos.Y + (rng.NextFloat() - 0.5f) * rad * 1.5f;
+            float cover = PaperTooth.SmoothStep(0.62f - 0.55f * pr, 0.88f - 0.40f * pr, PaperTooth.At(wx, wy));
+            if (cover < 0.05f)
+            {
+                rng.Skip(5);
+                continue;
+            }
+
+            float alpha = Math.Clamp((0.10f + 0.22f * pr) * cover * (0.6f + 0.8f * rng.NextFloat()) * op * grainComp, 0f, 1f);
+            if (alpha < 0.004f)
+            {
+                rng.Skip(4);
+                continue;
+            }
+
+            float grainR = rad * (0.16f + 0.34f * rng.NextFloat());
+            float rot = rng.NextFloat() * MathF.Tau;
+            float aspect = 0.75f + 0.85f * rng.NextFloat();
+            int cell = StampAtlas.BlobStart + (int)(rng.NextUInt() & (StampAtlas.BlobCount - 1));
+            float sY = Math.Max(0.012f, grainR / 18f);
+            float sX = sY * aspect;
+
+            dest.Add(new SpriteCmd(
+                new Vector2(wx + offset.X, wy + offset.Y),
+                StampAtlas.SourceRect(cell),
+                PremulTint(rNorm, gNorm, bNorm, alpha),
+                rot,
+                new Vector2(sX, sY),
+                grainR * 1.7f));
+        }
+
+        // Layer 3: loose dust specks thrown beyond the edge
+        for (int k = 0; k < specks; k++)
+        {
+            float th = rng.NextFloat() * MathF.Tau;
+            float d = rad * (0.8f + 0.9f * rng.NextFloat());
+            float alpha = Math.Clamp((0.24f + 0.30f * rng.NextFloat()) * op, 0f, 1f);
+            float dotR = 0.35f + 0.50f * rng.NextFloat();
+            int cell = StampAtlas.DotStart + (int)(rng.NextUInt() & (StampAtlas.DotCount - 1));
+            float s = Math.Max(0.012f, dotR / 22f);
+
+            dest.Add(new SpriteCmd(
+                new Vector2(worldPos.X + MathF.Cos(th) * d + offset.X, worldPos.Y + MathF.Sin(th) * d + offset.Y),
+                StampAtlas.SourceRect(cell),
+                PremulTint(rNorm, gNorm, bNorm, alpha),
+                0f,
+                new Vector2(s, s),
+                dotR + 0.5f));
+        }
+    }
+
+    /// <summary>
+    /// Soft spray airbrush: translucent radial mist dabs whose density builds up as
+    /// the stylus slows or lingers, accompanied by fine centrally weighted spray dots.
+    /// </summary>
+    private static void EmitAirbrushStamp(
+        float size,
+        Vector2 worldPos,
+        Vector2 offset,
+        float pr,
+        float speed,
+        ref StampRng rng,
+        float rNorm,
+        float gNorm,
+        float bNorm,
+        float op,
+        PenQualityLevel quality,
+        List<SpriteCmd> dest)
+    {
+        (int dabs, int dots, float dabComp) = quality switch
+        {
+            PenQualityLevel.Fast => (1, 2, 1.32f),
+            PenQualityLevel.High => (2, 6, 0.44f),
+            _ => (1, 4, 1.0f)
+        };
+
+        float rad = Math.Max(0.8f, size * (0.9f + 1.1f * pr));
+        float dwell = 1.35f - 0.70f * Math.Clamp(speed, 0f, 1f);
+
+        for (int i = 0; i < dabs; i++)
+        {
+            float jx = i == 0 ? 0f : (rng.NextFloat() - 0.5f) * rad * 0.14f;
+            float jy = i == 0 ? 0f : (rng.NextFloat() - 0.5f) * rad * 0.14f;
+            float alpha = Math.Clamp((0.038f + 0.052f * pr) * dwell * op * dabComp, 0f, 1f);
+            int cell = StampAtlas.SoftDabStart + (int)(rng.NextUInt() & (StampAtlas.SoftDabCount - 1));
+            float rot = rng.NextFloat() * MathF.Tau;
+            float s = Math.Max(0.02f, rad / StampAtlas.UnitRadius);
+
+            dest.Add(new SpriteCmd(
+                new Vector2(worldPos.X + jx + offset.X, worldPos.Y + jy + offset.Y),
+                StampAtlas.SourceRect(cell),
+                PremulTint(rNorm, gNorm, bNorm, alpha),
+                rot,
+                new Vector2(s, s),
+                rad));
+        }
+
+        for (int k = 0; k < dots; k++)
+        {
+            float th = rng.NextFloat() * MathF.Tau;
+            float bell = (rng.NextFloat() + rng.NextFloat() + rng.NextFloat() - 1.5f) * 0.9f;
+            float d = rad * MathF.Abs(bell);
+            float alpha = Math.Clamp((0.22f + 0.35f * rng.NextFloat()) * (0.72f + 0.40f * pr) * op, 0f, 1f);
+            float dotR = 0.30f + 0.35f * rng.NextFloat();
+            int cell = StampAtlas.DotStart + (int)(rng.NextUInt() & (StampAtlas.DotCount - 1));
+            float s = Math.Max(0.012f, dotR / 22f);
+
+            dest.Add(new SpriteCmd(
+                new Vector2(worldPos.X + MathF.Cos(th) * d + offset.X, worldPos.Y + MathF.Sin(th) * d + offset.Y),
+                StampAtlas.SourceRect(cell),
+                PremulTint(rNorm, gNorm, bNorm, alpha),
+                0f,
+                new Vector2(s, s),
+                dotR + 0.5f));
         }
     }
 

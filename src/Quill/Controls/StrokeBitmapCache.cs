@@ -153,7 +153,10 @@ public sealed class StrokeBitmapCache : IDisposable
             entry.WorldRect.Y + offset.Y,
             entry.WorldRect.Width,
             entry.WorldRect.Height);
-        ds.DrawImage(entry.Target, dst, entry.SrcRect, Math.Clamp(layerMul, 0f, 1f));
+        if (layerMul >= 0.999f)
+            ds.DrawImage((CanvasBitmap)entry.Target, dst);
+        else
+            ds.DrawImage((CanvasBitmap)entry.Target, dst, entry.SrcRect, Math.Clamp(layerMul, 0f, 1f), CanvasImageInterpolation.Linear);
         TotalBlits++;
     }
 
@@ -327,7 +330,6 @@ public sealed class WetStampBuffer : IDisposable
     private const int TilePx = 512;
     private const int MaxActiveTiles = 32;
     private const int MaxPooledTargets = 8;
-    private static readonly Rect TileSrcRect = new(0, 0, TilePx, TilePx);
 
     private readonly Dictionary<(int Tx, int Ty), WetTile> _tiles = new();
     private readonly Stack<CanvasRenderTarget> _pool = new();
@@ -393,7 +395,7 @@ public sealed class WetStampBuffer : IDisposable
 
         foreach (var tile in _tiles.Values)
         {
-            ds.DrawImage(tile.Target, tile.WorldRect, TileSrcRect);
+            ds.DrawImage((CanvasBitmap)tile.Target, tile.WorldRect);
         }
 
         return (newStamps, newSprites);
