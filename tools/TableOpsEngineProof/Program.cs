@@ -38,14 +38,29 @@ internal static class Program
     })) + "\"";
 
     // ---------------- engine helpers ----------------
-    static RichEditTextDocument NewDoc(string font = "Lora", float size = 16f)
+    static RichEditTextDocument NewDoc(string font = "Lora", float size = 16f, int widthPx = 400)
     {
-        var d = Engine.NewDoc();
+        var d = Engine.NewDoc(widthPx);
         var dcf = d.GetDefaultCharacterFormat();
         dcf.Name = font;
         dcf.Size = size;
         d.SetDefaultCharacterFormat(dcf);
+        var dpf = d.GetDefaultParagraphFormat();
+        dpf.SetLineSpacing(LineSpacingRule.Multiple, 1.25f);
+        d.SetDefaultParagraphFormat(dpf);
         return d;
+    }
+    static double MeasureDocHeight(RichEditTextDocument d)
+    {
+        var full = d.GetRange(0, int.MaxValue);
+        int end = full.EndPosition;
+        var topR = d.GetRange(0, 0);
+        topR.GetPoint(HorizontalCharacterAlignment.Left, VerticalCharacterAlignment.Top,
+                      PointOptions.NoHorizontalScroll | PointOptions.AllowOffClient, out Windows.Foundation.Point pTop);
+        var botR = d.GetRange(end, end);
+        botR.GetPoint(HorizontalCharacterAlignment.Left, VerticalCharacterAlignment.Bottom,
+                      PointOptions.NoHorizontalScroll | PointOptions.AllowOffClient, out Windows.Foundation.Point pBot);
+        return Math.Max(0, pBot.Y - pTop.Y);
     }
     static string Rtf(RichEditTextDocument d) { d.GetText(TextGetOptions.FormatRtf, out string r); return r; }
     static string Story(RichEditTextDocument d)
@@ -196,7 +211,10 @@ internal static class Program
         }
         void Build(TextElement t)
         {
-            var d = NewDoc();
+            int wrapW = t.TableId != null
+                ? Math.Max(16, (int)Math.Round(t.Width - TableOps.CellBoxPaddingHorizontal))
+                : Math.Max(48, (int)Math.Round(t.Width));
+            var d = NewDoc(widthPx: wrapW);
             if (!string.IsNullOrEmpty(t.Rtf))
             {
                 if (t.TableId != null) TextTrim.LoadCellDocument(d, t.Rtf);
@@ -207,6 +225,86 @@ internal static class Program
             // Display-only header bold: set XAML control FontWeight without mutating RichEditTextDocument
             BoxFontWeights[t.Id] = isHeaderCell ? FontWeights.Bold : FontWeights.Normal;
             Ui[t.Id] = d;
+        }
+        public double CellRequiredHeight(TextElement t)
+        {
+            if (Ui.TryGetValue(t.Id, out var d))
+            {
+                double ch = MeasureDocHeight(d);
+                if (ch > 0) return ch + TableOps.DefaultCellVerticalPadding;
+            }
+            return TableOps.NewRowHeight(16.0);
+        }
+        public double TableResizeMinHeight(ShapeElement table)
+        {
+            var rh = TableOps.TableRowHeights(table);
+            var cellReqs = Page.Texts.Where(x => x.TableId == table.Id)
+                .Select(x => (x.TableRow, Math.Max(1, x.CellRowSpan), CellRequiredHeight(x)))
+                .ToList();
+            double emptyFloor = TableOps.NewRowHeight(16.0);
+            var mins = new double[rh.Length];
+            for (int r = 0; r < rh.Length; r++)
+            {
+                double m = TableOps.MinRowHeightForCells(rh, r, cellReqs);
+                mins[r] = m > 0 ? m : emptyFloor;
+            }
+            return TableOps.MinTableHeightForProportionalResize(rh, mins, cellReqs);
+        }
+        public bool RefitTableRowsGrowOnly(ShapeElement table)
+        {
+            var rh = TableOps.TableRowHeights(table);
+            var cellReqs = new List<(int Row, int RowSpan, double RequiredHeight)>();
+            foreach (var x in Page.Texts.Where(x => x.TableId == table.Id))
+            {
+                string? livePlain = Ui.TryGetValue(x.Id, out var d) ? Story(d) : null;
+                if (!TableOps.CellHasContentForRowRefit(x.Rtf, livePlain)) continue;
+                cellReqs.Add((x.TableRow, Math.Max(1, x.CellRowSpan), CellRequiredHeight(x)));
+            }
+            if (!TableOps.GrowRowsToFitCells(rh, cellReqs, out var grown)) return false;
+            table.TRowH = grown.ToList();
+            table.H = grown.Sum();
+            TableOps.SyncTableCellsToGrid(Page, table);
+            return true;
+        }
+        public void CornerResizeTable(ShapeElement table, double desiredW, double desiredH)
+        {
+            FlushTexts();
+            var origSnap = (table.X, table.Y, table.W, table.H);
+            var origColW = TableOps.TableColWidths(table).ToList();
+            var origRowH = TableOps.TableRowHeights(table).ToList();
+            double minH = TableResizeMinHeight(table);
+            table.W = desiredW;
+            table.H = Math.Max(desiredH, minH);
+            table.TColW = TableOps.TableColWidths(table).ToList();
+            table.TRowH = TableOps.TableRowHeights(table).ToList();
+            TableOps.SyncTableCellsToGrid(Page, table);
+            Rebuild();
+            RefitTableRowsGrowOnly(table);
+            var nowSnap = (table.X, table.Y, table.W, table.H);
+            var acts = new IPageAction[]
+            {
+                new MoveResizeShapeAction(table, origSnap, nowSnap),
+                new TableLayoutAction(table, origColW, origRowH, origSnap.W, origSnap.H,
+                    TableOps.TableColWidths(table).ToList(), TableOps.TableRowHeights(table).ToList(), table.W, table.H),
+            };
+            UndoManager.Push(new CompositeAction(acts, "Resize table"), Page, alreadyDone: true);
+        }
+        public void DragColumnDivider(ShapeElement table, int colIndex, double newColWidth)
+        {
+            FlushTexts();
+            var origColW = TableOps.TableColWidths(table).ToList();
+            var origRowH = TableOps.TableRowHeights(table).ToList();
+            double origW = table.W, origH = table.H;
+            table.TColW = origColW.ToList();
+            table.TRowH = origRowH.ToList();
+            table.TColW[colIndex] = Math.Clamp(newColWidth, 28, 4000);
+            table.W = table.TColW.Sum();
+            TableOps.SyncTableCellsToGrid(Page, table);
+            Rebuild();
+            RefitTableRowsGrowOnly(table);
+            UndoManager.Push(new TableLayoutAction(table, origColW, origRowH, origW, origH,
+                TableOps.TableColWidths(table).ToList(), TableOps.TableRowHeights(table).ToList(), table.W, table.H),
+                Page, alreadyDone: true);
         }
         public bool FlushAndDisarm() { FlushTexts(releasing: true); ClearUi(); return true; }
         public void Reach(TextElement t)
@@ -223,7 +321,13 @@ internal static class Program
             if (TableOps.ShouldDisarmBeforeUndoRedo(act)) FlushAndDisarm();
             else FlushTexts();
             UndoManager.Undo(Page);
-            if (touchesText) Rebuild();
+            if (touchesText)
+            {
+                TableOps.SyncAllTablesToGrid(Page);
+                Rebuild();
+                foreach (var tb in TableOps.CollectLayoutAffectedTables(Page, act))
+                    RefitTableRowsGrowOnly(tb);
+            }
         }
         public void Redo()
         {
@@ -232,7 +336,13 @@ internal static class Program
             if (TableOps.ShouldDisarmBeforeUndoRedo(act)) FlushAndDisarm();
             else FlushTexts();
             UndoManager.Redo(Page);
-            if (touchesText) Rebuild();
+            if (touchesText)
+            {
+                TableOps.SyncAllTablesToGrid(Page);
+                Rebuild();
+                foreach (var tb in TableOps.CollectLayoutAffectedTables(Page, act))
+                    RefitTableRowsGrowOnly(tb);
+            }
         }
         public void Recolour(List<TextElement> texts, string hex)
         {
@@ -308,6 +418,7 @@ internal static class Program
             E7_RedoRuling();
             E8_RandomRichMerges();
             E9_CellBlankLine();
+            E10_RowHeightAndRefit();
 
 
         }
@@ -1856,6 +1967,130 @@ internal static class Program
             }
         }
     }
+
+    // ---------------- E10 ----------------
+    static void E10_RowHeightAndRefit()
+    {
+        Console.WriteLine("=== E10. Round 7: proportional resize with row spans & post-layout row re-fit ===");
+
+        // 1. Proportional resize floor with multi-row merged cells measured by real WinUIEdit.dll
+        {
+            var (page, table, cells) = Table(2, 2);
+            table.TRowH = new List<double> { 120.0, 120.0 };
+            table.H = 240.0;
+            TableOps.SyncTableCellsToGrid(page, table);
+            var s = new Surface(page);
+            s.Rebuild();
+            s.Merge(table, new List<TextElement> { cells[0, 0], cells[1, 0] });
+            // Put 7 explicit lines into the 2-row merged cell so its real engine height exceeds 1 row (~160+ DIP)
+            cells[0, 0].Rtf = Rtf(Typed("Line 1\rLine 2\rLine 3\rLine 4\rLine 5\rLine 6\rLine 7"));
+            s.Rebuild();
+
+            double mergedNeed = s.CellRequiredHeight(cells[0, 0]);
+            double minFloor = s.TableResizeMinHeight(table);
+            // Attempt to shrink the table height all the way down to 50 via corner resize (same width)
+            s.CornerResizeTable(table, table.W, 50.0);
+            var rhAfter = TableOps.TableRowHeights(table);
+            double spanSumAfter = rhAfter[0] + rhAfter[1];
+            bool spanNotClipped =
+                mergedNeed > 120.0 &&
+                minFloor + 0.5 >= mergedNeed &&
+                spanSumAfter + 0.5 >= mergedNeed;
+            Check("[E10.span.resize] Proportional corner resize with a 2-row merged cell never shrinks the spanned rows below the cell's real engine text height",
+                spanNotClipped,
+                $"mergedNeed={mergedNeed:F1} minFloor={minFloor:F1} afterRows=({rhAfter[0]:F1},{rhAfter[1]:F1}) sum={spanSumAfter:F1}");
+        }
+
+        // 2. Corner drag that narrows columns and re-wraps text grows affected rows, preserves taller user-set rows, and undoes/redoes cleanly
+        {
+            var (page, table, cells) = Table(2, 2);
+            table.TColW = new List<double> { 320.0, 320.0 };
+            table.TRowH = new List<double> { 56.0, 130.0 }; // row 0 fits 1 line; row 1 has a saved tall height set by the user
+            table.W = 640.0;
+            table.H = 186.0;
+            TableOps.SyncTableCellsToGrid(page, table);
+            cells[0, 0].Rtf = Rtf(Typed("Alpha Beta Gamma"));
+            cells[1, 0].Rtf = Rtf(Typed("Short"));
+            var s = new Surface(page);
+            s.Rebuild();
+            double hBeforeWrap = s.CellRequiredHeight(cells[0, 0]);
+
+            // Narrow width via corner drag from 640 -> 170 so column 0 shrinks to 85 (wrapW ~ 57) and wraps across several lines
+            s.CornerResizeTable(table, 170.0, 186.0);
+            double hAfterWrap = s.CellRequiredHeight(cells[0, 0]);
+            var rhNarrow = TableOps.TableRowHeights(table);
+            bool grewRow0 = hBeforeWrap <= 56.5 && hAfterWrap > hBeforeWrap + 15.0 && rhNarrow[0] + 0.5 >= hAfterWrap;
+            bool keptUserTallRow1 = Math.Abs(rhNarrow[1] - 130.0) < 0.5;
+
+            s.Undo();
+            var rhUndone = TableOps.TableRowHeights(table);
+            bool undoRestored = Math.Abs(table.W - 640.0) < 0.5 && Math.Abs(rhUndone[0] - 56.0) < 0.5 && Math.Abs(rhUndone[1] - 130.0) < 0.5;
+
+            s.Redo();
+            var rhRedone = TableOps.TableRowHeights(table);
+            bool redoRestored = Math.Abs(table.W - 170.0) < 0.5 && rhRedone[0] + 0.5 >= hAfterWrap && Math.Abs(rhRedone[1] - 130.0) < 0.5;
+
+            Check("[E10.refit.corner] Corner drag that re-wraps text grows row 0 to fit, keeps row 1's taller saved height, and undoes/redoes in 1 step",
+                grewRow0 && keptUserTallRow1 && undoRestored && redoRestored,
+                $"before={hBeforeWrap:F1} after={hAfterWrap:F1} narrow=({rhNarrow[0]:F1},{rhNarrow[1]:F1}) undo=({rhUndone[0]:F1},{rhUndone[1]:F1}) redo=({rhRedone[0]:F1},{rhRedone[1]:F1})");
+        }
+
+        // 3. Narrowing a column with its divider grows wrapped rows (without inflating compact empty rows or shrinking tall rows), plus Undo/Redo re-fit
+        {
+            var (page, table, cells) = Table(3, 2);
+            table.TColW = new List<double> { 260.0, 140.0 };
+            table.TRowH = new List<double> { 44.0, 120.0, 18.0 }; // row 1 tall user-set; row 2 compact saved empty row
+            table.W = 400.0;
+            table.H = 182.0;
+            TableOps.SyncTableCellsToGrid(page, table);
+            cells[0, 0].Rtf = Rtf(Typed("Narrowing this column divider wraps these words onto several lines"));
+            cells[1, 0].Rtf = Rtf(Typed("One word"));
+            // row 2 is completely empty ("") -> must keep its compact saved 18.0 height
+            var s = new Surface(page);
+            s.Rebuild();
+
+            s.DragColumnDivider(table, 0, 80.0);
+            double wrappedNeed = s.CellRequiredHeight(cells[0, 0]);
+            var rhDiv = TableOps.TableRowHeights(table);
+            bool divOk =
+                rhDiv[0] + 0.5 >= wrappedNeed && rhDiv[0] > 60.0 &&
+                Math.Abs(rhDiv[1] - 120.0) < 0.5 &&
+                Math.Abs(rhDiv[2] - 18.0) < 0.5;
+
+            // Now test Undo/Redo of a layout step when text was typed AFTER widening:
+            // First undo back to 260, then drag narrower to 80, widen to 280, type long text at 280 (stays 1 line = 44), then Undo the widening!
+            s.Undo();
+            var (page2, table2, cells2) = Table(1, 2);
+            table2.TColW = new List<double> { 80.0, 140.0 };
+            table2.TRowH = new List<double> { 44.0 };
+            table2.W = 220.0;
+            table2.H = 44.0;
+            TableOps.SyncTableCellsToGrid(page2, table2);
+            var s2 = new Surface(page2);
+            s2.Rebuild();
+            // Widen column 0 to 320 first
+            s2.DragColumnDivider(table2, 0, 320.0);
+            // Type text that fits on 1 line at colW=320, so row 0 stays 44
+            s2.Type(cells2[0, 0], "Typed while column zero was wide enough for one single line");
+            s2.FlushTexts();
+            double hAt320 = s2.CellRequiredHeight(cells2[0, 0]);
+            // Undo the widening back to colW=80: restored rowH is 44, so post-Undo re-fit MUST grow row 0 to fit the wrapped text without clearing Redo!
+            s2.Undo();
+            double hAt80 = s2.CellRequiredHeight(cells2[0, 0]);
+            var rhAfterUndo = TableOps.TableRowHeights(table2);
+            bool undoRefitOk =
+                s2.UndoManager.CanRedo &&
+                hAt80 > hAt320 + 15.0 &&
+                rhAfterUndo[0] + 0.5 >= hAt80;
+            s2.Redo();
+            var rhAfterRedo = TableOps.TableRowHeights(table2);
+            bool redoRefitOk = Math.Abs(TableOps.TableColWidths(table2)[0] - 320.0) < 0.5 && rhAfterRedo[0] + 0.5 >= hAt320;
+
+            Check("[E10.refit.divider_undoredo] Narrowing a column divider and Undoing/Redoing a layout step both grow wrapped rows while preserving saved heights and Redo stack",
+                divOk && undoRefitOk && redoRefitOk,
+                $"div=({rhDiv[0]:F1},{rhDiv[1]:F1},{rhDiv[2]:F1} need={wrappedNeed:F1}) undoRefit={rhAfterUndo[0]:F1}>={hAt80:F1} canRedo={s2.UndoManager.CanRedo}");
+        }
+    }
 }
 
 // The engine, hosted by a message-only window - copied from tools/TrimEngineProof.
@@ -1877,11 +2112,11 @@ static class Engine
         if (wc.lpfnWndProc == IntPtr.Zero || RegisterClassExW(ref wc) == 0)
             throw new InvalidOperationException("RichEditWndProc not registered");
     }
-    public static RichEditTextDocument NewDoc()
+    public static RichEditTextDocument NewDoc(int widthPx = 400)
     {
         const uint ES_MULTILINE = 0x4, ES_WANTRETURN = 0x1000, EM_GETOLEINTERFACE = 0x0400 + 60;
         IntPtr hwnd = CreateWindowExW(0, "QuillTableOpsEngineProof", "", ES_MULTILINE | ES_WANTRETURN,
-                                      0, 0, 400, 400, new IntPtr(-3), IntPtr.Zero, _inst, IntPtr.Zero);
+                                      0, 0, Math.Max(16, widthPx), 2000, new IntPtr(-3), IntPtr.Zero, _inst, IntPtr.Zero);
         if (hwnd == IntPtr.Zero) throw new InvalidOperationException("CreateWindowEx failed");
         SendMessageW(hwnd, EM_GETOLEINTERFACE, IntPtr.Zero, out IntPtr ole);
         if (ole == IntPtr.Zero) throw new InvalidOperationException("EM_GETOLEINTERFACE returned nothing");

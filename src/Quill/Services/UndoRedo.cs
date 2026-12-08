@@ -216,9 +216,10 @@ public class RemoveShapesAction : IPageAction
 
 public class MoveResizeShapeAction : IPageAction
 {
-    public bool TouchesText => false;
+    public bool TouchesText => _shape.Kind == ShapeKind.Table;
 
     private readonly ShapeElement _shape;
+    public ShapeElement Shape => _shape;
     private readonly (double X, double Y, double W, double H) _from, _to;
     public MoveResizeShapeAction(ShapeElement shape,
         (double, double, double, double) from, (double, double, double, double) to)
@@ -295,6 +296,7 @@ public class MoveTextAction : IPageAction
 public class CompositeAction : IPageAction, IPaintUndo
 {
     private readonly List<IPageAction> _actions;
+    public IReadOnlyList<IPageAction> Actions => _actions;
     public CompositeAction(IEnumerable<IPageAction> actions, string description)
     {
         _actions = actions.ToList();
@@ -427,6 +429,7 @@ public class RepositionTextsAction : IPageAction
 public class TableGridAction : IPageAction
 {
     private readonly ShapeElement _s;
+    public ShapeElement Table => _s;
     private readonly int _fr, _fc, _tr, _tc;
     public TableGridAction(ShapeElement s, int fromRows, int fromCols, int toRows, int toCols)
     {
@@ -441,6 +444,7 @@ public class TableGridAction : IPageAction
 public class TableLayoutAction : IPageAction
 {
     private readonly ShapeElement _s;
+    public ShapeElement Table => _s;
     private readonly List<double> _fcw, _frh, _tcw, _trh;
     private readonly double _fw, _fh, _tw, _th;
     public TableLayoutAction(ShapeElement s,
@@ -476,6 +480,7 @@ public class ScaleMixedAction : IPageAction
 {
     private readonly List<(PenStroke S, float[] Xs, float[] Ys)> _strokes;
     private readonly List<(ShapeElement S, double X, double Y, double W, double H)> _shapes;
+    public IEnumerable<ShapeElement> Shapes => _shapes.Select(x => x.S);
     private readonly List<(TextElement T, double X, double Y, double W)> _texts;
     private readonly float _ax, _ay, _factor;
     // 17.9's Scale is "on/off, and STRETCH", so the factor is per axis. The
@@ -492,7 +497,7 @@ public class ScaleMixedAction : IPageAction
         _factorY = float.IsNaN(factorY) ? factor : factorY;
     }
     public string Description => "Scale selection";
-    public bool TouchesText => _texts.Count > 0;
+    public bool TouchesText => _texts.Count > 0 || _shapes.Any(x => x.S.Kind == ShapeKind.Table);
     public void Do(NotePage page) => Apply(_factor, _factorY);
     public void Undo(NotePage page) => Apply(1f, 1f);
     private void Apply(float f, float g)
@@ -1451,6 +1456,7 @@ public class CellMergeAction : IPageAction
         => PlainTextToRtfHook != null ? PlainTextToRtfHook(plain, fontFamily, fontSize) : (plain ?? "");
 
     private readonly TextElement _cell;
+    public TextElement Cell => _cell;
     private readonly int _fromColSpan, _toColSpan, _fromRowSpan, _toRowSpan;
     private string _fromRtf, _toRtf;
     private double _fromWidth;
@@ -1584,6 +1590,7 @@ public class CellMergeAction : IPageAction
 public class CellSplitAction : IPageAction
 {
     private readonly TextElement _cell;
+    public TextElement Cell => _cell;
     private readonly int _fromColSpan, _fromRowSpan;
     private readonly double _fromWidth, _toWidth;
     private readonly List<TextElement> _createdCells;
@@ -1631,6 +1638,7 @@ public class HeaderRowAction : IPageAction
     public bool TouchesText => true;
 
     private readonly ShapeElement _table;
+    public ShapeElement Table => _table;
     private readonly bool _from, _to;
     public HeaderRowAction(ShapeElement table, bool from, bool to)
     { _table = table; _from = from; _to = to; }

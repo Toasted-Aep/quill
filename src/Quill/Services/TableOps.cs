@@ -1342,6 +1342,7 @@ public static class TableOps
     }
 
     public const double CellLineHeightFactor = 1.25;
+    public const double CellBoxPaddingHorizontal = 12.0;
     public const double CellBoxPaddingTop = 8.0;
     public const double CellBoxPaddingBottom = 10.0;
     public const double CellGridVerticalInset = 4.0;
@@ -1407,10 +1408,12 @@ public static class TableOps
     }
 
     /// <summary>Minimum total table height when scaling a table proportionally
-    /// via its outer resize handles so no row shrinks below its text height.</summary>
+    /// via its outer resize handles so no single-row or multi-row cell shrinks
+    /// below the height its text needs.</summary>
     public static double MinTableHeightForProportionalResize(
         IReadOnlyList<double> currentRowHeights,
-        IReadOnlyList<double> minRowHeights)
+        IReadOnlyList<double> minRowHeights,
+        IEnumerable<(int Row, int RowSpan, double RequiredHeight)>? cells = null)
     {
         if (currentRowHeights == null || minRowHeights == null || currentRowHeights.Count == 0)
             return 0.0;
@@ -1427,7 +1430,213 @@ public static class TableOps
                 if (ratio > maxScale) maxScale = ratio;
             }
         }
+        if (cells != null)
+        {
+            foreach (var (r0, rawSpan, reqH) in cells)
+            {
+                if (!double.IsFinite(reqH) || reqH <= 0) continue;
+                int start = Math.Clamp(r0, 0, currentRowHeights.Count - 1);
+                int span = Math.Clamp(Math.Max(1, rawSpan), 1, currentRowHeights.Count - start);
+                double spanSum = 0.0;
+                for (int k = start; k < start + span; k++) spanSum += currentRowHeights[k];
+                if (spanSum > 0)
+                {
+                    double ratio = reqH / spanSum;
+                    if (ratio > maxScale) maxScale = ratio;
+                }
+            }
+        }
         return sum * maxScale;
+    }
+
+    /// <summary>Grows row heights after a layout change so no single-row or
+    /// multi-row cell is shorter than its text (<c>RequiredHeight</c>). Rows
+    /// only grow here; no row ever shrinks below its height in
+    /// <paramref name="rowHeights"/>.</summary>
+    public static bool GrowRowsToFitCells(
+        IReadOnlyList<double> rowHeights,
+        IEnumerable<(int Row, int RowSpan, double RequiredHeight)> cells,
+        out double[] grownRowHeights)
+    {
+        if (rowHeights == null || rowHeights.Count == 0)
+        {
+            grownRowHeights = Array.Empty<double>();
+            return false;
+        }
+        var h = new double[rowHeights.Count];
+        for (int i = 0; i < rowHeights.Count; i++) h[i] = rowHeights[i];
+        if (cells == null)
+        {
+            grownRowHeights = h;
+            return false;
+        }
+
+        var spans = new List<(int Start, int Span, double Req)>();
+        foreach (var (r0, rawSpan, reqH) in cells)
+        {
+            if (!double.IsFinite(reqH) || reqH <= 0) continue;
+            int start = Math.Clamp(r0, 0, h.Length - 1);
+            int span = Math.Clamp(Math.Max(1, rawSpan), 1, h.Length - start);
+            if (span == 1)
+            {
+                if (reqH > h[start] + 0.5) h[start] = reqH;
+            }
+            else
+            {
+                spans.Add((start, span, reqH));
+            }
+        }
+        foreach (var (start, span, reqH) in spans.OrderBy(s => s.Start + s.Span).ThenBy(s => s.Span))
+        {
+            double spanSum = 0.0;
+            for (int k = start; k < start + span; k++) spanSum += h[k];
+            if (reqH > spanSum + 0.5)
+                h[start + span - 1] += reqH - spanSum;
+        }
+
+        bool grew = false;
+        for (int i = 0; i < h.Length; i++)
+        {
+            if (h[i] - rowHeights[i] > 0.5) { grew = true; break; }
+        }
+        grownRowHeights = h;
+        return grew;
+    }
+
+    /// <summary>True when a table cell holds text, a picture, or user-typed
+    /// blank lines that row re-fitting must keep unclipped; false for a
+    /// completely empty 1-line cell so empty rows with a compact user-set
+    /// height are not inflated by unrelated column changes.</summary>
+    public static bool CellHasContentForRowRefit(string? rtf, string? liveStoryPlain = null)
+    {
+        if (HasPicture(rtf)) return true;
+        if (liveStoryPlain != null) return liveStoryPlain.Length > 1;
+        if (string.IsNullOrEmpty(rtf)) return false;
+        if (RtfToPlainText(rtf, out _, out _).Length > 0) return true;
+        return CountRtfBodyLineBreaks(rtf) > 1;
+    }
+
+    private static int CountRtfBodyLineBreaks(string rtf)
+    {
+        if (!rtf.TrimStart().StartsWith("{\\rtf", StringComparison.Ordinal))
+        {
+            int nl = 0;
+            foreach (char ch in rtf) if (ch == '\n') nl++;
+            return nl + 1;
+        }
+        int breaks = 0;
+        for (int i = 0; i < rtf.Length; i++)
+        {
+            char c = rtf[i];
+            if (c == '{')
+            {
+                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*", "{\\nonshppict", "{\\pict" })
+                {
+                    if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
+                    {
+                        int ge = RtfGroupEnd(rtf, i);
+                        i = ge >= 0 ? ge : rtf.Length - 1;
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (c == '\\' && i + 1 < rtf.Length)
+            {
+                char next = rtf[i + 1];
+                if (!char.IsAsciiLetter(next)) { i++; continue; }
+                int ws = i + 1, wi = ws;
+                while (wi < rtf.Length && char.IsAsciiLetter(rtf[wi])) wi++;
+                string word = rtf[ws..wi];
+                if (word is "par" or "line") breaks++;
+                i = wi - 1;
+            }
+        }
+        return breaks;
+    }
+
+    /// <summary>Snaps every cell of <paramref name="table"/> onto its current
+    /// column/row grid so cell positions and widths match <c>TColW</c>/<c>TRowH</c>.</summary>
+    public static void SyncTableCellsToGrid(NotePage? page, ShapeElement? table)
+    {
+        if (page == null || table == null || table.Kind != ShapeKind.Table) return;
+        var cw = TableColWidths(table);
+        var rh = TableRowHeights(table);
+        double[] px = new double[cw.Length + 1];
+        for (int i = 0; i < cw.Length; i++) px[i + 1] = px[i] + cw[i];
+        double[] py = new double[rh.Length + 1];
+        for (int i = 0; i < rh.Length; i++) py[i + 1] = py[i] + rh[i];
+
+        foreach (var t in page.Texts)
+        {
+            if (t.TableId != table.Id) continue;
+            int c = Math.Clamp(t.TableCol, 0, cw.Length - 1);
+            int r = Math.Clamp(t.TableRow, 0, rh.Length - 1);
+            int colSpan = Math.Clamp(Math.Max(1, t.CellColSpan), 1, cw.Length - c);
+            double widthSum = 0;
+            for (int i = 0; i < colSpan; i++) widthSum += cw[c + i];
+            t.X = table.X + px[c] + 6;
+            t.Y = table.Y + py[r] + 2;
+            t.Width = Math.Max(48, widthSum - 16);
+        }
+    }
+
+    public static void SyncAllTablesToGrid(NotePage? page)
+    {
+        if (page == null) return;
+        foreach (var s in page.Shapes)
+            if (s.Kind == ShapeKind.Table)
+                SyncTableCellsToGrid(page, s);
+    }
+
+    /// <summary>Returns the live tables on <paramref name="page"/> whose cell
+    /// layout can be affected by undoing or redoing <paramref name="action"/>.</summary>
+    public static List<ShapeElement> CollectLayoutAffectedTables(NotePage? page, IPageAction? action)
+    {
+        var result = new List<ShapeElement>();
+        if (page == null || action == null) return result;
+        void AddTable(ShapeElement? t)
+        {
+            if (t != null && t.Kind == ShapeKind.Table && page.Shapes.Contains(t) && !result.Contains(t))
+                result.Add(t);
+        }
+        void AddByTableId(Guid? id)
+        {
+            if (id is Guid gid)
+                AddTable(page.Shapes.FirstOrDefault(s => s.Id == gid && s.Kind == ShapeKind.Table));
+        }
+        void Walk(IPageAction? act)
+        {
+            switch (act)
+            {
+                case TableLayoutAction tla:
+                    AddTable(tla.Table);
+                    break;
+                case TableGridAction tga:
+                    AddTable(tga.Table);
+                    break;
+                case MoveResizeShapeAction mrsa:
+                    AddTable(mrsa.Shape);
+                    break;
+                case ScaleMixedAction sma:
+                    foreach (var sh in sma.Shapes) AddTable(sh);
+                    break;
+                case CellMergeAction cma:
+                    AddByTableId(cma.Cell.TableId);
+                    break;
+                case CellSplitAction csa:
+                    AddByTableId(csa.Cell.TableId);
+                    break;
+                case HeaderRowAction hra:
+                    AddTable(hra.Table);
+                    break;
+                case CompositeAction ca:
+                    foreach (var child in ca.Actions) Walk(child);
+                    break;
+            }
+        }
+        Walk(action);
+        return result;
     }
 
     public static double[] TableRowHeights(ShapeElement t)

@@ -2017,6 +2017,97 @@ internal static class Program
             Check("[10e] Round 6 SourceCheck pins (row height floors removed, multi-cell selection + context menu, padlock IsLocked + ResolveLockTargets, cell LoadCellDocument + FlushBox)",
                 r6Fails.Count == 0, string.Join("; ", r6Fails));
         }
+
+        Console.WriteLine();
+        Console.WriteLine("=== 11. Round 7: Span Resize Floor & Post-Layout Row Re-fit ===");
+
+        // 11a: MinTableHeightForProportionalResize span-ratio floor + GrowRowsToFitCells grow-only re-fit
+        {
+            // Exact failing case from review: rows [100, 100], 2-row merged cell needing 150.
+            // MinRowHeightForCells gives 50 and 50 (each holding the other row at 100), so per-row
+            // ratios alone gave 200 * (50/100) = 100 (50 short). With cell span ratios: 150/200 = 0.75 -> 150.
+            var r2 = new[] { 100.0, 100.0 };
+            var spanCells = new (int Row, int RowSpan, double RequiredHeight)[] { (0, 2, 150.0) };
+            var mins2 = new[]
+            {
+                TableOps.MinRowHeightForCells(r2, 0, spanCells),
+                TableOps.MinRowHeightForCells(r2, 1, spanCells),
+            };
+            double exactFloor = TableOps.MinTableHeightForProportionalResize(r2, mins2, spanCells);
+
+            // 3-row table [100, 100, 100] with 2-row merged cell over 0..1 needing 150 and row 2 needing 42:
+            // scale ratio = max(50/100, 50/100, 42/100, 150/200 = 0.75) = 0.75 -> total floor = 300 * 0.75 = 225
+            // (scaled rows [75, 75, 75] -> rows 0+1 = 150 >= 150, row 2 = 75 >= 42).
+            var r3 = new[] { 100.0, 100.0, 100.0 };
+            var spanCells3 = new (int Row, int RowSpan, double RequiredHeight)[] { (0, 2, 150.0), (2, 1, 42.0) };
+            var mins3 = new[]
+            {
+                TableOps.MinRowHeightForCells(r3, 0, spanCells3),
+                TableOps.MinRowHeightForCells(r3, 1, spanCells3),
+                TableOps.MinRowHeightForCells(r3, 2, spanCells3),
+            };
+            double threeRowFloor = TableOps.MinTableHeightForProportionalResize(r3, mins3, spanCells3);
+
+            bool spanFloorOk =
+                Math.Abs(mins2[0] - 50.0) < 0.001 &&
+                Math.Abs(mins2[1] - 50.0) < 0.001 &&
+                Math.Abs(exactFloor - 150.0) < 0.001 &&
+                Math.Abs(threeRowFloor - 225.0) < 0.001;
+
+            // GrowRowsToFitCells: grows single-row and multi-row cells, never shrinks a user-set tall row
+            bool grew1 = TableOps.GrowRowsToFitCells(
+                new[] { 42.0, 120.0, 42.0 },
+                new (int Row, int RowSpan, double RequiredHeight)[]
+                {
+                    (0, 1, 84.0),   // wrapped single-row cell grows 42 -> 84
+                    (1, 1, 42.0),   // user-set 120 row with 1-line text stays 120 (never shrinks!)
+                    (0, 3, 260.0),  // 3-row span needs 260; 84 + 120 + 42 = 246 -> last row grows by 14 to 56
+                },
+                out var grown);
+            bool growNoChange = !TableOps.GrowRowsToFitCells(
+                new[] { 84.0, 120.0 },
+                new (int Row, int RowSpan, double RequiredHeight)[] { (0, 1, 42.0), (1, 1, 42.0) },
+                out var untouched);
+            bool growOk =
+                grew1 &&
+                Math.Abs(grown[0] - 84.0) < 0.001 &&
+                Math.Abs(grown[1] - 120.0) < 0.001 &&
+                Math.Abs(grown[2] - 56.0) < 0.001 &&
+                growNoChange &&
+                Math.Abs(untouched[0] - 84.0) < 0.001 &&
+                Math.Abs(untouched[1] - 120.0) < 0.001;
+
+            // CellHasContentForRowRefit: empty 1-line cell -> false; typed text, 2+ blank lines, or picture -> true
+            bool contentGateOk =
+                !TableOps.CellHasContentForRowRefit("", "\r") &&
+                !TableOps.CellHasContentForRowRefit("{\\rtf1\\ansi\\pard\\fs32\\par}") &&
+                TableOps.CellHasContentForRowRefit("{\\rtf1\\ansi\\pard\\fs32\\par\\par}") &&
+                TableOps.CellHasContentForRowRefit("", "\r\r") &&
+                TableOps.CellHasContentForRowRefit(TableOps.PlainTextToRtf("Hi")) &&
+                TableOps.CellHasContentForRowRefit("{\\rtf1\\ansi{\\pict\\pngblip 89504e47}\\par}");
+
+            // CollectLayoutAffectedTables + SyncTableCellsToGrid
+            var (page, table, cells) = BuildTablePage(2, 2);
+            table.TColW = new List<double> { 90, 210 };
+            table.W = 300;
+            TableOps.SyncTableCellsToGrid(page, table);
+            var comp = new CompositeAction(new IPageAction[]
+            {
+                new MoveResizeShapeAction(table, (100, 100, 280, 88), (100, 100, 300, 88)),
+                new TableLayoutAction(table, new List<double> { 140, 140 }, new List<double> { 44, 44 }, 280, 88,
+                                      new List<double> { 90, 210 }, new List<double> { 44, 44 }, 300, 88),
+            }, "Resize table");
+            var affected = TableOps.CollectLayoutAffectedTables(page, comp);
+            bool syncAndCollectOk =
+                affected.Count == 1 && ReferenceEquals(affected[0], table) &&
+                Math.Abs(cells[0].Width - 74.0) < 0.001 &&
+                Math.Abs(cells[1].Width - 194.0) < 0.001 &&
+                Math.Abs(cells[1].X - (table.X + 90 + 6)) < 0.001;
+
+            Check("[11a] MinTableHeightForProportionalResize honours multi-row span ratios (100+100 / 150 -> 150) and GrowRowsToFitCells grows wrapped rows without shrinking user heights",
+                spanFloorOk && growOk && contentGateOk && syncAndCollectOk,
+                $"spanFloor={spanFloorOk} (exact={exactFloor},3row={threeRowFloor}) grow={growOk} gate={contentGateOk} sync={syncAndCollectOk}");
+        }
     }
 
 

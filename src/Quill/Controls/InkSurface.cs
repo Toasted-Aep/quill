@@ -954,6 +954,7 @@ public sealed class InkSurface : UserControl
             }
         }
         catch { }
+        _tablesPendingLoadedRefit.Clear();
         RebuildTextLayer(notifyFlushOutcome: false, forceTeardown: true);
         OnViewChanged();
         // Self-heal corrupt saved views (#inkfix): the palm-fling bug SAVED
@@ -1288,7 +1289,12 @@ public sealed class InkSurface : UserControl
         ClearSelection();
         // rebuilding every RichEditBox is expensive on text-heavy pages — only
         // do it when the undone action could actually change the text layer
-        if (touchesText) RebuildTextLayer();
+        if (touchesText)
+        {
+            TableOps.SyncAllTablesToGrid(_page);
+            RebuildTextLayer();
+            RefitTablesForLayoutAction(act);
+        }
         if (act != null) FlashAction(act);
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -1319,7 +1325,12 @@ public sealed class InkSurface : UserControl
         _gridDirty = true;
         _activeShape = null;
         ClearSelection();
-        if (touchesText) RebuildTextLayer();
+        if (touchesText)
+        {
+            TableOps.SyncAllTablesToGrid(_page);
+            RebuildTextLayer();
+            RefitTablesForLayoutAction(act);
+        }
         if (act != null) FlashAction(act);
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -1858,15 +1869,7 @@ public sealed class InkSurface : UserControl
                         }
                         if (handle != null)
                         {
-                            _resizingShape = true;
-                            _resizeAnchor = handle.Value;
-                            _resizeCenter = ShapeCenter(_activeShape);
-                            _shapeOrig = Snapshot(_activeShape);
-                            _adjustConstrain = false;
-                            _resizeAspect = _activeShape.Kind == ShapeKind.Image && Math.Abs(_shapeOrig.H) > 1
-                                ? Math.Abs(_shapeOrig.W) / Math.Abs(_shapeOrig.H)
-                                : 0;
-                            _tableResizeMinH = _activeShape.Kind == ShapeKind.Table ? TableResizeMinHeight(_activeShape) : 0;
+                            BeginShapeResize(_activeShape, handle.Value);
                         }
                         else
                         {
@@ -1951,13 +1954,8 @@ public sealed class InkSurface : UserControl
                             }
                             else if (handleP != null)
                             {
-                                _resizingShape = true;
-                                _resizeAnchor = handleP.Value;
-                                _resizeCenter = ShapeCenter(_activeShape);
-                                _shapeOrig = Snapshot(_activeShape);
-                                _adjustConstrain = false;
+                                BeginShapeResize(_activeShape, handleP.Value);
                                 _resizeAspect = 0;
-                                _tableResizeMinH = _activeShape.Kind == ShapeKind.Table ? TableResizeMinHeight(_activeShape) : 0;
                             }
                             else
                             {
@@ -2200,15 +2198,7 @@ public sealed class InkSurface : UserControl
             if (handle != null)
             {
                 if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;
-                _resizingShape = true;
-                _resizeAnchor = handle.Value;
-                _resizeCenter = ShapeCenter(_activeShape);
-                _shapeOrig = Snapshot(_activeShape);
-                _adjustConstrain = false;
-                _resizeAspect = _activeShape.Kind == ShapeKind.Image && Math.Abs(_shapeOrig.H) > 1
-                    ? Math.Abs(_shapeOrig.W) / Math.Abs(_shapeOrig.H)
-                    : 0;
-                _tableResizeMinH = _activeShape.Kind == ShapeKind.Table ? TableResizeMinHeight(_activeShape) : 0;
+                BeginShapeResize(_activeShape, handle.Value);
                 return true;
             }
             if (OnShapeBody(_activeShape, pos, tol))
@@ -3073,13 +3063,16 @@ public sealed class InkSurface : UserControl
                 }
                 if (_tableDividerDrag && _activeShape is { Kind: ShapeKind.Table } tdone)
                 {
+                    var origColW = _tableOrigColW ?? TableColWidths(tdone).ToList();
+                    var origRowH = _tableOrigRowH ?? TableRowHeights(tdone).ToList();
+                    TableOps.SyncTableCellsToGrid(_page, tdone);
+                    RebuildTextLayer();
+                    RefitTableRowsGrowOnly(tdone);
+                    var finalColW = TableColWidths(tdone).ToList();
+                    var finalRowH = TableRowHeights(tdone).ToList();
                     PushAction(new TableLayoutAction(tdone,
-                        _tableOrigColW ?? TableColWidths(tdone).ToList(),
-                        _tableOrigRowH ?? TableRowHeights(tdone).ToList(),
-                        _tableOrigW, _tableOrigH,
-                        TableColWidths(tdone).ToList(), TableRowHeights(tdone).ToList(),
-                        tdone.W, tdone.H), _page, alreadyDone: true);
-                    ReflowTableCells(tdone);
+                        origColW, origRowH, _tableOrigW, _tableOrigH,
+                        finalColW, finalRowH, tdone.W, tdone.H), _page, alreadyDone: true);
                     _tableDividerDrag = false;
                     _tableDivCol = _tableDivRow = -1;
                     _tableDivRowMinH = 0;
@@ -3100,13 +3093,37 @@ public sealed class InkSurface : UserControl
                 }
                 if ((_resizingShape || _movingShape) && _activeShape != null)
                 {
+                    bool wasResize = _resizingShape;
                     var now = Snapshot(_activeShape);
                     if (Math.Abs(now.X - _shapeOrig.X) > 0.5 || Math.Abs(now.Y - _shapeOrig.Y) > 0.5 ||
                         Math.Abs(now.W - _shapeOrig.W) > 0.5 || Math.Abs(now.H - _shapeOrig.H) > 0.5)
                     {
-                        PushAction(new MoveResizeShapeAction(_activeShape, _shapeOrig, now), _page, alreadyDone: true);
-                        if (_activeShape.Kind == ShapeKind.Table)
-                            ReflowTableCells(_activeShape);   // cells follow their table (#40)
+                        if (_activeShape.Kind == ShapeKind.Table && wasResize)
+                        {
+                            var origColW = _tableOrigColW ?? TableColWidths(_activeShape).ToList();
+                            var origRowH = _tableOrigRowH ?? TableRowHeights(_activeShape).ToList();
+                            _activeShape.TColW = TableColWidths(_activeShape).ToList();
+                            _activeShape.TRowH = TableRowHeights(_activeShape).ToList();
+                            TableOps.SyncTableCellsToGrid(_page, _activeShape);
+                            RebuildTextLayer();
+                            RefitTableRowsGrowOnly(_activeShape);
+                            now = Snapshot(_activeShape);
+                            var resizeActs = new IPageAction[]
+                            {
+                                new MoveResizeShapeAction(_activeShape, _shapeOrig, now),
+                                new TableLayoutAction(_activeShape,
+                                    origColW, origRowH, _shapeOrig.W, _shapeOrig.H,
+                                    TableColWidths(_activeShape).ToList(), TableRowHeights(_activeShape).ToList(),
+                                    _activeShape.W, _activeShape.H),
+                            };
+                            PushAction(new CompositeAction(resizeActs, "Resize table"), _page, alreadyDone: true);
+                        }
+                        else
+                        {
+                            PushAction(new MoveResizeShapeAction(_activeShape, _shapeOrig, now), _page, alreadyDone: true);
+                            if (_activeShape.Kind == ShapeKind.Table)
+                                ReflowTableCells(_activeShape);   // cells follow their table (#40)
+                        }
                         changed = true;
                     }
                     _movingShape = _resizingShape = false;
@@ -3120,20 +3137,23 @@ public sealed class InkSurface : UserControl
                 }
                 if (_scalingSel)
                 {
+                    IPageAction? scaleAct = null;
                     if ((Math.Abs(_scaleFactor - 1f) > 0.01f || Math.Abs(_scaleFactorY - 1f) > 0.01f)
                         && _scaleStrokes != null && _page != null)
                     {
-                        PushAction(new ScaleMixedAction(
+                        scaleAct = new ScaleMixedAction(
                             _scaleStrokes, _scaleShapes!, _scaleTexts!,
-                            _scaleAnchor.X, _scaleAnchor.Y, _scaleFactor, _scaleFactorY), _page,
-                            alreadyDone: true);
+                            _scaleAnchor.X, _scaleAnchor.Y, _scaleFactor, _scaleFactorY);
+                        PushAction(scaleAct, _page, alreadyDone: true);
                         changed = true;
                     }
                     _scalingSel = false;
                     _scaleStrokes = null;
                     _scaleShapes = null;
                     _scaleTexts = null;
+                    TableOps.SyncAllTablesToGrid(_page);
                     RebuildTextLayer();
+                    if (scaleAct != null) RefitTablesForLayoutAction(scaleAct);
                     RecomputeSelectionBounds();
                     break;
                 }
@@ -9317,6 +9337,21 @@ public sealed class InkSurface : UserControl
     // when GetPoint is unavailable (box not realised yet).
     private static double MeasureContentHeight(RichEditBox box)
     {
+        double targetW = !double.IsNaN(box.Width) && box.Width > 0 ? box.Width
+                       : box.ActualWidth > 0 ? box.ActualWidth : 280;
+        if (!double.IsNaN(box.Width) && box.Width > 0 && Math.Abs(box.ActualWidth - box.Width) > 0.5)
+        {
+            double savedMinH = box.MinHeight, savedMaxH = box.MaxHeight;
+            box.MinHeight = 0;
+            box.MaxHeight = double.PositiveInfinity;
+            try { box.Measure(new Size(targetW, double.PositiveInfinity)); }
+            catch { }
+            finally
+            {
+                box.MinHeight = savedMinH;
+                box.MaxHeight = savedMaxH;
+            }
+        }
         try
         {
             var full = box.Document.GetRange(0, int.MaxValue);
@@ -9337,14 +9372,12 @@ public sealed class InkSurface : UserControl
         catch { }
         try
         {
-            double w = !double.IsNaN(box.Width) && box.Width > 0 ? box.Width
-                     : box.ActualWidth > 0 ? box.ActualWidth : 280;
             double savedMinH = box.MinHeight, savedMaxH = box.MaxHeight;
             box.MinHeight = 0;
             box.MaxHeight = double.PositiveInfinity;
             try
             {
-                box.Measure(new Size(w, double.PositiveInfinity));
+                box.Measure(new Size(targetW, double.PositiveInfinity));
                 return Math.Max(0, box.DesiredSize.Height - box.Padding.Top - box.Padding.Bottom);
             }
             finally
@@ -9675,32 +9708,7 @@ public sealed class InkSurface : UserControl
     public void ReflowTableCells(ShapeElement table)
     {
         if (_page == null || table.Kind != ShapeKind.Table) return;
-        var cw = TableColWidths(table);
-        var rh = TableRowHeights(table);
-        double[] px = new double[cw.Length + 1];
-        for (int i = 0; i < cw.Length; i++) px[i + 1] = px[i] + cw[i];
-        double[] py = new double[rh.Length + 1];
-        for (int i = 0; i < rh.Length; i++) py[i + 1] = py[i] + rh[i];
-
-        var moves = new List<(TextElement, double, double, double, double)>();
-        foreach (var t in _page.Texts)
-        {
-            if (t.TableId != table.Id) continue;
-            int c = Math.Clamp(t.TableCol, 0, cw.Length - 1);
-            int r = Math.Clamp(t.TableRow, 0, rh.Length - 1);
-            int colSpan = Math.Clamp(t.CellColSpan, 1, cw.Length - c);
-
-            double widthSum = 0;
-            for (int i = 0; i < colSpan; i++) widthSum += cw[c + i];
-
-            double nx = table.X + px[c] + 6;
-            double ny = table.Y + py[r] + 2;
-            t.Width = Math.Max(48, widthSum - 16);
-            if (Math.Abs(t.X - nx) > 0.01 || Math.Abs(t.Y - ny) > 0.01)
-                moves.Add((t, t.X, t.Y, nx, ny));
-        }
-        if (moves.Count == 0) { RebuildTextLayer(); return; }
-        PushAction(new RepositionTextsAction(moves), _page);
+        TableOps.SyncTableCellsToGrid(_page, table);
         RebuildTextLayer();
     }
 
@@ -9810,6 +9818,7 @@ public sealed class InkSurface : UserControl
             return;
         _gridDirty = true;
         ReflowTableCells(table);
+        RefitTableRowsGrowOnly(table);
         ClearSelection();
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -9823,6 +9832,7 @@ public sealed class InkSurface : UserControl
             return;
         _gridDirty = true;
         ReflowTableCells(table);
+        RefitTableRowsGrowOnly(table);
         ClearSelection();
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -9856,6 +9866,7 @@ public sealed class InkSurface : UserControl
         _gridDirty = true;
         _canvas.Invalidate();
         RebuildTextLayer();
+        RefitTableRowsGrowOnly(table);
         ContentChanged?.Invoke();
     }
 
@@ -9973,6 +9984,7 @@ public sealed class InkSurface : UserControl
         };
         PushAction(new CompositeAction(acts, "Delete table column"), _page);
         ReflowTableCells(table);
+        RefitTableRowsGrowOnly(table);
         _canvas.Invalidate();
         ContentChanged?.Invoke();
     }
@@ -10109,6 +10121,32 @@ public sealed class InkSurface : UserControl
         return true;
     }
 
+    private readonly HashSet<Guid> _tablesPendingLoadedRefit = new();
+
+    private void BeginShapeResize(ShapeElement shape, Vector2 anchor)
+    {
+        _resizingShape = true;
+        _resizeAnchor = anchor;
+        _resizeCenter = ShapeCenter(shape);
+        _shapeOrig = Snapshot(shape);
+        _adjustConstrain = false;
+        _resizeAspect = shape.Kind == ShapeKind.Image && Math.Abs(_shapeOrig.H) > 1
+            ? Math.Abs(_shapeOrig.W) / Math.Abs(_shapeOrig.H)
+            : 0;
+        if (shape.Kind == ShapeKind.Table)
+        {
+            _tableOrigColW = TableColWidths(shape).ToList();
+            _tableOrigRowH = TableRowHeights(shape).ToList();
+            _tableResizeMinH = TableResizeMinHeight(shape);
+        }
+        else
+        {
+            _tableOrigColW = null;
+            _tableOrigRowH = null;
+            _tableResizeMinH = 0;
+        }
+    }
+
     private double CellRequiredHeight(TextElement text)
     {
         if (_textUi.TryGetValue(text.Id, out var ui))
@@ -10116,7 +10154,8 @@ public sealed class InkSurface : UserControl
             double contentH = MeasureContentHeight(ui.Box);
             if (contentH > 0)
                 return contentH + ui.Box.Padding.Top + ui.Box.Padding.Bottom + TableOps.CellGridVerticalInset;
-            return TableOps.NewRowHeight(ui.Box.FontSize, ui.Box.Padding.Top + ui.Box.Padding.Bottom + TableOps.CellGridVerticalInset);
+            if (string.IsNullOrEmpty(text.Rtf))
+                return TableOps.NewRowHeight(ui.Box.FontSize, ui.Box.Padding.Top + ui.Box.Padding.Bottom + TableOps.CellGridVerticalInset);
         }
         string txt = TableOps.RtfToPlainText(text.Rtf, out float fs, out string ff);
         if (fs <= 0 || float.IsNaN(fs)) fs = PendingFontSize;
@@ -10124,15 +10163,64 @@ public sealed class InkSurface : UserControl
         {
             try
             {
+                float wrapW = (float)Math.Max(16, text.Width - TableOps.CellBoxPaddingHorizontal);
                 using var layout = new CanvasTextLayout(_canvas, txt,
                     new CanvasTextFormat { FontSize = fs, FontFamily = string.IsNullOrEmpty(ff) ? PendingFontFamily : ff },
-                    (float)Math.Max(24, text.Width), 10000);
+                    wrapW, 10000);
                 if (layout.LayoutBounds.Height > 0)
                     return layout.LayoutBounds.Height + TableOps.DefaultCellVerticalPadding;
             }
             catch { }
         }
         return TableOps.NewRowHeight(fs);
+    }
+
+    private double CellRequiredHeightForRefit(TextElement text)
+    {
+        string? livePlain = null;
+        if (_textUi.TryGetValue(text.Id, out var ui))
+        {
+            try
+            {
+                var st = ui.Box.Document.GetRange(0, 0);
+                st.Expand(Microsoft.UI.Text.TextRangeUnit.Story);
+                st.GetText(Microsoft.UI.Text.TextGetOptions.None, out livePlain);
+            }
+            catch { }
+        }
+        if (!TableOps.CellHasContentForRowRefit(text.Rtf, livePlain))
+            return 0;
+        return CellRequiredHeight(text);
+    }
+
+    /// <summary>Grows any row of <paramref name="table"/> whose wrapped text
+    /// after a layout change is taller than the row. Rows never shrink here.</summary>
+    private bool RefitTableRowsGrowOnly(ShapeElement table)
+    {
+        if (_page == null || table.Kind != ShapeKind.Table) return false;
+        _tablesPendingLoadedRefit.Add(table.Id);
+        var rh = TableRowHeights(table);
+        var cellReqs = new List<(int Row, int RowSpan, double RequiredHeight)>();
+        foreach (var text in _page.Texts)
+        {
+            if (text.TableId != table.Id) continue;
+            double req = CellRequiredHeightForRefit(text);
+            if (req > 0)
+                cellReqs.Add((text.TableRow, Math.Max(1, text.CellRowSpan), req));
+        }
+        if (!TableOps.GrowRowsToFitCells(rh, cellReqs, out var grown))
+            return false;
+        table.TRowH = grown.ToList();
+        table.H = grown.Sum();
+        ReflowTableCellsInPlace(table);
+        return true;
+    }
+
+    private void RefitTablesForLayoutAction(IPageAction? action)
+    {
+        if (_page == null || action == null) return;
+        foreach (var table in TableOps.CollectLayoutAffectedTables(_page, action))
+            RefitTableRowsGrowOnly(table);
     }
 
     private double TableRowMinHeight(ShapeElement table, int targetRow)
@@ -10153,10 +10241,20 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null || table.Kind != ShapeKind.Table) return 0;
         var rh = TableRowHeights(table);
+        var cellReqs = new List<(int Row, int RowSpan, double RequiredHeight)>();
+        foreach (var text in _page.Texts)
+        {
+            if (text.TableId != table.Id) continue;
+            cellReqs.Add((text.TableRow, Math.Max(1, text.CellRowSpan), CellRequiredHeight(text)));
+        }
+        double emptyFloor = TableOps.NewRowHeight(PendingFontSize);
         var mins = new double[rh.Length];
         for (int r = 0; r < rh.Length; r++)
-            mins[r] = TableRowMinHeight(table, r);
-        return TableOps.MinTableHeightForProportionalResize(rh, mins);
+        {
+            double minH = TableOps.MinRowHeightForCells(rh, r, cellReqs);
+            mins[r] = minH > 0 ? minH : emptyFloor;
+        }
+        return TableOps.MinTableHeightForProportionalResize(rh, mins, cellReqs);
     }
 
     // ---- divider dragging (#49): grab an inner grid line to resize its column/row ----
@@ -10982,6 +11080,7 @@ public sealed class InkSurface : UserControl
         bool isCell = t.TableId != null;
         if (isCell)
         {
+            box.MinWidth = 0;
             box.Width = t.Width;
             grip.Height = 0;
             box.MinHeight = 0;
@@ -11020,6 +11119,15 @@ public sealed class InkSurface : UserControl
             };
             // rows grow with the content, Word-style (B1)
             box.TextChanged += (_, _) => AutoGrowCellRow(t, box);
+            box.Loaded += (_, _) =>
+            {
+                if (cellTable == null || !_tablesPendingLoadedRefit.Contains(cellTable.Id)) return;
+                if (CellRequiredHeightForRefit(t) > 0)
+                    AutoGrowCellRow(t, box);
+                if (_page != null && _page.Texts.Where(x => x.TableId == cellTable.Id)
+                    .All(x => !_textUi.TryGetValue(x.Id, out var u) || u.Box.IsLoaded))
+                    _tablesPendingLoadedRefit.Remove(cellTable.Id);
+            };
             // Undo: one coalesced TableLayoutAction per focus session, not one
             // per keystroke (B1). Snapshot on GotFocus, push the delta on
             // LostFocus — this handler is attached BEFORE any FlushTexts-
@@ -11419,13 +11527,20 @@ public sealed class InkSurface : UserControl
                     var colW = TableColWidths(shape).ToList();
                     var rowH = TableRowHeights(shape).ToList();
                     var oldColW = colW.ToList();
+                    double oldW = shape.W, oldH = shape.H;
 
                     double diff = newColW - colW[targetCol];
                     colW[targetCol] = newColW;
                     double newW = shape.W + diff;
+                    shape.TColW = colW.ToList();
+                    shape.TRowH = rowH.ToList();
+                    shape.W = newW;
+                    TableOps.SyncTableCellsToGrid(_page, shape);
+                    RebuildTextLayer();
+                    RefitTableRowsGrowOnly(shape);
 
-                    PushAction(new TableLayoutAction(shape, oldColW, rowH, shape.W, shape.H, colW, rowH, newW, shape.H), _page);
-                    ReflowTableCells(shape);
+                    PushAction(new TableLayoutAction(shape, oldColW, rowH, oldW, oldH,
+                        TableColWidths(shape).ToList(), TableRowHeights(shape).ToList(), shape.W, shape.H), _page, alreadyDone: true);
                     _canvas.Invalidate();
                     ContentChanged?.Invoke();
                     e.Handled = true;
