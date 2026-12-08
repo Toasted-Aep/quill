@@ -415,6 +415,31 @@ public class RemoveMixedAction : IPageAction
         ActionBounds.Union(_texts.Select(t => (Rect?)ActionBounds.Of(t)).ToArray()));
 }
 
+// Clears the RTF contents of selected table cells without removing the cell
+// TextElements from the page, so emptied cells stay typable at once and Undo
+// restores each cell's prior RTF verbatim.
+public class ClearTableCellsAction : IPageAction
+{
+    private readonly List<(TextElement Cell, string BeforeRtf)> _cells;
+    public ClearTableCellsAction(IEnumerable<TextElement> cells)
+    {
+        _cells = cells.Select(c => (c, c.Rtf ?? "")).ToList();
+    }
+    public IReadOnlyList<TextElement> Cells => _cells.Select(x => x.Cell).ToList();
+    public string Description => "Clear table cells";
+    public bool TouchesText => _cells.Count > 0;
+    public void Do(NotePage page)
+    {
+        foreach (var (cell, _) in _cells) cell.Rtf = "";
+    }
+    public void Undo(NotePage page)
+    {
+        foreach (var (cell, before) in _cells) cell.Rtf = before;
+    }
+    public Rect? AffectedBounds(NotePage page) =>
+        ActionBounds.Union(_cells.Select(x => (Rect?)ActionBounds.Of(x.Cell)).ToArray());
+}
+
 // Repositions table cell text boxes after their table moves or resizes (#40).
 public class RepositionTextsAction : IPageAction
 {

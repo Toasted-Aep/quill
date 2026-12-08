@@ -8224,7 +8224,7 @@ public sealed partial class MainWindow : Window
 
     private void UndoAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        if (AnyTextInputFocused)
         {
             args.Handled = false;
             return;
@@ -8235,7 +8235,7 @@ public sealed partial class MainWindow : Window
 
     private void RedoAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        if (AnyTextInputFocused)
         {
             args.Handled = false;
             return;
@@ -8246,7 +8246,7 @@ public sealed partial class MainWindow : Window
 
     private void DeleteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        if (AnyTextInputFocused)
         {
             args.Handled = false;
             return;
@@ -8264,7 +8264,7 @@ public sealed partial class MainWindow : Window
 
     private void DuplicateAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        if (AnyTextInputFocused)
         {
             args.Handled = false;
             return;
@@ -9675,7 +9675,7 @@ public sealed partial class MainWindow : Window
 
     private void EyedropAccel_Invoked(KeyboardAccelerator s, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (TextBoxFocused) { args.Handled = false; return; }
+        if (AnyTextInputFocused) { args.Handled = false; return; }
         args.Handled = true;
         var c = Surface.SampleColorAt(new System.Numerics.Vector2((float)_lastCanvasPt.X, (float)_lastCanvasPt.Y));
         if (c == null) return;
@@ -9699,7 +9699,7 @@ public sealed partial class MainWindow : Window
     private void ToolAccel(string tag, KeyboardAcceleratorInvokedEventArgs args)
     {
         // Presets that bind bare letters must still let those letters be typed.
-        if (TextBoxFocused) { args.Handled = false; return; }
+        if (AnyTextInputFocused) { args.Handled = false; return; }
         SelectTool(tag);
         args.Handled = true;
     }
@@ -12001,7 +12001,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             var selectedCells = Surface.GetSelectedTableCells(table);
             menu.Items.Add(new MenuFlyoutSeparator());
             AddItem("Toggle header row", () => Surface.TableToggleHeaderRow(table));
-            AddItem("Merge selected cells", () => Surface.TableMergeSelectedCells(table), !table.Locked && selectedCells.Count > 1, lockedTip);
+            AddItem("Merge selected cells", () => Surface.TableMergeSelectedCells(table), !table.Locked && TableOps.IsRectangularCellSelection(_curPage, table, selectedCells), lockedTip);
             AddItem("Split cell", () => Surface.TableSplitSelectedCell(table), selectedCells.Count == 1 && (selectedCells[0].CellColSpan > 1 || selectedCells[0].CellRowSpan > 1));
             AddItem("Cell background…", async () =>
             {
@@ -13071,6 +13071,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private bool TextBoxFocused =>
         Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused;
 
+    /// <summary>Decides "the user is typing" from real keyboard focus (any live
+    /// canvas editor, including a cell whose ActiveTextBox was cleared by
+    /// Select this row/column, or any shell text input), not only ActiveTextBox.</summary>
+    private bool AnyTextInputFocused =>
+        TableOps.IsUserTypingInTextBox(TextBoxFocused, Surface.HasFocusedTextBox, OtherTextInputFocused);
+
     /// <summary>§59.35 / §59.37: a text control that is not the active canvas
     /// box has the keyboard - Settings, the calculator, the chat. It pastes
     /// into itself; Ctrl+V must not also paste onto the canvas by any route
@@ -13088,7 +13094,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void CopyAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (TextBoxFocused) { args.Handled = false; return; } // text box keeps its own Ctrl+C
+        if (AnyTextInputFocused) { args.Handled = false; return; } // text box keeps its own Ctrl+C
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
@@ -13106,7 +13112,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void CutAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (TextBoxFocused) { args.Handled = false; return; }
+        if (AnyTextInputFocused) { args.Handled = false; return; }
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {

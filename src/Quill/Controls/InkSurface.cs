@@ -1493,11 +1493,15 @@ public sealed class InkSurface : UserControl
             return true;
         }
         if (!HasMultiSelection) return false;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         var strokes = _selected.ToList();
         var shapes = _selShapes.ToList();
         var texts = _selTexts.ToList();
-        PushAction(new RemoveMixedAction(strokes, shapes, texts), _page);
+        if (TableOps.HasSurvivingTableCells(shapes, texts))
+        {
+            if (!FlushAndDisarmTexts()) return false;
+        }
+        else if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
+        PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();
@@ -1536,6 +1540,7 @@ public sealed class InkSurface : UserControl
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }
         var plan = target.Plan(_page);
         if (plan == null) return false;
+        if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }
         PushAction(plan.Action, _page);
         var goneStrokes = new HashSet<PenStroke>(plan.Strokes);
         var goneShapes = new HashSet<ShapeElement>(plan.Shapes);
@@ -2203,11 +2208,19 @@ public sealed class InkSurface : UserControl
             }
             if (OnShapeBody(_activeShape, pos, tol))
             {
-                if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;
-                _movingShape = true;
-                _shapeStart = pos;
-                _shapeOrig = Snapshot(_activeShape);
-                return true;
+                var plan = CurrentDrawPlan(_page);
+                if (HitShape(pos, tol) is { } overActive && TableOps.IsShapeAbove(_page, plan, overActive, _activeShape))
+                {
+                    // An image or object painted above the active shape (e.g. above an active table) wins the grab.
+                }
+                else
+                {
+                    if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;
+                    _movingShape = true;
+                    _shapeStart = pos;
+                    _shapeOrig = Snapshot(_activeShape);
+                    return true;
+                }
             }
         }
         var hitShape = HitShape(pos, tol);
@@ -10041,27 +10054,51 @@ public sealed class InkSurface : UserControl
         return TableOps.ResolveContextMenuTable(_page, _activeShape, _selTexts, _selShapes, activeText);
     }
 
+    /// <summary>True when keyboard focus is currently inside any live canvas
+    /// <see cref="RichEditBox"/> — checked from real XAML focus and live box
+    /// focus state, not only from <see cref="ActiveTextBox"/>.</summary>
+    public bool HasFocusedTextBox
+    {
+        get
+        {
+            if (ActiveTextBox != null && ActiveTextBox.FocusState != FocusState.Unfocused)
+                return true;
+            try
+            {
+                if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is RichEditBox focused && IsLiveTextBox(focused))
+                    return true;
+            }
+            catch { }
+            foreach (var ui in _textUi.Values)
+                if (ui.Box.FocusState != FocusState.Unfocused)
+                    return true;
+            return false;
+        }
+    }
+
     private bool TryBeginTableCellSelection(Vector2 pos, float tol, Windows.System.VirtualKeyModifiers modifiers)
     {
         if (_page == null) return false;
-        ShapeElement? targetTable = null;
-        if (_activeShape is { Kind: ShapeKind.Table } activeTab &&
-            PageLayers.CanSelect(_page, activeTab.LayerKey, SelectScope) &&
-            TableOps.TableCellAt(activeTab, pos.X, pos.Y) != null)
-        {
-            targetTable = activeTab;
-        }
-        else
-        {
-            targetTable = TopmostShape(s =>
-                s.Kind == ShapeKind.Table &&
-                PageLayers.CanSelect(_page, s.LayerKey, SelectScope) &&
-                TableOps.TableCellAt(s, pos.X, pos.Y) != null);
-        }
+        ShapeElement? targetTable = TopmostShape(s =>
+            s.Kind == ShapeKind.Table &&
+            PageLayers.CanSelect(_page, s.LayerKey, SelectScope) &&
+            TableOps.TableCellAt(s, pos.X, pos.Y) != null);
         if (targetTable == null) return false;
+        var plan = CurrentDrawPlan(_page);
         if (_page.Layers is { Count: > 1 } &&
             HitStrokeForClick(pos) is { } overStroke &&
             StrokeLayerAbove(overStroke, targetTable))
+            return false;
+        if (_activeShape != null &&
+            TableOps.IsShapeAbove(_page, plan, _activeShape, targetTable) &&
+            (HitRotateHandle(_activeShape, pos, tol) || HitHandle(_activeShape, pos, tol) != null || OnShapeBody(_activeShape, pos, tol)))
+            return false;
+        if (HitShape(pos, tol) is { } overShape && TableOps.IsShapeAbove(_page, plan, overShape, targetTable))
+            return false;
+        if (HasMultiSelection &&
+            modifiers == Windows.System.VirtualKeyModifiers.None &&
+            (_selected.Count > 0 || _selShapes.Count > 0 || _selTexts.Any(t => t.TableId != targetTable.Id)) &&
+            !_selBounds.IsEmpty && _selBounds.Contains(new Point(pos.X, pos.Y)))
             return false;
 
         // Corner handles, inner dividers (on active table), and outer border keep their own gestures.

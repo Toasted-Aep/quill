@@ -69,8 +69,9 @@ internal static class SourceCheck
                 "if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TCols <= 1) return; if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;" },
                 new[] { ("FlushTextsGuarded(", 1) }),
             ("delsel", "public bool DeleteSelection()", new[] {
-                "if (_page == null || AnyLocked) return false;" },
-                new[] { ("RemoveMixedAction(", 1) }),
+                "if (_page == null || AnyLocked) return false;",
+                "PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);" },
+                new[] { ("TableOps.BuildDeleteOrClearSelectionAction(", 1) }),
             ("move", "private void BeginSelectionMove(Vector2 pos)", new[] {
                 "if (AnyLocked) return;" },
                 Array.Empty<(string, int)>()),
@@ -104,7 +105,7 @@ internal static class SourceCheck
             "string? lockedTip = table.Locked ? \"The selection is locked\" : null;",
             "AddItem(\"Delete this row\", () => Surface.TableDeleteRow(table, cr), !table.Locked && table.TRows > 1, lockedTip);",
             "AddItem(\"Delete this column\", () => Surface.TableDeleteColumn(table, cc), !table.Locked && table.TCols > 1, lockedTip);",
-            "AddItem(\"Merge selected cells\", () => Surface.TableMergeSelectedCells(table), !table.Locked && selectedCells.Count > 1, lockedTip);",
+            "AddItem(\"Merge selected cells\", () => Surface.TableMergeSelectedCells(table), !table.Locked && TableOps.IsRectangularCellSelection(_curPage, table, selectedCells), lockedTip);",
             "del.Click += (_, _) => { if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem(\"The selection is locked\"); return; } };",
         };
         foreach (var e in expect)
@@ -356,6 +357,62 @@ internal static class SourceCheck
         string buildBody = MethodBodyNormalised(inkSurface, "private void BuildTextUi(TextElement t)", out _) ?? "";
         if (CountOccurrences(buildBody, "TextTrim.LoadCellDocument(box.Document,") != 2)
             fails.Add("r6-build:loadCellDocument-count");
+
+        return fails;
+    }
+
+    public static List<string> Round7WiringFailures(string inkSurface, string mainWindow)
+    {
+        var fails = new List<string>();
+        void Pin(string src, string tag, string sig, params string[] needles)
+        {
+            string? body = MethodBodyNormalised(src, sig, out string? err);
+            if (body == null) { fails.Add($"{tag}:{err ?? "not-found"}"); return; }
+            foreach (var needle in needles)
+                if (CountOccurrences(body, needle) != 1)
+                    fails.Add($"{tag}:{CountOccurrences(body, needle)}x:{needle[..Math.Min(45, needle.Length)]}");
+        }
+
+        // Item 3: span-ratio resize floor + post-layout row re-fit
+        Pin(inkSurface, "r7-resizeMinH", "private double TableResizeMinHeight(ShapeElement table)",
+            "return TableOps.MinTableHeightForProportionalResize(rh, mins, cellReqs);");
+        Pin(inkSurface, "r7-refit", "private bool RefitTableRowsGrowOnly(ShapeElement table)",
+            "if (!TableOps.GrowRowsToFitCells(rh, cellReqs, out var grown)) return false;");
+        Pin(inkSurface, "r7-undo", "public void Undo()",
+            "TableOps.SyncAllTablesToGrid(_page); RebuildTextLayer(); RefitTablesForLayoutAction(act);");
+        Pin(inkSurface, "r7-redo", "public void Redo()",
+            "TableOps.SyncAllTablesToGrid(_page); RebuildTextLayer(); RefitTablesForLayoutAction(act);");
+
+        // Item 4a: cell Delete/Cut clears contents with disarm before mutation
+        Pin(inkSurface, "r7-delSel", "public bool DeleteSelection()",
+            "if (TableOps.HasSurvivingTableCells(shapes, texts)) { if (!FlushAndDisarmTexts()) return false; }",
+            "PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);");
+        Pin(inkSurface, "r7-delCut", "public bool DeleteCutTarget(CutTarget target)",
+            "if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }");
+
+        // Item 4b: rectangular-only merge menu gate
+        Pin(mainWindow, "r7-mergeGate", "private void ShowCanvasContextMenu(Point pos)",
+            "!table.Locked && TableOps.IsRectangularCellSelection(_curPage, table, selectedCells)");
+
+        // Item 4c: real keyboard focus check
+        string mwNorm = Regex.Replace(mainWindow, @"\s+", " ");
+        if (CountOccurrences(mwNorm, "private bool AnyTextInputFocused => TableOps.IsUserTypingInTextBox(TextBoxFocused, Surface.HasFocusedTextBox, OtherTextInputFocused);") != 1)
+            fails.Add("r7-focus:AnyTextInputFocused-missing");
+        string inkNorm = Regex.Replace(inkSurface, @"\s+", " ");
+        if (CountOccurrences(inkNorm, "public bool HasFocusedTextBox") != 1)
+            fails.Add("r7-focus:HasFocusedTextBox-missing");
+        Pin(mainWindow, "r7-delAccel", "private void DeleteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
+            "if (AnyTextInputFocused)");
+        Pin(mainWindow, "r7-cutAccel", "private async void CutAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
+            "if (AnyTextInputFocused)");
+        Pin(mainWindow, "r7-copyAccel", "private async void CopyAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
+            "if (AnyTextInputFocused)");
+
+        // Item 4d: objects lying over a table grab first
+        Pin(inkSurface, "r7-cellSelOver", "private bool TryBeginTableCellSelection(Vector2 pos, float tol, Windows.System.VirtualKeyModifiers modifiers)",
+            "if (HitShape(pos, tol) is { } overShape && TableOps.IsShapeAbove(_page, plan, overShape, targetTable)) return false;");
+        Pin(inkSurface, "r7-dragOver", "private bool TryBeginShapeOrSelectionDrag(Vector2 pos, float tol)",
+            "if (HitShape(pos, tol) is { } overActive && TableOps.IsShapeAbove(_page, plan, overActive, _activeShape))");
 
         return fails;
     }

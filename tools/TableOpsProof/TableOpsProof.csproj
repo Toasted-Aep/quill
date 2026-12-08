@@ -19,6 +19,8 @@
     <Compile Include="SourceCheck.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\CanvasSubject.cs" Link="CanvasSubject.cs" />
+    <Compile Include="..\..\src\Quill\Models\CutTarget.cs" Link="CutTarget.cs" />
     <Compile Include="..\..\src\Quill\Services\LibraryStore.cs" Link="LibraryStore.cs" />
     <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
     <Compile Include="..\..\src\Quill\Services\DataSafety.cs" Link="DataSafety.cs" />

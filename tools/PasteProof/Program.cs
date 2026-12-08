@@ -1806,7 +1806,7 @@ Console.WriteLine("  NEGATIVE CONTROL SEEDUNWIRED (round 10): SeedPens seeds not
 mw = Mut(mw, "PenSeeding.Seed(_library);", "");
 #elif NEGATIVE_CUTLANDRECAPTURE
 Console.WriteLine("  NEGATIVE CONTROL CUTLANDRECAPTURE (round 11): the review's mutant X1 - one added line in DeleteCutTarget re-captures the live selection at landing");
-ink = Mut(ink, "if (plan == null) return false;\n        PushAction(plan.Action, _page);", "if (plan == null) return false;\n        plan = CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape).Plan(_page) ?? plan;\n        PushAction(plan.Action, _page);");
+ink = Mut(ink, "if (plan == null) return false;\n        if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }\n        PushAction(plan.Action, _page);", "if (plan == null) return false;\n        plan = CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape).Plan(_page) ?? plan;\n        if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }\n        PushAction(plan.Action, _page);");
 #elif NEGATIVE_COPYSKIP
 Console.WriteLine("  NEGATIVE CONTROL COPYSKIP (round 11): the review's mutant X9 - CopySelection leaves the first stroke out of the canvas copy");
 ink = Mut(ink, "_clipStrokes = held.Strokes;", "_clipStrokes = held.Strokes?.Skip(1).ToList();");
@@ -2502,6 +2502,7 @@ Exact("(round 11, 59.72; round 10, 59.68) the deletion of a cut is EXACTLY this:
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }
         var plan = target.Plan(_page);
         if (plan == null) return false;
+        if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }
         PushAction(plan.Action, _page);
         var goneStrokes = new HashSet<PenStroke>(plan.Strokes);
         var goneShapes = new HashSet<ShapeElement>(plan.Shapes);

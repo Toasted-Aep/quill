@@ -1677,6 +1677,65 @@ public static class TableOps
         return (table.X + px + 6, table.Y + py + 2, Math.Max(48, widthSum - 16), heightSum);
     }
 
+    /// <summary>True when <paramref name="selectedCells"/> forms an exact full
+    /// rectangle of at least two cells of <paramref name="table"/> with no gaps,
+    /// overlaps, or unselected cells inside its bounding box.</summary>
+    public static bool IsRectangularCellSelection(
+        NotePage? page,
+        ShapeElement? table,
+        IReadOnlyList<TextElement>? selectedCells)
+    {
+        if (page == null || table == null || table.Kind != ShapeKind.Table || selectedCells == null)
+            return false;
+
+        var cells = selectedCells
+            .Where(c => c != null && c.TableId == table.Id && page.Texts.Contains(c))
+            .Distinct()
+            .ToList();
+        if (cells.Count <= 1) return false;
+
+        int minRow = int.MaxValue, maxRow = int.MinValue;
+        int minCol = int.MaxValue, maxCol = int.MinValue;
+        foreach (var c in cells)
+        {
+            int r0 = c.TableRow;
+            int c0 = c.TableCol;
+            if (r0 < 0 || c0 < 0) return false;
+            int r1 = r0 + Math.Max(1, c.CellRowSpan) - 1;
+            int c1 = c0 + Math.Max(1, c.CellColSpan) - 1;
+            if (r0 < minRow) minRow = r0;
+            if (r1 > maxRow) maxRow = r1;
+            if (c0 < minCol) minCol = c0;
+            if (c1 > maxCol) maxCol = c1;
+        }
+        int rows = maxRow - minRow + 1;
+        int cols = maxCol - minCol + 1;
+        if (rows <= 0 || cols <= 0) return false;
+        if (rows * cols > 100000) return false;
+
+        var covered = new bool[rows, cols];
+        int coveredSlots = 0;
+        bool hasTopLeft = false;
+        foreach (var c in cells)
+        {
+            if (c.TableRow == minRow && c.TableCol == minCol) hasTopLeft = true;
+            int rs = Math.Max(1, c.CellRowSpan);
+            int cs = Math.Max(1, c.CellColSpan);
+            for (int r = c.TableRow; r < c.TableRow + rs; r++)
+            {
+                for (int k = c.TableCol; k < c.TableCol + cs; k++)
+                {
+                    int lr = r - minRow, lc = k - minCol;
+                    if (lr < 0 || lr >= rows || lc < 0 || lc >= cols) return false;
+                    if (covered[lr, lc]) return false;
+                    covered[lr, lc] = true;
+                    coveredSlots++;
+                }
+            }
+        }
+        return hasTopLeft && coveredSlots == rows * cols;
+    }
+
     public static bool MergeCells(
         NotePage page,
         ShapeElement table,
@@ -1688,48 +1747,20 @@ public static class TableOps
         if (page == null || table == null || table.Locked || undo == null || selectedCells == null) return false;
 
         var initial = selectedCells
-            .Where(c => c != null && c.TableId == table.Id)
+            .Where(c => c != null && c.TableId == table.Id && page.Texts.Contains(c))
             .Distinct()
             .ToList();
-        if (initial.Count <= 1) return false;
+        if (!IsRectangularCellSelection(page, table, initial)) return false;
 
         int minRow = initial.Min(x => x.TableRow);
         int maxRow = initial.Max(x => x.TableRow + Math.Max(1, x.CellRowSpan) - 1);
         int minCol = initial.Min(x => x.TableCol);
         int maxCol = initial.Max(x => x.TableCol + Math.Max(1, x.CellColSpan) - 1);
 
-        bool grew = true;
-        while (grew)
-        {
-            grew = false;
-            foreach (var t in page.Texts)
-            {
-                if (t == null || t.TableId != table.Id) continue;
-                int r0 = t.TableRow;
-                int r1 = r0 + Math.Max(1, t.CellRowSpan) - 1;
-                int c0 = t.TableCol;
-                int c1 = c0 + Math.Max(1, t.CellColSpan) - 1;
-                if (r0 <= maxRow && r1 >= minRow && c0 <= maxCol && c1 >= minCol)
-                {
-                    if (r0 < minRow) { minRow = r0; grew = true; }
-                    if (r1 > maxRow) { maxRow = r1; grew = true; }
-                    if (c0 < minCol) { minCol = c0; grew = true; }
-                    if (c1 > maxCol) { maxCol = c1; grew = true; }
-                }
-            }
-        }
-
-        var cells = page.Texts
-            .Where(t => t != null && t.TableId == table.Id &&
-                        t.TableRow >= minRow && t.TableRow <= maxRow &&
-                        t.TableCol >= minCol && t.TableCol <= maxCol)
-            .Concat(initial)
-            .Distinct()
+        var cells = initial
             .OrderBy(c => c.TableRow)
             .ThenBy(c => c.TableCol)
             .ToList();
-        if (cells.Count <= 1) return false;
-
         var topLeft = cells.FirstOrDefault(x => x.TableRow == minRow && x.TableCol == minCol);
         if (topLeft == null) return false;
 
@@ -1862,12 +1893,61 @@ public static class TableOps
 
     /// <summary>True only for table actions that mutate or replace cell models
     /// (<see cref="CellMergeAction"/>, <see cref="CellSplitAction"/>,
-    /// <see cref="HeaderRowAction"/>). Non-table actions (such as
+    /// <see cref="HeaderRowAction"/>, <see cref="ClearTableCellsAction"/>, or a
+    /// <see cref="CompositeAction"/> containing one). Non-table actions (such as
     /// <see cref="RecolourTextsAction"/> or <see cref="AddTextAction"/>) must
     /// use ordinary <c>FlushTexts()</c> so <c>RebuildTextLayer()</c> preserves
     /// in-progress typing made after the action.</summary>
     public static bool ShouldDisarmBeforeUndoRedo(IPageAction? action)
-        => action is CellMergeAction or CellSplitAction or HeaderRowAction;
+        => action is CellMergeAction or CellSplitAction or HeaderRowAction or ClearTableCellsAction
+           || (action is CompositeAction ca && ca.Actions.Any(ShouldDisarmBeforeUndoRedo));
+
+    /// <summary>True when <paramref name="texts"/> includes at least one table
+    /// cell whose owning table is NOT itself in <paramref name="shapes"/> (so
+    /// Delete/Cut clears those cells' contents instead of removing them).</summary>
+    public static bool HasSurvivingTableCells(
+        IReadOnlyList<ShapeElement>? shapes,
+        IReadOnlyList<TextElement>? texts)
+        => CutTarget.HasSurvivingTableCells(shapes, texts);
+
+    /// <summary>Builds the undoable action for Delete or Cut of a multi-selection:
+    /// selected cells of any surviving table have their RTF contents cleared
+    /// (<see cref="ClearTableCellsAction"/>) so they stay typable at once, while
+    /// strokes, shapes (including whole selected tables and their cells), and free
+    /// text boxes are removed (<see cref="RemoveMixedAction"/>).</summary>
+    public static IPageAction BuildDeleteOrClearSelectionAction(
+        IReadOnlyList<PenStroke> strokes,
+        IReadOnlyList<ShapeElement> shapes,
+        IReadOnlyList<TextElement> texts)
+        => CutTarget.BuildDeleteOrClearSelectionAction(strokes, shapes, texts);
+
+    /// <summary>Decides whether keyboard input belongs to a focused text control
+    /// (never firing canvas Delete/Cut/Copy/Undo/Redo shortcuts) from real
+    /// keyboard focus, not only from <c>ActiveTextBox</c>.</summary>
+    public static bool IsUserTypingInTextBox(
+        bool activeTextBoxFocused,
+        bool anyLiveTextBoxFocused,
+        bool otherTextInputFocused)
+        => activeTextBoxFocused || anyLiveTextBoxFocused || otherTextInputFocused;
+
+    /// <summary>True when <paramref name="candidate"/> is painted above
+    /// <paramref name="target"/> under <paramref name="plan"/> (higher drawn
+    /// layer, or same layer and later index in <c>page.Shapes</c>).</summary>
+    public static bool IsShapeAbove(
+        NotePage? page,
+        DrawPlan? plan,
+        ShapeElement? candidate,
+        ShapeElement? target)
+    {
+        if (page == null || plan == null || candidate == null || target == null || ReferenceEquals(candidate, target))
+            return false;
+        int stepCand = plan.StepOf(DrawStepKind.Shapes, candidate.LayerKey);
+        int stepTarget = plan.StepOf(DrawStepKind.Shapes, target.LayerKey);
+        int idxCand = page.Shapes.IndexOf(candidate);
+        int idxTarget = page.Shapes.IndexOf(target);
+        if (idxCand < 0 || idxTarget < 0) return false;
+        return DrawPlan.IsAbove(stepCand, idxCand, stepTarget, idxTarget);
+    }
 
     /// <summary>Resolves the selected cells belonging to <paramref name="table"/>,
     /// prioritizing multi-cell selection (<paramref name="selectedTexts"/>) over

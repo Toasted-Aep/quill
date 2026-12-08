@@ -80,7 +80,65 @@ public sealed class CutTarget
         var texts = StillOnPage(Texts, page.Texts);
         if (strokes.Count + shapes.Count + texts.Count == 0) return null;
         if (strokes.Any(s => s.Locked) || shapes.Any(s => s.Locked) || texts.Any(t => LayerPick.IsTextLocked(page, t))) return null;
-        return new CutPlan(new RemoveMixedAction(strokes, shapes, texts), strokes, shapes, texts, null);
+        return new CutPlan(BuildDeleteOrClearSelectionAction(strokes, shapes, texts), strokes, shapes, texts, null);
+    }
+
+    /// <summary>True when <paramref name="texts"/> includes at least one table
+    /// cell whose owning table is NOT itself in <paramref name="shapes"/> (so
+    /// Delete/Cut clears those cells' contents instead of removing them).</summary>
+    public static bool HasSurvivingTableCells(
+        IReadOnlyList<ShapeElement>? shapes,
+        IReadOnlyList<TextElement>? texts)
+    {
+        if (texts == null || texts.Count == 0) return false;
+        HashSet<Guid>? removedTables = null;
+        if (shapes != null)
+        {
+            foreach (var s in shapes)
+                if (s.Kind == ShapeKind.Table)
+                    (removedTables ??= new HashSet<Guid>()).Add(s.Id);
+        }
+        foreach (var t in texts)
+            if (t.TableId is Guid tid && (removedTables == null || !removedTables.Contains(tid)))
+                return true;
+        return false;
+    }
+
+    /// <summary>Builds the undoable action for Delete or Cut of a multi-selection:
+    /// selected cells of any surviving table have their RTF contents cleared
+    /// (<see cref="ClearTableCellsAction"/>) so they stay typable at once, while
+    /// strokes, shapes (including whole selected tables and their cells), and free
+    /// text boxes are removed (<see cref="RemoveMixedAction"/>).</summary>
+    public static IPageAction BuildDeleteOrClearSelectionAction(
+        IReadOnlyList<PenStroke> strokes,
+        IReadOnlyList<ShapeElement> shapes,
+        IReadOnlyList<TextElement> texts)
+    {
+        var removedTables = new HashSet<Guid>();
+        foreach (var s in shapes)
+            if (s.Kind == ShapeKind.Table)
+                removedTables.Add(s.Id);
+
+        var cellsToClear = new List<TextElement>();
+        var textsToRemove = new List<TextElement>();
+        foreach (var t in texts)
+        {
+            if (t.TableId is Guid tid && !removedTables.Contains(tid))
+                cellsToClear.Add(t);
+            else
+                textsToRemove.Add(t);
+        }
+
+        if (cellsToClear.Count == 0)
+            return new RemoveMixedAction(strokes.ToList(), shapes.ToList(), texts.ToList());
+        if (strokes.Count == 0 && shapes.Count == 0 && textsToRemove.Count == 0)
+            return new ClearTableCellsAction(cellsToClear);
+
+        return new CompositeAction(new IPageAction[]
+        {
+            new RemoveMixedAction(strokes.ToList(), shapes.ToList(), textsToRemove),
+            new ClearTableCellsAction(cellsToClear),
+        }, "Delete selection");
     }
 
     /// <summary>The captured elements that are still in the page's list, in the order they were

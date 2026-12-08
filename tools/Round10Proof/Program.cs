@@ -326,11 +326,16 @@ List<string> PlanFps(CutTarget.CutPlan p)
     var subject = SubjectOf(live);
     var held = CopySideOf(subject);
     var r = RunCut(page, live, (_, _) => { });
-    bool cutOk = r.Result == CutResult.Cut && page.Shapes.Contains(table) && !page.Texts.Contains(cells[0]) && !page.Texts.Contains(cells[1])
-        && page.Texts.Contains(cells[2]) && page.Texts.Contains(cells[3]) && page.Texts.Count == 4 && page.Shapes.Count == 3;
+    bool cutOk = r.Result == CutResult.Cut && page.Shapes.Contains(table)
+        && page.Texts.Contains(cells[0]) && page.Texts.Contains(cells[1])
+        && cells[0].Rtf == "" && cells[1].Rtf == ""
+        && page.Texts.Contains(cells[2]) && page.Texts.Contains(cells[3])
+        && cells[2].Rtf == Words("c") && cells[3].Rtf == Words("d")
+        && page.Texts.Count == 6 && page.Shapes.Count == 3;
     r.Undo.Undo(page);
-    bool undoOk = page.Texts.Count == 6 && page.Texts.Contains(cells[0]) && page.Texts.Contains(cells[1]) && page.Shapes.Contains(table);
-    Check("A12 THE REVIEW'S CASE: a table is the active shape and 'Select this row' made its two cells the multi-selection - the copy holds the TWO CELLS (no table), and Ctrl+X removes those two cells and leaves the table and the other two cells on the page; one Ctrl+Z puts the cells back",
+    bool undoOk = page.Texts.Count == 6 && page.Texts.Contains(cells[0]) && page.Texts.Contains(cells[1])
+        && cells[0].Rtf == Words("a") && cells[1].Rtf == Words("b") && page.Shapes.Contains(table);
+    Check("A12 THE REVIEW'S CASE: a table is the active shape and 'Select this row' made its two cells the multi-selection - the copy holds the TWO CELLS (no table), and Ctrl+X clears those two cells' contents (leaving the cells typable on the page) and leaves the table and the other two cells untouched; one Ctrl+Z restores the two cells' RTF",
           held != null && held.Texts is { Count: 2 } && held.Shapes is { Count: 0 } && held.Strokes is { Count: 0 }
           && r.Plan != null && r.Plan.Active == null && r.Plan.Texts.Count == 2 && cutOk && undoOk,
           $"{r.Result}: held texts {held?.Texts?.Count}, shapes {held?.Shapes?.Count}; page shapes {page.Shapes.Count}, texts {page.Texts.Count}");
@@ -379,15 +384,24 @@ List<string> PlanFps(CutTarget.CutPlan p)
         else if (!PlanFps(plan).SequenceEqual(heldFps)) why = $"the cut deletes [{string.Join(", ", PlanFps(plan))}] but the copy holds [{string.Join(", ", heldFps)}]";
         else
         {
-            // and on the page: exactly the copied elements are gone, nothing else
+            // and on the page: non-cell elements (and whole-table cuts) are removed, while selected
+            // cells of a surviving table stay on the page with cleared RTF ("") and Undo restores them
+            var origCellRtf = cells.ToDictionary(c => c, c => c.Rtf);
             var undo = new UndoRedoManager();
             undo.Push(plan.Action, page);
-            var left = page.Strokes.Select(Fp).Concat(page.Shapes.Select(Fp)).Concat(page.Texts.Select(Fp)).ToHashSet();
+            var left = page.Strokes.Select(Fp).Concat(page.Shapes.Select(Fp))
+                .Concat(page.Texts.Where(tx => tx.TableId == null || !string.IsNullOrEmpty(tx.Rtf)).Select(Fp)).ToHashSet();
             var all = World2();
             var before = all.Page.Strokes.Select(Fp).Concat(all.Page.Shapes.Select(Fp)).Concat(all.Page.Texts.Select(Fp)).ToList();
-            var gone = before.Where(f => !left.Contains(f)).ToList();
-            if (!gone.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(heldFps.OrderBy(x => x, StringComparer.Ordinal)))
-                why = $"the page lost [{string.Join(", ", gone)}] but the copy holds [{string.Join(", ", heldFps)}]";
+            var affected = before.Where(f => !left.Contains(f)).ToList();
+            bool survivingCellsKept = sel.T.Where(tx => tx.TableId is Guid tid && !sel.H.Any(sh => sh.Kind == ShapeKind.Table && sh.Id == tid))
+                .All(tx => page.Texts.Contains(tx) && tx.Rtf == "");
+            undo.Undo(page);
+            bool cellsRestored = cells.All(c => c.Rtf == origCellRtf[c]);
+            if (!affected.OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(heldFps.OrderBy(x => x, StringComparer.Ordinal)))
+                why = $"the page affected [{string.Join(", ", affected)}] but the copy holds [{string.Join(", ", heldFps)}]";
+            else if (!survivingCellsKept || !cellsRestored)
+                why = $"survivingCellsKept={survivingCellsKept} cellsRestored={cellsRestored}";
         }
         n++;
         if (why.Length > 0 && bad++ == 0)

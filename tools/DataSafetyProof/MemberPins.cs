@@ -572,11 +572,15 @@ internal static class MemberPins
             return true;
         }
         if (!HasMultiSelection) return false;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         var strokes = _selected.ToList();
         var shapes = _selShapes.ToList();
         var texts = _selTexts.ToList();
-        PushAction(new RemoveMixedAction(strokes, shapes, texts), _page);
+        if (TableOps.HasSurvivingTableCells(shapes, texts))
+        {
+            if (!FlushAndDisarmTexts()) return false;
+        }
+        else if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
+        PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();

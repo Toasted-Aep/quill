@@ -1888,7 +1888,9 @@ internal static class Program
             var (page, table, c) = Table(3, 3);
             var u = new UndoRedoManager();
             TableOps.MergeCells(page, table, new[] { c[0, 0], c[0, 1] }, u, "Lora"); Step("3x3 merge (0,0)+(0,1)", page, table);
-            TableOps.MergeCells(page, table, new[] { c[0, 0], c[1, 1] }, u, "Lora"); Step("merge 1x2 with (1,1) -> closure", page, table);
+            bool refusedNonRect = !TableOps.MergeCells(page, table, new[] { c[0, 0], c[1, 1] }, u, "Lora");
+            Check("[E5] non-rectangular merge (1x2 + (1,1) missing (1,0)) is refused", refusedNonRect);
+            TableOps.MergeCells(page, table, new[] { c[0, 0], c[1, 0], c[1, 1] }, u, "Lora"); Step("merge 1x2 with (1,0)+(1,1) -> 2x2", page, table);
             TableOps.SplitCell(page, table, new[] { c[0, 0] }, u); Step("split the 2x2", page, table);
             var created = page.Texts.Where(t => t.TableId == table.Id && t.TableRow == 1 && t.TableCol <= 1).ToList();
             TableOps.MergeCells(page, table, created, u, "Lora"); Step("merge two created cells", page, table);
@@ -1899,7 +1901,9 @@ internal static class Program
             var (page, table, c) = Table(3, 3);
             var u = new UndoRedoManager();
             TableOps.MergeCells(page, table, new[] { c[1, 0], c[2, 0] }, u, "Lora"); Step("merge (1,0)+(2,0)", page, table);
-            TableOps.MergeCells(page, table, new[] { c[0, 0], c[1, 1] }, u, "Lora"); Step("merge (0,0)+(1,1) touching the 2-row cell", page, table);
+            bool refusedTouch = !TableOps.MergeCells(page, table, new[] { c[0, 0], c[1, 1] }, u, "Lora");
+            Check("[E5] non-rectangular merge ((0,0)+(1,1)) is refused", refusedTouch);
+            TableOps.MergeCells(page, table, new[] { c[0, 0], c[0, 1], c[1, 0], c[1, 1], c[2, 1] }, u, "Lora"); Step("merge full 3x2 rectangle including 2-row cell", page, table);
             u.Undo(page); Step("undo", page, table);
             u.Undo(page); Step("undo", page, table);
         }
@@ -2089,6 +2093,59 @@ internal static class Program
             Check("[E10.refit.divider_undoredo] Narrowing a column divider and Undoing/Redoing a layout step both grow wrapped rows while preserving saved heights and Redo stack",
                 divOk && undoRefitOk && redoRefitOk,
                 $"div=({rhDiv[0]:F1},{rhDiv[1]:F1},{rhDiv[2]:F1} need={wrappedNeed:F1}) undoRefit={rhAfterUndo[0]:F1}>={hAt80:F1} canRedo={s2.UndoManager.CanRedo}");
+        }
+
+        // 4. Delete and Cut on a cell selection clear contents in live WinUIEdit cells, keep cells typable at once, copy-first on Cut, and Undo/Redo cleanly
+        {
+            var (page, table, cells) = Table(2, 2);
+            cells[0, 0].Rtf = Rtf(Typed("KeepMe"));
+            cells[0, 1].Rtf = Rtf(Typed("AlsoMe"));
+            cells[1, 0].Rtf = Rtf(Typed("RowTwo"));
+            var s = new Surface(page);
+            s.Rebuild();
+
+            // Select row 0 and press Delete (FlushAndDisarm -> ClearTableCellsAction -> ClearSelection -> Rebuild)
+            s.SelectTableRow(table, 0);
+            s.FlushAndDisarm();
+            s.UndoManager.Push(TableOps.BuildDeleteOrClearSelectionAction(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), s.SelTexts.ToList()), page);
+            s.SelTexts.Clear();
+            s.Rebuild();
+
+            bool delKeptCells = page.Texts.Count == 4 && page.Texts.Contains(cells[0, 0]) && page.Texts.Contains(cells[0, 1]) &&
+                                cells[0, 0].Rtf == "" && cells[0, 1].Rtf == "" && ModelPlain(cells[1, 0]) == "RowTwo" &&
+                                s.Ui.ContainsKey(cells[0, 0].Id) && Story(s.Ui[cells[0, 0].Id]) == "\r" &&
+                                s.Ui.ContainsKey(cells[0, 1].Id) && Story(s.Ui[cells[0, 1].Id]) == "\r";
+
+            // Undo restores exact text; Redo clears again; Undo restores for Cut test
+            s.Undo();
+            bool delUndone = ModelPlain(cells[0, 0]) == "KeepMe" && ModelPlain(cells[0, 1]) == "AlsoMe" &&
+                             Plain(s.Ui[cells[0, 0].Id]) == "KeepMe";
+            s.Redo();
+            bool delRedone = cells[0, 0].Rtf == "" && cells[0, 1].Rtf == "" && Story(s.Ui[cells[0, 0].Id]) == "\r";
+            // Type immediately into the cleared cell (no page reopen!)
+            s.Type(cells[0, 0], "TypedAtOnce");
+            s.FlushTexts();
+            bool typableAtOnce = ModelPlain(cells[0, 0]) == "TypedAtOnce";
+
+            // Cut row 0: copy first (CanvasSubject.Copy), then CutTarget.Plan -> FlushAndDisarm -> Push -> Rebuild
+            s.SelectTableRow(table, 0);
+            s.FlushTexts();
+            var subject = CanvasSubject.Of(s.SelStrokes, s.SelShapes, s.SelTexts, activeShape: null);
+            var copied = subject.Copy();
+            var cutTarget = CutTarget.Capture(subject);
+            var plan = cutTarget.Plan(page);
+            bool cutCopiedFirst = copied != null && copied.Texts is { Count: 2 } && LoadedPlain(copied.Texts[0].Rtf) == "TypedAtOnce";
+            s.FlushAndDisarm();
+            s.UndoManager.Push(plan!.Action, page);
+            s.SelTexts.Clear();
+            s.Rebuild();
+            bool cutClearedTypable = page.Texts.Count == 4 && cells[0, 0].Rtf == "" && s.Ui.ContainsKey(cells[0, 0].Id) && Story(s.Ui[cells[0, 0].Id]) == "\r";
+            s.Undo();
+            bool cutUndone = ModelPlain(cells[0, 0]) == "TypedAtOnce";
+
+            Check("[E10.clear.delete_cut] Delete and Cut on selected cells clear contents (never removing cells), stay typable in WinUIEdit immediately, copy before clearing on Cut, and Undo/Redo cleanly",
+                delKeptCells && delUndone && delRedone && typableAtOnce && cutCopiedFirst && cutClearedTypable && cutUndone,
+                $"del=({delKeptCells},{delUndone},{delRedone}) type={typableAtOnce} cut=({cutCopiedFirst},{cutClearedTypable},{cutUndone})");
         }
     }
 }

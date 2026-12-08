@@ -739,7 +739,9 @@ internal static class Program
             !noopMerge1 && !noopSplit1 && !noopSplit2 && noopFlushCount == 0,
             $"noopFlushCount={noopFlushCount}");
 
-        // [6f] Rectangular closure in MergeCells: merging a 1x2 cell (0,0)+(1,0) with (0,1) also absorbs (1,1):
+        // [6f] Rectangular-only MergeCells (Round 7): merging a 1x2 cell (0,0)+(1,0) with (0,1) alone
+        // is non-rectangular (missing (1,1)) and MUST be refused with zero flush; adding (1,1) completes
+        // the 2x2 rectangle and merges cleanly, with Undo restoring all three pre-merge cells:
         var (pageRect, tableRect, _) = BuildTablePage(2, 2);
         var undoRect = new UndoRedoManager();
         var r00 = pageRect.Texts.Single(t => t.TableRow == 0 && t.TableCol == 0);
@@ -751,7 +753,10 @@ internal static class Program
         r10.Rtf = TableOps.PlainTextToRtf("C", "Lora");
         r11.Rtf = TableOps.PlainTextToRtf("D", "Lora");
         TableOps.MergeCells(pageRect, tableRect, new[] { r00, r10 }, undoRect, "Lora"); // r00 is now 1x2 (colSpan=1, rowSpan=2)
-        bool rectMerged = TableOps.MergeCells(pageRect, tableRect, new[] { r00, r01 }, undoRect, "Lora");
+        int nonRectFlushes = 0;
+        bool nonRectRefused = !TableOps.MergeCells(pageRect, tableRect, new[] { r00, r01 }, undoRect, "Lora", () => { nonRectFlushes++; return true; })
+                              && nonRectFlushes == 0 && pageRect.Texts.Count == 3;
+        bool rectMerged = TableOps.MergeCells(pageRect, tableRect, new[] { r00, r01, r11 }, undoRect, "Lora");
         bool rectClean = rectMerged && pageRect.Texts.Count == 1 && pageRect.Texts[0] == r00 &&
                          r00.CellColSpan == 2 && r00.CellRowSpan == 2 &&
                          TableOps.RtfToPlainText(r00.Rtf) == "A C B D";
@@ -759,38 +764,38 @@ internal static class Program
         bool rectUndoClean = pageRect.Texts.Count == 3 && pageRect.Texts.Contains(r01) && pageRect.Texts.Contains(r11) &&
                              r00.CellColSpan == 1 && r00.CellRowSpan == 2 &&
                              TableOps.RtfToPlainText(r00.Rtf) == "A C";
-        Check("[6f] MergeCells closes bounding rectangle over covered cells (no orphan overlapping cell) and Undo restores them",
-            rectClean && rectUndoClean,
-            $"rectClean={rectClean}, rectUndoClean={rectUndoClean}, countAfterMerge={pageRect.Texts.Count}");
+        Check("[6f] MergeCells refuses non-rectangular selection (1x2 + single adjacent cell, zero flush) and merges when full 2x2 rectangle is selected",
+            nonRectRefused && rectClean && rectUndoClean,
+            $"nonRectRefused={nonRectRefused}, rectClean={rectClean}, rectUndoClean={rectUndoClean}, countAfterMerge={pageRect.Texts.Count}");
 
-        // [6g] Downward expansion in bounding rectangle closure (r1 > maxRow):
-        // In a 3x3 table, wideRow2 (row=2, col=0, colSpan=3) is placed first in page.Texts,
-        // and tallRow1 (row=1, col=1, rowSpan=2) is placed after it. Merging initial {(0,0), (0,1), (1,0)}
-        // starts with minRow=0, maxRow=1, minCol=0, maxCol=1. Pass 1 skips wideRow2 (r0=2 > maxRow=1),
-        // then hits tallRow1 which expands maxRow from 1 to 2 via (r1 > maxRow) ONLY. Pass 2 then
-        // visits wideRow2 and expands maxCol from 1 to 2 (3x3 full merge). Kills K5.
+        // [6g] L-shape, diagonal, and gapped selections are refused by IsRectangularCellSelection and MergeCells;
+        // full 3x3 selection containing merged spans succeeds cleanly:
         var (pageDown, tableDown, _) = BuildTablePage(3, 3);
         var undoDown = new UndoRedoManager();
         var d00 = pageDown.Texts.Single(t => t.TableRow == 0 && t.TableCol == 0);
         var d01 = pageDown.Texts.Single(t => t.TableRow == 0 && t.TableCol == 1);
+        var d02 = pageDown.Texts.Single(t => t.TableRow == 0 && t.TableCol == 2);
         var d10 = pageDown.Texts.Single(t => t.TableRow == 1 && t.TableCol == 0);
         var d11 = pageDown.Texts.Single(t => t.TableRow == 1 && t.TableCol == 1);
+        var d12 = pageDown.Texts.Single(t => t.TableRow == 1 && t.TableCol == 2);
         var d21 = pageDown.Texts.Single(t => t.TableRow == 2 && t.TableCol == 1);
         var d20 = pageDown.Texts.Single(t => t.TableRow == 2 && t.TableCol == 0);
         var d22 = pageDown.Texts.Single(t => t.TableRow == 2 && t.TableCol == 2);
-        // Make d20 span columns 0..2 on row 2, and place it first in page.Texts:
         d20.CellColSpan = 3;
         pageDown.Texts.Remove(d21);
         pageDown.Texts.Remove(d22);
-        pageDown.Texts.Remove(d20);
-        pageDown.Texts.Insert(0, d20);
-        // Make d11 span rows 1..2 on col 1:
-        d11.CellRowSpan = 2;
-        bool downMerged = TableOps.MergeCells(pageDown, tableDown, new[] { d00, d01, d10 }, undoDown, "Lora");
-        Check("[6g] MergeCells downward bounding-rectangle expansion (r1 > maxRow) triggers second pass to absorb row-2 wide cell",
-            downMerged && pageDown.Texts.Count == 1 && pageDown.Texts[0] == d00 &&
-            d00.CellColSpan == 3 && d00.CellRowSpan == 3,
-            $"count={pageDown.Texts.Count}, span={d00.CellColSpan}x{d00.CellRowSpan}");
+        d11.CellRowSpan = 2; // intentionally overlaps row 2 col 1 -> non-rectangular/overlapping refused too
+        bool lShapeRefused = !TableOps.MergeCells(pageDown, tableDown, new[] { d00, d01, d10 }, undoDown, "Lora");
+        bool diagRefused = !TableOps.MergeCells(pageDown, tableDown, new[] { d00, d12 }, undoDown, "Lora");
+        bool gapRefused = !TableOps.MergeCells(pageDown, tableDown, new[] { d00, d02 }, undoDown, "Lora");
+        bool overlapRefused = !TableOps.IsRectangularCellSelection(pageDown, tableDown, new[] { d00, d01, d02, d10, d11, d12, d20 });
+        d11.CellRowSpan = 1; // now clean non-overlapping 3x3 covering
+        bool fullRectOk = TableOps.IsRectangularCellSelection(pageDown, tableDown, new[] { d00, d01, d02, d10, d11, d12, d20 }) &&
+                          TableOps.MergeCells(pageDown, tableDown, new[] { d00, d01, d02, d10, d11, d12, d20 }, undoDown, "Lora") &&
+                          pageDown.Texts.Count == 1 && d00.CellColSpan == 3 && d00.CellRowSpan == 3;
+        Check("[6g] MergeCells refuses L-shape, diagonal, gap, and overlapping selections, and merges a complete 3x3 spanning rectangle",
+            lShapeRefused && diagRefused && gapRefused && overlapRefused && fullRectOk,
+            $"l={lShapeRefused} diag={diagRefused} gap={gapRefused} ov={overlapRefused} full={fullRectOk}");
     }
     // =====================================================================
     // 7. Fix round 3 (2026-11-23): Redo ruling, merge style, \deff and friends,
@@ -957,47 +962,50 @@ internal static class Program
                 r == "Alpha Beta2" && Plain(B) == "Beta2" && Plain(A) == "Alpha", $"{Esc(r)} {Esc(Plain(B))}");
         }
 
-        // ---------------- 7f-7h: bounding-box closure in every direction (R5, R6, R7) ----------------
-        // A cell visited BEFORE the cell that makes the box grow only gets absorbed by a second pass,
-        // which exists only because the growth statement sets 'grew'.
+        // ---------------- 7f-7h: rectangular-only merge (Round 7 replaces bounding-box closure) ----------------
         {
-            // upward: 3 rows x 4 cols; Y=(1,1) rowSpan2 grows the box upward, then W=(1,2) colSpan2 (earlier in Texts) widens it
+            // upward span inside a 4x2 rectangle: disconnected (2,0)+(2,2) is refused; selecting all cells in rows 1..2 cols 0..3 merges to 4x2
             var (p, t, cells) = BuildTablePage(3, 4);
             TextElement C(int r, int c) => p.Texts.Single(x => x.TableRow == r && x.TableCol == c);
             var y = C(1, 1); y.CellRowSpan = 2; p.Texts.Remove(C(2, 1));
             var w = C(1, 2); w.CellColSpan = 2; p.Texts.Remove(C(1, 3));
-            p.Texts.Remove(w); p.Texts.Insert(0, w);
             var u = new UndoRedoManager();
-            bool ok = TableOps.MergeCells(p, t, new[] { C(2, 0), C(2, 2) }, u, "Lora");
+            bool refused = !TableOps.MergeCells(p, t, new[] { C(2, 0), C(2, 2) }, u, "Lora") && p.Texts.Count == 10;
+            var fullRect = p.Texts.Where(x => x.TableRow >= 1).ToList();
+            bool ok = TableOps.MergeCells(p, t, fullRect, u, "Lora");
             var top = p.Texts.Single(x => x.TableRow == 1 && x.TableCol == 0);
-            Check("[7f] upward growth then a second pass: merging (2,0)+(2,2) with a tall cell above absorbs the wide cell beside it (one 4x2 cell, row 0 untouched)",
-                ok && top.CellColSpan == 4 && top.CellRowSpan == 2 && p.Texts.Count == 5, $"span={top.CellColSpan}x{top.CellRowSpan} count={p.Texts.Count}");
+            Check("[7f] non-rectangular (2,0)+(2,2) is refused; selecting the complete 4x2 rectangle with spanned cells merges cleanly (row 0 untouched)",
+                refused && ok && top.CellColSpan == 4 && top.CellRowSpan == 2 && p.Texts.Count == 5,
+                $"refused={refused} span={top.CellColSpan}x{top.CellRowSpan} count={p.Texts.Count}");
         }
         {
-            // leftward: 4 rows x 3 cols; Y=(1,1) colSpan2 grows the box leftward, then W=(2,1) rowSpan2 (earlier in Texts) lengthens it
+            // leftward span inside a 2x4 rectangle: disconnected (0,2)+(2,2) is refused; selecting all cells in cols 1..2 merges to 2x4
             var (p, t, cells) = BuildTablePage(4, 3);
             TextElement C(int r, int c) => p.Texts.Single(x => x.TableRow == r && x.TableCol == c);
             var y = C(1, 1); y.CellColSpan = 2; p.Texts.Remove(C(1, 2));
             var w = C(2, 1); w.CellRowSpan = 2; p.Texts.Remove(C(3, 1));
-            p.Texts.Remove(w); p.Texts.Insert(0, w);
             var u = new UndoRedoManager();
-            bool ok = TableOps.MergeCells(p, t, new[] { C(0, 2), C(2, 2) }, u, "Lora");
+            bool refused = !TableOps.MergeCells(p, t, new[] { C(0, 2), C(2, 2) }, u, "Lora") && p.Texts.Count == 10;
+            var fullRect = p.Texts.Where(x => x.TableCol >= 1).ToList();
+            bool ok = TableOps.MergeCells(p, t, fullRect, u, "Lora");
             var top = p.Texts.Single(x => x.TableRow == 0 && x.TableCol == 1);
-            Check("[7g] leftward growth then a second pass: merging (0,2)+(2,2) with a wide cell to the left absorbs the tall cell below it (one 2x4 cell, column 0 untouched)",
-                ok && top.CellColSpan == 2 && top.CellRowSpan == 4 && p.Texts.Count == 5, $"span={top.CellColSpan}x{top.CellRowSpan} count={p.Texts.Count}");
+            Check("[7g] non-rectangular (0,2)+(2,2) is refused; selecting the complete 2x4 rectangle with spanned cells merges cleanly (column 0 untouched)",
+                refused && ok && top.CellColSpan == 2 && top.CellRowSpan == 4 && p.Texts.Count == 5,
+                $"refused={refused} span={top.CellColSpan}x{top.CellRowSpan} count={p.Texts.Count}");
         }
         {
-            // rightward: 3x3; Y=(1,0) colSpan2 grows the box rightward, then W=(2,1) colSpan2 (earlier in Texts) widens it again
+            // rightward span inside a 3x3 rectangle: disconnected (0,0)+(2,0) is refused; selecting all cells in the 3x3 merges to 3x3
             var (p, t, cells) = BuildTablePage(3, 3);
             TextElement C(int r, int c) => p.Texts.Single(x => x.TableRow == r && x.TableCol == c);
             var y = C(1, 0); y.CellColSpan = 2; p.Texts.Remove(C(1, 1));
             var w = C(2, 1); w.CellColSpan = 2; p.Texts.Remove(C(2, 2));
-            p.Texts.Remove(w); p.Texts.Insert(0, w);
             var u = new UndoRedoManager();
-            bool ok = TableOps.MergeCells(p, t, new[] { C(0, 0), C(2, 0) }, u, "Lora");
-            var top = p.Texts.Single(x => x.TableRow == 0 && x.TableCol == 0 && x.CellColSpan > 1);
-            Check("[7h] rightward growth then a second pass: merging (0,0)+(2,0) with a wide cell to the right absorbs the wider cell below (cells left: the merged one and the two at column 2)",
-                ok && top.CellColSpan == 3 && top.CellRowSpan == 3 && p.Texts.Count == 1, $"span={top.CellColSpan}x{top.CellRowSpan} count={p.Texts.Count}");
+            bool refused = !TableOps.MergeCells(p, t, new[] { C(0, 0), C(2, 0) }, u, "Lora") && p.Texts.Count == 7;
+            bool ok = TableOps.MergeCells(p, t, p.Texts.ToList(), u, "Lora");
+            var top = p.Texts.Single(x => x.TableRow == 0 && x.TableCol == 0);
+            Check("[7h] non-rectangular (0,0)+(2,0) is refused; selecting the complete 3x3 rectangle with spanned cells merges cleanly",
+                refused && ok && top.CellColSpan == 3 && top.CellRowSpan == 3 && p.Texts.Count == 1,
+                $"refused={refused} span={top.CellColSpan}x{top.CellRowSpan} count={p.Texts.Count}");
         }
 
         // ---------------- 7i: header cell is row 0 only (R11) ----------------
@@ -2107,6 +2115,98 @@ internal static class Program
             Check("[11a] MinTableHeightForProportionalResize honours multi-row span ratios (100+100 / 150 -> 150) and GrowRowsToFitCells grows wrapped rows without shrinking user heights",
                 spanFloorOk && growOk && contentGateOk && syncAndCollectOk,
                 $"spanFloor={spanFloorOk} (exact={exactFloor},3row={threeRowFloor}) grow={growOk} gate={contentGateOk} sync={syncAndCollectOk}");
+        }
+
+        // 11b: Delete/Cut on cell selection clears CONTENTS (Undo-able, cells stay on page); whole table keeps removal behaviour
+        {
+            var (page, table, cells) = BuildTablePage(2, 2);
+            var freeText = new TextElement { X = 10, Y = 10, Width = 120, Rtf = TableOps.PlainTextToRtf("Free") };
+            var stroke = new PenStroke { Points = new List<StrokePoint> { new(0, 0, 0.5f), new(10, 10, 0.5f) } };
+            page.Texts.Add(freeText);
+            page.Strokes.Add(stroke);
+            cells[0].Rtf = TableOps.PlainTextToRtf("A1");
+            cells[1].Rtf = TableOps.PlainTextToRtf("B1");
+            cells[2].Rtf = TableOps.PlainTextToRtf("A2");
+            cells[3].Rtf = TableOps.PlainTextToRtf("B2");
+
+            var undo = new UndoRedoManager();
+            // Pure cell selection: CutTarget.Plan returns ClearTableCellsAction
+            var cellCut = CutTarget.Capture(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), new[] { cells[0], cells[1] }, table);
+            var plan = cellCut.Plan(page);
+            bool isClearAct = plan != null && plan.Action is ClearTableCellsAction && TableOps.ShouldDisarmBeforeUndoRedo(plan.Action);
+            undo.Push(plan!.Action, page);
+            bool clearedOk = page.Texts.Contains(cells[0]) && page.Texts.Contains(cells[1]) &&
+                             cells[0].Rtf == "" && cells[1].Rtf == "" &&
+                             TableOps.RtfToPlainText(cells[2].Rtf) == "A2" && TableOps.RtfToPlainText(cells[3].Rtf) == "B2";
+            undo.Undo(page);
+            bool undoneOk = TableOps.RtfToPlainText(cells[0].Rtf) == "A1" && TableOps.RtfToPlainText(cells[1].Rtf) == "B1";
+            undo.Redo(page);
+            bool redoneOk = cells[0].Rtf == "" && cells[1].Rtf == "" && page.Texts.Contains(cells[0]);
+            undo.Undo(page);
+
+            // Mixed selection (stroke + free text + surviving table cell): stroke & free text removed, cell cleared
+            var mixedAct = TableOps.BuildDeleteOrClearSelectionAction(new[] { stroke }, Array.Empty<ShapeElement>(), new[] { freeText, cells[0] });
+            bool mixedDisarms = TableOps.ShouldDisarmBeforeUndoRedo(mixedAct);
+            undo.Push(mixedAct, page);
+            bool mixedDoOk = !page.Strokes.Contains(stroke) && !page.Texts.Contains(freeText) &&
+                             page.Texts.Contains(cells[0]) && cells[0].Rtf == "";
+            undo.Undo(page);
+            bool mixedUndoOk = page.Strokes.Contains(stroke) && page.Texts.Contains(freeText) &&
+                               TableOps.RtfToPlainText(cells[0].Rtf) == "A1";
+
+            // Whole selected table (active shape OR lassoed table+cells): removes whole table as before
+            var wholeActivePlan = CutTarget.Capture(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table).Plan(page);
+            bool wholeActiveOk = wholeActivePlan != null && wholeActivePlan.Action is RemoveShapesAction && wholeActivePlan.Active == table;
+            var wholeLassoAct = TableOps.BuildDeleteOrClearSelectionAction(Array.Empty<PenStroke>(), new[] { table }, cells.ToList());
+            bool wholeLassoOk = wholeLassoAct is RemoveMixedAction && !TableOps.HasSurvivingTableCells(new[] { table }, cells.ToList());
+
+            Check("[11b] Delete/Cut on cell selection clears cell RTF contents undoably while keeping cells on page; whole-table Delete/Cut keeps removal behaviour",
+                isClearAct && clearedOk && undoneOk && redoneOk && mixedDisarms && mixedDoOk && mixedUndoOk && wholeActiveOk && wholeLassoOk,
+                $"clear={isClearAct}/{clearedOk}/{undoneOk}/{redoneOk} mixed={mixedDisarms}/{mixedDoOk}/{mixedUndoOk} whole={wholeActiveOk}/{wholeLassoOk}");
+        }
+
+        // 11c: Focus safety + Objects lying over a table
+        {
+            // Real focus check: even when ActiveTextBox is null (e.g. after 'Select this row'), real box focus keeps typing safe
+            bool focusOk =
+                TableOps.IsUserTypingInTextBox(activeTextBoxFocused: false, anyLiveTextBoxFocused: true, otherTextInputFocused: false) &&
+                TableOps.IsUserTypingInTextBox(activeTextBoxFocused: false, anyLiveTextBoxFocused: false, otherTextInputFocused: true) &&
+                TableOps.IsUserTypingInTextBox(activeTextBoxFocused: true, anyLiveTextBoxFocused: false, otherTextInputFocused: false) &&
+                !TableOps.IsUserTypingInTextBox(activeTextBoxFocused: false, anyLiveTextBoxFocused: false, otherTextInputFocused: false);
+
+            // Object painted above a table: same layer later index AND higher drawn layer; not below, not hidden, not self
+            var page = new NotePage();
+            var baseLayer = new Layer { Key = PageLayers.BaseKey, Name = "Base" };
+            var topLayer = new Layer { Key = 2, Name = "Top" };
+            var hiddenLayer = new Layer { Key = 3, Name = "Hidden", Hidden = true };
+            page.Layers = new List<Layer> { baseLayer, topLayer, hiddenLayer };
+            var belowImg = new ShapeElement { Kind = ShapeKind.Image, LayerKey = baseLayer.Key, X = 120, Y = 110, W = 80, H = 60 };
+            var table = new ShapeElement { Kind = ShapeKind.Table, LayerKey = baseLayer.Key, X = 100, Y = 100, W = 300, H = 120, TRows = 2, TCols = 2 };
+            var sameLayerOverImg = new ShapeElement { Kind = ShapeKind.Image, LayerKey = baseLayer.Key, X = 120, Y = 110, W = 80, H = 60 };
+            var higherLayerShape = new ShapeElement { Kind = ShapeKind.Rect, LayerKey = topLayer.Key, X = 120, Y = 110, W = 80, H = 60 };
+            var hiddenLayerImg = new ShapeElement { Kind = ShapeKind.Image, LayerKey = hiddenLayer.Key, X = 120, Y = 110, W = 80, H = 60 };
+            page.Shapes.AddRange(new[] { belowImg, table, sameLayerOverImg, higherLayerShape, hiddenLayerImg });
+            var plan = DrawPlan.For(page);
+
+            bool aboveOk =
+                TableOps.IsShapeAbove(page, plan, sameLayerOverImg, table) &&
+                TableOps.IsShapeAbove(page, plan, higherLayerShape, table) &&
+                !TableOps.IsShapeAbove(page, plan, belowImg, table) &&
+                !TableOps.IsShapeAbove(page, plan, hiddenLayerImg, table) &&
+                !TableOps.IsShapeAbove(page, plan, table, table);
+
+            Check("[11c] Real keyboard focus protects focused cells when ActiveTextBox is null, and IsShapeAbove detects images/objects above a table on same or higher layers",
+                focusOk && aboveOk, $"focus={focusOk} above={aboveOk}");
+        }
+
+        // 11d: Round 7 source wiring pins
+        {
+            string root = FindRepoRoot();
+            string inkSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "InkSurface.cs"));
+            string mwSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "MainWindow.xaml.cs"));
+            var r7Fails = TableOpsSourceCheck.SourceCheck.Round7WiringFailures(inkSrc, mwSrc);
+            Check("[11d] Round 7 SourceCheck pins (span resize floor, GrowRowsToFitCells, cell clear+disarm on Delete/Cut, rectangular merge gate, real focus guard, objects above table)",
+                r7Fails.Count == 0, string.Join("; ", r7Fails));
         }
     }
 
