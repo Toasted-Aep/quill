@@ -119,6 +119,7 @@ public sealed class SettingsWindow
         public Action<bool>? SetDialDragEnabled { get; init; }
         public Func<int>? DialHoldTime { get; init; }
         public Action<int>? SetDialHoldTime { get; init; }
+        public Action? ResetDialDock { get; init; }
 
         // ---- §11.11's Stylus and Gestures tabs -----------------------------
         /// <summary>Push the eraser's behaviour and width at the live surface, and
@@ -2705,6 +2706,8 @@ public sealed class SettingsWindow
         else lib.DialDragEnabled = true;
         if (_h.SetDialHoldTime != null) _h.SetDialHoldTime(DialDrag.DefaultHoldMs);
         else lib.DialHoldTime = DialDrag.DefaultHoldMs;
+        if (_h.ResetDialDock != null) _h.ResetDialDock();
+        else { lib.DialAnchor = ""; lib.DialRelX = -1; lib.DialRelY = -1; }
         _h.SetTouchDraw(false);
 
         var p = _h.Page();

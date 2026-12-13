@@ -2283,6 +2283,22 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (PinIn(wheel, "public DialAnchor Dock =>", "IsFreePlacement() ? (DialAnchor)(-1) : CurrentAnchor;").Ok
              && PinIn(wheel, "private DialAnchor CurrentAnchor", "if (DialDrag.IsFree(raw)) return DialAnchor.TopLeft;").Ok,
              "free Dock or CurrentAnchor sync missing")),
+        ("REVIEW 124 fix 1: a tap or scrub on a centre property re-targets the value card exactly as main did, even while another card is open",
+            (PinIn(wheel, "private void OnMoved(object sender, PointerRoutedEventArgs e)",
+                   "_scrubbing = true;", "OpenPopover(pr);", "SyncPreview();").Ok
+             && PinIn(wheel, "private void OnReleased(object sender, PointerRoutedEventArgs e)",
+                      "if (wasScrubbing) _popover.Close();",
+                      "else if (Dist(p, _pressPt) <= TapSlop) { OpenPopover(wpr); SyncPreview(); }").Ok
+             && AbsentIn(wheel, "private void OnMoved(object sender, PointerRoutedEventArgs e)", "if (!_popover.IsOpen) OpenPopover(pr);").Ok
+             && AbsentIn(wheel, "private void OnReleased(object sender, PointerRoutedEventArgs e)", "else if (!_popover.IsOpen && Dist(p, _pressPt)").Ok,
+             "a card already open blocks the tap or scrub from re-targeting it")),
+        ("REVIEW 124 fix 2: SyncPreview shows the stroke preview only for an open card or a real scrub, never while the drag is merely armed",
+            PinIn(wheel, "private void SyncPreview()", "bool on = _popover.IsOpen || (_dragProp != null && !_dragArmed);")),
+        ("REVIEW 124 fix 3: Restore Default Settings resets the dial dock through Host.ResetDialDock, backed by ToolWheel.ResetDock (saves, places, tells the dock picker)",
+            (PinIn(settings, "private void RestoreDefaults()", "if (_h.ResetDialDock != null) _h.ResetDialDock();").Ok
+             && PinIn(wheel, "public void ResetDock()", "lib.DialAnchor = \"\";", "lib.DialRelX = -1;", "lib.DialRelY = -1;", "_h.Save();", "Place();", "Refresh();", "DockChanged?.Invoke(CurrentAnchor);").Ok
+             && PinIn(CodeOf("src", "Quill", "MainWindow.xaml.cs"), "ResetDialDock = () =>", "_toolWheel.ResetDock();").Ok,
+             "Restore Defaults leaves the dial dock where it was dragged")),
         ("STAGE 2 (§60.21): SettingsWindow wires localized dial-drag switch and 200..1200 ms (step 50) hold-time PaneSlider",
             PinIn(settings, "private UIElement BuildToolSetup()",
                   "Loc.T(\"Settings.DialDrag.Header\")",

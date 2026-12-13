@@ -1054,6 +1054,21 @@ public sealed class ToolWheel
     /// directly from outside the dial; that desyncs the picker from the drag.</summary>
     public void SetDock(DialAnchor a) => SetAnchor(a);
 
+    /// <summary>Restore Default Settings: back to the never-dragged dock
+    /// (DialAnchor "", DialRelX/Y -1). Saves, places at once and tells the
+    /// Settings dock picker, which lights the default dot.</summary>
+    public void ResetDock()
+    {
+        var lib = _h.Library();
+        lib.DialAnchor = "";
+        lib.DialRelX = -1;
+        lib.DialRelY = -1;
+        try { _h.Save(); } catch { }
+        Place();
+        Refresh();
+        DockChanged?.Invoke(CurrentAnchor);
+    }
+
     private void Place()
     {
         SyncScale();
@@ -2359,7 +2374,7 @@ public sealed class ToolWheel
             if (!_scrubbing && Dist(p, _pressPt) > TapSlop)
             {
                 _scrubbing = true;
-                if (!_popover.IsOpen) OpenPopover(pr);
+                OpenPopover(pr);
                 SyncPreview();
             }
             // The scrub is a straight horizontal drag now, not an angular one:
@@ -2428,7 +2443,7 @@ public sealed class ToolWheel
             // A scrub's popover closes when the finger lifts; a TAP's stays up
             // (or opens now if it was deferred while hold-to-drag was armed).
             if (wasScrubbing) _popover.Close();
-            else if (!_popover.IsOpen && Dist(p, _pressPt) <= TapSlop) { OpenPopover(wpr); SyncPreview(); }
+            else if (Dist(p, _pressPt) <= TapSlop) { OpenPopover(wpr); SyncPreview(); }
             Refresh();
             return;
         }
@@ -2724,7 +2739,7 @@ public sealed class ToolWheel
     /// be dismissed without the dial being told.</summary>
     private void SyncPreview()
     {
-        bool on = _popover.IsOpen || _dragProp != null;
+        bool on = _popover.IsOpen || (_dragProp != null && !_dragArmed);
         _preview.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (on) _preview.Invalidate();
     }

@@ -6917,6 +6917,7 @@ public sealed partial class MainWindow : Window
             SetDialDragEnabled = v => { if (_toolWheel != null) _toolWheel.SetDragEnabled(v); else { _library.DialDragEnabled = v; ScheduleSave(); } },
             DialHoldTime = () => _toolWheel?.HoldTime ?? DialDrag.ClampHoldMs(_library.DialHoldTime),
             SetDialHoldTime = ms => { if (_toolWheel != null) _toolWheel.SetHoldTime(ms); else { _library.DialHoldTime = DialDrag.ClampHoldMs(ms); ScheduleSave(); } },
+            ResetDialDock = () => { if (_toolWheel != null) _toolWheel.ResetDock(); else { _library.DialAnchor = ""; _library.DialRelX = -1; _library.DialRelY = -1; ScheduleSave(); } },
             ApplyTheme = ApplyTheme,
             Save = ScheduleSave,
             TouchDraw = () => TouchDrawToggle.IsChecked == true,
