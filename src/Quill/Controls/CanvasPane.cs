@@ -30,18 +30,21 @@ namespace Quill.Controls;
 /// the owner has since ruled against the bare look - the reference's "no
 /// chrome" no longer decides the fill.)*</para>
 ///
-/// <para><b>What it looks like.</b> A SOLID PLATE in the panel colour
-/// (<see cref="PageTheme.PaneFill"/>), rounded, with no border, blur or
-/// shadow. §59.27, the owner's ruling of 2026-09-28: "Panes get a solid panel
-/// colour ... so nothing on the page shows through". It used to be bare - ink
-/// straight on the paper, on the measured reference quoted above - and the
-/// page's own drawing ran through its words (screen run 27: a seeded black bar
-/// hid the Layers Z row's label). A title doubles as the drag handle, a small
-/// authored cross closes it, and the content sits directly beneath; every word
-/// is inked from the pane tokens, resolved against the plate at 4.5:1
-/// (tools/PanelProof section 15). Concepts' panels are drag-relocatable
-/// (docs/CONCEPTS-UI-REFERENCE.md §35) and so is this one; dropping it re-homes
-/// it with <see cref="PanelLayout.Pin"/>.</para>
+/// <para><b>What it looks like.</b> A SOLID PLATE in the pane colour
+/// (<see cref="PageTheme.PaneFill"/>: the page colour nudged 4 L* away from the
+/// middle, §63 owner ruling of 2026-11-29), rounded, with a 1 DIP
+/// <see cref="PageTheme.PaneRule"/> outline, no blur, and a slight soft 9-slice
+/// shadow on light pages only (<see cref="PaneShadow"/>). §59.27, the owner's
+/// ruling of 2026-09-28: "Panes get a solid panel colour ... so nothing on the
+/// page shows through". It used to be bare - ink straight on the paper, on the
+/// measured reference quoted above - and the page's own drawing ran through its
+/// words (screen run 27: a seeded black bar hid the Layers Z row's label). A
+/// title doubles as the drag handle, a small authored cross closes it, and the
+/// content sits directly beneath; every word is inked from the pane tokens,
+/// resolved against the plate at 4.5:1 (tools/PanelProof sections 15 and 17).
+/// Concepts' panels are drag-relocatable (docs/CONCEPTS-UI-REFERENCE.md §35)
+/// and so is this one; dropping it re-homes it with
+/// <see cref="PanelLayout.Pin"/>.</para>
 ///
 /// <para>Placement is never hard-coded here: the pane registers itself with
 /// <see cref="PanelLayout"/> under a home corner and the solver decides where it
@@ -49,7 +52,10 @@ namespace Quill.Controls;
 /// </summary>
 public sealed class CanvasPane
 {
+    private readonly Grid _frame;
+    private readonly Image _shadow;
     private readonly Grid _root;
+    private readonly Border _outline;
     private readonly Border _slot = new();
     private readonly TextBlock _title = new();
     private readonly Func<FrameworkElement> _build;
@@ -57,7 +63,7 @@ public sealed class CanvasPane
     private readonly Panel _host;
 
     public string Id { get; }
-    public bool IsOpen => _root.Visibility == Visibility.Visible;
+    public bool IsOpen => _frame.Visibility == Visibility.Visible;
 
     /// <summary>§59.27: the plate's padding. The pane's outer width is
     /// unchanged, so the plate is where the content STOOD, and the content is
@@ -121,31 +127,52 @@ public sealed class CanvasPane
         stack.Children.Add(header);
         stack.Children.Add(_slot);
 
+        _outline = new Border
+        {
+            Margin = new Thickness(-PlatePadLeft, -PlatePadTop, -PlatePadRight, -PlatePadBottom),
+            CornerRadius = new CornerRadius(PlateRadius),
+            BorderThickness = new Thickness(1),
+            IsHitTestVisible = false,
+        };
+
         _root = new Grid
         {
             Width = width,
-            // §59.27: a SOLID plate (its Background is painted in Repaint,
-            // from PageTheme.PaneFill), padded and rounded. No border, no
-            // shadow. Being opaque it also takes the pointer over its whole
-            // rectangle, so a press between two rows no longer reaches the
-            // canvas under the pane.
+            // §59.27/§63: a SOLID plate (its Background is painted in Repaint,
+            // from PageTheme.PaneFill), padded and rounded, with a 1 DIP
+            // PaneRule outline and a 9-slice soft shadow on light pages.
             Padding = new Thickness(PlatePadLeft, PlatePadTop, PlatePadRight, PlatePadBottom),
             CornerRadius = new CornerRadius(PlateRadius),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Visibility = Visibility.Collapsed,
-            Children = { stack },
+            Children = { stack, _outline },
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_root, "Pane" + id);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_root, title + " panel");
+
+        _shadow = PaneShadow.Create((int)PlateRadius);
+        var shadowHost = PaneShadow.CreateHost(_shadow);
+        _root.SizeChanged += (_, e) =>
+        {
+            PaneShadow.Place(_shadow, 0, 0, e.NewSize.Width, e.NewSize.Height);
+            PaneShadow.Sync(_shadow);
+        };
+        _frame = new Grid
+        {
+            Width = width,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Collapsed,
+            Children = { shadowHost, _root },
+        };
         // Between the dial (60) and the status-bar clusters (70): a pane must
         // never swallow the bar button that toggles it.
-        Canvas.SetZIndex(_root, 65);
-        host.Children.Add(_root);
+        Canvas.SetZIndex(_frame, 65);
+        host.Children.Add(_frame);
 
         _close = close;
         Repaint();
-        _layout.Register(id, _root, home, movable: true, order: order);
+        _layout.Register(id, _frame, home, movable: true, order: order);
     }
 
     private readonly Button _close;
@@ -158,7 +185,7 @@ public sealed class CanvasPane
     public void Show()
     {
         Rebuild();
-        _root.Visibility = Visibility.Visible;
+        _frame.Visibility = Visibility.Visible;
         _layout.Invalidate();
         StateChanged?.Invoke();
     }
@@ -166,7 +193,7 @@ public sealed class CanvasPane
     public void Hide()
     {
         if (!IsOpen) return;
-        _root.Visibility = Visibility.Collapsed;
+        _frame.Visibility = Visibility.Collapsed;
         _layout.Invalidate();
         StateChanged?.Invoke();
     }
@@ -200,12 +227,14 @@ public sealed class CanvasPane
     public void Repaint()
     {
         using var _ = ChromeUi.PaneInk();
-        // §59.27: the plate. A brush-level write, never a mutation of a shared
-        // brush, like every other surface here.
+        // §59.27/§63: the plate, its outline, and the light-page shadow.
         _root.Background = new SolidColorBrush(PageTheme.PaneFill);
+        _outline.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
+        PaneShadow.Place(_shadow, 0, 0, _root.ActualWidth, _root.ActualHeight);
+        PaneShadow.Sync(_shadow);
         _title.Foreground = new SolidColorBrush(ChromeUi.Ink);
-        var mark = Icons.Stroked(Icons.Close, ChromeUi.Ink, 12, 1.6);
-        if (mark != null) { mark.Opacity = 0.55; _close.Content = mark; }
+        var mark = Icons.Stroked(Icons.Close, PageTheme.PaneMuted, 12, 1.6);
+        if (mark != null) _close.Content = mark;
         // The stock WinUI controls a pane hosts - the Sliders in Layers and
         // Precision - resolve their own brushes (the "Opacity" header, the
         // track) from ElementTheme, not from PageTheme, so the element theme has
@@ -266,12 +295,12 @@ public sealed class CanvasPane
         if (!_dragging)
         {
             _dragging = true;
-            _dragX = _root.Margin.Left;
-            _dragY = _root.Margin.Top;
+            _dragX = _frame.Margin.Left;
+            _dragY = _frame.Margin.Top;
         }
         _dragX += dx;
         _dragY += dy;
-        _root.Margin = new Thickness(_dragX, _dragY, 0, 0);
+        _frame.Margin = new Thickness(_dragX, _dragY, 0, 0);
     }
 
     private void Drop()

@@ -76,6 +76,15 @@ Color MarkOf(Color plate, Color ink)
 #endif
 }
 
+Color PaneMarkOf(Color plate, Color ink)
+{
+#if NEGATIVE_INK || NEGATIVE_MIX20 || NEGATIVE_PLATE
+    return MarkOf(plate, ink);
+#else
+    return PageTheme.PaneMenuMark(plate, ink);
+#endif
+}
+
 bool QualifiesOf(double w, double h)
 {
 #if NEGATIVE_WIDE
@@ -290,7 +299,7 @@ var white = Color.FromArgb(255, 255, 255, 255);
 var grounds = new (string Class, Func<Color, (Color Plate, Color Ink)> Of)[]
 {
     ("shell", pg => (PageTheme.ShellPlate(PageTheme.IsDark), PageTheme.ShellInk(PageTheme.IsDark))),
-    ("panel", pg => (PageTheme.Panel, PageTheme.OnPanel)),
+    ("panel", pg => (PageTheme.PaneFill, PageTheme.PaneInk)),
     ("bars",  pg => (PagePlate.Of(pg, PagePlate.Full), PagePlate.Ink(pg))),
     ("accent", pg => (PageTheme.Accent, white)),
 };
@@ -310,9 +319,11 @@ foreach (var (cls, of) in grounds)
             PageTheme.SetGrounds(shell ?? pg, pg);
             var (plate, ink) = of(pg);
 #if NEGATIVE_SURFACE
-            var mark = cls == "shell" ? MarkOf(PageTheme.Surface, PageTheme.OnSurface) : MarkOf(plate, ink);   // the first round: keyed to Surface, judged on the plate the button stands on
+            var mark = cls == "shell" ? MarkOf(PageTheme.Surface, PageTheme.OnSurface)
+                     : cls == "panel" ? PaneMarkOf(plate, ink)
+                     : MarkOf(plate, ink);   // the first round: keyed to Surface, judged on the plate the button stands on
 #else
-            var mark = MarkOf(plate, ink);
+            var mark = cls == "panel" ? PaneMarkOf(plate, ink) : MarkOf(plate, ink);
 #endif
             if (cls == "shell") shellMarks.Add(Hex(mark));
             double ratio = Ratio(mark, plate);
@@ -353,6 +364,74 @@ foreach (bool dk in new[] { true, false })
         double r = Ratio(mk, p2); worstLo = Math.Min(worstLo, r); worstHi = Math.Max(worstHi, r);
     }
     Check(worstLo >= 1.2 && worstHi <= 1.8, $"{(dk ? "dark" : "light")} shell: the triangle {Hex(mk)} stays {worstLo:F2}..{worstHi:F2}:1 over a plate within 4 L* of {Hex(plate)} (gated 1.2..1.8)");
+}
+{
+    // §63 review fix: PageTheme.MenuMark(plate, ink) must stay BYTE-IDENTICAL to main (189b6f4)
+    // for the shell, accent and status-bar callers across all shipped papers and a plate sweep.
+    static Color MainMenuMark(Color plate, Color ink)
+    {
+        plate = PageTheme.WithAlpha(plate, 255);
+        double lp = PageTheme.Lightness(plate), li = PageTheme.Lightness(PageTheme.WithAlpha(ink, 255));
+        static Color Cool(Color m) => Color.FromArgb(255, (byte)Math.Max(0, m.R - 1), m.G, (byte)Math.Min(255, m.B + 1));
+        double mix = PageTheme.MenuMarkMixOf(plate);
+        var mark = Cool(PageTheme.WithLightness(plate, lp + (li - lp) * mix));
+        for (double t = mix + 0.01; t < 0.95 && PageTheme.Contrast(mark, plate) < 1.25; t += 0.01)
+            mark = Cool(PageTheme.WithLightness(plate, lp + (li - lp) * t));
+        return mark;
+    }
+
+    var defaultAccent = Color.FromArgb(255, 0xD9, 0x77, 0x57);
+    var bpGround = GroundOf(PaperKind.Blueprint);
+    var brGround = GroundOf(PaperKind.BrownPaper);
+    var accHex = Hex(PageTheme.MenuMark(defaultAccent, white));
+    var bpHex = Hex(PageTheme.MenuMark(PagePlate.Of(bpGround, PagePlate.Full), PagePlate.Ink(bpGround)));
+    var brHex = Hex(PageTheme.MenuMark(PagePlate.Of(brGround, PagePlate.Full), PagePlate.Ink(brGround)));
+    Check(accHex == "#F08C6C" && bpHex == "#4C97DC" && brHex == "#C18755",
+          $"non-pane MenuMark exact spot-checks match main: accent '+' {accHex} (#F08C6C), Blueprint bars {bpHex} (#4C97DC), Brown Paper bars {brHex} (#C18755)");
+
+    int callerPairs = 0, callerDiffs = 0;
+    string firstCallerDiff = "";
+    foreach (var (cls, of) in grounds)
+    {
+        if (cls == "panel") continue;
+        foreach (var (pname, pg) in papers)
+            foreach (var (tname, shell) in themeSources)
+            {
+                PageTheme.SetGrounds(shell ?? pg, pg);
+                var (plate, ink) = of(pg);
+                var got = PageTheme.MenuMark(plate, ink);
+                var exp = MainMenuMark(plate, ink);
+                callerPairs++;
+                if (!got.Equals(exp))
+                {
+                    if (callerDiffs == 0) firstCallerDiff = $"{cls}/{pname}/{tname}: got {Hex(got)} want {Hex(exp)}";
+                    callerDiffs++;
+                }
+            }
+    }
+    int sweepPairs = 0, sweepDiffs = 0;
+    string firstSweepDiff = "";
+    var sweepInks = new[] { PageTheme.ShellInk(true), PageTheme.ShellInk(false), white, PageTheme.InkOnLight, PageTheme.InkOnDark };
+    for (int r = 0; r < 256; r += 15)
+        for (int g = 0; g < 256; g += 15)
+            for (int b = 0; b < 256; b += 15)
+            {
+                var plate = Color.FromArgb(255, (byte)r, (byte)g, (byte)b);
+                foreach (var ink in sweepInks.Append(PagePlate.Ink(plate)))
+                {
+                    var got = PageTheme.MenuMark(plate, ink);
+                    var exp = MainMenuMark(plate, ink);
+                    sweepPairs++;
+                    if (!got.Equals(exp))
+                    {
+                        if (sweepDiffs == 0) firstSweepDiff = $"plate {Hex(plate)} ink {Hex(ink)}: got {Hex(got)} want {Hex(exp)}";
+                        sweepDiffs++;
+                    }
+                }
+            }
+    Check(callerDiffs == 0 && sweepDiffs == 0,
+          $"PageTheme.MenuMark is byte-identical to main across all {callerPairs} shell/bars/accent caller states and {sweepPairs:N0} swept (plate, ink) pairs",
+          callerDiffs > 0 ? firstCallerDiff : firstSweepDiff);
 }
 Console.WriteLine("  reported, not gated: the 'accent' row assumes the stock accent button's white ink on PageTheme.Accent (#D97757 by default); WinUI's");
 Console.WriteLine("  AccentButtonStyle also picks a darker accent shade in a light theme and a lighter one in a dark theme, which the screen run can see.");
@@ -468,8 +547,8 @@ Console.WriteLine("  code-built sites:");
                             "PageTheme.MenuMark(PagePlate.Of(PageGround(), PagePlate.Full), BarInk())", "if (underline)");
     Check(ok4, "ChromeBars.Slot draws the triangle on the PLATE, after the glyph, coloured by PageTheme.MenuMark over the page-keyed plate and ink", why4);
     Check(Count(bars, "menu: true") == 2, "ChromeBars has exactly 2 'menu: true' call sites (the AI button, and BarMenuButton which builds Import)", $"found {Count(bars, "menu: true")}");
-    var (ok5, why5) = PinIn(settings, "private UIElement BuildArtboard()", "more.Flyout = flyout;", "MenuMark.Attach(more, () => (PageTheme.Panel, PageTheme.OnPanel));", "chips.Children.Add(more);");
-    Check(ok5, "SettingsWindow: the page-size ellipsis is marked on Panel / OnPanel", why5);
+    var (ok5, why5) = PinIn(settings, "private UIElement BuildArtboard()", "more.Flyout = flyout;", "MenuMark.Attach(more, () => (PageTheme.PaneFill, PageTheme.PaneInk), onPane: true);", "chips.Children.Add(more);");
+    Check(ok5, "SettingsWindow: the page-size ellipsis is marked on PaneFill / PaneInk via onPane: true (PageTheme.PaneMenuMark)", why5);
 }
 
 // 4e. every `.Flyout =` assignment and every ShowAt in the source is known
@@ -552,14 +631,14 @@ Console.WriteLine("  the run, a deletion or a rewording fails it. A pin proves n
             "private static Polygon Triangle(double leg)",
             new[] { "var tri = new Polygon { IsHitTestVisible = false, Width = leg, Height = leg };" }),
         ("Attach puts it bottom-right with the model's inset, collapsed until the first Fit",
-            "public static bool Attach(Button b, Func<(Color Plate, Color Ink)> grounds)",
+            "public static bool Attach(Button b, Func<(Color Plate, Color Ink)> grounds, bool onPane = false)",
             new[] { "tri.HorizontalAlignment = HorizontalAlignment.Right; tri.VerticalAlignment = VerticalAlignment.Bottom; tri.Margin = new Thickness(0, 0, MenuMarkModel.Inset, MenuMarkModel.Inset); tri.Visibility = Visibility.Collapsed;" }),
         ("Attach waits for Loaded before it wraps (the styled padding is the one moved), and a second Attach only swaps the colour source",
-            "public static bool Attach(Button b, Func<(Color Plate, Color Ink)> grounds)",
-            new[] { "if (_marks.TryGetValue(b, out var again)) { again.Grounds = grounds; again.Tint(); return true; }", "if (b.IsLoaded) Wrap(b, mark);", "b.Loaded += once;" }),
-        ("the triangle is tinted by PageTheme.MenuMark over the plate and ink the button reports",
+            "public static bool Attach(Button b, Func<(Color Plate, Color Ink)> grounds, bool onPane = false)",
+            new[] { "if (_marks.TryGetValue(b, out var again)) { again.Grounds = grounds; again.OnPane = onPane; again.Tint(); return true; }", "if (b.IsLoaded) Wrap(b, mark);", "b.Loaded += once;" }),
+        ("the triangle is tinted by PageTheme.PaneMenuMark on panes and PageTheme.MenuMark everywhere else",
             "public void Tint()",
-            new[] { "var (plate, ink) = Grounds(); Shape.Fill = new SolidColorBrush(PageTheme.MenuMark(plate, ink));" }),
+            new[] { "var (plate, ink) = Grounds(); Shape.Fill = new SolidColorBrush(OnPane ? PageTheme.PaneMenuMark(plate, ink) : PageTheme.MenuMark(plate, ink));" }),
     };
     foreach (var (what, sig, needles) in wpins)
     {

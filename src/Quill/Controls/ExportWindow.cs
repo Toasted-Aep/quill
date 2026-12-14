@@ -221,6 +221,7 @@ public sealed class ExportWindow
     // =====================================================================
     private void Sync()
     {
+        using var scope = ChromeUi.PaneInk();
         var def = Find(_fmt);
 
         // ---- format row -------------------------------------------------

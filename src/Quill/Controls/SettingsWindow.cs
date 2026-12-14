@@ -210,27 +210,23 @@ public sealed class SettingsWindow
     //
     // Re-keying the three accessors re-keys ~60 call sites in this file at once,
     // which is the reason the shorthands exist.
-    private static Color Ink => PageTheme.OnPanel;
-    private static Color Muted => PageTheme.OnPanelMuted;
+    private static Color Ink => PageTheme.PaneInk;
+    private static Color Muted => PageTheme.PaneMuted;
     // Orchestrator default 7 (2026-10-07, owner may overrule): every CAPTION in Settings is words someone has
-    // to read, so it takes §59.3's caption colour (4.5:1 on the panel on every paper and app theme), not
-    // OnPanelMuted, which measures 3.03:1 on Blueprint under a dark app theme.
+    // to read, so it takes §59.3/§63's pane caption colour (4.5:1 on the pane on every paper and app theme).
     // OWNER RULING 2026-10-19 (default 7 finished): the FIELD TAGS beside inputs and every OFF STATE (a chip, an
     // icon, a sub-tab, a circle's label) are words and marks someone has to read too, so they take the same 4.5:1
-    // (OffInk = OnPanelCaption) on every paper and app theme. Muted is left for what is DISABLED, which is exempt.
-    private static Color CaptionInk => PageTheme.OnPanelCaption;
-    private static Color OffInk => PageTheme.OnPanelCaption;
-    private static Color Line => PageTheme.PanelOutline;
+    // (OffInk = PaneCaption) on every paper and app theme. Muted is left for what is DISABLED, which is exempt.
+    private static Color CaptionInk => PageTheme.PaneCaption;
+    private static Color OffInk => PageTheme.PaneCaption;
+    private static Color Line => PageTheme.PaneRule;
     private static Color Accent => PageTheme.Accent;
-    private static Color PanelFill => PageTheme.Panel;
+    private static Color PanelFill => PageTheme.PaneFill;
 
-    /// <summary>One step off the panel, for a selected chip. §3.1 says
-    /// "SurfaceAlt", but SurfaceAlt carries the SHELL's hue while this window is
-    /// built on the PAGE-derived panel (§27) — so the faithful reading is a
-    /// panel-relative step of the same size, not a shell-tinted chip on a
-    /// page-tinted panel. It mixes toward Ink, which is now OnPanel, so the step
-    /// is always toward whatever actually reads on this panel.</summary>
-    private static Color PanelAlt => Mix(PanelFill, Ink, 0.10);
+    /// <summary>One step off the pane, for a selected chip. Derived from
+    /// <see cref="PageTheme.PaneWash(byte)"/> so <see cref="Ink"/> keeps
+    /// 4.5:1 over the selected chip on mid-tone papers too.</summary>
+    private static Color PanelAlt => PageTheme.Over(PageTheme.PaneWash(26), PanelFill);
 
     private static Color Mix(Color a, Color b, double t) => Color.FromArgb(
         255,
@@ -1032,9 +1028,9 @@ public sealed class SettingsWindow
         var root = new Grid
         {
             Background = B(PanelFill),
-            // §27: PanelIsDark, not IsDark. The Background on the line above is
-            // the panel's; asking IsDark asks the shell.
-            RequestedTheme = PageTheme.PanelIsDark ? ElementTheme.Dark : ElementTheme.Light,
+            // §63: PaneIsDark, not IsDark. The Background on the line above is
+            // the pane's; asking IsDark asks the shell.
+            RequestedTheme = PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light,
         };
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(PreviewH) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1924,7 +1920,7 @@ public sealed class SettingsWindow
         more.Flyout = flyout;
         // §60.8: a square button that opens a dropdown carries the menu triangle,
         // on the panel it stands on (38 x 32 here: square as the model reads it)
-        MenuMark.Attach(more, () => (PageTheme.Panel, PageTheme.OnPanel));
+        MenuMark.Attach(more, () => (PageTheme.PaneFill, PageTheme.PaneInk), onPane: true);
         chips.Children.Add(more);
         box.Children.Add(HRow(chips, "artboard"));
 
@@ -2248,7 +2244,7 @@ public sealed class SettingsWindow
                   "fingers that both start on the dial instead. Touch mode makes it 10% larger again."
                 : "Resize the dial. Only takes effect with Wheel chosen above - Bar has no dial to " +
                   "resize, so this does nothing until you switch.");
-            note.Foreground = B(PageTheme.OnPanelCaption);
+            note.Foreground = B(PageTheme.PaneCaption);
             box.Children.Add(note);
             var readout = Label(percent + "%");
             box.Children.Add(readout);
@@ -2298,7 +2294,7 @@ public sealed class SettingsWindow
             box.Children.Add(Spacer(4));
             box.Children.Add(SubHead(Loc.T("Settings.DialHold.Header")));
             var holdNote = Caption(Loc.T("Settings.DialHold.Desc"));
-            holdNote.Foreground = B(PageTheme.OnPanelCaption);
+            holdNote.Foreground = B(PageTheme.PaneCaption);
             box.Children.Add(holdNote);
 
             var holdLabel = Label(holdMs + " ms");
@@ -2637,7 +2633,7 @@ public sealed class SettingsWindow
             // a white page's panel is). PanelLink moves the accent along L* only
             // until it clears 4.5:1 on the panel and on the link's own hover
             // fill; tools/PanelProof section 13 gates it.
-            Foreground = B(PageTheme.PanelLink),
+            Foreground = B(PageTheme.PaneLink),
             FontWeight = _restoreArmed ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
         };
         link.Content = text;
@@ -2665,7 +2661,7 @@ public sealed class SettingsWindow
         var caption = Caption("This also turns Touch draw off — afterwards only the pen marks the page, and a mouse drag will not.");
         // §59.3: a warning about a one-way door is read, not skimmed, so it is
         // held to the TEXT floor (4.5:1) rather than to OnPanelMuted's 3.63:1.
-        caption.Foreground = B(PageTheme.OnPanelCaption);
+        caption.Foreground = B(PageTheme.PaneCaption);
         caption.TextAlignment = TextAlignment.Center;
         caption.HorizontalAlignment = HorizontalAlignment.Center;
 
@@ -3407,7 +3403,7 @@ public sealed class SettingsWindow
         // side. It was right whenever the two agreed and silently wrong whenever
         // they did not — a dark-pinned shell over white paper gave every TextBox
         // in Settings dark-theme brushes on a light grey panel.
-        border.RequestedTheme = PageTheme.PanelIsDark ? ElementTheme.Dark : ElementTheme.Light;
+        border.RequestedTheme = PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light;
         return border;
     }
 

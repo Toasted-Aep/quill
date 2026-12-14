@@ -710,12 +710,12 @@ Console.WriteLine();
 // both app themes x every accent preset. Negative control: -p:Negative=SETTINGS.
 static (Color Ground, Color Link, Color Hover, Color Caption) RestoreColours()
 {
-    var panel = PageTheme.Panel;
-    var hover = PageTheme.HoverOver(panel, PageTheme.OnPanel);
+    var panel = PageTheme.PaneFill;
+    var hover = PageTheme.HoverOver(panel, PageTheme.PaneInk);
 #if NEGATIVE_SETTINGS
-    return (panel, PageTheme.Accent, hover, PageTheme.Over(PageTheme.OnPanelMuted, panel));
+    return (panel, PageTheme.Accent, hover, PageTheme.Over(PageTheme.WithAlpha(PageTheme.PaneInk, 143), panel));
 #else
-    return (panel, PageTheme.PanelLink, hover, PageTheme.Over(PageTheme.OnPanelCaption, panel));
+    return (panel, PageTheme.PaneLink, hover, PageTheme.Over(PageTheme.PaneCaption, panel));
 #endif
 }
 #if NEGATIVE_SETTINGS
@@ -804,11 +804,11 @@ bool pinsFailed = false;
                "PaintStatusLine();")),
         ("the constructor repaints the line on PageTheme.Changed",
             In(cs, "public MainWindow()", "PageTheme.Changed += () => DispatcherQueue.TryEnqueue(PaintStatusLine);")),
-        ("BuildRestoreRow inks the link from PanelLink and the caption from OnPanelCaption",
+        ("BuildRestoreRow inks the link from PaneLink and the caption from PaneCaption",
             In(settings, "private FrameworkElement BuildRestoreRow()",
-               "Foreground = B(PageTheme.PanelLink),",
+               "Foreground = B(PageTheme.PaneLink),",
                "link.Content = text;",
-               "caption.Foreground = B(PageTheme.OnPanelCaption);",
+               "caption.Foreground = B(PageTheme.PaneCaption);",
                "col.Children.Add(link); col.Children.Add(caption); return col;")),
         ("BuildWorkspace adds the Restore row",
             In(settings, "private FrameworkElement BuildWorkspace()", "stack.Children.Add(BuildRestoreRow());")),
@@ -888,18 +888,20 @@ string worstPaneRowAt = "", worstPaneCaptionAt = "", worstPaneChipAt = "", worst
             PageTheme.SetGrounds(shell ?? pg, pg);
             var (fill, ink, caption, _, dark) = PaneColours();
             bool opaque = fill.A == 255;
-            bool isPanel = fill.R == PageTheme.Panel.R && fill.G == PageTheme.Panel.G && fill.B == PageTheme.Panel.B;
+            var expectedPane = PagePlate.Pane(pg);
+            bool isPanel = fill.R == PageTheme.PaneGround.R && fill.G == PageTheme.PaneGround.G && fill.B == PageTheme.PaneGround.B
+                           && fill.R == expectedPane.R && fill.G == expectedPane.G && fill.B == expectedPane.B;
             // What the words stand on: the plate over the page, and over the
             // darkest and lightest thing drawn on the page under the pane.
             var grounds = new[] { pg, drawnDark, drawnLight }.Select(u => Over(fill, u)).ToArray();
             double Worst(Color mark) => grounds.Min(g => Ratio(Over(mark, g), g));
             double rRow = Worst(ink);
             double rCap = Worst(caption);
-            // A selected chip: its label on the ink's 0x24 wash (ChromeUi.Chip),
-            // and any chip under the pointer (the button's hover fill).
+            // A selected chip: its label on ChromeUi.Wash(0x24) inside the pane
+            // scope (PageTheme.PaneWash(0x24)), and any chip under the pointer.
             double rChip = grounds.Min(g =>
             {
-                var sel = Over(PageTheme.WithAlpha(ink, 0x24), g);
+                var sel = Over(PageTheme.PaneWash(ink, g, 0x24, PageTheme.TextFloor), g);
                 return Math.Min(Ratio(ink, sel), Ratio(ink, PageTheme.HoverOver(g, ink)));
             });
             double rLink = 99; string linkAcc = "";
@@ -965,10 +967,12 @@ Console.WriteLine("  grounds per row: the plate over the page, over #000000 and 
     (bool Ok, string Why) Absent(string code, string member, params string[] needles) => QuillProof.SourcePins.AbsentIn(code, member, needles);
     var pins = new (string What, (bool Ok, string Why) R)[]
     {
-        ("CanvasPane.Repaint paints the plate from PaneFill, in the pane scope, and themes the stock controls from PaneIsDark",
+        ("CanvasPane.Repaint paints the plate from PaneFill, outlines with PaneRule, syncs PaneShadow, and themes the stock controls from PaneIsDark",
             In(pane, "public void Repaint()",
                "using var _ = ChromeUi.PaneInk();",
                "_root.Background = new SolidColorBrush(PageTheme.PaneFill);",
+               "_outline.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);",
+               "PaneShadow.Sync(_shadow);",
                "_root.RequestedTheme = PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light;")),
         ("CanvasPane assigns its plate's Background exactly once (an ADDED clear or repaint is caught)",
             (QuillProof.SourcePins.Count(pane, "_root.Background") == 1, "")),
@@ -976,10 +980,11 @@ Console.WriteLine("  grounds per row: the plate over the page, over #000000 and 
             In(pane, "public void Rebuild()", "using (ChromeUi.PaneInk())", "_slot.Child = _build();")),
         ("CanvasPane.Repaint and Rebuild name neither the old page scope nor PageIsDark",
             (Absent(pane, "public void Repaint()", "PageInk", "PageIsDark").Ok && Absent(pane, "public void Rebuild()", "PageInk").Ok, "")),
-        ("ChromeUi's Ink / Dim / Hairline / IsDark read the pane tokens inside the pane scope",
+        ("ChromeUi's Ink / Dim / Hairline / Wash / IsDark read the pane tokens inside the pane scope",
             (QuillProof.SourcePins.Count(ui, "public static Color Ink => OnPane ? PageTheme.PaneInk : PageTheme.OnSurface;") == 1
              && QuillProof.SourcePins.Count(ui, "public static Color Dim => OnPane ? PageTheme.PaneCaption : PageTheme.OnSurfaceMuted;") == 1
              && QuillProof.SourcePins.Count(ui, "public static Color Hairline => OnPane ? PageTheme.PaneRule : PageTheme.Outline;") == 1
+             && QuillProof.SourcePins.Count(ui, "public static Color Wash(byte alpha) => OnPane ? PageTheme.PaneWash(alpha) : PageTheme.WithAlpha(Ink, alpha);") == 1
              && QuillProof.SourcePins.Count(ui, "public static bool IsDark => OnPane ? PageTheme.PaneIsDark : PageTheme.IsDark;") == 1, "")),
         ("BuildCommentsPanel sets no Opacity on any word (TODO 8.27)",
             Absent(bars, "private FrameworkElement BuildCommentsPanel()", ".Opacity =")),
@@ -1125,7 +1130,7 @@ Console.WriteLine($"  an accent that already clears 3:1 on the plate comes back 
     var pins = new (string What, (bool Ok, string Why) R)[]
     {
         ("PageTheme.PaneSliderRail is the pane ink's alpha walked to TrackTarget (the 3:1 floor plus 0.05) on the plate, composited; PaneSliderFill is the accent moved by LegibleOn to TrackTarget on the plate",
-            (Cnt(theme, "public static Color PaneSliderRail => Over(MutedWithFloor(OnPanel, PaneFill, 140, TrackTarget), PaneFill);") == 1
+            (Cnt(theme, "public static Color PaneSliderRail => Over(MutedWithFloor(PaneInk, PaneFill, 140, TrackTarget), PaneFill);") == 1
              && Cnt(theme, "public static Color PaneSliderFill => LegibleOn(Accent, TrackTarget, PaneFill);") == 1
              && Cnt(theme, "public const double TrackFloor = Quill.Controls.PagePlate.MarkFloor;") == 1
              && Cnt(theme, "public const double TrackTarget = TrackFloor + 0.05;") == 1, "")),
@@ -1147,6 +1152,320 @@ Console.WriteLine($"  an accent that already clears 3:1 on the plate comes back 
         Console.WriteLine($"    {(ok ? "PASS" : "FAIL")}  {what}{(ok || why.Length == 0 ? "" : "  :: " + why)}");
         if (!ok) sliderFailed = true;
     }
+}
+Console.WriteLine();
+
+// ---- 17. §63 (OWNER RULING, 2026-11-29): PANE COLOURS FOLLOW THE PAGE ----
+//
+// Supersedes §27 for FloatingWindow (Settings, Export, Brushes, Objects,
+// History) and CanvasPane (Layers, Precision, Comments), while leaving
+// PageTheme.Panel untouched for non-pane bars and pills (BottomMenu,
+// SelectionChrome, GridPointEditor, StatusPlate) and leaving ToolWheel, the
+// top glass bars and menus/flyouts unchanged.
+Console.WriteLine("== 17. §63 (owner ruling, 2026-11-29): pane colours follow the page, shadow on light pages, all pane inks on floor ==");
+bool paneColoursFailed = false;
+int sec17Checks = 0, sec17Passed = 0;
+void Check17(bool ok, string what, string? detail = null)
+{
+    sec17Checks++;
+    if (ok) { sec17Passed++; Console.WriteLine($"  PASS  {what}"); }
+    else { paneColoursFailed = true; Console.WriteLine($"  FAIL  {what}{(detail is { Length: > 0 } ? "  :: " + detail : "")}"); }
+}
+{
+    const double LitTextFloor = 4.5;
+    const double LitMarkFloor = 3.0;
+    const double LitTrackTarget = 3.05;
+
+    Check17(Math.Abs(PagePlate.PaneStep - 4.0) < 1e-9, $"PagePlate.PaneStep is the named 4.0 L* step ({PagePlate.PaneStep:F1})");
+
+    // 17a. Explicit endpoints: OLED black (#000000) and pure white (#FFFFFF).
+    var oledBlack = Color.FromArgb(255, 0x00, 0x00, 0x00);
+    var pureWhite = Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+    PageTheme.SetGrounds(Color.FromArgb(255, 0xF7, 0xF6, 0xF1), oledBlack);
+    Check17(PageTheme.PaneFill.Equals(oledBlack) && PagePlate.Pane(oledBlack).Equals(oledBlack),
+            "OLED black page (#000000) gives an exact #000000 pane", Hex(PageTheme.PaneFill));
+    Check17(!PageTheme.PaneHasShadow && !PagePlate.PaneShadow(oledBlack),
+            "OLED black page (#000000) has the pane shadow OFF");
+    Check17(!Over(PageTheme.PaneRule, oledBlack).Equals(oledBlack),
+            "OLED black pane keeps a visible PaneRule outline edge on #000000", Hex(Over(PageTheme.PaneRule, oledBlack)));
+
+    PageTheme.SetGrounds(Color.FromArgb(255, 0x0F, 0x0E, 0x10), pureWhite);
+    Check17(PageTheme.PaneFill.Equals(pureWhite) && PagePlate.Pane(pureWhite).Equals(pureWhite),
+            "Pure white page (#FFFFFF) gives an exact #FFFFFF pane", Hex(PageTheme.PaneFill));
+    Check17(PageTheme.PaneHasShadow && PagePlate.PaneShadow(pureWhite),
+            "Pure white page (#FFFFFF) has the pane shadow ON");
+
+    // Plain White paper (#FCFCFC) also clamps to #FFFFFF with shadow ON.
+    var plainWhite = GroundOf(PaperKind.PlainWhite);
+    PageTheme.SetGrounds(Color.FromArgb(255, 0x0F, 0x0E, 0x10), plainWhite);
+    Check17(PageTheme.PaneFill.Equals(pureWhite) && PageTheme.PaneHasShadow,
+            "Plain White paper (#FCFCFC) gives a #FFFFFF pane with the shadow ON", Hex(PageTheme.PaneFill));
+
+    // 17b. Table over the nine shipped papers + OLED black + pure white + default/pinned/base grounds.
+    Console.WriteLine();
+    Console.WriteLine("| page | page hex | page L* | pane hex | pane L* | dL* | shadow | PaneInk | text ratio | caption ratio | muted ratio | link worst | rail | fill | rule hex |");
+    Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+    var namedPages = papers.Select(p => (p.Name, Ground: GroundOf(p.Kind)))
+                           .Concat(extra)
+                           .Append(("pure white #FFFFFF", pureWhite))
+                           .ToArray();
+    bool namedAllOk = true;
+    string namedFailWhy = "";
+    foreach (var (name, pg) in namedPages)
+    {
+        Color? firstPane = null;
+        bool? firstShadow = null;
+        Color? firstInk = null;
+        foreach (var (sname, shell) in themeSources)
+        {
+            PageTheme.Accent = HexColor("#D97757");
+            PageTheme.SetGrounds(shell ?? pg, pg);
+            var pane = PageTheme.PaneFill;
+            bool sh = PageTheme.PaneHasShadow;
+            var ink = PageTheme.PaneInk;
+            var cap = Over(PageTheme.PaneCaption, pane);
+            var mut = Over(PageTheme.PaneMuted, pane);
+            var rule = Over(PageTheme.PaneRule, pane);
+            var rail = PageTheme.PaneSliderRail;
+            double lg = L(pg), lp = L(pane);
+            bool darkPage = lg < PagePlate.BaseSplit;
+
+            firstPane ??= pane;
+            firstShadow ??= sh;
+            firstInk ??= ink;
+            bool themeInv = pane.Equals(firstPane.Value) && sh == firstShadow.Value && ink.Equals(firstInk.Value);
+            bool dirOk = darkPage
+                ? (pg.Equals(oledBlack) ? pane.Equals(oledBlack) : lp < lg)
+                : (pg.Equals(pureWhite) ? pane.Equals(pureWhite) : lp > lg);
+            bool shadowOk = sh == !darkPage;
+            double rInk = Math.Min(Ratio(ink, pane), Ratio(ink, PageTheme.HoverOver(pane, ink)));
+            double rBand = Math.Min(
+                Ratio(ink, Over(PageTheme.PaneWash(0x24), pane)),
+                Math.Min(Ratio(ink, Over(PageTheme.PaneWash(26), pane)), Ratio(ink, Over(PageTheme.PaneWash(0x14), pane))));
+            double rCap = Ratio(cap, pane);
+            double rMut = Ratio(mut, pane);
+            double rRail = Ratio(rail, pane);
+            double rFillWorst = 99, rLinkWorst = 99;
+            foreach (var acc in accents)
+            {
+                PageTheme.Accent = HexColor(acc);
+                rFillWorst = Math.Min(rFillWorst, Ratio(PageTheme.PaneSliderFill, pane));
+                var lnk = PageTheme.PaneLink;
+                rLinkWorst = Math.Min(rLinkWorst, Math.Min(Ratio(lnk, pane), Ratio(lnk, PageTheme.HoverOver(pane, ink))));
+            }
+            PageTheme.Accent = HexColor("#D97757");
+            bool ruleOk = !rule.Equals(pane);
+            bool nonPaneKept = PageTheme.Panel.Equals(PagePlate.Panel(pg))
+                               && Math.Abs(L(PageTheme.Panel) - lg) >= PagePlate.PanelSeparation - 1e-6;
+            bool rowOk = pane.A == 255 && themeInv && dirOk && shadowOk && ruleOk && nonPaneKept
+                         && rInk >= LitTextFloor && rBand >= LitTextFloor && rCap >= LitTextFloor
+                         && rMut >= LitMarkFloor && rLinkWorst >= LitTextFloor
+                         && rRail >= LitTrackTarget - 1e-9 && rFillWorst >= LitTrackTarget - 1e-9;
+            if (!rowOk && namedAllOk)
+                namedFailWhy = $"{name} ({sname}): pane={Hex(pane)} dir={dirOk} sh={shadowOk} ink={rInk:F2} band={rBand:F2} cap={rCap:F2} mut={rMut:F2} link={rLinkWorst:F2} rail={rRail:F2} fill={rFillWorst:F2}";
+            if (!rowOk) namedAllOk = false;
+
+            if (shell != null && sname.StartsWith("dark"))
+            {
+                Console.WriteLine($"| {name} | `{Hex(pg)}` | {lg:F2} | `{Hex(pane)}` | {lp:F2} | {lp - lg:+0.00;-0.00;0.00} | {(sh ? "on" : "off")} | `{Hex(ink)}` | {Ratio(ink, pane):F2}:1 | {rCap:F2}:1 | {rMut:F2}:1 | {rLinkWorst:F2}:1 | {rRail:F2}:1 | {rFillWorst:F2}:1 | `{Hex(rule)}` |");
+            }
+        }
+    }
+    PageTheme.Accent = accentWas;
+    Console.WriteLine();
+    Check17(namedAllOk, "all 9 shipped papers + OLED black + pure white + default/pinned/base grounds (x 3 theme sources x 7 accents): direction, shadow, non-pane Panel preservation, and all ink/caption/muted/link/slider/wash/outline floors hold", namedFailWhy);
+
+    // 17c. Sweep of page colours across sRGB: 15-step lattice (5,832 colours, hits #000000 and #FFFFFF) x 7 accents,
+    // plus 5-step lattice (140,608 colours) for direction, shadow and ink floors.
+    int sweep15 = 0, bad15 = 0;
+    string firstBad15 = "";
+    double minInk15 = 99, minCap15 = 99, minMut15 = 99, minLink15 = 99, minRail15 = 99, minFill15 = 99;
+    var shellDark = Color.FromArgb(255, 0x0F, 0x0E, 0x10);
+    for (int r = 0; r < 256; r += 15)
+        for (int g = 0; g < 256; g += 15)
+            for (int b = 0; b < 256; b += 15)
+            {
+                sweep15++;
+                var pg = Color.FromArgb(255, (byte)r, (byte)g, (byte)b);
+                PageTheme.Accent = HexColor("#D97757");
+                PageTheme.SetGrounds(shellDark, pg);
+                var pane = PageTheme.PaneFill;
+                double lg = L(pg), lp = L(pane);
+                bool dark = lg < PagePlate.BaseSplit;
+                bool dirOk = dark
+                    ? (pg.Equals(oledBlack) ? pane.Equals(oledBlack) : lp < lg)
+                    : (pg.Equals(pureWhite) ? pane.Equals(pureWhite) : lp > lg);
+                bool shOk = PageTheme.PaneHasShadow == !dark;
+                var ink = PageTheme.PaneInk;
+                var hov = PageTheme.HoverOver(pane, ink);
+                double ri = Math.Min(Ratio(ink, pane), Ratio(ink, hov));
+                double rc = Ratio(Over(PageTheme.PaneCaption, pane), pane);
+                double rm = Ratio(Over(PageTheme.PaneMuted, pane), pane);
+                double rr = Ratio(PageTheme.PaneSliderRail, pane);
+                bool ruleOk = !Over(PageTheme.PaneRule, pane).Equals(pane);
+                minInk15 = Math.Min(minInk15, ri);
+                minCap15 = Math.Min(minCap15, rc);
+                minMut15 = Math.Min(minMut15, rm);
+                minRail15 = Math.Min(minRail15, rr);
+                double rf = 99, rl = 99;
+                foreach (var acc in accents)
+                {
+                    PageTheme.Accent = HexColor(acc);
+                    rf = Math.Min(rf, Ratio(PageTheme.PaneSliderFill, pane));
+                    var lnk = PageTheme.PaneLink;
+                    rl = Math.Min(rl, Math.Min(Ratio(lnk, pane), Ratio(lnk, hov)));
+                }
+                minFill15 = Math.Min(minFill15, rf);
+                minLink15 = Math.Min(minLink15, rl);
+                if (!dirOk || !shOk || !ruleOk || ri < LitTextFloor - 1e-9 || rc < LitTextFloor - 1e-9
+                    || rm < LitMarkFloor - 1e-9 || rl < LitTextFloor - 1e-9
+                    || rr < LitTrackTarget - 1e-9 || rf < LitTrackTarget - 1e-9)
+                {
+                    if (bad15 == 0) firstBad15 = $"{Hex(pg)}->pane {Hex(pane)} dir={dirOk} sh={shOk} ink={ri:F3} cap={rc:F3} mut={rm:F3} lnk={rl:F3} rail={rr:F3} fill={rf:F3}";
+                    bad15++;
+                }
+            }
+    PageTheme.Accent = accentWas;
+    Check17(bad15 == 0,
+            $"15-step sRGB page sweep ({sweep15:N0} pages x 7 accents = {sweep15 * accents.Length:N0} combinations): strict darker/lighter direction, shadow rule, and every floor hold (worst ink {minInk15:F2}:1, caption {minCap15:F2}:1, muted {minMut15:F2}:1, link {minLink15:F2}:1, rail {minRail15:F2}:1, fill {minFill15:F2}:1)",
+            firstBad15);
+
+    int sweep5 = 0, inv5 = 0;
+    for (int r = 0; r < 256; r += 5)
+        for (int g = 0; g < 256; g += 5)
+            for (int b = 0; b < 256; b += 5)
+            {
+                sweep5++;
+                var pg = Color.FromArgb(255, (byte)r, (byte)g, (byte)b);
+                var pane = PagePlate.Pane(pg);
+                double lg = L(pg), lp = L(pane);
+                bool dark = lg < PagePlate.BaseSplit;
+                if ((dark && lp > lg + 1e-9) || (!dark && lp < lg - 1e-9) || PagePlate.PaneShadow(pg) != !dark)
+                    inv5++;
+            }
+    Check17(inv5 == 0, $"5-step sRGB page sweep ({sweep5:N0} colours): 0 lightness inversions and 0 shadow-side mismatches");
+
+    // 17d. The 9-slice baked shadow (r = 16 FloatingWindow, r = 12 CanvasPane).
+    foreach (int rad in new[] { 16, 12 })
+    {
+        var (bgra, side, slice) = PagePlate.BakePaneShadow(rad);
+        int Alpha(int x, int y) => bgra[(y * side + x) * 4 + 3];
+        int mid = side / 2;
+        int outerMax = 0;
+        for (int i = 0; i < side; i++)
+        {
+            outerMax = Math.Max(outerMax, Math.Max(Alpha(i, 0), Alpha(i, side - 1)));
+            outerMax = Math.Max(outerMax, Math.Max(Alpha(0, i), Alpha(side - 1, i)));
+        }
+        int top1 = Alpha(mid, PagePlate.PaneShadowBleed - 1);
+        int side1 = Alpha(PagePlate.PaneShadowBleed - 1, mid);
+        int bot1 = Alpha(mid, side - PagePlate.PaneShadowBleed);
+        bool centreUniform = true;
+        for (int c = 1; c < PagePlate.PaneShadowCentre; c++)
+        {
+            if (Alpha(slice + c, side - PagePlate.PaneShadowBleed) != Alpha(slice, side - PagePlate.PaneShadowBleed)) centreUniform = false;
+            if (Alpha(PagePlate.PaneShadowBleed - 1, slice + c) != Alpha(PagePlate.PaneShadowBleed - 1, slice)) centreUniform = false;
+        }
+        Check17(outerMax == 0 && bot1 > side1 && side1 > top1 && top1 > 0 && bot1 >= 15 && bot1 <= 32 && centreUniform,
+                $"baked 9-slice shadow (r={rad}, {side}x{side}, slice={slice}): outer border 0, downward offset (bot {bot1} > side {side1} > top {top1} > 0), uniform stretch strip");
+    }
+
+    var emptyRect = PagePlate.PaneShadowRect(0, 0, 320, 0);
+    var liveRect = PagePlate.PaneShadowRect(14, 60, 516, 724);
+    Check17(emptyRect == (0, 0, 0, 0)
+            && liveRect == (14 - PagePlate.PaneShadowBleed, 60 - PagePlate.PaneShadowBleed,
+                            516 + 2 * PagePlate.PaneShadowBleed, 724 + 2 * PagePlate.PaneShadowBleed),
+            "PagePlate.PaneShadowRect returns zero size before layout and exact bleed-inflated bounds once measured");
+
+    // 17e. Source pins: touched panes vs untouched bars/dial, plus measure/popup/shadow safety.
+    string Raw(string rel) => File.ReadAllText(FindUp(rel) ?? throw new FileNotFoundException(rel));
+    string CodeOf(string rel) => QuillProof.SourcePins.Code(Raw(rel));
+    (bool Ok, string Why) In(string code, string member, params string[] inOrder) => QuillProof.SourcePins.PinIn(code, member, inOrder);
+    (bool Ok, string Why) Absent(string code, string member, params string[] needles) => QuillProof.SourcePins.AbsentIn(code, member, needles);
+    int Cnt(string code, string needle) => QuillProof.SourcePins.Count(code, needle);
+
+    var fw = CodeOf(Path.Combine("src", "Quill", "Controls", "FloatingWindow.cs"));
+    var cp = CodeOf(Path.Combine("src", "Quill", "Controls", "CanvasPane.cs"));
+    var ps = CodeOf(Path.Combine("src", "Quill", "Controls", "PaneShadow.cs"));
+    var sw = CodeOf(Path.Combine("src", "Quill", "Controls", "SettingsWindow.cs"));
+    var bw = CodeOf(Path.Combine("src", "Quill", "Controls", "BrushesWindow.cs"));
+    var ew = CodeOf(Path.Combine("src", "Quill", "Controls", "ExportWindow.cs"));
+    var ow = CodeOf(Path.Combine("src", "Quill", "Controls", "ObjectsWindow.cs"));
+    var bm = CodeOf(Path.Combine("src", "Quill", "Controls", "BottomMenu.cs"));
+    var sc = CodeOf(Path.Combine("src", "Quill", "Controls", "SelectionChrome.cs"));
+    var gp = CodeOf(Path.Combine("src", "Quill", "Controls", "GridPointEditor.cs"));
+    var tw = CodeOf(Path.Combine("src", "Quill", "Controls", "ToolWheel.cs"));
+
+    Check17(In(fw, "private void PaintPanel()",
+               "_panel.Background = new SolidColorBrush(PageTheme.PaneFill);",
+               "_panel.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);",
+               "SyncShadow();",
+               "_title.Foreground = new SolidColorBrush(PageTheme.PaneInk);",
+               "_tabRow.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);").Ok
+            && Absent(fw, "private void PaintPanel()", "PageTheme.Panel", "PageTheme.OnPanel", "PageTheme.PanelOutline", "PaneShadow.Sync").Ok
+            && Cnt(fw, "GlassEdgeBrush") == 0,
+            "FloatingWindow.PaintPanel paints PaneFill, PaneRule outline, SyncShadow, and PaneInk (no Panel or GlassEdgeBrush left)");
+
+    Check17(In(fw, "private FloatingWindow(Panel host, double width, double height)",
+               "_panel = new Border { Width = width, Height = height, MinWidth = MinW, MinHeight = MinH, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(Radius), BorderThickness = new Thickness(PanelBorder), };",
+               "_shadow = PaneShadow.Create((int)Radius);",
+               "_shadowHost = PaneShadow.CreateHost(_shadow);",
+               "Canvas.SetZIndex(_shadowHost, ShadowZIndex);",
+               "_host.Children.Add(_shadowHost);",
+               "_popup = new Popup { Child = _panel, ShouldConstrainToRootBounds = false, };",
+               "_popup.Opened += (_, _) => SyncShadow();",
+               "_popup.Closed += (_, _) => SyncShadow();",
+               "_panel.SizeChanged += (_, _) => SyncShadow();",
+               "_panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncShadow());").Ok
+            && In(fw, "private void ApplyGeometry()",
+                  "_panel.Width = w; _panel.Height = h; _popup.HorizontalOffset = org.X + left; _popup.VerticalOffset = org.Y + top; SyncShadow();").Ok
+            && In(fw, "private void SyncShadow()",
+                  "if (_host.ActualWidth <= 0 || _host.ActualHeight <= 0 || ShadowRect is not { Width: > 0, Height: > 0 } b)",
+                  "_shadow.Visibility = Visibility.Collapsed;",
+                  "PaneShadow.Place(_shadow, b.X, b.Y, b.Width, b.Height);",
+                  "PaneShadow.Sync(_shadow);").Ok
+            && In(fw, "public void Hide()", "_popup.IsOpen = false;", "SyncShadow();").Ok
+            && Cnt(fw, "_popupRoot") == 0 && Cnt(fw, "ShadowBleed") == 0,
+            "FloatingWindow popup Child is _panel itself (exact panel size, zero bleed margin), and _shadow lives in _host as a non-hit-testable Canvas child synced from Bounds");
+
+    Check17(In(fw, "private void ShowTab(int index, double? scrollTo = null)",
+               "using (ChromeUi.PaneInk())",
+               "content = _tabs[index].Build();").Ok
+            && In(ew, "private void Sync()", "using var scope = ChromeUi.PaneInk();").Ok,
+            "FloatingWindow.ShowTab and ExportWindow.Sync build inside ChromeUi.PaneInk() so Export, Objects and History take PaneInk/PaneCaption/PaneRule");
+
+    Check17(In(ps, "public static Canvas CreateHost(Image shadow)",
+               "Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Children = { shadow },").Ok
+            && In(ps, "public static Image Create(int cornerRadius)",
+                  "Width = 0, Height = 0, NineGrid = new Thickness(slice), Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed,").Ok
+            && In(ps, "public static void Sync(Image shadow)",
+                  "if (!PageTheme.PaneHasShadow || shadow.Width <= 0 || shadow.Height <= 0)",
+                  "shadow.Visibility = Visibility.Collapsed;").Ok
+            && Cnt(ps, "NineGrid = new Thickness(slice)") == 1
+            && Cnt(ps, "HorizontalAlignment.Stretch") == 0 && Cnt(ps, "VerticalAlignment.Stretch") == 0
+            && Cnt(ps, "IsHitTestVisible = true") == 0 && Cnt(ps, "IsHitTestVisible = false") == 2
+            && In(cp, "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",
+                  "_shadow = PaneShadow.Create((int)PlateRadius);",
+                  "var shadowHost = PaneShadow.CreateHost(_shadow);",
+                  "_root.SizeChanged +=",
+                  "PaneShadow.Place(_shadow, 0, 0, e.NewSize.Width, e.NewSize.Height);",
+                  "Children = { shadowHost, _root },").Ok
+            && Absent(cp, "public CanvasPane(Panel host, PanelLayout layout, string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width = 300)",
+                      "Children = { _shadow, _root }").Ok,
+            "PaneShadow and CanvasPane never place an unsized Stretch.Fill Image in a measuring parent: _shadow has explicit Width/Height (Left/Top, IsHitTestVisible = false) inside a 0x0 Canvas");
+
+    Check17(Cnt(sw, "PageTheme.Panel") == 0 && Cnt(sw, "PageTheme.OnPanel") == 0
+            && Cnt(bw, "PageTheme.Panel") == 0 && Cnt(bw, "PageTheme.OnPanel") == 0 && Cnt(bw, "PageTheme.SurfaceAlt") == 0
+            && Cnt(ow, "PageTheme.Ground") == 0,
+            "SettingsWindow, BrushesWindow and ObjectsWindow have zero leftover PageTheme.Panel/OnPanel/SurfaceAlt/Ground references");
+
+    Check17(Cnt(bm, "new SolidColorBrush(PageTheme.Panel)") == 2
+            && Cnt(sc, "new SolidColorBrush(PageTheme.Panel)") == 1
+            && Cnt(gp, "new SolidColorBrush(PageTheme.Panel)") == 2
+            && Cnt(tw, "Shadow") == 0 && Cnt(tw, "PaneShadow") == 0,
+            "non-pane surfaces (BottomMenu, SelectionChrome, GridPointEditor) stay on PageTheme.Panel and ToolWheel keeps zero shadow");
+
+    Console.WriteLine($"  section 17 checks: {sec17Passed}/{sec17Checks} passed");
 }
 Console.WriteLine();
 
@@ -1210,12 +1529,19 @@ if (sliderFailed)
     Console.Error.WriteLine("PanelProof FAILED: a pane slider's track is under 3.05:1 on the plate, or a §59.44 pin broke - see section 16.");
     return 1;
 }
+if (paneColoursFailed)
+{
+    Console.WriteLine("  FAIL: a §63 pane-colour, shadow, ink-floor or wiring check failed - see section 17.");
+    Console.Error.WriteLine("PanelProof FAILED: a §63 pane-colour, shadow, ink-floor or wiring check failed - see section 17.");
+    return 1;
+}
 Console.WriteLine("  PASS: muted-on-panel clears the 3:1 floor on all nine shipped papers.");
 Console.WriteLine("  PASS: the status line's text and action clear 4.5:1 on all nine shipped papers, both app themes and Page, every accent preset.");
 Console.WriteLine("  PASS: Restore Default Settings' link and caption clear 4.5:1 on the Settings panel, same sweep.");
 Console.WriteLine("  PASS: the §59 call sites still name their tokens inside the members that use them (a pin, not a wiring proof).");
 Console.WriteLine("  PASS: the page-keyed ink and muted ink (section 10; SelectionChrome's guides, no longer the panes') clear the 3:1 floor on all nine shipped papers.");
-Console.WriteLine("  PASS: every pane stands on an opaque plate in the panel colour, and its rows, captions, chips and links clear 4.5:1 on it over anything drawn under it, on every shipped paper and the default page, both app themes and Page, every accent.");
+Console.WriteLine("  PASS: every pane stands on an opaque plate in the pane colour, and its rows, captions, chips and links clear 4.5:1 on it over anything drawn under it, on every shipped paper and the default page, both app themes and Page, every accent.");
 Console.WriteLine("  PASS: the text editor's ink clears the 3:1 floor on all nine shipped papers, and over the gamut.");
 Console.WriteLine("  PASS: both parts of a pane slider's track (empty and filled) clear 3.05:1 (the 3:1 floor plus 0.05) on the pane plate, on every shipped paper and the default page, both app themes and Page, every accent.");
+Console.WriteLine("  PASS: §63 pane colours follow the page (±4.0 L*, #000000 on black, #FFFFFF on white), light-page 9-slice shadow on and dark-page shadow off, and all pane inks clear their floors across all papers and the sRGB sweep.");
 return 0;

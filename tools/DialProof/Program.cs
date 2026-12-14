@@ -255,17 +255,17 @@ double PreviewSideOf(double scale)
 Color CaptionInkOf()
 {
 #if NEGATIVE_CAPTION
-    return PageTheme.OnPanelMuted;                              // the first round's Caption() helper
+    return PageTheme.WithAlpha(PageTheme.PaneInk, 143);         // unfloored muted alpha (2.60:1 on Blueprint)
 #else
-    return PageTheme.OnPanelCaption;
+    return PageTheme.PaneCaption;
 #endif
 }
 Color OffInkOf()
 {
 #if NEGATIVE_OFFINK
-    return PageTheme.OnPanelMuted;                              // the field tags and off states as they were (3.03:1 on Blueprint)
+    return PageTheme.WithAlpha(PageTheme.PaneInk, 143);         // unfloored muted alpha (2.60:1 on Blueprint)
 #else
-    return PageTheme.OnPanelCaption;                            // = SettingsWindow.OffInk
+    return PageTheme.PaneCaption;                               // = SettingsWindow.OffInk
 #endif
 }
 double PlusOf(Color pg)
@@ -1336,7 +1336,7 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
         {
             PageTheme.Accent = Color.FromArgb(255, 0xD9, 0x77, 0x57);
             PageTheme.SetGrounds(shellOpt ?? pg, pg);
-            var plate = Over(PageTheme.WithAlpha(PageTheme.Panel, 255), pg);
+            var plate = Over(PageTheme.PaneFill, pg);
 #if NEGATIVE_SETTINGS
             // the stock WinUI Slider on a light/dark plate: a mid grey rail, the system accent filled
             var rail = Over(Color.FromArgb(255, 0x8A, 0x8A, 0x8A), plate);
@@ -1346,7 +1346,7 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
             var fill = Over(PageTheme.PaneSliderFill, plate);
 #endif
             double rr = Ratio(rail, plate), rf = Ratio(fill, plate);
-            double ri = Ratio(Over(PageTheme.OnPanel, plate), plate);
+            double ri = Ratio(Over(PageTheme.PaneInk, plate), plate);
             double rc = Ratio(Over(CaptionInkOf(), plate), plate);
             double ro = Ratio(Over(OffInkOf(), plate), plate);
             if (ro < worstOff) { worstOff = ro; atOff = $"{name}, {sname}"; }
@@ -1360,15 +1360,15 @@ Console.WriteLine("== 4c. SETTINGS' DIAL-SIZE SLIDER ON THE PANEL PLATE: its tra
     Check(worstRail >= PageTheme.TrackTarget - 1e-9, $"the empty track is at least {PageTheme.TrackTarget}:1 on the plate on every paper and app theme", $"{worstRail:F3}:1 at {atRail}");
     Check(worstFill >= PageTheme.TrackTarget - 1e-9, $"the filled track and thumb are at least {PageTheme.TrackTarget}:1 on the plate", $"{worstFill:F3}:1 at {atFill}");
     Check(worstInk >= PageTheme.TextFloor, $"the label (the percentage) and the section words are at least {PageTheme.TextFloor}:1", $"{worstInk:F3}:1 at {atInk}");
-    Check(worstCap >= TextGate, $"every caption in Settings (the Caption() helper and Adopt's caption role: PageTheme.OnPanelCaption, §59.3's rule; orchestrator default 7, accepted by the owner 2026-10-19) is at least {TextGate}:1 (a literal) on the panel on every paper and app theme", $"{worstCap:F3}:1 at {atCap}");
-    Check(worstOff >= TextGate, $"OWNER RULING 2026-10-19: the field tags and every off state in Settings (OffInk = OnPanelCaption: a chip, an icon, a sub-tab, a circle's label) are at least {TextGate}:1 on the panel on every paper and app theme (worst {worstOff:F2}:1, {atOff}); they were OnPanelMuted, 3.03:1 on Blueprint", $"{worstOff:F3}:1 at {atOff}");
+    Check(worstCap >= TextGate, $"every caption in Settings (the Caption() helper and Adopt's caption role: PageTheme.PaneCaption, §59.3/§63's rule; orchestrator default 7, accepted by the owner 2026-10-19) is at least {TextGate}:1 (a literal) on the pane on every paper and app theme", $"{worstCap:F3}:1 at {atCap}");
+    Check(worstOff >= TextGate, $"OWNER RULING 2026-10-19: the field tags and every off state in Settings (OffInk = PaneCaption: a chip, an icon, a sub-tab, a circle's label) are at least {TextGate}:1 on the pane on every paper and app theme (worst {worstOff:F2}:1, {atOff})", $"{worstOff:F3}:1 at {atOff}");
     double mutedWorst = 99; string mutedAt = "";
     foreach (var (name, pg) in papers)
         foreach (var (sname, shellOpt) in themeSources)
         {
             PageTheme.SetGrounds(shellOpt ?? pg, pg);
-            var plate = Over(PageTheme.WithAlpha(PageTheme.Panel, 255), pg);
-            double r = Ratio(Over(PageTheme.OnPanelMuted, plate), plate);
+            var plate = Over(PageTheme.PaneFill, pg);
+            double r = Ratio(Over(PageTheme.PaneMuted, plate), plate);
             if (r < mutedWorst) { mutedWorst = r; mutedAt = $"{name}, {sname}"; }
         }
     Console.WriteLine($"  weakest track {worstRail:F3}:1 ({atRail}); weakest filled part {worstFill:F3}:1 ({atFill}); Label ink {worstInk:F2}:1; this caption {worstCap:F2}:1 ({atCap})");
@@ -1976,8 +1976,8 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                   "Chip(\"Reset to 100%\", false, () => slider.Value = 100);",
                   "reset.IsEnabled = dialActive;",
                   "box.Children.Add(reset);")),
-        ("SettingsWindow's words on that slider: the heading and percentage are Settings' own (OnPanel), the caption is PageTheme.OnPanelCaption (§59.3)",
-            PinIn(settings, "private UIElement BuildToolSetup()", "var note = Caption(dialActive", "note.Foreground = B(PageTheme.OnPanelCaption);", "var readout = Label(percent + \"%\");")),
+        ("SettingsWindow's words on that slider: the heading and percentage are Settings' own (PaneInk), the caption is PageTheme.PaneCaption (§59.3/§63)",
+            PinIn(settings, "private UIElement BuildToolSetup()", "var note = Caption(dialActive", "note.Foreground = B(PageTheme.PaneCaption);", "var readout = Label(percent + \"%\");")),
         ("SettingsWindow answers a pinch by rebuilding Tool Setup, and never writes DialScale itself",
             (Count(settings, "_h.DialScaleChanged?.Invoke(_ => { if (IsOpen) Touch(\"Tool Setup\"); });") == 1
              && Count(settings, ".DialScale =") == 0, "")),
@@ -2194,17 +2194,17 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && PinIn(wheel, "private void DrawPreview(CanvasControl sender, CanvasDrawEventArgs args)", "double side = PreviewSide;", "var centre = new Vector2((float)side / 2, (float)side / 2);",
                       "Math.Clamp(er, 8, side / 2 - 12)", "float outer = (float)side / 2 - Edge;").Ok
              && Count(wheel, "PreviewBox") == 5, "the preview's box is the constant again somewhere (PreviewBox appears in the declaration, the construction (x2) and PreviewSide (x2) only)")),
-        ("every Settings caption is OnPanelCaption: the Caption() helper and Adopt's caption role; OnPanelMuted is left on exactly one text (a field tag)",
-            (PinIn(settings, "private static Color CaptionInk", "=> PageTheme.OnPanelCaption;").Ok
+        ("every Settings caption is PaneCaption: the Caption() helper and Adopt's caption role; PaneMuted is left on disabled controls only",
+            (PinIn(settings, "private static Color CaptionInk", "=> PageTheme.PaneCaption;").Ok
              && PinIn(settings, "private TextBlock Caption(string t) => new()", "FontSize = T(CaptionSize), Foreground = B(CaptionInk),").Ok
              && PinIn(settings, "private void Adopt(DependencyObject? node)", "t.Foreground = B(caption ? CaptionInk : Ink);").Ok
              && Count(settings, "Foreground = B(Muted)") == 0 && PinIn(settings, "private TextBlock FieldTag(string t) => new()", "Foreground = B(OffInk),").Ok,
-             "a caption or field tag is OnPanelMuted again")),
-        ("OWNER RULING 2026-10-19: OffInk is OnPanelCaption, and every off state in Settings (sub-tab, surface icons, eraser/mouse/finger cells, circle labels) is `on ? Ink : OffInk`; OnPanelMuted is left on the disabled things only (a disabled label, the disabled tap-and-hold marks, the toggle's off track)",
-            (PinIn(settings, "private static Color OffInk", "=> PageTheme.OnPanelCaption;").Ok
+             "a caption or field tag is Muted again")),
+        ("OWNER RULING 2026-10-19: OffInk is PaneCaption, and every off state in Settings (sub-tab, surface icons, eraser/mouse/finger cells, circle labels) is `on ? Ink : OffInk`; PaneMuted is left on the disabled things only (a disabled label, the disabled tap-and-hold marks, the toggle's off track)",
+            (PinIn(settings, "private static Color OffInk", "=> PageTheme.PaneCaption;").Ok
              && Count(settings, "? Ink : OffInk") == 8 && Count(settings, "? Ink : Muted") == 1
              && Count(settings, "Icons.Mark(glyph, Muted, 30") == 1 && Count(settings, "PageTheme.WithAlpha(Muted, 115)") == 1
-             && PinIn(settings, "private static Color Muted", "=> PageTheme.OnPanelMuted;").Ok,
+             && PinIn(settings, "private static Color Muted", "=> PageTheme.PaneMuted;").Ok,
              "an off state went back to Muted, or a disabled one to OffInk")),
         ("MarkR is the expression the harness measures with", (Count(wheel, "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;") == 1, "")),
         ("every PopOut in ToolWheel's code is a known use: the geometry constants, the pop, the initial shield, and ONLY the scaled DialReach calls for anything that is a size on screen",

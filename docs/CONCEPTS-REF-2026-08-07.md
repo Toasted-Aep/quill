@@ -6998,6 +6998,17 @@ Bearings clockwise from 3 o'clock, clock-face reading in brackets:
 
 ### 27 Panels follow the page — 2026-09-04
 
+> **SUPERSEDED FOR PANES BY §63 (owner ruling, 2026-11-29, branch `ag/pane-colours`).**
+> Floating panels (`FloatingWindow`: Settings, Export, Brushes, Objects, History)
+> and canvas panes (`CanvasPane`: Layers, Precision, Comments) no longer mix toward
+> `DarkBase` / `LightBase` or hold `PanelSeparation` (10 L\*) off the page; they take
+> `PagePlate.Pane` / `PageTheme.PaneGround` (`±4.0` L\* further from `BaseSplit` in the
+> page's own hue, clamped to `0..100`, so `#000000` gives `#000000` and `#FFFFFF`
+> gives `#FFFFFF`), with `PaneRule` on every page and a slight soft 9-slice shadow
+> on light pages only. `PagePlate.Panel` and `PageTheme.Panel` below remain in force
+> for non-pane bars and pills (`BottomMenu`, `SelectionChrome`, `GridPointEditor`,
+> `StatusPlate`).
+
 > **NOTHING IN THIS SECTION WAS SEEN ON SCREEN.** The user was at the machine and
 > the run was code-only: no launch, no injected input, no capture. Everything
 > below is arithmetic from `tools/PanelProof`, which links the shipping source,
@@ -15277,6 +15288,8 @@ counts, and a capture.
 
 ### 59.27 Panes on a solid plate in the panel colour (TODO 8.21, 8.27) — round 3 part B, 2026-09-28
 
+*(Ground colour and shadow updated by the owner's ruling of 2026-11-29, §63: panes keep an opaque plate, `PaneInk` scope and `PlateInsetX`, but `PageTheme.PaneFill` now comes from `PagePlate.Pane` — the page's own hue nudged `±4.0` L\* further from `BaseSplit`, clamped — with a 1 DIP `PaneRule` edge and a cached 9-slice drop shadow on light pages only.)*
+
 **The ruling.** The owner, in chat on 2026-09-28: "Panes get a solid panel
 colour: an opaque plate in the theme's panel colour behind Layers and every
 other pane; nothing on the page shows through." Screen run 27 had recorded
@@ -19469,3 +19482,72 @@ Round 6's `TextTrim.TrimLoadedCellTrailingParagraph` collapsed all empty-cell pa
 Both checks uncovered real defects and were fixed:
 - **Unfocused empty-cell drop:** `TextTrim.FlushBox` previously returned `NotRead` when `!reached && !touched` (no `GotFocus` on OLE drop) and `NotWritten` when `GotFocus` fired after drop (`baseline == droppedRtf`). Added `TextTrim.DocumentHasEmptyCellEdit` so non-empty live edits in an empty cell (`storyPlain.Length > 1`) are always saved while truly untouched empty cells stay `Rtf == ""`, plus `UIElement.DropEvent` and `!restoringColours` empty-cell `TextChanged` touch latches in `InkSurface.BuildTextUi` (`[E10.empty_drop]`).
 - **New empty row first-line fit at Lora 16:** Real `WinUIEdit.dll` measurement at `12 pt` (`16 DIP`, matching `RichEditBox.FontSize = 16`) with `1.25x` line spacing showed `23.0 DIP` (Lora/Georgia on host), `25.6 DIP` (Google Fonts Lora TTF metrics `1280/1000 * 16 * 1.25`), and `26.0 DIP` (Segoe UI fallback) against only `20.0 DIP` inner space under `16 * 1.25 + 22 = 42.0 DIP`. Updated `TableOps.CellLineHeightFactor` from `1.25` to `1.65` (`NewRowHeight(16) = 48.40 DIP`, `26.40 DIP` inner height; still floor-less and linear with `fontSize`, keeping saved tables untouched; `[E10.lora16.fit]`).
+
+## 65 Pane colours follow the page — owner ruling, 2026-11-29 (branch `ag/pane-colours`)
+
+### 65.1 The owner's ruling (2026-11-29, binding; supersedes §27 for panes)
+
+The owner's words, verbatim (2026-11-29):
+
+> "Floating panels (like settings, export...): I want you to make the background colour darker, this gray is too light, if the page is oled dark make the pane oled dark too, and so on, if the page background is of dark colour make the panes background darker, and vice versa if the page is lighter in colour, in light backgrounds make the pane have a slight shadow to differentiate the pane from the page."
+
+**What this supersedes.** Under §27 (`PagePlate.Panel`, `PanelT = 0.30`, `PanelSeparation = 10.0` L\*), panels mixed three tenths of the page toward neutral `DarkBase` (`#4B4B4B`, L\* 31.89) or `LightBase` (`#B4B4B4`, L\* 73.31) and clamped at least 10 L\* away from the page: an OLED black `#000000` page gave a lifted `#3A3A3A` grey slab, Darkprint `#262B31` gave `#444648`, and Plain White `#FCFCFC` gave a grey `#CACACA` slab. For **panes** (`FloatingWindow` and `CanvasPane`), §27's neutral-grey mix and 10 L\* separation floor are **superseded** by this ruling. `PagePlate.Panel` and `PageTheme.Panel` stay untouched for non-pane bars and pills (`BottomMenu`, `SelectionChrome`, `GridPointEditor`, `StatusPlate`), and the dial (`ToolWheel`), top glass bars, and menus/flyouts are untouched.
+
+### 65.2 What changed
+
+1. **The pane ground (`PagePlate.Pane`, `PageTheme.PaneGround`, `PageTheme.PaneFill`).**
+   - `PagePlate.PaneStep = 4.0` (named CIE L\* step).
+   - `PagePlate.Pane(Color ground)` takes the page's own CIELAB hue and chroma (`a*`, `b*`) and nudges lightness further from `PagePlate.BaseSplit` (`L* = 50.0`) via `PageTheme.WithLightness(ground, Math.Clamp(want, 0, 100))`:
+     - Dark page (`L* < 50`): `want = L* - 4.0`, clamped to `0`. OLED black (`#000000`, `L* = 0`) clamps to `#000000`; Darkprint (`#262B31`, `L* = 17.28`) moves darker to `#1E2328` (`L* = 13.42`).
+     - Light page (`L* >= 50`): `want = L* + 4.0`, clamped to `100`. Pure white (`#FFFFFF`) and Plain White (`#FCFCFC`, `L* = 98.96`) clamp to `#FFFFFF`; warm and tinted papers (`Crumpled` `#F0ECE3` -> `#FCF7EE`, `Heavyweight` `#E9E4D9` -> `#F4EFE4`, `Blueprint` `#2E80C2` -> `#3D8ACD`, `Brown Paper` `#A9713F` -> `#B47B49`) step lighter in their own hue.
+   - `PageTheme.Apply` computes `PaneGround`, `PaneHasShadow`, `PaneInk`, and `PaneIsDark` alongside `Panel` and fires `PageTheme.Changed`, so open floating windows (`FloatingWindow.OnGroundChanged` -> `PaintPanel` + `RefreshContent`) and canvas panes (`ChromeBars.Refresh` -> `CanvasPane.RefreshIfOpen` / `Repaint`) update live on every page turn or theme change.
+
+2. **The thin pane edge (`PageTheme.PaneRule`) and zero-pan-cost light-page shadow (`PaneShadow`, `PagePlate.BakePaneShadow`).**
+   - **Edge on every page:** `FloatingWindow` (`_panel.BorderBrush`) and `CanvasPane` (`_outline`, a 1 DIP inset-cancelled `Border` that leaves `PlateInsetX` and outer width/height unchanged) draw `PageTheme.PaneRule` (`WithAlpha(PaneInk, 36)`). On OLED black (`#000000` pane on `#000000` page), `PaneRule` composites to `#222222`, preserving a crisp hairline edge with no drop shadow; `FloatingWindow` no longer falls back to the static light-white `GlassEdgeBrush`.
+   - **Light-page shadow (`L* >= 50` only; off on dark pages):** Instead of `ThemeShadow` (whose receiver over the Win2D swap chain re-evaluates during composition changes) or a live XAML/Composition blur, `PagePlate.BakePaneShadow(cornerRadius)` bakes a 4x4-supersampled rounded-rectangle caster (`PaneShadowCasterAlpha = 34`, `PaneShadowBlurSigma = 5.5` DIP, `PaneShadowOffsetY = 3.0` DIP downward, `PaneShadowBleed = 22` DIP, `PaneShadowCentre = 4` DIP) **once per corner radius** (`r = 16` -> `124 x 124` for `FloatingWindow`, `r = 12` -> `116 x 116` for `CanvasPane`) into a static cached `WriteableBitmap`, stretched by WinUI's native `Image.NineGrid` (`PaneShadow.Create` / `PaneShadow.Sync`, `IsHitTestVisible = false`). To DirectComposition it is one static cached 9-grid texture quad with zero per-frame blur or swap-chain receiver work while panning or zooming, and `Visibility.Collapsed` on every dark page (`!PageTheme.PaneHasShadow`).
+   - **Popup and pane framing (hardened in Round 2):** `FloatingWindow` keeps its `Popup.Child` equal to `_panel` itself (exact panel size on all pages, zero bleed margin on the windowed `Popup` HWND) and draws its light-page shadow as a non-hit-testable (`IsHitTestVisible = false`) in-tree `Image` inside a `0 x 0` `Canvas` (`PaneShadow.CreateHost`) in `_host` (`CanvasArea`) directly under the popup, synced from the panel's host-space rectangle (`ShadowRect`; `Bounds` itself is unchanged from `main`) on open, close, move, resize, visibility/minimise, page change, and theme change (clipping cleanly at the main window's edge if the window is dragged partly outside). `CanvasPane` hosts `_shadow` inside a `0 x 0` `Canvas` (`PaneShadow.CreateHost`) and sizes it explicitly (`Left/Top`, `plate + 2 * PaneShadowBleed`) from `_root.SizeChanged` so `_frame`'s measured height always equals `_root`'s height whether the shadow is on or off.
+
+3. **Pane legibility floors and split-pair fixes.**
+   - `PageTheme.PaneInk` starts from `PagePlate.PanelInk(PaneGround)` and runs `LegibleOn(..., TextFloor = 4.5, PaneGround, HoverOver(PaneGround, hoverPole))`, guaranteeing `>= 4.5:1` at rest and under pointer-over hover on every ground across the sRGB cube.
+   - `PageTheme.PaneCaption` (`MutedWithFloor` at `4.5:1`), `PageTheme.PaneMuted` (`MutedWithFloor` at `MarkFloor = 3.0:1`), `PageTheme.PaneLink` (`LegibleOn` at `4.5:1` rest and hover), `PageTheme.PaneSliderRail` (`MutedWithFloor` on `PaneInk`/`PaneFill` at `TrackTarget = 3.05:1`), and `PageTheme.PaneSliderFill` (`LegibleOn` on `PaneFill` at `3.05:1`) are all resolved directly against `PaneFill`.
+   - `PageTheme.PaneWash(byte)` steps translucent chip/band washes down on mid-tone plates (`Blueprint` `#3D8ACD`, `Brown Paper` `#B47B49`) only as far as needed to hold `PaneInk` at `>= 4.5:1` (without this, a `0x24` selected-chip wash dropped to `3.99:1` on Blueprint and `4.09:1` on Brown Paper).
+   - `PageTheme.MenuMark(plate, ink)` stays byte-identical to `main` (`WithLightness`, preserving shell, accent `#F08C6C`, and bar `#4C97DC` / `#C18755` colours), while `PageTheme.PaneMenuMark(plate, ink)` (`MenuMark.Attach(..., onPane: true)` for Settings' page-size ellipsis) interpolates CIELAB `(L*, a*, b*)` between the pane plate and ink so dark marks on saturated light panes (`Blueprint` `#3D8ACD`) never exceed the plate's own RGB spread.
+   - Tenant split-pair fixes caught during the audit: `FloatingWindow.ShowTab` and `ExportWindow.Sync` now wrap content builds in `ChromeUi.PaneInk()` (previously `ExportWindow`, `ObjectsWindow`, and `HistoryWindow` pulled shell-keyed `PageTheme.OnSurface` under manual dark/light themes); `SettingsWindow` and `BrushesWindow` re-key all `Panel`/`OnPanel` shorthands to `Pane*` tokens and replace `BrushesWindow`'s shell-keyed `PageTheme.SurfaceAlt` bands with `BandFill`; `ObjectsWindow.BandFor` reads `PageTheme.PageGround` instead of shell `PageTheme.Ground`, inks tile labels to `4.5:1` on `band`, and replaces faded `0.55`/`0.45` opacities with `ChromeUi.Dim` / `PageTheme.PaneMuted`; `HistoryWindow` replaces faded `0.45` depth opacity with `ChromeUi.Dim`; `ChromeUi.CircleOption` uses `Dim` (`PaneCaption`, `>= 4.5:1`) on panes instead of `0.66` opacity.
+
+### 65.3 Surfaces touched and surfaces left untouched
+
+- **Touched (every floating panel and canvas pane):**
+  - `FloatingWindow` (`src/Quill/Controls/FloatingWindow.cs`) and all five floating-window surfaces: `SettingsWindow`, `ExportWindow`, `BrushesWindow`, `ObjectsWindow`, `HistoryWindow`.
+  - `CanvasPane` (`src/Quill/Controls/CanvasPane.cs`) and all three canvas panes built in `ChromeBars`: `Layers`, `Precision`, `Comments`.
+  - Shared pane plumbing: `PagePlate.cs`, `PageTheme.cs`, `PaneShadow.cs`, `ChromeUi.cs` (`OnPane` branch only).
+- **Left untouched (look unchanged):**
+  - The radial dial (`ToolWheel.cs`, `DialRing.cs`) — keeps the page's exact face colour and **zero** drop shadow.
+  - Top glass bars (`ChromeBars.cs` / `ChromeUi.GlassPanel`, `MainWindow.xaml` chrome) and side pen tray (`MainWindow.PenTray.cs`).
+  - Menus, flyouts, and popovers (`App.xaml` `FlyoutPresenter` / `MenuFlyoutPresenter`, `MeasurementMenu.cs`, `ValuePopover.cs`, `ColorWheel.cs`).
+  - Non-pane bars and pills that stay on `PageTheme.Panel` / `OnPanel` / `PanelOutline` / `PanelIsDark`: `BottomMenu.cs`, `SelectionChrome.cs`, `GridPointEditor.cs`, and `PageTheme.StatusPlate`.
+
+### 65.4 Measured on the nine shipped papers and OLED black
+
+Measured by `tools/PanelProof` Section 17 (linking the shipping `PagePlate.cs`, `PageTheme.cs`, and `ChromeUi.cs`; identical across Dark, Light, and Page app theme sources):
+
+| Paper | Page | Page L\* | Pane | Pane L\* | Shadow | PaneInk | Pane text contrast |
+|---|---|---|---|---|---|---|---|
+| Plain White | `#FCFCFC` | 98.96 | `#FFFFFF` | 100.00 | on | `#141414` | 18.42:1 |
+| Transparent | `#F2F2F2` | 95.49 | `#FEFEFE` | 99.65 | on | `#141414` | 18.27:1 |
+| Crumpled | `#F0ECE3` | 93.48 | `#FCF7EE` | 97.39 | on | `#141414` | 17.26:1 |
+| Lightweight | `#F5F3EE` | 95.87 | `#FFFFF9` | 99.85 | on | `#141414` | 18.36:1 |
+| Heavyweight | `#E9E4D9` | 90.70 | `#F4EFE4` | 94.55 | on | `#141414` | 16.07:1 |
+| Rippled | `#F3F0E8` | 94.82 | `#FFFCF3` | 98.97 | on | `#141414` | 17.96:1 |
+| Blueprint | `#2E80C2` | 51.74 | `#3D8ACD` | 55.66 | on | `#121312` | 5.07:1 |
+| Brown Paper | `#A9713F` | 52.51 | `#B47B49` | 56.44 | on | `#141414` | 5.15:1 |
+| Darkprint | `#262B31` | 17.28 | `#1E2328` | 13.42 | off | `#F2F2F2` | 14.14:1 |
+| OLED Black | `#000000` | 0.00 | `#000000` | 0.00 | off | `#F2F2F2` | 18.76:1 |
+
+**Gamut sweeps and harness gate:**
+- `PanelProof` Section 17 also sweeps `5,832` page colours (`15`-step sRGB lattice including `#000000` and `#FFFFFF`) x `7` accents (`40,824` combinations: worst `PaneInk` `4.51:1`, `PaneCaption` `4.50:1`, `PaneMuted` `3.00:1`, `PaneLink` `4.50:1`, `PaneSliderRail` `3.05:1`, `PaneSliderFill` `3.05:1`) and `140,608` page colours (`5`-step sRGB lattice: `0` lightness inversions, `0` shadow-side mismatches), plus pixel-level checks on the `r = 16` (`124 x 124`) and `r = 12` (`116 x 116`) baked 9-slice shadows (`outerMax == 0`, `bot 23 > side 16 > top 11 > 0`, uniform 9-slice stretch strips) and source pins.
+- `Quill.csproj` Debug and Release (`-p:Platform=x64 --no-incremental`): `0` warnings, `0` errors; all `30` `tools/` projects build (`0` errors).
+- Required harnesses: `PanelProof` (`49` PASS lines, `17/17` in Section 17), `PlacementProof` (`49` PASS lines), `DialProof` (`211` PASS lines), `PaperProof` (`5` PASS lines, `ALL THRESHOLDS MET`), `LocProof` (`101/101` checks passed), plus `MenuMarkProof` (`104` PASS lines). No mutation testing (per rule).
+
+### 65.5 Limits (needs the screen)
+
+`Quill.exe` was not launched in this code-and-harness build. What is proved headlessly is the colour and contrast arithmetic across all papers and the sRGB sweeps, byte-identity of `PageTheme.MenuMark` to `main` across shell/accent/bar callers and a plate sweep, the exact pixel values of `BakePaneShadow` and `PaneShadowRect`, and source pins on the call sites, `0 x 0` `Canvas` shadow hosting, and panel-sized `Popup`. What requires the owner's maximized screen check: seeing the live `Image.NineGrid` shadow strength and offset on Plain White and tinted papers (if a floating window is dragged partly outside the main window, its in-tree shadow clips cleanly at `CanvasArea`'s edge), seeing the `#000000` pane with its `PaneRule` hairline and no shadow on an OLED black page, and confirming smooth panning frame rate with floating panels and canvas panes open.

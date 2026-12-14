@@ -244,8 +244,7 @@ public sealed class ObjectsWindow
         {
             Text = pack.Items.Length == 1 ? "1 object" : $"{pack.Items.Length} objects",
             FontSize = 11,
-            Opacity = 0.55,
-            Foreground = new SolidColorBrush(ChromeUi.Ink),
+            Foreground = new SolidColorBrush(ChromeUi.Dim),
         });
         head.Children.Add(title);
 
@@ -280,8 +279,9 @@ public sealed class ObjectsWindow
 
         // The tinted band the strip sits on: a hair of contrast against the
         // window's own plate, never a card.
+        var band = BandFor(_h.ActivePen?.Invoke());
         var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Padding = new Thickness(6, 6, 6, 6) };
-        foreach (var o in items) strip.Children.Add(ObjectTile(o));
+        foreach (var o in items) strip.Children.Add(ObjectTile(o, band));
 
         // §10.5 item 24 — "the Objects library glitches when scrolled sideways".
         // Two causes, both in this one construction: a bare ScrollViewer nested
@@ -307,7 +307,7 @@ public sealed class ObjectsWindow
         box.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(BandFor(_h.ActivePen?.Invoke())),
+            Background = new SolidColorBrush(band),
             BorderThickness = new Thickness(1),
             BorderBrush = new SolidColorBrush(ChromeUi.Hairline),
             Child = scroller,
@@ -325,7 +325,7 @@ public sealed class ObjectsWindow
     /// against the near-black-on-near-black case that prompted it.</para></summary>
     private static Color BandFor(PenPreset? pen)
     {
-        var ground = PageTheme.Ground;
+        var ground = PageTheme.PageGround;
         if (pen == null) return ground;
         var ink = ColorUtil.Parse(pen.Color);
         if (Contrast(ink, ground) >= 1.7) return ground;
@@ -345,7 +345,7 @@ public sealed class ObjectsWindow
 
     /// <summary>One object: its own geometry drawn at tile size, its name under
     /// it, and a tap that places it.</summary>
-    private FrameworkElement ObjectTile(Obj o)
+    private FrameworkElement ObjectTile(Obj o, Color band)
     {
         var art = Preview(o, _h.ActivePen?.Invoke());
         var cell = new Grid
@@ -362,14 +362,14 @@ public sealed class ObjectsWindow
             Background = new SolidColorBrush(Colors.Transparent),
         };
         stack.Children.Add(cell);
+        var tileInk = PageTheme.LegibleOn(PagePlate.PanelInk(band), PageTheme.TextFloor, band);
         stack.Children.Add(new TextBlock
         {
             Text = o.Name,
             FontSize = 9.5,
-            Opacity = 0.7,
             TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = new SolidColorBrush(ChromeUi.Ink),
+            Foreground = new SolidColorBrush(tileInk),
         });
         ToolTipService.SetToolTip(stack, "Place a " + o.Name.ToLowerInvariant() + " on the page");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(stack, o.Name);
@@ -454,8 +454,7 @@ public sealed class ObjectsWindow
     {
         var art = on
             ? Icons.Filled(geometry, ChromeUi.Accent, 17)
-            : Icons.Stroked(geometry, ChromeUi.Ink, 17, 1.3);
-        if (art != null && !on) art.Opacity = 0.45;
+            : Icons.Stroked(geometry, PageTheme.PaneMuted, 17, 1.3);
         var b = new Button
         {
             Content = art,

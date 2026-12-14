@@ -190,9 +190,8 @@ public sealed class HistoryWindow
         {
             Text = depth.ToString(),
             FontSize = 11,
-            Opacity = 0.45,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = new SolidColorBrush(ChromeUi.Ink),
+            Foreground = new SolidColorBrush(ChromeUi.Dim),
         };
         grid.Children.Add(n);
 

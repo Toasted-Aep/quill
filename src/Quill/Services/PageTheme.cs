@@ -235,42 +235,81 @@ public static class PageTheme
     public static Color OnPanelCaption => MutedWithFloor(OnPanel, Panel, 143, TextFloor);
 
     // =====================================================================
-    // §59.27 (the owner's ruling, 2026-09-28: "Panes get a solid panel
-    // colour"). The canvas panes - Layers, Precision, Comments, every pane
-    // ChromeBars.MakePane builds - were BARE: no fill, their words inked with
-    // OnPage straight onto the paper, so the page's own ink ran through them
-    // (screen run 27 saw a seeded black bar hide the Z row's label) and on
-    // Blueprint and Brown Paper no chrome ink reaches 4.5:1 bare (§59.1). They
-    // now stand on an OPAQUE plate in the panel colour Settings, the mode bar
-    // and the status line already use, and every word on them is resolved
-    // against that plate and held to TextFloor. tools/PanelProof section 15.
+    // §59.27 (2026-09-28: "Panes get a solid panel colour") and §63 (owner
+    // ruling, 2026-11-29: "Pane colours follow the page", superseding §27
+    // for every floating panel and canvas pane).
+    //
+    // FloatingWindow (Settings, Export, Brushes, Objects, History) and
+    // CanvasPane (Layers, Precision, Comments) stand on PaneGround / PaneFill:
+    // the page's own colour nudged PagePlate.PaneStep (4 L*) away from
+    // BaseSplit (50), clamped to 0..100, with a slight soft shadow on light
+    // pages only (PaneHasShadow). Non-pane bars and pills (BottomMenu,
+    // SelectionChrome, GridPointEditor, StatusPlate) stay on Panel / OnPanel
+    // above so their look does not change. Every word and mark on a pane is
+    // resolved against PaneFill and held to its legibility floor.
     // =====================================================================
 
-    /// <summary>§59.27: a pane's plate - <see cref="Panel"/>, fully opaque, so
-    /// nothing drawn on the page shows through it.</summary>
-    public static Color PaneFill => WithAlpha(Panel, 255);
+    /// <summary>§63 (owner ruling, 2026-11-29): the ground of every floating
+    /// panel (<c>FloatingWindow</c>) and canvas pane (<c>CanvasPane</c>) -
+    /// <see cref="Quill.Controls.PagePlate.Pane(Color)"/> of
+    /// <see cref="PageGround"/>.</summary>
+    public static Color PaneGround { get; private set; }
 
-    /// <summary>§59.27: a pane's row text - headings, labels, switch labels,
-    /// chip labels, the title - resolved against <see cref="PaneFill"/> and held
-    /// to <see cref="TextFloor"/>.</summary>
-    public static Color PaneInk => LegibleOn(OnPanel, TextFloor, PaneFill);
+    /// <summary>§59.27/§63: a pane's opaque plate (<see cref="PaneGround"/> at
+    /// alpha 255), so nothing drawn on the page shows through it.</summary>
+    public static Color PaneFill => WithAlpha(PaneGround, 255);
 
-    /// <summary>§59.27: a pane's caption (and a disabled row's label) -
-    /// <see cref="OnPanelCaption"/>, which already clears
-    /// <see cref="TextFloor"/> on <see cref="Panel"/>.</summary>
-    public static Color PaneCaption => OnPanelCaption;
+    /// <summary>§63: whether floating panels and canvas panes cast a slight
+    /// soft shadow on the current page - true on light pages (<c>L* &gt;= 50</c>),
+    /// false on dark pages.</summary>
+    public static bool PaneHasShadow { get; private set; }
 
-    /// <summary>§59.27: a link on a pane - <see cref="PanelLink"/>, cleared on
-    /// the plate at rest and under the pointer. No pane draws one today; one
-    /// that does takes this.</summary>
-    public static Color PaneLink => PanelLink;
+    /// <summary>§59.27/§63: a pane's primary ink - headings, labels, switch
+    /// labels, chip labels, titles and corner marks - resolved against
+    /// <see cref="PaneFill"/> (and pointer-over hover) and held to
+    /// <see cref="TextFloor"/>.</summary>
+    public static Color PaneInk { get; private set; }
 
-    /// <summary>§59.27: hairlines on a pane.</summary>
-    public static Color PaneRule => PanelOutline;
+    /// <summary>§59.27/§63: a pane's caption and off-state text -
+    /// <see cref="PaneInk"/> muted from alpha 143 and walked only as far as
+    /// <see cref="TextFloor"/> requires on <see cref="PaneFill"/>.</summary>
+    public static Color PaneCaption => MutedWithFloor(PaneInk, PaneFill, 143, TextFloor);
 
-    /// <summary>§59.27: which side of the line the plate is on, for the stock
-    /// WinUI controls a pane hosts (the opacity and spacing Sliders).</summary>
-    public static bool PaneIsDark => PanelIsDark;
+    /// <summary>§63: secondary mark / disabled-adjacent muted ink on a pane -
+    /// <see cref="PaneInk"/> from alpha 143 held to
+    /// <see cref="Quill.Controls.PagePlate.MarkFloor"/> (3:1) on
+    /// <see cref="PaneFill"/>.</summary>
+    public static Color PaneMuted => MutedWithFloor(PaneInk, PaneFill, 143, Quill.Controls.PagePlate.MarkFloor);
+
+    /// <summary>§59.27/§63: a link on a pane - <see cref="Accent"/> held to
+    /// <see cref="TextFloor"/> on <see cref="PaneFill"/> at rest and under
+    /// pointer-over hover.</summary>
+    public static Color PaneLink => LegibleOn(Accent, TextFloor, PaneFill, HoverOver(PaneFill, PaneInk));
+
+    /// <summary>§59.27/§63: thin outline and hairlines on a pane - keeps a
+    /// visible edge even when an OLED black pane sits on an OLED black page.</summary>
+    public static Color PaneRule => WithAlpha(PaneInk, 36);
+
+    /// <summary>§59.27/§63: which side of the line <see cref="PaneFill"/> is on,
+    /// for the stock WinUI controls a pane hosts.</summary>
+    public static bool PaneIsDark { get; private set; }
+
+    /// <summary>§63: a translucent wash of <see cref="PaneInk"/> up to
+    /// <paramref name="maxAlpha"/> on <see cref="PaneFill"/>, stepped down on
+    /// mid-tone plates only as far as needed to keep <see cref="PaneInk"/> at
+    /// <see cref="TextFloor"/> over the washed chip or band.</summary>
+    public static Color PaneWash(byte maxAlpha) => PaneWash(PaneInk, PaneFill, maxAlpha, TextFloor);
+
+    /// <inheritdoc cref="PaneWash(byte)"/>
+    public static Color PaneWash(Color ink, Color ground, byte maxAlpha, double floor)
+    {
+        for (int a = maxAlpha; a > 0; a--)
+        {
+            var w = WithAlpha(ink, (byte)a);
+            if (Contrast(ink, Over(w, ground)) >= floor) return w;
+        }
+        return WithAlpha(ink, 0);
+    }
 
     // =====================================================================
     // §59.44 (round 6, screen run 29 E3): SLIDER TRACKS ON THE PANE PLATE.
@@ -304,7 +343,7 @@ public static class PageTheme
     /// alpha raised only as far as the plate needs to reach
     /// <see cref="TrackTarget"/> (<c>MutedWithFloor</c>), composited onto the
     /// plate so it is an opaque brush.</summary>
-    public static Color PaneSliderRail => Over(MutedWithFloor(OnPanel, PaneFill, 140, TrackTarget), PaneFill);
+    public static Color PaneSliderRail => Over(MutedWithFloor(PaneInk, PaneFill, 140, TrackTarget), PaneFill);
 
     /// <summary>§59.44: the FILLED part of a pane slider's track and its thumb -
     /// the user's accent, moved along L* only as far as it has to go to reach
@@ -362,27 +401,30 @@ public static class PageTheme
     /// section 3 measures every ground.</summary>
     public const double MenuMarkFloor = 1.25;
 
-    /// <summary>§60.8: THE ONE TOKEN FOR A MENU TRIANGLE, as a rule of the
-    /// button it sits on: the plate's own colour, its lightness moved
-    /// <see cref="MenuMarkMixOf"/> of the way to the ink's (16% on a dark plate,
-    /// 20% on a light one; further, only as far as it takes to reach
-    /// <see cref="MenuMarkFloor"/> against the plate), then one level cooler (red
-    /// down one, blue up one - "slightly cool").
+    /// <summary>§60.8: THE ONE TOKEN FOR A MENU TRIANGLE on the shell, accent
+    /// and page-keyed bars, as a rule of the button it sits on: the plate's own
+    /// colour, its lightness moved <see cref="MenuMarkMixOf"/> of the way to the
+    /// ink's (16% on a dark plate, 20% on a light one; further, only as far as
+    /// it takes to reach <see cref="MenuMarkFloor"/> against the plate) via
+    /// <see cref="WithLightness"/> (holding the plate's own CIELAB <c>a*/b*</c>),
+    /// then one level cooler (red down one, blue up one - "slightly cool").
     ///
-    /// <para>Hue and chroma are the PLATE's, carried through in CIELAB the way
-    /// every plate in this file is moved, so the mark can never be MORE
-    /// saturated than the button it sits on - on a grey plate it is a grey, on
-    /// Blueprint's panel it is a paler panel blue. It is deliberately NOT held
-    /// to a 3:1 floor: the owner's pictures are 1.59:1 and 1.42:1 against
-    /// their plates, and a mark that clears 3:1 would not be the quiet corner
-    /// cue the owner drew. What is gated is that it is neither lost
+    /// <para>Hue and chroma are the PLATE's (<see cref="WithLightness"/> keeps
+    /// <c>a*</c> and <c>b*</c> unchanged), so on a grey shell plate it is a cool
+    /// grey, on the accent button it keeps the accent's cast, and on the
+    /// page-keyed bars it keeps the bar's cast. (A pane button standing on a
+    /// full-chroma <see cref="PaneFill"/> such as Blueprint's <c>#3D8ACD</c>
+    /// uses <see cref="PaneMenuMark"/> instead so stepping <c>L*</c> downward
+    /// toward dark ink does not widen RGB spread past the plate's.) It is
+    /// deliberately NOT held to a 3:1 floor: the owner's pictures are 1.59:1 and
+    /// 1.42:1 against their plates, and a mark that clears 3:1 would not be the
+    /// quiet corner cue the owner drew. What is gated is that it is neither lost
     /// (<c>MenuMarkProof</c>: at least <see cref="MenuMarkFloor"/> on every
     /// plate) nor a second glyph (at most 2.5:1).</para>
     ///
     /// <para>The caller passes the plate and the ink the button is really drawn
-    /// with, so one rule is right on all three grounds the buttons stand on: the
-    /// shell (<see cref="Surface"/> / <see cref="OnSurface"/>), a floating panel
-    /// (<see cref="Panel"/> / <see cref="OnPanel"/>), and the page-keyed bars
+    /// with: the shell (<see cref="ShellPlate"/> / <see cref="ShellInk"/>), the
+    /// accent (<see cref="Accent"/> / white), and the page-keyed bars
     /// (<c>PagePlate.Of(ground, Full)</c> / <c>PagePlate.Ink(ground)</c>).</para></summary>
     public static Color MenuMark(Color plate, Color ink)
     {
@@ -393,6 +435,28 @@ public static class PageTheme
         var mark = Cool(WithLightness(plate, lp + (li - lp) * mix));
         for (double t = mix + 0.01; t < 0.95 && Contrast(mark, plate) < MenuMarkFloor; t += 0.01)
             mark = Cool(WithLightness(plate, lp + (li - lp) * t));
+        return mark;
+    }
+
+    /// <summary>§63: the menu triangle for a button standing on a pane
+    /// (<see cref="PaneFill"/> / <see cref="PaneInk"/>; Settings' page-size
+    /// ellipsis). Interpolates CIELAB <c>(L*, a*, b*)</c> toward the ink rather
+    /// than holding 100% of the plate's <c>(a*, b*)</c>, so stepping downward
+    /// toward dark ink on a saturated light pane (Blueprint <c>#3D8ACD</c>)
+    /// never widens RGB channel spread past the plate's own while leaving
+    /// <see cref="MenuMark"/> byte-identical to main for the shell, accent and
+    /// bars.</summary>
+    public static Color PaneMenuMark(Color plate, Color ink)
+    {
+        plate = WithAlpha(plate, 255);
+        var (lp, ap, bp) = ToLab(plate);
+        var (li, ai, bi) = ToLab(WithAlpha(ink, 255));
+        static Color Cool(Color m) => Color.FromArgb(255, (byte)Math.Max(0, m.R - 1), m.G, (byte)Math.Min(255, m.B + 1));
+        Color Step(double f) => Cool(FromLab(lp + (li - lp) * f, ap + (ai - ap) * f, bp + (bi - bp) * f));
+        double mix = MenuMarkMixOf(plate);
+        var mark = Step(mix);
+        for (double t = mix + 0.01; t < 0.95 && Contrast(mark, plate) < MenuMarkFloor; t += 0.01)
+            mark = Step(t);
         return mark;
     }
 
@@ -631,6 +695,17 @@ public static class PageTheme
         PanelIsDark = OnPanel.R == InkOnDark.R && OnPanel.G == InkOnDark.G && OnPanel.B == InkOnDark.B;
         OnPanelMuted = WithAlpha(OnPanel, 143);
         PanelOutline = WithAlpha(OnPanel, 36);
+        // §63 (owner ruling, 2026-11-29): floating panels (FloatingWindow) and
+        // canvas panes (CanvasPane) follow the page directly (±4 L* away from
+        // BaseSplit, clamped, with a soft shadow on light pages only), while
+        // Panel above stays unchanged for non-pane bars and pills.
+        PaneGround = Quill.Controls.PagePlate.Pane(PageGround);
+        PaneHasShadow = Quill.Controls.PagePlate.PaneShadow(PageGround);
+        var paneBase = Quill.Controls.PagePlate.PanelInk(PaneGround);
+        bool baseDark = paneBase.R == InkOnDark.R && paneBase.G == InkOnDark.G && paneBase.B == InkOnDark.B;
+        var hoverPole = baseDark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 0, 0, 0);
+        PaneInk = LegibleOn(paneBase, TextFloor, PaneGround, HoverOver(PaneGround, hoverPole));
+        PaneIsDark = Luminance(PaneInk) > Luminance(PaneGround);
         // 2.1: and the SAME THING AGAIN for a surface with no plate at all. The
         // bare canvas panes have no ground of their own by design, so the ground
         // their marks stand on is the paper - one more consumer of §0's rule, in
@@ -673,7 +748,8 @@ public static class PageTheme
         // ratio beside it is the corner circle's disc against the paper it is
         // drawn on - the number that collapsed to 1.021:1 on Darkprint before
         // this token existed, and the reason the token does.
-        $"pageSurface={Hex(PageSurface)} pageSurfaceRatio={Contrast(PageSurface, PageGround):F2}";
+        $"pageSurface={Hex(PageSurface)} pageSurfaceRatio={Contrast(PageSurface, PageGround):F2} " +
+        $"paneGround={Hex(PaneGround)} paneHasShadow={(PaneHasShadow ? 1 : 0)} paneInk={Hex(PaneInk)}";
 
     private static string Hex(Color c) => $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
 
