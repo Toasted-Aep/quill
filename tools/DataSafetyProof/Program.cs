@@ -3382,7 +3382,7 @@ Run("pins", () =>
               AskBefore(mvSec, "EnsureUnlockedAsync(owner)", "PickFromAsync(\"Move section to notebook\"") && AskBefore(mvPg, "EnsureUnlockedAsync(curNb)", "PickFromAsync(\"Move page to section\""));
         Check("structure round 10 (OWNER RULING 2026-11-19): the ask reuses the app's one unlock prompt - the helper finds the owner with ItemScope.OwnerNow and calls EnsureUnlockedAsync, whose prompt text is the old one (no new wording)",
               Count(main, "private async Task<bool> EnsureItemUnlockedAsync(object item)") == 1 && Count(main, "ItemScope.OwnerNow(_library, item)") == 1 && Count(main, "private async Task<bool> EnsureUnlockedAsync(Notebook nb)") == 1 &&
-              Count(main, " is locked\")") == 1 && Count(main, "PromptPasswordAsync(") == 4 /* the declaration + lock, unlock, ask */);
+              Count(main, "PromptPasswordAsync($\"\u201C{nb.Name}\u201D is locked\")") == 1 && Count(main, "PromptPasswordAsync(") == 4 /* the declaration + lock, unlock, ask */);
         Check("structure round 10 (round 9 review MINOR 1, 3, 8): the window reopens the player through TakeMachine.ReopensPlayerAfter (no reason test of its own), and the road takes the pages a delete moves from ItemScope.Within",
               Count(main, "if (TakeMachine.ReopensPlayerAfter(take.Reason, take.Page, _curPage))") == 1 && Count(main, "TakeMachine.ReopensPlayerAfter(") == 1 && Count(main, "take.Reason is StopReason") == 0 &&
               Count(main, "var within = ItemScope.Within(item);") == 1 && Count(main, "ItemScope.Within(") == 1 && Count(main, "!_library.Notebooks.Contains(nb) || LibraryStore.DeleteNotebook(_library, nb)") == 1);

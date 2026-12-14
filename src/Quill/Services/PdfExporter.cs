@@ -701,8 +701,8 @@ public static class PdfExporter
                 {
                     foreach (var (fRes, cps) in subChunks)
                     {
-                        bool needSynthBold = fRes?.Subset.IsSyntheticBold ?? (resolved?.IsSyntheticBold ?? false);
-                        bool needSynthItalic = fRes?.Subset.IsSyntheticItalic ?? (resolved?.IsSyntheticItalic ?? false);
+                        bool needSynthBold = fRes?.Subset.IsSyntheticBold ?? (resolved?.IsSyntheticBold ?? r.Bold);
+                        bool needSynthItalic = fRes?.Subset.IsSyntheticItalic ?? (resolved?.IsSyntheticItalic ?? r.Italic);
 
                         if (!tmSet || needSynthItalic != curOblique)
                         {
