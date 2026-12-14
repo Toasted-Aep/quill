@@ -52,6 +52,24 @@ public static class PenRenderVersion
         _ => "Normal"
     };
 
+    /// <summary>Resolves (Rv, Seed, ArcStart) for a live or committed stroke.
+    /// When pen-repair resumes an existing stroke, its own render version is kept
+    /// verbatim (so a resumed legacy Rv = 0 stroke never upgrades to stamped) and
+    /// any fragment <see cref="PenStroke.ArcStart"/> survives.</summary>
+    public static (int Rv, int Seed, float ArcStart) ResolveStrokeStampMeta(
+        PenType pen, PenStroke? resumed, int wetSeed)
+    {
+        if (resumed != null)
+        {
+            int rv = resumed.Rv;
+            if (rv <= 0) return (0, 0, 0f);
+            int seed = resumed.Seed != 0 ? resumed.Seed : wetSeed;
+            return (rv, seed, resumed.ArcStart);
+        }
+        int latest = LatestRv(pen);
+        return latest > 0 ? (latest, wetSeed, 0f) : (0, 0, 0f);
+    }
+
     public static float EvaluateStampedPressure(PenStroke s, float rawPr)
     {
         float pr = rawPr <= 0.01f ? 0.5f : rawPr;
@@ -922,8 +940,18 @@ public class Library
     public bool MotionBlur { get; set; }
     // Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision 2026-11-30):
     // Fast | Normal | High. Stored as a string so an unrecognised value degrades to
-    // Normal rather than making library.json undeserializable.
-    public string PenQuality { get; set; } = "Normal";
+    // Normal rather than making library.json undeserializable. Null / "Normal" is
+    // omitted on disk so pre-overhaul libraries round-trip byte-for-byte.
+    private string? _penQuality;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public string? PenQuality
+    {
+        get => _penQuality;
+        set => _penQuality = string.IsNullOrWhiteSpace(value) ||
+                             string.Equals(value, "Normal", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : value;
+    }
     // One-time seed record for Charcoal and Airbrush presets (CONCEPTS-REF 63),
     // written only when true so untouched pre-overhaul fixtures gain zero bytes.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

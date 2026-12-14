@@ -549,6 +549,12 @@ public sealed class InkSurface : UserControl
             if (reason == Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesReason.NewDevice)
             {
                 PaperTextures.Invalidate();
+                StampAtlas.Invalidate(_lastDevice);
+                _strokeCache.Clear();
+                _wetStamp.Dispose();
+                _inkCacheDirty = true;
+                try { _inkCache?.Dispose(); } catch { }
+                _inkCache = null;
                 // §58.10 ruling B: a device loss ends a live oil gesture. Its
                 // scratch targets belong to the LOST device, so they can be
                 // neither committed nor drawn: the brush is dropped (scratch
@@ -661,7 +667,9 @@ public sealed class InkSurface : UserControl
                 _inkCacheDirty = true;
                 needRepaint = true;
             }
-            if (_strokeCache.NeedsLodRefresh(ViewZoom))
+            CanvasDevice? curDev = null;
+            try { curDev = _canvas.Device; } catch { }
+            if (curDev != null && _strokeCache.NeedsLodRefresh(ViewZoom, curDev))
                 needRepaint = true;
             if (needRepaint)
                 _canvas.Invalidate();
@@ -743,7 +751,8 @@ public sealed class InkSurface : UserControl
         {
             if (s.Points.Count == 0) continue;
             s.GetBounds(out float a, out float b, out float c, out float d);
-            Inc(a, b); Inc(c, d);
+            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : 0f;
+            Inc(a - pad, b - pad); Inc(c + pad, d + pad);
         }
         foreach (var sh in _page.Shapes)
         {
@@ -945,6 +954,7 @@ public sealed class InkSurface : UserControl
         }
         catch { }
         _inkCacheDirty = true;   // fresh page, fresh ink cache (#43)
+        _strokeCache.Clear();
         _wetStamp.Reset();
         _gridDirty = true;       // fresh page, fresh spatial index
         UndoManager.Clear();
@@ -1301,6 +1311,7 @@ public sealed class InkSurface : UserControl
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it
         UndoManager.Undo(_page);
+        PruneStrokeCache();
         _gridDirty = true;
         ClearSelection();
         _activeShape = null; // don't leave a removed shape's selection box behind
@@ -1334,6 +1345,7 @@ public sealed class InkSurface : UserControl
         bool touchesText = act?.TouchesText ?? true;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         UndoManager.Redo(_page);
+        PruneStrokeCache();
         _gridDirty = true;
         ClearSelection();
         _activeShape = null;
@@ -2862,7 +2874,7 @@ public sealed class InkSurface : UserControl
                     }
                     if (!bounceDot)
                     {
-                        int rv = PenRenderVersion.LatestRv(Pen);
+                        var (rv, seed, arcStart) = PenRenderVersion.ResolveStrokeStampMeta(Pen, _resumedStroke, _wetSeed);
                         var stroke = new PenStroke
                         {
                             Pen = Pen,
@@ -2875,16 +2887,23 @@ public sealed class InkSurface : UserControl
                             // 18.9 seam 5: new ink lands on the ACTIVE layer.
                             LayerKey = ActiveLayerKey,
                             Rv = rv,
-                            Seed = rv > 0 ? _wetSeed : 0,
+                            Seed = seed,
+                            ArcStart = arcStart,
                         };
-                        _wetStamp.Reset();
-                        if (PenRenderVersion.UsesStampEngine(stroke))
-                            _strokeCache.WarmBake(_canvas, stroke, Veil(PenColor, !IsSubject(stroke)), _penQualityLevel, ViewZoom);
                         PushAction(new AddStrokeAction(stroke), _page);
                         changed = true;
                         _lastCommitted = stroke;
                         _lastCommitMs = Environment.TickCount64;
                         _lastCommitEnd = new Vector2(pts[^1].X, pts[^1].Y);
+                        try { _wetStamp.Reset(); } catch { }
+                        if (PenRenderVersion.UsesStampEngine(stroke))
+                        {
+                            try
+                            {
+                                _strokeCache.WarmBake(_canvas, stroke, Veil(PenColor, !IsSubject(stroke)), _penQualityLevel, ViewZoom);
+                            }
+                            catch { /* device loss during warm bake must never lose committed ink or wedge the gesture */ }
+                        }
                     }
                 }
                 break;
@@ -3697,6 +3716,7 @@ public sealed class InkSurface : UserControl
         if (_page == null) return;
         var s = _page.Strokes[index];
         _page.Strokes.RemoveAt(index);
+        _strokeCache.Remove(s.Id);
         _grid.Remove(s);
         _gridStrokeCount--;
     }
@@ -3704,8 +3724,22 @@ public sealed class InkSurface : UserControl
     private void RemoveStroke(PenStroke s)
     {
         if (_page == null || !_page.Strokes.Remove(s)) return;
+        _strokeCache.Remove(s.Id);
         _grid.Remove(s);
         _gridStrokeCount--;
+    }
+
+    private void PruneStrokeCache()
+    {
+        if (_strokeCache.EntryCount == 0) return;
+        if (_page == null || _page.Strokes.Count == 0)
+        {
+            _strokeCache.Clear();
+            return;
+        }
+        var live = new HashSet<Guid>(_page.Strokes.Count);
+        foreach (var s in _page.Strokes) live.Add(s.Id);
+        _strokeCache.Prune(live);
     }
 
     private void RemoveShapeAt(int index)
@@ -3723,6 +3757,8 @@ public sealed class InkSurface : UserControl
     private void PushAction(IPageAction action, NotePage page, bool alreadyDone = false)
     {
         UndoManager.Push(action, page, alreadyDone);
+        if (!alreadyDone && action is not AddStrokeAction)
+            PruneStrokeCache();
         _gridDirty = true;
     }
 
@@ -6011,6 +6047,10 @@ public sealed class InkSurface : UserControl
         int failed = 0, total = 0;
         Exception? first = null;
         _inCanvasDraw = !ExportChromeless;
+        if (_inCanvasDraw)
+            _strokeCache.BeginFrame(
+                IsViewMoving ? StrokeBitmapCache.PanBakeBudgetMs : StrokeBitmapCache.DefaultBakeBudgetMs,
+                IsViewMoving ? StrokeBitmapCache.PanMaxBakesPerFrame : StrokeBitmapCache.DefaultMaxBakesPerFrame);
         try
         {
             foreach (var region in args.InvalidatedRegions)
@@ -6035,6 +6075,8 @@ public sealed class InkSurface : UserControl
         {
             _inCanvasDraw = false;
         }
+        if (_strokeCache.HasPendingBakes)
+            _animRepaint = true;
 
         // §27.1: every session opened above is closed by here, so the
         // surface can safely be told it wants another frame. Routed through
@@ -6584,7 +6626,7 @@ public sealed class InkSurface : UserControl
         // vector preview — drawing both would double the mark.
         if (_gestureTool == ToolType.Pen && !OilGestureActive)
         {
-            int wetRv = PenRenderVersion.LatestRv(Pen);
+            var (wetRv, wetSeed, wetArcStart) = PenRenderVersion.ResolveStrokeStampMeta(Pen, _resumedStroke, _wetSeed);
             var temp = new PenStroke
             {
                 Pen = Pen,
@@ -6595,7 +6637,8 @@ public sealed class InkSurface : UserControl
                 Points = RulerMode ? BuildRulerPoints(_wetStart, _wetEnd) : (_wet ?? new List<StrokePoint>()),
                 PressureCurve = EffectivePressureCurve(),
                 Rv = wetRv,
-                Seed = wetRv > 0 ? _wetSeed : 0,
+                Seed = wetSeed,
+                ArcStart = wetArcStart,
             };
             // 16.7, THE MID-STROKE CASE. Ink under the nib is not yet part of
             // the page, so it never fades - a stroke begun while an attachment
@@ -8468,6 +8511,9 @@ public sealed class InkSurface : UserControl
         if (now != null && _lastDevice != null && !ReferenceEquals(now, _lastDevice))
         {
             _deviceGeneration++;
+            StampAtlas.Invalidate(_lastDevice);
+            _strokeCache.Clear();
+            _wetStamp.Dispose();
             foreach (var bmp in _bitmaps.Values)
             {
                 try { bmp?.Dispose(); } catch { }
@@ -9941,7 +9987,7 @@ public sealed class InkSurface : UserControl
             {
                 float lm = LayerMultiplier(s.LayerKey);
                 if (lm > 0f && StampRenderer.RenderExportImage(_canvas, s, ColorUtil.Parse(s.Color), lm, _penQualityLevel) is { } inkImg)
-                    inkImages.Add(inkImg);
+                    inkImages.Add(inkImg with { InsertBeforePath = paths.Count });
                 continue;
             }
             var pts = new List<(float X, float Y)>(s.Points.Count);
@@ -11320,7 +11366,7 @@ public sealed class InkSurface : UserControl
             if (s.Points.Count == 0) continue;
             if (ThumbLayerMul(page, s.LayerKey) <= 0f) continue;
             s.GetBounds(out float a, out float b, out float c, out float d);
-            float pad = s.Size * 0.5f;
+            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : s.Size * 0.5f;
             Add(a - pad, b - pad, c + pad, d + pad);
         }
         foreach (var sh in page.Shapes)
@@ -11384,6 +11430,7 @@ public sealed class InkSurface : UserControl
                     pxH *= f;
                 }
 
+                _strokeCache.Clear();
                 _inkCache?.Dispose();
                 _inkCache = new CanvasRenderTarget(sender, (float)pxW, (float)pxH, 96);
                 using (var cds = _inkCache.CreateDrawingSession())
@@ -11391,25 +11438,36 @@ public sealed class InkSurface : UserControl
                     cds.Clear(Colors.Transparent);
                     cds.Transform = Matrix3x2.CreateTranslation((float)-world.X, (float)-world.Y) *
                                     Matrix3x2.CreateScale(scale);
-                    // §18.5 / 49.8 / 58.4: the cache holds RENDERED pixels, so
-                    // the order it bakes them in is the order they are seen in.
-                    // It walks the same plan's Strokes steps the live loop
-                    // walks, or a page would reorder itself the moment it
-                    // crossed InkCacheThreshold. A hidden layer has no step.
-                    var cachePlan = CurrentDrawPlan(_page!);
-                    bool cacheMulti = cachePlan.LayerCount > 1;
-                    foreach (var step in cachePlan.Steps)
+                    // Draw stamped strokes directly into _inkCache at _inkCacheScale
+                    // instead of populating _strokeCache too (no double GPU caching).
+                    bool prevInCanvasDraw = _inCanvasDraw;
+                    _inCanvasDraw = false;
+                    try
                     {
-                    if (step.Kind != DrawStepKind.Strokes) continue;
-                    foreach (var s in _page!.Strokes)
-                    {
-                        if (cacheMulti && cachePlan.BucketOf(s.LayerKey) != step.Bucket) continue;
-                        s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-                        float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : s.Size * 2.5f + 6f;
-                        if (bx1 < world.Left - pad || bx0 > world.Right + pad ||
-                            by1 < world.Top - pad || by0 > world.Bottom + pad) continue;
-                        DrawStroke(cds, sender, s, Vector2.Zero, null);
+                        // §18.5 / 49.8 / 58.4: the cache holds RENDERED pixels, so
+                        // the order it bakes them in is the order they are seen in.
+                        // It walks the same plan's Strokes steps the live loop
+                        // walks, or a page would reorder itself the moment it
+                        // crossed InkCacheThreshold. A hidden layer has no step.
+                        var cachePlan = CurrentDrawPlan(_page!);
+                        bool cacheMulti = cachePlan.LayerCount > 1;
+                        foreach (var step in cachePlan.Steps)
+                        {
+                        if (step.Kind != DrawStepKind.Strokes) continue;
+                        foreach (var s in _page!.Strokes)
+                        {
+                            if (cacheMulti && cachePlan.BucketOf(s.LayerKey) != step.Bucket) continue;
+                            s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
+                            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : s.Size * 2.5f + 6f;
+                            if (bx1 < world.Left - pad || bx0 > world.Right + pad ||
+                                by1 < world.Top - pad || by0 > world.Bottom + pad) continue;
+                            DrawStroke(cds, sender, s, Vector2.Zero, null);
+                        }
+                        }
                     }
+                    finally
+                    {
+                        _inCanvasDraw = prevInCanvasDraw;
                     }
                 }
                 _inkCacheWorld = world;

@@ -766,7 +766,7 @@ public sealed partial class MainWindow : Window
         Surface.ShapeRecognition = _library.ShapeRecognition;
         Surface.PenRepairBridge = _library.PenRepairBridge;
         Surface.MotionBlur = _library.MotionBlur;
-        Surface.PenQuality = _library.PenQuality;
+        Surface.PenQuality = _library.PenQuality ?? "Normal";
         Surface.ShowCommentsAlways = _library.ShowCommentPins;
         // §3.3 / K.14: HandDrawMode had exactly one writer - TouchDraw_Click -
         // and ChromeBars lifts TouchDrawToggle off the top bar, so on a fresh

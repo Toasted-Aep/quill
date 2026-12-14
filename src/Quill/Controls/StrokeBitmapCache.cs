@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.UI;
@@ -17,12 +18,21 @@ public sealed class StrokeBitmapCache : IDisposable
     public const long DefaultMaxBytes = 96L * 1024 * 1024;
     public const float LodMinRatio = 0.72f;
     public const float LodMaxRatio = 1.38f;
+    public const double DefaultBakeBudgetMs = 3.5;
+    public const double PanBakeBudgetMs = 1.5;
+    public const int DefaultMaxBakesPerFrame = 4;
+    public const int PanMaxBakesPerFrame = 1;
     private const int MaxBitmapSidePx = 2048;
 
     private readonly long _maxBytes;
     private readonly Dictionary<Guid, LinkedListNode<CacheEntry>> _map = new();
     private readonly LinkedList<CacheEntry> _lru = new();
     private CanvasDevice? _device;
+    private bool _frameBudgetActive;
+    private long _frameBakeBudgetTicks;
+    private long _frameBakeElapsedTicks;
+    private int _frameMaxBakes = int.MaxValue;
+    private int _frameEvictions;
 
     public StrokeBitmapCache(long maxBytes = DefaultMaxBytes)
     {
@@ -39,18 +49,86 @@ public sealed class StrokeBitmapCache : IDisposable
     public int LastFrameStamps { get; private set; }
     public int LastFrameSprites { get; private set; }
     public int LastFrameBakes { get; private set; }
+    public int LastFrameDirectDraws { get; private set; }
+    public bool HasPendingBakes { get; private set; }
+    public bool HitCapThisFrame { get; private set; }
+
+    public void BeginFrame(double bakeBudgetMs = DefaultBakeBudgetMs, int maxBakesPerFrame = DefaultMaxBakesPerFrame)
+    {
+        LastFrameStamps = 0;
+        LastFrameSprites = 0;
+        LastFrameBakes = 0;
+        LastFrameDirectDraws = 0;
+        HasPendingBakes = false;
+        HitCapThisFrame = false;
+        _frameEvictions = 0;
+        if (double.IsFinite(bakeBudgetMs) && bakeBudgetMs > 0.0)
+        {
+            _frameBudgetActive = true;
+            _frameBakeBudgetTicks = Math.Max(1L, (long)(bakeBudgetMs * Stopwatch.Frequency / 1000.0));
+            _frameBakeElapsedTicks = 0;
+            _frameMaxBakes = maxBakesPerFrame > 0 ? maxBakesPerFrame : int.MaxValue;
+        }
+        else
+        {
+            _frameBudgetActive = false;
+            _frameBakeBudgetTicks = long.MaxValue;
+            _frameBakeElapsedTicks = 0;
+            _frameMaxBakes = int.MaxValue;
+        }
+    }
 
     public void ResetFrameStats()
     {
         LastFrameStamps = 0;
         LastFrameSprites = 0;
         LastFrameBakes = 0;
+        LastFrameDirectDraws = 0;
+        HasPendingBakes = false;
+        HitCapThisFrame = false;
+        _frameBudgetActive = false;
+        _frameBakeElapsedTicks = 0;
+        _frameMaxBakes = int.MaxValue;
+        _frameEvictions = 0;
     }
 
     public bool IsCached(Guid strokeId) => _map.ContainsKey(strokeId);
 
-    public bool NeedsLodRefresh(float viewZoom)
+    public bool Remove(Guid strokeId)
     {
+        if (!_map.TryGetValue(strokeId, out var node)) return false;
+        RemoveNode(node);
+        return true;
+    }
+
+    public int Prune(HashSet<Guid> liveIds)
+    {
+        if (_map.Count == 0) return 0;
+        int removed = 0;
+        var node = _lru.First;
+        while (node != null)
+        {
+            var next = node.Next;
+            if (!liveIds.Contains(node.Value.StrokeId))
+            {
+                RemoveNode(node);
+                removed++;
+            }
+            node = next;
+        }
+        return removed;
+    }
+
+    public bool NeedsLodRefresh(float viewZoom) => NeedsLodRefresh(viewZoom, null);
+
+    public bool NeedsLodRefresh(float viewZoom, CanvasDevice? currentDevice)
+    {
+        if (currentDevice != null && _device != null && !ReferenceEquals(_device, currentDevice))
+        {
+            Clear();
+            return false;
+        }
+        if (_lru.Count == 0) return false;
         float z = ClampZoom(viewZoom);
         foreach (var entry in _lru)
         {
@@ -115,7 +193,7 @@ public sealed class StrokeBitmapCache : IDisposable
 
         var sig = StrokeSignature.Of(s, color, quality);
         float reqZoom = ClampZoom(viewZoom);
-        CacheEntry entry;
+        CacheEntry? entry = null;
 
         if (_map.TryGetValue(s.Id, out var node))
         {
@@ -127,25 +205,38 @@ public sealed class StrokeBitmapCache : IDisposable
                 TouchNode(node);
                 entry = node.Value;
             }
+            else if (sigOk && !CanBakeInFrame())
+            {
+                // Spread settled LOD re-bakes across frames under the time budget:
+                // keep blitting the previous bitmap until this stroke's turn arrives.
+                TouchNode(node);
+                entry = node.Value;
+                if (!HitCapThisFrame) HasPendingBakes = true;
+            }
             else
             {
                 RemoveNode(node);
-                var (baked, stamps, sprites) = BakeEntry(rc, s, color, quality, sig, reqZoom);
-                InsertEntry(baked);
-                entry = baked;
-                LastFrameStamps += stamps;
-                LastFrameSprites += sprites;
-                LastFrameBakes++;
+                if (CanBakeInFrame())
+                    entry = BakeIntoCacheTimed(rc, s, color, quality, sig, reqZoom);
             }
         }
-        else
+        else if (CanBakeInFrame())
         {
-            var (baked, stamps, sprites) = BakeEntry(rc, s, color, quality, sig, reqZoom);
-            InsertEntry(baked);
-            entry = baked;
+            entry = BakeIntoCacheTimed(rc, s, color, quality, sig, reqZoom);
+        }
+
+        if (entry == null)
+        {
+            // Frame bake budget reached for uncached strokes: draw directly at Fast
+            // quality so the stroke stays visible on this frame with minimal GPU cost,
+            // and bake at full quality on a subsequent frame.
+            var (stamps, sprites) = StampRenderer.DrawDirect(
+                ds, rc, s, offset, s.Points.Count, color, layerMul, PenQualityLevel.Fast);
             LastFrameStamps += stamps;
             LastFrameSprites += sprites;
-            LastFrameBakes++;
+            LastFrameDirectDraws++;
+            if (!HitCapThisFrame) HasPendingBakes = true;
+            return;
         }
 
         var dst = new Rect(
@@ -163,13 +254,43 @@ public sealed class StrokeBitmapCache : IDisposable
     public void Clear()
     {
         foreach (var entry in _lru)
-            entry.Target.Dispose();
+            SafeDispose(entry.Target);
         _lru.Clear();
         _map.Clear();
         CurrentBytes = 0;
+        _device = null;
+        HasPendingBakes = false;
     }
 
     public void Dispose() => Clear();
+
+    private bool CanBakeInFrame() =>
+        !_frameBudgetActive || (LastFrameBakes < _frameMaxBakes && _frameBakeElapsedTicks < _frameBakeBudgetTicks);
+
+    private CacheEntry BakeIntoCacheTimed(
+        ICanvasResourceCreator rc,
+        PenStroke s,
+        Color color,
+        PenQualityLevel quality,
+        StrokeSignature sig,
+        float reqZoom)
+    {
+        long t0 = _frameBudgetActive ? Stopwatch.GetTimestamp() : 0L;
+        var (baked, stamps, sprites) = BakeEntry(rc, s, color, quality, sig, reqZoom);
+        InsertEntry(baked);
+        if (_frameBudgetActive)
+            _frameBakeElapsedTicks += Math.Max(1L, Stopwatch.GetTimestamp() - t0);
+        LastFrameStamps += stamps;
+        LastFrameSprites += sprites;
+        LastFrameBakes++;
+        return baked;
+    }
+
+    private static void SafeDispose(CanvasRenderTarget? target)
+    {
+        if (target == null) return;
+        try { target.Dispose(); } catch { }
+    }
 
     private void EnsureDevice(CanvasDevice dev)
     {
@@ -239,6 +360,8 @@ public sealed class StrokeBitmapCache : IDisposable
         {
             RemoveNode(_lru.Last);
             TotalEvictions++;
+            _frameEvictions++;
+            HitCapThisFrame = true;
         }
         var node = _lru.AddFirst(entry);
         _map[entry.StrokeId] = node;
@@ -259,7 +382,7 @@ public sealed class StrokeBitmapCache : IDisposable
         _map.Remove(node.Value.StrokeId);
         _lru.Remove(node);
         CurrentBytes -= node.Value.ByteSize;
-        node.Value.Target.Dispose();
+        SafeDispose(node.Value.Target);
     }
 
     private sealed record CacheEntry(
@@ -330,22 +453,29 @@ public sealed class WetStampBuffer : IDisposable
     private const int TilePx = 512;
     private const int MaxActiveTiles = 32;
     private const int MaxPooledTargets = 8;
+    private const float MinBakeScale = 0.0625f;
 
     private readonly Dictionary<(int Tx, int Ty), WetTile> _tiles = new();
     private readonly Stack<CanvasRenderTarget> _pool = new();
     private readonly List<StampRenderer.SpriteCmd> _newSprites = new(128);
+    private readonly List<StampRenderer.SpriteCmd> _overflowSprites = new();
     private CanvasDevice? _device;
 
     private int _stampedPoints;
     private float _accumArc;
     private int _activeSeed;
     private PenType _activePen;
+    private float _activeArcStart;
     private float _bakeScale = 1f;
     private Vector2 _originWorld;
     private bool _hasOrigin;
 
     public int StampedPoints => _stampedPoints;
     public int ActiveTileCount => _tiles.Count;
+    public float BakeScale => _bakeScale;
+    public int CoarsenCount { get; private set; }
+    public int OverflowSpriteCount => _overflowSprites.Count;
+    public int DroppedSpriteCount { get; private set; }
 
     public (int NewStamps, int NewSprites) DrawIncremental(
         CanvasDrawingSession ds,
@@ -367,11 +497,13 @@ public sealed class WetStampBuffer : IDisposable
             return StampRenderer.DrawDirect(ds, rc, wetStroke, Vector2.Zero, 1, color, 1f, quality);
         }
 
-        if (!_hasOrigin || wetStroke.Seed != _activeSeed || wetStroke.Pen != _activePen || n < _stampedPoints)
+        if (!_hasOrigin || wetStroke.Seed != _activeSeed || wetStroke.Pen != _activePen ||
+            wetStroke.ArcStart != _activeArcStart || n < _stampedPoints)
         {
             Reset();
             _activeSeed = wetStroke.Seed;
             _activePen = wetStroke.Pen;
+            _activeArcStart = wetStroke.ArcStart;
             _bakeScale = float.IsFinite(viewZoom) && viewZoom > 0f ? Math.Clamp(viewZoom, 0.5f, 4f) : 1f;
             _originWorld = new Vector2(pts[0].X, pts[0].Y);
             _hasOrigin = true;
@@ -398,6 +530,13 @@ public sealed class WetStampBuffer : IDisposable
             ds.DrawImage((CanvasBitmap)tile.Target, tile.WorldRect);
         }
 
+        if (_overflowSprites.Count > 0)
+        {
+            var atlas = StampAtlas.GetBitmap(rc);
+            using var sb = ds.CreateSpriteBatch();
+            StampRenderer.DrawSpriteList(sb, atlas, _overflowSprites);
+        }
+
         return (newStamps, newSprites);
     }
 
@@ -408,25 +547,41 @@ public sealed class WetStampBuffer : IDisposable
             if (_pool.Count < MaxPooledTargets)
                 _pool.Push(tile.Target);
             else
-                tile.Target.Dispose();
+                SafeDispose(tile.Target);
         }
         _tiles.Clear();
         _newSprites.Clear();
+        _overflowSprites.Clear();
         _stampedPoints = 0;
         _accumArc = 0f;
+        _activeArcStart = 0f;
         _hasOrigin = false;
+        CoarsenCount = 0;
+        DroppedSpriteCount = 0;
     }
 
     public void Dispose()
     {
         foreach (var tile in _tiles.Values)
-            tile.Target.Dispose();
+            SafeDispose(tile.Target);
         _tiles.Clear();
         while (_pool.Count > 0)
-            _pool.Pop().Dispose();
+            SafeDispose(_pool.Pop());
         _newSprites.Clear();
+        _overflowSprites.Clear();
         _stampedPoints = 0;
+        _accumArc = 0f;
+        _activeArcStart = 0f;
         _hasOrigin = false;
+        _device = null;
+        CoarsenCount = 0;
+        DroppedSpriteCount = 0;
+    }
+
+    private static void SafeDispose(CanvasRenderTarget? target)
+    {
+        if (target == null) return;
+        try { target.Dispose(); } catch { }
     }
 
     private void EnsureDevice(CanvasDevice dev)
@@ -440,9 +595,6 @@ public sealed class WetStampBuffer : IDisposable
 
     private void StampSpritesIntoTiles(ICanvasResourceCreator rc, List<StampRenderer.SpriteCmd> sprites)
     {
-        float tileWorld = TilePx / _bakeScale;
-        float invTileWorld = 1f / tileWorld;
-
         float minX = float.MaxValue, minY = float.MaxValue;
         float maxX = float.MinValue, maxY = float.MinValue;
         for (int i = 0; i < sprites.Count; i++)
@@ -455,12 +607,29 @@ public sealed class WetStampBuffer : IDisposable
             if (sp.Position.Y + r > maxY) maxY = sp.Position.Y + r;
         }
 
-        int tx0 = (int)MathF.Floor((minX - _originWorld.X) * invTileWorld);
-        int ty0 = (int)MathF.Floor((minY - _originWorld.Y) * invTileWorld);
-        int tx1 = (int)MathF.Floor((maxX - _originWorld.X) * invTileWorld);
-        int ty1 = (int)MathF.Floor((maxY - _originWorld.Y) * invTileWorld);
+        // If new sprites would push active tiles past MaxActiveTiles, halve _bakeScale
+        // and GPU-downsample existing tiles 2x2 so the full wet stroke keeps drawing
+        // incrementally with zero dropped stamps and bounded VRAM.
+        float tileWorld;
+        int tx0, ty0, tx1, ty1;
+        while (true)
+        {
+            tileWorld = TilePx / _bakeScale;
+            float invTileWorld = 1f / tileWorld;
+            tx0 = (int)MathF.Floor((minX - _originWorld.X) * invTileWorld);
+            ty0 = (int)MathF.Floor((minY - _originWorld.Y) * invTileWorld);
+            tx1 = (int)MathF.Floor((maxX - _originWorld.X) * invTileWorld);
+            ty1 = (int)MathF.Floor((maxY - _originWorld.Y) * invTileWorld);
+
+            int missingNeeded = CountMissingTiles(sprites, tx0, ty0, tx1, ty1, tileWorld);
+            if (_tiles.Count + missingNeeded <= MaxActiveTiles || _bakeScale * 0.5f < MinBakeScale)
+                break;
+
+            CoarsenTiles(rc);
+        }
 
         var atlas = StampAtlas.GetBitmap(rc);
+        bool anyUnallocated = false;
 
         for (int ty = ty0; ty <= ty1; ty++)
         {
@@ -471,23 +640,15 @@ public sealed class WetStampBuffer : IDisposable
                 float wx1 = wx + tileWorld;
                 float wy1 = wy + tileWorld;
 
-                bool any = false;
-                for (int i = 0; i < sprites.Count; i++)
-                {
-                    var sp = sprites[i];
-                    float r = sp.WorldRadius + 2f;
-                    if (sp.Position.X + r >= wx && sp.Position.X - r <= wx1 &&
-                        sp.Position.Y + r >= wy && sp.Position.Y - r <= wy1)
-                    {
-                        any = true;
-                        break;
-                    }
-                }
-                if (!any) continue;
+                if (!TileIntersectsAny(sprites, wx, wy, wx1, wy1)) continue;
 
                 if (!_tiles.TryGetValue((tx, ty), out var tile))
                 {
-                    if (_tiles.Count >= MaxActiveTiles) continue;
+                    if (_tiles.Count >= MaxActiveTiles)
+                    {
+                        anyUnallocated = true;
+                        continue;
+                    }
                     var rt = _pool.Count > 0 ? _pool.Pop() : new CanvasRenderTarget(rc, TilePx, TilePx, 96f);
                     using (var clearDs = rt.CreateDrawingSession())
                         clearDs.Clear(Colors.Transparent);
@@ -519,6 +680,121 @@ public sealed class WetStampBuffer : IDisposable
                 }
             }
         }
+
+        // Ultimate safety net (only reachable past MinBakeScale, > 262k world units):
+        // render sprites whose home tile was not allocated via direct sprite batch
+        // so stamps are never silently discarded.
+        if (anyUnallocated)
+        {
+            float invTileWorld = 1f / tileWorld;
+            for (int i = 0; i < sprites.Count; i++)
+            {
+                var sp = sprites[i];
+                int htx = (int)MathF.Floor((sp.Position.X - _originWorld.X) * invTileWorld);
+                int hty = (int)MathF.Floor((sp.Position.Y - _originWorld.Y) * invTileWorld);
+                if (!_tiles.ContainsKey((htx, hty)))
+                    _overflowSprites.Add(sp);
+            }
+        }
+    }
+
+    private int CountMissingTiles(
+        List<StampRenderer.SpriteCmd> sprites,
+        int tx0, int ty0, int tx1, int ty1, float tileWorld)
+    {
+        int missing = 0;
+        for (int ty = ty0; ty <= ty1; ty++)
+        {
+            float wy = _originWorld.Y + ty * tileWorld;
+            float wy1 = wy + tileWorld;
+            for (int tx = tx0; tx <= tx1; tx++)
+            {
+                if (_tiles.ContainsKey((tx, ty))) continue;
+                float wx = _originWorld.X + tx * tileWorld;
+                if (TileIntersectsAny(sprites, wx, wy, wx + tileWorld, wy1))
+                {
+                    missing++;
+                    if (_tiles.Count + missing > MaxActiveTiles) return missing;
+                }
+            }
+        }
+        return missing;
+    }
+
+    private static bool TileIntersectsAny(
+        List<StampRenderer.SpriteCmd> sprites,
+        float wx, float wy, float wx1, float wy1)
+    {
+        for (int i = 0; i < sprites.Count; i++)
+        {
+            var sp = sprites[i];
+            float r = sp.WorldRadius + 2f;
+            if (sp.Position.X + r >= wx && sp.Position.X - r <= wx1 &&
+                sp.Position.Y + r >= wy && sp.Position.Y - r <= wy1)
+                return true;
+        }
+        return false;
+    }
+
+    private void CoarsenTiles(ICanvasResourceCreator rc)
+    {
+        float newScale = _bakeScale * 0.5f;
+        if (newScale < MinBakeScale) return;
+        float newTileWorld = TilePx / newScale;
+
+        var groups = new Dictionary<(int Tx, int Ty), List<((int Otx, int Oty) Key, WetTile Tile)>>();
+        foreach (var kv in _tiles)
+        {
+            var nkey = (kv.Key.Tx >> 1, kv.Key.Ty >> 1);
+            if (!groups.TryGetValue(nkey, out var list))
+            {
+                list = new List<((int, int), WetTile)>(4);
+                groups[nkey] = list;
+            }
+            list.Add((kv.Key, kv.Value));
+        }
+
+        var newTiles = new Dictionary<(int Tx, int Ty), WetTile>(groups.Count);
+        try
+        {
+            double half = TilePx * 0.5;
+            foreach (var (nkey, members) in groups)
+            {
+                var rt = _pool.Count > 0 ? _pool.Pop() : new CanvasRenderTarget(rc, TilePx, TilePx, 96f);
+                float nwx = _originWorld.X + nkey.Tx * newTileWorld;
+                float nwy = _originWorld.Y + nkey.Ty * newTileWorld;
+                newTiles[nkey] = new WetTile(rt, new Rect(nwx, nwy, newTileWorld, newTileWorld));
+
+                using var cds = rt.CreateDrawingSession();
+                cds.Clear(Colors.Transparent);
+                foreach (var (okey, oldTile) in members)
+                {
+                    int qx = okey.Otx - (nkey.Tx << 1);
+                    int qy = okey.Oty - (nkey.Ty << 1);
+                    cds.DrawImage((CanvasBitmap)oldTile.Target, new Rect(qx * half, qy * half, half, half));
+                }
+            }
+        }
+        catch
+        {
+            foreach (var nt in newTiles.Values)
+                SafeDispose(nt.Target);
+            throw;
+        }
+
+        foreach (var oldTile in _tiles.Values)
+        {
+            if (_pool.Count < MaxPooledTargets)
+                _pool.Push(oldTile.Target);
+            else
+                SafeDispose(oldTile.Target);
+        }
+        _tiles.Clear();
+        foreach (var kv in newTiles)
+            _tiles[kv.Key] = kv.Value;
+
+        _bakeScale = newScale;
+        CoarsenCount++;
     }
 
     private sealed record WetTile(CanvasRenderTarget Target, Rect WorldRect);

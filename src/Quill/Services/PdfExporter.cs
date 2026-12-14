@@ -20,7 +20,8 @@ public record PdfVectorDot(float X, float Y, float R, string Color);
 // matrix, not by their corners - so for those two the angle has to survive all
 // the way to the emitter.
 public record PdfVectorImage(double X, double Y, double W, double H, int PixW, int PixH, byte[] Bgra8,
-                             double Angle = 0, double CentreX = 0, double CentreY = 0);
+                             double Angle = 0, double CentreX = 0, double CentreY = 0,
+                             int InsertBeforePath = -1);
 // 43: Colour is the run's own ink, "#RRGGBB", or null for "take the box's"
 // answer". Optional and last, so every 5-argument construction site is unchanged
 // and a run that names no colour comes out exactly as it did before per-run
@@ -349,8 +350,38 @@ public static class PdfExporter
                 }
             }
 
-            foreach (var p in pg.Paths)
+            var inkImgs = pg.InkImages;
+            int inkCount = inkImgs?.Count ?? 0;
+            int nextInk = 0;
+
+            void EmitInkImage(int idx)
             {
+                var im = inkImgs![idx];
+                var a0 = TurnWorld(im.X, im.Y + im.H, im.CentreX, im.CentreY, im.Angle);
+                if (Math.Abs(im.Angle) < 0.01)
+                {
+                    sb.Append($"q {Num(im.W * k)} 0 0 {Num(im.H * k)} {X(a0.X)} {Y(a0.Y)} cm /InkIm{idx} Do Q\n");
+                }
+                else
+                {
+                    double r = im.Angle * Math.PI / 180.0;
+                    double cos = Math.Cos(r), sin = Math.Sin(r);
+                    sb.Append($"q {Num(im.W * k * cos)} {Num(im.W * k * -sin)} " +
+                              $"{Num(im.H * k * sin)} {Num(im.H * k * cos)} " +
+                              $"{X(a0.X)} {Y(a0.Y)} cm /InkIm{idx} Do Q\n");
+                }
+            }
+
+            for (int pi = 0; pi < pg.Paths.Count; pi++)
+            {
+                while (nextInk < inkCount)
+                {
+                    int pos = inkImgs![nextInk].InsertBeforePath;
+                    if (pos < 0 || pos > pi) break;
+                    EmitInkImage(nextInk++);
+                }
+
+                var p = pg.Paths[pi];
                 if (p.Points.Count < 2) continue;
                 bool translucent = p.Alpha < 0.99f;
                 if (translucent) sb.Append("q /GHl gs\n");
@@ -364,26 +395,8 @@ public static class PdfExporter
                 if (translucent) sb.Append("Q\n");
             }
 
-            if (pg.InkImages is { Count: > 0 } inkImgs)
-            {
-                for (int j = 0; j < inkImgs.Count; j++)
-                {
-                    var im = inkImgs[j];
-                    var a0 = TurnWorld(im.X, im.Y + im.H, im.CentreX, im.CentreY, im.Angle);
-                    if (Math.Abs(im.Angle) < 0.01)
-                    {
-                        sb.Append($"q {Num(im.W * k)} 0 0 {Num(im.H * k)} {X(a0.X)} {Y(a0.Y)} cm /InkIm{j} Do Q\n");
-                    }
-                    else
-                    {
-                        double r = im.Angle * Math.PI / 180.0;
-                        double cos = Math.Cos(r), sin = Math.Sin(r);
-                        sb.Append($"q {Num(im.W * k * cos)} {Num(im.W * k * -sin)} " +
-                                  $"{Num(im.H * k * sin)} {Num(im.H * k * cos)} " +
-                                  $"{X(a0.X)} {Y(a0.Y)} cm /InkIm{j} Do Q\n");
-                    }
-                }
-            }
+            while (nextInk < inkCount)
+                EmitInkImage(nextInk++);
 
             foreach (var t in pg.Texts)
             {

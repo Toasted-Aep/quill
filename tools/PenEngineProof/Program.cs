@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI;
@@ -281,8 +283,16 @@ try
     nb.Sections.Add(sec);
     oldLib.Notebooks.Add(nb);
 
-    string serializedBefore = JsonSerializer.Serialize(oldLib, jsonOpts);
-    Check("Default-valued Rv, Seed, and ArcStart write zero keys into serialized JSON",
+    // Build a genuine 189b6f4-shaped library.json by stripping any post-189b6f4 keys
+    // (PenQuality, OverhaulPensSeeded, Rv, Seed, ArcStart) from the serialized payload
+    // so the test cannot pass if the new model writes any default field back onto disk.
+    var preOverhaulNode = JsonNode.Parse(JsonSerializer.Serialize(oldLib, jsonOpts))!.AsObject();
+    preOverhaulNode.Remove("PenQuality");
+    preOverhaulNode.Remove("OverhaulPensSeeded");
+    string serializedBefore = preOverhaulNode.ToJsonString(jsonOpts);
+    Check("Pre-overhaul 189b6f4 library.json fixture omits PenQuality, OverhaulPensSeeded, Rv, Seed, and ArcStart",
+          !serializedBefore.Contains("\"PenQuality\"", StringComparison.Ordinal) &&
+          !serializedBefore.Contains("\"OverhaulPensSeeded\"", StringComparison.Ordinal) &&
           !serializedBefore.Contains("\"Rv\"", StringComparison.Ordinal) &&
           !serializedBefore.Contains("\"Seed\"", StringComparison.Ordinal) &&
           !serializedBefore.Contains("\"ArcStart\"", StringComparison.Ordinal),
@@ -313,7 +323,7 @@ try
     bool exactStrokeBytes = originalStrokes.SequenceEqual(loadedStrokesBeforeSave) &&
                             originalStrokes.SequenceEqual(strokesAfterSave) &&
                             diskAfterSave == serializedBefore;
-    Check("Save round trip: old library loads and saves with ZERO byte change for its strokes and whole file",
+    Check("Save round trip (Fix 6): real 189b6f4 library.json loads and saves with ZERO byte change",
           exactStrokeBytes,
           $"strokes={originalStrokes.Length}, fileBytesBefore={serializedBefore.Length}, fileBytesAfter={diskAfterSave.Length}");
 
@@ -768,19 +778,25 @@ try
     // 7. Step 2 Settings Persistence & Export Parity (PNG / SVG / Vector PDF)
     // =======================================================================
     {
-        // PenQuality in Library + LibraryStore.SettingFields mirror
+        // PenQuality in Library + LibraryStore.SettingFields mirror (omitted when Normal/null)
         var qLib = LibraryStore.Load();
-        bool defaultNormal = qLib.PenQuality == "Normal" && PenRenderVersion.ParseQuality(qLib.PenQuality) == PenQualityLevel.Normal;
+        bool defaultNormal = qLib.PenQuality == null && PenRenderVersion.ParseQuality(qLib.PenQuality) == PenQualityLevel.Normal;
+        string jsonDefault = JsonSerializer.Serialize(qLib, jsonOpts);
+        bool omittedOnDefault = !jsonDefault.Contains("\"PenQuality\"", StringComparison.Ordinal);
         qLib.PenQuality = "High";
+        string jsonHigh = JsonSerializer.Serialize(qLib, jsonOpts);
+        bool writtenWhenHigh = jsonHigh.Contains("\"PenQuality\":\"High\"", StringComparison.Ordinal);
         LibraryStore.PersistSettings(qLib);
         string settingsJson = File.ReadAllText(Path.Combine(scratch, "settings.json"), Encoding.UTF8);
         bool mirroredInSettings = settingsJson.Contains("\"PenQuality\"", StringComparison.Ordinal) &&
                                   settingsJson.Contains("\"High\"", StringComparison.Ordinal);
         bool tolerantUnknown = PenRenderVersion.ParseQuality("UnknownFutureMode") == PenQualityLevel.Normal;
         qLib.PenQuality = "Normal";
+        bool normalizedBackToNull = qLib.PenQuality == null &&
+                                    !JsonSerializer.Serialize(qLib, jsonOpts).Contains("\"PenQuality\"", StringComparison.Ordinal);
         LibraryStore.PersistSettings(qLib);
-        Check("PenQuality defaults to Normal, rides LibraryStore.SettingFields in settings.json, and tolerates unknown strings",
-              defaultNormal && mirroredInSettings && tolerantUnknown);
+        Check("PenQuality defaults to Normal (omitted in library.json), writes non-default to library & settings.json, and tolerates unknown strings",
+              defaultNormal && omittedOnDefault && writtenWhenHigh && mirroredInSettings && tolerantUnknown && normalizedBackToNull);
 
         // Export parity: vector-only page produces byte-identical PDF & SVG; page with stamped Pencil embeds RGBA mark in both SVG and PDF (/SMask)
         var exportPts = new List<StrokePoint>();
@@ -1076,10 +1092,561 @@ try
               oldBuildInkPx > 400,
               $"oldBuildStrokes={loadedByOldBuild.Strokes.Count}, fallbackInkPixels={oldBuildInkPx}");
     }
+
+    // =======================================================================
+    // 10. Review 126 Regression Proofs & Benchmarks (Fixes 1-6, S1-S5, Gaps)
+    // =======================================================================
+    {
+        string? inkPath = FindUp(Path.Combine("src", "Quill", "Controls", "InkSurface.cs"));
+        string inkCode = inkPath != null ? Code(File.ReadAllText(inkPath)) : "";
+
+        // Fix 1: CommitGesture pushes the stroke to page & undo stack BEFORE WarmBake, and guards WarmBake/Reset
+        var pinFix1 = PinIn(inkCode, "private void CommitGesture(GestureEnd end)",
+            "var (rv, seed, arcStart) = PenRenderVersion.ResolveStrokeStampMeta(Pen, _resumedStroke, _wetSeed);",
+            "PushAction(new AddStrokeAction(stroke), _page);",
+            "try { _wetStamp.Reset(); } catch { }",
+            "if (PenRenderVersion.UsesStampEngine(stroke))",
+            "try",
+            "_strokeCache.WarmBake(_canvas, stroke,");
+
+        // Runtime simulation: WarmBake on a disposed CanvasDevice throws, while a stroke committed first stays on the page
+        var lostDevice = new CanvasDevice();
+        lostDevice.Dispose();
+        var committedPage = new NotePage();
+        var committedStroke = new PenStroke
+        {
+            Pen = PenType.Pencil, Rv = 1, Seed = 10101, Color = "#1A1A1A", Size = 5f,
+            Points = new List<StrokePoint> { new(10f, 10f, 0.5f), new(60f, 30f, 0.7f) }
+        };
+        committedPage.Strokes.Add(committedStroke);
+        using var lostTestCache = new StrokeBitmapCache();
+        bool warmBakeThrewOnLostDevice = false;
+        try
+        {
+            lostTestCache.WarmBake(lostDevice, committedStroke, Colors.Black, PenQualityLevel.Normal, 1f);
+        }
+        catch
+        {
+            warmBakeThrewOnLostDevice = true;
+        }
+        Check("Fix 1: CommitGesture stores stroke before guarded WarmBake; device loss during WarmBake cannot drop committed ink",
+              pinFix1.Ok && warmBakeThrewOnLostDevice && committedPage.Strokes.Count == 1 &&
+              ReferenceEquals(committedPage.Strokes[0], committedStroke),
+              pinFix1.Ok ? $"warmBakeThrewOnLostDevice={warmBakeThrewOnLostDevice}" : pinFix1.Why);
+
+        // Fix 2: Long wet stroke at 4x zoom (> 32 tiles) never drops stamps & stays within wet frame budget
+        {
+            using var longWetBuf = new WetStampBuffer();
+            using var tailRt = new CanvasRenderTarget(device, 256, 256, 96f);
+            var longPts = new List<StrokePoint>(420) { new(0f, 100f, 0.75f) };
+            var longStroke = new PenStroke
+            {
+                Pen = PenType.Pencil, Rv = 1, Seed = 202612, Color = "#1A1A1A", Size = 5f, Sens = 1f, Points = longPts
+            };
+            // Warmup pooled target
+            longPts.Add(new StrokePoint(5f, 100f, 0.75f));
+            using (var wds = tailRt.CreateDrawingSession())
+            {
+                wds.Clear(Colors.White);
+                longWetBuf.DrawIncremental(wds, tailRt, longStroke, Colors.Black, PenQualityLevel.Normal, 4f);
+            }
+            _ = tailRt.GetPixelBytes(0, 0, 1, 1);
+            longWetBuf.Reset();
+            longPts.Clear();
+            longPts.Add(new StrokePoint(0f, 100f, 0.75f));
+
+            // 100 frames x 4 points/frame x 14 world px = 5,600 world px (~44 tiles at 4x zoom, well past MaxActiveTiles = 32)
+            const int longFrames = 100;
+            const int ptsPerFrame = 4;
+            int totalLongStamps = 0;
+            var swLong = Stopwatch.StartNew();
+            for (int f = 0; f < longFrames; f++)
+            {
+                for (int k = 0; k < ptsPerFrame; k++)
+                {
+                    int idx = longPts.Count;
+                    longPts.Add(new StrokePoint(idx * 14f, 100f + 18f * MathF.Sin(idx * 0.15f), 0.75f));
+                }
+                var head = longPts[^1];
+                using var ds = tailRt.CreateDrawingSession();
+                ds.Clear(Colors.White);
+                ds.Transform = Matrix3x2.CreateTranslation(128f - head.X, 128f - head.Y);
+                var (st, _) = longWetBuf.DrawIncremental(ds, tailRt, longStroke, Colors.Black, PenQualityLevel.Normal, 4f);
+                totalLongStamps += st;
+            }
+            byte[] tailPixels = tailRt.GetPixelBytes();
+            swLong.Stop();
+            double longAvgMs = swLong.Elapsed.TotalMilliseconds / longFrames;
+            int tailDarkPx = 0;
+            for (int i = 0; i < tailPixels.Length; i += 4)
+                if (tailPixels[i] < 240) tailDarkPx++;
+
+            Console.WriteLine($"BENCHMARK [WetStrokeLong 4x zoom, 5600 world px / {longFrames} frames]: avg={longAvgMs:F3} ms/frame, tiles={longWetBuf.ActiveTileCount}, scale={longWetBuf.BakeScale:F2}, coarsens={longWetBuf.CoarsenCount}, tailInkPx={tailDarkPx}");
+            Check("Fix 2: Long wet stroke at 4x zoom past 32 tiles keeps drawing to the tail with 0 dropped stamps within <= 3.0 ms/frame",
+                  longWetBuf.ActiveTileCount <= 32 && longWetBuf.CoarsenCount >= 1 &&
+                  longWetBuf.DroppedSpriteCount == 0 && tailDarkPx > 200 &&
+                  longAvgMs <= 3.0 && totalLongStamps > 2000,
+                  $"avg={longAvgMs:F3} ms/frame, tiles={longWetBuf.ActiveTileCount}, scale={longWetBuf.BakeScale:F2}, tailInkPx={tailDarkPx}");
+
+            // Wet frame benchmarks for Charcoal & Airbrush (Review 126 test gap)
+            double BenchWetPen(PenType pen, float size, int seed)
+            {
+                using var wb = new WetStampBuffer();
+                using var rt = new CanvasRenderTarget(device, 256, 256, 96f);
+                var pts = new List<StrokePoint>(260) { new(20f, 128f, 0.5f) };
+                var st = new PenStroke { Pen = pen, Rv = 1, Seed = seed, Color = "#1A1A1A", Size = size, Sens = 1f, Points = pts };
+                pts.Add(new StrokePoint(24f, 128f, 0.5f));
+                using (var wds = rt.CreateDrawingSession()) { wds.Clear(Colors.White); wb.DrawIncremental(wds, rt, st, Colors.Black, PenQualityLevel.Normal, 1f); }
+                _ = rt.GetPixelBytes(0, 0, 1, 1);
+                wb.Reset(); pts.Clear(); pts.Add(new StrokePoint(20f, 128f, 0.5f));
+                const int nFrames = 60;
+                var sw = Stopwatch.StartNew();
+                for (int f = 0; f < nFrames; f++)
+                {
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float t = pts.Count / 240f;
+                        pts.Add(new StrokePoint(20f + t * 880f, 128f + 60f * MathF.Sin(t * 14f), 0.25f + 0.7f * MathF.Sin(t * MathF.PI)));
+                    }
+                    var hd = pts[^1];
+                    using var ds = rt.CreateDrawingSession();
+                    ds.Clear(Colors.White);
+                    ds.Transform = Matrix3x2.CreateTranslation(128f - hd.X, 128f - hd.Y);
+                    wb.DrawIncremental(ds, rt, st, Colors.Black, PenQualityLevel.Normal, 1f);
+                }
+                _ = rt.GetPixelBytes(0, 0, 1, 1);
+                sw.Stop();
+                return sw.Elapsed.TotalMilliseconds / nFrames;
+            }
+            double wetCharMs = BenchWetPen(PenType.Charcoal, 8f, 30303);
+            double wetAirMs = BenchWetPen(PenType.Airbrush, 10f, 40404);
+            Console.WriteLine($"BENCHMARK [WetStroke Charcoal Rv=1]: avg={wetCharMs:F3} ms/frame (budget <= 3.0 ms)");
+            Console.WriteLine($"BENCHMARK [WetStroke Airbrush Rv=1]: avg={wetAirMs:F3} ms/frame (budget <= 3.0 ms)");
+            Check("Section 3 Budget — Wet stroke incremental frame time <= 3.0 ms for Charcoal and Airbrush",
+                  wetCharMs <= 3.0 && wetAirMs <= 3.0,
+                  $"Charcoal={wetCharMs:F3} ms/frame, Airbrush={wetAirMs:F3} ms/frame");
+        }
+
+        // Fix 3: StampAtlas per-device cache, cross-thread safety (InkSurface + ThumbnailCache), and Invalidate(device)
+        {
+            using var devA = new CanvasDevice();
+            using var devB = new CanvasDevice();
+            var bmpA0 = StampAtlas.GetBitmap(devA);
+            var bmpB0 = StampAtlas.GetBitmap(devB);
+            bool perDeviceDistinct = !ReferenceEquals(bmpA0, bmpB0) &&
+                                     ReferenceEquals(bmpA0, StampAtlas.GetBitmap(devA)) &&
+                                     ReferenceEquals(bmpB0, StampAtlas.GetBitmap(devB));
+
+            int threadErrors = 0;
+            int drawChecks = 0;
+            void RunDeviceWorker(CanvasDevice dev, int iterations)
+            {
+                try
+                {
+                    using var rt = new CanvasRenderTarget(dev, 64, 64, 96f);
+                    for (int it = 0; it < iterations; it++)
+                    {
+                        var bmp = StampAtlas.GetBitmap(dev);
+                        using var ds = rt.CreateDrawingSession();
+                        ds.Clear(Colors.White);
+                        using var sb = ds.CreateSpriteBatch();
+                        sb.DrawFromSpriteSheet(bmp, new Vector2(32f, 32f), StampAtlas.SourceRect(it & 31),
+                            new Vector4(0f, 0f, 0f, 0.85f), StampAtlas.CenterOrigin, 0.2f, new Vector2(0.7f, 0.7f), CanvasSpriteFlip.None);
+                        Interlocked.Increment(ref drawChecks);
+                    }
+                }
+                catch
+                {
+                    Interlocked.Increment(ref threadErrors);
+                }
+            }
+            var tA = Task.Run(() => RunDeviceWorker(devA, 80));
+            var tB = Task.Run(() => RunDeviceWorker(devB, 80));
+            Task.WaitAll(tA, tB);
+
+            StampAtlas.Invalidate(devA);
+            var bmpBStill = StampAtlas.GetBitmap(devB);
+            var bmpARefreshed = StampAtlas.GetBitmap(devA);
+            bool invScopedOk = ReferenceEquals(bmpB0, bmpBStill) && !ReferenceEquals(bmpA0, bmpARefreshed);
+            StampAtlas.Invalidate(devA);
+            StampAtlas.Invalidate(devB);
+            Check("Fix 3: StampAtlas caches per CanvasDevice, survives concurrent multi-device threads, and Invalidate(device) evicts only the lost device",
+                  perDeviceDistinct && threadErrors == 0 && drawChecks == 160 && invScopedOk,
+                  $"draws={drawChecks}, errors={threadErrors}, scopedInvalidate={invScopedOk}");
+        }
+
+        // Fix 4: Win2D NewDevice clears _strokeCache and _wetStamp, guards Target.Dispose(), and zoom-settle never queries dead entries
+        {
+            var devOld = new CanvasDevice();
+            using var devNew = new CanvasDevice();
+            using var devCache = new StrokeBitmapCache();
+            using var devWet = new WetStampBuffer();
+            var sampleSt = new PenStroke
+            {
+                Pen = PenType.Pencil, Rv = 1, Seed = 51515, Color = "#1A1A1A", Size = 6f,
+                Points = new List<StrokePoint> { new(10f, 10f, 0.5f), new(80f, 40f, 0.7f) }
+            };
+            devCache.WarmBake(devOld, sampleSt, Colors.Black, PenQualityLevel.Normal, 1f);
+            using (var oldRt = new CanvasRenderTarget(devOld, 128, 128, 96f))
+            using (var ods = oldRt.CreateDrawingSession())
+            {
+                ods.Clear(Colors.White);
+                devWet.DrawIncremental(ods, oldRt, sampleSt, Colors.Black, PenQualityLevel.Normal, 1f);
+            }
+            bool populatedBeforeLoss = devCache.EntryCount == 1 && devWet.ActiveTileCount >= 1;
+            devOld.Dispose(); // simulate device loss before cleanup
+
+            bool clearSafe = true;
+            bool lodReturnsFalseOnDeviceChange = false;
+            try
+            {
+                lodReturnsFalseOnDeviceChange = !devCache.NeedsLodRefresh(2.5f, devNew);
+                devCache.Clear();
+                devWet.Dispose();
+            }
+            catch { clearSafe = false; }
+
+            var pinFix4Create = PinIn(inkCode, "public InkSurface()",
+                "CanvasCreateResourcesReason.NewDevice",
+                "StampAtlas.Invalidate(_lastDevice);",
+                "_strokeCache.Clear();",
+                "_wetStamp.Dispose();");
+            var pinFix4Ready = PinIn(inkCode, "private void OnCanvasDeviceReady()",
+                "!ReferenceEquals(now, _lastDevice)",
+                "StampAtlas.Invalidate(_lastDevice);",
+                "_strokeCache.Clear();",
+                "_wetStamp.Dispose();");
+            var pinFix4Zoom = PinIn(inkCode, "public InkSurface()",
+                "_zoomSettleTimer.Tick",
+                "curDev != null && _strokeCache.NeedsLodRefresh(ViewZoom, curDev)");
+
+            Check("Fix 4: NewDevice & device switch clear StrokeBitmapCache and WetStampBuffer with guarded Dispose; zoom-settle ignores dead entries",
+                  populatedBeforeLoss && clearSafe && lodReturnsFalseOnDeviceChange &&
+                  devCache.EntryCount == 0 && devCache.CurrentBytes == 0 && devWet.ActiveTileCount == 0 &&
+                  pinFix4Create.Ok && pinFix4Ready.Ok && pinFix4Zoom.Ok,
+                  $"clearSafe={clearSafe}, lodClean={lodReturnsFalseOnDeviceChange}, pins={pinFix4Create.Ok}/{pinFix4Ready.Ok}/{pinFix4Zoom.Ok}");
+        }
+
+        // Fix 5: Cache eviction across page switches, erases, point-eraser fragments, and Undo/Redo (returns to 0 bytes)
+        {
+            using var evCache = new StrokeBitmapCache();
+            var evStrokes = new List<PenStroke>(50);
+            for (int i = 0; i < 50; i++)
+            {
+                var st = new PenStroke
+                {
+                    Pen = PenType.Pencil, Rv = 1, Seed = 60000 + i, Color = "#1A1A1A", Size = 5f,
+                    Points = new List<StrokePoint> { new(10f, 10f + i * 3f, 0.6f), new(180f, 20f + i * 3f, 0.8f) }
+                };
+                evStrokes.Add(st);
+                evCache.WarmBake(device, st, Colors.Black, PenQualityLevel.Normal, 1f);
+            }
+            long bytesAll50 = evCache.CurrentBytes;
+            for (int i = 0; i < 10; i++) evCache.Remove(evStrokes[i].Id);
+            int afterRemove10 = evCache.EntryCount;
+            long bytesAfter10 = evCache.CurrentBytes;
+
+            var live20 = new HashSet<Guid>(evStrokes.Skip(10).Take(20).Select(s => s.Id));
+            int prunedTo20 = evCache.Prune(live20);
+            int afterPrune20 = evCache.EntryCount;
+
+            evCache.Prune(new HashSet<Guid>());
+            bool zeroWhenEmpty = evCache.EntryCount == 0 && evCache.CurrentBytes == 0;
+
+            var pinFix5Load = PinIn(inkCode, "public void LoadPage(NotePage page)", "_strokeCache.Clear();");
+            var pinFix5RemAt = PinIn(inkCode, "private void RemoveStrokeAt(int index)", "_strokeCache.Remove(s.Id);");
+            var pinFix5Rem = PinIn(inkCode, "private void RemoveStroke(PenStroke s)", "_strokeCache.Remove(s.Id);");
+            var pinFix5Undo = PinIn(inkCode, "public void Undo()", "UndoManager.Undo(_page);", "PruneStrokeCache();");
+            var pinFix5Redo = PinIn(inkCode, "public void Redo()", "UndoManager.Redo(_page);", "PruneStrokeCache();");
+
+            Check("Fix 5: StrokeBitmapCache Remove/Prune/Clear evicts erased/undone/switched strokes and returns to 0 bytes",
+                  bytesAll50 > 0 && afterRemove10 == 40 && bytesAfter10 < bytesAll50 &&
+                  prunedTo20 == 20 && afterPrune20 == 20 && zeroWhenEmpty &&
+                  pinFix5Load.Ok && pinFix5RemAt.Ok && pinFix5Rem.Ok && pinFix5Undo.Ok && pinFix5Redo.Ok,
+                  $"bytes50={bytesAll50}, afterRem10={afterRemove10}, afterPrune20={afterPrune20}, finalBytes={evCache.CurrentBytes}");
+        }
+
+        // S4: Pen-repair stroke resume keeps Rv (Rv=0 Pencil stays Rv=0) & preserves ArcStart; all 4 StrokeFragmenter styles
+        {
+            var oldRv0Pencil = new PenStroke { Pen = PenType.Pencil, Rv = 0, Seed = 0, ArcStart = 0f };
+            var fragRv1 = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 887766, ArcStart = 123.5f };
+
+            var mOld = PenRenderVersion.ResolveStrokeStampMeta(PenType.Pencil, oldRv0Pencil, 999);
+            var mFrag = PenRenderVersion.ResolveStrokeStampMeta(PenType.Pencil, fragRv1, 999);
+            var mFresh = PenRenderVersion.ResolveStrokeStampMeta(PenType.Pencil, null, 4455);
+            var mPlain = PenRenderVersion.ResolveStrokeStampMeta(PenType.Standard, null, 4455);
+
+            bool metaOk = mOld == (0, 0, 0f) &&
+                          mFrag == (1, 887766, 123.5f) &&
+                          mFresh == (1, 4455, 0f) &&
+                          mPlain == (0, 0, 0f);
+
+            // Test all 4 StrokeFragmenter styles on an Rv=1 stroke
+            var fragSrc = new PenStroke
+            {
+                Pen = PenType.Charcoal, Rv = 1, Seed = 776655, ArcStart = 15f, Size = 6f,
+                Points = Enumerable.Range(0, 21).Select(i => new StrokePoint(i * 10f, 50f, 0.7f)).ToList()
+            };
+            var fHard = StrokeFragmenter.Split(fragSrc, EraserStyle.HardMask, new Vector2(100f, 20f), new Vector2(100f, 80f), 12f);
+            var fSoft = StrokeFragmenter.Split(fragSrc, EraserStyle.SoftMask, new Vector2(100f, 20f), new Vector2(100f, 80f), 12f);
+            var fSlice = StrokeFragmenter.Split(fragSrc, EraserStyle.Slice, new Vector2(105f, 20f), new Vector2(105f, 80f), 12f);
+            var fNudge = StrokeFragmenter.Split(fragSrc, EraserStyle.Nudge, new Vector2(100f, 50f), new Vector2(100f, 50f), 25f);
+            bool allStylesOk =
+                fHard is { Count: 2 } && fHard.All(f => f.Rv == 1 && f.Seed == 776655) && fHard[1].ArcStart > fragSrc.ArcStart &&
+                fSoft is { Count: 2 } && fSoft.All(f => f.Rv == 1 && f.Seed == 776655) && fSoft[1].ArcStart > fragSrc.ArcStart &&
+                fSlice is { Count: 2 } && fSlice.All(f => f.Rv == 1 && f.Seed == 776655) && fSlice[1].ArcStart > fragSrc.ArcStart &&
+                fNudge is { Count: 1 } && fNudge[0].Rv == 1 && fNudge[0].Seed == 776655 && Math.Abs(fNudge[0].ArcStart - 15f) < 1e-4f;
+
+            var pinS4Wet = PinIn(inkCode, "private void DrawRegion(",
+                "PenRenderVersion.ResolveStrokeStampMeta(Pen, _resumedStroke, _wetSeed)",
+                "ArcStart = wetArcStart");
+            Check("S4: Resumed strokes preserve original Rv (Rv=0 stays Rv=0) & ArcStart; all 4 StrokeFragmenter styles preserve Rv/Seed/ArcStart",
+                  metaOk && allStylesOk && pinS4Wet.Ok,
+                  $"metaOk={metaOk}, allStylesOk={allStylesOk}, pinWet={pinS4Wet.Ok}");
+        }
+
+        // S3: Vector PDF & SVG padding (ContentBoundsWorld) and interleaved stroke z-order (Charcoal + Airbrush + plain paths)
+        {
+            var sChar = new PenStroke
+            {
+                Pen = PenType.Charcoal, Rv = 1, Seed = 321321, Color = "#2B2A29", Size = 10f,
+                Points = new List<StrokePoint> { new(40f, 60f, 0.6f), new(180f, 65f, 0.8f) }
+            };
+            var sAir = new PenStroke
+            {
+                Pen = PenType.Airbrush, Rv = 1, Seed = 654654, Color = "#3B6EA5", Size = 12f,
+                Points = new List<StrokePoint> { new(40f, 110f, 0.6f), new(180f, 115f, 0.8f) }
+            };
+            var imgChar = StampRenderer.RenderExportImage(device, sChar, ColorUtil.Parse(sChar.Color), 1f, PenQualityLevel.Normal);
+            var imgAir = StampRenderer.RenderExportImage(device, sAir, ColorUtil.Parse(sAir.Color), 1f, PenQualityLevel.Normal);
+
+            // Order: plain0 (#111111) -> Charcoal (InsertBeforePath=1) -> plain1 (#222222) -> Airbrush (InsertBeforePath=2) -> plain2 (#333333)
+            var ordPaths = new List<PdfVectorPath>
+            {
+                new(new List<(float, float)> { (10f, 20f), (100f, 20f) }, "#111111", 2f, false, 1f),
+                new(new List<(float, float)> { (10f, 80f), (100f, 80f) }, "#222222", 2f, false, 1f),
+                new(new List<(float, float)> { (10f, 140f), (100f, 140f) }, "#333333", 2f, false, 1f),
+            };
+            var ordInks = new List<PdfVectorImage>
+            {
+                imgChar! with { InsertBeforePath = 1 },
+                imgAir! with { InsertBeforePath = 2 }
+            };
+            var ordPage = new PdfVectorPage(320, 200, 0, 0, "#FFFFFF", ordPaths, new(), new(), new(), ordInks);
+            string ordSvg = HtmlSvgExporter.PageToSvg(ordPage);
+            int svgP0 = ordSvg.IndexOf("stroke=\"#111111\"", StringComparison.Ordinal);
+            int svgI0 = ordSvg.IndexOf("<image ", StringComparison.Ordinal);
+            int svgP1 = ordSvg.IndexOf("stroke=\"#222222\"", StringComparison.Ordinal);
+            int svgI1 = svgI0 >= 0 ? ordSvg.IndexOf("<image ", svgI0 + 7, StringComparison.Ordinal) : -1;
+            int svgP2 = ordSvg.IndexOf("stroke=\"#333333\"", StringComparison.Ordinal);
+            bool svgInterleaved = svgP0 > 0 && svgP0 < svgI0 && svgI0 < svgP1 && svgP1 < svgI1 && svgI1 < svgP2;
+
+            byte[] ordPdf = PdfExporter.CreateVector(new[] { ordPage });
+            string pdfStreamText = ExtractFirstPdfContentStream(ordPdf);
+            int pdfP0 = pdfStreamText.IndexOf("0.066667 0.066667 0.066667 RG", StringComparison.Ordinal);
+            int pdfI0 = pdfStreamText.IndexOf("/InkIm0 Do", StringComparison.Ordinal);
+            int pdfP1 = pdfStreamText.IndexOf("0.133333 0.133333 0.133333 RG", StringComparison.Ordinal);
+            int pdfI1 = pdfStreamText.IndexOf("/InkIm1 Do", StringComparison.Ordinal);
+            int pdfP2 = pdfStreamText.IndexOf("0.2 0.2 0.2 RG", StringComparison.Ordinal);
+            bool pdfInterleaved = pdfP0 > 0 && pdfP0 < pdfI0 && pdfI0 < pdfP1 && pdfP1 < pdfI1 && pdfI1 < pdfP2;
+
+            var pinS3Bounds = PinIn(inkCode, "public Rect? ContentBoundsWorld()",
+                "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : 0f",
+                "Inc(a - pad, b - pad); Inc(c + pad, d + pad);");
+            var pinS3Anchor = PinIn(inkCode, "public async Task<PdfVectorPage?> BuildVectorPageAsync(",
+                "inkImages.Add(inkImg with { InsertBeforePath = paths.Count });");
+
+            Check("S3: Vector PDF & SVG pad ContentBoundsWorld by StampRenderer.PadFor and interleave stamped & plain strokes in exact draw order",
+                  imgChar != null && imgAir != null && svgInterleaved && pdfInterleaved && pinS3Bounds.Ok && pinS3Anchor.Ok,
+                  $"svgInterleaved={svgInterleaved}, pdfInterleaved={pdfInterleaved}, pins={pinS3Bounds.Ok}/{pinS3Anchor.Ok}");
+        }
+
+        // S1: 2,500+ stroke pages draw stamped strokes straight into _inkCache with no double caching
+        {
+            var pinS1 = PinIn(inkCode, "private bool TryDrawInkCache(",
+                "_strokeCache.Clear();",
+                "bool prevInCanvasDraw = _inCanvasDraw;",
+                "_inCanvasDraw = false;",
+                "DrawStroke(cds, sender, s, Vector2.Zero, null);",
+                "_inCanvasDraw = prevInCanvasDraw;");
+            Check("S1: TryDrawInkCache clears _strokeCache and disables _inCanvasDraw so 2,500+ stroke pages never double-cache stamped ink",
+                  pinS1.Ok, pinS1.Why);
+        }
+
+        // S2: Panning uncached stamped strokes into view spreads bakes over frames under budget without stalling
+        {
+            const int panInCount = 60;
+            var panRng = new Random(2026);
+            var panStrokes = new List<PenStroke>(panInCount);
+            for (int i = 0; i < panInCount; i++)
+            {
+                float ox = (float)(panRng.NextDouble() * 1500.0 + 40.0);
+                float oy = (float)(panRng.NextDouble() * 880.0 + 40.0);
+                var pts = new List<StrokePoint>(40);
+                for (int j = 0; j < 40; j++)
+                {
+                    float t = j / 39f;
+                    pts.Add(new StrokePoint(ox + t * 200f, oy + 18f * MathF.Sin(t * 9f), 0.25f + 0.65f * MathF.Sin(t * MathF.PI)));
+                }
+                panStrokes.Add(new PenStroke
+                {
+                    Pen = PenType.Pencil, Rv = 1, Seed = 80000 + i, Color = "#1A1A1A", Size = 5f, Sens = 1f, Points = pts
+                });
+            }
+
+            using var panCache = new StrokeBitmapCache();
+            using var panRt = new CanvasRenderTarget(device, 1920, 1080, 96f);
+            // Warmup device & atlas
+            using (var wds = panRt.CreateDrawingSession())
+            {
+                wds.Clear(Colors.White);
+                StampRenderer.DrawDirect(wds, panRt, panStrokes[0], Vector2.Zero, panStrokes[0].Points.Count, Colors.Black, 1f, PenQualityLevel.Fast);
+            }
+            _ = panRt.GetPixelBytes(0, 0, 1, 1);
+
+            // Baseline: unbudgeted single-frame bake of all 60 uncached strokes (what ee114b3 did on pan-in)
+            double unbudgetedMs;
+            using (var unbudCache = new StrokeBitmapCache())
+            {
+                unbudCache.ResetFrameStats();
+                var swUnbud = Stopwatch.StartNew();
+                using (var ds = panRt.CreateDrawingSession())
+                {
+                    ds.Clear(Colors.White);
+                    foreach (var st in panStrokes)
+                        unbudCache.DrawCached(ds, panRt, st, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
+                }
+                _ = panRt.GetPixelBytes(0, 0, 1, 1);
+                swUnbud.Stop();
+                unbudgetedMs = swUnbud.Elapsed.TotalMilliseconds;
+            }
+
+            double worstFrameMs = 0.0;
+            double firstFrameMs = 0.0;
+            int totalFrames = 0;
+            int framesWithDirectDraws = 0;
+            int frame1InkPx = 0;
+            for (int f = 0; f < 60; f++)
+            {
+                bool moving = f < 3; // first 3 frames actively panning, then settled
+                double budget = moving ? StrokeBitmapCache.PanBakeBudgetMs : StrokeBitmapCache.DefaultBakeBudgetMs;
+                int maxBakes = moving ? StrokeBitmapCache.PanMaxBakesPerFrame : StrokeBitmapCache.DefaultMaxBakesPerFrame;
+                panCache.BeginFrame(budget, maxBakes);
+                var swFrame = Stopwatch.StartNew();
+                using (var ds = panRt.CreateDrawingSession())
+                {
+                    ds.Clear(Colors.White);
+                    foreach (var st in panStrokes)
+                        panCache.DrawCached(ds, panRt, st, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: moving);
+                }
+                _ = panRt.GetPixelBytes(0, 0, 1, 1);
+                swFrame.Stop();
+                if (f == 0)
+                {
+                    var px0 = panRt.GetPixelBytes();
+                    for (int k = 0; k < px0.Length; k += 4) if (px0[k] < 245) frame1InkPx++;
+                }
+                double ms = swFrame.Elapsed.TotalMilliseconds;
+                if (f == 0) firstFrameMs = ms;
+                if (ms > worstFrameMs) worstFrameMs = ms;
+                totalFrames++;
+                if (panCache.LastFrameDirectDraws > 0) framesWithDirectDraws++;
+                if (!panCache.HasPendingBakes) break;
+            }
+            var pinS2 = PinIn(inkCode, "private void OnRegionsInvalidated(",
+                "_strokeCache.BeginFrame(",
+                "StrokeBitmapCache.PanBakeBudgetMs",
+                "if (_strokeCache.HasPendingBakes)",
+                "_animRepaint = true;");
+
+            Console.WriteLine($"BENCHMARK [PanInUncached {panInCount} stamped strokes @ 1920x1080]: unbudgeted={unbudgetedMs:F2} ms -> budgeted worst={worstFrameMs:F2} ms (frame1={firstFrameMs:F2} ms, frames={totalFrames}, directFrames={framesWithDirectDraws}, cached={panCache.EntryCount}/{panInCount})");
+            Check("S2: Panning 60 uncached stamped strokes into view spreads bakes across frames under budget with direct draw until ready",
+                  totalFrames > 1 && framesWithDirectDraws >= 1 && frame1InkPx > 5000 &&
+                  panCache.EntryCount == panInCount && !panCache.HasPendingBakes &&
+                  worstFrameMs < unbudgetedMs * 0.75 && worstFrameMs <= 45.0 && pinS2.Ok,
+                  $"unbudgeted={unbudgetedMs:F2} ms, worst={worstFrameMs:F2} ms, frames={totalFrames}, directFrames={framesWithDirectDraws}");
+        }
+
+        // Review 126 Test Gaps: SyncLog round-trip (Rv=0 zero false ops + Rv=1 preserves Rv/Seed/ArcStart) & PenSeeding idempotence
+        {
+            var syncLib = new Library();
+            var snb = new Notebook { Name = "SyncNB" };
+            var ssec = new Section { Name = "SyncSec" };
+            var spg = new NotePage { Name = "SyncPg" };
+            var legSt = new PenStroke
+            {
+                Pen = PenType.Pencil, Rv = 0, Color = "#111111", Size = 4f,
+                Points = new List<StrokePoint> { new(10f, 10f, 0.5f), new(50f, 20f, 0.6f) }
+            };
+            spg.Strokes.Add(legSt);
+            ssec.Pages.Add(spg);
+            snb.Sections.Add(ssec);
+            syncLib.Notebooks.Add(snb);
+
+            SyncLog.Initialize(syncLib);
+            string ownLogPath = Path.Combine(scratch, $"oplog.{SyncLog.DeviceId}.jsonl");
+            long lenBefore = File.Exists(ownLogPath) ? new FileInfo(ownLogPath).Length : 0L;
+            SyncLog.OnSaved(syncLib);
+            long lenAfterUnchanged = File.Exists(ownLogPath) ? new FileInfo(ownLogPath).Length : 0L;
+            bool zeroFalseOps = lenAfterUnchanged == lenBefore;
+
+            var stampedSt = new PenStroke
+            {
+                Pen = PenType.Charcoal, Rv = 1, Seed = 424242, ArcStart = 37.25f, Color = "#2B2A29", Size = 8f,
+                Points = new List<StrokePoint> { new(20f, 30f, 0.4f), new(90f, 60f, 0.8f) }
+            };
+            spg.Strokes.Add(stampedSt);
+            SyncLog.OnSaved(syncLib);
+            long lenAfterAdd = File.Exists(ownLogPath) ? new FileInfo(ownLogPath).Length : 0L;
+
+            // Replay emitted oplog as a foreign peer into a fresh clone of the original library
+            string peerLog = Path.Combine(scratch, "oplog.peer-test-01.jsonl");
+            string ownLogText = File.ReadAllText(ownLogPath, Encoding.UTF8);
+            File.WriteAllText(peerLog, ownLogText.Replace($"\"{SyncLog.DeviceId}\"", "\"peer-test-01\""), new UTF8Encoding(false));
+
+            var peerLib = JsonSerializer.Deserialize<Library>(JsonSerializer.Serialize(syncLib, jsonOpts), jsonOpts)!;
+            peerLib.Notebooks[0].Sections[0].Pages[0].Strokes.RemoveAll(s => s.Id == stampedSt.Id);
+            var mergedIds = SyncLog.MergeForeign(peerLib);
+            var syncedStroke = peerLib.Notebooks[0].Sections[0].Pages[0].Strokes.FirstOrDefault(s => s.Id == stampedSt.Id);
+
+            // PenSeeding older-build round-trip: stripping OverhaulPensSeeded does not duplicate existing Charcoal/Airbrush presets
+            var seedLib = new Library();
+            PenSeeding.Seed(seedLib);
+            int countBeforeStrip = seedLib.Pens.Count;
+            seedLib.OverhaulPensSeeded = false; // simulated older-build re-save stripping the flag
+            PenSeeding.Seed(seedLib);
+            bool noDupPresets = seedLib.Pens.Count == countBeforeStrip &&
+                                seedLib.Pens.Count(p => p.Pen == PenType.Charcoal) == 1 &&
+                                seedLib.Pens.Count(p => p.Pen == PenType.Airbrush) == 1;
+
+            Check("SyncLog & PenSeeding: Rv=0 emits 0 false ops, Rv=1 preserves Rv/Seed/ArcStart across MergeForeign, and stripping OverhaulPensSeeded never duplicates presets",
+                  zeroFalseOps && lenAfterAdd > lenAfterUnchanged && mergedIds.Count >= 1 &&
+                  syncedStroke != null && syncedStroke.Rv == 1 && syncedStroke.Seed == 424242 &&
+                  Math.Abs(syncedStroke.ArcStart - 37.25f) < 1e-4f && noDupPresets,
+                  $"zeroFalseOps={zeroFalseOps}, addedBytes={lenAfterAdd - lenAfterUnchanged}, mergedPages={mergedIds.Count}, noDupPresets={noDupPresets}");
+        }
+    }
 }
 finally
 {
     try { if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true); } catch { }
+}
+
+static string ExtractFirstPdfContentStream(byte[] pdfBytes)
+{
+    string latin = Encoding.Latin1.GetString(pdfBytes);
+    int streamIdx = latin.IndexOf("stream\n", StringComparison.Ordinal);
+    if (streamIdx < 0) return "";
+    int dataStart = streamIdx + "stream\n".Length;
+    int endIdx = latin.IndexOf("\nendstream", dataStart, StringComparison.Ordinal);
+    if (endIdx < 0) return "";
+    // Skip 2-byte zlib header (0x78 0x9C) if present, then deflate
+    int len = endIdx - dataStart;
+    if (len <= 2) return "";
+    using var ms = new MemoryStream(pdfBytes, dataStart + 2, len - 2);
+    using var ds = new DeflateStream(ms, CompressionMode.Decompress);
+    using var sr = new StreamReader(ds, Encoding.Latin1);
+    return sr.ReadToEnd();
 }
 
 // Verify owner folders were untouched

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Microsoft.Graphics.Canvas;
 using Windows.Foundation;
 using Windows.Graphics.DirectX;
@@ -43,26 +44,54 @@ public static class StampAtlas
     private static readonly byte[] Pixels = BuildAtlasPixels();
     private static readonly Rect[] CellRects = BuildCellRects();
     private static readonly object Sync = new();
-    private static CanvasDevice? _cachedDevice;
-    private static CanvasBitmap? _cachedBitmap;
+    private static readonly ConditionalWeakTable<CanvasDevice, CanvasBitmap> ByDevice = new();
 
     public static ReadOnlySpan<byte> RawPixels => Pixels;
 
     public static Rect SourceRect(int cellIndex) => CellRects[cellIndex & (CellCount - 1)];
+
+    public static int CachedDeviceCount
+    {
+        get
+        {
+            lock (Sync)
+            {
+                int count = 0;
+                foreach (var _ in ByDevice) count++;
+                return count;
+            }
+        }
+    }
 
     public static CanvasBitmap GetBitmap(ICanvasResourceCreator rc)
     {
         var dev = rc.Device;
         lock (Sync)
         {
-            if (_cachedBitmap != null && ReferenceEquals(_cachedDevice, dev))
-                return _cachedBitmap;
-            _cachedBitmap?.Dispose();
-            _cachedBitmap = CanvasBitmap.CreateFromBytes(
+            if (ByDevice.TryGetValue(dev, out var existing))
+                return existing;
+            var created = CanvasBitmap.CreateFromBytes(
                 dev, Pixels, Width, Height,
                 DirectXPixelFormat.B8G8R8A8UIntNormalized, 96f, CanvasAlphaMode.Premultiplied);
-            _cachedDevice = dev;
-            return _cachedBitmap;
+            ByDevice.AddOrUpdate(dev, created);
+            return created;
+        }
+    }
+
+    /// <summary>
+    /// Evicts the cached atlas entry for <paramref name="lostDevice"/> (or all entries
+    /// when <c>null</c>) on Win2D device recovery (<c>NewDevice</c>). Entries are
+    /// detached without forcibly disposing a bitmap another device or background thread
+    /// (e.g. <c>ThumbnailCache</c>) may still be drawing from.
+    /// </summary>
+    public static void Invalidate(CanvasDevice? lostDevice = null)
+    {
+        lock (Sync)
+        {
+            if (lostDevice != null)
+                ByDevice.Remove(lostDevice);
+            else
+                ByDevice.Clear();
         }
     }
 
