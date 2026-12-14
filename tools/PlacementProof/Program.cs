@@ -335,6 +335,56 @@ foreach (var (hname, w, h) in hosts)
 }
 Console.WriteLine();
 
+// ---- A4. §60.21 (stage 2): free-placed dial stays in bounds and panes stay clear of it ---
+Console.WriteLine("== A4. FREE-PLACED DIAL (§60.21, stage 2): clamped inside window and panes clear of its disc ==");
+{
+    var freeSpots = new (string Name, double Rx, double Ry)[]
+    {
+        ("upper-left interior (0.25, 0.30)", 0.25, 0.30),
+        ("canvas middle (0.50, 0.50)", 0.50, 0.50),
+        ("upper-right interior (0.75, 0.35)", 0.75, 0.35),
+        ("lower-left interior (0.30, 0.75)", 0.30, 0.75),
+        ("lower-right interior (0.70, 0.70)", 0.70, 0.70),
+    };
+    int freeCases = 0, freeClear = 0, freeInfeasible = 0, freeRimOut = 0;
+    foreach (var (hname, w, h) in hosts)
+    {
+        foreach (double u in new[] { 0.70, 1.0, 1.60 })
+        {
+            double eff = DialSize.Effective(u, false, half, w, h, topInset, bottomReserve);
+            foreach (var (sname, rx, ry) in freeSpots)
+            {
+                var (cx, cy) = DialDrag.FromRelative(rx, ry, w, h, half * eff, topInset, bottomReserve);
+                double rim = popOut * eff;
+                if (w >= 2 * rim && h >= 2 * rim && (cx - rim < -0.01 || cy - rim < -0.01 || cx + rim > w + 0.01 || cy + rim > h + 0.01))
+                {
+                    freeRimOut++;
+                    Fail($"{hname}, scale {u:0.##}, free {sname}: dial rim ({cx:F1},{cy:F1} r {rim:F1}) leaves {w}x{h}");
+                }
+                var dial = new Disc(cx, cy, rim);
+                for (int n = 1; n <= paneSpecs.Length; n++)
+                {
+                    var run = Reflow(w, h, dial, n);
+                    foreach (var (id, res, want) in run)
+                    {
+                        freeCases++;
+                        bool under = UnderDial(res.Box, dial);
+                        bool canClear = Feasible(res.Box.W, Math.Min(want.H, paneMin), w, h, dial);
+                        if (!canClear) { freeInfeasible++; if (under) continue; }
+                        if (under) Fail($"{hname}, scale {u:0.##}, free {sname}: {id} is UNDER THE FREE DIAL although feasible");
+                        else freeClear++;
+                    }
+                }
+            }
+        }
+    }
+    // Tiny window smaller than the dial (stage 2 edge case 4.3):
+    var tiny = DialDrag.FromRelative(0.5, 0.5, 180, 160, half, topInset, bottomReserve);
+    if (!double.IsFinite(tiny.X) || !double.IsFinite(tiny.Y)) Fail("tiny window 180x160 produced non-finite free dial centre");
+    Console.WriteLine($"  {(freeRimOut == 0 ? "PASS" : "FAIL")}  {freeCases} free-dial pane placements ({hosts.Length} canvases x 3 scales x {freeSpots.Length} free spots x 1..3 panes): {freeClear} clear, {freeInfeasible} infeasible, {freeRimOut} rim overruns");
+}
+Console.WriteLine();
+
 // =====================================================================
 // Part B: the wheel over a horizontal strip (TODO 8.24)
 // =====================================================================
@@ -604,7 +654,10 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
         ("MainWindow no longer registers the dial by automation id", (Count(main, "RegisterByAutomationId(\"dial\"") == 0, "")),
         ("ToolWheel.AnchorPoint docks through PanelPlacement.DialDockCentre",
             PinIn(wheel, "private Point AnchorPoint(DialAnchor a)", "PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);")),
-        ("ToolWheel.Place announces the disc", PinIn(wheel, "private void Place()", "AnnounceDisc();")),
+        ("ToolWheel.Place places free vs docked and announces the disc",
+            PinIn(wheel, "private void Place()", "if (IsFreePlacement()) PlaceAt(FreePoint());", "else PlaceAt(AnchorPoint(CurrentAnchor));", "AnnounceDisc();")),
+        ("ToolWheel.FreePoint clamps through DialDrag.FromRelative",
+            PinIn(wheel, "private Point FreePoint()", "DialDrag.FromRelative(lib.DialRelX, lib.DialRelY,")),
         ("ToolWheel.Shut announces the disc", PinIn(wheel, "private void Shut()", "AnnounceDisc();")),
         // §59.19 (round 2 review's green mutants B2 and B4)
         ("ToolWheel.Disc is the PAINTED dial (PopOut, not RingIn) whenever the dial is on and shown",

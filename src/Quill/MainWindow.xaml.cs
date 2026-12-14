@@ -916,7 +916,8 @@ public sealed partial class MainWindow : Window
         _toolWheel.ColourPickerHook =
             (pt, current, changed, closed, clearance) =>
                 ColorPickerService.Open(pt, current, changed, closed,
-                                        centreOnPoint: true, hubClearance: clearance);
+                                        centreOnPoint: true, hubClearance: clearance,
+                                        scale: _toolWheel.UserScale);
         // V3 K.1 and K.6. The dial belongs over a PAGE: never over the notebook
         // gallery, and never underneath the floating Notebooks window it shares
         // the top-left dock with. ApplyPenRowVisibility recomputes the dial from
@@ -7019,6 +7020,11 @@ public sealed partial class MainWindow : Window
             DialScale = () => _toolWheel?.UserScale ?? DialSize.Default,
             SetDialScale = v => _toolWheel?.SetUserScale(v),
             DialScaleChanged = cb => { if (_toolWheel != null) _toolWheel.ScaleChanged += cb; },
+            DialDragEnabled = () => _toolWheel?.DragEnabled ?? _library.DialDragEnabled,
+            SetDialDragEnabled = v => { if (_toolWheel != null) _toolWheel.SetDragEnabled(v); else { _library.DialDragEnabled = v; ScheduleSave(); } },
+            DialHoldTime = () => _toolWheel?.HoldTime ?? DialDrag.ClampHoldMs(_library.DialHoldTime),
+            SetDialHoldTime = ms => { if (_toolWheel != null) _toolWheel.SetHoldTime(ms); else { _library.DialHoldTime = DialDrag.ClampHoldMs(ms); ScheduleSave(); } },
+            ResetDialDock = () => { if (_toolWheel != null) _toolWheel.ResetDock(); else { _library.DialAnchor = ""; _library.DialRelX = -1; _library.DialRelY = -1; ScheduleSave(); } },
             ApplyTheme = ApplyTheme,
             Save = ScheduleSave,
             TouchDraw = () => TouchDrawToggle.IsChecked == true,

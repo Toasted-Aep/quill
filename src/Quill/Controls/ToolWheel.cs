@@ -20,28 +20,6 @@ using Path = Microsoft.UI.Xaml.Shapes.Path;
 
 namespace Quill.Controls;
 
-/// <summary>The eight places the radial dial may sit (CONCEPTS-REF-2026-08-07
-/// §17.17): the four corners, and the midpoint of each side.
-///
-/// <para>The order is CLOCKWISE FROM THE TOP LEFT, so a neighbour in the list is
-/// a neighbour on screen. Nothing depends on the numbering, but a table that
-/// reads round the window is easier to check against a screenshot than one that
-/// groups the corners together.</para>
-///
-/// <para>Persisted by NAME in <c>Library.DialAnchor</c>, so a value written by a
-/// build with a different member order still means the same corner.</para></summary>
-public enum DialAnchor
-{
-    TopLeft = 0,
-    TopCentre = 1,
-    TopRight = 2,
-    RightCentre = 3,
-    BottomRight = 4,
-    BottomCentre = 5,
-    BottomLeft = 6,
-    LeftCentre = 7,
-}
-
 /// <summary>
 /// The radial tool dial (docs/CONCEPTS-REF-2026-08-07.md §1, which supersedes
 /// UI-SPEC-V2 §1; §60.18 is the revamp's stage 1 and supersedes §1's pop-out, §7's
@@ -350,17 +328,11 @@ public sealed class ToolWheel
     /// completes in the opposite direction.</summary>
     public event Action<DialAnchor>? DockChanged;
 
-    /// <summary>Reference 11.22 item 4: right-clicking a sector, and tapping an
-    /// empty + cell, hand the slot to the Brushes library rather than to the
-    /// flyout. The host owns that library, so it owns this; returning false
-    /// falls back to <c>ShowAssign</c>, which is also what happens when the
-    /// library cannot be opened at all.
-    ///
-    /// <para>PRESS-AND-HOLD IS DELIBERATELY NOT ROUTED HERE. The flyout is the
-    /// only surface that can put a COMMAND or a named pen in a slot, or empty
-    /// it, and 11.24 item 1 is explicit that the + cells' assignment route must
-    /// survive this change - so the flyout keeps an entry point of its own, and
-    /// <see cref="ShowSlotMenu"/> gives the library a way back to it.</para></summary>
+    /// <summary>§60.21 (owner decision 2026-11-02, superseding 11.22 item 4's
+    /// hold exclusion): holding a pen or tool slot, right-clicking it, or tapping
+    /// an empty + cell opens the Brushes window aimed at that slot. Returning
+    /// false falls back to <c>ShowAssign</c>, and <see cref="ShowSlotMenu"/>
+    /// gives the Brushes window's "More..." action a route back to the flyout.</summary>
     public Func<int, bool>? BrushPickerHook { get; set; }
 
     private const string KindPen = "pen:", KindTool = "tool:", KindCmd = "cmd:";
@@ -503,8 +475,12 @@ public sealed class ToolWheel
     private uint? _pointer;
     private Point _pressPt;
     private long _pressMs;
+    private Zone _pressZone = Zone.None;
     private int _assignSlot = -1;
     private readonly DispatcherTimer _assign = new() { Interval = TimeSpan.FromMilliseconds(AssignMs) };
+    private bool _dragArmed;
+    private readonly DispatcherTimer _dragHoldTimer = new() { Interval = TimeSpan.FromMilliseconds(DialDrag.DefaultHoldMs) };
+    private Storyboard? _liftSb;
     private UIElement? _keyTarget;
     private HashSet<string> _taken = new(StringComparer.Ordinal);
 
@@ -630,7 +606,35 @@ public sealed class ToolWheel
             _assign.Stop();
             if (_assignSlot < 0) return;
             int s = _assignSlot; _assignSlot = -1;
-            ShowAssign(s);
+            // Disarm the active press before opening the floating Brushes window so
+            // lifting the finger afterwards does not also Commit(s) and change tools.
+            _pressed = false;
+            _pointer = null;
+            _pressZone = Zone.None;
+            try { _shield.ReleasePointerCaptures(); } catch { }
+            ClearHover();
+            PickForSlot(s);
+        };
+        _dragHoldTimer.Tick += (_, _) =>
+        {
+            _dragHoldTimer.Stop();
+            if (!_dragArmed || !_pressed || !_on || !_h.Library().DialDragEnabled)
+            {
+                _dragArmed = false;
+                return;
+            }
+            _dragArmed = false;
+            _assign.Stop();
+            _assignSlot = -1;
+            _dragProp = null;
+            _scrubbing = false;
+            _popover.Close();
+            if (ColorPickerService.IsOpen) ColorPickerService.Close();
+            SyncPreview();
+            _dragging = true;
+            _dragMoved = false;
+            _dragFrom = _centre;
+            LiftPulse();
         };
         _host.Loaded += (_, _) => { Place(); HookKeys(); if (_on) Refresh(); };      // Refresh: the previews need the display's scale, known only once rooted
         if (_host.IsLoaded) { Place(); HookKeys(); }
@@ -735,12 +739,21 @@ public sealed class ToolWheel
 
     private void Shut()
     {
+        _dragHoldTimer.Stop();
+        _dragArmed = false;
+        _assign.Stop();
+        _assignSlot = -1;
+        StopLiftPulse();
         _popover.Close();
         ClearHover();
+        _dragging = false;
+        _dragMoved = false;
         _dragProp = null;
         _scrubbing = false;
         _pressed = false;
         _pointer = null;
+        _pressZone = Zone.None;
+        try { _shield.ReleasePointerCaptures(); } catch { }
         // §60: a pinch cannot outlive the dial - drop it unsaved, as a lost
         // pointer would, and forget every finger.
         _pinch.Reset(); _pinchUser = null;
@@ -810,6 +823,58 @@ public sealed class ToolWheel
         catch { }
     }
 
+    /// <summary>§60.21 (owner decision 2026-11-02): when the hold completes, a 3%
+    /// grow pulse on the whole dial shows it is lifted to move. No elevation
+    /// shadow, and no slice or selection ever pops; FillBehavior.Stop ensures the
+    /// transform returns cleanly to <see cref="_scale"/> afterwards.</summary>
+    private void LiftPulse()
+    {
+        StopLiftPulse();
+        var st = (ScaleTransform)_wheel.RenderTransform;
+        st.ScaleX = st.ScaleY = _scale;
+        if (_h.ReduceMotion()) return;
+        try
+        {
+            double peak = DialDrag.LiftScale(_scale);
+            var peakTime = TimeSpan.FromMilliseconds(DialDrag.LiftPeakMs);
+            var endTime = TimeSpan.FromMilliseconds(DialDrag.LiftTotalMs);
+            var sb = new Storyboard();
+            void PulseAxis(string prop)
+            {
+                var anim = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true, FillBehavior = FillBehavior.Stop };
+                anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = TimeSpan.Zero, Value = _scale });
+                anim.KeyFrames.Add(new SplineDoubleKeyFrame
+                {
+                    KeyTime = peakTime,
+                    Value = peak,
+                    KeySpline = new KeySpline { ControlPoint1 = new Point(0.2, 0.9), ControlPoint2 = new Point(0.3, 1) }
+                });
+                anim.KeyFrames.Add(new SplineDoubleKeyFrame
+                {
+                    KeyTime = endTime,
+                    Value = _scale,
+                    KeySpline = new KeySpline { ControlPoint1 = new Point(0.4, 0), ControlPoint2 = new Point(0.2, 1) }
+                });
+                Storyboard.SetTarget(anim, st);
+                Storyboard.SetTargetProperty(anim, prop);
+                sb.Children.Add(anim);
+            }
+            PulseAxis("ScaleX");
+            PulseAxis("ScaleY");
+            _liftSb = sb;
+            sb.Begin();
+        }
+        catch { }
+    }
+
+    private void StopLiftPulse()
+    {
+        if (_liftSb == null) return;
+        try { _liftSb.Stop(); } catch { }
+        _liftSb = null;
+        SyncScale();
+    }
+
     // ===================================================================
     // §17.17 - the eight docks
     // ===================================================================
@@ -841,6 +906,7 @@ public sealed class ToolWheel
         get
         {
             var raw = _h.Library().DialAnchor;
+            if (DialDrag.IsFree(raw)) return DialAnchor.TopLeft;
             if (!string.IsNullOrWhiteSpace(raw)
                 && Enum.TryParse<DialAnchor>(raw.Trim(), ignoreCase: true, out var v)
                 && Enum.IsDefined(typeof(DialAnchor), v))
@@ -854,10 +920,21 @@ public sealed class ToolWheel
         }
     }
 
-    /// <summary>Public face of <see cref="CurrentAnchor"/> (§21). A picker
-    /// outside the dial needs to show where the dial ACTUALLY is - including the
-    /// honest PenDock-derived default before the first drag - never a blank.</summary>
-    public DialAnchor Dock => CurrentAnchor;
+    /// <summary>Public face of <see cref="CurrentAnchor"/> (§21, §60.21). Returns
+    /// <c>(DialAnchor)(-1)</c> when the dial sits at an un-snapped free position
+    /// so the Settings dock picker leaves all eight dock markers unlit.</summary>
+    public DialAnchor Dock => IsFreePlacement() ? (DialAnchor)(-1) : CurrentAnchor;
+
+    private bool IsFreePlacement() => DialDrag.IsFree(_h.Library().DialAnchor);
+
+    private Point FreePoint()
+    {
+        var lib = _h.Library();
+        var (cx, cy) = DialDrag.FromRelative(lib.DialRelX, lib.DialRelY,
+                                             _host.ActualWidth, _host.ActualHeight,
+                                             Half * _scale, _topInset, BottomReserve);
+        return new Point(cx, cy);
+    }
 
     /// <summary>The column of a dock: -1 left, 0 centre, 1 right (the same split AnchorPoint hands to
     /// PanelPlacement.DialDockCentre).</summary>
@@ -924,9 +1001,11 @@ public sealed class ToolWheel
     {
         var lib = _h.Library();
         string name = a.ToString();
-        if (!string.Equals(lib.DialAnchor, name, StringComparison.Ordinal))
+        if (!string.Equals(lib.DialAnchor, name, StringComparison.Ordinal) || lib.DialRelX != -1 || lib.DialRelY != -1)
         {
             lib.DialAnchor = name;
+            lib.DialRelX = -1;
+            lib.DialRelY = -1;
             try { _h.Save(); } catch { }
         }
         Place();
@@ -938,6 +1017,37 @@ public sealed class ToolWheel
         DockChanged?.Invoke(a);
     }
 
+    private void SetFreePosition(double relX, double relY)
+    {
+        var lib = _h.Library();
+        bool changed = !string.Equals(lib.DialAnchor, DialDrag.FreeAnchor, StringComparison.Ordinal)
+                       || Math.Abs(lib.DialRelX - relX) > 1e-6
+                       || Math.Abs(lib.DialRelY - relY) > 1e-6;
+        if (changed)
+        {
+            lib.DialAnchor = DialDrag.FreeAnchor;
+            lib.DialRelX = relX;
+            lib.DialRelY = relY;
+            try { _h.Save(); } catch { }
+        }
+        Place();
+        Refresh();
+        DockChanged?.Invoke((DialAnchor)(-1));
+    }
+
+    /// <summary>§60.21 (owner decision 2026-11-02): snaps to a corner or side dock
+    /// when released within 48 DIP of one; anywhere else stays where it was left
+    /// (clamped inside the host's safe area).</summary>
+    private void SetDialPosition(Point droppedCentre)
+    {
+        var (snapped, _, _, relX, relY) = DialDrag.ResolveDrop(
+            droppedCentre.X, droppedCentre.Y,
+            _host.ActualWidth, _host.ActualHeight,
+            Half * _scale, _topInset, BottomReserve);
+        if (snapped is { } dock) SetAnchor(dock);
+        else SetFreePosition(relX, relY);
+    }
+
     /// <summary>Public face of <see cref="SetAnchor"/> (§21): the SAME semantics
     /// a rim drag gets, for a caller outside the dial - the Settings dock
     /// picker. Writes <c>Library.DialAnchor</c> only when it actually changes,
@@ -945,10 +1055,26 @@ public sealed class ToolWheel
     /// directly from outside the dial; that desyncs the picker from the drag.</summary>
     public void SetDock(DialAnchor a) => SetAnchor(a);
 
+    /// <summary>Restore Default Settings: back to the never-dragged dock
+    /// (DialAnchor "", DialRelX/Y -1). Saves, places at once and tells the
+    /// Settings dock picker, which lights the default dot.</summary>
+    public void ResetDock()
+    {
+        var lib = _h.Library();
+        lib.DialAnchor = "";
+        lib.DialRelX = -1;
+        lib.DialRelY = -1;
+        try { _h.Save(); } catch { }
+        Place();
+        Refresh();
+        DockChanged?.Invoke(CurrentAnchor);
+    }
+
     private void Place()
     {
         SyncScale();
-        PlaceAt(AnchorPoint(CurrentAnchor));
+        if (IsFreePlacement()) PlaceAt(FreePoint());
+        else PlaceAt(AnchorPoint(CurrentAnchor));
         AnnounceDisc();
     }
 
@@ -1010,9 +1136,42 @@ public sealed class ToolWheel
     /// press logic should run. A swallowed finger does NOT re-arm the
     /// one-pointer machine on its own pointer, which is what a second press used
     /// to do and which orphaned the first finger's gesture.</summary>
+    private void CancelActiveDrag()
+    {
+        _dragHoldTimer.Stop();
+        _dragArmed = false;
+        StopLiftPulse();
+        _assign.Stop();
+        _assignSlot = -1;
+        _dragProp = null;
+        _scrubbing = false;
+        bool wasDragging = _dragging;
+        _dragging = false;
+        _dragMoved = false;
+        _pressed = false;
+        _pointer = null;
+        _pressZone = Zone.None;
+        _pinch.Reset();
+        try { _shield.ReleasePointerCaptures(); } catch { }
+        if (wasDragging)
+        {
+            Place();
+            Refresh();
+        }
+    }
+
     private bool TryPinch(PointerRoutedEventArgs e, Point at)
     {
         uint id = e.Pointer.PointerId;
+        // §60.21 (stage 2): a second finger during an active drag cancels the drag
+        // and reverts the dial to its resting place (not during pre-drag dwell,
+        // where a second finger still starts a two-finger resize pinch).
+        if (_dragging && _pointer != null && id != _pointer)
+        {
+            CancelActiveDrag();
+            e.Handled = true;
+            return true;
+        }
         bool resting = DialPinch.FirstResting(_firstTouch, _dragMoved, _scrubbing);
         var take = _pinch.Down(id, at.X, at.Y, _pressed ? _pointer : null, resting,
                                DialSize.FromStored(_h.Library().DialScale));
@@ -1028,6 +1187,8 @@ public sealed class ToolWheel
 
         // The first finger's own gesture ends here: no tap, no scrub, no drag, no
         // press-and-hold menu, no open value card.
+        _dragHoldTimer.Stop(); _dragArmed = false;
+        StopLiftPulse();
         _assign.Stop(); _assignSlot = -1;
         _dragProp = null; _scrubbing = false;
         _dragging = false; _dragMoved = false;
@@ -1044,7 +1205,7 @@ public sealed class ToolWheel
     private void UpdatePinch(double scale)
     {
         _pinchUser = scale;
-        if (SyncScale()) PlaceAt(AnchorPoint(CurrentAnchor));
+        if (SyncScale()) PlaceAt(IsFreePlacement() ? FreePoint() : AnchorPoint(CurrentAnchor));
     }
 
     /// <summary>A finger of the pinch lifted (or its pointer was lost): the size
@@ -1083,6 +1244,38 @@ public sealed class ToolWheel
     /// Settings slider can show it. Not raised by <see cref="SetUserScale"/>:
     /// the slider that called it already shows it.</summary>
     public event Action<double>? ScaleChanged;
+
+    /// <summary>§60.21: whether hold-to-drag is enabled on the dial.</summary>
+    public bool DragEnabled => _h.Library().DialDragEnabled;
+
+    /// <summary>§60.21: turns hold-to-drag on or off; switching off mid-drag or
+    /// mid-hold immediately cancels the gesture and restores the dial's position.</summary>
+    public void SetDragEnabled(bool on)
+    {
+        var lib = _h.Library();
+        if (lib.DialDragEnabled != on)
+        {
+            lib.DialDragEnabled = on;
+            try { _h.Save(); } catch { }
+        }
+        if (!on && (_dragging || _dragArmed)) CancelActiveDrag();
+    }
+
+    /// <summary>§60.21: hold duration in ms (clamped to 200..1200).</summary>
+    public int HoldTime => DialDrag.ClampHoldMs(_h.Library().DialHoldTime);
+
+    /// <summary>§60.21: sets the hold duration in ms, writing only when changed.</summary>
+    public void SetHoldTime(int ms)
+    {
+        var lib = _h.Library();
+        var (v, changed) = DialDrag.CommitHoldMs(lib.DialHoldTime, ms);
+        if (changed)
+        {
+            lib.DialHoldTime = v;
+            try { _h.Save(); } catch { }
+        }
+        _dragHoldTimer.Interval = TimeSpan.FromMilliseconds(v);
+    }
 
     /// <summary>The size from Settings' slider and its reset: written to the
     /// library only when it changes, then the dial is re-laid out live - the same
@@ -1152,7 +1345,7 @@ public sealed class ToolWheel
         if (!_rootChangedHooked)
         {
             _rootChangedHooked = true;
-            try { root.Changed += (_, _) => { if (_on) { var g = PageGround; int wasPx = _penPx; SyncGrain(g, DialRing.HasGrain(g)); if (PreviewPx() != wasPx) Refresh(); } }; } catch { }
+            try { root.Changed += (_, _) => { if (_on) { Place(); var g = PageGround; int wasPx = _penPx; SyncGrain(g, DialRing.HasGrain(g)); if (PreviewPx() != wasPx) Refresh(); } }; } catch { }
         }
         if (!grain) { _grain.Visibility = Visibility.Collapsed; return; }
         double rs = 1.0;
@@ -2022,6 +2215,28 @@ public sealed class ToolWheel
     // ===================================================================
     // Pointer state machine - all of it on the shield, none on the host
     // ===================================================================
+    private static DialZoneKind ToZoneKind(Zone z) => z switch
+    {
+        Zone.Dot => DialZoneKind.Dot,
+        Zone.Size => DialZoneKind.Size,
+        Zone.Opacity => DialZoneKind.Opacity,
+        Zone.Smooth => DialZoneKind.Smooth,
+        Zone.Sector => DialZoneKind.Sector,
+        Zone.Undo => DialZoneKind.Undo,
+        Zone.Redo => DialZoneKind.Redo,
+        Zone.Grip => DialZoneKind.Grip,
+        Zone.Hub => DialZoneKind.Hub,
+        _ => DialZoneKind.None,
+    };
+
+    private static DialPointerKind ToPointerKind(Microsoft.UI.Input.PointerDeviceType t) => t switch
+    {
+        Microsoft.UI.Input.PointerDeviceType.Touch => DialPointerKind.Touch,
+        Microsoft.UI.Input.PointerDeviceType.Mouse => DialPointerKind.Mouse,
+        Microsoft.UI.Input.PointerDeviceType.Pen => DialPointerKind.Pen,
+        _ => DialPointerKind.Other,
+    };
+
     private void OnPressed(object sender, PointerRoutedEventArgs e)
     {
         if (!_on || e.Handled) return;
@@ -2049,56 +2264,65 @@ public sealed class ToolWheel
         if (finger) _pinch.Register(_pointer.Value, pt.Position.X, pt.Position.Y);
         _pressPt = pt.Position;
         _pressMs = Environment.TickCount64;
+        _pressZone = z;
+
+        _dragHoldTimer.Stop();
+        _dragArmed = false;
 
         _hoverSlot = z == Zone.Sector ? idx : -1;
         _hoverZone = z;
 
-        // ---- 17.17: WHAT IS DRAGGED ------------------------------------
-        //
-        // The rim: the unbroken band between the ring's outer edge and PopOut
-        // (owner ruling 2026-11-25: Undo and Redo moved into the ring, so the
-        // whole rim is plain grip again).
-        //
-        // The section names the two candidates it expects and rules both out:
-        // the ring "would fight the ring's own controls" - all ten segments are
-        // live (eight tool slots plus Undo and Redo) - and the hub
-        // "would fight the colour dot".
-        //
-        // The rim is the one part of the dial no control owns. It rings the dial
-        // continuously (18.6 DIP deep, RingOut 98 to PopOut 116.6, plus Aim's 2 DIP
-        // slop; 20.5 in touch mode), so it can be grabbed from any angle, and the
-        // landing is a SNAP onto the nearest of the eight docks.
-        //
-        // The shield is deliberately NOT widened to make it bigger. It already
-        // swallows presses inside PopOut, and every DIP added to it is a DIP of
-        // canvas that stops taking ink.
-        if (z == Zone.Grip)
+        // §60.20 (owner ruling 2026-11-25): Undo and Redo are tap-only ring segments;
+        // holding or right-clicking them opens nothing and starts no drag.
+        if ((z == Zone.Undo || z == Zone.Redo) && pt.Properties.IsRightButtonPressed)
         {
-            _dragging = true;
-            _dragMoved = false;
-            _dragFrom = _centre;
-            // The card is docked to the dial and does not ride with it, so it
-            // would be left standing where the dial used to be.
-            _popover.Close();
+            _pressed = false; _pointer = null; _pressZone = Zone.None;
+            try { _shield.ReleasePointerCapture(e.Pointer); } catch { }
+            Refresh();
             e.Handled = true;
             return;
         }
 
-        if (z == Zone.Sector && pt.Properties.IsRightButtonPressed) { Refresh(); PickForSlot(idx); e.Handled = true; return; }
+        if (z == Zone.Sector && pt.Properties.IsRightButtonPressed)
+        {
+            _pressed = false; _pointer = null; _pressZone = Zone.None;
+            try { _shield.ReleasePointerCapture(e.Pointer); } catch { }
+            Refresh();
+            PickForSlot(idx);
+            e.Handled = true;
+            return;
+        }
         if (z == Zone.Sector) { _assignSlot = idx; _assign.Stop(); _assign.Start(); }
 
-        var prop = PropOf(z);
-        if (prop is { } pr && Enabled(pr))
+        // §60.21 (stage 2, owner decisions 2026-11-02): holding the rim or centre
+        // with one finger or left mouse button arms a dial drag; the pen never drags.
+        var lib = _h.Library();
+        bool leftMouse = pt.Properties.IsLeftButtonPressed;
+        bool otherMouse = pt.Properties.IsRightButtonPressed || pt.Properties.IsMiddleButtonPressed
+                          || pt.Properties.IsXButton1Pressed || pt.Properties.IsXButton2Pressed;
+        if (DialDrag.CanArmDrag(lib.DialDragEnabled, ToZoneKind(z),
+                                ToPointerKind(e.Pointer.PointerDeviceType), leftMouse, otherMouse))
         {
-            // A TAP OPENS THE POPOVER AND CHANGES NOTHING; a DRAG scrubs. The
-            // press deliberately does not scrub here: it used to, so merely
-            // reaching for the popover jumped the setting to whatever the finger
-            // landed on. Scrubbing begins in OnMoved, once the gesture is
-            // unambiguously a drag.
+            _dragArmed = true;
+            _dragHoldTimer.Interval = TimeSpan.FromMilliseconds(DialDrag.ClampHoldMs(lib.DialHoldTime));
+            _dragHoldTimer.Start();
+        }
+
+        var prop = PropOf(z);
+        if (prop is { } pr && Enabled(pr) && !pt.Properties.IsRightButtonPressed)
+        {
+            // A TAP OPENS THE POPOVER AND CHANGES NOTHING; a DRAG scrubs; a HOLD
+            // on the centre lifts the dial. When hold-to-drag is armed, defer
+            // opening the card until either a tap completes or a scrub moves past
+            // TapSlop so holding the centre never flashes a popover before lifting.
             _dragProp = pr;
             _scrubbing = false;
-            OpenPopover(pr);
-            SyncPreview();
+            if (!_dragArmed)
+            {
+                OpenPopover(pr);
+                SyncPreview();
+            }
+            else Refresh();
         }
         else { Refresh(); }
         e.Handled = true;
@@ -2121,31 +2345,41 @@ public sealed class ToolWheel
         if (_pointer != null && e.Pointer.PointerId != _pointer) return;
         var p = e.GetCurrentPoint(_host).Position;
         if (_pressed && _assignSlot >= 0 && Dist(p, _pressPt) > TapSlop) { _assign.Stop(); _assignSlot = -1; }
+        if (_dragArmed && !_dragging && Dist(p, _pressPt) > TapSlop) { _dragHoldTimer.Stop(); _dragArmed = false; }
+        if ((_dragArmed || _dragging) && !_h.Library().DialDragEnabled)
+        {
+            if (_dragging) { CancelActiveDrag(); e.Handled = true; return; }
+            _dragHoldTimer.Stop();
+            _dragArmed = false;
+        }
 
-        // 17.17: the dial follows the finger while the grip is down and lands on
-        // one of the eight when it lifts. It follows FREELY rather than jumping
-        // between the eight as you pass them, because a control that teleports
-        // out from under the pointer cannot be aimed - the snap is the landing,
-        // not the travel. Same TapSlop the rest of this file uses, so a press
-        // that never really moved is not a move.
+        // §60.21 (stage 2): once the hold completes, the dial follows the finger or
+        // left mouse freely inside the host's safe bounds without inking, changing
+        // tools or opening menus.
         if (_dragging)
         {
             if (!_dragMoved && Dist(p, _pressPt) > TapSlop) _dragMoved = true;
             if (_dragMoved)
             {
-                // Clamped to the host so the dial can always be seen and grabbed
-                // again; the release re-clamps it properly to a dock.
-                double cx = Math.Clamp(_dragFrom.X + (p.X - _pressPt.X), 0, Math.Max(0, _host.ActualWidth));
-                double cy = Math.Clamp(_dragFrom.Y + (p.Y - _pressPt.Y), 0, Math.Max(0, _host.ActualHeight));
+                var (cx, cy) = DialDrag.ClampCentre(
+                    _dragFrom.X + (p.X - _pressPt.X),
+                    _dragFrom.Y + (p.Y - _pressPt.Y),
+                    _host.ActualWidth, _host.ActualHeight, Half * _scale, _topInset, BottomReserve);
                 PlaceAt(new Point(cx, cy));
             }
+            e.Handled = true;
             return;
         }
 
         var (z, idx) = Aim(p);
         if (_dragProp is { } pr)
         {
-            if (!_scrubbing && Dist(p, _pressPt) > TapSlop) _scrubbing = true;
+            if (!_scrubbing && Dist(p, _pressPt) > TapSlop)
+            {
+                _scrubbing = true;
+                OpenPopover(pr);
+                SyncPreview();
+            }
             // The scrub is a straight horizontal drag now, not an angular one:
             // the three properties live in the inner DISC in §1.4, not on arcs,
             // so there is no arc to sweep. It tracks the popover's own slider
@@ -2174,66 +2408,46 @@ public sealed class ToolWheel
                 try { _shield.ReleasePointerCapture(e.Pointer); } catch { }
                 return;
         }
+        _dragHoldTimer.Stop(); _dragArmed = false;
         _assign.Stop(); _assignSlot = -1;
         if (_pointer != null && e.Pointer.PointerId != _pointer) return;
         var p = e.GetCurrentPoint(_host).Position;
         bool wasPressed = _pressed;
 
         // 17.17: TAKE THE GESTURE OFF THE FIELDS BEFORE GIVING UP THE CAPTURE.
-        //
-        // ReleasePointerCapture raises PointerCaptureLost SYNCHRONOUSLY: OnLost
-        // runs to completion INSIDE the call on the line below, before the next
-        // line of this method. With _dragging still set it therefore cancelled
-        // the very drag this release was about to land - the dial sprang back to
-        // the dock it started from and DialAnchor was never written. Traced:
-        // OnReleased entered with _dragging=true, OnLost fired 1 ms later with
-        // _pointer ALREADY null (so it came from the line below, not from the
-        // shell), and the drag branch was then dead by the time it was reached.
-        //
-        // That is why nine drags across every timing, travel and step count
-        // failed identically: nothing about it was a race. It was never a lost
-        // pointer and never the drag's own re-layout of the shield. OnLost is
-        // UNCHANGED and still cancels - a deactivated window or a flyout
-        // stealing the pointer is not the user choosing a dock - it simply has
-        // nothing left to cancel when WE are the ones ending the gesture.
-        //
-        // The scrub state is snapshotted for the same reason: the nested OnLost
-        // also cleared _dragProp, so a finished scrub fell past its own branch
-        // into the TAP tests below - its card never closed, and a scrub that
-        // ended over a sector reached Commit and changed tool.
         bool wasDragging = _dragging;
         bool wasDragMoved = _dragMoved;
         var wasProp = _dragProp;
         bool wasScrubbing = _scrubbing;
+        Zone wasZone = _pressZone;
         _dragging = false;
         _dragMoved = false;
         _dragProp = null;
         _scrubbing = false;
         _pressed = false;
         _pointer = null;
+        _pressZone = Zone.None;
         try { _shield.ReleasePointerCapture(e.Pointer); } catch { }
         e.Handled = true;
 
-        // 17.17: SNAP ONLY. Whatever loose centre the drag left the dial at, it
-        // lands on the nearest of the eight and the choice is written down. A
-        // grip press that never passed the slop is not a move and writes nothing
-        // - the rim carries no tap action of its own, so it simply does nothing,
-        // which is what it did before this section.
         if (wasDragging)
         {
-            if (wasDragMoved) SetAnchor(NearestAnchor(_centre));
+            if (!_h.Library().DialDragEnabled) { Place(); Refresh(); return; }
+            if (wasDragMoved || Dist(p, _pressPt) > TapSlop)
+            {
+                var dropPt = new Point(_dragFrom.X + (p.X - _pressPt.X), _dragFrom.Y + (p.Y - _pressPt.Y));
+                SetDialPosition(dropPt);
+            }
             else Refresh();
             return;
         }
 
-        if (wasProp != null)
+        if (wasProp is { } wpr)
         {
-            // A scrub's popover closes when the finger lifts; a TAP's stays up,
-            // because a tap IS the user asking for it. The test is "did this
-            // gesture ever scrub", not an elapsed time - a deliberate press held
-            // without moving is still a tap, and it used to close the very
-            // popover it had just opened.
+            // A scrub's popover closes when the finger lifts; a TAP's stays up
+            // (or opens now if it was deferred while hold-to-drag was armed).
             if (wasScrubbing) _popover.Close();
+            else if (Dist(p, _pressPt) <= TapSlop) { OpenPopover(wpr); SyncPreview(); }
             Refresh();
             return;
         }
@@ -2245,10 +2459,10 @@ public sealed class ToolWheel
         // the "live-looking colour control that silently does nothing" the
         // section calls worse than one that says so.
         if (z == Zone.Dot && ColourInert) return;
-        if (z == Zone.Dot && tap) { ShowColourPicker(); return; }
+        if (z == Zone.Dot && tap && wasZone == Zone.Dot) { ShowColourPicker(); return; }
         if (z == Zone.Undo && tap) { _surface.Undo(); Refresh(); return; }
         if (z == Zone.Redo && tap) { _surface.Redo(); Refresh(); return; }
-        if (z == Zone.Sector) { Commit(idx); return; }
+        if (z == Zone.Sector && wasZone == Zone.Sector) { Commit(idx); return; }
         Refresh();
     }
 
@@ -2260,14 +2474,15 @@ public sealed class ToolWheel
             case PinchLift.Ended: EndPinch(lostScale, null); return;
             case PinchLift.RestLifted: return;
         }
+        _dragHoldTimer.Stop(); _dragArmed = false;
         _assign.Stop(); _assignSlot = -1;
         if (_pointer != null && e.Pointer.PointerId != _pointer) return;
+        StopLiftPulse();
         _pressed = false;
         _pointer = null;
+        _pressZone = Zone.None;
         // A LOST grip is a CANCELLED move, not a landing: the dial goes back to
-        // the dock it started from and nothing is written. Losing capture is how
-        // a gesture ends when the window is deactivated or a flyout steals the
-        // pointer, and neither of those is the user choosing a corner.
+        // the dock or free spot it started from and nothing is written.
         if (_dragging) { _dragging = false; _dragMoved = false; Place(); }
         if (_dragProp != null) { _dragProp = null; _scrubbing = false; SyncPreview(); }
         ClearHover();
@@ -2528,7 +2743,7 @@ public sealed class ToolWheel
     /// be dismissed without the dial being told.</summary>
     private void SyncPreview()
     {
-        bool on = _popover.IsOpen || _dragProp != null;
+        bool on = _popover.IsOpen || (_dragProp != null && !_dragArmed);
         _preview.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (on) _preview.Invalidate();
     }

@@ -60,6 +60,8 @@
 
   <ItemGroup>
     <Compile Include="..\..\src\Quill\Controls\PanelPlacement.cs" Link="PanelPlacement.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialSize.cs" Link="DialSize.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialDrag.cs" Link="DialDrag.cs" />
     <Compile Include="..\..\src\Quill\Controls\WheelRoute.cs" Link="WheelRoute.cs" />
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
   </ItemGroup>

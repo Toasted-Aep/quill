@@ -404,6 +404,10 @@ public sealed class ColorWheel : UserControl
     /// in the hole and the hub lays out exactly as it always did.</summary>
     public float HubClearance { get; set; }
 
+    /// <summary>§60.21 (owner decision 2026-11-02): scales the Copic wheel with
+    /// the dial size only when opened from the dial; stays at 1.0 from the pen row.</summary>
+    public float UserScale { get; set; } = 1f;
+
     /// <summary>The colour the caller was using when the picker opened. 10.8
     /// took the wheel's own mix row away, so nothing here reads this any more -
     /// it is kept because ColorPickerService still sets it and the Mix TOOL is
@@ -1108,32 +1112,13 @@ public sealed class ColorWheel : UserControl
         // unchanged; only the three right-hand docks mirror.
         float rollSign = _c.X > w * 0.5f ? -1f : 1f;
 
-        // One reference unit == one DIP. Fixed, so the swatches are the same
-        // comfortable size at every window size and only HOW MUCH of the ring
-        // you can see changes.
-        float s = 1f;
-        // The one concession: below roughly 692 DIP of usable space the grey
-        // ring itself would be off screen in every direction at once and the
-        // picker would open on an empty middle, so the ring is allowed to
-        // shrink to keep that full circle reachable. No window Quill is used at
-        // comes near this, and it never scales the ring UP.
-        float halfMin = Math.Min(w, h) * 0.5f - EdgeMargin;
-        if (CenterOnAnchor)
-        {
-            // 9.3. Centred on a corner-docked dial the ring necessarily overhangs
-            // the window; the spec says clip it there and SHRINK so more of it
-            // lands on screen, rather than moving the dial. Two demands pull
-            // opposite ways - shrinking puts more ring on screen, but the hole
-            // must stay wider than the caller PLUS room for this wheel's own hub
-            // chrome, or the two controls sit on top of each other. The hub wins
-            // and the overhang is clipped, because a ring whose middle you cannot
-            // use is worse than a ring that runs off the edge.
-            float reach = Math.Min(Math.Min(_c.X, w - _c.X), Math.Min(_c.Y, h - _c.Y)) - EdgeMargin;
-            float fits = Math.Max(0f, reach) / Tier2OuterRef;
-            float needs = (HubClearance + HubRoom) / Tier1InnerRef;
-            s = Math.Clamp(Math.Max(fits, needs), 0.5f, 1f);
-        }
-        else if (halfMin < Tier2OuterRef) s = Math.Max(0.45f, halfMin / Tier2OuterRef);
+        // §60.21 (owner decision 2026-11-02): opened from the dial, the Copic
+        // wheel scales with UserScale (DialScale, 0.70..1.60); opened from the
+        // pen row, UserScale is 1.0 and every dimension stays at its reference size.
+        float uScale = float.IsFinite(UserScale) && UserScale > 0f
+            ? Math.Clamp(UserScale, (float)DialSize.Min, (float)DialSize.Max)
+            : 1f;
+        float s = DialDrag.CopicScale(w, h, _c.X, _c.Y, CenterOnAnchor, HubClearance, uScale);
 
         // 11.12 item 3: "widen the width of the cells" - the cell's RADIAL
         // extent, from the ring's inner edge outward.
@@ -1190,7 +1175,7 @@ public sealed class ColorWheel : UserControl
         // hold any chrome at all, and it fired as soon as 10.8 shrank the
         // hub, laying the mode plates over the dial's own popped sector.
         // Keeping 70 DIP of annulus expresses that guard directly.
-        float lo = Math.Min(HubClearance, Math.Max(0f, hole - 70f));
+        float lo = Math.Min(HubClearance, Math.Max(0f, hole - 70f * Math.Min(1f, uScale)));
         float band = hole - lo;
         // 11.12: the hub's own scale. band is the annulus between the caller
         // and Tier 1 - 82 DIP with a dial in the hole - and dividing that by
@@ -1212,7 +1197,7 @@ public sealed class ColorWheel : UserControl
         // now - BIGGER, which is the opposite of what item 5 asked for. The cap
         // is what makes item 5's 15% visible at all (19.8 -> 16.8), so it
         // stays, now on its own merits rather than for want of room.
-        _ui = Math.Clamp(band / 100f, 0.80f, 1.10f);
+        _ui = Math.Clamp(band / 100f, 0.80f * Math.Min(1f, uScale), 1.10f * Math.Max(1f, uScale));
         // 11.12 item 1: "the face labels are far too small." 11 -> 18.
         // 11.15 item 3 takes 20% back off that, against a bold face.
         _labelFmt.FontSize = 18f * Elem * _ui;

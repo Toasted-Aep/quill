@@ -1570,6 +1570,7 @@ public static class LibraryStore
         "DefaultBackground", "DefaultGrid", "DefaultGridSpacing", "DefaultPaper",
         "Theme", "ThemeSource", "Language", "DefaultFont", "DefaultFontSize",
         "DefaultTextColor", "PenDock", "DialScale",
+        "DialDragEnabled", "DialHoldTime", "DialAnchor", "DialRelX", "DialRelY",
         "NotebookPanelW", "NotebookPanelH", "StartMaximised", "StartOnGallery",
         "AccentColor", "TouchMode", "Liquidness", "RecentColors", "CustomColors",
         "Palettes", "ColorUses",

@@ -535,4 +535,19 @@
   <data name="Picker.MixTip" xml:space="preserve">
     <value>Miscela il prossimo colore scelto con quello attuale, come pittura</value>
   </data>
+  <data name="Settings.DialDrag.Header" xml:space="preserve">
+    <value>Trascinamento quadrante</value>
+  </data>
+  <data name="Settings.DialDrag.Enable" xml:space="preserve">
+    <value>Sposta il quadrante tenendo premuto</value>
+  </data>
+  <data name="Settings.DialDrag.Tip" xml:space="preserve">
+    <value>Tieni premuto il bordo o il centro con un dito o col tasto sinistro per spostare il quadrante. La penna non lo trascina.</value>
+  </data>
+  <data name="Settings.DialHold.Header" xml:space="preserve">
+    <value>Tempo di pressione</value>
+  </data>
+  <data name="Settings.DialHold.Desc" xml:space="preserve">
+    <value>Quanto a lungo tenere premuto prima che il quadrante si sollevi per spostarsi (da 200 a 1200 ms).</value>
+  </data>
 </root>

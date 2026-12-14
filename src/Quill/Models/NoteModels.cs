@@ -800,6 +800,14 @@ public class Library : KeepsUnknownFields
     // rides settings.json; Controls/DialSize.FromStored reads it back through a
     // clamp, so a hand-edited 0, a negative or 400 can never size the dial.
     public double DialScale { get; set; } = 1.0;
+    // §60.21 (dial revamp stage 2, owner decisions 2026-11-02): hold-to-drag
+    // switch (on by default), hold duration in milliseconds (default 500, range
+    // 200..1200 in 50 ms steps), and normalised [0..1] free coordinates when
+    // DialAnchor == "Free" (-1 when docked to one of the eight anchors).
+    public bool DialDragEnabled { get; set; } = true;
+    public int DialHoldTime { get; set; } = 500;
+    public double DialRelX { get; set; } = -1;
+    public double DialRelY { get; set; } = -1;
     // Which eight tools occupy the dial's tool slots, as "pen:<guid>",
     // "tool:<tag>", "cmd:<name>" or "" for an empty slot. EMPTY means "use the
     // defaults": the list is only written once the user actually customises the
