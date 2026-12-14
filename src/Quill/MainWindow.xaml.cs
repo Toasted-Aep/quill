@@ -1067,6 +1067,8 @@ public sealed partial class MainWindow : Window
             // §58.12: Select only once the shape is placed; a refused insert keeps the tool.
             InsertShape = (kind, regular) => LayerGate.CreateThen(() => Surface.InsertShape(kind, regular),
                                                                   () => SelectTool("Select")),
+            InsertTable = () => _ = InsertTableAsync(),
+            InsertEquation = () => _ = InsertEquationAsync(),
             CommentMode = () => Surface.CommentMode,
             SetCommentMode = v => { ToolComment.IsChecked = v; ToggleComment_Click(this, new RoutedEventArgs()); },
             ReduceMotion = () => _reduceMotion,
@@ -1098,7 +1100,7 @@ public sealed partial class MainWindow : Window
         _selChrome = SelectionChrome.Attach(CanvasArea, Surface, new SelectionChrome.Host
         {
             Duplicate = () => Surface.DuplicateSelection(),
-            Delete = () => { if (!Surface.DeleteSelection()) return; },
+            Delete = () => { if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem("The selection is locked"); return; } },
             ToggleLock = () => Surface.ToggleSelectionLock(),
             Flip = horizontal => Surface.FlipSelection(horizontal),
             Rotate = () => Surface.RotateSelectionQuarter(),
@@ -5654,7 +5656,7 @@ public sealed partial class MainWindow : Window
             // been hidden meanwhile. Never delete the handwriting and then have
             // the text refused.
             if (!Surface.CanCreateOnActiveLayer()) return;
-            if (!Surface.DeleteSelection()) return;   // undoable; Audit 20.10: stop on failed flush
+            if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem("The selection is locked"); return; }   // undoable; Audit 20.10: stop on failed flush
             double x = bounds.IsEmpty ? 100 : bounds.X;
             double y = bounds.IsEmpty ? 100 : bounds.Y;
             double w = bounds.IsEmpty ? 320 : Math.Max(220, bounds.Width + 60);
@@ -8335,7 +8337,7 @@ public sealed partial class MainWindow : Window
 
     private void UndoAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        if (AnyTextInputFocused)
         {
             args.Handled = false;
             return;
@@ -8346,7 +8348,7 @@ public sealed partial class MainWindow : Window
 
     private void RedoAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        if (AnyTextInputFocused)
         {
             args.Handled = false;
             return;
@@ -8357,14 +8359,14 @@ public sealed partial class MainWindow : Window
 
     private void DeleteAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        if (AnyTextInputFocused)
         {
             args.Handled = false;
             return;
         }
         if (Surface.HasDeletable)
         {
-            if (!Surface.DeleteSelection()) { args.Handled = true; return; }
+            if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem("The selection is locked"); args.Handled = true; return; }
             args.Handled = true;
         }
         else
@@ -8375,7 +8377,7 @@ public sealed partial class MainWindow : Window
 
     private void DuplicateAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused)
+        if (AnyTextInputFocused)
         {
             args.Handled = false;
             return;
@@ -9793,7 +9795,7 @@ public sealed partial class MainWindow : Window
 
     private void EyedropAccel_Invoked(KeyboardAccelerator s, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (TextBoxFocused) { args.Handled = false; return; }
+        if (AnyTextInputFocused) { args.Handled = false; return; }
         args.Handled = true;
         var c = Surface.SampleColorAt(new System.Numerics.Vector2((float)_lastCanvasPt.X, (float)_lastCanvasPt.Y));
         if (c == null) return;
@@ -9817,7 +9819,7 @@ public sealed partial class MainWindow : Window
     private void ToolAccel(string tag, KeyboardAcceleratorInvokedEventArgs args)
     {
         // Presets that bind bare letters must still let those letters be typed.
-        if (TextBoxFocused) { args.Handled = false; return; }
+        if (AnyTextInputFocused) { args.Handled = false; return; }
         SelectTool(tag);
         args.Handled = true;
     }
@@ -10438,8 +10440,14 @@ public sealed partial class MainWindow : Window
     // =======================================================================
     private async void InsertTable_Click(object sender, RoutedEventArgs e)
     {
+        await InsertTableAsync();
+    }
+
+    private async Task InsertTableAsync()
+    {
         // §58.11 R1: refuse before the dialog, not after the user has filled it.
         if (!Surface.CanCreateOnActiveLayer()) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("insert table", stopOnFail: true))) return;
         var rows = new NumberBox { Header = "Rows", Value = 3, Minimum = 1, Maximum = 20, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
         var cols = new NumberBox { Header = "Columns", Value = 3, Minimum = 1, Maximum = 12, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
         var panel = new StackPanel { Spacing = 10, Width = 260 };
@@ -10465,7 +10473,7 @@ public sealed partial class MainWindow : Window
         // cells sized from the default text size, like a fresh Word table (#49)
         double fs = _library.DefaultFontSize;
         // §58.11 R1: a refused table has put its message up; leave the tool.
-        if (!Surface.InsertTable(r, c, Math.Max(120, fs * 11), Math.Max(44, fs * 2.4 + 14))) return;
+        if (!Surface.InsertTable(r, c, Math.Max(120, fs * 11), TableOps.NewRowHeight(fs))) return;
         SelectTool("Text");   // writing-first: tap any cell and type straight away
         ShowStatus("Table inserted — tap a cell to type. Use the + buttons or right-click for rows and columns; drag a grid line to resize.");
     }
@@ -10491,7 +10499,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 """;
 
     private async void InsertEquation_Click(object sender, RoutedEventArgs e)
-        => await InsertOrEditEquationAsync(null);
+    {
+        await InsertEquationAsync();
+    }
+
+    private async Task InsertEquationAsync()
+    {
+        await InsertOrEditEquationAsync(null);
+    }
 
     // Insert a new equation, or reopen an existing one with its LaTeX already
     // in the editor so the user tweaks instead of retyping (#27-batch2).
@@ -10548,6 +10563,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         // §58.11 R1: a NEW equation lands on the active layer; refuse before
         // the editor opens. Editing an existing one creates nothing.
         if (existing == null && !Surface.CanCreateOnActiveLayer()) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("equation", stopOnFail: true))) return;
         string? latex = null;
         string? initial = existing?.EquationLatex;
         byte[]? webShot = null;
@@ -10648,6 +10664,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         // the built-in renderer (#roughedge — offline used to be blind)
         latex ??= await PromptLatexWithPreviewAsync(initial ?? @"x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}");
         if (string.IsNullOrWhiteSpace(latex)) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, TryFlushSurfaceTexts("equation", stopOnFail: true))) return;
 
         // Preferred path: crop the MathLive screenshot to the formula (#14-batch3)
         try
@@ -10701,7 +10718,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                         await System.IO.File.WriteAllBytesAsync(shotPath, outBytes);
                     }
                     if (existing != null)
-                        Surface.UpdateEquationImage(existing, shotPath, pw / s, ph / s, latex);
+                    {
+                        if (!Surface.UpdateEquationImage(existing, shotPath, pw / s, ph / s, latex))
+                            return;
+                    }
                     else if (!Surface.InsertImage(shotPath, pw / s, ph / s, latex))
                         return;   // §58.11 R1: refused; its message is up
                     ShowStatus(existing == null
@@ -10729,7 +10749,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 using (var bmp = await Microsoft.Graphics.Canvas.CanvasBitmap.LoadAsync(device, filePath))
                 {
                     if (existing != null)
-                        Surface.UpdateEquationImage(existing, filePath, bmp.Size.Width, bmp.Size.Height, latex);
+                    {
+                        if (!Surface.UpdateEquationImage(existing, filePath, bmp.Size.Width, bmp.Size.Height, latex))
+                            return;
+                    }
                     else if (!Surface.InsertImage(filePath, bmp.Size.Width, bmp.Size.Height, latex))
                         return;   // §58.11 R1: refused; its message is up
                 }
@@ -12052,7 +12075,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (Surface.HasCanvasSelection)
         {
             var del = new MenuFlyoutItem { Text = "Delete", Icon = new FontIcon { Glyph = "" } };
-            del.Click += (_, _) => { if (!Surface.DeleteSelection()) return; };
+            del.Click += (_, _) => { if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem("The selection is locked"); return; } };
             menu.Items.Add(del);
         }
 
@@ -12069,16 +12092,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         }
 
         // Word-like table actions, positional to the clicked cell (#49)
-        if (Surface.ActiveShape is { Kind: ShapeKind.Table } table)
+        if (Surface.TableForContextMenu(world) is { } table)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
             var cell = Surface.TableCellAt(table, world);
-            void AddItem(string txt, Action act, bool enabled = true)
+            void AddItem(string txt, Action act, bool enabled = true, string? tip = null)
             {
                 var it = new MenuFlyoutItem { Text = txt, IsEnabled = enabled };
+                if (tip != null) ToolTipService.SetToolTip(it, tip);
                 it.Click += (_, _) => act();
                 menu.Items.Add(it);
             }
+            string? lockedTip = table.Locked ? "The selection is locked" : null;
             if (cell is (int cr, int cc))
             {
                 AddItem("Add row above", () => Surface.TableInsertRow(table, cr));
@@ -12089,8 +12114,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 AddItem("Select this row", () => Surface.SelectTableRow(table, cr));
                 AddItem("Select this column", () => Surface.SelectTableColumn(table, cc));
                 menu.Items.Add(new MenuFlyoutSeparator());
-                AddItem("Delete this row", () => Surface.TableDeleteRow(table, cr), table.TRows > 1);
-                AddItem("Delete this column", () => Surface.TableDeleteColumn(table, cc), table.TCols > 1);
+                AddItem("Delete this row", () => Surface.TableDeleteRow(table, cr), !table.Locked && table.TRows > 1, lockedTip);
+                AddItem("Delete this column", () => Surface.TableDeleteColumn(table, cc), !table.Locked && table.TCols > 1, lockedTip);
             }
             else
             {
@@ -12101,7 +12126,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             var selectedCells = Surface.GetSelectedTableCells(table);
             menu.Items.Add(new MenuFlyoutSeparator());
             AddItem("Toggle header row", () => Surface.TableToggleHeaderRow(table));
-            AddItem("Merge selected cells", () => Surface.TableMergeSelectedCells(table), selectedCells.Count > 1);
+            AddItem("Merge selected cells", () => Surface.TableMergeSelectedCells(table), !table.Locked && TableOps.IsRectangularCellSelection(_curPage, table, selectedCells), lockedTip);
             AddItem("Split cell", () => Surface.TableSplitSelectedCell(table), selectedCells.Count == 1 && (selectedCells[0].CellColSpan > 1 || selectedCells[0].CellRowSpan > 1));
             AddItem("Cell background…", async () =>
             {
@@ -13171,6 +13196,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private bool TextBoxFocused =>
         Surface.ActiveTextBox != null && Surface.ActiveTextBox.FocusState != FocusState.Unfocused;
 
+    /// <summary>Decides "the user is typing" from real keyboard focus (any live
+    /// canvas editor, including a cell whose ActiveTextBox was cleared by
+    /// Select this row/column, or any shell text input), not only ActiveTextBox.</summary>
+    private bool AnyTextInputFocused =>
+        TableOps.IsUserTypingInTextBox(TextBoxFocused, Surface.HasFocusedTextBox, OtherTextInputFocused);
+
     /// <summary>§59.35 / §59.37: a text control that is not the active canvas
     /// box has the keyboard - Settings, the calculator, the chat. It pastes
     /// into itself; Ctrl+V must not also paste onto the canvas by any route
@@ -13188,7 +13219,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void CopyAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (TextBoxFocused) { args.Handled = false; return; } // text box keeps its own Ctrl+C
+        if (AnyTextInputFocused) { args.Handled = false; return; } // text box keeps its own Ctrl+C
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {
@@ -13206,7 +13237,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void CutAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (TextBoxFocused) { args.Handled = false; return; }
+        if (AnyTextInputFocused) { args.Handled = false; return; }
         Surface.CommitActiveSelection();
         if (Surface.HasCanvasSelection)
         {

@@ -94,6 +94,12 @@ public sealed class SelectionSubject
     /// and can never reach stored colour.</summary>
     public bool FadesPage { get; init; }
 
+    /// <summary>True while any part of the selection is locked (or belongs to a
+    /// padlocked table). Included in <see cref="SameAs"/> so toggling the
+    /// padlock raises <see cref="SelectionState.Changed"/> and updates the
+    /// selection bar icon and disabled states.</summary>
+    public bool IsLocked { get; init; }
+
     /// <summary>Value equality on everything the surfaces render from, so
     /// <see cref="SelectionState.Set"/> can drop a no-op rather than repaint the
     /// dial on every pointer move. The delegates are deliberately excluded: they
@@ -103,7 +109,7 @@ public sealed class SelectionSubject
         Kind == o.Kind && Count == o.Count &&
         HasPenSize == o.HasPenSize && HasStability == o.HasStability &&
         HasOpacity == o.HasOpacity && CanRecolour == o.CanRecolour &&
-        FadesPage == o.FadesPage &&
+        FadesPage == o.FadesPage && IsLocked == o.IsLocked &&
         Nullable.Equals(Size, o.Size) && Nullable.Equals(Stability, o.Stability) &&
         Nullable.Equals(Opacity, o.Opacity) && Nullable.Equals(Ink, o.Ink);
 }

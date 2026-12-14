@@ -3497,11 +3497,21 @@ Run("pins", () =>
           ink.Contains("public void FlushTexts() => FlushTexts(releasing: false);") &&
           ink.Contains("public void FlushTexts(bool releasing)") &&
           ink.Contains("() => FlushTexts(releasing),"));
-    Check("pin 20.10 (round 4a / R3_A09-A17): InkSurface.cs uses exact negated ShouldProceed + return guards with stopOnFail: true on all 19 in-page mutating callers (round 10: DeleteCutTarget, the cut routes' deletion, is the 19th), BuildVectorPageAsync, RebuildTextLayer, and TryFlushForExport, leaving exactly 5 bare FlushTextsGuarded() calls",
-          CountOccurrences(ink, "FlushTextsGuarded(") == 28 &&
+    Check("pin 20.10 (round 4a / R3_A09-A17): InkSurface.cs uses exact negated ShouldProceed + return guards with stopOnFail: true on every in-page mutating caller (including DeleteCutTarget, FlushAndDisarmTexts, Undo/Redo/Fill/Border callbacks, divider double-tap, table layout drags, padlock toggles, and InsertImage/UpdateEquationImage), BuildVectorPageAsync, RebuildTextLayer, and TryFlushForExport, leaving exactly 5 bare FlushTextsGuarded() calls",
+          CountOccurrences(ink, "FlushTextsGuarded(") == 42 &&
+          CountOccurrences(ink, "private bool FlushTextsGuarded(bool releasing = false, bool notify = true, bool stopOnFail = false)") == 1 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }") == 1 &&
-          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;") == 13 &&
-          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;") == 3 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;") == 14 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;") == 5 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;") == 1 &&
+          CountOccurrences(ink, "if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;") == 2 &&
+          CountOccurrences(ink, "if (hitShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;") == 1 &&
+          CountOccurrences(ink, "if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))\n") == 2 &&
+          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return false;") == 1 &&
+          CountOccurrences(ink, "() => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))") == 4 &&
+          CountOccurrences(ink, "if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;") == 2 &&
+          CountOccurrences(ink, "if (!TableOps.SetSelectedCellsFill(() => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)),") == 1 &&
+          CountOccurrences(ink, "if (!TableOps.SetSelectedCellsBorder(() => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)),") == 1 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { _rotating = false; return; }") == 1 &&
           CountOccurrences(ink, "if (texts.Count > 0 && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return;") == 1 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, FlushTextsGuarded(stopOnFail: true))) return null;") == 1 &&

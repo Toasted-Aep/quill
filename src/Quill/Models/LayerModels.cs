@@ -845,6 +845,25 @@ public sealed class DrawPlan
 /// </summary>
 public static class LayerPick
 {
+    /// <summary>True when <paramref name="text"/> is locked: for a table cell,
+    /// follows ONLY the owning table's padlock (owner ruling 2026-11-29: whole
+    /// table only, single cells do not get their own padlock); for a free text
+    /// box, reads <see cref="TextElement.Locked"/>.</summary>
+    public static bool IsTextLocked(NotePage? page, TextElement text)
+    {
+        if (text.TableId is Guid tid)
+        {
+            if (page == null) return false;
+            for (int i = 0; i < page.Shapes.Count; i++)
+            {
+                var sh = page.Shapes[i];
+                if (sh.Id == tid) return sh.Locked;
+            }
+            return false;
+        }
+        return text.Locked;
+    }
+
     /// <summary>The selection gestures' gate: may this element be caught by a
     /// click, a lasso or a rectangle right now? The element padlock binds only
     /// when the padlock control says IGNORE (<paramref name="ignoreLocked"/>);
@@ -856,6 +875,12 @@ public static class LayerPick
         if (ignoreLocked && elementLocked) return false;
         return PageLayers.CanSelect(page, layerKey, scope);
     }
+
+    /// <summary>Text-element overload of <see cref="Catchable(NotePage, int, bool, bool, LayerScope)"/>
+    /// that treats cells of a padlocked table as locked.</summary>
+    public static bool Catchable(NotePage page, TextElement text,
+                                 bool ignoreLocked, LayerScope scope)
+        => Catchable(page, text.LayerKey, IsTextLocked(page, text), ignoreLocked, scope);
 
     /// <summary>
     /// The topmost element of one kind under a pointer, by the draw plan
@@ -932,7 +957,7 @@ public static class LayerPick
         }
         foreach (var t in page.Texts)
         {
-            if (!Catchable(page, t.LayerKey, t.Locked, ignoreLocked, scope)) continue;
+            if (!Catchable(page, t, ignoreLocked, scope)) continue;
             if (textIn(t)) textsOut.Add(t);
         }
     }
@@ -946,10 +971,17 @@ public static class LayerPick
     /// erase leaves alone, in every eraser mode and style, and for shapes.
     ///
     /// <para>No lock and no scope, as before: the eraser has never asked
-    /// either, and the ruling is about visibility only. Oil paint is not an
-    /// element and not on a layer (58.2), so it is not asked here.</para>
+    /// either, and the ruling is about visibility only — with the single
+    /// 2026-11-24 exception below (<see cref="SparedByEraser"/>). Oil paint is
+    /// not an element and not on a layer (58.2), so it is not asked here.</para>
     /// </summary>
     public static bool Erasable(DrawPlan plan, int layerKey) => plan.IsDrawn(layerKey);
+
+    /// <summary>Owner ruling 2026-11-24 (exception to CONCEPTS-REF 58.11.5):
+    /// the eraser spares pictures and padlocked tables. Unlocked tables and all
+    /// other drawn shapes (and ink over a padlocked table) are still erased.</summary>
+    public static bool SparedByEraser(ShapeElement shape)
+        => shape.Kind == ShapeKind.Image || (shape.Kind == ShapeKind.Table && shape.Locked);
 }
 
 /// <summary>

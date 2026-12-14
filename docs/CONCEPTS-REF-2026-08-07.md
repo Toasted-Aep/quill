@@ -13098,7 +13098,15 @@ goes through `LayerPick.Topmost`, which tests `IsDrawn` first. So the preview
 can name a stroke exactly when the erase would remove it (checked, 58.11.10).
 Oil paint is not on a layer (58.2) and is still rubbed as before, whatever
 the active layer's visibility. The eraser still asks no lock and no scope, as
-it never has.
+it never has — with one exception:
+
+- **Owner ruling (2026-11-24) — padlocked tables:** the eraser spares a
+  padlocked table (`ShapeKind.Table && sh.Locked`, checked by
+  `LayerPick.SparedByEraser`), just as it spares pictures (`ShapeKind.Image`).
+  Ink over the table is still erased; the table shape and its cells are not
+  removed. An unlocked table is erased as before, and every other locked shape
+  or stroke is still erased without asking the padlock. Split and Header row
+  stay allowed on a padlocked table.
 
 #### 58.11.6 R4 — undo mid-stroke cancels the stroke and touches no history
 
@@ -19400,3 +19408,36 @@ Quoted from the owner's binding rulings of 2026-11-30:
 - `tools/AutosaveQuietProof` (`43` checks, `0` failed; `10,000` `NoteInput()` calls measured at `0 B` thread allocation) and `tools/DataSafetyProof` (`471` static `Check(` sites, `34` whole-member pins, `15` comment-stripped fragment pins, `107` `<MutateFile>` controls; built, not run here).
 - All `9` `DataSafety.cs` autosave mutants (`nocap` `3`, `f5_nocap` `7`, `f5_nocap_clamp` `4`, `f5_noquiet` `11`, `f5_flip_quiet` `11`, `f5_flip_cap_min` `17`, `f5_flip_wanted_max` `18`, `f5_nodebounce_last` `3`, `f5_drop_input` `4`) and `4` wiring controls (`w_view_saves` `1`, `w_tick_direct` `1`, `w_no_canvas_feed` `1`, `w_no_dial_feed` `1`) compile cleanly and exit `1`.
 - **Limits:** save cost itself (`LibraryStore.Save`, ~0.73 s on a 51 MB library, F7), page-switch save count (F6), pen-strip rebuilds (F3), icon/dial caching (F4), and glow timer cadence (F8) are unchanged here; when the user works continuously for 10 s with no 600 ms pause, the 10 s cap still forces one UI-thread save by design. Source pins check code structure, not live WinUI dispatch; on-screen feel awaits the owner's Release run.
+
+## 64 Table operations round 7 — 2026-12-08 (branch `ag/table-ops2`)
+
+### 64.1 Merge with `main` (`189b6f4`) and guarded flush across table and equation actions
+
+`main` (`189b6f4`, carrying save-flush, the dial ring, one-owner paste, and screen-defects rounds 8–11) was merged (`--no-ff`, commit `b88ed8c`) into `ag/table-ops2`. All `main` invariants survive unchanged, and every table and equation action uses the guarded flush (`FlushTextsGuarded(..., stopOnFail: true)` / `TryFlushSurfaceTexts(..., stopOnFail: true)` + `TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, ...)`) and stops before mutating or tearing down on failure: `FlushAndDisarmTexts()` returns `bool` and clears `_textStoredBeforeEdit`; `TableOps.MergeCells`, `SplitCell`, `ToggleHeaderRow`, `SetSelectedCellsFill`, `SetSelectedCellsBorder`, and `FlushBeforeUndoRedo` take `Func<bool>` (replacing `Action`); `OnCanvasDoubleTapped`, divider/handle/body drags, `TableDeleteRow`/`Column`, padlock toggles, `InsertImage`, `UpdateEquationImage`, `InsertTableAsync`, and `InsertOrEditEquationAsync` all stop on failed guarded flush; and `CutTarget.Plan` checks `LayerPick.IsTextLocked(page, t)` for table cells.
+
+### 64.2 Owner ruling (2026-12-01): blank lines the user typed stay, in empty cells too
+
+> **Binding owner ruling (2026-12-01):** *"blank lines the user typed stay, in empty cells too."*
+
+Round 6's `TextTrim.TrimLoadedCellTrailingParagraph` collapsed all empty-cell paragraph marks to one (`\par\par\par` loaded as one line), and `TextTrim.FlushBox` let releasing flushes call `TrimTrailingEmptyParagraphs` (`EmptyParagraphMarksToDrop`, `keep = hasContent ? 2 : 1`) on table cells. Both were changed (`74ddd24`):
+- `TextTrim.TrimLoadedCellTrailingParagraph` (`src/Quill/Services/TextTrim.cs`) now drops ONLY the single phantom trailing paragraph that `RichEditTextDocument.SetText(FormatRtf)` appends after a trailing `\par`, in every cell (empty or non-empty), keeping all user-typed blank lines and their paragraph/character formatting.
+- `TextTrim.FlushBox` skips `TrimTrailingEmptyParagraphs` when `isTableCell` is true so releasing flushes never re-collapse user-typed blank lines in empty cells.
+- Verified against real `WinUIEdit.dll` in `TableOpsEngineProof` `[E9.existing.empty]` and `[E9.empty.blanklines]` (2 and 3 typed blank lines, plain and centred, across load, non-releasing flush, releasing flush, rebuild, and `LibraryStore` save+reload).
+
+### 64.3 Rows never shorter than their text (`2d38090`)
+
+- **Proportional resize with row spans:** `TableOps.MinTableHeightForProportionalResize` now also takes `cells` `(Row, RowSpan, RequiredHeight)` and includes `reqH / spanSum` for every cell in `maxScale` (passed by `InkSurface.TableResizeMinHeight`). On rows `[100, 100]` with a 2-row merged cell needing `150`, the floor is now `150` (`200 * 150/200`) instead of `100` (`200 * 50/100`).
+- **Post-layout grow-only row re-fit:** Added `TableOps.GrowRowsToFitCells`, `TableOps.CellHasContentForRowRefit`, `TableOps.SyncTableCellsToGrid`, `TableOps.SyncAllTablesToGrid`, and `TableOps.CollectLayoutAffectedTables`, wired into `InkSurface` after corner resize drags (folded into one `CompositeAction`), column divider drags and column-fit double-tap, merge/split/header-toggle/delete-column, selection scale, and `Undo()`/`Redo()` of layout steps (with `box.MinWidth = 0` for table cells so narrow columns actually wrap, and `MeasureContentHeight` measuring at `box.Width`). Rows only grow here and never shrink below a height the user set.
+
+### 64.4 Multi-cell selection, focus safety, and objects over a table (`68b8b36`)
+
+- **Delete, menu Delete, and Cut on a cell selection clear contents:** `ClearTableCellsAction` (`UndoRedo.cs`) and `CutTarget.BuildDeleteOrClearSelectionAction` (`CutTarget.cs`) clear selected cells' `Rtf = ""` while keeping cell `TextElement`s on `page.Texts`, disarming live boxes (`FlushAndDisarmTexts`) before mutation and on Undo/Redo (`TableOps.ShouldDisarmBeforeUndoRedo`) so cleared cells stay typable at once and Undo restores prior RTF. Cut still copies first and clears only after `PushOutcome.Landed`. Delete or Cut of a whole selected table keeps removal behaviour.
+- **Rectangular-only merge:** `TableOps.IsRectangularCellSelection` requires every slot in the bounding box to be covered exactly once by the selected cells themselves (no gaps, overlaps, or implicit closure over unselected cells). `TableOps.MergeCells` refuses non-rectangular selections before flushing, and `MainWindow.ShowCanvasContextMenu` greys out `"Merge selected cells"` unless `IsRectangularCellSelection` is true.
+- **Real keyboard focus safety:** `InkSurface.HasFocusedTextBox` checks `ActiveTextBox`, `FocusManager.GetFocusedElement(XamlRoot)` against live canvas `RichEditBox`es, and `_textUi` box focus states; `MainWindow.AnyTextInputFocused` (`TableOps.IsUserTypingInTextBox`) gates `Delete`, `Cut`, `Copy`, `Undo`, `Redo`, `Duplicate`, eyedropper, and tool-letter accelerators so `"Select this row"` followed by `Delete` never deletes or clears cells while focus sits in a cell's text box.
+- **Objects lying over a table:** `TableOps.IsShapeAbove` uses `DrawPlan.IsAbove` across both higher drawn layers and later indices on the same layer; `TryBeginTableCellSelection` yields to shapes, active shapes, and non-cell multi-selections above the table, and `TryBeginShapeOrSelectionDrag` lets an object painted above an active table take the grab.
+
+### 64.5 Review checks: unfocused empty-cell drop and Lora 16 first-line height (`3f4901a`)
+
+Both checks uncovered real defects and were fixed:
+- **Unfocused empty-cell drop:** `TextTrim.FlushBox` previously returned `NotRead` when `!reached && !touched` (no `GotFocus` on OLE drop) and `NotWritten` when `GotFocus` fired after drop (`baseline == droppedRtf`). Added `TextTrim.DocumentHasEmptyCellEdit` so non-empty live edits in an empty cell (`storyPlain.Length > 1`) are always saved while truly untouched empty cells stay `Rtf == ""`, plus `UIElement.DropEvent` and `!restoringColours` empty-cell `TextChanged` touch latches in `InkSurface.BuildTextUi` (`[E10.empty_drop]`).
+- **New empty row first-line fit at Lora 16:** Real `WinUIEdit.dll` measurement at `12 pt` (`16 DIP`, matching `RichEditBox.FontSize = 16`) with `1.25x` line spacing showed `23.0 DIP` (Lora/Georgia on host), `25.6 DIP` (Google Fonts Lora TTF metrics `1280/1000 * 16 * 1.25`), and `26.0 DIP` (Segoe UI fallback) against only `20.0 DIP` inner space under `16 * 1.25 + 22 = 42.0 DIP`. Updated `TableOps.CellLineHeightFactor` from `1.25` to `1.65` (`NewRowHeight(16) = 48.40 DIP`, `26.40 DIP` inner height; still floor-less and linear with `fontSize`, keeping saved tables untouched; `[E10.lora16.fit]`).

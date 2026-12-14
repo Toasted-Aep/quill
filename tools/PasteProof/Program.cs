@@ -1806,7 +1806,7 @@ Console.WriteLine("  NEGATIVE CONTROL SEEDUNWIRED (round 10): SeedPens seeds not
 mw = Mut(mw, "PenSeeding.Seed(_library);", "");
 #elif NEGATIVE_CUTLANDRECAPTURE
 Console.WriteLine("  NEGATIVE CONTROL CUTLANDRECAPTURE (round 11): the review's mutant X1 - one added line in DeleteCutTarget re-captures the live selection at landing");
-ink = Mut(ink, "if (plan == null) return false;\n        PushAction(plan.Action, _page);", "if (plan == null) return false;\n        plan = CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape).Plan(_page) ?? plan;\n        PushAction(plan.Action, _page);");
+ink = Mut(ink, "if (plan == null) return false;\n        if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }\n        PushAction(plan.Action, _page);", "if (plan == null) return false;\n        plan = CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape).Plan(_page) ?? plan;\n        if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }\n        PushAction(plan.Action, _page);");
 #elif NEGATIVE_COPYSKIP
 Console.WriteLine("  NEGATIVE CONTROL COPYSKIP (round 11): the review's mutant X9 - CopySelection leaves the first stroke out of the canvas copy");
 ink = Mut(ink, "_clipStrokes = held.Strokes;", "_clipStrokes = held.Strokes?.Skip(1).ToList();");
@@ -2082,7 +2082,7 @@ Check("D (round 6, 59.42) the wait for a box's Loaded is 750 ms at most (a value
       Count(ink, "public const int BoxLoadWaitMs = 750;") == 1);
 Pin("(round 6, 59.42) Undo runs the one-shot hook AFTER the flush and BEFORE the history pop, so the model holds the pasted text when the box comes off",
     ink, "public void Undo()",
-    "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;", "_afterUndoFlush?.Invoke();", "UndoManager.Undo(_page);");
+    "if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;", "_afterUndoFlush?.Invoke();", "UndoManager.Undo(_page);");
 Check("D (round 6, 59.42) nothing but RemovePastedBoxIfUndone sets the one-shot hook, and it is set once",
       Count(ink, "_afterUndoFlush=") == 2 && CountIn(ink, "private void RemovePastedBoxIfUndone(PasteBorn pb)", "_afterUndoFlush=") == 2,
       $"{Count(ink, "_afterUndoFlush=")} assignments");
@@ -2309,7 +2309,7 @@ Pin("(round 10, 59.69) the canvas menu binds Copy, Cut and Paste each to its OWN
     "copy.Click += (_, _) => ContextCopy();",
     "cut.Click += (_, _) => ContextCut();",
     "paste.Click += (_, _) => ContextPaste(world, opened);",
-    "del.Click += (_, _) => { if (!Surface.DeleteSelection()) return; };");
+    "del.Click += (_, _) => { if (!Surface.DeleteSelection()) { if (Surface.SelectionLocked) ShowProblem(\"The selection is locked\"); return; } };");
 Check("D (round 10, 59.69) ContextCut and ContextCopy are named exactly twice each (signature and menu item)",
       Count(mw, "ContextCut(") == 2 && Count(mw, "ContextCopy(") == 2, $"ContextCut {Count(mw, "ContextCut(")}, ContextCopy {Count(mw, "ContextCopy(")}");
 // Round 9 (59.65): the review's mutant R6 added `if (cut == CutResult.NotCut) DeleteAccel_Invoked(sender, args);` to
@@ -2507,6 +2507,7 @@ Exact("(round 11, 59.72; round 10, 59.68) the deletion of a cut is EXACTLY this:
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }
         var plan = target.Plan(_page);
         if (plan == null) return false;
+        if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }
         PushAction(plan.Action, _page);
         var goneStrokes = new HashSet<PenStroke>(plan.Strokes);
         var goneShapes = new HashSet<ShapeElement>(plan.Shapes);

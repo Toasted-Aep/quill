@@ -1437,11 +1437,15 @@ internal static class MemberPins
             return true;
         }
         if (!HasMultiSelection) return false;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         var strokes = _selected.ToList();
         var shapes = _selShapes.ToList();
         var texts = _selTexts.ToList();
-        PushAction(new RemoveMixedAction(strokes, shapes, texts), _page);
+        if (TableOps.HasSurvivingTableCells(shapes, texts))
+        {
+            if (!FlushAndDisarmTexts()) return false;
+        }
+        else if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
+        PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();
@@ -1495,6 +1499,7 @@ internal static class MemberPins
         ActiveTextBox = null;
         LastTextBox = null;
         if (_page == null) return;
+        TableOps.HealDuplicateTextIds(_page);
         foreach (var t in _page.Texts)
         {
             // §49: a text box is a XAML overlay, not a Win2D mark, so the layer
@@ -1540,7 +1545,7 @@ internal static class MemberPins
                 // so that tools/TrimEngineProof can compile it and replay this
                 // flush order against the RichEdit engine this box is built on.
                 var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
-                                                ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
+                                                model.TableId != null, ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
                 if (refusedLive is null) _trimRefused.Remove(id);
                 else _trimRefused[id] = refusedLive;
                 if (storedBeforeEdit is null) _textStoredBeforeEdit.Remove(id);

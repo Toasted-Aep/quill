@@ -943,6 +943,7 @@ public sealed class InkSurface : UserControl
         // merged cell's span (merges legitimately remove hidden cells).
         try
         {
+            TableOps.HealDuplicateTextIds(page);
             foreach (var tb in page.Shapes.Where(s => s.Kind == ShapeKind.Table))
             {
                 var cw = TableColWidths(tb);
@@ -967,6 +968,7 @@ public sealed class InkSurface : UserControl
             }
         }
         catch { }
+        _tablesPendingLoadedRefit.Clear();
         RebuildTextLayer(notifyFlushOutcome: false, forceTeardown: true);
         OnViewChanged();
         // Self-heal corrupt saved views (#inkfix): the palm-fling bug SAVED
@@ -1040,10 +1042,10 @@ public sealed class InkSurface : UserControl
         // the selection either - it moves the view, not the page.
         if (tool is not (ToolType.Mouse or ToolType.Rotate or ToolType.Pan))
         {
-            ClearSelection();
             _activeShape = null;
+            ClearSelection();
         }
-        _textLayer.IsHitTestVisible = tool is ToolType.Text or ToolType.Mouse;
+        SyncTextLayerHitTest();
         _canvas.Invalidate();
     }
 
@@ -1184,7 +1186,7 @@ public sealed class InkSurface : UserControl
                 // so that tools/TrimEngineProof can compile it and replay this
                 // flush order against the RichEdit engine this box is built on.
                 var outcome = TextTrim.FlushBox(ui.Box.Document, model.Rtf, reached, touched, baseline, releasing,
-                                                ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
+                                                model.TableId != null, ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);
                 if (refusedLive is null) _trimRefused.Remove(id);
                 else _trimRefused[id] = refusedLive;
                 if (storedBeforeEdit is null) _textStoredBeforeEdit.Remove(id);
@@ -1254,6 +1256,26 @@ public sealed class InkSurface : UserControl
             } : null);
     }
 
+    /// <summary>Flushes live text boxes prior to an operation that mutates
+    /// <see cref="TextElement.Rtf"/> in the model and then rebuilds the text
+    /// layer, clearing the live UI map and reach/touch latches so
+    /// <see cref="RebuildTextLayer"/>'s own flush does not overwrite the newly
+    /// mutated model RTF with the stale pre-operation <c>RichEditBox</c> document.
+    /// Stops without tearing down live boxes when the guarded flush fails.</summary>
+    private bool FlushAndDisarmTexts()
+    {
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(releasing: true, stopOnFail: true))) return false;
+        _textLayer.Children.Clear();
+        _textUi.Clear();
+        _textReached.Clear();
+        _textTouched.Clear();
+        _trimRefused.Clear();
+        _textStoredBeforeEdit.Clear();
+        ActiveTextBox = null;
+        LastTextBox = null;
+        return true;
+    }
+
     // =======================================================================
     // Undo / redo
     // =======================================================================
@@ -1273,15 +1295,20 @@ public sealed class InkSurface : UserControl
         }
         var act = UndoManager.PeekUndo;
         bool touchesText = act?.TouchesText ?? true;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
+        if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;
         _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it
         UndoManager.Undo(_page);
         _gridDirty = true;
-        ClearSelection();
         _activeShape = null; // don't leave a removed shape's selection box behind
+        ClearSelection();
         // rebuilding every RichEditBox is expensive on text-heavy pages — only
         // do it when the undone action could actually change the text layer
-        if (touchesText) RebuildTextLayer();
+        if (touchesText)
+        {
+            TableOps.SyncAllTablesToGrid(_page);
+            RebuildTextLayer();
+            RefitTablesForLayoutAction(act);
+        }
         if (act != null) FlashAction(act);
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -1307,12 +1334,17 @@ public sealed class InkSurface : UserControl
         }
         var act = UndoManager.PeekRedo;
         bool touchesText = act?.TouchesText ?? true;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
+        if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;
         UndoManager.Redo(_page);
         _gridDirty = true;
-        ClearSelection();
         _activeShape = null;
-        if (touchesText) RebuildTextLayer();
+        ClearSelection();
+        if (touchesText)
+        {
+            TableOps.SyncAllTablesToGrid(_page);
+            RebuildTextLayer();
+            RefitTablesForLayoutAction(act);
+        }
         if (act != null) FlashAction(act);
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -1446,6 +1478,7 @@ public sealed class InkSurface : UserControl
         _selBounds = Rect.Empty;
         _movingSel = false;
         _moveDx = _moveDy = 0;
+        SyncTextLayerHitTest();
         PublishSelection();
         _canvas.Invalidate();
     }
@@ -1474,11 +1507,15 @@ public sealed class InkSurface : UserControl
             return true;
         }
         if (!HasMultiSelection) return false;
-        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         var strokes = _selected.ToList();
         var shapes = _selShapes.ToList();
         var texts = _selTexts.ToList();
-        PushAction(new RemoveMixedAction(strokes, shapes, texts), _page);
+        if (TableOps.HasSurvivingTableCells(shapes, texts))
+        {
+            if (!FlushAndDisarmTexts()) return false;
+        }
+        else if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
+        PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();
@@ -1517,6 +1554,7 @@ public sealed class InkSurface : UserControl
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }
         var plan = target.Plan(_page);
         if (plan == null) return false;
+        if (TableOps.ShouldDisarmBeforeUndoRedo(plan.Action) && !FlushAndDisarmTexts()) { LastCutStoppedByFlush = true; return false; }
         PushAction(plan.Action, _page);
         var goneStrokes = new HashSet<PenStroke>(plan.Strokes);
         var goneShapes = new HashSet<ShapeElement>(plan.Shapes);
@@ -1697,17 +1735,23 @@ public sealed class InkSurface : UserControl
             ArmSkipNextRightTap();
             _gestureTool = ToolType.Mouse;
             _canvas.CapturePointer(e.Pointer);
-            bool overSel =
+            bool overCells = IsPointOverSelectedTableCells(pos);
+            bool overSel = overCells ||
                 (HasMultiSelection && !_selBounds.IsEmpty && _selBounds.Contains(new Point(pos.X, pos.Y))) ||
                 (_activeShape != null && OnShapeBody(_activeShape, pos, 10f / ViewZoom));
-            if (overSel)
+            if (overCells)
+            {
+                // Keep the multi-cell selection intact so right-click opens the
+                // table cell menu without switching to the whole table or text editing.
+            }
+            else if (overSel)
             {
                 TryBeginShapeOrSelectionDrag(pos, 10f / ViewZoom);
             }
             else
             {
-                ClearSelection();
                 _activeShape = null;
+                ClearSelection();
                 _lasso = new List<Vector2> { pos };
             }
             e.Handled = true;
@@ -1733,17 +1777,22 @@ public sealed class InkSurface : UserControl
             // Barrel press ON the current selection keeps it: a tap opens the
             // selection's context menu, a drag moves it (#42). Elsewhere it
             // starts a fresh lasso as before.
-            bool overSelection =
+            bool overCells = IsPointOverSelectedTableCells(pos);
+            bool overSelection = overCells ||
                 (HasMultiSelection && !_selBounds.IsEmpty && _selBounds.Contains(new Point(pos.X, pos.Y))) ||
                 (_activeShape != null && OnShapeBody(_activeShape, pos, 10f / ViewZoom));
-            if (overSelection)
+            if (overCells)
+            {
+                // Keep the multi-cell selection intact for the barrel context menu.
+            }
+            else if (overSelection)
             {
                 TryBeginShapeOrSelectionDrag(pos, 10f / ViewZoom);
             }
             else
             {
-                ClearSelection();
                 _activeShape = null;
+                ClearSelection();
                 _lasso = new List<Vector2> { pos };
                 // 16.10: the barrel button IS "the selection button on the pen",
                 // so a press-and-release here that never moves selects whatever
@@ -1833,16 +1882,14 @@ public sealed class InkSurface : UserControl
                         TakeOverGesture(e.Pointer.PointerId, GestureEnd.TakeoverOther);   // §58.11
                         _gestureTool = ToolType.Mouse;
                         _canvas.CapturePointer(e.Pointer);
+                        if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))
+                        {
+                            e.Handled = true;
+                            return;
+                        }
                         if (handle != null)
                         {
-                            _resizingShape = true;
-                            _resizeAnchor = handle.Value;
-                            _resizeCenter = ShapeCenter(_activeShape);
-                            _shapeOrig = Snapshot(_activeShape);
-                            _adjustConstrain = false;
-                            _resizeAspect = _activeShape.Kind == ShapeKind.Image && Math.Abs(_shapeOrig.H) > 1
-                                ? Math.Abs(_shapeOrig.W) / Math.Abs(_shapeOrig.H)
-                                : 0;
+                            BeginShapeResize(_activeShape, handle.Value);
                         }
                         else
                         {
@@ -1862,6 +1909,15 @@ public sealed class InkSurface : UserControl
 
         if (tool == ToolType.Text)
         {
+            if (HasMultiCellSelection)
+            {
+                ClearSelection();
+                if (FocusTextAt(pos))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
             // Don't create a box yet — just blink a caret where text will go.
             // §58.11 R1: the Text tool is an intent to write, so a tap on a
             // page whose active layer draws nothing is refused HERE, with the
@@ -1912,13 +1968,13 @@ public sealed class InkSurface : UserControl
                         if (handleP != null || onBody)
                         {
                             _gestureTool = ToolType.Mouse; // reuse the move/resize machinery
-                            if (handleP != null)
+                            if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))
                             {
-                                _resizingShape = true;
-                                _resizeAnchor = handleP.Value;
-                                _resizeCenter = ShapeCenter(_activeShape);
-                                _shapeOrig = Snapshot(_activeShape);
-                                _adjustConstrain = false;
+                                hitHandled = true;
+                            }
+                            else if (handleP != null)
+                            {
+                                BeginShapeResize(_activeShape, handleP.Value);
                                 _resizeAspect = 0;
                             }
                             else
@@ -2000,6 +2056,7 @@ public sealed class InkSurface : UserControl
             case ToolType.Mouse:
             {
                 float tol = 10f / ViewZoom;
+                if (TryBeginTableCellSelection(pos, tol, e.KeyModifiers)) break;
                 if (TryBeginShapeOrSelectionDrag(pos, tol)) break;
                 _activeShape = null;
                 ClearSelection();
@@ -2070,7 +2127,14 @@ public sealed class InkSurface : UserControl
         _gestureTool = ToolType.Mouse;
 
         // Grab a shape, image, or the existing selection first — Auto, Select
-        // and Move all let you drag objects.
+        // and Move all let you drag objects. In Select mode, dragging across
+        // table cells selects a cell range rather than dragging the whole table.
+        if (MouseMode == MouseMode.Select && TryBeginTableCellSelection(pos, tol, e.KeyModifiers))
+        {
+            e.Handled = true;
+            _canvas.Invalidate();
+            return;
+        }
         if (TryBeginShapeOrSelectionDrag(pos, tol))
         {
             e.Handled = true;
@@ -2127,6 +2191,8 @@ public sealed class InkSurface : UserControl
         if (_activeShape is { Kind: ShapeKind.Table } tab &&
             HitTableDivider(tab, pos, Math.Max(tol, 6f / ViewZoom), out int dc, out int dr))
         {
+            if (tab.Locked) return true;
+            if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;
             _tableDividerDrag = true;
             _tableDivCol = dc;
             _tableDivRow = dr;
@@ -2136,6 +2202,7 @@ public sealed class InkSurface : UserControl
             _tableOrigH = tab.H;
             tab.TColW = _tableOrigColW.ToList();
             tab.TRowH = _tableOrigRowH.ToList();
+            _tableDivRowMinH = dr > 0 ? TableRowMinHeight(tab, dr - 1) : 0;
             return true;
         }
         // selection scale handles win over a plain grab (#54)
@@ -2150,22 +2217,25 @@ public sealed class InkSurface : UserControl
             var handle = HitHandle(_activeShape, pos, tol);
             if (handle != null)
             {
-                _resizingShape = true;
-                _resizeAnchor = handle.Value;
-                _resizeCenter = ShapeCenter(_activeShape);
-                _shapeOrig = Snapshot(_activeShape);
-                _adjustConstrain = false;
-                _resizeAspect = _activeShape.Kind == ShapeKind.Image && Math.Abs(_shapeOrig.H) > 1
-                    ? Math.Abs(_shapeOrig.W) / Math.Abs(_shapeOrig.H)
-                    : 0;
+                if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;
+                BeginShapeResize(_activeShape, handle.Value);
                 return true;
             }
             if (OnShapeBody(_activeShape, pos, tol))
             {
-                _movingShape = true;
-                _shapeStart = pos;
-                _shapeOrig = Snapshot(_activeShape);
-                return true;
+                var plan = CurrentDrawPlan(_page);
+                if (HitShape(pos, tol) is { } overActive && TableOps.IsShapeAbove(_page, plan, overActive, _activeShape))
+                {
+                    // An image or object painted above the active shape (e.g. above an active table) wins the grab.
+                }
+                else
+                {
+                    if (_activeShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;
+                    _movingShape = true;
+                    _shapeStart = pos;
+                    _shapeOrig = Snapshot(_activeShape);
+                    return true;
+                }
             }
         }
         var hitShape = HitShape(pos, tol);
@@ -2180,6 +2250,7 @@ public sealed class InkSurface : UserControl
         {
             _activeShape = hitShape;
             ClearSelection();
+            if (hitShape.Kind == ShapeKind.Table && !TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return true;
             _movingShape = true;
             _shapeStart = pos;
             _shapeOrig = Snapshot(hitShape);
@@ -2522,6 +2593,26 @@ public sealed class InkSurface : UserControl
                 break;
 
             case ToolType.Mouse:
+                if (_tableCellDrag && _tableCellDragTable != null)
+                {
+                    var cur = TableOps.TableCellAt(_tableCellDragTable, pos.X, pos.Y, clampToGrid: true);
+                    if (cur is (int cr, int cc) && (cr != _tableCellDragCur.Row || cc != _tableCellDragCur.Col))
+                    {
+                        _tableCellDragCur = (cr, cc);
+                        if (cr != _tableCellDragStart.Row || cc != _tableCellDragStart.Col)
+                            _tableCellDragMoved = true;
+                        _selected.Clear();
+                        _selectedSet.Clear();
+                        _selShapes.Clear();
+                        _selShapeSet.Clear();
+                        _activeShape = null;
+                        TableOps.SelectTableCellRange(_page, _tableCellDragTable,
+                            _tableCellDragStart.Row, _tableCellDragStart.Col, cr, cc,
+                            _selTexts, ClearActiveTextForCellSelection);
+                        RecomputeSelectionBounds();
+                    }
+                    break;
+                }
                 if (_rectSelect)
                 {
                     _rectCur = pos;
@@ -2541,7 +2632,7 @@ public sealed class InkSurface : UserControl
                     {
                         double before = 0;
                         for (int i = 0; i < _tableDivRow - 1; i++) before += tdrag.TRowH[i];
-                        tdrag.TRowH[_tableDivRow - 1] = Math.Clamp(pos.Y - tdrag.Y - before, 24, 4000);
+                        tdrag.TRowH[_tableDivRow - 1] = TableOps.ClampRowHeight(pos.Y - tdrag.Y - before, _tableDivRowMinH);
                         tdrag.H = tdrag.TRowH.Sum();
                     }
                     break;
@@ -2559,6 +2650,11 @@ public sealed class InkSurface : UserControl
                 {
                     var sR = _activeShape;
                     ResizeShape(sR, _resizeAnchor, ToShapeLocalAt(sR, pos, _resizeCenter), false, _resizeAspect);
+                    if (sR.Kind == ShapeKind.Table && _tableResizeMinH > 0 && sR.H < _tableResizeMinH)
+                    {
+                        if (sR.Y < _resizeAnchor.Y) sR.Y = _resizeAnchor.Y - _tableResizeMinH;
+                        sR.H = _tableResizeMinH;
+                    }
                     // Resizing moves the centre, and rotation pivots about the
                     // centre — so a rotated shape used to swim away from the
                     // pointer. Translate so the grabbed anchor stays pinned at
@@ -2894,6 +2990,20 @@ public sealed class InkSurface : UserControl
             }
             case ToolType.Mouse:
             {
+                if (_tableCellDrag && _tableCellDragTable != null)
+                {
+                    var tab = _tableCellDragTable;
+                    bool moved = _tableCellDragMoved;
+                    _tableCellDrag = false;
+                    _tableCellDragTable = null;
+                    _tableCellDragMoved = false;
+                    if (!moved)
+                    {
+                        _activeShape = tab;
+                        ClearSelection();
+                    }
+                    break;
+                }
                 // 16.10: a press and a release with no meaningful movement
                 // between them is a CLICK, and a click on a stroke selects that
                 // stroke. Tested first, because the gestures below all assume a
@@ -2983,15 +3093,19 @@ public sealed class InkSurface : UserControl
                 }
                 if (_tableDividerDrag && _activeShape is { Kind: ShapeKind.Table } tdone)
                 {
+                    var origColW = _tableOrigColW ?? TableColWidths(tdone).ToList();
+                    var origRowH = _tableOrigRowH ?? TableRowHeights(tdone).ToList();
+                    TableOps.SyncTableCellsToGrid(_page, tdone);
+                    RebuildTextLayer();
+                    RefitTableRowsGrowOnly(tdone);
+                    var finalColW = TableColWidths(tdone).ToList();
+                    var finalRowH = TableRowHeights(tdone).ToList();
                     PushAction(new TableLayoutAction(tdone,
-                        _tableOrigColW ?? TableColWidths(tdone).ToList(),
-                        _tableOrigRowH ?? TableRowHeights(tdone).ToList(),
-                        _tableOrigW, _tableOrigH,
-                        TableColWidths(tdone).ToList(), TableRowHeights(tdone).ToList(),
-                        tdone.W, tdone.H), _page, alreadyDone: true);
-                    ReflowTableCells(tdone);
+                        origColW, origRowH, _tableOrigW, _tableOrigH,
+                        finalColW, finalRowH, tdone.W, tdone.H), _page, alreadyDone: true);
                     _tableDividerDrag = false;
                     _tableDivCol = _tableDivRow = -1;
+                    _tableDivRowMinH = 0;
                     changed = true;
                     break;
                 }
@@ -3009,13 +3123,37 @@ public sealed class InkSurface : UserControl
                 }
                 if ((_resizingShape || _movingShape) && _activeShape != null)
                 {
+                    bool wasResize = _resizingShape;
                     var now = Snapshot(_activeShape);
                     if (Math.Abs(now.X - _shapeOrig.X) > 0.5 || Math.Abs(now.Y - _shapeOrig.Y) > 0.5 ||
                         Math.Abs(now.W - _shapeOrig.W) > 0.5 || Math.Abs(now.H - _shapeOrig.H) > 0.5)
                     {
-                        PushAction(new MoveResizeShapeAction(_activeShape, _shapeOrig, now), _page, alreadyDone: true);
-                        if (_activeShape.Kind == ShapeKind.Table)
-                            ReflowTableCells(_activeShape);   // cells follow their table (#40)
+                        if (_activeShape.Kind == ShapeKind.Table && wasResize)
+                        {
+                            var origColW = _tableOrigColW ?? TableColWidths(_activeShape).ToList();
+                            var origRowH = _tableOrigRowH ?? TableRowHeights(_activeShape).ToList();
+                            _activeShape.TColW = TableColWidths(_activeShape).ToList();
+                            _activeShape.TRowH = TableRowHeights(_activeShape).ToList();
+                            TableOps.SyncTableCellsToGrid(_page, _activeShape);
+                            RebuildTextLayer();
+                            RefitTableRowsGrowOnly(_activeShape);
+                            now = Snapshot(_activeShape);
+                            var resizeActs = new IPageAction[]
+                            {
+                                new MoveResizeShapeAction(_activeShape, _shapeOrig, now),
+                                new TableLayoutAction(_activeShape,
+                                    origColW, origRowH, _shapeOrig.W, _shapeOrig.H,
+                                    TableColWidths(_activeShape).ToList(), TableRowHeights(_activeShape).ToList(),
+                                    _activeShape.W, _activeShape.H),
+                            };
+                            PushAction(new CompositeAction(resizeActs, "Resize table"), _page, alreadyDone: true);
+                        }
+                        else
+                        {
+                            PushAction(new MoveResizeShapeAction(_activeShape, _shapeOrig, now), _page, alreadyDone: true);
+                            if (_activeShape.Kind == ShapeKind.Table)
+                                ReflowTableCells(_activeShape);   // cells follow their table (#40)
+                        }
                         changed = true;
                     }
                     _movingShape = _resizingShape = false;
@@ -3029,20 +3167,23 @@ public sealed class InkSurface : UserControl
                 }
                 if (_scalingSel)
                 {
+                    IPageAction? scaleAct = null;
                     if ((Math.Abs(_scaleFactor - 1f) > 0.01f || Math.Abs(_scaleFactorY - 1f) > 0.01f)
                         && _scaleStrokes != null && _page != null)
                     {
-                        PushAction(new ScaleMixedAction(
+                        scaleAct = new ScaleMixedAction(
                             _scaleStrokes, _scaleShapes!, _scaleTexts!,
-                            _scaleAnchor.X, _scaleAnchor.Y, _scaleFactor, _scaleFactorY), _page,
-                            alreadyDone: true);
+                            _scaleAnchor.X, _scaleAnchor.Y, _scaleFactor, _scaleFactorY);
+                        PushAction(scaleAct, _page, alreadyDone: true);
                         changed = true;
                     }
                     _scalingSel = false;
                     _scaleStrokes = null;
                     _scaleShapes = null;
                     _scaleTexts = null;
+                    TableOps.SyncAllTablesToGrid(_page);
                     RebuildTextLayer();
+                    if (scaleAct != null) RefitTablesForLayoutAction(scaleAct);
                     RecomputeSelectionBounds();
                     break;
                 }
@@ -3169,6 +3310,11 @@ public sealed class InkSurface : UserControl
         _adjustShape = null;
         _movingShape = _resizingShape = false;
         _rotatingShape = false;
+        _tableCellDrag = false;
+        _tableCellDragTable = null;
+        _tableCellDragMoved = false;
+        _tableDivRowMinH = 0;
+        _tableResizeMinH = 0;
         _rectSelect = false;
         _barrelGesture = false;
         _barrelMoved = false;
@@ -3715,12 +3861,14 @@ public sealed class InkSurface : UserControl
         // via LayerPick.Topmost) already refuses on. So the preview and the
         // erase agree. Paint is not layered (58.2) and is rubbed as before.
         var plan = CurrentDrawPlan(_page);
-        // shapes are erased whole in either mode — but images are never erased
-        // (move/delete them with the selection tools instead)
+        // shapes are erased whole in either mode — but images and padlocked tables
+        // are never erased (move/delete them with the selection tools instead;
+        // owner ruling 2026-11-24, exception to CONCEPTS-REF 58.11.5)
         for (int i = _page.Shapes.Count - 1; i >= 0; i--)
         {
             var sh = _page.Shapes[i];
             if (shCand != null && !shCand.Contains(sh)) continue;
+            if (LayerPick.SparedByEraser(sh)) continue;
             if (sh.Kind == ShapeKind.Image) continue;
             if (!LayerPick.Erasable(plan, sh.LayerKey)) continue;
             float tolS = sh.Size + 8f;
@@ -4306,6 +4454,7 @@ public sealed class InkSurface : UserControl
     private void RecomputeSelectionBounds()
     {
         RecomputeSelectionBoundsCore();
+        SyncTextLayerHitTest();
         // Every path that changes the multi-selection ends here, so this is the
         // one place the dial, the pen row and the selection chrome have to be
         // told (16.3 / 16.9). SelectionState drops a publish that says the same
@@ -4447,7 +4596,7 @@ public sealed class InkSurface : UserControl
 
     private bool AnyLocked =>
         _selected.Any(s => s.Locked) || _selShapes.Any(s => s.Locked) ||
-        _selTexts.Any(t => t.Locked) || (_activeShape?.Locked ?? false);
+        _selTexts.Any(t => LayerPick.IsTextLocked(_page, t)) || (_activeShape?.Locked ?? false);
 
     /// <summary>True while any part of the selection is locked - the padlock
     /// shows its closed state and the move / scale paths refuse to start.</summary>
@@ -4581,6 +4730,7 @@ public sealed class InkSurface : UserControl
             // is explicit that 16.3's greying does not generalise, and the same
             // restraint applies here.
             FadesPage = attach,
+            IsLocked = AnyLocked,
         };
 
         SelectionState.Set(subject);
@@ -4965,6 +5115,7 @@ public sealed class InkSurface : UserControl
     public void ToggleEditingTextLock()
     {
         if (_page == null || EditingText is not { } t) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         PushAction(new LockMixedAction(new List<PenStroke>(), new List<ShapeElement>(),
                                        new List<TextElement> { t }, !t.Locked), _page);
         ContentChanged?.Invoke();
@@ -5683,7 +5834,9 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return;
         var (s, h, t) = SelectionParts();
+        (s, h, t) = TableOps.ResolveLockTargets(_page, s, h, t);
         if (s.Count + h.Count + t.Count == 0) return;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         PushAction(new LockMixedAction(s, h, t, !AnyLocked), _page);
         PublishSelection();
         _canvas.Invalidate();
@@ -5860,6 +6013,9 @@ public sealed class InkSurface : UserControl
         {
             FontFamily = font,
             FontSize = size,
+            FontWeight = TableOps.IsHeaderCell(_page, t)
+                ? Microsoft.UI.Text.FontWeights.Bold
+                : Microsoft.UI.Text.FontWeights.Normal,
             WordWrapping = CanvasWordWrapping.Wrap
         };
         using var layout = new CanvasTextLayout(ds, plain, format, (float)Math.Max(60, t.Width), 0f);
@@ -5895,8 +6051,7 @@ public sealed class InkSurface : UserControl
         // standing out of a faded one.
         try
         {
-            var runLines = RtfRunParser.Parse(t.Rtf, size, font);
-            RtfRunParser.ResolveChosenColours(runLines, t.TextColor is { Length: > 0 });
+            var runLines = TableOps.ParseCellRuns(_page, t, size, font);
             var spans = RtfRunParser.MapColourSpans(plain, runLines);
             if (spans != null)
                 foreach (var (start, len, hex) in spans)
@@ -8466,6 +8621,10 @@ public sealed class InkSurface : UserControl
                         {
                             ds.FillRectangle(cellRect, Color.FromArgb(40, Accent.R, Accent.G, Accent.B));
                         }
+                        if (t != null && _selTexts.Contains(t))
+                        {
+                            ds.FillRectangle(cellRect, Color.FromArgb(55, Accent.R, Accent.G, Accent.B));
+                        }
 
                         var bColor = (t != null && !string.IsNullOrEmpty(t.BorderColor)) ? ColorUtil.Parse(t.BorderColor) : color;
                         var bWidth = (t != null && t.BorderWidth.HasValue) ? t.BorderWidth.Value : inner;
@@ -8760,6 +8919,7 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return false;
         if (!CanCreateOnActiveLayer()) return false;   // §58.11 R1: images and equations
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         double scale = Math.Min(1.0, 520.0 / Math.Max(1, Math.Max(pixelW, pixelH)));
         double w = Math.Max(48, pixelW * scale), h = Math.Max(48, pixelH * scale);
         // With a blinking caret: the image's TOP-LEFT sits on the caret.
@@ -8866,14 +9026,16 @@ public sealed class InkSurface : UserControl
         PublishSelection();
     }
 
-    public void UpdateEquationImage(ShapeElement s, string path, double pixW, double pixH, string latex)
+    public bool UpdateEquationImage(ShapeElement s, string path, double pixW, double pixH, string latex)
     {
-        if (_page == null || !_page.Shapes.Contains(s)) return;
+        if (_page == null || !_page.Shapes.Contains(s)) return false;
+        if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         s.ImagePath = path;
         s.EquationLatex = latex;
         s.H = Math.Max(24, Math.Abs(s.W) * (pixH / Math.Max(1, pixW)));
         _canvas.Invalidate();
         ContentChanged?.Invoke();
+        return true;
     }
 
     private bool FocusTextAt(Vector2 pos)
@@ -9205,6 +9367,21 @@ public sealed class InkSurface : UserControl
     // when GetPoint is unavailable (box not realised yet).
     private static double MeasureContentHeight(RichEditBox box)
     {
+        double targetW = !double.IsNaN(box.Width) && box.Width > 0 ? box.Width
+                       : box.ActualWidth > 0 ? box.ActualWidth : 280;
+        if (!double.IsNaN(box.Width) && box.Width > 0 && Math.Abs(box.ActualWidth - box.Width) > 0.5)
+        {
+            double savedMinH = box.MinHeight, savedMaxH = box.MaxHeight;
+            box.MinHeight = 0;
+            box.MaxHeight = double.PositiveInfinity;
+            try { box.Measure(new Size(targetW, double.PositiveInfinity)); }
+            catch { }
+            finally
+            {
+                box.MinHeight = savedMinH;
+                box.MaxHeight = savedMaxH;
+            }
+        }
         try
         {
             var full = box.Document.GetRange(0, int.MaxValue);
@@ -9225,10 +9402,19 @@ public sealed class InkSurface : UserControl
         catch { }
         try
         {
-            double w = !double.IsNaN(box.Width) && box.Width > 0 ? box.Width
-                     : box.ActualWidth > 0 ? box.ActualWidth : 280;
-            box.Measure(new Size(w, double.PositiveInfinity));
-            return Math.Max(0, box.DesiredSize.Height - box.Padding.Top - box.Padding.Bottom);
+            double savedMinH = box.MinHeight, savedMaxH = box.MaxHeight;
+            box.MinHeight = 0;
+            box.MaxHeight = double.PositiveInfinity;
+            try
+            {
+                box.Measure(new Size(targetW, double.PositiveInfinity));
+                return Math.Max(0, box.DesiredSize.Height - box.Padding.Top - box.Padding.Bottom);
+            }
+            finally
+            {
+                box.MinHeight = savedMinH;
+                box.MaxHeight = savedMaxH;
+            }
         }
         catch { return 0; }
     }
@@ -9535,6 +9721,7 @@ public sealed class InkSurface : UserControl
 
         PushAction(new AddMixedAction(new List<PenStroke>(), new List<ShapeElement> { table }, texts), _page);
         _activeShape = table;
+        PublishSelection();
         RebuildTextLayer();
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -9544,89 +9731,20 @@ public sealed class InkSurface : UserControl
     public ShapeElement? ActiveShape => _activeShape;
 
     // ---- Word-like table geometry (#49): per-column widths / per-row heights ----
-    private static double[] TableColWidths(ShapeElement t)
-    {
-        int cols = Math.Max(1, t.TCols);
-        var w = new double[cols];
-        double sum = 0;
-        for (int i = 0; i < cols; i++)
-        {
-            w[i] = t.TColW != null && i < t.TColW.Count && t.TColW[i] > 4 ? t.TColW[i] : t.W / cols;
-            sum += w[i];
-        }
-        if (sum > 1 && Math.Abs(sum - t.W) > 0.5)
-        {
-            double f = t.W / sum;                    // whole-table resize scales columns
-            for (int i = 0; i < cols; i++) w[i] *= f;
-        }
-        return w;
-    }
+    private static double[] TableColWidths(ShapeElement t) => TableOps.TableColWidths(t);
 
-    private static double[] TableRowHeights(ShapeElement t)
-    {
-        int rows = Math.Max(1, t.TRows);
-        var h = new double[rows];
-        double sum = 0;
-        for (int i = 0; i < rows; i++)
-        {
-            h[i] = t.TRowH != null && i < t.TRowH.Count && t.TRowH[i] > 4 ? t.TRowH[i] : t.H / rows;
-            sum += h[i];
-        }
-        if (sum > 1 && Math.Abs(sum - t.H) > 0.5)
-        {
-            double f = t.H / sum;
-            for (int i = 0; i < rows; i++) h[i] *= f;
-        }
-        return h;
-    }
+    private static double[] TableRowHeights(ShapeElement t) => TableOps.TableRowHeights(t);
 
     /// <summary>Which cell of the table the world point is in, if any.</summary>
     public (int Row, int Col)? TableCellAt(ShapeElement table, Vector2 world)
-    {
-        if (table.Kind != ShapeKind.Table) return null;
-        double lx = world.X - table.X, ly = world.Y - table.Y;
-        if (lx < 0 || ly < 0 || lx > table.W || ly > table.H) return null;
-        var cw = TableColWidths(table);
-        var rh = TableRowHeights(table);
-        int col = 0, row = 0;
-        double acc = 0;
-        for (int i = 0; i < cw.Length; i++) { acc += cw[i]; if (lx <= acc) { col = i; break; } col = i; }
-        acc = 0;
-        for (int i = 0; i < rh.Length; i++) { acc += rh[i]; if (ly <= acc) { row = i; break; } row = i; }
-        return (row, col);
-    }
+        => TableOps.TableCellAt(table, world.X, world.Y);
 
     /// <summary>Snaps a table's cell bubbles back onto its grid after the
     /// table shape has been moved, resized or restructured (#40/#49).</summary>
     public void ReflowTableCells(ShapeElement table)
     {
         if (_page == null || table.Kind != ShapeKind.Table) return;
-        var cw = TableColWidths(table);
-        var rh = TableRowHeights(table);
-        double[] px = new double[cw.Length + 1];
-        for (int i = 0; i < cw.Length; i++) px[i + 1] = px[i] + cw[i];
-        double[] py = new double[rh.Length + 1];
-        for (int i = 0; i < rh.Length; i++) py[i + 1] = py[i] + rh[i];
-
-        var moves = new List<(TextElement, double, double, double, double)>();
-        foreach (var t in _page.Texts)
-        {
-            if (t.TableId != table.Id) continue;
-            int c = Math.Clamp(t.TableCol, 0, cw.Length - 1);
-            int r = Math.Clamp(t.TableRow, 0, rh.Length - 1);
-            int colSpan = Math.Clamp(t.CellColSpan, 1, cw.Length - c);
-
-            double widthSum = 0;
-            for (int i = 0; i < colSpan; i++) widthSum += cw[c + i];
-
-            double nx = table.X + px[c] + 6;
-            double ny = table.Y + py[r] + 2;
-            t.Width = Math.Max(48, widthSum - 16);
-            if (Math.Abs(t.X - nx) > 0.01 || Math.Abs(t.Y - ny) > 0.01)
-                moves.Add((t, t.X, t.Y, nx, ny));
-        }
-        if (moves.Count == 0) { RebuildTextLayer(); return; }
-        PushAction(new RepositionTextsAction(moves), _page);
+        TableOps.SyncTableCellsToGrid(_page, table);
         RebuildTextLayer();
     }
 
@@ -9698,8 +9816,8 @@ public sealed class InkSurface : UserControl
             Canvas.SetLeft(ui.Container, t.X);
             Canvas.SetTop(ui.Container, t.Y);
             ui.Box.Width = t.Width;
-            ui.Box.MaxHeight = Math.Max(22, heightSum - 4);   // span-aware (B3)
-            ui.Box.MinHeight = Math.Max(20, heightSum - 4);   // hit target fills the row (B3)
+            ui.Box.MaxHeight = TableOps.CellBoxHeight(heightSum);   // span-aware (B3)
+            ui.Box.MinHeight = TableOps.CellBoxHeight(heightSum);   // hit target fills the row (B3)
             if (Math.Abs(table.Rotation) > 0.01)
             {
                 // recompute the ride-along rotation (#tablerot) at the new origin
@@ -9722,59 +9840,21 @@ public sealed class InkSurface : UserControl
 
     public List<TextElement> GetSelectedTableCells(ShapeElement table)
     {
-        var list = new List<TextElement>();
+        TextElement? activeText = null;
         if (ActiveTextBox != null && _textUi.FirstOrDefault(x => x.Value.Box == ActiveTextBox) is var pair && pair.Value.Box != null)
-        {
-            var t = _page?.Texts.FirstOrDefault(x => x.Id == pair.Key);
-            if (t != null && t.TableId == table.Id) list.Add(t);
-        }
-        if (list.Count == 0)
-        {
-            foreach (var t in _selTexts)
-            {
-                if (t.TableId == table.Id) list.Add(t);
-            }
-        }
-        return list;
+            activeText = _page?.Texts.FirstOrDefault(x => x.Id == pair.Key);
+        return TableOps.ResolveSelectedTableCells(table, _selTexts, activeText);
     }
 
     public void TableMergeSelectedCells(ShapeElement table)
     {
         if (_page == null) return;
         var selected = GetSelectedTableCells(table);
-        if (selected.Count <= 1) return;
-
-        int minRow = selected.Min(x => x.TableRow);
-        int maxRow = selected.Max(x => x.TableRow);
-        int minCol = selected.Min(x => x.TableCol);
-        int maxCol = selected.Max(x => x.TableCol);
-
-        var topLeft = selected.FirstOrDefault(x => x.TableRow == minRow && x.TableCol == minCol);
-        if (topLeft == null) return;
-
-        var hidden = selected.Where(x => x != topLeft).ToList();
-
-        var sb = new System.Text.StringBuilder(StripRtf(topLeft.Rtf));
-        foreach (var h in hidden)
-        {
-            var text = StripRtf(h.Rtf);
-            if (!string.IsNullOrEmpty(text))
-            {
-                if (sb.Length > 0) sb.Append(" ");
-                sb.Append(text);
-            }
-        }
-
-        // §59.5: the merged words are now words (StripRtf no longer leaks the
-        // font table into them) and are RTF-escaped, so a backslash or brace in
-        // a cell cannot break the merged cell's document.
-        topLeft.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pars " + MarkdownRtf.Escape(sb.ToString()) + "}";
-
-        int toColSpan = maxCol - minCol + 1;
-        int toRowSpan = maxRow - minRow + 1;
-
-        PushAction(new CellMergeAction(topLeft, topLeft.CellColSpan, topLeft.CellRowSpan, toColSpan, toRowSpan, hidden), _page);
+        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))
+            return;
+        _gridDirty = true;
         ReflowTableCells(table);
+        RefitTableRowsGrowOnly(table);
         ClearSelection();
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -9784,32 +9864,11 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return;
         var selected = GetSelectedTableCells(table);
-        if (selected.Count != 1) return;
-
-        var cell = selected[0];
-        if (cell.CellColSpan <= 1 && cell.CellRowSpan <= 1) return;
-
-        var restored = new List<TextElement>();
-        for (int r = 0; r < cell.CellRowSpan; r++)
-        {
-            for (int c = 0; c < cell.CellColSpan; c++)
-            {
-                if (r == 0 && c == 0) continue;
-                restored.Add(new TextElement
-                {
-                    TableId = table.Id,
-                    TableRow = cell.TableRow + r,
-                    TableCol = cell.TableCol + c,
-                    LayerKey = table.LayerKey,   // 18.10: cells share the table's layer
-                    Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil Lora;}}\viewkind4\uc1\pars }"
-                });
-            }
-        }
-
-        PushAction(new CellMergeAction(cell, cell.CellColSpan, cell.CellRowSpan, 1, 1, restored), _page);
-        foreach (var r in restored) _page.Texts.Add(r);
-
+        if (!TableOps.SplitCell(_page, table, selected, UndoManager, FlushAndDisarmTexts))
+            return;
+        _gridDirty = true;
         ReflowTableCells(table);
+        RefitTableRowsGrowOnly(table);
         ClearSelection();
         _canvas.Invalidate();
         ContentChanged?.Invoke();
@@ -9818,15 +9877,9 @@ public sealed class InkSurface : UserControl
     public void TableSetSelectedCellsFill(ShapeElement table, string? fillHex)
     {
         if (_page == null) return;
-        var selected = GetSelectedTableCells(table);
-        if (selected.Count == 0) return;
-
-        var actions = new List<IPageAction>();
-        foreach (var cell in selected)
-        {
-            actions.Add(new CellStyleAction(cell, cell.FillColor, fillHex, cell.BorderColor, cell.BorderColor, cell.BorderWidth, cell.BorderWidth));
-        }
-        PushAction(new CompositeAction(actions, "Change cell fill"), _page);
+        var page = _page;
+        if (!TableOps.SetSelectedCellsFill(() => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)), () => GetSelectedTableCells(table), fillHex, a => PushAction(a, page)))
+            return;
         _canvas.Invalidate();
         ContentChanged?.Invoke();
     }
@@ -9834,15 +9887,9 @@ public sealed class InkSurface : UserControl
     public void TableSetSelectedCellsBorder(ShapeElement table, string? borderHex, float? borderWidth)
     {
         if (_page == null) return;
-        var selected = GetSelectedTableCells(table);
-        if (selected.Count == 0) return;
-
-        var actions = new List<IPageAction>();
-        foreach (var cell in selected)
-        {
-            actions.Add(new CellStyleAction(cell, cell.FillColor, cell.FillColor, cell.BorderColor, borderHex, cell.BorderWidth, borderWidth));
-        }
-        PushAction(new CompositeAction(actions, "Change cell border"), _page);
+        var page = _page;
+        if (!TableOps.SetSelectedCellsBorder(() => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)), () => GetSelectedTableCells(table), borderHex, borderWidth, a => PushAction(a, page)))
+            return;
         _canvas.Invalidate();
         ContentChanged?.Invoke();
     }
@@ -9850,33 +9897,12 @@ public sealed class InkSurface : UserControl
     public void TableToggleHeaderRow(ShapeElement table)
     {
         if (_page == null) return;
-        PushAction(new HeaderRowAction(table, table.HeaderRow, !table.HeaderRow), _page);
-
-        // Bold/unbold text of the header row cells
-        foreach (var t in _page.Texts)
-        {
-            if (t.TableId == table.Id && t.TableRow == 0)
-            {
-                // Simple best effort to bold header cells:
-                // If it is bold (contains \b ), unbold it. Or visa-versa.
-                if (!table.HeaderRow)
-                {
-                    // Enabling header row (which is !table.HeaderRow before the undo action commits) -> make it bold!
-                    if (!t.Rtf.Contains(@"\b "))
-                    {
-                        t.Rtf = t.Rtf.Replace(@"\pars ", @"\pars \b ").Replace(@"}", @"\b0}");
-                    }
-                }
-                else
-                {
-                    // Disabling
-                    t.Rtf = t.Rtf.Replace(@"\b ", "").Replace(@"\b0", "");
-                }
-            }
-        }
-
+        if (!TableOps.ToggleHeaderRow(_page, table, UndoManager, FlushAndDisarmTexts))
+            return;
+        _gridDirty = true;
         _canvas.Invalidate();
         RebuildTextLayer();
+        RefitTableRowsGrowOnly(table);
         ContentChanged?.Invoke();
     }
 
@@ -9922,7 +9948,7 @@ public sealed class InkSurface : UserControl
         at = Math.Clamp(at, 0, rows);
         var colW = TableColWidths(table).ToList();
         var rowH = TableRowHeights(table).ToList();
-        double newH = rowH.Average();
+        double newH = TableOps.NewRowHeight(PendingFontSize);
 
         var shifted = _page.Texts.Where(t => t.TableId == table.Id && t.TableRow >= at).ToList();
         var newCells = new List<TextElement>();
@@ -9948,7 +9974,7 @@ public sealed class InkSurface : UserControl
 
     public void TableDeleteRow(ShapeElement table, int row)
     {
-        if (_page == null || table.Kind != ShapeKind.Table || table.TRows <= 1) return;
+        if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TRows <= 1) return;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         int rows = Math.Max(1, table.TRows), cols = Math.Max(1, table.TCols);
         row = Math.Clamp(row, 0, rows - 1);
@@ -9974,7 +10000,7 @@ public sealed class InkSurface : UserControl
 
     public void TableDeleteColumn(ShapeElement table, int col)
     {
-        if (_page == null || table.Kind != ShapeKind.Table || table.TCols <= 1) return;
+        if (_page == null || table.Kind != ShapeKind.Table || table.Locked || table.TCols <= 1) return;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         int rows = Math.Max(1, table.TRows), cols = Math.Max(1, table.TCols);
         col = Math.Clamp(col, 0, cols - 1);
@@ -9994,6 +10020,7 @@ public sealed class InkSurface : UserControl
         };
         PushAction(new CompositeAction(acts, "Delete table column"), _page);
         ReflowTableCells(table);
+        RefitTableRowsGrowOnly(table);
         _canvas.Invalidate();
         ContentChanged?.Invoke();
     }
@@ -10001,9 +10028,9 @@ public sealed class InkSurface : UserControl
     public void SelectTableRow(ShapeElement table, int row)
     {
         if (_page == null) return;
+        _activeShape = null;
         ClearSelection();
-        foreach (var t in _page.Texts.Where(t => t.TableId == table.Id && t.TableRow == row))
-            _selTexts.Add(t);
+        TableOps.SelectTableRowCells(_page, table, row, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });
         RecomputeSelectionBounds();
         _canvas.Invalidate();
     }
@@ -10011,11 +10038,283 @@ public sealed class InkSurface : UserControl
     public void SelectTableColumn(ShapeElement table, int col)
     {
         if (_page == null) return;
+        _activeShape = null;
         ClearSelection();
-        foreach (var t in _page.Texts.Where(t => t.TableId == table.Id && t.TableCol == col))
-            _selTexts.Add(t);
+        TableOps.SelectTableColumnCells(_page, table, col, _selTexts, () => { ActiveTextBox = null; ActiveTextChanged?.Invoke(null); });
         RecomputeSelectionBounds();
         _canvas.Invalidate();
+    }
+
+    // ---- multi-cell selection & context-menu routing ----
+    private bool _tableCellDrag;
+    private ShapeElement? _tableCellDragTable;
+    private (int Row, int Col) _tableCellDragStart;
+    private (int Row, int Col) _tableCellDragCur;
+    private bool _tableCellDragMoved;
+    private (Guid TableId, int Row, int Col)? _tableCellAnchor;
+
+    private bool HasMultiCellSelection => _selTexts.Count > 1 && _selTexts.Any(t => t.TableId != null);
+
+    private void SyncTextLayerHitTest()
+    {
+        _textLayer.IsHitTestVisible = Tool == ToolType.Text && !HasMultiCellSelection;
+    }
+
+    private void ClearActiveTextForCellSelection()
+    {
+        ActiveTextBox = null;
+        ActiveTextChanged?.Invoke(null);
+    }
+
+    private bool IsPointOverSelectedTableCells(Vector2 world)
+        => TableOps.IsPointInSelectedCells(_page, _selTexts, world.X, world.Y);
+
+    public ShapeElement? TableForContextMenu(Vector2 world)
+    {
+        TextElement? activeText = null;
+        if (ActiveTextBox != null && _textUi.FirstOrDefault(x => x.Value.Box == ActiveTextBox) is var pair && pair.Value.Box != null)
+            activeText = _page?.Texts.FirstOrDefault(x => x.Id == pair.Key);
+        return TableOps.ResolveContextMenuTable(_page, _activeShape, _selTexts, _selShapes, activeText);
+    }
+
+    /// <summary>True when keyboard focus is currently inside any live canvas
+    /// <see cref="RichEditBox"/> — checked from real XAML focus and live box
+    /// focus state, not only from <see cref="ActiveTextBox"/>.</summary>
+    public bool HasFocusedTextBox
+    {
+        get
+        {
+            if (ActiveTextBox != null && ActiveTextBox.FocusState != FocusState.Unfocused)
+                return true;
+            try
+            {
+                if (XamlRoot != null && FocusManager.GetFocusedElement(XamlRoot) is RichEditBox focused && IsLiveTextBox(focused))
+                    return true;
+            }
+            catch { }
+            foreach (var ui in _textUi.Values)
+                if (ui.Box.FocusState != FocusState.Unfocused)
+                    return true;
+            return false;
+        }
+    }
+
+    private bool TryBeginTableCellSelection(Vector2 pos, float tol, Windows.System.VirtualKeyModifiers modifiers)
+    {
+        if (_page == null) return false;
+        ShapeElement? targetTable = TopmostShape(s =>
+            s.Kind == ShapeKind.Table &&
+            PageLayers.CanSelect(_page, s.LayerKey, SelectScope) &&
+            TableOps.TableCellAt(s, pos.X, pos.Y) != null);
+        if (targetTable == null) return false;
+        var plan = CurrentDrawPlan(_page);
+        if (_page.Layers is { Count: > 1 } &&
+            HitStrokeForClick(pos) is { } overStroke &&
+            StrokeLayerAbove(overStroke, targetTable))
+            return false;
+        if (_activeShape != null &&
+            TableOps.IsShapeAbove(_page, plan, _activeShape, targetTable) &&
+            (HitRotateHandle(_activeShape, pos, tol) || HitHandle(_activeShape, pos, tol) != null || OnShapeBody(_activeShape, pos, tol)))
+            return false;
+        if (HitShape(pos, tol) is { } overShape && TableOps.IsShapeAbove(_page, plan, overShape, targetTable))
+            return false;
+        if (HasMultiSelection &&
+            modifiers == Windows.System.VirtualKeyModifiers.None &&
+            (_selected.Count > 0 || _selShapes.Count > 0 || _selTexts.Any(t => t.TableId != targetTable.Id)) &&
+            !_selBounds.IsEmpty && _selBounds.Contains(new Point(pos.X, pos.Y)))
+            return false;
+
+        // Corner handles, inner dividers (on active table), and outer border keep their own gestures.
+        if (HitHandle(targetTable, pos, tol) != null) return false;
+        if (ReferenceEquals(_activeShape, targetTable) &&
+            HitTableDivider(targetTable, pos, Math.Max(tol, 6f / ViewZoom), out _, out _))
+            return false;
+        if (DistToShapeOutline(targetTable, pos) <= tol + targetTable.Size) return false;
+
+        var cellCoords = TableOps.TableCellAt(targetTable, pos.X, pos.Y);
+        if (cellCoords is not (int r0, int c0)) return false;
+        var cell = TableOps.CellCovering(_page, targetTable, r0, c0);
+        if (cell == null) return false;
+
+        if (modifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control))
+        {
+            _selected.Clear();
+            _selectedSet.Clear();
+            _selShapes.Clear();
+            _selShapeSet.Clear();
+            _activeShape = null;
+            TableOps.ToggleTableCellSelection(targetTable, cell, _selTexts, ClearActiveTextForCellSelection);
+            _tableCellAnchor = (targetTable.Id, r0, c0);
+            RecomputeSelectionBounds();
+            return true;
+        }
+        if (modifiers.HasFlag(Windows.System.VirtualKeyModifiers.Shift))
+        {
+            int ar = r0, ac = c0;
+            if (_tableCellAnchor is (Guid aid, int tr, int tc) && aid == targetTable.Id)
+            {
+                ar = tr;
+                ac = tc;
+            }
+            else if (_selTexts.FirstOrDefault(x => x.TableId == targetTable.Id) is { } first)
+            {
+                ar = first.TableRow;
+                ac = first.TableCol;
+            }
+            _selected.Clear();
+            _selectedSet.Clear();
+            _selShapes.Clear();
+            _selShapeSet.Clear();
+            _activeShape = null;
+            TableOps.SelectTableCellRange(_page, targetTable, ar, ac, r0, c0, _selTexts, ClearActiveTextForCellSelection);
+            _tableCellAnchor = (targetTable.Id, ar, ac);
+            RecomputeSelectionBounds();
+            return true;
+        }
+
+        _tableCellDrag = true;
+        _tableCellDragTable = targetTable;
+        _tableCellDragStart = (r0, c0);
+        _tableCellDragCur = (r0, c0);
+        _tableCellDragMoved = false;
+        _tableCellAnchor = (targetTable.Id, r0, c0);
+        return true;
+    }
+
+    private readonly HashSet<Guid> _tablesPendingLoadedRefit = new();
+
+    private void BeginShapeResize(ShapeElement shape, Vector2 anchor)
+    {
+        _resizingShape = true;
+        _resizeAnchor = anchor;
+        _resizeCenter = ShapeCenter(shape);
+        _shapeOrig = Snapshot(shape);
+        _adjustConstrain = false;
+        _resizeAspect = shape.Kind == ShapeKind.Image && Math.Abs(_shapeOrig.H) > 1
+            ? Math.Abs(_shapeOrig.W) / Math.Abs(_shapeOrig.H)
+            : 0;
+        if (shape.Kind == ShapeKind.Table)
+        {
+            _tableOrigColW = TableColWidths(shape).ToList();
+            _tableOrigRowH = TableRowHeights(shape).ToList();
+            _tableResizeMinH = TableResizeMinHeight(shape);
+        }
+        else
+        {
+            _tableOrigColW = null;
+            _tableOrigRowH = null;
+            _tableResizeMinH = 0;
+        }
+    }
+
+    private double CellRequiredHeight(TextElement text)
+    {
+        if (_textUi.TryGetValue(text.Id, out var ui))
+        {
+            double contentH = MeasureContentHeight(ui.Box);
+            if (contentH > 0)
+                return contentH + ui.Box.Padding.Top + ui.Box.Padding.Bottom + TableOps.CellGridVerticalInset;
+            if (string.IsNullOrEmpty(text.Rtf))
+                return TableOps.NewRowHeight(ui.Box.FontSize, ui.Box.Padding.Top + ui.Box.Padding.Bottom + TableOps.CellGridVerticalInset);
+        }
+        string txt = TableOps.RtfToPlainText(text.Rtf, out float fs, out string ff);
+        if (fs <= 0 || float.IsNaN(fs)) fs = PendingFontSize;
+        if (!string.IsNullOrEmpty(txt))
+        {
+            try
+            {
+                float wrapW = (float)Math.Max(16, text.Width - TableOps.CellBoxPaddingHorizontal);
+                using var layout = new CanvasTextLayout(_canvas, txt,
+                    new CanvasTextFormat { FontSize = fs, FontFamily = string.IsNullOrEmpty(ff) ? PendingFontFamily : ff },
+                    wrapW, 10000);
+                if (layout.LayoutBounds.Height > 0)
+                    return layout.LayoutBounds.Height + TableOps.DefaultCellVerticalPadding;
+            }
+            catch { }
+        }
+        return TableOps.NewRowHeight(fs);
+    }
+
+    private double CellRequiredHeightForRefit(TextElement text)
+    {
+        string? livePlain = null;
+        if (_textUi.TryGetValue(text.Id, out var ui))
+        {
+            try
+            {
+                var st = ui.Box.Document.GetRange(0, 0);
+                st.Expand(Microsoft.UI.Text.TextRangeUnit.Story);
+                st.GetText(Microsoft.UI.Text.TextGetOptions.None, out livePlain);
+            }
+            catch { }
+        }
+        if (!TableOps.CellHasContentForRowRefit(text.Rtf, livePlain))
+            return 0;
+        return CellRequiredHeight(text);
+    }
+
+    /// <summary>Grows any row of <paramref name="table"/> whose wrapped text
+    /// after a layout change is taller than the row. Rows never shrink here.</summary>
+    private bool RefitTableRowsGrowOnly(ShapeElement table)
+    {
+        if (_page == null || table.Kind != ShapeKind.Table) return false;
+        _tablesPendingLoadedRefit.Add(table.Id);
+        var rh = TableRowHeights(table);
+        var cellReqs = new List<(int Row, int RowSpan, double RequiredHeight)>();
+        foreach (var text in _page.Texts)
+        {
+            if (text.TableId != table.Id) continue;
+            double req = CellRequiredHeightForRefit(text);
+            if (req > 0)
+                cellReqs.Add((text.TableRow, Math.Max(1, text.CellRowSpan), req));
+        }
+        if (!TableOps.GrowRowsToFitCells(rh, cellReqs, out var grown))
+            return false;
+        table.TRowH = grown.ToList();
+        table.H = grown.Sum();
+        ReflowTableCellsInPlace(table);
+        return true;
+    }
+
+    private void RefitTablesForLayoutAction(IPageAction? action)
+    {
+        if (_page == null || action == null) return;
+        foreach (var table in TableOps.CollectLayoutAffectedTables(_page, action))
+            RefitTableRowsGrowOnly(table);
+    }
+
+    private double TableRowMinHeight(ShapeElement table, int targetRow)
+    {
+        if (_page == null || table.Kind != ShapeKind.Table) return 0;
+        var rh = TableRowHeights(table);
+        var cellReqs = new List<(int Row, int RowSpan, double RequiredHeight)>();
+        foreach (var text in _page.Texts)
+        {
+            if (text.TableId != table.Id) continue;
+            cellReqs.Add((text.TableRow, Math.Max(1, text.CellRowSpan), CellRequiredHeight(text)));
+        }
+        double minH = TableOps.MinRowHeightForCells(rh, targetRow, cellReqs);
+        return minH > 0 ? minH : TableOps.NewRowHeight(PendingFontSize);
+    }
+
+    private double TableResizeMinHeight(ShapeElement table)
+    {
+        if (_page == null || table.Kind != ShapeKind.Table) return 0;
+        var rh = TableRowHeights(table);
+        var cellReqs = new List<(int Row, int RowSpan, double RequiredHeight)>();
+        foreach (var text in _page.Texts)
+        {
+            if (text.TableId != table.Id) continue;
+            cellReqs.Add((text.TableRow, Math.Max(1, text.CellRowSpan), CellRequiredHeight(text)));
+        }
+        double emptyFloor = TableOps.NewRowHeight(PendingFontSize);
+        var mins = new double[rh.Length];
+        for (int r = 0; r < rh.Length; r++)
+        {
+            double minH = TableOps.MinRowHeightForCells(rh, r, cellReqs);
+            mins[r] = minH > 0 ? minH : emptyFloor;
+        }
+        return TableOps.MinTableHeightForProportionalResize(rh, mins, cellReqs);
     }
 
     // ---- divider dragging (#49): grab an inner grid line to resize its column/row ----
@@ -10023,6 +10322,8 @@ public sealed class InkSurface : UserControl
     private int _tableDivCol = -1, _tableDivRow = -1;
     private List<double>? _tableOrigColW, _tableOrigRowH;
     private double _tableOrigW, _tableOrigH;
+    private double _tableDivRowMinH;
+    private double _tableResizeMinH;
 
     private bool HitTableDivider(ShapeElement t, Vector2 pos, float tol, out int col, out int row)
     {
@@ -10138,13 +10439,7 @@ public sealed class InkSurface : UserControl
             // and the Win2D raster also ask, so the file cannot disagree with the
             // canvas without the canvas being wrong too.
             string boxHex = ColorUtil.ToHex(TextInkFor(t));
-            var logical = RtfRunParser.Parse(t.Rtf, 16f, "Lora");
-            // 43.2: ONE place decides what an emitter is allowed to look at.
-            // A run wearing an ink the machinery wrote is folded back to null
-            // here, and so is every run of a box that carries a whole-box colour
-            // - 25.2's field-wins-over-the-RTF rule, reaching the exporters. Do
-            // this once, at the boundary, and the emitters stay dumb.
-            RtfRunParser.ResolveChosenColours(logical, t.TextColor is { Length: > 0 });
+            var logical = TableOps.ParseCellRuns(_page, t, 16f, "Lora");
             // wrap at the box width less the 4px inset DrawTextElement lays out with
             var visual = WrapRunLines(logical, Math.Max(60, t.Width) - 8);
             float prevSize = 16f;
@@ -10316,98 +10611,10 @@ public sealed class InkSurface : UserControl
         return new Rect(x, y, Math.Max(a.Right, b.Right) - x, Math.Max(a.Bottom, b.Bottom) - y);
     }
 
-    // Best-effort RTF → plain text with \par as newlines; also pulls the first
+    // Best-effort RTF -> plain text with \par as newlines; also pulls the first
     // \fsN font size. Skips the fonttbl/colortbl header groups.
     private static string RtfToPlainText(string rtf, out float fontSize, out string fontFamily)
-    {
-        fontSize = 16f;
-        fontFamily = "Lora";
-        if (string.IsNullOrEmpty(rtf)) return "";
-
-        int tblIdx = rtf.IndexOf("{\\fonttbl");
-        if (tblIdx >= 0)
-        {
-            int endTbl = rtf.IndexOf('}', tblIdx);
-            if (endTbl > tblIdx)
-            {
-                string tbl = rtf[tblIdx..endTbl];
-                int sem = tbl.IndexOf(';');
-                if (sem > 0)
-                {
-                    int start = sem;
-                    while (start > 0 && tbl[start - 1] != ' ' && tbl[start - 1] != '}') start--;
-                    var foundFont = tbl[start..sem].Trim();
-                    if (!string.IsNullOrEmpty(foundFont)) fontFamily = foundFont;
-                }
-            }
-        }
-        var sb = new System.Text.StringBuilder();
-        bool sizeFound = false;
-        for (int i = 0; i < rtf.Length; i++)
-        {
-            char c = rtf[i];
-            if (c == '{')
-            {
-                // skip header groups entirely: {\fonttbl...} {\colortbl...} {\*\...}
-                foreach (var head in new[] { "{\\fonttbl", "{\\colortbl", "{\\stylesheet", "{\\*" })
-                {
-                    if (i + head.Length <= rtf.Length && rtf.AsSpan(i, head.Length).SequenceEqual(head))
-                    {
-                        int depth = 0;
-                        for (; i < rtf.Length; i++)
-                        {
-                            if (rtf[i] == '{') depth++;
-                            else if (rtf[i] == '}' && --depth == 0) break;
-                        }
-                        break;
-                    }
-                }
-                continue;
-            }
-            if (c == '}') continue;
-            if (c == '\\')
-            {
-                if (i + 1 < rtf.Length && (rtf[i + 1] is '{' or '}' or '\\'))
-                {
-                    sb.Append(rtf[i + 1]);
-                    i++;
-                    continue;
-                }
-                if (i + 3 < rtf.Length && rtf[i + 1] == '\'' &&
-                    byte.TryParse(rtf.AsSpan(i + 2, 2), System.Globalization.NumberStyles.HexNumber, null, out byte bv))
-                {
-                    sb.Append((char)bv);
-                    i += 3;
-                    continue;
-                }
-                i++;
-                int ws = i;
-                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
-                string word = rtf[ws..i];
-                int ns = i;
-                while (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
-                string num = rtf[ns..i];
-                if (i >= rtf.Length || rtf[i] != ' ') i--;
-                if (word is "par" or "line") sb.Append('\n');
-                else if (word == "fs" && !sizeFound && int.TryParse(num, out int hp) && hp > 4)
-                {
-                    fontSize = hp / 2f;
-                    sizeFound = true;
-                }
-                else if (word == "u" && int.TryParse(num, out int uc))
-                {
-                    sb.Append((char)Math.Abs(uc));
-                    if (i + 1 < rtf.Length) i++;   // skip the '?' substitute
-                }
-                continue;
-            }
-            if (c is '\r' or '\n') continue;
-            sb.Append(c);
-        }
-        var cleaned = string.Join('\n',
-            sb.ToString().Split('\n').Select(l => System.Text.RegularExpressions.Regex.Replace(l, " {2,}", " ").Trim()));
-        return cleaned.Trim('\n');
-    }
+        => TableOps.RtfToPlainText(rtf, out fontSize, out fontFamily);
 
     private static PdfVectorPath LinePath(double x0, double y0, double x1, double y1, string color, float width)
         => new(new List<(float X, float Y)> { ((float)x0, (float)y0), ((float)x1, (float)y1) }, color, width, false, 1f);
@@ -10612,6 +10819,7 @@ public sealed class InkSurface : UserControl
         ActiveTextBox = null;
         LastTextBox = null;
         if (_page == null) return;
+        TableOps.HealDuplicateTextIds(_page);
         foreach (var t in _page.Texts)
         {
             // §49: a text box is a XAML overlay, not a Win2D mark, so the layer
@@ -10809,7 +11017,7 @@ public sealed class InkSurface : UserControl
             box.Document.SetDefaultParagraphFormat(dpf);
         }
         catch { }
-        box.Padding = new Thickness(6, 8, 6, 10);
+        box.Padding = new Thickness(6, TableOps.CellBoxPaddingTop, 6, TableOps.CellBoxPaddingBottom);
 
         // 43.1: CAPTURED BEFORE THE TEMPLATE CAN TOUCH IT. The restore below
         // reads THIS string and not t.Rtf, because FlushTexts may run in the
@@ -10819,7 +11027,12 @@ public sealed class InkSurface : UserControl
         string builtFrom = t.Rtf ?? "";
         if (!string.IsNullOrEmpty(t.Rtf))
         {
-            try { box.Document.SetText(TextSetOptions.FormatRtf, t.Rtf); } catch { }
+            try
+            {
+                if (t.TableId != null) TextTrim.LoadCellDocument(box.Document, t.Rtf);
+                else box.Document.SetText(TextSetOptions.FormatRtf, t.Rtf);
+            }
+            catch { }
         }
         // 25.2: THE FIELD WINS OVER THE RTF, AND THIS IS WHERE THAT IS DECIDED.
         // The RTF carries a colour of its own - Quill writes the page ink into
@@ -10832,7 +11045,9 @@ public sealed class InkSurface : UserControl
         // Only when the box HAS a colour. A box that has never been given one is
         // left exactly as it was, so the per-run colours the format bar's own
         // picker can set still show, and no existing note changes.
+        bool isHeaderCell = TableOps.IsHeaderCell(_page, t);
         if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+        box.FontWeight = isHeaderCell ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
 
         // 43.1: AND PUT THE RUN COLOURS BACK ONCE THE TEMPLATE HAS APPLIED.
         //
@@ -10866,6 +11081,7 @@ public sealed class InkSurface : UserControl
         //   be identical, so a box the user has already typed into answers
         //   false and is left alone. A restore cannot overwrite a keystroke.
         bool coloursRestored = false;
+        bool restoringColours = false;
         int probeLoadedCount = 0;
         box.Loaded += (_, _) =>
         {
@@ -10889,11 +11105,17 @@ public sealed class InkSurface : UserControl
                     GeometryProbe.Write("[3.3]", $"id={t.Id} loaded#{probeLoadedCount} lost={lost} live={ProbeCtbl(live)} built={ProbeCtbl(builtFrom)}"
                         + $"{System.Environment.NewLine}      why: {RtfRunParser.RunColoursLostWhy(builtFrom, live)}");
                 if (!lost) return;
-                box.Document.SetText(TextSetOptions.FormatRtf, builtFrom);
-                // 25.2's order, repeated: the field still wins over the RTF, so
-                // a box that has a whole-box colour is re-stamped after the
-                // words go back in exactly as it was on the way through above.
-                if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+                restoringColours = true;
+                try
+                {
+                    if (t.TableId != null) TextTrim.LoadCellDocument(box.Document, builtFrom);
+                    else box.Document.SetText(TextSetOptions.FormatRtf, builtFrom);
+                    // 25.2's order, repeated: the field still wins over the RTF, so
+                    // a box that has a whole-box colour is re-stamped after the
+                    // words go back in exactly as it was on the way through above.
+                    if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+                }
+                finally { restoringColours = false; }
                 if (GeometryProbe.On)
                     GeometryProbe.Write("[3.3]", $"id={t.Id} RESTORED");
             }
@@ -10924,9 +11146,10 @@ public sealed class InkSurface : UserControl
         bool isCell = t.TableId != null;
         if (isCell)
         {
+            box.MinWidth = 0;
             box.Width = t.Width;
             grip.Height = 0;
-            box.MinHeight = 20;
+            box.MinHeight = 0;
             var cellTable = _page?.Shapes.FirstOrDefault(sh => sh.Id == t.TableId);
             if (cellTable != null)
             {
@@ -10935,8 +11158,9 @@ public sealed class InkSurface : UserControl
                 int rspan = Math.Clamp(Math.Max(1, t.CellRowSpan), 1, rhs.Length - rr);
                 double spanH = 0;
                 for (int i = 0; i < rspan; i++) spanH += rhs[rr + i];
-                box.MaxHeight = Math.Max(22, spanH - 4);   // span-aware: merged cells cap at ALL spanned rows (B3)
-                box.MinHeight = Math.Max(20, spanH - 4);   // empty cell's hit target fills the row (B3)
+                double cellBoxH = TableOps.CellBoxHeight(spanH);
+                box.MaxHeight = cellBoxH;   // span-aware: merged cells cap at ALL spanned rows (B3)
+                box.MinHeight = cellBoxH;   // empty cell's hit target fills the row (B3)
                 if (Math.Abs(cellTable.Rotation) > 0.01)
                 {
                     // ride the table's rotation (#tablerot): rotate the cell
@@ -10951,8 +11175,25 @@ public sealed class InkSurface : UserControl
                     { Rotation = cellTable.Rotation, TranslateX = rx - t.X, TranslateY = ry - t.Y };
                 }
             }
+            box.ContextRequested += (_, ce) =>
+            {
+                if (ce.TryGetPosition(this, out var pt))
+                {
+                    ce.Handled = true;
+                    ContextMenuRequested?.Invoke(pt);
+                }
+            };
             // rows grow with the content, Word-style (B1)
             box.TextChanged += (_, _) => AutoGrowCellRow(t, box);
+            box.Loaded += (_, _) =>
+            {
+                if (cellTable == null || !_tablesPendingLoadedRefit.Contains(cellTable.Id)) return;
+                if (CellRequiredHeightForRefit(t) > 0)
+                    AutoGrowCellRow(t, box);
+                if (_page != null && _page.Texts.Where(x => x.TableId == cellTable.Id)
+                    .All(x => !_textUi.TryGetValue(x.Id, out var u) || u.Box.IsLoaded))
+                    _tablesPendingLoadedRefit.Remove(cellTable.Id);
+            };
             // Undo: one coalesced TableLayoutAction per focus session, not one
             // per keystroke (B1). Snapshot on GotFocus, push the delta on
             // LostFocus — this handler is attached BEFORE any FlushTexts-
@@ -11070,6 +11311,7 @@ public sealed class InkSurface : UserControl
             // symbol picker, and all of the format bar. Recording the document
             // as it stands NOW is what lets FlushTexts tell an edit from a
             // click that changed nothing.
+            TableOps.ClearStaleTextSelectionOnFocus(_selTexts, t);
             NoteTextReached(t.Id, box);
             ActiveTextBox = box;
             LastTextBox = box;
@@ -11078,8 +11320,20 @@ public sealed class InkSurface : UserControl
         // §59.4 (TODO 8.20): the box's own Paste event goes to MainWindow, which
         // is the one owner of a paste into a focused box.
         box.Paste += (_, e) => TextBoxPasting?.Invoke(box, e);
+        box.AddHandler(UIElement.DropEvent, new DragEventHandler((_, _) => NoteTextTouched(t.Id)), true);
         box.TextChanged += (_, _) =>
         {
+            if (!restoringColours && t.TableId != null && string.IsNullOrEmpty(t.Rtf))
+            {
+                try
+                {
+                    var st = box.Document.GetRange(0, 0);
+                    st.Expand(Microsoft.UI.Text.TextRangeUnit.Story);
+                    st.GetText(TextGetOptions.None, out string storyPlain);
+                    if (storyPlain.Length > 1) NoteTextTouched(t.Id);
+                }
+                catch { NoteTextTouched(t.Id); }
+            }
             // typing never moves ink: raise the change without nuking the
             // ink cache, which stuttered text entry on big pages (#13-batch4)
             _inkCacheTextOnly = true;
@@ -11327,9 +11581,10 @@ public sealed class InkSurface : UserControl
         var tapPlan = CurrentDrawPlan(_page);
         foreach (var shape in _page.Shapes)
         {
-            if (shape.Kind == ShapeKind.Table && tapPlan.IsDrawn(shape.LayerKey) &&
+            if (shape.Kind == ShapeKind.Table && !shape.Locked && tapPlan.IsDrawn(shape.LayerKey) &&
                 HitTableDivider(shape, pos, Math.Max(12f, 8f / ViewZoom), out int col, out int row))
             {
+                if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
                 if (col > 0)
                 {
                     int targetCol = col - 1; // Double tap divider col -> resizes column col-1
@@ -11350,13 +11605,20 @@ public sealed class InkSurface : UserControl
                     var colW = TableColWidths(shape).ToList();
                     var rowH = TableRowHeights(shape).ToList();
                     var oldColW = colW.ToList();
+                    double oldW = shape.W, oldH = shape.H;
 
                     double diff = newColW - colW[targetCol];
                     colW[targetCol] = newColW;
                     double newW = shape.W + diff;
+                    shape.TColW = colW.ToList();
+                    shape.TRowH = rowH.ToList();
+                    shape.W = newW;
+                    TableOps.SyncTableCellsToGrid(_page, shape);
+                    RebuildTextLayer();
+                    RefitTableRowsGrowOnly(shape);
 
-                    PushAction(new TableLayoutAction(shape, oldColW, rowH, shape.W, shape.H, colW, rowH, newW, shape.H), _page);
-                    ReflowTableCells(shape);
+                    PushAction(new TableLayoutAction(shape, oldColW, rowH, oldW, oldH,
+                        TableColWidths(shape).ToList(), TableRowHeights(shape).ToList(), shape.W, shape.H), _page, alreadyDone: true);
                     _canvas.Invalidate();
                     ContentChanged?.Invoke();
                     e.Handled = true;
@@ -11365,36 +11627,10 @@ public sealed class InkSurface : UserControl
                 if (row > 0)
                 {
                     // row-fit, mirroring the column-fit above (B1): shrink/grow
-                    // row row-1 to the max content height of its cells
+                    // row row-1 to the exact height its cells' text needs (no fixed floor)
                     int targetRow = row - 1;
-                    double maxCellH = 0;
-                    foreach (var text in _page.Texts)
-                    {
-                        if (text.TableId != shape.Id) continue;
-                        if (targetRow < text.TableRow || targetRow >= text.TableRow + Math.Max(1, text.CellRowSpan)) continue;
-                        double cellH = 0;
-                        if (_textUi.TryGetValue(text.Id, out var ui))
-                        {
-                            double contentH = MeasureContentHeight(ui.Box);
-                            if (contentH > 0) cellH = contentH + ui.Box.Padding.Top + ui.Box.Padding.Bottom + 4;
-                        }
-                        else
-                        {
-                            string txt = StripRtf(text.Rtf);
-                            if (!string.IsNullOrEmpty(txt))
-                            {
-                                using var layout = new CanvasTextLayout(_canvas, txt,
-                                    new CanvasTextFormat { FontSize = 16f },
-                                    (float)Math.Max(24, text.Width), 10000);
-                                cellH = layout.LayoutBounds.Height + 22;
-                            }
-                        }
-                        // a row-span-merged cell asks this row only for its share
-                        int spanR = Math.Max(1, text.CellRowSpan);
-                        maxCellH = Math.Max(maxCellH, cellH / spanR);
-                    }
-
-                    double newRowH = Math.Clamp(maxCellH, 24, 800);
+                    double minRowH = TableRowMinHeight(shape, targetRow);
+                    double newRowH = TableOps.ClampRowHeight(minRowH, minRowH);
                     var colW2 = TableColWidths(shape).ToList();
                     var rowH2 = TableRowHeights(shape).ToList();
                     var oldRowH = rowH2.ToList();
@@ -11509,7 +11745,13 @@ public sealed class InkSurface : UserControl
                             string txt = RtfPlainText.Extract(t.Rtf);
                             if (string.IsNullOrEmpty(txt)) continue;
                             using var layout = new CanvasTextLayout(device, txt,
-                                new CanvasTextFormat { FontSize = 16f },
+                                new CanvasTextFormat
+                                {
+                                    FontSize = 16f,
+                                    FontWeight = TableOps.IsHeaderCell(page, t)
+                                        ? Microsoft.UI.Text.FontWeights.Bold
+                                        : Microsoft.UI.Text.FontWeights.Normal
+                                },
                                 (float)Math.Max(24, t.Width), 4000);
                             ds.DrawTextLayout(layout, (float)t.X, (float)t.Y, ThumbFade(textCol, lm));
                             break;

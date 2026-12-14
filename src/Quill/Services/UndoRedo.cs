@@ -216,9 +216,10 @@ public class RemoveShapesAction : IPageAction
 
 public class MoveResizeShapeAction : IPageAction
 {
-    public bool TouchesText => false;
+    public bool TouchesText => _shape.Kind == ShapeKind.Table;
 
     private readonly ShapeElement _shape;
+    public ShapeElement Shape => _shape;
     private readonly (double X, double Y, double W, double H) _from, _to;
     public MoveResizeShapeAction(ShapeElement shape,
         (double, double, double, double) from, (double, double, double, double) to)
@@ -295,6 +296,7 @@ public class MoveTextAction : IPageAction
 public class CompositeAction : IPageAction, IPaintUndo
 {
     private readonly List<IPageAction> _actions;
+    public IReadOnlyList<IPageAction> Actions => _actions;
     public CompositeAction(IEnumerable<IPageAction> actions, string description)
     {
         _actions = actions.ToList();
@@ -413,6 +415,31 @@ public class RemoveMixedAction : IPageAction
         ActionBounds.Union(_texts.Select(t => (Rect?)ActionBounds.Of(t)).ToArray()));
 }
 
+// Clears the RTF contents of selected table cells without removing the cell
+// TextElements from the page, so emptied cells stay typable at once and Undo
+// restores each cell's prior RTF verbatim.
+public class ClearTableCellsAction : IPageAction
+{
+    private readonly List<(TextElement Cell, string BeforeRtf)> _cells;
+    public ClearTableCellsAction(IEnumerable<TextElement> cells)
+    {
+        _cells = cells.Select(c => (c, c.Rtf ?? "")).ToList();
+    }
+    public IReadOnlyList<TextElement> Cells => _cells.Select(x => x.Cell).ToList();
+    public string Description => "Clear table cells";
+    public bool TouchesText => _cells.Count > 0;
+    public void Do(NotePage page)
+    {
+        foreach (var (cell, _) in _cells) cell.Rtf = "";
+    }
+    public void Undo(NotePage page)
+    {
+        foreach (var (cell, before) in _cells) cell.Rtf = before;
+    }
+    public Rect? AffectedBounds(NotePage page) =>
+        ActionBounds.Union(_cells.Select(x => (Rect?)ActionBounds.Of(x.Cell)).ToArray());
+}
+
 // Repositions table cell text boxes after their table moves or resizes (#40).
 public class RepositionTextsAction : IPageAction
 {
@@ -427,6 +454,7 @@ public class RepositionTextsAction : IPageAction
 public class TableGridAction : IPageAction
 {
     private readonly ShapeElement _s;
+    public ShapeElement Table => _s;
     private readonly int _fr, _fc, _tr, _tc;
     public TableGridAction(ShapeElement s, int fromRows, int fromCols, int toRows, int toCols)
     {
@@ -441,6 +469,7 @@ public class TableGridAction : IPageAction
 public class TableLayoutAction : IPageAction
 {
     private readonly ShapeElement _s;
+    public ShapeElement Table => _s;
     private readonly List<double> _fcw, _frh, _tcw, _trh;
     private readonly double _fw, _fh, _tw, _th;
     public TableLayoutAction(ShapeElement s,
@@ -476,6 +505,7 @@ public class ScaleMixedAction : IPageAction
 {
     private readonly List<(PenStroke S, float[] Xs, float[] Ys)> _strokes;
     private readonly List<(ShapeElement S, double X, double Y, double W, double H)> _shapes;
+    public IEnumerable<ShapeElement> Shapes => _shapes.Select(x => x.S);
     private readonly List<(TextElement T, double X, double Y, double W)> _texts;
     private readonly float _ax, _ay, _factor;
     // 17.9's Scale is "on/off, and STRETCH", so the factor is per axis. The
@@ -492,7 +522,7 @@ public class ScaleMixedAction : IPageAction
         _factorY = float.IsNaN(factorY) ? factor : factorY;
     }
     public string Description => "Scale selection";
-    public bool TouchesText => _texts.Count > 0;
+    public bool TouchesText => _texts.Count > 0 || _shapes.Any(x => x.S.Kind == ShapeKind.Table);
     public void Do(NotePage page) => Apply(_factor, _factorY);
     public void Undo(NotePage page) => Apply(1f, 1f);
     private void Apply(float f, float g)
@@ -1416,39 +1446,224 @@ public class CellStyleAction : IPageAction
     public void Undo(NotePage page) { _cell.FillColor = _fromFill; _cell.BorderColor = _fromBorder; _cell.BorderWidth = _fromBorderW; }
 }
 
-// Merges or splits table cells by adjusting span properties.
+// Merges table cells by adjusting span properties, snapshotting/restoring the
+// top-left cell's RTF and width, and removing/restoring the covered cells.
 public class CellMergeAction : IPageAction
 {
-    private readonly TextElement _cell;
-    private readonly int _fromColSpan, _toColSpan, _fromRowSpan, _toRowSpan;
-    private readonly List<TextElement> _hiddenTexts;    // texts removed on merge, restored on split
-    public CellMergeAction(TextElement cell, int fromColSpan, int fromRowSpan,
-        int toColSpan, int toRowSpan, List<TextElement> hiddenTexts)
+    public delegate string RtfToPlainDelegate(string? rtf, out float fontSize, out string fontFamily);
+    public delegate string PlainToRtfDelegate(string? plain, string fontFamily, float fontSize);
+    public static RtfToPlainDelegate? RtfToPlainTextHook;
+    public static PlainToRtfDelegate? PlainTextToRtfHook;
+    public delegate string MergeRtfDelegate(IReadOnlyList<TextElement> cells, TextElement topLeft, string fontFamily);
+    public static MergeRtfDelegate? MergeRtfHook;
+    public delegate string? AppendPlainDelegate(string? rtf, string plain);
+    public static AppendPlainDelegate? AppendPlainHook;
+    public static AppendPlainDelegate? PrependPlainHook;
+    public static Func<string?, bool>? HasPictureHook;
+
+    static CellMergeAction()
     {
+        var tableOpsType = typeof(CellMergeAction).Assembly.GetType("Quill.Services.TableOps");
+        if (tableOpsType != null)
+            System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(tableOpsType.TypeHandle);
+    }
+
+    private static string ExtractPlain(string? rtf, out float fontSize, out string fontFamily)
+    {
+        if (RtfToPlainTextHook != null)
+            return RtfToPlainTextHook(rtf, out fontSize, out fontFamily);
+        fontSize = 16f;
+        fontFamily = "Lora";
+        return rtf ?? "";
+    }
+
+    private static string BuildRtf(string? plain, string fontFamily, float fontSize)
+        => PlainTextToRtfHook != null ? PlainTextToRtfHook(plain, fontFamily, fontSize) : (plain ?? "");
+
+    private readonly TextElement _cell;
+    public TextElement Cell => _cell;
+    private readonly int _fromColSpan, _toColSpan, _fromRowSpan, _toRowSpan;
+    private string _fromRtf, _toRtf;
+    private double _fromWidth;
+    private readonly double _toWidth;
+    private readonly List<TextElement> _hiddenTexts;
+    private readonly string _mergeFont;
+    private bool _applied;
+    public CellMergeAction(
+        TextElement cell,
+        int fromColSpan,
+        int fromRowSpan,
+        int toColSpan,
+        int toRowSpan,
+        List<TextElement> hiddenTexts,
+        string? fromRtf = null,
+        string? toRtf = null,
+        double? fromWidth = null,
+        double? toWidth = null,
+        string mergeFont = "Lora")
+    {
+        _mergeFont = mergeFont;
         _cell = cell;
         _fromColSpan = fromColSpan; _toColSpan = toColSpan;
         _fromRowSpan = fromRowSpan; _toRowSpan = toRowSpan;
         _hiddenTexts = hiddenTexts;
+        _fromRtf = fromRtf ?? cell.Rtf ?? "";
+        _toRtf = toRtf ?? cell.Rtf ?? "";
+        _fromWidth = fromWidth ?? cell.Width;
+        _toWidth = toWidth ?? cell.Width;
     }
-    public string Description => _toColSpan > 1 || _toRowSpan > 1 ? "Merge cells" : "Split cell";
+    public string Description => "Merge cells";
+
+    /// <summary>The first Do applies the merge the caller computed. Every later Do
+    /// is a Redo, and a Redo is exactly what pressing Merge is: the cells are
+    /// merged AGAIN from what they hold now (the first cell's current text, then
+    /// the others in order), with no guessing about what the user typed in
+    /// between. Before it runs it records the state of every affected cell, so the
+    /// Undo that follows restores exactly that state (owner ruling 2026-11-23; a
+    /// word typed into the merged cell after the Redo is kept by Undo as before,
+    /// ruling 2026-10-26).</summary>
     public void Do(NotePage page)
     {
-        _cell.CellColSpan = _toColSpan; _cell.CellRowSpan = _toRowSpan;
+        if (_applied && MergeRtfHook != null)
+        {
+            _fromRtf = _cell.Rtf ?? "";
+            _fromWidth = _cell.Width;
+            var members = new List<TextElement>(_hiddenTexts.Count + 1) { _cell };
+            members.AddRange(_hiddenTexts);
+            _toRtf = MergeRtfHook(members, _cell, _mergeFont);
+        }
+        _applied = true;
+        _cell.CellColSpan = _toColSpan;
+        _cell.CellRowSpan = _toRowSpan;
+        _cell.Width = _toWidth;
         foreach (var t in _hiddenTexts) page.Texts.Remove(t);
+        _cell.Rtf = _toRtf;
     }
     public void Undo(NotePage page)
     {
-        _cell.CellColSpan = _fromColSpan; _cell.CellRowSpan = _fromRowSpan;
-        page.Texts.AddRange(_hiddenTexts);
+        _cell.CellColSpan = _fromColSpan;
+        _cell.CellRowSpan = _fromRowSpan;
+        _cell.Width = _fromWidth;
+        foreach (var t in _hiddenTexts)
+        {
+            if (!page.Texts.Contains(t))
+                page.Texts.Add(t);
+        }
+
+        string currentRtf = _cell.Rtf ?? "";
+        string toRtf = _toRtf ?? "";
+        string fromRtf = _fromRtf ?? "";
+
+        if (string.Equals(currentRtf, toRtf, StringComparison.Ordinal))
+        {
+            _cell.Rtf = fromRtf;
+            return;
+        }
+
+        string plainNow = ExtractPlain(currentRtf, out float sizeNow, out string fontNow);
+        string plainTo = ExtractPlain(toRtf, out _, out _);
+        string plainFrom = ExtractPlain(fromRtf, out float sizeFrom, out string fontFrom);
+
+        if (plainNow == plainTo && (HasPictureHook == null || HasPictureHook(currentRtf) == HasPictureHook(toRtf)))
+        {
+            _cell.Rtf = fromRtf;
+            return;
+        }
+
+        bool hasFrom = !string.IsNullOrEmpty(fromRtf);
+        bool hasFromContent = !string.IsNullOrEmpty(plainFrom) || HasPictureHook?.Invoke(fromRtf) == true;
+        string font = hasFrom && !string.IsNullOrEmpty(fontFrom) ? fontFrom : (!string.IsNullOrEmpty(fontNow) ? fontNow : "Lora");
+        float size = hasFrom && sizeFrom > 0 ? sizeFrom : (sizeNow > 0 ? sizeNow : 16f);
+
+        if (string.IsNullOrEmpty(plainTo) && HasPictureHook?.Invoke(toRtf) != true)
+        {
+            _cell.Rtf = currentRtf;
+        }
+        else if (plainNow.StartsWith(plainTo, StringComparison.Ordinal))
+        {
+            string diff = plainNow.Substring(plainTo.Length);
+            // Typing appended to the merged cell goes back onto the END of the first
+            // cell's own document, so that cell keeps the bold, colour, links and pictures it had.
+            if (hasFromContent && AppendPlainHook?.Invoke(fromRtf, diff) is { } kept)
+            {
+                _cell.Rtf = kept;
+                return;
+            }
+            string newPlain = string.IsNullOrEmpty(plainFrom) ? diff.TrimStart() : plainFrom + diff;
+            _cell.Rtf = BuildRtf(newPlain, font, size);
+        }
+        else if (plainNow.EndsWith(plainTo, StringComparison.Ordinal))
+        {
+            string diff = plainNow.Substring(0, plainNow.Length - plainTo.Length);
+            if (hasFromContent && PrependPlainHook?.Invoke(fromRtf, diff) is { } kept)
+            {
+                _cell.Rtf = kept;
+                return;
+            }
+            string newPlain = string.IsNullOrEmpty(plainFrom) ? diff.TrimEnd() : diff + plainFrom;
+            _cell.Rtf = BuildRtf(newPlain, font, size);
+        }
+        else
+        {
+            _cell.Rtf = currentRtf;
+        }
     }
 }
 
-// Toggles bold header row on a table.
+// Splits a merged table cell back into 1x1 cells; Do adds the newly created
+// cells and Undo removes those exact cells while restoring the original span.
+public class CellSplitAction : IPageAction
+{
+    private readonly TextElement _cell;
+    public TextElement Cell => _cell;
+    private readonly int _fromColSpan, _fromRowSpan;
+    private readonly double _fromWidth, _toWidth;
+    private readonly List<TextElement> _createdCells;
+    public CellSplitAction(
+        TextElement cell,
+        int fromColSpan,
+        int fromRowSpan,
+        List<TextElement> createdCells,
+        double? fromWidth = null,
+        double? toWidth = null)
+    {
+        _cell = cell;
+        _fromColSpan = fromColSpan;
+        _fromRowSpan = fromRowSpan;
+        _createdCells = createdCells;
+        _fromWidth = fromWidth ?? cell.Width;
+        _toWidth = toWidth ?? cell.Width;
+    }
+    public string Description => "Split cell";
+    public void Do(NotePage page)
+    {
+        _cell.CellColSpan = 1;
+        _cell.CellRowSpan = 1;
+        _cell.Width = _toWidth;
+        foreach (var t in _createdCells)
+        {
+            if (!page.Texts.Contains(t))
+                page.Texts.Add(t);
+        }
+    }
+    public void Undo(NotePage page)
+    {
+        _cell.CellColSpan = _fromColSpan;
+        _cell.CellRowSpan = _fromRowSpan;
+        _cell.Width = _fromWidth;
+        foreach (var t in _createdCells)
+            page.Texts.Remove(t);
+    }
+}
+
+// Toggles bold header row on a table; TouchesText is true so Undo/Redo
+// rebuilds the XAML text layer to reflect the updated header-row bold state.
 public class HeaderRowAction : IPageAction
 {
-    public bool TouchesText => false;
+    public bool TouchesText => true;
 
     private readonly ShapeElement _table;
+    public ShapeElement Table => _table;
     private readonly bool _from, _to;
     public HeaderRowAction(ShapeElement table, bool from, bool to)
     { _table = table; _from = from; _to = to; }
