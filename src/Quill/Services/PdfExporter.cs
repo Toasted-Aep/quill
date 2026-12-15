@@ -20,7 +20,8 @@ public record PdfVectorDot(float X, float Y, float R, string Color);
 // matrix, not by their corners - so for those two the angle has to survive all
 // the way to the emitter.
 public record PdfVectorImage(double X, double Y, double W, double H, int PixW, int PixH, byte[] Bgra8,
-                             double Angle = 0, double CentreX = 0, double CentreY = 0);
+                             double Angle = 0, double CentreX = 0, double CentreY = 0,
+                             int InsertBeforePath = -1);
 // 43: Colour is the run's own ink, "#RRGGBB", or null for "take the box's"
 // answer". Optional and last, so every 5-argument construction site is unchanged
 // and a run that names no colour comes out exactly as it did before per-run
@@ -44,7 +45,8 @@ public record PdfVectorText(float X, float Y, float Size, string Color, string T
                             double Angle = 0, double CentreX = 0, double CentreY = 0);
 public record PdfVectorPage(double Width, double Height, double OffsetX, double OffsetY, string Background,
                             List<PdfVectorPath> Paths, List<PdfVectorDot> Dots,
-                            List<PdfVectorImage> Images, List<PdfVectorText> Texts);
+                            List<PdfVectorImage> Images, List<PdfVectorText> Texts,
+                            List<PdfVectorImage>? InkImages = null);
 
 /// <summary>
 /// Minimal dependency-free PDF writer: each page is a full-bleed RGB image
@@ -377,12 +379,22 @@ public static class PdfExporter
         var pageIds = new int[pages.Count];
         var contentIds = new int[pages.Count];
         var imageIds = new int[pages.Count][];
+        var inkImageIds = new int[pages.Count][];
+        var inkMaskIds = new int[pages.Count][];
         for (int i = 0; i < pages.Count; i++)
         {
             pageIds[i] = nextObjId++;
             contentIds[i] = nextObjId++;
             imageIds[i] = new int[pages[i].Images.Count];
             for (int j = 0; j < imageIds[i].Length; j++) imageIds[i][j] = nextObjId++;
+            int inkCount = pages[i].InkImages?.Count ?? 0;
+            inkImageIds[i] = inkCount > 0 ? new int[inkCount] : Array.Empty<int>();
+            inkMaskIds[i] = inkCount > 0 ? new int[inkCount] : Array.Empty<int>();
+            for (int j = 0; j < inkCount; j++)
+            {
+                inkImageIds[i][j] = nextObjId++;
+                inkMaskIds[i][j] = nextObjId++;
+            }
         }
         int total = nextObjId - 1;
 
@@ -521,6 +533,8 @@ public static class PdfExporter
             var xobjects = new StringBuilder();
             for (int j = 0; j < pg.Images.Count; j++)
                 xobjects.Append($"/Im{j} {imageIds[i][j]} 0 R ");
+            for (int j = 0; j < inkImageIds[i].Length; j++)
+                xobjects.Append($"/InkIm{j} {inkImageIds[i][j]} 0 R ");
 
             var fontResList = new StringBuilder();
             fontResList.Append("/F0 4 0 R ");
@@ -587,8 +601,38 @@ public static class PdfExporter
                 }
             }
 
-            foreach (var p in pg.Paths)
+            var inkImgs = pg.InkImages;
+            int inkCount = inkImgs?.Count ?? 0;
+            int nextInk = 0;
+
+            void EmitInkImage(int idx)
             {
+                var im = inkImgs![idx];
+                var a0 = TurnWorld(im.X, im.Y + im.H, im.CentreX, im.CentreY, im.Angle);
+                if (Math.Abs(im.Angle) < 0.01)
+                {
+                    sb.Append($"q {Num(im.W * k)} 0 0 {Num(im.H * k)} {X(a0.X)} {Y(a0.Y)} cm /InkIm{idx} Do Q\n");
+                }
+                else
+                {
+                    double r = im.Angle * Math.PI / 180.0;
+                    double cos = Math.Cos(r), sin = Math.Sin(r);
+                    sb.Append($"q {Num(im.W * k * cos)} {Num(im.W * k * -sin)} " +
+                              $"{Num(im.H * k * sin)} {Num(im.H * k * cos)} " +
+                              $"{X(a0.X)} {Y(a0.Y)} cm /InkIm{idx} Do Q\n");
+                }
+            }
+
+            for (int pi = 0; pi < pg.Paths.Count; pi++)
+            {
+                while (nextInk < inkCount)
+                {
+                    int pos = inkImgs![nextInk].InsertBeforePath;
+                    if (pos < 0 || pos > pi) break;
+                    EmitInkImage(nextInk++);
+                }
+
+                var p = pg.Paths[pi];
                 if (p.Points.Count < 2) continue;
                 bool translucent = p.Alpha < 0.99f;
                 if (translucent) sb.Append("q /GHl gs\n");
@@ -601,6 +645,9 @@ public static class PdfExporter
                 sb.Append("S\n");
                 if (translucent) sb.Append("Q\n");
             }
+
+            while (nextInk < inkCount)
+                EmitInkImage(nextInk++);
 
             foreach (var t in pg.Texts)
             {
@@ -823,6 +870,35 @@ public static class PdfExporter
                 ms.Write(comp, 0, comp.Length);
                 WriteAscii("\nendstream\nendobj\n");
             }
+
+            if (pg.InkImages is { Count: > 0 } pageInkImgs)
+            {
+                for (int j = 0; j < pageInkImgs.Count; j++)
+                {
+                    var im = pageInkImgs[j];
+                    byte[] rgb = BgraToRgb(im.Bgra8);
+                    byte[] compRgb = Deflate(rgb);
+                    BeginObj();
+                    WriteAscii(
+                        $"{inkImageIds[i][j]} 0 obj\n<< /Type /XObject /Subtype /Image " +
+                        $"/Width {im.PixW} /Height {im.PixH} " +
+                        $"/ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {inkMaskIds[i][j]} 0 R " +
+                        $"/Filter /FlateDecode /Length {compRgb.Length} >>\nstream\n");
+                    ms.Write(compRgb, 0, compRgb.Length);
+                    WriteAscii("\nendstream\nendobj\n");
+
+                    byte[] alpha = BgraToAlpha(im.Bgra8);
+                    byte[] compAlpha = Deflate(alpha);
+                    BeginObj();
+                    WriteAscii(
+                        $"{inkMaskIds[i][j]} 0 obj\n<< /Type /XObject /Subtype /Image " +
+                        $"/Width {im.PixW} /Height {im.PixH} " +
+                        "/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode " +
+                        $"/Length {compAlpha.Length} >>\nstream\n");
+                    ms.Write(compAlpha, 0, compAlpha.Length);
+                    WriteAscii("\nendstream\nendobj\n");
+                }
+            }
         }
 
         long xrefPos = ms.Position;
@@ -900,6 +976,14 @@ public static class PdfExporter
             rgb[i * 3 + 2] = bgra[i * 4];
         }
         return rgb;
+    }
+
+    private static byte[] BgraToAlpha(byte[] bgra)
+    {
+        int n = bgra.Length / 4;
+        var a = new byte[n];
+        for (int i = 0; i < n; i++) a[i] = bgra[i * 4 + 3];
+        return a;
     }
 
     private static byte[] Deflate(byte[] data)

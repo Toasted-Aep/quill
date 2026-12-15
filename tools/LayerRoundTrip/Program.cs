@@ -1656,7 +1656,7 @@ if (oplogs.Length == 1)
         "var plan = CurrentDrawPlan(_page);",
         "float r = EraserRadius;",
         "if (stCand != null && !stCand.Contains(s)) continue; if (!LayerPick.Erasable(plan, s.LayerKey)) continue; bool any = false;",
-        "_gestureEraserStyle switch");
+        "StrokeFragmenter.Split(s, _gestureEraserStyle, from, to, r)");
     Pin("W5 - EraseAt, OBJECT mode: every stroke asks Erasable before its hit test",
         inkSrc, "private void EraseAt(Vector2 from, Vector2 to)",
         "var plan = CurrentDrawPlan(_page);",

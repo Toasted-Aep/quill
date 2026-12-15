@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Pen overhaul headless Win2D proof & benchmark (CONCEPTS-REF §63, TODO 13.1/13.2).
+       Renders offscreen with CanvasDevice + CanvasRenderTarget (no window, no UI)
+       and proves pixel equality against 189b6f4, zero-byte save round-trips on
+       legacy strokes, stamp engine budgets, export parity, and data safety. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools.PenEngineProof</RootNamespace>
+    <AssemblyName>PenEngineProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260529003" />
+    <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\PenSeeding.cs" Link="PenSeeding.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\ElementClone.cs" Link="ElementClone.cs" />
+    <Compile Include="..\..\src\Quill\Models\StrokeFragmenter.cs" Link="StrokeFragmenter.cs" />
+    <Compile Include="..\..\src\Quill\Helpers\Util.cs" Link="Util.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialPenPreview.cs" Link="DialPenPreview.cs" />
+    <Compile Include="..\..\src\Quill\Controls\LegacyStrokeRenderer.cs" Link="LegacyStrokeRenderer.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PaperTooth.cs" Link="PaperTooth.cs" />
+    <Compile Include="..\..\src\Quill\Controls\StampAtlas.cs" Link="StampAtlas.cs" />
+    <Compile Include="..\..\src\Quill\Controls\StampRenderer.cs" Link="StampRenderer.cs" />
+    <Compile Include="..\..\src\Quill\Controls\StrokeBitmapCache.cs" Link="StrokeBitmapCache.cs" />
+    <Compile Include="..\..\src\Quill\Services\FontSubsetter.cs" Link="FontSubsetter.cs" />
+    <Compile Include="..\..\src\Quill\Services\PdfExporter.cs" Link="PdfExporter.cs" />
+    <Compile Include="..\..\src\Quill\Services\HtmlSvgExporter.cs" Link="HtmlSvgExporter.cs" />
+    <Compile Include="..\..\src\Quill\Services\LibraryStore.cs" Link="LibraryStore.cs" />
+    <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="..\..\src\Quill\Services\DataSafety.cs" Link="DataSafety.cs" />
+  </ItemGroup>
+
+</Project>

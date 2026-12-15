@@ -70,8 +70,33 @@ public static class HtmlSvgExporter
             sb.Append("<circle cx=\"").Append(X(d.X)).Append("\" cy=\"").Append(Y(d.Y))
               .Append("\" r=\"").Append(N(d.R)).Append("\" fill=\"").Append(Esc(d.Color)).Append("\"/>");
 
-        foreach (var p in pg.Paths)
+        var inkImgs = pg.InkImages;
+        int inkCount = inkImgs?.Count ?? 0;
+        int nextInk = 0;
+
+        void EmitInkImage(PdfVectorImage im)
         {
+            try
+            {
+                var png = MiniPng.FromBgra(im.Bgra8, im.PixW, im.PixH);
+                sb.Append("<image x=\"").Append(X(im.X)).Append("\" y=\"").Append(Y(im.Y))
+                  .Append("\" width=\"").Append(N(im.W)).Append("\" height=\"").Append(N(im.H))
+                  .Append('"').Append(Turn(im.Angle, im.CentreX, im.CentreY))
+                  .Append(" href=\"data:image/png;base64,").Append(Convert.ToBase64String(png)).Append("\"/>");
+            }
+            catch { /* an unencodable stamped stroke image must not sink the whole export */ }
+        }
+
+        for (int pi = 0; pi < pg.Paths.Count; pi++)
+        {
+            while (nextInk < inkCount)
+            {
+                int pos = inkImgs![nextInk].InsertBeforePath;
+                if (pos < 0 || pos > pi) break;
+                EmitInkImage(inkImgs[nextInk++]);
+            }
+
+            var p = pg.Paths[pi];
             if (p.Points.Count < 2) continue;
             var path = new StringBuilder();
             path.Append('M').Append(X(p.Points[0].X)).Append(' ').Append(Y(p.Points[0].Y));
@@ -84,6 +109,9 @@ public static class HtmlSvgExporter
             if (p.Alpha < 0.99f) sb.Append(" stroke-opacity=\"").Append(N(p.Alpha)).Append('"');
             sb.Append("/>");
         }
+
+        while (nextInk < inkCount)
+            EmitInkImage(inkImgs![nextInk++]);
 
         foreach (var t in pg.Texts)
         {

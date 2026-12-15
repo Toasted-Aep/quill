@@ -37,7 +37,7 @@ namespace Quill.Controls;
 /// read <c>Pen · Fountain · Dynamic Pen · Fixed Width</c> and its tool row reads
 /// <c>Selection · Nudge · Slice · Hard Mask</c>. Those are Concepts' brushes.
 /// What §4 fixes is the LAYOUT and the TYPOGRAPHY; the content is Quill's own
-/// <see cref="PenType"/> — all fourteen members — and Quill's own tools, whose
+/// <see cref="PenType"/> — all sixteen non-oil brush members — and Quill's own tools, whose
 /// eraser styles happen to line up with the reference's tool row almost exactly.
 /// Each Basics cell's silhouette is likewise the real mark that brush leaves,
 /// rendered at 40 DIP by the real renderer rather than hand-authored.</para>
@@ -51,7 +51,7 @@ namespace Quill.Controls;
 ///
 /// <para><b>What this is NOT.</b> It is the shell and the wiring for a pen
 /// library, not a set of new brush engines. Every cell here drives one of the
-/// fourteen engines Quill already has. Adding a genuinely new brush — a Krita
+/// sixteen brush engines Quill already has. Adding a genuinely new brush — a Krita
 /// bristle, a Fresco oil, a Concepts Dynamic Pen — is renderer work in
 /// InkSurface plus a parameter model PenPreset does not have yet, and the
 /// Subscribed band says so on the surface rather than listing packs that cannot
@@ -181,7 +181,7 @@ public sealed class BrushesWindow
         VerticalAlignment = VerticalAlignment.Top,
     };
 
-    /// <summary>Rendered 40 DIP marks, keyed by pen type and ink. Fourteen live
+    /// <summary>Rendered 40 DIP marks, keyed by pen type and ink. Sixteen live
     /// renders on every rebuild would be the same defect §10.5 item 20 names in
     /// Settings, so they are made once and kept until the ink moves.</summary>
     private readonly Dictionary<string, ImageSource> _marks = new();
@@ -625,6 +625,7 @@ public sealed class BrushesWindow
 
         PenStroke Lay(float size, float pad, float amp)
         {
+            int rv = PenRenderVersion.LatestRv(pen.Pen);
             var st = new PenStroke
             {
                 Pen = pen.Pen,
@@ -633,6 +634,8 @@ public sealed class BrushesWindow
                 Sens = pen.Sens,
                 Opacity = pen.Opacity >= 0.999f ? (float?)null : pen.Opacity,
                 PressureCurve = pen.PressureCurve,
+                Rv = rv,
+                Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
             };
             // An S-sweep: two gentle lobes, which is enough for a chisel nib to
             // show its angle and for a tapering nib to show both ends of its taper.
@@ -700,7 +703,7 @@ public sealed class BrushesWindow
     }
 
     // =======================================================================
-    // Basics — Quill's fourteen brushes (§4 item 4)
+    // Basics — Quill's sixteen brushes (§4 item 4)
     // =======================================================================
     /// <summary>Every <see cref="PenType"/> member, ordered as a pen tray rather
     /// than as a declaration: the everyday marks first, the wet and dry media
@@ -712,17 +715,18 @@ public sealed class BrushesWindow
         PenType.Standard, PenType.Ballpoint, PenType.Rollerball, PenType.Gel,
         PenType.Monoline, PenType.Fountain, PenType.Calligraphy, PenType.FeltTip,
         PenType.Marker, PenType.Highlighter, PenType.Brush, PenType.Watercolor,
-        PenType.Pencil, PenType.Crayon,
+        PenType.Pencil, PenType.Charcoal, PenType.Crayon, PenType.Airbrush,
     };
 
-    /// <summary>Display names. Quill has no resource strings for the pen types —
-    /// the enum member name is what everything else shows — so the two-word ones
-    /// are spelt out here and the rest fall through to the member name.</summary>
+    /// <summary>Display names, using localized strings for the new pens and
+    /// established labels for the classic brushes.</summary>
     private static string NameOf(PenType t) => t switch
     {
         PenType.Standard => "Pen",
         PenType.FeltTip => "Felt Tip",
         PenType.Watercolor => "Watercolour",
+        PenType.Charcoal => Helpers.Loc.T("Pen.Charcoal"),
+        PenType.Airbrush => Helpers.Loc.T("Pen.Airbrush"),
         _ => t.ToString(),
     };
 
@@ -780,12 +784,15 @@ public sealed class BrushesWindow
             {
                 // Lower-left to upper-right, the same diagonal Icons' authored
                 // silhouettes use, so a cell that falls back looks the same.
+                int rv = PenRenderVersion.LatestRv(type);
                 var s = new PenStroke
                 {
                     Pen = type,
                     Color = ColorUtil.ToHex(ink),
                     Size = 3.4f,
                     Sens = 1f,
+                    Rv = rv,
+                    Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
                 };
                 const int N = 48;
                 for (int i = 0; i <= N; i++)

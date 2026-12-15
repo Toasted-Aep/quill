@@ -38,7 +38,114 @@ public enum PenType
     Crayon, Watercolor, Monoline, Rollerball, Gel, Ballpoint, FeltTip,
     // APPENDED, never inserted: PenType serialises as its integer, so adding a
     // member anywhere but the end silently repaints every saved stroke.
-    Oil
+    Oil,
+    Charcoal,
+    Airbrush
+}
+
+/// <summary>Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision
+/// 2026-11-30: smoothness first, Normal by default).</summary>
+public enum PenQualityLevel
+{
+    Fast = 0,
+    Normal = 1,
+    High = 2
+}
+
+/// <summary>Pure Win2D-free rules for stamped pen render versions, preview seeding,
+/// quality parsing, and maximum mark width so headless proofs (<c>DialProof</c>) and
+/// <c>InkSurface</c> ask the exact same authority.</summary>
+public static class PenRenderVersion
+{
+    public const int PreviewSeed = 0x51A7F00D;
+
+    public static int LatestRv(PenType pen) => pen switch
+    {
+        PenType.Pencil or PenType.Charcoal or PenType.Airbrush => 1,
+        _ => 0
+    };
+
+    public static bool UsesStampEngine(PenStroke s) =>
+        s.Rv >= 1 && s.Pen is PenType.Pencil or PenType.Charcoal or PenType.Airbrush;
+
+    public static PenQualityLevel ParseQuality(string? value)
+    {
+        if (string.Equals(value, "Fast", StringComparison.OrdinalIgnoreCase)) return PenQualityLevel.Fast;
+        if (string.Equals(value, "High", StringComparison.OrdinalIgnoreCase)) return PenQualityLevel.High;
+        return PenQualityLevel.Normal;
+    }
+
+    public static string FormatQuality(PenQualityLevel q) => q switch
+    {
+        PenQualityLevel.Fast => "Fast",
+        PenQualityLevel.High => "High",
+        _ => "Normal"
+    };
+
+    /// <summary>Resolves (Rv, Seed, ArcStart) for a live or committed stroke.
+    /// When pen-repair resumes an existing stroke, its own render version is kept
+    /// verbatim (so a resumed legacy Rv = 0 stroke never upgrades to stamped) and
+    /// any fragment <see cref="PenStroke.ArcStart"/> survives.</summary>
+    public static (int Rv, int Seed, float ArcStart) ResolveStrokeStampMeta(
+        PenType pen, PenStroke? resumed, int wetSeed)
+    {
+        if (resumed != null)
+        {
+            int rv = resumed.Rv;
+            if (rv <= 0) return (0, 0, 0f);
+            int seed = resumed.Seed != 0 ? resumed.Seed : wetSeed;
+            return (rv, seed, resumed.ArcStart);
+        }
+        int latest = LatestRv(pen);
+        return latest > 0 ? (latest, wetSeed, 0f) : (0, 0, 0f);
+    }
+
+    public static float EvaluateStampedPressure(PenStroke s, float rawPr)
+    {
+        float pr = rawPr <= 0.01f ? 0.5f : rawPr;
+        if (s.PressureCurve is { Count: >= 3 } pc)
+        {
+            float t = Math.Clamp(pr, 0f, 1f);
+            if (pc.Count >= 6)
+            {
+                Span<float> xs = stackalloc float[5] { 0f, pc[0], pc[2], pc[4], 1f };
+                Span<float> ys = stackalloc float[5] { 0f, pc[1], pc[3], pc[5], 1f };
+                pr = ys[4];
+                for (int k = 1; k < 5; k++)
+                    if (t <= xs[k])
+                    {
+                        float dx = Math.Max(1e-4f, xs[k] - xs[k - 1]);
+                        pr = ys[k - 1] + (ys[k] - ys[k - 1]) * (t - xs[k - 1]) / dx;
+                        break;
+                    }
+            }
+            else
+            {
+                float mid = pc[1];
+                pr = 2f * (1f - t) * t * mid + t * t;
+            }
+        }
+        return s.Sens <= 0.01f ? 0.85f : Math.Clamp(pr * s.Sens, 0.03f, 1f);
+    }
+
+    public static float MaxStampWidth(PenStroke s)
+    {
+        int n = s.Points.Count;
+        if (n == 0) return 0f;
+        float pMax = 0.03f;
+        for (int i = 0; i < n; i++)
+        {
+            float p = EvaluateStampedPressure(s, s.Points[i].Pressure);
+            if (p > pMax) pMax = p;
+        }
+        return s.Pen switch
+        {
+            PenType.Pencil => Math.Max(0.6f, s.Size * (0.58f + 0.92f * pMax)),
+            PenType.Charcoal => Math.Max(1.0f, s.Size * (1.15f + 1.95f * pMax)),
+            PenType.Airbrush => Math.Max(1.2f, s.Size * (1.80f + 2.20f * pMax)),
+            _ => Math.Max(0.6f, s.Size)
+        };
+    }
 }
 // APPENDED ONLY, like GridType above. Nothing serialises ToolType as an
 // integer today - a dial sector and a pen-row cell both store "tool:<tag>" by
@@ -126,6 +233,23 @@ public class PenStroke : KeepsUnknownFields
     public int LayerKey { get; set; }
     public long CreatedTicks { get; set; } = DateTime.UtcNow.Ticks;
     public List<float>? PressureCurve { get; set; }
+    /// <summary>Pen overhaul render version (CONCEPTS-REF 63). 0 or absent = the
+    /// frozen legacy vector renderer (<see cref="Quill.Controls.LegacyStrokeRenderer"/>),
+    /// so every saved stroke in an existing library keeps its exact look and costs
+    /// zero extra bytes on disk.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonConverter(typeof(TolerantIntConverter))]
+    public int Rv { get; set; }
+    /// <summary>Per-stroke grain seed for stamped renderers (<c>Rv &gt;= 1</c>),
+    /// persisted because <see cref="CloneWithPoints"/> assigns a fresh <see cref="Id"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonConverter(typeof(TolerantIntConverter))]
+    public int Seed { get; set; }
+    /// <summary>Arc length already walked ahead of this stroke's first point, so
+    /// an eraser fragment continues the parent stroke's stamp sequence without
+    /// shifting grain at the cut.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public float ArcStart { get; set; }
 
     [JsonIgnore]
     public float MinY
@@ -192,6 +316,7 @@ public class PenStroke : KeepsUnknownFields
         Pen = Pen, Color = Color, Size = Size, Sens = Sens, Opacity = Opacity, Points = pts,
         Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,
         PressureCurve = PressureCurve != null ? new List<float>(PressureCurve) : null,
+        Rv = Rv, Seed = Seed, ArcStart = ArcStart,
         ExtensionData = CopyExtensionData()
     };
 }
@@ -870,6 +995,24 @@ public class Library : KeepsUnknownFields
     public bool PenRepairBridge { get; set; }
     // Motion blur (#A5): soften the page while it pans/zooms, sharpening as it stops.
     public bool MotionBlur { get; set; }
+    // Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision 2026-11-30):
+    // Fast | Normal | High. Stored as a string so an unrecognised value degrades to
+    // Normal rather than making library.json undeserializable. Null / "Normal" is
+    // omitted on disk so pre-overhaul libraries round-trip byte-for-byte.
+    private string? _penQuality;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public string? PenQuality
+    {
+        get => _penQuality;
+        set => _penQuality = string.IsNullOrWhiteSpace(value) ||
+                             string.Equals(value, "Normal", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : value;
+    }
+    // One-time seed record for Charcoal and Airbrush presets (CONCEPTS-REF 63),
+    // written only when true so untouched pre-overhaul fixtures gain zero bytes.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OverhaulPensSeeded { get; set; }
     // show comment pins even when the Comment tool is not active (#A3)
     public bool ShowCommentPins { get; set; }
     // Hold-still shape recognition (the Precision panel's "Recognition" switch,

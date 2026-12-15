@@ -63,7 +63,8 @@ public static class DialPenPreview
     /// ones are Pencil, Crayon, Watercolor and Brush, and Oil, whose real mark is a paint blob. The
     /// rest show a scribble.</summary>
     public static bool IsDab(PenType t) =>
-        t is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush or PenType.Oil;
+        t is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush or PenType.Oil
+          or PenType.Charcoal or PenType.Airbrush;
 
     private static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
@@ -86,6 +87,7 @@ public static class DialPenPreview
 
         PenStroke Lay(float sz, double width)
         {
+            int rv = PenRenderVersion.LatestRv(pen.Pen);
             var s = new PenStroke
             {
                 Pen = pen.Pen,
@@ -95,6 +97,8 @@ public static class DialPenPreview
                 Opacity = full || pen.Opacity >= 0.999f ? (float?)null : pen.Opacity,
                 PressureCurve = pen.PressureResponse?.ToLegacyPoints()
                                 ?? (pen.PressureCurve != null ? new List<float>(pen.PressureCurve) : null),
+                Rv = rv,
+                Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
             };
             double c = Box / 2;
             if (dab)
@@ -151,7 +155,7 @@ public static class DialPenPreview
     /// <summary>EVERY input of a drawn preview. Two previews with the same key are the same picture;
     /// anything the pen's edit can change is in it.</summary>
     public readonly record struct Key(PenType Pen, int SizeBits, int OpacityBits, int SensBits, int CurveHash,
-                                      uint InkArgb, int Px, bool Full);
+                                      uint InkArgb, int Px, bool Full, int Rv = 0);
 
     public static Key KeyOf(PenPreset pen, Color ink, bool full, int px)
     {
@@ -162,7 +166,7 @@ public static class DialPenPreview
             foreach (var f in pen.PressureCurve) curve = curve * 31 + BitConverter.SingleToInt32Bits(f);
         uint argb = ((uint)ink.A << 24) | ((uint)ink.R << 16) | ((uint)ink.G << 8) | ink.B;
         return new Key(pen.Pen, BitConverter.SingleToInt32Bits(pen.Size), BitConverter.SingleToInt32Bits(full ? 1f : pen.Opacity),
-                       BitConverter.SingleToInt32Bits(pen.Sens), curve, argb, px, full);
+                       BitConverter.SingleToInt32Bits(pen.Sens), curve, argb, px, full, PenRenderVersion.LatestRv(pen.Pen));
     }
 
     /// <summary>The baked bitmaps, one per <see cref="Key"/>, the oldest dropped past

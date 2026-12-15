@@ -32,12 +32,25 @@ public static class PenSeeding
         Name = "Oil", Pen = PenType.Oil, Color = "#C1440E", Size = 14f, Sens = 1f,
     };
 
+    /// <summary>The Charcoal preset the one-time pen-overhaul seed adds (CONCEPTS-REF 63).</summary>
+    public static PenPreset CharcoalPreset() => new()
+    {
+        Name = "Charcoal", Pen = PenType.Charcoal, Color = "#2B2A29", Size = 8f, Sens = 1f,
+    };
+
+    /// <summary>The Airbrush preset the one-time pen-overhaul seed adds (CONCEPTS-REF 63).</summary>
+    public static PenPreset AirbrushPreset() => new()
+    {
+        Name = "Airbrush", Pen = PenType.Airbrush, Color = "#3B6EA5", Size = 14f, Sens = 1f,
+    };
+
     /// <summary>The whole seeding, in its order: first-run pens for a library with no pens, THEN the
-    /// one-time Oil seed (which only ever appends).</summary>
+    /// one-time Oil seed and the one-time Charcoal/Airbrush seed (both only ever append).</summary>
     public static void Seed(Library lib)
     {
         if (lib.Pens.Count == 0) lib.Pens.AddRange(FirstRunPens());
         SeedOilOnce(lib);
+        SeedOverhaulPensOnce(lib);
     }
 
     /// <summary>One-time seed of the Oil preset. Runs independently of the first-run seed, so
@@ -48,5 +61,17 @@ public static class PenSeeding
         lib.OilPenSeeded = true;
         if (lib.Pens.Any(p => p.Pen == PenType.Oil)) return;
         lib.Pens.Add(OilPreset());
+    }
+
+    /// <summary>One-time seed of the Charcoal and Airbrush presets (CONCEPTS-REF 63). Appends each
+    /// preset at most once and never replaces or reorders <c>Pens[0]</c>.</summary>
+    public static void SeedOverhaulPensOnce(Library lib)
+    {
+        if (lib.OverhaulPensSeeded) return;
+        lib.OverhaulPensSeeded = true;
+        if (!lib.Pens.Any(p => p.Pen == PenType.Charcoal))
+            lib.Pens.Add(CharcoalPreset());
+        if (!lib.Pens.Any(p => p.Pen == PenType.Airbrush))
+            lib.Pens.Add(AirbrushPreset());
     }
 }

@@ -111,8 +111,8 @@ var allKeys = rawEntriesByLang.Values
     .Distinct(StringComparer.Ordinal)
     .ToList();
 
-Check("Union of all .resw keys is 164 keys",
-      allKeys.Count == 164,
+Check("Union of all .resw keys is 171 keys",
+      allKeys.Count == 171,
       $"allKeys.Count={allKeys.Count}");
 
 foreach (var (tag, _) in Loc.Languages)
@@ -160,17 +160,17 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 164 keys",
-      trMap.Count == 164 && itMap.Count == 164 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 171 keys",
+      trMap.Count == 171 && itMap.Count == 171 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
-Check("All 164 en-US keys are present in tr/Resources.resw (0 missing)",
-      enMap.Count == 164 && trMap.Count == 164 && missingInTr.Count == 0,
+Check("All 171 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 171 && trMap.Count == 171 && missingInTr.Count == 0,
       $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
-Check("All 164 en-US keys are present in it/Resources.resw (0 missing)",
-      enMap.Count == 164 && itMap.Count == 164 && missingInIt.Count == 0,
+Check("All 171 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 171 && itMap.Count == 171 && missingInIt.Count == 0,
       $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
 Check("tr/Resources.resw keys follow the exact same ordering as en-US",
@@ -273,9 +273,9 @@ Check("[it] 5 Italian review wording decisions (2026-11-11) are pinned exactly",
 // ---------------------------------------------------------------------------
 var expectedListHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 {
-    ["en-US"] = "b6092fd551d2e62abd877399e8db85b29b8cef9d93805abb5eb378575facd1b1",
-    ["tr"] = "24378a7ab420156df5a00c434a55613d5cfaf4c43b0632feeae7f91d7dcce5fb",
-    ["it"] = "16fa910d6b71eae3fc6635c8b21e0bec3796f446426302ef448785e67654fd55"
+    ["en-US"] = "7b39f3a45737684eb7cf8174c08c1ce96b34af83f304bda771ddf218545ae758",
+    ["tr"] = "acaa0a6937c28f5f0ded81d04700cc31a6d3c0d682dfd43428109f82a5076759",
+    ["it"] = "f2e09daece76463f0dd56defec70b1ebf5c86d62afce7458b7e69d36cd3565b0"
 };
 
 static Dictionary<string, string> ParseBaseline(string text) =>
@@ -321,11 +321,11 @@ foreach (var (tag, _) in Loc.Languages)
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (164), tr (164), and it (164)",
+Check("Loc._tables loaded en-US (171), tr (171), and it (171)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 164 &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 164 &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 164,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 171 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 171 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 171,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -416,7 +416,7 @@ Check("All strings across all languages have balanced braces",
 Check("All parameterized keys use contiguous 0-based placeholder indices (0..N-1)",
       nonContiguousCount == 0 && parameterizedKeys.Count == 8,
       $"nonContiguous={nonContiguousCount}, parameterizedKeys={parameterizedKeys.Count}");
-Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 164 keys",
+Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 171 keys",
       mismatchCount == 0,
       $"checked {allKeys.Count} keys across {Loc.Languages.Length} languages");
 
@@ -804,6 +804,13 @@ Settings.DialDrag.Enable=Move dial by holding
 Settings.DialDrag.Tip=Hold the rim or centre with one finger or left click to move the dial. The pen never drags it.
 Settings.DialHold.Header=Hold time
 Settings.DialHold.Desc=How long to hold before the dial lifts to move (200 to 1200 ms).
+Pen.Charcoal=Charcoal
+Pen.Airbrush=Airbrush
+Settings.PenQuality.Header=Pen texture quality
+Settings.PenQuality.Desc=Fast keeps drawing smooth on busy pages; High adds finer grain.
+PenQuality.Fast=Fast
+PenQuality.Normal=Normal
+PenQuality.High=High
 """;
 
     private const string BaselineTr = """
@@ -971,6 +978,13 @@ Settings.DialDrag.Enable=Basılı tutarak kadranı taşı
 Settings.DialDrag.Tip=Kadranı taşımak için kenarına veya ortasına tek parmakla ya da sol tıkla basılı tutun. Kalem kadranı sürüklemez.
 Settings.DialHold.Header=Basılı tutma süresi
 Settings.DialHold.Desc=Kadranın taşınmak üzere kalkması için basılı tutulacak süre (200 ile 1200 ms arası).
+Pen.Charcoal=Kömür
+Pen.Airbrush=Püskürtme
+Settings.PenQuality.Header=Kalem doku kalitesi
+Settings.PenQuality.Desc=Hızlı, yoğun sayfalarda çizimi akıcı tutar; Yüksek daha ince doku ekler.
+PenQuality.Fast=Hızlı
+PenQuality.Normal=Dengeli
+PenQuality.High=Yüksek
 """;
 
     private const string BaselineIt = """
@@ -1138,5 +1152,12 @@ Settings.DialDrag.Enable=Sposta il quadrante tenendo premuto
 Settings.DialDrag.Tip=Tieni premuto il bordo o il centro con un dito o col tasto sinistro per spostare il quadrante. La penna non lo trascina.
 Settings.DialHold.Header=Tempo di pressione
 Settings.DialHold.Desc=Quanto a lungo tenere premuto prima che il quadrante si sollevi per spostarsi (da 200 a 1200 ms).
+Pen.Charcoal=Carboncino
+Pen.Airbrush=Aerografo
+Settings.PenQuality.Header=Qualità trama penne
+Settings.PenQuality.Desc=Veloce mantiene il tratto fluido sulle pagine dense; Alta aggiunge una grana più fine.
+PenQuality.Fast=Veloce
+PenQuality.Normal=Normale
+PenQuality.High=Alta
 """;
 }

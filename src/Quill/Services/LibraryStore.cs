@@ -1576,7 +1576,7 @@ public static class LibraryStore
         "Palettes", "ColorUses",
         "LastEraserMode", "LastEraserStyle", "EraserSize", "GlowMode",
         "AccentFollow", "KeyPreset", "OledBlack", "AutosaveSeconds",
-        "PenRepair", "PenRepairDots", "PenRepairBridge", "MotionBlur",
+        "PenRepair", "PenRepairDots", "PenRepairBridge", "MotionBlur", "PenQuality",
         "ShowCommentPins", "HiddenTools", "KeyOverrides", "Pens",
         "AiProvider", "AiModel", "AiEndpoint",
         "PanelFontScale", "PanelFontOverrides",
