@@ -1249,6 +1249,25 @@
     <MutateFile Condition="'$(Control)' == 'f5_drop_input'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="System.Threading.Volatile.Write(ref _lastInputMsPlusOne, clamped + 1L);"
                 Replace="_ = clamped;" />
+    <!-- Speed round 2, step 2 (F6): page-leave save policy controls -->
+    <MutateFile Condition="'$(Control)' == 'f6_always_skip'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return false;" />
+    <MutateFile Condition="'$(Control)' == 'f6_always_save'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return true;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_unsaved'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return flushChanged || emptyBoxesDiscarded || flushFailed;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_flush'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return unsavedBefore || emptyBoxesDiscarded || flushFailed;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_discard'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return unsavedBefore || flushChanged || flushFailed;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_failed'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return unsavedBefore || flushChanged || emptyBoxesDiscarded;" />
   </Target>
 
 </Project>

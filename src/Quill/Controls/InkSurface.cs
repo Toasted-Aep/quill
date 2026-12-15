@@ -1162,8 +1162,14 @@ public sealed class InkSurface : UserControl
     /// flush behaves exactly as §50 left it.</summary>
     private Guid? _lastFailedFlushBoxId;
 
+    /// <summary>Speed round 2, step 2 (F6): true when the most recent
+    /// releasing or ordinary text flush wrote a changed RTF string into any
+    /// text element on the page. Reset at the start of every call.</summary>
+    public bool LastFlushChanged { get; private set; }
+
     public void FlushTexts(bool releasing)
     {
+        LastFlushChanged = false;
         if (_page == null) return;
         var page = _page;
         _lastFailedFlushBoxId = null;
@@ -1205,7 +1211,12 @@ public sealed class InkSurface : UserControl
                     else if (outcome == TextTrim.FlushOutcome.Restored)
                         GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED: the box is back at its reach baseline and the model gets what it shows (the pre-edit text if that is its words, else the box's own serialisation)");
                 }
-                if (toStore != null) model.Rtf = toStore;
+                if (toStore != null)
+                {
+                    if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))
+                        LastFlushChanged = true;
+                    model.Rtf = toStore;
+                }
             }
             catch
             {

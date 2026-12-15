@@ -474,6 +474,30 @@ Run("f10 policy", () =>
     var s4 = SimQuiet(30_000, 1500, _ => false, t => t % 8 == 0);
     Check("f5 sim (pan only, no edit): 0 saves over 30 s", s4.saves.Count == 0);
 
+    // Speed round 2, step 2 (F6; owner rulings 2026-11-30 and 2026-12-14): PageLeaveSavePolicy.NeedsSave
+    Check("f6 policy: plain look (all false) skips departure save",
+          !PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: false));
+    Check("f6 policy: unsavedBefore alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: true, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: false));
+    Check("f6 policy: flushChanged alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: true, emptyBoxesDiscarded: false, flushFailed: false));
+    Check("f6 policy: emptyBoxesDiscarded alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: true, flushFailed: false));
+    Check("f6 policy: flushFailed alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: true));
+    Check("f6 policy: 2-arg defaults match full overload",
+          !PageLeaveSavePolicy.NeedsSave(false, false) &&
+          PageLeaveSavePolicy.NeedsSave(true, false) &&
+          PageLeaveSavePolicy.NeedsSave(false, true) &&
+          PageLeaveSavePolicy.NeedsSave(true, true));
+    bool f6All16 = true;
+    for (int mask = 0; mask < 16; mask++)
+    {
+        bool u = (mask & 1) != 0, f = (mask & 2) != 0, e = (mask & 4) != 0, x = (mask & 8) != 0;
+        if (PageLeaveSavePolicy.NeedsSave(u, f, e, x) != (mask != 0)) f6All16 = false;
+    }
+    Check("f6 policy: exhaustive 16-row truth table matches (unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed)", f6All16);
+
     Check("f10: WM_QUERYENDSESSION saves the library",
           SessionEnd.Decide(SessionEnd.WM_QUERYENDSESSION, 0) == SessionEndAction.SaveLibrary);
     Check("f10: WM_ENDSESSION with the session ending finishes the session (recording, save)",
@@ -3207,6 +3231,43 @@ Run("pins", () =>
     Check("pin speed2 F5: canvas pointer/wheel/manipulation handlers and ToolWheel feed AutosavePolicy.NoteInput()",
           System.Text.RegularExpressions.Regex.Matches(inkPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 6 &&
           System.Text.RegularExpressions.Regex.Matches(wheelPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 5);
+    // Speed round 2, step 2 (F6; owner rulings 2026-11-30 and 2026-12-14):
+    // SwitchToPageInternal sweeps empty boxes + flushes text first, consults PageLeaveSavePolicy.NeedsSave,
+    // saves with releasing: true only when needed, and merges recents + LastPageId into one post-load ScheduleSave.
+    int swStart = main.IndexOf("    private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)\n", StringComparison.Ordinal);
+    int swEnd = swStart < 0 ? -1 : main.IndexOf("\n    }\n", swStart, StringComparison.Ordinal);
+    string swRaw = swStart < 0 || swEnd < 0 ? "" : main.Substring(swStart, swEnd - swStart + 6);
+    string swBody = System.Text.RegularExpressions.Regex.Replace(
+        System.Text.RegularExpressions.Regex.Replace(swRaw, @"/\*[\s\S]*?\*/", ""), @"//[^\n]*", "");
+    int swDiscard = swBody.IndexOf("Surface.DiscardEmptyBoxesOnRelease()", StringComparison.Ordinal);
+    int swFlush = swBody.IndexOf("TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false)", StringComparison.Ordinal);
+    int swChanged = swBody.IndexOf("Surface.LastFlushChanged", StringComparison.Ordinal);
+    int swDecide = swBody.IndexOf("PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk)", StringComparison.Ordinal);
+    int swSave = swBody.IndexOf("SaveNow(releasing: true);", StringComparison.Ordinal);
+    int swClearTok = swBody.IndexOf("_textFlushNotice.ClearDepartureTokens();", StringComparison.Ordinal);
+    int swLoad = swBody.IndexOf("Surface.LoadPage(page);", StringComparison.Ordinal);
+    int swRecent = swBody.IndexOf("LibraryStore.RecordRecent(_library, nb, sec, page);", StringComparison.Ordinal);
+    int swLastId = swBody.IndexOf("_library.LastPageId = page.Id;", StringComparison.Ordinal);
+    int swPostSched = swBody.IndexOf("ScheduleSave(navigationOnly: true);", StringComparison.Ordinal);
+    string swPreLoad = swLoad > 0 ? swBody.Substring(0, swLoad) : "";
+    string swPostLoad = swLoad > 0 ? swBody.Substring(swLoad) : "";
+    int swSchedPre = System.Text.RegularExpressions.Regex.Matches(swPreLoad, @"\bScheduleSave\s*\(").Count;
+    int swSchedPost = System.Text.RegularExpressions.Regex.Matches(swPostLoad, @"\bScheduleSave\s*\(").Count;
+    Check("pin speed2 F6: SwitchToPageInternal sweeps empty boxes and runs guarded releasing text flush BEFORE PageLeaveSavePolicy.NeedsSave, keeps releasing: true on departure save, and runs ClearDepartureTokens before LoadPage",
+          swDiscard > 0 && swFlush > swDiscard && swChanged > swFlush && swDecide > swChanged &&
+          swSave > swDecide && swClearTok > swSave && swLoad > swClearTok,
+          $"discard={swDiscard} flush={swFlush} changed={swChanged} decide={swDecide} save={swSave} tok={swClearTok} load={swLoad}");
+    Check("pin speed2 F6: SwitchToPageInternal has 0 ScheduleSave calls before LoadPage and exactly 1 merged ScheduleSave(navigationOnly: true) after LoadPage, after RecordRecent and LastPageId",
+          swSchedPre == 0 && swSchedPost == 1 && swRecent > swLoad && swLastId > swLoad && swPostSched > swRecent && swPostSched > swLastId,
+          $"pre={swSchedPre} post={swSchedPost} recent={swRecent} lastId={swLastId} sched={swPostSched}");
+    Check("pin speed2 F6: ScheduleSave() forwards with navigationOnly: false, navigationOnly: true appears once in MainWindow, SaveNow clears _hasContentChange only after LibraryStore.Save, and InkSurface tracks LastFlushChanged + keeps paint switch flush",
+          main.Contains("private void ScheduleSave() => ScheduleSave(navigationOnly: false);") &&
+          System.Text.RegularExpressions.Regex.Matches(main, @"navigationOnly:\s*true").Count == 1 &&
+          main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("_hasContentChange = false;", StringComparison.Ordinal) &&
+          inkPin.Contains("LastFlushChanged = false;") &&
+          inkPin.Contains("if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))\n                        LastFlushChanged = true;") &&
+          inkPin.Contains("EndOilGesture(GestureEnd.PageSwitch);") &&
+          inkPin.Contains("OpenPaintForPage(page);"));
     Check("pin f10: ...SaveNow clears it only after LibraryStore.Save(_library)",
           main.Contains("LibraryStore.Save(_library)") &&
           main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("_pendingSinceTs = null;", StringComparison.Ordinal));

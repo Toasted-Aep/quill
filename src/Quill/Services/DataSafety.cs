@@ -144,6 +144,34 @@ public static class AutosavePolicy
     }
 }
 
+/// <summary>Speed round 2, step 2 (F6; owner rulings 2026-11-30 and 2026-12-14):
+/// pure decision run AFTER the departure empty-box sweep and releasing text flush
+/// to decide whether leaving the current page requires an immediate
+/// <c>SaveNow(releasing: true)</c>.
+///
+/// <para>Returns <c>true</c> if any non-navigation change was unsaved before the
+/// switch (<paramref name="unsavedBefore"/>), the departure releasing text flush
+/// changed any text box's stored RTF (<paramref name="flushChanged"/>), the
+/// departure empty-box sweep discarded one or more boxes made this visit
+/// (<paramref name="emptyBoxesDiscarded"/>), or the departure text flush threw
+/// (<paramref name="flushFailed"/>, so the guarded
+/// <see cref="TextFlushSafety.FlushAndSave"/> path, "Leave anyway" token handling
+/// and storage-problem reporting run unchanged). Returns <c>false</c> only when
+/// all four are <c>false</c>: a plain look at another page costs zero synchronous
+/// saves, and recents + <c>LastPageId</c> ride one merged post-load debounced save
+/// (owner OK 2026-11-30).</para></summary>
+public static class PageLeaveSavePolicy
+{
+    public static bool NeedsSave(
+        bool unsavedBefore,
+        bool flushChanged,
+        bool emptyBoxesDiscarded = false,
+        bool flushFailed = false)
+    {
+        return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;
+    }
+}
+
 /// <summary>What the window does with the two Windows session-end messages
 /// (finding 10: nothing handled logoff or shutdown, and at a plain logoff no
 /// WM_CLOSE is sent, so <c>Window.Closed</c> most likely never ran).

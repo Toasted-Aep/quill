@@ -16,12 +16,24 @@
          f5_flip_wanted_max - QuietDelay flips the debounce/quiet max comparison (> to <)
          f5_nodebounce_last - QuietDelay ignores lastChangeMs (can save before latest edit's debounce)
          f5_drop_input      - NoteInputAt drops the recorded input timestamp
+         f6_always_skip     - PageLeaveSavePolicy.NeedsSave always returns false
+         f6_always_save     - PageLeaveSavePolicy.NeedsSave always returns true
+         f6_ignore_unsaved  - PageLeaveSavePolicy.NeedsSave ignores unsavedBefore
+         f6_ignore_flush    - PageLeaveSavePolicy.NeedsSave ignores flushChanged
+         f6_ignore_discard  - PageLeaveSavePolicy.NeedsSave ignores emptyBoxesDiscarded
+         f6_ignore_failed   - PageLeaveSavePolicy.NeedsSave ignores flushFailed
 
        Wiring negative controls (-p:Wiring=<name>, mutating the read source string in memory):
-         w_view_saves       - MainWindow.OnViewChanged calls ScheduleSave() again
-         w_tick_direct      - MainWindow._saveTimer.Tick calls SaveNow() directly instead of OnSaveTimerTick
-         w_no_canvas_feed   - InkSurface omits one AutosavePolicy.NoteInput() site
-         w_no_dial_feed     - ToolWheel omits one AutosavePolicy.NoteInput() site
+         w_view_saves            - MainWindow.OnViewChanged calls ScheduleSave() again
+         w_tick_direct           - MainWindow._saveTimer.Tick calls SaveNow() directly instead of OnSaveTimerTick
+         w_no_canvas_feed        - InkSurface omits one AutosavePolicy.NoteInput() site
+         w_no_dial_feed          - ToolWheel omits one AutosavePolicy.NoteInput() site
+         w_f6_decide_before_flush - SwitchToPageInternal decides PageLeaveSavePolicy.NeedsSave before TryFlushSurfaceTexts
+         w_f6_drop_postload_save  - SwitchToPageInternal drops the post-load ScheduleSave(navigationOnly: true)
+         w_f6_not_releasing       - SwitchToPageInternal calls SaveNow(releasing: false) instead of releasing: true
+         w_f6_drop_discard        - SwitchToPageInternal drops Surface.DiscardEmptyBoxesOnRelease()
+         w_f6_flush_no_flag       - InkSurface.FlushTexts stops setting LastFlushChanged = true
+         w_f6_schedule_before_load - SwitchToPageInternal calls ScheduleSave before Surface.LoadPage(page)
   -->
 
   <PropertyGroup>
@@ -129,6 +141,24 @@
     <MutateFile Condition="'$(Control)' == 'f5_drop_input'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="System.Threading.Volatile.Write(ref _lastInputMsPlusOne, clamped + 1L);"
                 Replace="_ = clamped;" />
+    <MutateFile Condition="'$(Control)' == 'f6_always_skip'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return false;" />
+    <MutateFile Condition="'$(Control)' == 'f6_always_save'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return true;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_unsaved'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return flushChanged || emptyBoxesDiscarded || flushFailed;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_flush'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return unsavedBefore || emptyBoxesDiscarded || flushFailed;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_discard'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return unsavedBefore || flushChanged || flushFailed;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_failed'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Replace="return unsavedBefore || flushChanged || emptyBoxesDiscarded;" />
   </Target>
 
 </Project>

@@ -19551,3 +19551,35 @@ Measured by `tools/PanelProof` Section 17 (linking the shipping `PagePlate.cs`, 
 ### 65.5 Limits (needs the screen)
 
 `Quill.exe` was not launched in this code-and-harness build. What is proved headlessly is the colour and contrast arithmetic across all papers and the sRGB sweeps, byte-identity of `PageTheme.MenuMark` to `main` across shell/accent/bar callers and a plate sweep, the exact pixel values of `BakePaneShadow` and `PaneShadowRect`, and source pins on the call sites, `0 x 0` `Canvas` shadow hosting, and panel-sized `Popup`. What requires the owner's maximized screen check: seeing the live `Image.NineGrid` shadow strength and offset on Plain White and tinted papers (if a floating window is dragged partly outside the main window, its in-tree shadow clips cleanly at `CanvasArea`'s edge), seeing the `#000000` pane with its `PaneRule` hairline and no shadow on an OLED black page, and confirming smooth panning frame rate with floating panels and canvas panes open.
+
+## 66 Speed round 2, step 2: F6 — a page switch takes one save, not three, and none when nothing changed (branch `ag/speed2b`)
+
+### 66.1 Owner answers (binding)
+
+- **2026-12-14:** "the page switch pause is the next speed job."
+- **2026-11-30:**
+  - `"'Continue where I left off' and the recent-pages list may be a few seconds behind;"`
+  - `"a panned or zoomed view may be saved only at the next edit, page switch or close;"`
+  - `"notes and ink are never saved later than the 10 s cap."`
+
+### 66.2 What changed
+
+1. **Pure decision `PageLeaveSavePolicy.NeedsSave` (`src/Quill/Services/DataSafety.cs:163-173`).** Placed next to `AutosavePolicy` with no WinUI dependency:
+   - `NeedsSave(unsavedBefore, flushChanged, emptyBoxesDiscarded = false, flushFailed = false)` returns `true` whenever any of the four inputs is `true`, and `false` only when all four are `false`.
+2. **Text-flush change tracking (`src/Quill/Controls/InkSurface.cs:1168-1220`).** `InkSurface.FlushTexts(bool releasing)` resets `LastFlushChanged = false` at entry and sets `LastFlushChanged = true` whenever `toStore != null && !string.Equals(model.Rtf, toStore, StringComparison.Ordinal)` before writing `model.Rtf = toStore`. This catches live text edits, format-bar changes that do not fire `TextChanged`, releasing trailing-paragraph trims (§56), and undo-to-baseline restores (§59.41), even if an earlier autosave already cleared pending state.
+3. **Content-change vs navigation-only scheduling (`src/Quill/MainWindow.xaml.cs:115, 2439-2465, 2580-2581`).**
+   - `ScheduleSave()` forwards to `ScheduleSave(navigationOnly: false)` and sets `_hasContentChange = true` alongside `_pendingSinceTs ??= now` and `_lastChangeTs = now`. Every edit path in the app (strokes, text, tables, equations, layers, objects, page settings, `HasPaint`, recordings, tree edits, imports, merges, comments) calls `ScheduleSave()` and therefore counts as unsaved before a page switch.
+   - Only the single merged post-load recents + `LastPageId` update inside `SwitchToPageInternal` calls `ScheduleSave(navigationOnly: true)`, which still arms `_saveTimer` under the 10 s cap and sets `_pendingSinceTs` (so `WM_ENDSESSION`, window close, and the next autosave or edit-switch persist recents, `LastPageId`, and any panned/zoomed view) without marking `_hasContentChange = true`. Rapid read-only page flips and multi-page exports therefore pay `0` synchronous departure saves.
+   - `SaveNow` clears `_pendingSinceTs = null` and `_hasContentChange = false` only AFTER `LibraryStore.Save(_library)` completes, so nothing on the new page is ever marked saved without being written.
+4. **Departure order and single post-load save in `MainWindow.SwitchToPageInternal` (`src/Quill/MainWindow.xaml.cs:5033-5076`).**
+   - **(a) Text and empty-box sweep first:** when `_curPage != null`, snapshots `unsavedBefore = _hasContentChange`, runs `Surface.DiscardEmptyBoxesOnRelease()` (wrapped so a failure cannot abort the switch), and runs the guarded releasing text flush `TryFlushSurfaceTexts("page switch", releasing: true, notify: false)` via `TextFlushSafety.TryFlush` (leaving any armed "Leave anyway" departure token intact for the single `NotifyTextFlushOutcome` call that follows).
+   - **(b) Decide:** calls `PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk)`. If `true`, runs `SaveNow(releasing: true)` as before (running `LibraryStore.Save` with repairs and `SyncLog.OnSaved`, spending any "Leave anyway" token or reporting flush/storage problems once). If `false`, skips `SaveNow(releasing: true)` and calls `NotifyTextFlushOutcome(_curPage.Id, flushOk, allowNotice: true)` directly so any prior hold on that page releases cleanly. Then `_textFlushNotice.ClearDepartureTokens()` runs before switching `_curPage`.
+   - **(c) Load, paint, and one merged post-load `ScheduleSave`:** `Surface.LoadPage(page)` still runs `EndOilGesture(GestureEnd.PageSwitch)` (committing any live wet oil stroke and raising `ContentChanged` -> `ScheduleSave()`) and `OpenPaintForPage(page)` (`_paint?.FlushBlocking()`, preserving paint tile persistence unchanged). After `Surface.LoadPage(page)`, `LibraryStore.RecordRecent` (when `_uiReady`) and `_library.LastPageId = page.Id` (when changed) merge into a single `ScheduleSave(navigationOnly: true)`.
+
+### 66.3 Proof, mutants and limits
+
+- **Unit checks & simulations:** `tools/AutosaveQuietProof` (`57` checks, `0` failed) and `tools/DataSafetyProof` (`1,197` checks, `0` failed; `79` whole-member pins + `18` fragment pins; isolation verified) cover every single-input flip and the exhaustive 16-row truth table of `PageLeaveSavePolicy.NeedsSave`, plus multi-page-switch simulations and source pins. `tools/PasteProof` (`361` checks, `0` failed) pins the empty-box release discard in both `SaveNow` and `SwitchToPageInternal`.
+- **Mutants (all 12 compiled and killed):**
+  - `DataSafety.cs` controls (killed in both `AutosaveQuietProof` and `DataSafetyProof`): `f6_always_skip` (`8` / `6`), `f6_always_save` (`5` / `3`), `f6_ignore_unsaved` (`4` / `3`), `f6_ignore_flush` (`4` / `3`), `f6_ignore_discard` (`3` / `2`), `f6_ignore_failed` (`3` / `2`).
+  - `AutosaveQuietProof` wiring controls: `w_f6_decide_before_flush` (`1`), `w_f6_drop_postload_save` (`2`), `w_f6_not_releasing` (`1`), `w_f6_drop_discard` (`1`), `w_f6_flush_no_flag` (`1`), `w_f6_schedule_before_load` (`1`).
+- **Limits:** headless verification only (`Quill.exe` never launched); save cost itself when a page WAS edited remains the full library serialisation cost (F7); source pins verify code structure rather than live WinUI event dispatch.

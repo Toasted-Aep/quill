@@ -109,6 +109,10 @@ public sealed partial class MainWindow : Window
     // waiting. ScheduleSave caps the debounce against it; SaveNow clears it.
     private long? _pendingSinceTs;
     private long? _lastChangeTs;
+    // Speed round 2, step 2 (F6): true when any non-navigation change is waiting
+    // to be saved. Set by every ordinary ScheduleSave() call (never cleared by a
+    // navigation-only ScheduleSave); cleared in SaveNow only after LibraryStore.Save.
+    private bool _hasContentChange;
     private SessionEndHook? _sessionEnd;
     private readonly TextFlushNoticePolicy _textFlushNotice = new();
     private readonly StatusLineQueue _statusQueue = new();
@@ -2432,11 +2436,14 @@ public sealed partial class MainWindow : Window
     // =======================================================================
     // Persistence / status
     // =======================================================================
-    private void ScheduleSave()
+    private void ScheduleSave() => ScheduleSave(navigationOnly: false);
+
+    private void ScheduleSave(bool navigationOnly)
     {
         // Before the library is adopted — and forever, if the load failed — the
         // model in memory is a placeholder; never let it queue a write.
         if (!_libraryReady) return;
+        if (!navigationOnly) _hasContentChange = true;
         // Settings are tiny and must not depend on the debounced multi-MB library
         // write landing: mirror them now, so closing, crashing or another instance
         // clobbering library.json cannot lose them. No-ops unless one changed.
@@ -2571,6 +2578,7 @@ public sealed partial class MainWindow : Window
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
             ok => flushOk = ok);
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+        _hasContentChange = false;
         // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
         // save shows ONLY the write error (never "Everything else was saved.") without counting the
         // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
@@ -5025,27 +5033,46 @@ public sealed partial class MainWindow : Window
     private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)
     {
         if (_leaveOrCloseDialogOpen) return false;
-        if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); ScheduleSave(); }
         bool pageChanged = !ReferenceEquals(_curPage, page);
-        // §56: LoadPage below tears every live text box down, so this flush is a
-        // RELEASING one - an edited box drops its trailing empty paragraphs past
-        // the first before SaveNow stores the page. (LoadPage's own rebuild
-        // cannot do it: by then _page is the NEW page and the old boxes have no
-        // model to write to.)
-        if (_curPage != null) SaveNow(releasing: true);
+        // §56 and speed round 2, step 2 (F6; owner rulings 2026-11-30, 2026-12-14):
+        // LoadPage below tears every live text box down, so (a) sweep empty boxes
+        // made this visit and run the guarded RELEASING text flush FIRST, before
+        // deciding whether the outgoing page needs a save; (b) ask
+        // PageLeaveSavePolicy.NeedsSave whether anything was unsaved before this
+        // switch, changed by the flush/sweep, or failed to flush. Only when true
+        // run the departure SaveNow(releasing: true); a plain look at another page
+        // costs 0 synchronous saves.
+        if (_curPage != null)
+        {
+            bool unsavedBefore = _hasContentChange;
+            int discarded = 0;
+            try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }
+            bool flushOk = TryFlushSurfaceTexts("page switch", releasing: true, notify: false);
+            bool flushChanged = Surface.LastFlushChanged;
+            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))
+                SaveNow(releasing: true);
+            else
+                NotifyTextFlushOutcome(_curPage.Id, flushOk, allowNotice: true);
+        }
         // Round 4c: the "Leave anyway" token (MarkPageTold) is good for THIS departure save only.
         _textFlushNotice.ClearDepartureTokens();
         _curNb = nb;
         _curSec = sec;
         _curPage = page;
-        if (_library.LastPageId != page.Id)
-        {
-            _library.LastPageId = page.Id;   // remembered for "Continue" at startup
-            ScheduleSave();
-        }
 
         EndContrastSession();   // a new page is never a continuation of the last one's edit
         Surface.LoadPage(page);
+        // (c) F6: merge the recent-pages and LastPageId saves into ONE debounced
+        // post-load ScheduleSave (navigation-only so rapid read-only flips cost 0
+        // synchronous departure saves; lands by autosave, edit-switch, or close).
+        bool navChanged = false;
+        if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); navChanged = true; }
+        if (_library.LastPageId != page.Id)
+        {
+            _library.LastPageId = page.Id;   // remembered for "Continue" at startup
+            navChanged = true;
+        }
+        if (navChanged) ScheduleSave(navigationOnly: true);
         // §paper-theme: the page that is now active carries its own ground and
         // the whole shell derives from it. Immediate - a page must never appear
         // for a frame wearing the previous page's chrome.

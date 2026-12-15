@@ -177,6 +177,22 @@ mainRaw = mainRaw.Replace("_saveTimer.Tick += (_, _) => OnSaveTimerTick();", "_s
 inkRaw = inkRaw.Replace("private void OnPointerWheel(object sender, PointerRoutedEventArgs e)\n    {\n        AutosavePolicy.NoteInput();", "private void OnPointerWheel(object sender, PointerRoutedEventArgs e)\n    {");
 #elif WIRING_w_no_dial_feed
 wheelRaw = wheelRaw.Replace("private void OnPressed(object sender, PointerRoutedEventArgs e)\n    {\n        if (!_on || e.Handled) return;\n        AutosavePolicy.NoteInput();", "private void OnPressed(object sender, PointerRoutedEventArgs e)\n    {\n        if (!_on || e.Handled) return;");
+#elif WIRING_w_f6_decide_before_flush
+mainRaw = mainRaw.Replace(
+    "bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            bool flushChanged = Surface.LastFlushChanged;\n            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))",
+    "bool needs = PageLeaveSavePolicy.NeedsSave(unsavedBefore, false, discarded > 0, false);\n            bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            if (needs)");
+#elif WIRING_w_f6_drop_postload_save
+mainRaw = mainRaw.Replace("if (navChanged) ScheduleSave(navigationOnly: true);", "if (navChanged) { }");
+#elif WIRING_w_f6_not_releasing
+mainRaw = mainRaw.Replace(
+    "if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))\n                SaveNow(releasing: true);",
+    "if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))\n                SaveNow(releasing: false);");
+#elif WIRING_w_f6_drop_discard
+mainRaw = mainRaw.Replace("try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }", "discarded = 0;");
+#elif WIRING_w_f6_flush_no_flag
+inkRaw = inkRaw.Replace("LastFlushChanged = true;", "_ = toStore;");
+#elif WIRING_w_f6_schedule_before_load
+mainRaw = mainRaw.Replace("Surface.LoadPage(page);", "ScheduleSave();\n        Surface.LoadPage(page);");
 #endif
 
 int ov0 = mainRaw.IndexOf("    private void OnViewChanged()\n", StringComparison.Ordinal);
@@ -218,12 +234,16 @@ var tickPin = SourcePins.PinIn(mainCode, "private void OnSaveTimerTick()",
     "SaveNow();");
 Check("pin F5: OnSaveTimerTick asks AutosavePolicy.QuietDelay, re-arms when wait > 0, else calls SaveNow", tickPin.Ok, tickPin.Why);
 
-var schedPin = SourcePins.PinIn(mainCode, "private void ScheduleSave()",
+var schedFwdPin = mainRaw.Contains("private void ScheduleSave() => ScheduleSave(navigationOnly: false);");
+var schedPin = SourcePins.PinIn(mainCode, "private void ScheduleSave(bool navigationOnly)",
+    "if (!_libraryReady) return;",
+    "if (!navigationOnly) _hasContentChange = true;",
     "LibraryStore.PersistSettings(_library);",
     "_pendingSinceTs ??= now;",
     "_lastChangeTs = now;",
     "AutosavePolicy.NextDelay(");
-Check("pin F5: ScheduleSave records _pendingSinceTs and _lastChangeTs and arms NextDelay", schedPin.Ok, schedPin.Why);
+Check("pin F5+F6: ScheduleSave() forwards with navigationOnly: false; ScheduleSave(bool) sets _hasContentChange when !navigationOnly, records _pendingSinceTs/_lastChangeTs and arms NextDelay",
+      schedFwdPin && schedPin.Ok, schedPin.Why);
 
 Check("pin F5: InkSurface feeds AutosavePolicy.NoteInput() in all 6 canvas pointer/wheel/manip handlers",
       SourcePins.PinIn(inkCode, "private void OnPointerPressed(object sender, PointerRoutedEventArgs e)", "AutosavePolicy.NoteInput();").Ok &&
@@ -244,6 +264,149 @@ Check("pin F5: ToolWheel feeds AutosavePolicy.NoteInput() in OnPressed, OnMoved,
 
 Check("pin F5: NoteInputAt mentions no timer or heap allocation",
       SourcePins.AbsentIn(safetyCode, "public static void NoteInputAt(long nowMs)", "new", "Timer", "Dispatcher").Ok);
+
+// ---------------------------------------------------------------------------
+// 4. Speed round 2, step 2 (F6): PageLeaveSavePolicy unit checks + simulations + pins
+// ---------------------------------------------------------------------------
+Check("f6 policy: plain look (all false) skips departure save",
+      !PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: false));
+Check("f6 policy: unsavedBefore alone flips NeedsSave to true",
+      PageLeaveSavePolicy.NeedsSave(unsavedBefore: true, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: false));
+Check("f6 policy: flushChanged alone flips NeedsSave to true",
+      PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: true, emptyBoxesDiscarded: false, flushFailed: false));
+Check("f6 policy: emptyBoxesDiscarded alone flips NeedsSave to true",
+      PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: true, flushFailed: false));
+Check("f6 policy: flushFailed alone flips NeedsSave to true",
+      PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: true));
+Check("f6 policy: 2-arg defaults behave identically",
+      !PageLeaveSavePolicy.NeedsSave(false, false) &&
+      PageLeaveSavePolicy.NeedsSave(true, false) &&
+      PageLeaveSavePolicy.NeedsSave(false, true) &&
+      PageLeaveSavePolicy.NeedsSave(true, true));
+bool all16Ok = true;
+for (int mask = 0; mask < 16; mask++)
+{
+    bool u = (mask & 1) != 0, f = (mask & 2) != 0, e = (mask & 4) != 0, x = (mask & 8) != 0;
+    if (PageLeaveSavePolicy.NeedsSave(u, f, e, x) != (mask != 0)) all16Ok = false;
+}
+Check("f6 policy: exhaustive 16-row truth table matches (unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed)", all16Ok);
+
+// State-machine simulation of SwitchToPageInternal + ScheduleSave + Autosave
+{
+    bool hasContentChange = false;
+    long? pendingSince = null, lastChange = null, due = null;
+    int departureSaves = 0, autosaves = 0;
+
+    void SimSchedule(long t, bool navigationOnly)
+    {
+        if (!navigationOnly) hasContentChange = true;
+        pendingSince ??= t;
+        lastChange = t;
+        due = t + (long)AutosavePolicy.NextDelay(TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(t - pendingSince.Value)).TotalMilliseconds;
+    }
+    void SimSaveNow()
+    {
+        pendingSince = null;
+        lastChange = null;
+        hasContentChange = false;
+        due = null;
+    }
+    void SimSwitch(long t, bool flushChanged = false, bool emptyDiscarded = false, bool flushFailed = false)
+    {
+        bool unsavedBefore = hasContentChange;
+        if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, emptyDiscarded, flushFailed))
+        {
+            departureSaves++;
+            SimSaveNow();
+        }
+        SimSchedule(t, navigationOnly: true);
+    }
+    void AdvanceTo(long targetT)
+    {
+        while (due != null && due.Value <= targetT)
+        {
+            long tick = due.Value;
+            var wait = AutosavePolicy.QuietDelay(tick, null, pendingSince!.Value, 1500, lastChange);
+            if (wait > TimeSpan.Zero) due = tick + (long)wait.TotalMilliseconds;
+            else { autosaves++; SimSaveNow(); }
+        }
+    }
+
+    // Rapid clean flips (A -> B -> C -> D at 500 ms spacing): 0 departure saves, 1 debounced autosave
+    SimSwitch(0);
+    AdvanceTo(500); SimSwitch(500);
+    AdvanceTo(1000); SimSwitch(1000);
+    AdvanceTo(5000);
+    Check("f6 sim (rapid clean flips): 0 departure saves across 3 switches, 1 merged debounced save after settling",
+          departureSaves == 0 && autosaves == 1 && pendingSince == null && !hasContentChange,
+          $"dep={departureSaves} auto={autosaves}");
+
+    // Edit on page, switch, then clean switch: 1 departure save, then 0 departure saves
+    departureSaves = 0; autosaves = 0;
+    SimSchedule(6000, navigationOnly: false);
+    AdvanceTo(6400); SimSwitch(6400);
+    AdvanceTo(6800); SimSwitch(6800);
+    AdvanceTo(10000);
+    Check("f6 sim (edit then two switches): 1 departure save on leaving edited page, 0 on leaving clean page, 1 debounced save for nav",
+          departureSaves == 1 && autosaves == 1 && pendingSince == null && !hasContentChange,
+          $"dep={departureSaves} auto={autosaves}");
+
+    // Clean page with live text flush change, empty-box sweep, or failed flush: each forces 1 departure save
+    departureSaves = 0; autosaves = 0;
+    SimSwitch(11000, flushChanged: true); AdvanceTo(13000);
+    SimSwitch(14000, emptyDiscarded: true); AdvanceTo(16000);
+    SimSwitch(17000, flushFailed: true); AdvanceTo(20000);
+    Check("f6 sim (flushChanged / emptyDiscarded / flushFailed on clean page): each triggers 1 departure save",
+          departureSaves == 3 && !hasContentChange && pendingSince == null,
+          $"dep={departureSaves}");
+}
+
+// F6 source pins on MainWindow.SwitchToPageInternal, SaveNow, ScheduleSave, InkSurface.FlushTexts & LoadPage
+var swBody = SourcePins.Member(mainCode, "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)");
+int IndexSw(string needle) => swBody?.IndexOf(SourcePins.Squash(needle), StringComparison.Ordinal) ?? -1;
+int iDiscard = IndexSw("Surface.DiscardEmptyBoxesOnRelease()");
+int iFlush = IndexSw("TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false)");
+int iFlushChanged = IndexSw("Surface.LastFlushChanged");
+int iDecide = IndexSw("PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk)");
+int iSave = IndexSw("SaveNow(releasing: true);");
+int iClearTok = IndexSw("_textFlushNotice.ClearDepartureTokens();");
+int iLoad = IndexSw("Surface.LoadPage(page);");
+int iRecent = IndexSw("LibraryStore.RecordRecent(_library, nb, sec, page);");
+int iLastId = IndexSw("_library.LastPageId = page.Id;");
+int iPostSched = IndexSw("ScheduleSave(navigationOnly: true);");
+
+Check("pin F6: SwitchToPageInternal runs empty-box sweep and releasing text flush BEFORE PageLeaveSavePolicy.NeedsSave, then SaveNow(releasing: true) before ClearDepartureTokens and LoadPage",
+      swBody != null &&
+      iDiscard > 0 && iFlush > iDiscard && iFlushChanged > iFlush && iDecide > iFlushChanged &&
+      iSave > iDecide && iClearTok > iSave && iLoad > iClearTok,
+      $"discard={iDiscard} flush={iFlush} changed={iFlushChanged} decide={iDecide} save={iSave} tok={iClearTok} load={iLoad}");
+
+string swBeforeLoad = swBody != null && iLoad > 0 ? swBody.Substring(0, iLoad) : "";
+string swAfterLoad = swBody != null && iLoad > 0 ? swBody.Substring(iLoad) : "";
+int schedBeforeLoadCount = SourcePins.Count(swBeforeLoad, "ScheduleSave(");
+int schedAfterLoadCount = SourcePins.Count(swAfterLoad, "ScheduleSave(");
+Check("pin F6: SwitchToPageInternal has 0 ScheduleSave calls before LoadPage and exactly 1 merged ScheduleSave(navigationOnly: true) after LoadPage (after RecordRecent and LastPageId)",
+      swBody != null &&
+      schedBeforeLoadCount == 0 && schedAfterLoadCount == 1 &&
+      iRecent > iLoad && iLastId > iLoad && iPostSched > iRecent && iPostSched > iLastId,
+      $"before={schedBeforeLoadCount} after={schedAfterLoadCount} recent={iRecent} lastId={iLastId} sched={iPostSched}");
+
+Check("pin F6: navigationOnly: true appears in MainWindow.xaml.cs only once (the post-load recents+LastPageId call); SaveNow clears _hasContentChange only after LibraryStore.Save",
+      SourcePins.Count(mainCode, "navigationOnly: true") == 1 &&
+      SourcePins.PinIn(mainCode, "private void SaveNow(bool releasing = false, bool allowNotice = true)",
+          "() => LibraryStore.Save(_library),",
+          "_pendingSinceTs = null;",
+          "_hasContentChange = false;").Ok);
+
+Check("pin F6: InkSurface.FlushTexts resets LastFlushChanged at entry and sets LastFlushChanged = true when stored RTF changes; LoadPage still runs EndOilGesture and OpenPaintForPage",
+      SourcePins.PinIn(inkCode, "public void FlushTexts(bool releasing)",
+          "LastFlushChanged = false;",
+          "if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))",
+          "LastFlushChanged = true;",
+          "model.Rtf = toStore;").Ok &&
+      SourcePins.PinIn(inkCode, "public void LoadPage(NotePage page)",
+          "EndOilGesture(GestureEnd.PageSwitch);",
+          "OpenPaintForPage(page);").Ok);
 
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? $"ALL {checks} CHECKS PASSED" : $"{failures} OF {checks} CHECK(S) FAILED");

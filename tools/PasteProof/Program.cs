@@ -2425,9 +2425,15 @@ Pin("(round 8, 59.61) a RELEASE (SaveNow(releasing: true): the window closing, a
     "if (releasing) { try { Surface.DiscardEmptyBoxesOnRelease(); } catch { } }",
     "() => Surface.FlushTexts(releasing),",
     "() => LibraryStore.Save(_library),");
-Check("D (round 8, 59.61) nothing but SaveNow calls the release discard, and SaveNow(releasing: true) is made by the window closing and the page switch only",
-      Count(mw, "DiscardEmptyBoxesOnRelease()") == 1 && Count(mw, "SaveNow(releasing: true") == 2,
+Check("D (round 8, 59.61; updated for speed2 step 2 F6) only SaveNow and SwitchToPageInternal call the release discard, and SaveNow(releasing: true) is made by the window closing and the page switch only",
+      Count(mw, "DiscardEmptyBoxesOnRelease()") == 2 && Count(mw, "SaveNow(releasing: true") == 2,
       $"{Count(mw, "DiscardEmptyBoxesOnRelease()")} calls, {Count(mw, "SaveNow(releasing: true")} releasing saves");
+Pin("(speed2 step 2 F6) SwitchToPageInternal runs the empty-box release discard BEFORE the releasing text flush and PageLeaveSavePolicy.NeedsSave, so empty boxes are swept even when the departure save is skipped",
+    mw, "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)",
+    "try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }",
+    "bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);",
+    "if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))",
+    "SaveNow(releasing: true);");
 Pin("(round 8, 59.61) a box's LostFocus still discards an empty box (a table cell never) - through the one DiscardEmptyTextBox a release shares",
     ink, "private void BuildTextUi(TextElement t)",
     "box.LostFocus += (_, _) =>",
