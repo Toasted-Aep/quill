@@ -179,7 +179,7 @@ inkRaw = inkRaw.Replace("private void OnPointerWheel(object sender, PointerRoute
 wheelRaw = wheelRaw.Replace("private void OnPressed(object sender, PointerRoutedEventArgs e)\n    {\n        if (!_on || e.Handled) return;\n        AutosavePolicy.NoteInput();", "private void OnPressed(object sender, PointerRoutedEventArgs e)\n    {\n        if (!_on || e.Handled) return;");
 #elif WIRING_w_f6_decide_before_flush
 mainRaw = mainRaw.Replace(
-    "bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            bool flushChanged = Surface.LastFlushChanged;\n            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))",
+    "bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            bool flushChanged = Surface.HasUnsavedFlushChange;\n            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))",
     "bool needs = PageLeaveSavePolicy.NeedsSave(unsavedBefore, false, discarded > 0, false);\n            bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            if (needs)");
 #elif WIRING_w_f6_drop_postload_save
 mainRaw = mainRaw.Replace("if (navChanged) ScheduleSave(navigationOnly: true);", "if (navChanged) { }");
@@ -190,9 +190,17 @@ mainRaw = mainRaw.Replace(
 #elif WIRING_w_f6_drop_discard
 mainRaw = mainRaw.Replace("try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }", "discarded = 0;");
 #elif WIRING_w_f6_flush_no_flag
-inkRaw = inkRaw.Replace("LastFlushChanged = true;", "_ = toStore;");
+inkRaw = inkRaw.Replace("if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))\n                        HasUnsavedFlushChange = true;", "_ = toStore;");
 #elif WIRING_w_f6_schedule_before_load
 mainRaw = mainRaw.Replace("Surface.LoadPage(page);", "ScheduleSave();\n        Surface.LoadPage(page);");
+#elif WIRING_w_f6_reset_latch_on_flush
+inkRaw = inkRaw.Replace("public void FlushTexts(bool releasing)\n    {\n        if (_page == null) return;", "public void FlushTexts(bool releasing)\n    {\n        HasUnsavedFlushChange = false;\n        if (_page == null) return;");
+#elif WIRING_w_f6_no_clear_latch
+mainRaw = mainRaw.Replace("        _hasContentChange = false;\n        Surface.ClearUnsavedFlushChange();", "        _hasContentChange = false;");
+#elif WIRING_w_f6_no_content_flag
+mainRaw = mainRaw.Replace("if (!navigationOnly) _hasContentChange = true;", "_ = navigationOnly;");
+#elif WIRING_w_f6_format_no_save
+mainRaw = mainRaw.Replace("if (s != null) { s.CharacterFormat.Bold = FormatEffect.Toggle; ScheduleSave(); }", "if (s != null) s.CharacterFormat.Bold = FormatEffect.Toggle;");
 #endif
 
 int ov0 = mainRaw.IndexOf("    private void OnViewChanged()\n", StringComparison.Ordinal);
@@ -361,12 +369,49 @@ Check("f6 policy: exhaustive 16-row truth table matches (unsavedBefore || flushC
           $"dep={departureSaves}");
 }
 
-// F6 source pins on MainWindow.SwitchToPageInternal, SaveNow, ScheduleSave, InkSurface.FlushTexts & LoadPage
+// Two-flush simulation of SwitchToPageUserAsync (GateLeaveCurrentPageAsync non-releasing flush
+// followed by SwitchToPageInternal releasing flush): proves HasUnsavedFlushChange latch survives
+// the second flush when model.Rtf was already updated by pass 1, and resets only after SaveNow.
+{
+    string modelRtf = @"{\rtf1 plain}";
+    bool hasUnsavedFlushChange = false;
+    int depSaves = 0;
+
+    void SimFlushBox(string toStore)
+    {
+        if (!string.Equals(modelRtf, toStore, StringComparison.Ordinal))
+            hasUnsavedFlushChange = true;
+        modelRtf = toStore;
+    }
+
+    // User switches via SwitchToPageUserAsync after an unscheduled RichEditBox format edit:
+    // Pass 1 (GateLeaveCurrentPageAsync): FlushTexts(releasing: false) writes modelRtf and latches true.
+    SimFlushBox(@"{\rtf1\b bold}");
+    bool latchedAfterGate = hasUnsavedFlushChange;
+    // Pass 2 (SwitchToPageInternal): FlushTexts(releasing: true) sees modelRtf == toStore.
+    SimFlushBox(@"{\rtf1\b bold}");
+    bool latchedAtDeparture = hasUnsavedFlushChange;
+    if (PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: hasUnsavedFlushChange, emptyBoxesDiscarded: false, flushFailed: false))
+    {
+        depSaves++;
+        hasUnsavedFlushChange = false;   // SaveNow -> ClearUnsavedFlushChange()
+    }
+    // Next switch with no edits: latch is clear, 0 departure saves.
+    SimFlushBox(@"{\rtf1\b bold}");
+    if (PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: hasUnsavedFlushChange, emptyBoxesDiscarded: false, flushFailed: false))
+        depSaves++;
+
+    Check("f6 sim (two-flush gate + departure): latch set by GateLeaveCurrentPageAsync survives SwitchToPageInternal's second flush, triggers 1 departure save, and clears only on SaveNow",
+          latchedAfterGate && latchedAtDeparture && depSaves == 1 && !hasUnsavedFlushChange,
+          $"gate={latchedAfterGate} dep={latchedAtDeparture} saves={depSaves}");
+}
+
+// F6 source pins on MainWindow.SwitchToPageInternal, SaveNow, ScheduleSave, Format Bar handlers, InkSurface.FlushTexts & LoadPage
 var swBody = SourcePins.Member(mainCode, "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)");
 int IndexSw(string needle) => swBody?.IndexOf(SourcePins.Squash(needle), StringComparison.Ordinal) ?? -1;
 int iDiscard = IndexSw("Surface.DiscardEmptyBoxesOnRelease()");
 int iFlush = IndexSw("TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false)");
-int iFlushChanged = IndexSw("Surface.LastFlushChanged");
+int iFlushChanged = IndexSw("Surface.HasUnsavedFlushChange");
 int iDecide = IndexSw("PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk)");
 int iSave = IndexSw("SaveNow(releasing: true);");
 int iClearTok = IndexSw("_textFlushNotice.ClearDepartureTokens();");
@@ -391,22 +436,66 @@ Check("pin F6: SwitchToPageInternal has 0 ScheduleSave calls before LoadPage and
       iRecent > iLoad && iLastId > iLoad && iPostSched > iRecent && iPostSched > iLastId,
       $"before={schedBeforeLoadCount} after={schedAfterLoadCount} recent={iRecent} lastId={iLastId} sched={iPostSched}");
 
-Check("pin F6: navigationOnly: true appears in MainWindow.xaml.cs only once (the post-load recents+LastPageId call); SaveNow clears _hasContentChange only after LibraryStore.Save",
+Check("pin F6: navigationOnly: true appears in MainWindow.xaml.cs only once (the post-load recents+LastPageId call); SaveNow clears _hasContentChange and Surface.ClearUnsavedFlushChange() only after LibraryStore.Save",
       SourcePins.Count(mainCode, "navigationOnly: true") == 1 &&
       SourcePins.PinIn(mainCode, "private void SaveNow(bool releasing = false, bool allowNotice = true)",
           "() => LibraryStore.Save(_library),",
           "_pendingSinceTs = null;",
-          "_hasContentChange = false;").Ok);
+          "_hasContentChange = false;",
+          "Surface.ClearUnsavedFlushChange();").Ok);
 
-Check("pin F6: InkSurface.FlushTexts resets LastFlushChanged at entry and sets LastFlushChanged = true when stored RTF changes; LoadPage still runs EndOilGesture and OpenPaintForPage",
+Check("pin F6: InkSurface.FlushTexts latches HasUnsavedFlushChange = true without resetting it at entry, ClearUnsavedFlushChange is the single false assignment, DiscardEmptyBoxesOnRelease latches when discarding, and LoadPage runs EndOilGesture + OpenPaintForPage",
+      !inkCode.Contains("LastFlushChanged", StringComparison.Ordinal) &&
+      SourcePins.AbsentIn(inkCode, "public void FlushTexts(bool releasing)", "HasUnsavedFlushChange = false", "ClearUnsavedFlushChange").Ok &&
+      SourcePins.Count(inkCode, "HasUnsavedFlushChange = false;") == 1 &&
+      inkCode.Contains(SourcePins.Squash("public void ClearUnsavedFlushChange() => HasUnsavedFlushChange = false;"), StringComparison.Ordinal) &&
       SourcePins.PinIn(inkCode, "public void FlushTexts(bool releasing)",
-          "LastFlushChanged = false;",
           "if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))",
-          "LastFlushChanged = true;",
+          "HasUnsavedFlushChange = true;",
           "model.Rtf = toStore;").Ok &&
+      SourcePins.PinIn(inkCode, "public int DiscardEmptyBoxesOnRelease()",
+          "if (discarded > 0) HasUnsavedFlushChange = true;",
+          "return discarded;").Ok &&
       SourcePins.PinIn(inkCode, "public void LoadPage(NotePage page)",
           "EndOilGesture(GestureEnd.PageSwitch);",
           "OpenPaintForPage(page);").Ok);
+
+string[] formatSigs =
+{
+    "private void FormatBold_Click(object sender, RoutedEventArgs e)",
+    "private void FormatItalic_Click(object sender, RoutedEventArgs e)",
+    "private void FormatUnderline_Click(object sender, RoutedEventArgs e)",
+    "private void FormatStrike_Click(object sender, RoutedEventArgs e)",
+    "private void FormatSuper_Click(object sender, RoutedEventArgs e)",
+    "private void FormatSub_Click(object sender, RoutedEventArgs e)",
+    "private void TextColorPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)",
+    "private void HighlightPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)",
+    "private void ClearHighlight_Click(object sender, RoutedEventArgs e)",
+    "private void FormatBullets_Click(object sender, RoutedEventArgs e)",
+    "private void FormatIndent_Click(object sender, RoutedEventArgs e)",
+    "private void FormatOutdent_Click(object sender, RoutedEventArgs e)",
+    "private void FormatChecklist_Click(object sender, RoutedEventArgs e)",
+    "private async void FormatLink_Click(object sender, RoutedEventArgs e)",
+    "private void SetAlignment(ParagraphAlignment alignment)",
+    "private void FontCombo_Changed(object sender, SelectionChangedEventArgs e)",
+    "private void ApplyFontSize(float size)",
+    "private void StyleCombo_Changed(object sender, SelectionChangedEventArgs e)",
+    "private void StyleChip_Click(object sender, RoutedEventArgs e)",
+    "private void SetSelectionFont(string font)",
+    "private void SetSelectionSize(string sizeStr)",
+};
+var missingFormatSched = formatSigs.Where(sig => !SourcePins.PinIn(mainCode, sig, "ScheduleSave();").Ok).ToList();
+Check("pin F6: all 21 Format Bar and selection-format handlers in MainWindow schedule save, and InkSurface raises text content change on URL linkify, Ctrl format shortcuts and flyout/blur diffs",
+      missingFormatSched.Count == 0 &&
+      SourcePins.PinIn(inkCode, "private static bool LinkifyBox(RichEditBox box)",
+          "range.Link =",
+          "linked = true;",
+          "return linked;").Ok &&
+      SourcePins.PinIn(inkCode, "private void BuildTextUi(TextElement t)",
+          "box.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(",
+          "if (LinkifyBox(box)) RaiseTextContentChanged();",
+          "NoteBoxChangedSinceReach(t.Id, box, t.Rtf);").Ok,
+      missingFormatSched.Count == 0 ? "21/21 format handlers + LinkifyBox/KeyDown/NoteBoxChangedSinceReach" : "missing: " + string.Join(", ", missingFormatSched));
 
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? $"ALL {checks} CHECKS PASSED" : $"{failures} OF {checks} CHECK(S) FAILED");

@@ -32,8 +32,12 @@
          w_f6_drop_postload_save  - SwitchToPageInternal drops the post-load ScheduleSave(navigationOnly: true)
          w_f6_not_releasing       - SwitchToPageInternal calls SaveNow(releasing: false) instead of releasing: true
          w_f6_drop_discard        - SwitchToPageInternal drops Surface.DiscardEmptyBoxesOnRelease()
-         w_f6_flush_no_flag       - InkSurface.FlushTexts stops setting LastFlushChanged = true
+         w_f6_flush_no_flag       - InkSurface.FlushTexts stops latching HasUnsavedFlushChange = true
          w_f6_schedule_before_load - SwitchToPageInternal calls ScheduleSave before Surface.LoadPage(page)
+         w_f6_reset_latch_on_flush - InkSurface.FlushTexts resets HasUnsavedFlushChange = false at entry (two-flush wipeout bug)
+         w_f6_no_clear_latch      - MainWindow.SaveNow forgets to call Surface.ClearUnsavedFlushChange() after saving
+         w_f6_no_content_flag     - MainWindow.ScheduleSave(bool) forgets to set _hasContentChange = true when !navigationOnly
+         w_f6_format_no_save      - MainWindow.FormatBold_Click omits ScheduleSave()
   -->
 
   <PropertyGroup>

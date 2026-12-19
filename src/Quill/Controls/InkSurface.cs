@@ -1162,14 +1162,18 @@ public sealed class InkSurface : UserControl
     /// flush behaves exactly as §50 left it.</summary>
     private Guid? _lastFailedFlushBoxId;
 
-    /// <summary>Speed round 2, step 2 (F6): true when the most recent
-    /// releasing or ordinary text flush wrote a changed RTF string into any
-    /// text element on the page. Reset at the start of every call.</summary>
-    public bool LastFlushChanged { get; private set; }
+    /// <summary>Speed round 2, step 2 (F6): latched true whenever any
+    /// ordinary or releasing text flush writes a changed RTF string into a
+    /// text element, or a release sweep discards an empty box made this visit.
+    /// Cleared only by <see cref="ClearUnsavedFlushChange"/> after
+    /// <c>LibraryStore.Save</c>, so an earlier gate or in-page flush cannot
+    /// hide an edit from the departure save check that follows.</summary>
+    public bool HasUnsavedFlushChange { get; private set; }
+
+    public void ClearUnsavedFlushChange() => HasUnsavedFlushChange = false;
 
     public void FlushTexts(bool releasing)
     {
-        LastFlushChanged = false;
         if (_page == null) return;
         var page = _page;
         _lastFailedFlushBoxId = null;
@@ -1214,7 +1218,7 @@ public sealed class InkSurface : UserControl
                 if (toStore != null)
                 {
                     if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))
-                        LastFlushChanged = true;
+                        HasUnsavedFlushChange = true;
                     model.Rtf = toStore;
                 }
             }
@@ -10801,6 +10805,7 @@ public sealed class InkSurface : UserControl
             }
             catch { }
         }
+        if (discarded > 0) HasUnsavedFlushChange = true;
         return discarded;
     }
 
@@ -10856,20 +10861,46 @@ public sealed class InkSurface : UserControl
         System.Text.RegularExpressions.RegexOptions.Compiled);
 
     // Turns bare URLs into real, Ctrl+Click-able links (#20-batch3).
-    private static void LinkifyBox(RichEditBox box)
+    private static bool LinkifyBox(RichEditBox box)
     {
+        bool linked = false;
         try
         {
             box.Document.GetText(TextGetOptions.None, out string plain);
-            if (plain.Length < 4) return;
+            if (plain.Length < 4) return false;
             foreach (System.Text.RegularExpressions.Match m in UrlRx.Matches(plain))
             {
                 var range = box.Document.GetRange(m.Index, m.Index + m.Length);
                 if (!string.IsNullOrEmpty(range.Link)) continue;
                 string url = m.Value.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                     ? m.Value : "https://" + m.Value;
-                try { range.Link = "\"" + url + "\""; } catch { }
+                try { range.Link = "\"" + url + "\""; linked = true; } catch { }
             }
+        }
+        catch { }
+        return linked;
+    }
+
+    private void RaiseTextContentChanged()
+    {
+        _inkCacheTextOnly = true;
+        try { ContentChanged?.Invoke(); } finally { _inkCacheTextOnly = false; }
+    }
+
+    private void NoteBoxChangedSinceReach(Guid id, RichEditBox box, string? storedRtf)
+    {
+        try
+        {
+            if (!_textReached.TryGetValue(id, out string? baseline) || baseline == null) return;
+            box.Document.GetText(TextGetOptions.FormatRtf, out string live);
+            string stored = storedRtf ?? "";
+            bool changedFromBaseline = !string.Equals(live, baseline, StringComparison.Ordinal) &&
+                                       !string.Equals(live, stored, StringComparison.Ordinal);
+            bool undoneAfterAutosave = string.Equals(live, baseline, StringComparison.Ordinal) &&
+                                       _textStoredBeforeEdit.ContainsKey(id) &&
+                                       !string.Equals(live, stored, StringComparison.Ordinal);
+            if (changedFromBaseline || undoneAfterAutosave)
+                RaiseTextContentChanged();
         }
         catch { }
     }
@@ -11313,6 +11344,7 @@ public sealed class InkSurface : UserControl
             container.RenderTransform = new RotateTransform { Angle = t.Rotation };
         }
 
+        bool flyoutHooked = false;
         box.GotFocus += (_, _) =>
         {
             // §50: THE MOMENT THIS BOX WAS REACHED. Every edit path in the app
@@ -11324,6 +11356,12 @@ public sealed class InkSurface : UserControl
             // click that changed nothing.
             TableOps.ClearStaleTextSelectionOnFocus(_selTexts, t);
             NoteTextReached(t.Id, box);
+            if (!flyoutHooked)
+            {
+                flyoutHooked = true;
+                if (box.SelectionFlyout != null) box.SelectionFlyout.Closed += (_, _) => NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
+                if (box.ContextFlyout != null) box.ContextFlyout.Closed += (_, _) => NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
+            }
             ActiveTextBox = box;
             LastTextBox = box;
             ActiveTextChanged?.Invoke(box);
@@ -11332,6 +11370,28 @@ public sealed class InkSurface : UserControl
         // is the one owner of a paste into a focused box.
         box.Paste += (_, e) => TextBoxPasting?.Invoke(box, e);
         box.AddHandler(UIElement.DropEvent, new DragEventHandler((_, _) => NoteTextTouched(t.Id)), true);
+        box.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, ke) =>
+        {
+            if (restoringColours) return;
+            var down = Windows.UI.Core.CoreVirtualKeyStates.Down;
+            bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control) & down) == down;
+            bool alt = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu) & down) == down;
+            if (!ctrl || alt) return;
+            switch (ke.Key)
+            {
+                case Windows.System.VirtualKey.B:
+                case Windows.System.VirtualKey.I:
+                case Windows.System.VirtualKey.U:
+                case Windows.System.VirtualKey.E:
+                case Windows.System.VirtualKey.L:
+                case Windows.System.VirtualKey.R:
+                case Windows.System.VirtualKey.J:
+                case Windows.System.VirtualKey.Z:
+                case Windows.System.VirtualKey.Y:
+                    RaiseTextContentChanged();
+                    break;
+            }
+        }), true);
         box.TextChanged += (_, _) =>
         {
             if (!restoringColours && t.TableId != null && string.IsNullOrEmpty(t.Rtf))
@@ -11392,7 +11452,8 @@ public sealed class InkSurface : UserControl
             dots.Visibility = Visibility.Collapsed;
             rotate.Visibility = Visibility.Collapsed;
             rGrip.Visibility = Visibility.Collapsed;
-            LinkifyBox(box);   // bare URLs become real links on commit (#20-batch3)
+            if (LinkifyBox(box)) RaiseTextContentChanged();   // bare URLs become real links on commit (#20-batch3)
+            NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
             // release active status once focus has truly left, so the format
             // bar stops lingering (#19-batch3). Format-bar buttons don't steal
             // focus, so this only fires for real focus moves.

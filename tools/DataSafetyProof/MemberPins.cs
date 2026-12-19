@@ -106,6 +106,7 @@ internal static class MemberPins
             ok => flushOk = ok);
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
         _hasContentChange = false;
+        Surface.ClearUnsavedFlushChange();
         // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
         // save shows ONLY the write error (never "Everything else was saved.") without counting the
         // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
@@ -1525,7 +1526,6 @@ internal static class MemberPins
         new Pin("InkSurface.FlushTexts", "src/Quill/Controls/InkSurface.cs", "public void FlushTexts(bool releasing)", """
     public void FlushTexts(bool releasing)
     {
-        LastFlushChanged = false;
         if (_page == null) return;
         var page = _page;
         _lastFailedFlushBoxId = null;
@@ -1570,7 +1570,7 @@ internal static class MemberPins
                 if (toStore != null)
                 {
                     if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))
-                        LastFlushChanged = true;
+                        HasUnsavedFlushChange = true;
                     model.Rtf = toStore;
                 }
             }
@@ -1909,7 +1909,7 @@ internal static class MemberPins
             int discarded = 0;
             try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }
             bool flushOk = TryFlushSurfaceTexts("page switch", releasing: true, notify: false);
-            bool flushChanged = Surface.LastFlushChanged;
+            bool flushChanged = Surface.HasUnsavedFlushChange;
             if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))
                 SaveNow(releasing: true);
             else

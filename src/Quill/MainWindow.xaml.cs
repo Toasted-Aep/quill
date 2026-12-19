@@ -2579,6 +2579,7 @@ public sealed partial class MainWindow : Window
             ok => flushOk = ok);
         _pendingSinceTs = null;   // everything up to here is in the write that was just queued
         _hasContentChange = false;
+        Surface.ClearUnsavedFlushChange();
         // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
         // save shows ONLY the write error (never "Everything else was saved.") without counting the
         // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
@@ -5048,7 +5049,7 @@ public sealed partial class MainWindow : Window
             int discarded = 0;
             try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }
             bool flushOk = TryFlushSurfaceTexts("page switch", releasing: true, notify: false);
-            bool flushChanged = Surface.LastFlushChanged;
+            bool flushChanged = Surface.HasUnsavedFlushChange;
             if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))
                 SaveNow(releasing: true);
             else
@@ -10105,13 +10106,13 @@ public sealed partial class MainWindow : Window
     private void FormatBold_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Bold = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Bold = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     private void FormatItalic_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Italic = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Italic = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     private void FormatUnderline_Click(object sender, RoutedEventArgs e)
@@ -10121,24 +10122,25 @@ public sealed partial class MainWindow : Window
         s.CharacterFormat.Underline = s.CharacterFormat.Underline == UnderlineType.Single
             ? UnderlineType.None
             : UnderlineType.Single;
+        ScheduleSave();
     }
 
     private void FormatStrike_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Strikethrough = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Strikethrough = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     private void FormatSuper_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Superscript = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Superscript = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     private void FormatSub_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Subscript = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Subscript = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     /// <summary>True only while <see cref="TextColorFlyout_Opening"/> is pushing
@@ -10197,18 +10199,19 @@ public sealed partial class MainWindow : Window
         // never reached the canvas raster or either exporter.
         Surface.ClearActiveTextColour();
         s.CharacterFormat.ForegroundColor = args.NewColor;
+        ScheduleSave();
     }
 
     private void HighlightPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
         var s = Surface.ActiveTextBox?.Document.Selection;
-        if (s != null) s.CharacterFormat.BackgroundColor = args.NewColor;
+        if (s != null) { s.CharacterFormat.BackgroundColor = args.NewColor; ScheduleSave(); }
     }
 
     private void ClearHighlight_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.BackgroundColor = Colors.Transparent;
+        if (s != null) { s.CharacterFormat.BackgroundColor = Colors.Transparent; ScheduleSave(); }
     }
 
     private void FormatBullets_Click(object sender, RoutedEventArgs e)
@@ -10217,6 +10220,7 @@ public sealed partial class MainWindow : Window
         if (s == null) return;
         var pf = s.ParagraphFormat;
         pf.ListType = pf.ListType == MarkerType.Bullet ? MarkerType.None : MarkerType.Bullet;
+        ScheduleSave();
     }
 
     private void FormatIndent_Click(object sender, RoutedEventArgs e)
@@ -10227,6 +10231,7 @@ public sealed partial class MainWindow : Window
         {
             var pf = s.ParagraphFormat;
             pf.SetIndents(pf.FirstLineIndent, pf.LeftIndent + 24, pf.RightIndent);
+            ScheduleSave();
         }
         catch { }
     }
@@ -10239,6 +10244,7 @@ public sealed partial class MainWindow : Window
         {
             var pf = s.ParagraphFormat;
             pf.SetIndents(pf.FirstLineIndent, Math.Max(0, pf.LeftIndent - 24), pf.RightIndent);
+            ScheduleSave();
         }
         catch { }
     }
@@ -10261,6 +10267,7 @@ public sealed partial class MainWindow : Window
             else if (body.StartsWith("☑ ")) next = body.Substring(2);
             else next = "☐ " + body;
             para.SetText(TextSetOptions.None, next + tail);
+            ScheduleSave();
         }
         catch { ShowProblem("Couldn't update the checklist here."); }
         box.Focus(FocusState.Programmatic);
@@ -10282,6 +10289,7 @@ public sealed partial class MainWindow : Window
         if (!url.Contains("://")) url = "https://" + url;
         try { sel.Link = "\"" + url + "\""; }
         catch { ShowProblem("Couldn't add that link."); return; }
+        ScheduleSave();
         box.Focus(FocusState.Programmatic);
         ShowStatus("Link added. Ctrl+click it to open.");
     }
@@ -10296,7 +10304,7 @@ public sealed partial class MainWindow : Window
     private void SetAlignment(ParagraphAlignment alignment)
     {
         var s = Sel();
-        if (s != null) s.ParagraphFormat.Alignment = alignment;
+        if (s != null) { s.ParagraphFormat.Alignment = alignment; ScheduleSave(); }
     }
 
     private void FontCombo_Changed(object sender, SelectionChangedEventArgs e)
@@ -10307,6 +10315,7 @@ public sealed partial class MainWindow : Window
         if (s != null)
         {
             s.CharacterFormat.Name = font;
+            ScheduleSave();
             Surface.ActiveTextBox?.Focus(FocusState.Programmatic);
         }
     }
@@ -10340,7 +10349,7 @@ public sealed partial class MainWindow : Window
         var box = Surface.ActiveTextBox;
         if (box != null)
         {
-            try { box.Document.Selection.CharacterFormat.Size = size; } catch { }
+            try { box.Document.Selection.CharacterFormat.Size = size; ScheduleSave(); } catch { }
             box.Focus(FocusState.Programmatic);
         }
     }
@@ -10444,6 +10453,7 @@ public sealed partial class MainWindow : Window
         cf.Weight = def.Weight;
         cf.Italic = def.Italic ? FormatEffect.On : FormatEffect.Off;
         if (def.Color is Color c) cf.ForegroundColor = c;
+        ScheduleSave();
         Surface.ActiveTextBox?.Focus(FocusState.Programmatic);
     }
 
@@ -10461,6 +10471,7 @@ public sealed partial class MainWindow : Window
             cf.Weight = def.Weight;
             cf.Italic = def.Italic ? FormatEffect.On : FormatEffect.Off;
             if (def.Color is Color c) cf.ForegroundColor = c;
+            ScheduleSave();
             Surface.ActiveTextBox?.Focus(FocusState.Programmatic);
         }
     }
@@ -12445,7 +12456,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private void SetSelectionFont(string font)
     {
         var s = Surface.ActiveTextBox?.Document.Selection;
-        if (s != null) { s.CharacterFormat.Name = font; Surface.ActiveTextBox?.Focus(FocusState.Programmatic); }
+        if (s != null) { s.CharacterFormat.Name = font; ScheduleSave(); Surface.ActiveTextBox?.Focus(FocusState.Programmatic); }
     }
 
     private void SetSelectionSize(string sizeStr)
@@ -12454,6 +12465,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (s != null && float.TryParse(sizeStr, out float v))
         {
             s.CharacterFormat.Size = v;
+            ScheduleSave();
             Surface.ActiveTextBox?.Focus(FocusState.Programmatic);
         }
     }
