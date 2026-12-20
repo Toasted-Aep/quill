@@ -14,8 +14,9 @@ namespace Quill.Controls;
 /// </summary>
 public static class GrainField
 {
+    /// <summary>Default field side in texels; a <see cref="GrainSpec"/> can ask for a bigger one (Res) so the
+    /// field repeats less often (it repeats every Res * TexelWorld world px).</summary>
     public const int Size = 512;
-    private const int Mask = Size - 1;
 
     private static readonly object Sync = new();
     private static readonly Dictionary<string, float[]> Fields = new();
@@ -37,6 +38,8 @@ public static class GrainField
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float At(float[] field, float texelWorld, float worldX, float worldY)
     {
+        int shift = System.Numerics.BitOperations.Log2((uint)field.Length) >> 1;
+        int Mask = (1 << shift) - 1;
         float u = worldX / texelWorld - 0.5f;
         float v = worldY / texelWorld - 0.5f;
         float fu = MathF.Floor(u);
@@ -47,10 +50,10 @@ public static class GrainField
         int y0 = (int)fv & Mask;
         int x1 = (x0 + 1) & Mask;
         int y1 = (y0 + 1) & Mask;
-        float a = field[(y0 << 9) | x0];
-        float b = field[(y0 << 9) | x1];
-        float c = field[(y1 << 9) | x0];
-        float d = field[(y1 << 9) | x1];
+        float a = field[(y0 << shift) | x0];
+        float b = field[(y0 << shift) | x1];
+        float c = field[(y1 << shift) | x0];
+        float d = field[(y1 << shift) | x1];
         return (a * (1f - tx) + b * tx) * (1f - ty) + (c * (1f - tx) + d * tx) * ty;
     }
 
@@ -67,7 +70,7 @@ public static class GrainField
             var made = new CanvasBitmap[3];
             for (int band = 0; band < 3; band++)
             {
-                var px = new byte[Size * Size * 4];
+                var px = new byte[field.Length * 4];
                 float lo = g.Lo[band], hi = g.Hi[band];
                 for (int i = 0; i < field.Length; i++)
                 {
@@ -76,7 +79,7 @@ public static class GrainField
                     int o = i * 4;
                     px[o] = v; px[o + 1] = v; px[o + 2] = v; px[o + 3] = v;
                 }
-                made[band] = CanvasBitmap.CreateFromBytes(dev, px, Size, Size,
+                made[band] = CanvasBitmap.CreateFromBytes(dev, px, g.Res, g.Res,
                     DirectXPixelFormat.B8G8R8A8UIntNormalized, 96f, CanvasAlphaMode.Premultiplied);
             }
             perDevice[key] = made;
@@ -89,11 +92,14 @@ public static class GrainField
     private static float[] Build(GrainSpec g)
     {
         uint seed = (uint)g.Seed * 0x9E3779B1u + 0x85EBCA6Bu;
-        var coarse = Lattice(16, seed ^ 0x1111u);
-        var medium = Lattice(64, seed ^ 0x2222u);
-        var fine = Lattice(256, seed ^ 0x3333u);
-        var warpX = Lattice(32, seed ^ 0x4444u);
-        var warpY = Lattice(32, seed ^ 0x5555u);
+        int Size = g.Res;
+        int sc = Size / 512;   // lattice cells scale with the field so feature sizes in texels stay the same
+        int cCoarse = 16 * sc, cMedium = 64 * sc, cFine = 256 * sc, cWarp = 32 * sc;
+        var coarse = Lattice(cCoarse, seed ^ 0x1111u);
+        var medium = Lattice(cMedium, seed ^ 0x2222u);
+        var fine = Lattice(cFine, seed ^ 0x3333u);
+        var warpX = Lattice(cWarp, seed ^ 0x4444u);
+        var warpY = Lattice(cWarp, seed ^ 0x5555u);
         var white = new float[Size * Size];
         var rng = new Rng(seed ^ 0x6666u);
         for (int i = 0; i < white.Length; i++) white[i] = rng.Next();
@@ -107,23 +113,35 @@ public static class GrainField
                 float sx = x, sy = y;
                 if (g.Warp > 0f)
                 {
-                    sx += (SampleLattice(warpX, 32, x, y) - 0.5f) * 2f * g.Warp;
-                    sy += (SampleLattice(warpY, 32, x, y) - 0.5f) * 2f * g.Warp;
+                    sx += (SampleLattice(warpX, cWarp, Size, x, y) - 0.5f) * 2f * g.Warp;
+                    sy += (SampleLattice(warpY, cWarp, Size, x, y) - 0.5f) * 2f * g.Warp;
                 }
-                float v = g.Coarse * SampleLattice(coarse, 16, sx, sy)
-                        + g.Medium * SampleLattice(medium, 64, sx, sy)
-                        + g.Fine * SampleLattice(fine, 256, sx, sy)
+                float v = g.Coarse * SampleLattice(coarse, cCoarse, Size, sx, sy)
+                        + g.Medium * SampleLattice(medium, cMedium, Size, sx, sy)
+                        + g.Fine * SampleLattice(fine, cFine, Size, sx, sy)
                         + g.Speckle * white[y * Size + x];
                 raw[y * Size + x] = v / wsum;
             }
         }
 
         // rank-normalise to a uniform 0..1 distribution so thresholds mean "fraction exposed"
-        var idx = new int[raw.Length];
-        for (int i = 0; i < idx.Length; i++) idx[i] = i;
-        Array.Sort(idx, (a, b) => raw[a].CompareTo(raw[b]));
+        // (histogram rank: 65536 bins with the position inside the bin interpolated, so big fields stay fast)
+        float lo = float.MaxValue, hi = float.MinValue;
+        for (int i = 0; i < raw.Length; i++) { lo = Math.Min(lo, raw[i]); hi = Math.Max(hi, raw[i]); }
+        const int Bins = 65536;
+        float inv = (Bins - 1) / Math.Max(1e-9f, hi - lo);
+        var cum = new int[Bins + 1];
+        for (int i = 0; i < raw.Length; i++) cum[(int)((raw[i] - lo) * inv) + 1]++;
+        for (int b = 1; b <= Bins; b++) cum[b] += cum[b - 1];
         var field = new float[raw.Length];
-        for (int r = 0; r < idx.Length; r++) field[idx[r]] = (r + 0.5f) / idx.Length;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            float pos = (raw[i] - lo) * inv;
+            int bin = (int)pos;
+            float inBin = pos - bin;
+            float count = cum[bin + 1] - cum[bin];
+            field[i] = Math.Clamp((cum[bin] + inBin * count) / raw.Length, 0f, 1f);
+        }
         return field;
     }
 
@@ -136,7 +154,7 @@ public static class GrainField
     }
 
     /// <summary>Periodic smooth value noise: texel (x, y) of the 512 grid mapped onto cells x cells.</summary>
-    private static float SampleLattice(float[] lat, int cells, float x, float y)
+    private static float SampleLattice(float[] lat, int cells, int Size, float x, float y)
     {
         float fx = x * cells / Size;
         float fy = y * cells / Size;

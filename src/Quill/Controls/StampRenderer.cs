@@ -772,6 +772,7 @@ public static class StampRenderer
 
         for (int e = 0; e < L.ExtraRad.Length; e++)
         {
+            if (L.ExtraEvery > 1 && L.ExtraRad[e] >= 0.9f && (stampIndex % (uint)L.ExtraEvery) != 0) continue;
             float er = rad * L.ExtraRad[e];
             float ea = Math.Clamp((L.DabAlphaBase + L.DabAlphaPress * pr) * dwell * op * L.ExtraAlpha[e], 0f, 1f);
             if (L.DabAlphaJitter > 0f)

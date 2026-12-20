@@ -116,7 +116,7 @@ internal static class SheetBuilder
                 int cw = ColW / crops.Count;
                 for (int ci = 0; ci < crops.Count; ci++)
                 {
-                    ds.DrawText(crops[ci].Label + ", 3x close-up", x0 + ci * cw + 6, yc + 2, Color.FromArgb(255, 190, 190, 190), small);
+                    ds.DrawText(crops[ci].Label + ", 3x", x0 + ci * cw + 6, yc + 2, Color.FromArgb(255, 190, 190, 190), small);
                     var cropOrigin = crops[ci].Centre - new Vector2(cw / CropZoom * 0.5f, CropH / CropZoom * 0.5f);
                     DrawPanel(ds, device, strokes, v.Look, page, x0 + ci * cw, yc + CapH, cw - (ci < crops.Count - 1 ? Gap : 0), CropH, cropOrigin, CropZoom);
                 }
@@ -157,28 +157,39 @@ internal static class SheetBuilder
 
         void Place(List<PenStroke> strokes, Func<PenStroke, string> ink, bool owner, bool isRamp)
         {
+            float padMax = 0f;
             float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
             foreach (var s in strokes)
             {
-                float pad = Math.Min(StampRenderer.PadFor(s), 10f);
+                float pad = StampRenderer.PadFor(s);
+                padMax = Math.Max(padMax, pad);
                 s.GetBounds(out float a, out float b, out float c, out float d);
                 minX = Math.Min(minX, a - pad); minY = Math.Min(minY, b - pad);
                 maxX = Math.Max(maxX, c + pad); maxY = Math.Max(maxY, d + pad);
             }
             float w = maxX - minX, h = maxY - minY;
             if (x + w > maxRowW && x > margin) { x = margin; y += rowH + 4f; rowH = 0f; }
-            var shift = new Vector2(x - minX, y - minY);
-            foreach (var s in strokes) list.Add(new Placed { Stroke = Clone(s, shift, ink(s)), Owner = owner });
+            // a group wider than the panel is scaled down to fit (the stamps keep their size; only the path is scaled), never cut off
+            float avail = maxRowW - margin;
+            float fit = w > avail ? Math.Max(0.2f, (avail - 2f * padMax) / (w - 2f * padMax)) : 1f;
+            var shift = new Vector2(x + padMax - (minX + padMax) * fit, y + padMax - (minY + padMax) * fit);
+            foreach (var s in strokes) list.Add(new Placed { Stroke = Clone(s, shift, ink(s), fit), Owner = owner });
+            if (fit < 1f) { w = (w - 2f * padMax) * fit + 2f * padMax; h = (h - 2f * padMax) * fit + 2f * padMax; }
             if (owner && !cropList.Any(c => c.Label == "your stroke"))
             {
                 var anchor = strokes.OrderByDescending(s => s.Points.Count).First();
-                var p = anchor.Points[(int)(anchor.Points.Count * 0.5f)];
-                cropList.Insert(0, ("your stroke", new Vector2(p.X, p.Y) + shift));
+                // centre the close-up on the ink: the point of his longest stroke nearest the centroid of its points
+                float cxm = anchor.Points.Average(q => q.X), cym = anchor.Points.Average(q => q.Y);
+                var p = anchor.Points.OrderBy(q => (q.X - cxm) * (q.X - cxm) + (q.Y - cym) * (q.Y - cym)).First();
+                cropList.Insert(0, ("your stroke", new Vector2(p.X * fit, p.Y * fit) + shift));
             }
             if (isRamp)
             {
-                var p = strokes[0].Points[(int)(strokes[0].Points.Count * 0.45f)];
-                cropList.Add(("standard ramp", new Vector2(p.X, p.Y) + shift));
+                // light and heavy ends of the pressure ramp, side by side
+                var pl = strokes[0].Points[(int)(strokes[0].Points.Count * 0.18f)];
+                cropList.Add(("ramp, light", new Vector2(pl.X * fit, pl.Y * fit) + shift));
+                var ph = strokes[0].Points[(int)(strokes[0].Points.Count * 0.88f)];
+                cropList.Add(("ramp, heavy", new Vector2(ph.X * fit, ph.Y * fit) + shift));
             }
             x += w + 8f;
             rowH = Math.Max(rowH, h);
@@ -200,7 +211,7 @@ internal static class SheetBuilder
         return list;
     }
 
-    static PenStroke Clone(PenStroke s, Vector2 shift, string color)
+    static PenStroke Clone(PenStroke s, Vector2 shift, string color, float fit = 1f)
     {
         var c = new PenStroke
         {
@@ -208,7 +219,7 @@ internal static class SheetBuilder
             PressureCurve = s.PressureCurve == null ? null : new List<float>(s.PressureCurve),
             Rv = 1, Seed = s.Seed != 0 ? s.Seed : 0x1357, ArcStart = s.ArcStart,
         };
-        foreach (var p in s.Points) c.Points.Add(new StrokePoint(p.X + shift.X, p.Y + shift.Y, p.Pressure));
+        foreach (var p in s.Points) c.Points.Add(new StrokePoint(p.X * fit + shift.X, p.Y * fit + shift.Y, p.Pressure));
         return c;
     }
 
@@ -288,8 +299,11 @@ internal static class SheetBuilder
             string src = sc.Owner.Count > 0
                 ? $"Shows your own {sc.Owner.Count} {pen} stroke(s) from the test kit (black page, colour {Esc(string.Join(", ", sc.OwnerColors.Keys))}; on the white page the same strokes are drawn in black)"
                 : $"You drew no {pen} strokes in the test kit";
+            string std = pen == PenType.Airbrush
+                ? "a pressure ramp light to heavy, a scribble, a shaded patch, a line that slows to a crawl in the middle, the word &quot;hello&quot;"
+                : "a pressure ramp light to heavy, a scribble, a shaded patch, the word &quot;hello&quot;";
             src += sc.UsesStandard
-                ? "; beside them a standard set made by the tool (pressure ramp light to heavy, a scribble, a shaded patch, the word &quot;hello&quot;)."
+                ? (sc.Owner.Count > 0 ? "; next to them" : "; instead the tool draws") + $" a standard set ({std})."
                 : ".";
             sb.AppendLine($"<p class=\"src\">{src}</p>");
             sb.AppendLine("<div class=\"grid\">");

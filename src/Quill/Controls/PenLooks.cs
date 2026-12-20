@@ -66,6 +66,9 @@ public sealed record GrainSpec
     /// <summary>Domain warp in texels (0 = none); makes the grain organic instead of lattice-like.</summary>
     public float Warp { get; init; } = 3f;
     public int Seed { get; init; } = 7;
+    /// <summary>Field side in texels (power of two, at least 512). The grain repeats every Res * TexelWorld world px,
+    /// so 2048 at 0.5 repeats only every 1000 px.</summary>
+    public int Res { get; init; } = 512;
     /// <summary>Smoothstep edges on the rank-normalised field (0..1, so 0.6 exposes about 40%)
     /// at light, mid and heavy pressure.</summary>
     public float[] Lo { get; init; } = { 0.55f, 0.35f, 0.10f };
@@ -77,7 +80,7 @@ public sealed record GrainSpec
 
     /// <summary>Cache key for the generated field (octaves only).</summary>
     public string FieldKey =>
-        FormattableString.Invariant($"{Coarse:R}|{Medium:R}|{Fine:R}|{Speckle:R}|{Warp:R}|{Seed}");
+        FormattableString.Invariant($"{Coarse:R}|{Medium:R}|{Fine:R}|{Speckle:R}|{Warp:R}|{Seed}|{Res}");
 
     /// <summary>Cache key for the generated mask bitmaps.</summary>
     public string MaskKey => FormattableString.Invariant(
@@ -249,6 +252,10 @@ public sealed record AirbrushLook : PenLook
     /// A tight core plus a wide halo gives a longer, more even falloff.</summary>
     public float[] ExtraRad { get; init; } = Array.Empty<float>();
     public float[] ExtraAlpha { get; init; } = Array.Empty<float>();
+    /// <summary>The extra layers are only stamped on every Nth stamp (1 = every stamp). Fewer, stronger dabs keep each
+    /// dab well above the 8-bit rounding step, which otherwise tints thin coloured mist on a black page. Layers narrower than
+    /// the main dab (radius multiplier below 0.9) are always stamped on every stamp: a sparse tight core would bead.</summary>
+    public int ExtraEvery { get; init; } = 1;
 
     // fine speckle
     public float SpeckSpread { get; init; } = 0.9f;

@@ -21,17 +21,19 @@ internal static class Variants
     /// "Now" dims white and coloured ink on a dark page by about its alpha, which is part of why it looks too faint.</summary>
     static PenLook Fix(PenLook l) => l with { StraightTint = true };
 
+    // Grain fields are 2048 texels wide (Res), so the page grain repeats only every 1000 px (pencil) or 1800 px (charcoal),
+    // longer than a screen: a big shaded area shows no repeating blotches.
     // Shared world-locked grain recipes. Mask = the stroke is multiplied by the page's own grain,
     // so the texture lines up between stamps (no per-stamp shimmer, no tiling at the stamp pitch).
     static GrainSpec FineGraphiteGrain => new()
     {
-        TexelWorld = 0.42f, Coarse = 0.15f, Medium = 0.35f, Fine = 0.70f, Speckle = 0.30f, Warp = 3f, Seed = 11,
+        Res = 2048, TexelWorld = 0.5f, Coarse = 0.15f, Medium = 0.35f, Fine = 0.70f, Speckle = 0.30f, Warp = 3f, Seed = 11,
         Lo = new[] { 0.45f, 0.25f, 0.00f }, Hi = new[] { 0.95f, 0.75f, 0.50f }, Floor = 0.04f, Gain = 1f,
     };
 
     static GrainSpec CoarseCharcoalGrain => new()
     {
-        TexelWorld = 0.9f, Coarse = 0.35f, Medium = 0.55f, Fine = 0.45f, Speckle = 0.15f, Warp = 4f, Seed = 23,
+        Res = 2048, TexelWorld = 0.9f, Coarse = 0.35f, Medium = 0.55f, Fine = 0.45f, Speckle = 0.15f, Warp = 4f, Seed = 23,
         Lo = new[] { 0.40f, 0.18f, 0.00f }, Hi = new[] { 0.92f, 0.68f, 0.42f }, Floor = 0.20f, Gain = 1f,
     };
 
@@ -69,6 +71,7 @@ internal static class Variants
         {
             Name = "C",
             Grain = FineGraphiteGrain, ToothMode = 2,
+            ShapeKind = 1, FlakeScaleDiv = 22f,
             AlphaComp = new[] { 1.5f, 1.0f, 0.75f },
             SpacingJitter = 0.9f,
             RotJitter = 2.2f, FlakeRSpan = 1.0f, FlakeRBase = 0.4f, AlphaVarBase = 0.55f, AlphaVarSpan = 0.9f,
@@ -78,7 +81,6 @@ internal static class Variants
         var d = c with
         {
             Name = "D",
-            ShapeKind = 1, FlakeScaleDiv = 22f,
             Flakes = new[] { 4, 6, 8 }, AlphaComp = new[] { 1.1f, 0.78f, 0.58f },
             OffsetSpread = 1.5f, EdgeBell = 0f,
             EdgeWobble = 0.22f, EdgeWobbleLen = 5f,
@@ -89,19 +91,20 @@ internal static class Variants
         var e = c with
         {
             Name = "E",
-            EdgeBell = 0.7f, OffsetSpread = 2.0f,
-            EdgeWobble = 0.30f, EdgeWobbleLen = 12f,
+            Grain = FineGraphiteGrain with { Lo = new[] { 0.30f, 0.12f, 0.00f }, Hi = new[] { 0.85f, 0.62f, 0.38f }, Floor = 0.05f },
+            EdgeBell = 1.0f, OffsetSpread = 2.4f,
+            EdgeWobble = 0.60f, EdgeWobbleLen = 12f,
             FlakeRBase = 0.55f, FlakeRSpan = 0.9f,
             AlphaComp = new[] { 1.6f, 1.1f, 0.85f },
         };
 
-        // F: my pick: fine round graphite specks on the page grain, faint sheen under heavy pressure
+        // F: like D (round specks, ragged edge) with finer grain, a slightly soft edge and a graphite sheen under heavy pressure
         var f = d with
         {
             Name = "F",
-            Grain = FineGraphiteGrain with { TexelWorld = 0.38f, Fine = 0.8f, Medium = 0.3f },
+            Grain = FineGraphiteGrain with { TexelWorld = 0.46f, Fine = 0.8f, Medium = 0.3f },
             EdgeBell = 0.2f, EdgeWobble = 0.14f, EdgeWobbleLen = 7f,
-            SheenAlpha = 0.07f, SheenLift = 0.45f, SheenFrom = 0.55f,
+            SheenAlpha = 0.32f, SheenLift = 0.6f, SheenFrom = 0.55f,
             AlphaComp = new[] { 1.55f, 1.12f, 0.84f },
             RadBase = 0.25f, RadPress = 0.37f,
         };
@@ -113,8 +116,8 @@ internal static class Variants
             new("B", "stronger and denser: darker, wider, heavy pressure fills in", Fix(b)),
             new("C", "grain locked to the page, organic, no repeating stamp pattern", Fix(c)),
             new("D", "like C, with crisp, slightly broken edges", Fix(d)),
-            new("E", "like C, with soft crumbly edges", Fix(e)),
-            new("F", "my pick: C with graphite sheen and a lightly ragged edge", Fix(f)),
+            new("E", "like C, with wide, soft, crumbly edges and a looser grain", Fix(e)),
+            new("F", "my pick: like D, with finer grain, a slightly soft edge and a graphite sheen on heavy strokes", Fix(f)),
         };
     }
 
@@ -150,15 +153,16 @@ internal static class Variants
         var c = now with
         {
             Name = "C",
-            Grain = CoarseCharcoalGrain with { Floor = 0.10f }, ToothMode = 2,
+            Grain = CoarseCharcoalGrain with { Floor = 0.04f }, ToothMode = 2,
             SpacingJitter = 0.9f,
             SmudgeShape = 1, SmudgeAlphaBase = 0.02f, SmudgeAlphaPress = 0.03f,
             GrainShape = 1, GrainScaleDiv = 22f,
-            Grains = new[] { 4, 8, 13 }, GrainComp = new[] { 1.4f, 0.95f, 0.68f },
-            GrainRBase = 0.09f, GrainRSpan = 0.32f, GrainAspectBase = 0.6f, GrainAspectSpan = 0.9f,
+            Grains = new[] { 5, 10, 16 }, GrainComp = new[] { 1.8f, 1.2f, 0.85f },
+            GrainRBase = 0.06f, GrainRSpan = 0.22f, GrainAspectBase = 0.6f, GrainAspectSpan = 0.9f,
             GrainVarBase = 0.5f, GrainVarSpan = 1.0f,
             Specks = new[] { 0, 1, 2 }, SpeckMinPressure = 0.35f,
-            SpeckAlphaBase = 0.12f, SpeckAlphaSpan = 0.18f, SpeckDistBase = 0.95f, SpeckDistSpan = 0.8f,
+            SpeckAlphaBase = 0.05f, SpeckAlphaSpan = 0.30f, SpeckRBase = 0.18f, SpeckRSpan = 0.75f,
+            SpeckDistBase = 0.95f, SpeckDistSpan = 0.8f,
             EdgeWobble = 0.18f, EdgeWobbleLen = 10f,
         };
 
@@ -167,8 +171,9 @@ internal static class Variants
         {
             Name = "D",
             SmudgeAlphaBase = 0.0f, SmudgeAlphaPress = 0.0f, SmudgeSpread = 1.0f,
-            GrainSpread = 1.1f, GrainRBase = 0.10f, GrainRSpan = 0.32f,
-            Grains = new[] { 3, 7, 12 }, GrainComp = new[] { 1.6f, 1.1f, 0.75f },
+            GrainShape = 2, GrainScaleDiv = 26f,
+            GrainSpread = 1.1f, GrainRBase = 0.09f, GrainRSpan = 0.26f,
+            Grains = new[] { 3, 7, 12 }, GrainComp = new[] { 2.8f, 2.0f, 1.35f },
             EdgeWobble = 0.32f, EdgeWobbleLen = 6f,
             Specks = new[] { 0, 0, 1 },
         };
@@ -177,11 +182,11 @@ internal static class Variants
         var e = c with
         {
             Name = "E",
-            Grain = CoarseCharcoalGrain with { Floor = 0.22f },
-            SmudgeAlphaBase = 0.06f, SmudgeAlphaPress = 0.06f,
-            SmudgeRBase = 0.8f, SmudgeRSpan = 0.6f, SmudgeSpread = 1.7f,
+            Grain = CoarseCharcoalGrain with { Floor = 0.06f },
+            SmudgeAlphaBase = 0.014f, SmudgeAlphaPress = 0.014f,
+            SmudgeRBase = 0.7f, SmudgeRSpan = 0.5f, SmudgeSpread = 1.15f,
             GrainShape = 2, GrainScaleDiv = 24f, Grains = new[] { 3, 5, 8 },
-            GrainSpread = 1.9f, GrainRBase = 0.25f, GrainRSpan = 0.6f,
+            GrainSpread = 1.6f, GrainRBase = 0.16f, GrainRSpan = 0.42f,
             EdgeWobble = 0.28f, EdgeWobbleLen = 14f,
             Specks = new[] { 1, 2, 3 }, SpeckAlphaBase = 0.10f, SpeckAlphaSpan = 0.14f, SpeckMinPressure = 0f,
             GrainComp = new[] { 2.4f, 1.9f, 1.2f },
@@ -191,11 +196,12 @@ internal static class Variants
         var f = c with
         {
             Name = "F",
-            Grain = CoarseCharcoalGrain with { Seed = 29, Floor = 0.18f },
-            SmudgeAlphaBase = 0.03f, SmudgeAlphaPress = 0.04f,
-            GrainSpread = 1.4f, EdgeWobble = 0.26f, EdgeWobbleLen = 8f,
-            GrainAlphaBase = 0.14f, GrainAlphaPress = 0.28f,
-            Grains = new[] { 5, 10, 16 }, GrainComp = new[] { 1.3f, 0.9f, 0.6f },
+            Grain = CoarseCharcoalGrain with { Seed = 29, Floor = 0.05f },
+            SmudgeAlphaBase = 0.022f, SmudgeAlphaPress = 0.03f,
+            GrainSpread = 1.3f, EdgeWobble = 0.26f, EdgeWobbleLen = 8f,
+            GrainAlphaBase = 0.10f, GrainAlphaPress = 0.22f,
+            GrainShape = 2, GrainScaleDiv = 24f, GrainRBase = 0.07f, GrainRSpan = 0.2f,
+            Grains = new[] { 7, 13, 20 }, GrainComp = new[] { 2.3f, 1.6f, 1.1f },
         };
 
         return new()
@@ -238,10 +244,10 @@ internal static class Variants
         var c = now with
         {
             Name = "C",
-            SpacingFactor = 0.34f,
-            Dabs = new[] { 1, 1, 2 }, DabComp = new[] { 1.8f, 1.2f, 0.65f },
-            ExtraRad = new[] { 0.55f, 1.35f }, ExtraAlpha = new[] { 0.5f, 0.35f },
-            DabAlphaJitter = 0.25f, DabAspectJitter = 0.04f,
+            SpacingFactor = 0.70f,
+            Dabs = new[] { 1, 1, 2 }, DabComp = new[] { 3.6f, 2.45f, 1.3f },
+            ExtraRad = new[] { 1.8f }, ExtraAlpha = new[] { 1.4f }, ExtraEvery = 2,
+            DabAlphaJitter = 0.12f, DabAspectJitter = 0.04f,
             SpeckMode = 1, SpeckInner = 0.7f, SpeckBand = 0.55f,
             Dots = new[] { 2, 3, 5 }, SpeckAlphaBase = 0.12f, SpeckAlphaSpan = 0.2f,
         };
@@ -250,8 +256,8 @@ internal static class Variants
         var d = c with
         {
             Name = "D",
-            DwellBase = 1.9f, DwellSpeed = 1.5f,
-            DabAlphaBase = 0.040f, DabAlphaPress = 0.052f,
+            DwellBase = 3.6f, DwellSpeed = 3.6f,
+            DabAlphaBase = 0.019f, DabAlphaPress = 0.026f,
         };
 
         // E: C with a visible but fine speckle fringe
@@ -266,7 +272,7 @@ internal static class Variants
         var f = c with
         {
             Name = "F",
-            ExtraRad = new[] { 0.4f, 0.7f, 1.4f }, ExtraAlpha = new[] { 0.35f, 0.4f, 0.3f },
+            ExtraRad = new[] { 0.5f, 2.5f }, ExtraAlpha = new[] { 1.1f, 1.5f },
             DwellBase = 1.6f, DwellSpeed = 1.0f,
             Dots = new[] { 3, 5, 7 }, SpeckAlphaBase = 0.14f, SpeckAlphaSpan = 0.22f,
             SpeckInner = 0.75f, SpeckBand = 0.45f,

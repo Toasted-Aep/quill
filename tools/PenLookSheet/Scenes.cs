@@ -108,7 +108,7 @@ internal static class Scenes
             });
             // airbrush: a smaller, full-opacity standard set (size 8) so the mist is visible and the word reads on a black page too
             if (scene.Pen == PenType.Airbrush) size = 8f;
-            scene.Standard = StandardSet(scene.Pen, size, null);
+            scene.Standard = StandardSet(scene.Pen, size, null, true);
             scene.Note = $"{scene.Owner.Count} owner strokes ({meaningful} with {MeaningfulPoints}+ points)" +
                          (meaningful < EnoughOwnerStrokes ? "; too few, standard set is the main test" : "; standard set added for pressure");
         }
@@ -121,7 +121,7 @@ internal static class Scenes
     // ----------------------------------------------------------------------------------
     public const float StdW = 260f, StdH = 200f;
 
-    public static List<PenStroke> StandardSet(PenType pen, float size, float? opacity)
+    public static List<PenStroke> StandardSet(PenType pen, float size, float? opacity, bool slowLine = false)
     {
         var list = new List<PenStroke>();
         int seedBase = 0x2F1C0 + (int)pen * 977;
@@ -171,6 +171,21 @@ internal static class Scenes
             }
         }
         list.Add(Make(patch, 3));
+
+        // 3b. airbrush only: a stroke that slows to a crawl in the middle (point gaps shrink to almost nothing, then
+        //     grow again), so the build-up where the pen lingers can be seen. Gap at the ends is about 9 px, at the middle about 0.
+        if (pen == PenType.Airbrush && slowLine)
+        {
+            var slow = new List<StrokePoint>();
+            const int sl = 60;
+            for (int i = 0; i <= sl; i++)
+            {
+                float v = 2f * i / sl - 1f;
+                float x = 130f + 116f * MathF.Sign(v) * MathF.Pow(MathF.Abs(v), 2.4f);
+                slow.Add(new StrokePoint(x, 190f + 2f * MathF.Sin(v * 3f), 0.3f));
+            }
+            list.Add(Make(slow, 20));
+        }
 
         // 4. a word in handwriting-like strokes ("hello"), each letter its own stroke or two.
         float em = 46f, x0 = 118f, yTop = 112f;
