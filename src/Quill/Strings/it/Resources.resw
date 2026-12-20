@@ -550,4 +550,25 @@
   <data name="Settings.DialHold.Desc" xml:space="preserve">
     <value>Quanto a lungo tenere premuto prima che il quadrante si sollevi per spostarsi (da 200 a 1200 ms).</value>
   </data>
+  <data name="Pen.Charcoal" xml:space="preserve">
+    <value>Carboncino</value>
+  </data>
+  <data name="Pen.Airbrush" xml:space="preserve">
+    <value>Aerografo</value>
+  </data>
+  <data name="Settings.PenQuality.Header" xml:space="preserve">
+    <value>Qualità trama penne</value>
+  </data>
+  <data name="Settings.PenQuality.Desc" xml:space="preserve">
+    <value>Veloce mantiene il tratto fluido sulle pagine dense; Alta aggiunge una grana più fine.</value>
+  </data>
+  <data name="PenQuality.Fast" xml:space="preserve">
+    <value>Veloce</value>
+  </data>
+  <data name="PenQuality.Normal" xml:space="preserve">
+    <value>Normale</value>
+  </data>
+  <data name="PenQuality.High" xml:space="preserve">
+    <value>Alta</value>
+  </data>
 </root>

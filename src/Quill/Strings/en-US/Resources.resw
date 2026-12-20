@@ -550,4 +550,25 @@
   <data name="Settings.DialHold.Desc" xml:space="preserve">
     <value>How long to hold before the dial lifts to move (200 to 1200 ms).</value>
   </data>
+  <data name="Pen.Charcoal" xml:space="preserve">
+    <value>Charcoal</value>
+  </data>
+  <data name="Pen.Airbrush" xml:space="preserve">
+    <value>Airbrush</value>
+  </data>
+  <data name="Settings.PenQuality.Header" xml:space="preserve">
+    <value>Pen texture quality</value>
+  </data>
+  <data name="Settings.PenQuality.Desc" xml:space="preserve">
+    <value>Fast keeps drawing smooth on busy pages; High adds finer grain.</value>
+  </data>
+  <data name="PenQuality.Fast" xml:space="preserve">
+    <value>Fast</value>
+  </data>
+  <data name="PenQuality.Normal" xml:space="preserve">
+    <value>Normal</value>
+  </data>
+  <data name="PenQuality.High" xml:space="preserve">
+    <value>High</value>
+  </data>
 </root>

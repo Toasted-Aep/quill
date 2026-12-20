@@ -329,6 +329,7 @@ static float MaxStrokeWidthForProof(PenStroke s)
 {
     int n = s.Points.Count;
     if (n == 0) return 0f;
+    if (PenRenderVersion.UsesStampEngine(s)) return PenRenderVersion.MaxStampWidth(s);
     if (s.Pen == PenType.Highlighter) return s.Size * 2.4f;
     if (s.Pen == PenType.Monoline) return Math.Max(0.6f, s.Size);
     if (s.Pen == PenType.Watercolor)
@@ -949,7 +950,7 @@ Console.WriteLine("  Real pen previews (DialPenPreview -> InkSurface.RenderStrok
         if (DialPenPreview.IsDab(st.Pen) && st.Points.Count == 17) dabCount++;
         else if (!DialPenPreview.IsDab(st.Pen) && st.Points.Count == 41) scribbleCount++;
     }
-    Check(diffScribbles && diffDabs && sigs.Count == allTypes.Length && dabCount == 5 && scribbleCount == allTypes.Length - 5,
+    Check(diffScribbles && diffDabs && sigs.Count == allTypes.Length && dabCount == 7 && scribbleCount == allTypes.Length - 7,
           $"two PenTypes differ at the same size & colour across all {allTypes.Length} PenTypes ({dabCount} textured dabs, {scribbleCount} scribbles, {sigs.Count} distinct strokes)");
 
     // Gate 2: size changes preview monotonically (Soft cap above 15/12 DIP, never crushes distinct big pens, fits cleanly in Box=23).

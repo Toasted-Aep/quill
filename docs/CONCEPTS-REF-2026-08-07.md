@@ -19552,9 +19552,48 @@ Measured by `tools/PanelProof` Section 17 (linking the shipping `PagePlate.cs`, 
 
 `Quill.exe` was not launched in this code-and-harness build. What is proved headlessly is the colour and contrast arithmetic across all papers and the sRGB sweeps, byte-identity of `PageTheme.MenuMark` to `main` across shell/accent/bar callers and a plate sweep, the exact pixel values of `BakePaneShadow` and `PaneShadowRect`, and source pins on the call sites, `0 x 0` `Canvas` shadow hosting, and panel-sized `Popup`. What requires the owner's maximized screen check: seeing the live `Image.NineGrid` shadow strength and offset on Plain White and tinted papers (if a floating window is dragged partly outside the main window, its in-tree shadow clips cleanly at `CanvasArea`'s edge), seeing the `#000000` pane with its `PaneRule` hairline and no shadow on an OLED black page, and confirming smooth panning frame rate with floating panels and canvas panes open.
 
-## 66 Speed round 2, step 2: F6 — a page switch takes one save, not three, and none when nothing changed (branch `ag/speed2b`)
+---
 
-### 66.1 Owner answers (binding)
+## 66 Pen overhaul, steps 1-3: stamp engine, Pencil Rv=1, Charcoal & Airbrush, and real engine previews - 2026-12-08 (branch `ag/pens`, TODO 13.1 & 13.2)
+
+### 66.1 Binding owner decisions (2026-11-30)
+
+On 2026-11-30 the owner approved the design study (`ag-reports/pen-overhaul-study.md` and `ag-reports/pen-looks.html`, 2026-11-28) by saying *"go on with the new pens"*, adopting all six recommended answers from study section 7:
+
+1. **Pens (2026-11-30):** Redesign Pencil, Crayon, Watercolor, Brush, and Marker, and add Charcoal and Airbrush. Skip Ballpoint, Fountain, and Gel for now. Keep Standard, Monoline, Rollerball, FeltTip, Calligraphy, and Highlighter plain. Oil and `%LOCALAPPDATA%\Quill\paint` (`PaintStore.cs`, `OilBrush.cs`) are untouched. Steps 1-3 (this branch) turn on **Pencil**, **Charcoal**, and **Airbrush**; Crayon, Watercolor, Marker, and the Brush bristle engine follow in job 119b.
+2. **Old strokes keep their look EXACTLY (2026-11-30):** Freeze the 189b6f4 vector renderer verbatim in `LegacyStrokeRenderer` for every saved stroke with `Rv == 0` (or absent). No "refresh old strokes" command now.
+3. **Smoothness first (2026-11-30):** Add a `PenQuality` setting (`Fast`, `Normal`, `High`; `Normal` by default) to Settings and `LibraryStore.SettingFields` as the safety valve, dropping grain layers and sprite density if needed to meet the Section 3 frame-time budgets.
+4. **Tilt (2026-11-30):** Decide after step 2. Do not touch the saved `StrokePoint` format (`X`, `Y`, `Pressure`).
+5. **New `PenType` numbers (2026-11-30):** Accepted. Append `Charcoal` (`15`) and `Airbrush` (`16`) at the END of `PenType` after `Oil` (`14`) so every saved integer value keeps its meaning.
+6. **Looks (2026-11-30):** The procedural drafts in `pen-looks.html` stand (original procedural geometry and noise only — no Concepts artwork, brushes, or textures). Start with Pencil and Charcoal, plus Airbrush in step 3.
+
+### 66.2 Saved model and backwards compatibility
+
+- `PenStroke` (`src/Quill/Models/NoteModels.cs`) gains three `[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]` properties copied by `CloneWithPoints`:
+  - `Rv` (`int`, `TolerantIntConverter`, default `0`): render version. `0` or absent routes to `LegacyStrokeRenderer`; `>= 1` routes Pencil, Charcoal, and Airbrush to `StampRenderer`. An unknown future `Rv` (e.g. `99`) falls back to the latest known stamp recipe for known stamped pens, and an unknown future `PenType` (e.g. `999`) falls back to `LegacyStrokeRenderer`'s constant-width line — neither fails to load or renders blank.
+  - `Seed` (`int`, `TolerantIntConverter`, default `0`): per-stroke procedural grain seed persisted across `CloneWithPoints` (which allocates a new `Guid`).
+  - `ArcStart` (`float`, default `0`): cumulative Euclidean arc length ahead of a stroke fragment's first point, advanced by `StrokeFragmenter` when erasing cuts a stamped stroke so surviving fragments keep the exact same stamp positions and grain past the cut.
+- `Library` (`src/Quill/Models/NoteModels.cs`) gains `PenQuality` (string, default `"Normal"`, mirrored in `LibraryStore.SettingFields` so it rides `settings.json` and degrades unrecognised values to `Normal`) and `OverhaulPensSeeded` (`WhenWritingDefault` one-time seed flag for `Charcoal` and `Airbrush` in `PenSeeding.SeedOverhaulPensOnce`).
+- **Older Quill build (`189b6f4`) opening a library with Charcoal (`15`) or Airbrush (`16`):** `LibraryStore.cs:9, 972` deserializes `PenType` numerically via `System.Text.Json`, which accepts out-of-range enum integers (`15`, `16`) without throwing and ignores unknown properties (`Rv`, `Seed`, `ArcStart`). In `189b6f4`'s `InkSurface.DrawStroke` (`Controls/InkSurface.cs:7283-7423`) and `SegmentWidth` (`:7541-7619`), `(PenType)15` and `16` miss all pen-specific branches and fall through to `default: return s.Size;` (`:7616-7617`) — so an older build **falls back** to drawing solid constant-width round-capped lines of width `s.Size` in `s.Color` (never fails to load, never skips). Re-saving from the older build strips `Rv`/`Seed`/`ArcStart`.
+
+### 66.3 Engine architecture, caching, and exports
+
+- **Procedural assets (original C#):** `PaperTooth` (`src/Quill/Controls/PaperTooth.cs`, 128x128 tileable world-coordinate tooth field) and `StampAtlas` (`src/Quill/Controls/StampAtlas.cs`, 512x256 BGRA8 premultiplied white sprite sheet: 16 irregular blobs, 8 elongated graphite flakes, 4 soft radial dabs, 4 specks, each with a 3-4 px transparent gutter).
+- **Stateless stamp walker:** `StampRenderer` (`src/Quill/Controls/StampRenderer.cs`) walks global arc-length multiples `k * spacing` with `StampRng(stroke.Seed, k)` and a 3-point backward tangent/speed window, rendering via a single `CanvasSpriteBatch`. Pencil (`Rv = 1`), Charcoal (`Rv = 1`, three layered grain passes tuned at `Normal` to `(1 smudge, 4 tooth-gated grains, 2 specks)` with alpha compensation to beat the 25 ms commit budget), and Airbrush (`Rv = 1`, speed-sensitive dwell radial dabs + Gaussian-weighted spray dots) all share this walker.
+- **Caching & wet ink:** `StrokeBitmapCache` (`src/Quill/Controls/StrokeBitmapCache.cs`) caches per-stroke `CanvasRenderTarget`s under a 96 MB LRU cap using Direct2D's 2-arg `DrawBitmap` fast path, blitting scaled with zero stamping during pan/zoom (`IsViewMoving`) and re-baking sharp via `_zoomSettleTimer` when settled outside `[0.72x, 1.38x]`. `WetStampBuffer` stamps only newly appended points into pooled 512x512 tiles each frame.
+- **Export parity:** PNG / raster capture (`ExportChromeless`) renders stamped strokes directly at export zoom via `StampRenderer.DrawDirect`. Vector PDF and SVG/HTML (`InkSurface.BuildVectorPageAsync`) rasterize stamped strokes at 192 DPI (`StampRenderer.RenderExportImage`, straight-alpha BGRA8) into `PdfVectorPage.InkImages`, emitting `<image href="data:image/png;base64,...">` in `HtmlSvgExporter` and `/DeviceRGB` + `/SMask` `/DeviceGray` XObjects in `PdfExporter.CreateVector` (leaving pages without stamped strokes byte-identical).
+- **Real engine previews (TODO 13.2):** `DialPenPreview` (`IsDab` includes `Charcoal` and `Airbrush`; `Key` includes `Rv`), `PenBar` (cached `WriteableBitmap` via `DialPenPreview` + `RenderStrokeTo(..., veil: false)` with `Icons.PenStroke` fallback), `BrushesWindow` (`BrushOrder`, `SampleStroke`, `RenderMark`), and `InkSurface.PreviewCircle` all tag synthetic strokes with `PenRenderVersion.LatestRv(...)` and `PreviewSeed` so every preview follows the real engine automatically.
+
+### 66.4 Headless verification and limits
+
+- Verified offscreen in `tools/PenEngineProof` (`CanvasDevice` + `CanvasRenderTarget`, no window, isolated in `%TEMP%`): 42/42 exact BGRA byte matches against `189b6f4` across all 14 existing vector pens, zero-byte save round-trip for legacy libraries, incremental vs full-bake sprite equality, `ArcStart` eraser-cut grain continuity, all five Section 3 performance budgets met on `Normal` quality, export PNG/SVG/PDF `/SMask` parity, and unknown-future / older-build safety.
+- **Limits:** `Quill.exe` was never launched (no live stylus/screen pass on the owner's laptop yet); pen tilt is not captured; Crayon, Watercolor, Marker, and Brush remain on `LegacyStrokeRenderer` until job 119b.
+
+---
+
+## 67 Speed round 2, step 2: F6 — a page switch takes one save, not three, and none when nothing changed (branch `ag/speed2b`)
+
+### 67.1 Owner answers (binding)
 
 - **2026-12-14:** "the page switch pause is the next speed job."
 - **2026-11-30:**
@@ -19562,7 +19601,7 @@ Measured by `tools/PanelProof` Section 17 (linking the shipping `PagePlate.cs`, 
   - `"a panned or zoomed view may be saved only at the next edit, page switch or close;"`
   - `"notes and ink are never saved later than the 10 s cap."`
 
-### 66.2 What changed
+### 67.2 What changed
 
 1. **Pure decision `PageLeaveSavePolicy.NeedsSave` (`src/Quill/Services/DataSafety.cs:163-173`).** Placed next to `AutosavePolicy` with no WinUI dependency:
    - `NeedsSave(unsavedBefore, flushChanged, emptyBoxesDiscarded = false, flushFailed = false)` returns `true` whenever any of the four inputs is `true`, and `false` only when all four are `false`.
@@ -19578,7 +19617,7 @@ Measured by `tools/PanelProof` Section 17 (linking the shipping `PagePlate.cs`, 
    - **(b) Decide:** calls `PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk)`. If `true`, runs `SaveNow(releasing: true)` as before (running `LibraryStore.Save` with repairs and `SyncLog.OnSaved`, spending any "Leave anyway" token or reporting flush/storage problems once). If `false`, skips `SaveNow(releasing: true)` and calls `NotifyTextFlushOutcome(_curPage.Id, flushOk, allowNotice: true)` directly so any prior hold on that page releases cleanly. Then `_textFlushNotice.ClearDepartureTokens()` runs before switching `_curPage`.
    - **(c) Load, paint, and one merged post-load `ScheduleSave`:** `Surface.LoadPage(page)` still runs `EndOilGesture(GestureEnd.PageSwitch)` (committing any live wet oil stroke and raising `ContentChanged` -> `ScheduleSave()`) and `OpenPaintForPage(page)` (`_paint?.FlushBlocking()`, preserving paint tile persistence unchanged). After `Surface.LoadPage(page)`, `LibraryStore.RecordRecent` (when `_uiReady`) and `_library.LastPageId = page.Id` (when changed) merge into a single `ScheduleSave(navigationOnly: true)`.
 
-### 66.3 Proof, mutants and limits
+### 67.3 Proof, mutants and limits
 
 - **Unit checks & simulations:** `tools/AutosaveQuietProof` (`59` checks, `0` failed) and `tools/DataSafetyProof` (`1,200` checks, `0` failed; `79` whole-member pins + `18` fragment pins; isolation verified) cover every single-input flip and the exhaustive 16-row truth table of `PageLeaveSavePolicy.NeedsSave`, multi-page-switch and two-flush (`GateLeaveCurrentPageAsync` -> `SwitchToPageInternal` -> `SyncLog.MergeForeign`) proofs on the real `LibraryStore` and `SyncLog`, and source pins across all 21 formatting handlers and `InkSurface` text paths. `tools/PasteProof` (`361` checks, `0` failed) pins the empty-box release discard in both `SaveNow` and `SwitchToPageInternal`.
 - **Mutants (all 16 compiled and killed):**

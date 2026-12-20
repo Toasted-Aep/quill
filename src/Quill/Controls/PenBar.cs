@@ -1,12 +1,15 @@
+using System.Numerics;
 using Quill.Helpers;
 using Quill.Models;
 using Quill.Services;
+using Microsoft.Graphics.Canvas;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.UI;
@@ -156,6 +159,7 @@ public sealed class PenBar
         VerticalAlignment = VerticalAlignment.Top,
     };
     private readonly ValuePopover _popover = new();
+    private readonly DialPenPreview.Cache<WriteableBitmap> _penPreviewCache = new();
 
     private bool _on;
     private double _scale = 1;
@@ -782,13 +786,51 @@ public sealed class PenBar
                 // rather than widening the threshold, so no mark that reads today
                 // stops reading.
                 var ink = ColorUtil.Parse(pen.Color);
-                var paint = Math.Abs(Lum(ink) - Lum(seat)) < 0.14 ? fg : ink;
+                bool contrastFallback = Math.Abs(Lum(ink) - Lum(seat)) < 0.14;
+                var paint = contrastFallback ? fg : ink;
+                double rs = _hostGrid.XamlRoot?.RasterizationScale ?? 1.0;
+                int px = Math.Clamp((int)Math.Round(MarkBox * rs), 16, 128);
+                var key = DialPenPreview.KeyOf(pen, paint, contrastFallback, px);
+                var bmp = _penPreviewCache.Get(key, () => BakePenMark(pen, paint, contrastFallback, px));
+                if (bmp != null)
+                {
+                    return new Image
+                    {
+                        Width = MarkBox,
+                        Height = MarkBox,
+                        Source = bmp,
+                        Stretch = Stretch.Uniform,
+                    };
+                }
                 paint.A = (byte)Math.Clamp(255 * Math.Clamp(pen.Opacity, 0.2f, 1f), 60, 255);
                 return Icons.Mark(Icons.PenStroke(pen.Pen), paint, MarkBox);
             }
             if (Extra(id) is { } cmd)
                 return Icons.Mark(cmd.Icon, fg, MarkBox, stroked: cmd.Stroked, thickness: 2.2);
             return Icons.Mark(Icons.Tool(id[5..]), fg, MarkBox);
+        }
+        catch { return null; }
+    }
+
+    private WriteableBitmap? BakePenMark(PenPreset pen, Color ink, bool full, int px)
+    {
+        try
+        {
+            var stroke = DialPenPreview.Build(pen, ink, full, _surface.MaxStrokeWidth);
+            var dev = CanvasDevice.GetSharedDevice();
+            using var rt = new CanvasRenderTarget(dev, px, px, 96f);
+            using (var ds = rt.CreateDrawingSession())
+            {
+                ds.Clear(Colors.Transparent);
+                ds.Transform = Matrix3x2.CreateScale((float)(px / DialPenPreview.Box));
+                _surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);
+            }
+            var bytes = rt.GetPixelBytes();
+            var bmp = new WriteableBitmap(px, px);
+            using (var st = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
+                st.Write(bytes, 0, bytes.Length);
+            bmp.Invalidate();
+            return bmp;
         }
         catch { return null; }
     }

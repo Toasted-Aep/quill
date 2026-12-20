@@ -56,6 +56,8 @@ public static class PenStyle
             PenType.Gel => size * (0.85f + 0.5f * pr),
             PenType.Ballpoint => size * (0.55f + 0.6f * pr),
             PenType.FeltTip => size * (0.95f + 0.35f * pr),
+            PenType.Charcoal => size * (0.85f + 1.1f * pr),
+            PenType.Airbrush => size * (1.3f + 1.1f * pr),
             _ => size,
         };
         return Math.Max(0.6f, w);
@@ -73,6 +75,8 @@ public static class PenStyle
         PenType.Watercolor => 70,
         PenType.Marker => 235,
         PenType.Ballpoint => 240,
+        PenType.Charcoal => 175,
+        PenType.Airbrush => 95,
         _ => 255,
     };
 
@@ -99,6 +103,15 @@ public static class PenStyle
         {
             (0f, 0f, 1.5f, (byte)42),
         },
+        PenType.Charcoal => new[]
+        {
+            (0.75f, 0.65f, 0.65f, (byte)65),
+            (-0.70f, -0.60f, 0.55f, (byte)60),
+        },
+        PenType.Airbrush => new[]
+        {
+            (0f, 0f, 1.45f, (byte)38),
+        },
         _ => Array.Empty<(float, float, float, byte)>(),
     };
 
@@ -110,5 +123,6 @@ public static class PenStyle
     /// <summary>The wash's under-pass is drawn BEFORE the core; the pencil's and
     /// the crayon's grain is drawn after. Answers which, so a caller does not
     /// have to know the difference per pen.</summary>
-    public static bool GrainUnderneath(PenType pen) => pen == PenType.Watercolor;
+    public static bool GrainUnderneath(PenType pen) =>
+        pen is PenType.Watercolor or PenType.Airbrush;
 }

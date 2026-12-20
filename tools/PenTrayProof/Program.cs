@@ -693,7 +693,7 @@ var legacy = new (string Prefix, string Hash)[]
     ("    private Button BuildToolCell(string tag)", "9bd98ced30f262e1"),
     ("    private void BuildEraserChip()", "53c5d6f7d29f0137"),
     ("    private FrameworkElement BuildTwoToneChip(", "fb7fd09ddc4989ec"),
-    ("    private Flyout CreatePresetFlyout(", "ca94d03791e8c2c7"),   // was 5e0bdbda830448fe at f843f32; main's data-safety merge changed one line, ShowStatus to ShowProblem on the keep-one-pen message
+    ("    private Flyout CreatePresetFlyout(", "be8187995df46bba"),   // was ca94d03791e8c2c7 at 189b6f4; pen overhaul step 3 appended Oil, Charcoal and Airbrush to penNames
     ("    private void ApplyPenRowVisibility()", "9fa01768c281a315"),
     ("    private void PenRowCollapse_Click(", "4a583c0cb94cf9ad"),
     ("    private void ApplyTouchMode(bool on)", "86c3fc8765998e81"),

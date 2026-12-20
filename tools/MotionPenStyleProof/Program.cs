@@ -177,8 +177,8 @@ Check("Motion.Step reaches 1.0 in 12 frames (16ms, OpenMs=190) and 0.0 in 9 fram
 // 2. PenStyle: Width, Alpha, Grain, FlatCaps, GrainUnderneath across every PenType
 // ===========================================================================
 var allPens = Enum.GetValues<PenType>();
-Check("PenType enum has 15 defined pen types",
-      allPens.Length == 15,
+Check("PenType enum has 17 defined pen types",
+      allPens.Length == 17,
       $"count={allPens.Length}: {string.Join(", ", allPens)}");
 
 float[] testSizes = { 0.5f, 1f, 2f, 4f, 8f, 16f, 32f, 64f, 100f };
@@ -248,6 +248,8 @@ const float pr = 0.5f;
     (PenType.Ballpoint,   10f * (0.55f + 0.6f * pr),                                    240, 0, false, false),
     (PenType.FeltTip,     10f * (0.95f + 0.35f * pr),                                   255, 0, false, false),
     (PenType.Oil,         10f,                                                          255, 0, false, false),
+    (PenType.Charcoal,    10f * (0.85f + 1.1f * pr),                                    175, 2, false, false),
+    (PenType.Airbrush,    10f * (1.3f + 1.1f * pr),                                      95, 1, false, true),
 };
 
 foreach (var spec in expectedSpecs)

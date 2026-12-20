@@ -763,10 +763,11 @@ public static class Icons
     /// falls to the round trace, which is what an unremarkable pen leaves.</summary>
     public static string PenStroke(Models.PenType pen) => pen switch
     {
-        Models.PenType.Fountain or Models.PenType.Brush or Models.PenType.Watercolor => StrokeTaper,
+        Models.PenType.Fountain or Models.PenType.Brush or Models.PenType.Watercolor
+            or Models.PenType.Airbrush => StrokeTaper,
         Models.PenType.Marker or Models.PenType.FeltTip
             or Models.PenType.Calligraphy or Models.PenType.Highlighter => StrokeChisel,
-        Models.PenType.Pencil or Models.PenType.Crayon => StrokeGrain,
+        Models.PenType.Pencil or Models.PenType.Crayon or Models.PenType.Charcoal => StrokeGrain,
         _ => StrokeRound,
     };
     /// Close, for the bare canvas panes. Stroked, because the mark IS two lines.
