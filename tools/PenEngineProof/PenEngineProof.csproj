@@ -38,6 +38,8 @@
     <Compile Include="..\..\src\Quill\Controls\DialPenPreview.cs" Link="DialPenPreview.cs" />
     <Compile Include="..\..\src\Quill\Controls\LegacyStrokeRenderer.cs" Link="LegacyStrokeRenderer.cs" />
     <Compile Include="..\..\src\Quill\Controls\PaperTooth.cs" Link="PaperTooth.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PenLooks.cs" Link="PenLooks.cs" />
+    <Compile Include="..\..\src\Quill\Controls\GrainField.cs" Link="GrainField.cs" />
     <Compile Include="..\..\src\Quill\Controls\StampAtlas.cs" Link="StampAtlas.cs" />
     <Compile Include="..\..\src\Quill\Controls\StampRenderer.cs" Link="StampRenderer.cs" />
     <Compile Include="..\..\src\Quill\Controls\StrokeBitmapCache.cs" Link="StrokeBitmapCache.cs" />
