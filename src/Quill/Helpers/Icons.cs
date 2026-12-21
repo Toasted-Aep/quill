@@ -855,16 +855,73 @@ public static class Icons
 
     // ---- factories -------------------------------------------------------
 
-    /// <summary>Parses path mini-language into a Geometry. XamlReader is the only
-    /// parser WinUI exposes; the Data is detached afterwards because a Geometry
-    /// cannot be parented to two Paths at once.</summary>
-    public static Geometry Geo(string data)
+    // ---- path data, parsed once (Speed round 2, step 3 / F4) ----------------
+    //
+    // Every route that turns an icon string into a Geometry ends here: Filled,
+    // Stroked, Mark, BindTopBar, the pen-strip chips (MainWindow.ParseGeometry and
+    // MakeIconPath) and FloatingWindow's marks. Before F4 each call went through
+    // XamlReader.Load. Now the STRING is parsed once into plain numbers
+    // (PathGeometryData, compared with WPF's parser for every icon string by
+    // tools/IconProof), and every call builds a FRESH PathGeometry from those
+    // numbers (WinUI throws when a single Geometry is parented to two live Paths).
+    // A string the parser refuses, or a build that throws, falls back to
+    // XamlReader.Load.
+    private static readonly PathGeometryCache<Geometry> Paths = new(BuildGeometry, GeoViaXaml);
+
+    /// <summary>A fresh Geometry for a path string, without XamlReader.Load for any
+    /// string already parsed once (see <see cref="PathGeometryCache{T}"/>).</summary>
+    public static Geometry Geo(string data) => Paths.Get(data);
+
+    /// <summary>The old route, kept as the fallback: parses path mini-language with
+    /// XamlReader, then detaches the Data because a Geometry cannot be parented to
+    /// two Paths at once.</summary>
+    private static Geometry GeoViaXaml(string data)
     {
         var p = (Shape)Microsoft.UI.Xaml.Markup.XamlReader.Load(
             "<Path xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Data='" + data + "'/>");
         var geo = p.Data;
         p.Data = null;
         return geo!;
+    }
+
+    private static Geometry BuildGeometry(PathGeometryData m)
+    {
+        var g = new PathGeometry { FillRule = m.EvenOdd ? FillRule.EvenOdd : FillRule.Nonzero };
+        foreach (var f in m.Figures)
+        {
+            var fig = new PathFigure { StartPoint = new Point(f.StartX, f.StartY), IsClosed = f.IsClosed, IsFilled = true };
+            foreach (var s in f.Segments)
+            {
+                switch (s.Kind)
+                {
+                    case PathSegmentKind.Line:
+                        fig.Segments.Add(new LineSegment { Point = new Point(s.X1, s.Y1) });
+                        break;
+                    case PathSegmentKind.Cubic:
+                        fig.Segments.Add(new BezierSegment
+                        {
+                            Point1 = new Point(s.X1, s.Y1), Point2 = new Point(s.X2, s.Y2), Point3 = new Point(s.X3, s.Y3)
+                        });
+                        break;
+                    case PathSegmentKind.Quadratic:
+                        fig.Segments.Add(new QuadraticBezierSegment
+                        {
+                            Point1 = new Point(s.X1, s.Y1), Point2 = new Point(s.X2, s.Y2)
+                        });
+                        break;
+                    default:
+                        fig.Segments.Add(new ArcSegment
+                        {
+                            Point = new Point(s.X1, s.Y1), Size = new Size(s.X2, s.Y2), RotationAngle = s.Rotation,
+                            IsLargeArc = s.LargeArc,
+                            SweepDirection = s.Clockwise ? SweepDirection.Clockwise : SweepDirection.Counterclockwise
+                        });
+                        break;
+                }
+            }
+            g.Figures.Add(fig);
+        }
+        return g;
     }
 
     /// <summary>A filled mark, centred in a size x size box. Stretch.Uniform plus

@@ -1,0 +1,71 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ICON GEOMETRY PROOF (Speed round 2, step 3 / F4 part 1).
+
+       Icons.Geo used to hand every icon string to XamlReader.Load on every call.
+       It now parses each string ONCE into src/Quill/Helpers/PathData.cs (plain
+       numbers, no WinUI) and builds a fresh Geometry from those numbers. That is
+       only safe if the numbers match what the XAML parser produces.
+
+       This harness proves it without a screen. It <Compile Include>s the REAL
+       PathData.cs, extracts Icons.BuildGeometry verbatim, finds EVERY path string
+       in src/Quill (every .cs and .xaml; all Icons.cs constants including new pen
+       icons, the pen chips, the corner marks, the PathIcons in MainWindow.xaml)
+       and compares both the parsed model and BuildGeometry against an INDEPENDENT
+       parser: WPF's Geometry.Parse + PathGeometry.CreateFromGeometry.
+
+       WPF is used only here, only to read numbers; the app itself never sees it.
+       NO window is opened and nothing is written to disk.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>IconProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <PathSrc>..\..\src\Quill\Helpers\PathData.cs</PathSrc>
+    <IconsSrc>..\..\src\Quill\Helpers\Icons.cs</IconsSrc>
+    <BuiltGen>$(MSBuildProjectDirectory)\obj\generated\BuiltGeometry.cs</BuiltGen>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="$(BuiltGen)" Link="BuiltGeometry.cs" />
+    <Compile Include="$(PathSrc)" Link="PathData.cs" />
+  </ItemGroup>
+
+  <UsingTask TaskName="ExtractBuildGeometry" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Dest ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var icons = System.IO.File.ReadAllText(Source).Replace("\r\n", "\n");
+        const string sig = "    private static Geometry BuildGeometry(PathGeometryData m)\n";
+        int start = icons.IndexOf(sig, System.StringComparison.Ordinal);
+        int end = start < 0 ? -1 : icons.IndexOf("\n    }\n", start, System.StringComparison.Ordinal);
+        if (start < 0 || end < 0)
+        {
+            Log.LogError("BuildGeometry not found in " + Source);
+            return false;
+        }
+        var method = icons.Substring(start, end + "\n    }\n".Length - start)
+            .Replace("private static Geometry BuildGeometry", "public static Geometry BuildGeometry");
+        var code = "using System.Windows;\nusing System.Windows.Media;\nusing Quill.Helpers;\nnamespace Quill.Tools\n{\n    internal static class Built\n    {\n" + method + "    }\n}\n";
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Dest));
+        System.IO.File.WriteAllText(Dest, code, new System.Text.UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="GenerateBuiltGeometry" BeforeTargets="CoreCompile">
+    <ExtractBuildGeometry Source="$(IconsSrc)" Dest="$(BuiltGen)" />
+  </Target>
+
+</Project>

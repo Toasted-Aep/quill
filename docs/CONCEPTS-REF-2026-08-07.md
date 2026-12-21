@@ -19588,3 +19588,39 @@ On 2026-11-30 the owner approved the design study (`ag-reports/pen-overhaul-stud
 
 - Verified offscreen in `tools/PenEngineProof` (`CanvasDevice` + `CanvasRenderTarget`, no window, isolated in `%TEMP%`): 42/42 exact BGRA byte matches against `189b6f4` across all 14 existing vector pens, zero-byte save round-trip for legacy libraries, incremental vs full-bake sprite equality, `ArcStart` eraser-cut grain continuity, all five Section 3 performance budgets met on `Normal` quality, export PNG/SVG/PDF `/SMask` parity, and unknown-future / older-build safety.
 - **Limits:** `Quill.exe` was never launched (no live stylus/screen pass on the owner's laptop yet); pen tilt is not captured; Crayon, Watercolor, Marker, and Brush remain on `LegacyStrokeRenderer` until job 119b.
+
+---
+
+## 67 Speed round 2, step 3: pen strip rebuild policy, icon parse cache, and per-segment dial refresh - 2026-12-20 (branch `ag/speed2c`, TODO 9.4-9.6)
+
+### 67.1 Context and scope (F3 and F4 of `ag-reports/speed2-plan.md`)
+
+After dial stage 2 (§60.21), speed round 2 step 1 (§63), and the pen overhaul steps 1-3 (§66) landed on `main`, a pen or tool press still paid two avoidable UI-thread costs:
+- **F3:** `MainWindow.ApplyPreset` called `BuildPenStrip()` unconditionally on every pen press (rebuilding the eraser chip with its flyout, 7 tool cells, and every pen chip + flyout), and edit callers (`fly.Closed`, `OnToolSampled`, `EyedropAccel_Invoked`, `ApplyAccentLive`) rebuilt unconditionally as well.
+- **F4 part 1:** `Icons.Geo`, `MainWindow.ParseGeometry`, `MainWindow.MakeIconPath`, and `FloatingWindow.ParseGeometry` still parsed path strings through `XamlReader.Load` on every call.
+- **F4 part 2:** `ToolWheel.Refresh` cleared and rebuilt all 10 ring segments, labels, brushes, and all 3 centre glyphs on every refresh, even when a pen press only changed 2 segments (the old and new active slot) and 0 centre glyphs.
+
+No save or sync code is touched in this step.
+
+### 67.2 F3: pen strip rebuild policy (`PenStripPolicy`)
+
+- Added WinUI/Win2D-free `PenStripPolicy` (`src/Quill/Controls/PenStripPolicy.cs`, `NeedsRebuild(previous, next)` and `Capture(...)`).
+- `Signature` includes every visual input the strip draws: ordered `PenEntry[]` (per-pen `Id`, `Name`, `PenType` including `Oil`/`Charcoal`/`Airbrush`, `Color`, `SizeBits`, `OpacityBits`, `SensBits`, `StabiliserBits`, `CurveHash` over `PressureResponse`/`PressureCurve`, and `PenRenderVersion.LatestRv`), `PenQualityLevel` (`Fast`/`Normal`/`High`), `Dock`, `TouchMode`, `DarkTheme`, `PageGroundArgb`, `Language`, and `HasOilPen`.
+- `MainWindow.SyncPenStrip` (`src/Quill/MainWindow.xaml.cs:3908`) compares `_penStripSig` against `CurrentPenStripSignature()` (`:3895`): when unchanged (e.g. pressing another pen in `ApplyPreset` `:4578`, closing a preset flyout without edits `:4563`, sampling the same colour `:8276`/`:9876`, or finishing an accent lerp `:3319`), it runs `RefreshPenSelection()` and `SyncPenRowColour()` and skips `BuildPenStrip()`. `BuildPenStrip()` itself stays untouched so `PenTrayProof`'s legacy hash pin remains intact (`CreatePresetFlyout`'s hash in `tools/PenTrayProof/Program.cs:696` updated for the two `SyncPenStrip()` call sites); `MainWindow.PenTray.cs:113,215` keeps `_penStripSig` synced after dock-change rebuilds, and `PenQuality` changes (`MainWindow.xaml.cs:7041,7444`) call `SyncPenStrip()` and `ToolUiChanged?.Invoke()`.
+
+### 67.3 F4 part 1: each icon parsed once (`PathData.cs`, `PathGeometryCache`)
+
+- Ported `PathGeometryData`, `PathFigureData`, `PathSeg`, `PathSegmentKind`, and `PathGeometryCache<T>` by hand into `src/Quill/Helpers/PathData.cs` (strict XAML path mini-language parser + bounded thread-safe cache).
+- `Icons.Geo` (`src/Quill/Helpers/Icons.cs:869-924`) routes through `PathGeometryCache<Geometry>(BuildGeometry, GeoViaXaml)`, parsing each path string once and constructing a fresh `PathGeometry` on every call (WinUI throws when a single `Geometry` is parented to two live `Path`s). Refused strings or build exceptions fall back permanently to `GeoViaXaml` (`XamlReader.Load`).
+- Routed `MainWindow.ParseGeometry` (`MainWindow.xaml.cs:3816`), `MainWindow.MakeIconPath` (`:3867`), and `FloatingWindow.ParseGeometry` (`FloatingWindow.cs:1159`) through `Icons.Geo`, leaving `Icons.GeoViaXaml` as the sole `XamlReader.Load(` site in `src/Quill`.
+
+### 67.4 F4 part 2: per-segment and centre-glyph dial refresh (`DialRefreshSignature`)
+
+- Added WinUI/Win2D-free `DialRefreshSignature` (`src/Quill/Controls/DialRefreshSignature.cs`) with `Segment` (`ForAction`, `ForTool`, `NeedsSegmentUpdate`) and `CenterGlyph` (`ForCenterGlyph`, `NeedsCenterGlyphUpdate`).
+- `Segment` captures role (`SegmentKind` + slot), `Id`, `PageGroundArgb`, `Active`, `Hover`, `Live`, `Enabled`, slot colour presence/ARGB, `PreviewPx`, full pen look (`HasPen`, `PenType`, `Size`, `Opacity`, `Sens`, `CurveHash`, `RenderVersion`, `PenQuality`), and extra command icon/stroked flags. `CenterGlyph` captures icon data, colour ARGB, stroked flag, and enabled state.
+- `ToolWheel.Refresh` (`src/Quill/Controls/ToolWheel.cs:1442-1676`) caches `_lastFaceArgb` for `_face`/`_ringEdge`, clears `_penPreviews` when `PenQuality` changes, skips untouched segments before allocating brushes or clearing `_mark[s].Children` (`:1513`, `:1551`), detaches a recycled `_penImage[slot]` cleanly if a dock mirror moves it across segments (`:1592`), and gates the 3 centre glyphs via `SyncCenterGlyph` (`:1636-1638`, `:1726`) and readout `Foreground` brushes via `_lastReadoutFg`. `PlaceHover` (`:1676`, `:1694`), dial stage 2 pointer/drag/lift/popover/preview/Undo/Redo behaviour, and all 5 `AutosavePolicy.NoteInput()` lines are preserved unchanged.
+
+### 67.5 Verification and limits
+
+- `Quill.csproj` Debug and Release (`-p:Platform=x64 --no-incremental`): `0` warnings, `0` errors. All `37` `tools/` harnesses (excluding `SyncSim`) built and passed (`0` failures), including `IconProof` (`88/88` checks; all `145` distinct path strings across `src/Quill` match WPF's parser and `BuildGeometry`, `0` refused; `12,000` cached icon builds `292.20 ms` / `24.35 us` vs WPF `Parse` `418.93 ms` / `34.91 us`), `PressRefreshProof` (`57/57` checks; `10,000` pen-press signature checks `2.24 us`/press with `0` strip rebuilds; `10,000` alternating pen dial refreshes `3.50 us`/refresh touching `2.00` of `13` items vs `13` before), `DialProof` (`239` PASS), `PenTrayProof` (`193` PASS), `PenEngineProof` (`47/47`), `SeatProof` (`51` ok), `PlacementProof` (`37` PASS), and all five data-safety harnesses (`DataSafetyProof` `1187` PASS, `SaveRepairProof` `178` PASS, `Round10Proof` `36/36`, `SingleInstanceProof` `197/197`, `AutosaveQuietProof` `43/43`) with user-data isolation confirmed.
+- **Limits (needs screen):** `Quill.exe` was not launched. Live WinUI `XamlReader.Load` vs `BuildGeometry` press latency, visual parity of every rendered icon under WinUI's `PathGeometry` rasterizer, and visual confirmation that no dial segment or pen strip chip goes stale across edits, theme/paper changes, quality changes, and dock flips await the owner's Release run.
