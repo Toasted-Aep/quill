@@ -419,8 +419,10 @@ public static class PageLayers
         if (mode == LayerRemoval.DeleteContent)
         {
             page.Strokes.RemoveAll(s => s.LayerKey == key);
+            // a table's cells go with the table even when a cell carries another layer key (TODO 8.47)
+            var goneTables = new HashSet<Guid>(page.Shapes.Where(s => s.LayerKey == key && s.Kind == ShapeKind.Table).Select(s => s.Id));
             page.Shapes.RemoveAll(s => s.LayerKey == key);
-            page.Texts.RemoveAll(t => t.LayerKey == key);
+            page.Texts.RemoveAll(t => t.LayerKey == key || (t.TableId is Guid cg && goneTables.Contains(cg)));
         }
         else
         {

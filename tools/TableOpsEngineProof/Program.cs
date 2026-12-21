@@ -165,7 +165,42 @@ internal static class Program
         public readonly List<TextElement> SelTexts = new();
         public readonly List<PenStroke> SelStrokes = new();
         public readonly List<ShapeElement> SelShapes = new();
+        public ShapeElement? ActiveShape;
         public RichEditTextDocument? ActiveTextBox;
+        public bool HasMultiSelection => SelStrokes.Count > 0 || SelShapes.Count > 0 || SelTexts.Count > 0;
+        public bool AnyLocked =>
+            SelStrokes.Any(s => s.Locked) || SelShapes.Any(s => s.Locked) ||
+            SelTexts.Any(t => LayerPick.IsTextLocked(Page, t)) || (ActiveShape?.Locked ?? false);
+
+        public bool DeleteSelection()
+        {
+            if (AnyLocked) return false;
+            if (!HasMultiSelection && ActiveShape != null)
+            {
+                int idx = Page.Shapes.IndexOf(ActiveShape);
+                if (idx < 0) return false;
+                bool wholeTable = ActiveShape.Kind == ShapeKind.Table;
+                if (wholeTable && !FlushAndDisarm()) return false;
+                UndoManager.Push(new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, ActiveShape) }), Page);
+                ActiveShape = null;
+                if (wholeTable) Rebuild();
+                return true;
+            }
+            if (!HasMultiSelection) return false;
+            var strokes = SelStrokes.ToList();
+            var shapes = SelShapes.ToList();
+            var texts = SelTexts.ToList();
+            if (TableOps.HasSurvivingTableCells(shapes, texts))
+            {
+                if (!FlushAndDisarm()) return false;
+            }
+            else FlushTexts();
+            UndoManager.Push(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), Page);
+            if (ActiveShape != null && !Page.Shapes.Contains(ActiveShape)) ActiveShape = null;
+            SelStrokes.Clear(); SelShapes.Clear(); SelTexts.Clear();
+            Rebuild();
+            return true;
+        }
         public int ActiveTextChangedNullCount;
         readonly Dictionary<Guid, string?> _reached = new();
         readonly HashSet<Guid> _touched = new();
@@ -419,6 +454,7 @@ internal static class Program
             E8_RandomRichMerges();
             E9_CellBlankLine();
             E10_RowHeightAndRefit();
+            E11_TableDeleteRulings();
 
 
         }
@@ -2200,6 +2236,238 @@ internal static class Program
             Check("[E10.lora16.fit] Item 5b: a new empty row at fontSize=16 (12pt) fits line 1 unclipped under WinUIEdit 1.25x spacing (Lora, Segoe UI, Georgia)",
                 avail >= lora12Dip && avail >= segoe12Dip && avail >= georgia12Dip && avail >= loraMetricDip,
                 $"NewRowHeight(16)={TableOps.NewRowHeight(16.0):F2} avail={avail:F2} LoraWinUIEdit={lora12Dip:F2} LoraTtf={loraMetricDip:F2} Segoe={segoe12Dip:F2} Georgia={georgia12Dip:F2}");
+        }
+    }
+
+    // ---------------- E11 (Owner Rulings 2026-12-20: TODO 8.46 & 8.47) ----------------
+    static void E11_TableDeleteRulings()
+    {
+        Console.WriteLine("=== E11. Owner Rulings 2026-12-20 (TODO 8.46 & 8.47): Delete/Cut/Paste/Undo/Redo Tables in Real WinUIEdit ===");
+
+        static (NotePage Page, ShapeElement Table, TextElement[,] Cells, TextElement FreeBox, Surface Surf) BuildStyledTableSurface()
+        {
+            var (page, table, cells) = Table(2, 2);
+            table.TRowH = new List<double> { 54.0, 82.0 };
+            table.H = 136.0;
+            table.HeaderRow = true;
+
+            var d00 = Typed("BoldRed");
+            var r00 = d00.GetRange(0, 7);
+            r00.CharacterFormat.Bold = FormatEffect.On;
+            r00.CharacterFormat.ForegroundColor = WColor.FromArgb(255, 200, 30, 30);
+            cells[0, 0].Rtf = Rtf(d00);
+
+            var d01 = Typed("ItalicNote");
+            d01.GetRange(0, 10).CharacterFormat.Italic = FormatEffect.On;
+            cells[0, 1].Rtf = Rtf(d01);
+
+            cells[1, 0].Rtf = Rtf(Typed("Line1\rLine2"));
+            cells[1, 1].Rtf = Rtf(Typed("BottomRight"));
+            TableOps.SyncTableCellsToGrid(page, table);
+
+            var freeBox = new TextElement { X = 10, Y = 10, Width = 140, Rtf = Rtf(Typed("KeepFree")) };
+            page.Texts.Insert(0, freeBox);
+
+            var s = new Surface(page);
+            s.Rebuild();
+            return (page, table, cells, freeBox, s);
+        }
+
+        // 1. Delete whole table -> ONE Undo restores frame, row heights, and every cell byte-identical; Undo & Redo TWICE
+        {
+            var (page, table, cells, freeBox, s) = BuildStyledTableSurface();
+            // Type a live edit in WinUIEdit right before pressing Delete (must be flushed & preserved for Undo!)
+            s.Type(cells[1, 1], " LiveEdit");
+            s.ActiveShape = table;
+            bool deleted = s.DeleteSelection();
+
+            // Capture exact byte-identical RTF after flush (once undone)
+            bool goneAfterDelete = deleted && page.Shapes.Count == 0 && page.Texts.Count == 1 &&
+                                   ReferenceEquals(page.Texts[0], freeBox) && s.Ui.Count == 1 &&
+                                   s.Ui.ContainsKey(freeBox.Id) && s.ActiveShape == null;
+
+            // Undo #1
+            s.Undo();
+            string[] rtfSnap = { cells[0, 0].Rtf, cells[0, 1].Rtf, cells[1, 0].Rtf, cells[1, 1].Rtf };
+            var f00 = Fmt(s.Ui[cells[0, 0].Id]);
+            var f01 = Fmt(s.Ui[cells[0, 1].Id]);
+            bool undo1Ok = page.Shapes.Contains(table) && table.TRowH!.SequenceEqual(new[] { 54.0, 82.0 }) &&
+                           page.Texts.Count == 5 && s.Ui.Count == 5 &&
+                           Plain(s.Ui[cells[0, 0].Id]) == "BoldRed" && f00.Bold == 7 && f00.Coloured == 7 &&
+                           Plain(s.Ui[cells[0, 1].Id]) == "ItalicNote" && f01.Italic == 10 &&
+                           Plain(s.Ui[cells[1, 0].Id]) == "Line1\nLine2" &&
+                           Plain(s.Ui[cells[1, 1].Id]) == "BottomRight LiveEdit";
+
+            // Redo #1 -> Undo #2 -> Redo #2 -> Undo #3
+            s.Redo();
+            bool redo1Ok = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1;
+            s.Undo();
+            bool undo2Ok = page.Shapes.Contains(table) && page.Texts.Count == 5 &&
+                           new[] { cells[0, 0].Rtf, cells[0, 1].Rtf, cells[1, 0].Rtf, cells[1, 1].Rtf }.SequenceEqual(rtfSnap) &&
+                           table.TRowH!.SequenceEqual(new[] { 54.0, 82.0 });
+            s.Redo();
+            bool redo2Ok = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1;
+            s.Undo();
+            bool undo3Ok = page.Shapes.Contains(table) && page.Texts.Count == 5 &&
+                           new[] { cells[0, 0].Rtf, cells[0, 1].Rtf, cells[1, 0].Rtf, cells[1, 1].Rtf }.SequenceEqual(rtfSnap);
+
+            var reloaded = SaveReload(page);
+            bool saveReloadOk = reloaded.Shapes.Count == 1 && reloaded.Texts.Count == 5 &&
+                                reloaded.Texts.Single(t => t.Id == cells[1, 1].Id).Rtf == rtfSnap[3];
+
+            Check("[E11.delete_table.undo_redo2] Whole-table Delete flushes live WinUIEdit typing, removes frame + all cells in one step, restores every cell byte-identical with formatting & row heights across Undo/Redo twice and reload",
+                goneAfterDelete && undo1Ok && redo1Ok && undo2Ok && redo2Ok && undo3Ok && saveReloadOk,
+                $"del={goneAfterDelete} u1={undo1Ok} r1={redo1Ok} u2={undo2Ok} r2={redo2Ok} u3={undo3Ok} reload={saveReloadOk}");
+        }
+
+        // 2. Cut whole table & Paste in real WinUIEdit
+        {
+            var (page, table, cells, freeBox, s) = BuildStyledTableSurface();
+            s.Type(cells[1, 1], " CutMe");
+            s.FlushTexts();
+            string expected11 = cells[1, 1].Rtf;
+
+            // Copy BEFORE delete
+            var subject = CanvasSubject.Of(s.SelStrokes, s.SelShapes, s.SelTexts, activeShape: table);
+            var held = subject.Copy(page.Texts);
+            var cutTarget = CutTarget.Capture(subject);
+            var plan = cutTarget.Plan(page);
+            bool copyOk = held != null && held.Shapes is { Count: 1 } && held.Texts is { Count: 4 } &&
+                          held.Texts.All(c => c.TableId == held.Shapes[0].Id);
+
+            // Delete after copy landed
+            s.FlushTexts();
+            s.UndoManager.Push(plan!.Action, page);
+            if (plan.Action.TouchesText) s.Rebuild();
+            bool cutGone = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1 && ReferenceEquals(page.Texts[0], freeBox);
+
+            // Paste table + cells
+            var (nsh, nt) = CanvasSubject.ClonePaste(held!.Shapes, held.Texts, 60, 40);
+            s.UndoManager.Push(new AddMixedAction(new List<PenStroke>(), nsh, nt), page);
+            foreach (var sh in nsh) if (sh.Kind == ShapeKind.Table) TableOps.SyncTableCellsToGrid(page, sh);
+            s.Rebuild();
+
+            var pastedTable = nsh[0];
+            var p00 = nt.Single(t => t.TableRow == 0 && t.TableCol == 0);
+            var p01 = nt.Single(t => t.TableRow == 0 && t.TableCol == 1);
+            var p11 = nt.Single(t => t.TableRow == 1 && t.TableCol == 1);
+            var pf00 = Fmt(s.Ui[p00.Id]);
+            var pf01 = Fmt(s.Ui[p01.Id]);
+            bool pastedOk = pastedTable.Id != table.Id && pastedTable.TRowH!.SequenceEqual(new[] { 54.0, 82.0 }) &&
+                            pastedTable.HeaderRow && nt.All(t => t.TableId == pastedTable.Id) &&
+                            Plain(s.Ui[p00.Id]) == "BoldRed" && pf00.Bold == 7 && pf00.Coloured == 7 &&
+                            Plain(s.Ui[p01.Id]) == "ItalicNote" && pf01.Italic == 10 &&
+                            Plain(s.Ui[p11.Id]) == "BottomRight CutMe" && p11.Rtf == expected11;
+
+            // Pasted cell is immediately typable in WinUIEdit
+            s.Type(p11, " +Pasted");
+            s.FlushTexts();
+            bool pastedTypable = Plain(s.Ui[p11.Id]) == "BottomRight CutMe +Pasted" && ModelPlain(p11) == "BottomRight CutMe +Pasted";
+
+            // Undo paste then Undo cut: original table returns cleanly
+            s.Undo();
+            s.Undo();
+            bool origBack = page.Shapes.Contains(table) && page.Texts.Contains(cells[1, 1]) &&
+                            Plain(s.Ui[cells[1, 1].Id]) == "BottomRight CutMe";
+
+            Check("[E11.cut_paste_table] Cut whole table copies frame + cells first, removes both in one step, Paste restores a fresh re-linked table with formatting/row heights and live typable WinUIEdit cells",
+                copyOk && cutGone && pastedOk && pastedTypable && origBack,
+                $"copy={copyOk} cutGone={cutGone} pasted={pastedOk} typable={pastedTypable} origBack={origBack}");
+        }
+
+        // 3. Ruling 2: Delete with a row selected (table active) clears row only; Delete with whole table selected removes table + cells
+        {
+            var (page, table, cells, freeBox, s) = BuildStyledTableSurface();
+            string rtf00 = cells[0, 0].Rtf;
+            string rtf01 = cells[0, 1].Rtf;
+            s.ActiveShape = table;
+            s.SelectTableRow(table, 0);   // both ActiveShape == table AND SelTexts == row 0!
+
+            bool delRow = s.DeleteSelection();
+            bool rowClearedTableKept = delRow && page.Shapes.Contains(table) && ReferenceEquals(s.ActiveShape, table) &&
+                                       page.Texts.Count == 5 && s.Ui.Count == 5 &&
+                                       cells[0, 0].Rtf == "" && cells[0, 1].Rtf == "" &&
+                                       Story(s.Ui[cells[0, 0].Id]) == "\r" && Story(s.Ui[cells[0, 1].Id]) == "\r" &&
+                                       Plain(s.Ui[cells[1, 0].Id]) == "Line1\nLine2";
+            // Undo & Redo twice on row clear
+            s.Undo();
+            bool ru1 = cells[0, 0].Rtf == rtf00 && cells[0, 1].Rtf == rtf01 && Plain(s.Ui[cells[0, 0].Id]) == "BoldRed";
+            s.Redo();
+            bool rr1 = cells[0, 0].Rtf == "" && cells[0, 1].Rtf == "" && page.Shapes.Contains(table);
+            // Cleared cell stays immediately typable
+            s.Type(cells[0, 0], "Fresh");
+            s.FlushTexts();
+            bool rowTypable = ModelPlain(cells[0, 0]) == "Fresh";
+            s.Undo(); // restore pre-clear row 0
+
+            // Now with ONLY the table selected (no multi-selection): Delete removes whole table + all cells
+            s.SelTexts.Clear();
+            s.ActiveShape = table;
+            bool delWhole = s.DeleteSelection();
+            bool wholeGone = delWhole && page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox) && s.Ui.Count == 1;
+            s.Undo();
+            bool wholeBack = page.Shapes.Contains(table) && page.Texts.Count == 5 && s.Ui.Count == 5;
+
+            Check("[E11.delete_row_vs_whole_table] Ruling 2: Delete with row selected + table active clears only row contents (typable, Undo/Redo twice); Delete with only table selected removes table + cells",
+                rowClearedTableKept && ru1 && rr1 && rowTypable && wholeGone && wholeBack,
+                $"row=({rowClearedTableKept},{ru1},{rr1},{rowTypable}) whole=({wholeGone},{wholeBack})");
+        }
+
+        // 4. Padlocked table refuses Delete (whole & row), Cut, and Eraser
+        {
+            var (page, table, cells, _, s) = BuildStyledTableSurface();
+            table.Locked = true;
+            s.ActiveShape = table;
+            bool refuseWhole = !s.DeleteSelection();
+            s.SelectTableRow(table, 0);
+            bool refuseRow = !s.DeleteSelection();
+            var cutPlan = CutTarget.Capture(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table).Plan(page);
+            bool refuseEraser = LayerPick.SparedByEraser(table);
+            bool untouched = page.Shapes.Contains(table) && page.Texts.Count == 5 && Plain(s.Ui[cells[0, 0].Id]) == "BoldRed";
+
+            Check("[E11.padlock_refuses] Padlocked table refuses Delete (whole & row), Cut, and Eraser in real WinUIEdit",
+                refuseWhole && refuseRow && cutPlan == null && refuseEraser && untouched,
+                $"whole={refuseWhole} row={refuseRow} cutNull={cutPlan == null} eraser={refuseEraser} untouched={untouched}");
+        }
+
+        // 5. Eraser and Layer delete remove table + all cells in one Undo step and restore in real WinUIEdit across Undo/Redo twice
+        {
+            var (page, table, cells, freeBox, s) = BuildStyledTableSurface();
+            string rtf00 = cells[0, 0].Rtf;
+            // Eraser path (alreadyDone: true)
+            s.FlushTexts();
+            int eIdx = page.Shapes.IndexOf(table);
+            var swept = TableCellSweep.CellsOf(page, new[] { table });
+            page.Shapes.RemoveAt(eIdx);
+            foreach (var (_, c) in swept) page.Texts.Remove(c);
+            s.Rebuild();
+            s.UndoManager.Push(new RemoveShapesAction(new List<(int, ShapeElement)> { (eIdx, table) }, swept), page, alreadyDone: true);
+            bool erased = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1;
+            s.Undo();
+            bool eu1 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00 && Plain(s.Ui[cells[0, 0].Id]) == "BoldRed";
+            s.Redo();
+            bool er1 = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1;
+            s.Undo();
+            bool eu2 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00;
+
+            // Layer delete path (RemoveLayerAction)
+            var layer2 = PageLayers.Add(page, "TableLayer");
+            table.LayerKey = layer2.Key;
+            foreach (var c in cells) c.LayerKey = layer2.Key;
+            s.FlushTexts();
+            s.UndoManager.Push(new RemoveLayerAction(layer2.Key, LayerRemoval.DeleteContent), page);
+            s.Rebuild();
+            bool layerGone = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox) && s.Ui.Count == 1;
+            s.Undo();
+            bool lu1 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00 && Plain(s.Ui[cells[0, 0].Id]) == "BoldRed";
+            s.Redo();
+            bool lr1 = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1;
+            s.Undo();
+            bool lu2 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00;
+
+            Check("[E11.eraser_and_layer_delete] Eraser and Layer delete remove table + cells in one Undo step and restore byte-identical WinUIEdit cells across Undo/Redo twice",
+                erased && eu1 && er1 && eu2 && layerGone && lu1 && lr1 && lu2,
+                $"erase=({erased},{eu1},{er1},{eu2}) layer=({layerGone},{lu1},{lr1},{lu2})");
         }
     }
 }

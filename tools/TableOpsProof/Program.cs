@@ -144,6 +144,8 @@ internal static class Program
             TestFixRound4();
             Console.WriteLine("=== 9. Fix Round 5: Picture Safety Net, Agreeing Trims, Padlock Cells, Eraser Ruling, Soft Line Break ===");
             TestFixRound5();
+            Console.WriteLine("=== 12. Owner Rulings 2026-12-20 (TODO 8.46 & 8.47): Table Delete Takes Its Cells, Delete Follows Selection ===");
+            TestTableDeleteRulings();
 
         }
         finally
@@ -2208,6 +2210,263 @@ internal static class Program
             var r7Fails = TableOpsSourceCheck.SourceCheck.Round7WiringFailures(inkSrc, mwSrc);
             Check("[11d] Round 7 SourceCheck pins (span resize floor, GrowRowsToFitCells, cell clear+disarm on Delete/Cut, rectangular merge gate, real focus guard, objects above table)",
                 r7Fails.Count == 0, string.Join("; ", r7Fails));
+        }
+    }
+
+    private static void TestTableDeleteRulings()
+    {
+        static string PageSnap(NotePage p) => System.Text.Json.JsonSerializer.Serialize(p);
+
+        static (NotePage Page, ShapeElement Table, List<TextElement> Cells, TextElement FreeBox, PenStroke Stroke) BuildRichTablePage()
+        {
+            var (page, table, cells) = BuildTablePage(2, 3);
+            table.TRowH = new List<double> { 52.0, 78.0 };
+            table.H = 130.0;
+            table.TColW = new List<double> { 110.0, 150.0, 130.0 };
+            table.W = 390.0;
+            table.HeaderRow = true;
+            table.FillColor = "#F7F4EC";
+            table.BorderColor = "#2E2A26";
+            table.BorderWidth = 1.5f;
+            cells[0].Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}{\colortbl ;\red200\green30\blue30;}\b\cf1\fs28 Title\b0\par}";
+            cells[0].FillColor = "#EFE8D8";
+            cells[1].Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0 Lora;}}\i\fs24 Col B\i0\par Line 2\par}";
+            cells[1].BorderColor = "#445566";
+            cells[2].Rtf = @"{\rtf1\ansi{\pict\pngblip 89504e470d0a1a0a}\par}";
+            cells[3].Rtf = TableOps.PlainTextToRtf("Row 2 A");
+            cells[4].Rtf = TableOps.PlainTextToRtf("Row 2 B");
+            cells[4].CellColSpan = 2;
+            page.Texts.Remove(cells[5]);
+            cells.RemoveAt(5);
+            TableOps.SyncTableCellsToGrid(page, table);
+
+            var freeBox = new TextElement { X = 12, Y = 18, Width = 140, Rtf = TableOps.PlainTextToRtf("Keep free box") };
+            var stroke = new PenStroke { Points = new List<StrokePoint> { new(5, 5, 0.5f), new(30, 20, 0.5f) } };
+            page.Texts.Insert(0, freeBox);
+            page.Strokes.Add(stroke);
+            return (page, table, cells, freeBox, stroke);
+        }
+
+        // 12a: Every whole-table delete path removes frame + all cells in ONE Undo step; Undo & Redo twice restores byte-identical
+        {
+            // Path 1: Active shape Delete (RemoveShapesAction)
+            var (page, table, cells, freeBox, stroke) = BuildRichTablePage();
+            string snap0 = PageSnap(page);
+            var origRtfs = cells.Select(c => c.Rtf).ToArray();
+            var undo = new UndoRedoManager();
+
+            int idx = page.Shapes.IndexOf(table);
+            var rmAct = new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, table) });
+            bool touchesText = rmAct.TouchesText;
+            undo.Push(rmAct, page);
+            bool deletedAll = !page.Shapes.Contains(table) && page.Shapes.Count == 0 &&
+                              page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox) &&
+                              page.Strokes.Count == 1 && ReferenceEquals(page.Strokes[0], stroke) &&
+                              undo.CanUndo && ReferenceEquals(undo.PeekUndo, rmAct);
+
+            // Undo & Redo TWICE
+            undo.Undo(page);
+            bool u1 = PageSnap(page) == snap0 && page.Shapes.Contains(table) &&
+                      cells.All(c => page.Texts.Contains(c)) &&
+                      cells.Select(c => c.Rtf).SequenceEqual(origRtfs) &&
+                      table.TRowH!.SequenceEqual(new[] { 52.0, 78.0 });
+            undo.Redo(page);
+            bool r1 = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox);
+            undo.Undo(page);
+            bool u2 = PageSnap(page) == snap0;
+            undo.Redo(page);
+            bool r2 = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox);
+            undo.Undo(page);
+            bool u3 = PageSnap(page) == snap0;
+
+            // Path 2: Lassoed whole table WITHOUT selecting its cells (RemoveMixedAction via BuildDeleteOrClearSelectionAction)
+            var mixedAct = TableOps.BuildDeleteOrClearSelectionAction(Array.Empty<PenStroke>(), new[] { table }, Array.Empty<TextElement>());
+            bool mixedTouches = mixedAct.TouchesText;
+            undo.Push(mixedAct, page);
+            bool mixedDel = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox);
+            undo.Undo(page);
+            bool mixedU1 = PageSnap(page) == snap0;
+            undo.Redo(page);
+            bool mixedR1 = page.Shapes.Count == 0 && page.Texts.Count == 1;
+            undo.Undo(page);
+            bool mixedU2 = PageSnap(page) == snap0;
+
+            // Path 3: Eraser (alreadyDone: true with RemoveShapesAction(shapes, cellsAlreadyRemoved))
+            var sweptCells = TableCellSweep.CellsOf(page, new[] { table });
+            int eIdx = page.Shapes.IndexOf(table);
+            page.Shapes.RemoveAt(eIdx);
+            foreach (var (_, c) in sweptCells) page.Texts.Remove(c);
+            var eraseAct = new RemoveShapesAction(new List<(int, ShapeElement)> { (eIdx, table) }, sweptCells);
+            undo.Push(eraseAct, page, alreadyDone: true);
+            bool eraseDel = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox) && eraseAct.TouchesText;
+            undo.Undo(page);
+            bool eraseU1 = PageSnap(page) == snap0;
+            undo.Redo(page);
+            bool eraseR1 = page.Shapes.Count == 0 && page.Texts.Count == 1;
+            undo.Undo(page);
+            bool eraseU2 = PageSnap(page) == snap0;
+            undo.Redo(page);
+            bool eraseR2 = page.Shapes.Count == 0 && page.Texts.Count == 1;
+            undo.Undo(page);
+            bool eraseU3 = PageSnap(page) == snap0;
+
+            // Path 4: Deleting the table's layer (RemoveLayerAction), even with a cell carrying another layer key
+            var layer2 = PageLayers.Add(page, "Tables");
+            table.LayerKey = layer2.Key;
+            for (int i = 0; i < cells.Count; i++)
+                cells[i].LayerKey = i == cells.Count - 1 ? PageLayers.BaseKey : layer2.Key; // last cell drifted layer key
+            string snapLayer = PageSnap(page);
+            var rmLayer = new RemoveLayerAction(layer2.Key, LayerRemoval.DeleteContent);
+            undo.Push(rmLayer, page);
+            bool layerDel = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox) &&
+                            page.Layers!.All(l => l.Key != layer2.Key);
+            undo.Undo(page);
+            bool layerU1 = PageSnap(page) == snapLayer;
+            undo.Redo(page);
+            bool layerR1 = page.Shapes.Count == 0 && page.Texts.Count == 1;
+            undo.Undo(page);
+            bool layerU2 = PageSnap(page) == snapLayer;
+
+            Check("[12a] Ruling 1 (8.47): active Delete, lassoed table Delete, Eraser, and Layer Delete each remove table + all cells in ONE Undo step and restore byte-identical across Undo/Redo twice",
+                touchesText && deletedAll && u1 && r1 && u2 && r2 && u3 &&
+                mixedTouches && mixedDel && mixedU1 && mixedR1 && mixedU2 &&
+                eraseDel && eraseU1 && eraseR1 && eraseU2 && eraseR2 && eraseU3 &&
+                layerDel && layerU1 && layerR1 && layerU2,
+                $"active=({touchesText},{deletedAll},{u1},{r1},{u2},{r2},{u3}) mixed=({mixedTouches},{mixedDel},{mixedU1},{mixedR1},{mixedU2}) erase=({eraseDel},{eraseU1},{eraseR1},{eraseU2},{eraseR2},{eraseU3}) layer=({layerDel},{layerU1},{layerR1},{layerU2})");
+        }
+
+        // 12b: Cut whole table & Paste (and double-Paste), bringing back frame + all cells with text, formatting and row heights
+        {
+            var (page, table, cells, freeBox, _) = BuildRichTablePage();
+            string snap0 = PageSnap(page);
+            var origRtfs = cells.Select(c => c.Rtf).ToArray();
+            var undo = new UndoRedoManager();
+
+            // Copy BEFORE delete (Cut rule)
+            var subject = CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table);
+            var held = subject.Copy(page.Texts);
+            bool copyHasTableAndCells = held != null && held.Strokes == null &&
+                                        held.Shapes is { Count: 1 } && held.Shapes[0].Id != table.Id &&
+                                        held.Texts is { Count: 5 } &&
+                                        held.Texts.All(c => c.TableId == held.Shapes[0].Id) &&
+                                        held.Texts.Select(c => c.Rtf).SequenceEqual(origRtfs);
+            // Cut deletes only after copy landed
+            var cutTarget = CutTarget.Capture(subject);
+            var plan = cutTarget.Plan(page);
+            bool planMatches = plan != null && ReferenceEquals(plan.Active, table) &&
+                               plan.Action is RemoveShapesAction && plan.Action.TouchesText &&
+                               plan.Texts.Count == cells.Count;
+            undo.Push(plan!.Action, page);
+            bool cutRemoved = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox);
+
+            // Paste #1 at (+50, +60)
+            var (p1Shapes, p1Texts) = CanvasSubject.ClonePaste(held!.Shapes, held.Texts, 50, 60);
+            undo.Push(new AddMixedAction(new List<PenStroke>(), p1Shapes, p1Texts), page);
+            foreach (var sh in p1Shapes) if (sh.Kind == ShapeKind.Table) TableOps.SyncTableCellsToGrid(page, sh);
+
+            bool paste1Ok = p1Shapes.Count == 1 && p1Texts.Count == 5 &&
+                            p1Shapes[0].Id != table.Id && p1Shapes[0].Id != held.Shapes![0].Id &&
+                            Math.Abs(p1Shapes[0].X - (table.X + 50)) < 0.001 &&
+                            Math.Abs(p1Shapes[0].Y - (table.Y + 60)) < 0.001 &&
+                            p1Shapes[0].TRowH!.SequenceEqual(new[] { 52.0, 78.0 }) &&
+                            p1Shapes[0].HeaderRow &&
+                            p1Texts.All(c => c.TableId == p1Shapes[0].Id) &&
+                            p1Texts.Select(c => c.Rtf).SequenceEqual(origRtfs) &&
+                            p1Texts[0].FillColor == "#EFE8D8" && p1Texts[1].BorderColor == "#445566" && p1Texts[4].CellColSpan == 2;
+
+            // Paste #2 from the SAME clipboard: gets another distinct TableId, never mutating Paste #1 or clipboard
+            var (p2Shapes, p2Texts) = CanvasSubject.ClonePaste(held.Shapes, held.Texts, 120, 140);
+            undo.Push(new AddMixedAction(new List<PenStroke>(), p2Shapes, p2Texts), page);
+            foreach (var sh in p2Shapes) if (sh.Kind == ShapeKind.Table) TableOps.SyncTableCellsToGrid(page, sh);
+            bool paste2Ok = p2Shapes.Count == 1 && p2Shapes[0].Id != p1Shapes[0].Id && p2Shapes[0].Id != held.Shapes![0].Id &&
+                            p2Texts.Count == 5 && p2Texts.All(c => c.TableId == p2Shapes[0].Id) &&
+                            p1Texts.All(c => c.TableId == p1Shapes[0].Id) &&
+                            held.Texts!.All(c => c.TableId == held.Shapes[0].Id);
+
+            // Undo paste #2 -> Undo paste #1 -> Undo cut: original table + all 5 cells byte-identical
+            undo.Undo(page);
+            undo.Undo(page);
+            undo.Undo(page);
+            bool undoAllOk = PageSnap(page) == snap0;
+
+            Check("[12b] Ruling 1 (8.47): Cut copies frame + all cells first, deletes in one step, Paste & double-Paste restore distinct re-linked tables with exact RTF, formatting, spans and row heights",
+                copyHasTableAndCells && planMatches && cutRemoved && paste1Ok && paste2Ok && undoAllOk,
+                $"copy={copyHasTableAndCells} plan={planMatches} cut={cutRemoved} p1={paste1Ok} p2={paste2Ok} undoAll={undoAllOk}");
+        }
+
+        // 12c: Ruling 2 (8.46) — Delete follows selection: row selected while table active clears row only; whole table selected removes table + cells
+        {
+            var (page, table, cells, freeBox, _) = BuildRichTablePage();
+            string snap0 = PageSnap(page);
+            var undo = new UndoRedoManager();
+
+            // Simulate table active + "Select this row" (row 0)
+            var selTexts = new List<TextElement>();
+            TableOps.SelectTableRowCells(page, table, 0, selTexts, () => { });
+            var subjectRow = CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), selTexts, table);
+            bool rowBeatsTable = subjectRow.Active == null && subjectRow.Texts.Count == 3 &&
+                                 TableOps.HasSurvivingTableCells(subjectRow.Shapes, subjectRow.Texts);
+            var rowDelAct = TableOps.BuildDeleteOrClearSelectionAction(subjectRow.Strokes, subjectRow.Shapes, subjectRow.Texts);
+            undo.Push(rowDelAct, page);
+            bool rowClearedNotRemoved = page.Shapes.Contains(table) &&
+                                        selTexts.All(c => page.Texts.Contains(c) && c.Rtf == "") &&
+                                        TableOps.RtfToPlainText(cells[3].Rtf) == "Row 2 A" &&
+                                        TableOps.RtfToPlainText(cells[4].Rtf) == "Row 2 B";
+
+            // Undo/Redo twice on row clear
+            undo.Undo(page);
+            bool ru1 = PageSnap(page) == snap0;
+            undo.Redo(page);
+            bool rr1 = page.Shapes.Contains(table) && selTexts.All(c => page.Texts.Contains(c) && c.Rtf == "");
+            undo.Undo(page);
+            bool ru2 = PageSnap(page) == snap0;
+
+            // Now clear cell selection so ONLY the table itself is selected: Delete removes table + all cells
+            selTexts.Clear();
+            var subjectTable = CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), selTexts, table);
+            bool tableIsSubject = ReferenceEquals(subjectTable.Active, table);
+            var tablePlan = CutTarget.Capture(subjectTable).Plan(page);
+            undo.Push(tablePlan!.Action, page);
+            bool wholeRemoved = !page.Shapes.Contains(table) && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox);
+            undo.Undo(page);
+            bool wholeRestored = PageSnap(page) == snap0;
+
+            Check("[12c] Ruling 2 (8.46): Delete with a row selected (table active) clears only the row's contents and keeps table + typable cells; Delete with only the table selected removes table + cells",
+                rowBeatsTable && rowDelAct is ClearTableCellsAction && rowClearedNotRemoved && ru1 && rr1 && ru2 &&
+                tableIsSubject && wholeRemoved && wholeRestored,
+                $"row=({rowBeatsTable},{rowClearedNotRemoved},{ru1},{rr1},{ru2}) whole=({tableIsSubject},{wholeRemoved},{wholeRestored})");
+        }
+
+        // 12d: Padlocked table refuses Delete, Cut, row Delete, and Eraser
+        {
+            var (page, table, cells, _, _) = BuildRichTablePage();
+            table.Locked = true;
+            string snapLocked = PageSnap(page);
+
+            var activePlan = CutTarget.Capture(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table).Plan(page);
+            var lassoPlan = CutTarget.Capture(Array.Empty<PenStroke>(), new[] { table }, Array.Empty<TextElement>(), null).Plan(page);
+            var rowCells = new List<TextElement>();
+            TableOps.SelectTableRowCells(page, table, 0, rowCells, () => { });
+            var rowPlan = CutTarget.Capture(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), rowCells, table).Plan(page);
+            bool anyCellLocked = rowCells.All(c => LayerPick.IsTextLocked(page, c));
+            bool eraserSpares = LayerPick.SparedByEraser(table);
+
+            Check("[12d] Padlocked table refuses whole-table Delete/Cut, lassoed Delete/Cut, row Delete/Cut, and Eraser, leaving page untouched",
+                activePlan == null && lassoPlan == null && rowPlan == null && anyCellLocked && eraserSpares && PageSnap(page) == snapLocked,
+                $"activeNull={activePlan == null} lassoNull={lassoPlan == null} rowNull={rowPlan == null} cellLocked={anyCellLocked} eraserSpares={eraserSpares}");
+        }
+
+        // 12e: SourceCheck wiring pins for Rulings 1 & 2
+        {
+            string root = FindRepoRoot();
+            string inkSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "InkSurface.cs"));
+            string undoSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Services", "UndoRedo.cs"));
+            string layerSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Models", "LayerModels.cs"));
+            string cutSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Models", "CutTarget.cs"));
+            string subjSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Models", "CanvasSubject.cs"));
+            var r8Fails = TableOpsSourceCheck.SourceCheck.Round8TableDeleteWiringFailures(inkSrc, undoSrc, layerSrc, cutSrc, subjSrc);
+            Check("[12e] Owner rulings 2026-12-20 SourceCheck pins (DeleteSelection order + whole-table flush/rebuild, CopySelection/PasteCanvasAt table cells, Eraser flush+cells, UndoRedo/LayerModels/CutTarget cell sweep)",
+                r8Fails.Count == 0, string.Join("; ", r8Fails));
         }
     }
 

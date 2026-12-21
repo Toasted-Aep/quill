@@ -464,6 +464,7 @@ public sealed class InkSurface : UserControl
     private Vector2 _shapeStart, _resizeAnchor;
     private (double X, double Y, double W, double H) _shapeOrig;
     private List<(int Index, ShapeElement Shape)> _eraseRemovedShapes = new();
+    private List<(int Index, TextElement Cell)> _eraseRemovedCells = new();   // TODO 8.47: the cells of an erased table
     private readonly CanvasTextFormat _labelFormat = new() { FontSize = 15 };
 
     private bool _rectSelect;
@@ -1548,11 +1549,21 @@ public sealed class InkSurface : UserControl
         // lock; the waste bin greys instead, so the refusal is visible before it
         // is attempted rather than after.
         if (_page == null || AnyLocked) return false;
-        if (_activeShape != null)
+        // owner ruling 2026-12-20 (TODO 8.46): DELETE FOLLOWS THE SELECTION - the same subject the copy and the
+        // cut use (CanvasSubject.Of). The active shape is the subject only when nothing is multi-selected, so a
+        // table clicked and then "Select this row" clears the row's cells and never removes the table.
+        if (!HasMultiSelection && _activeShape != null)
         {
             int idx = _page.Shapes.IndexOf(_activeShape);
-            PushAction(new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, _activeShape) }), _page);
+            if (idx < 0) return false;
+            // a whole table takes its cells with it (8.47): the live boxes are flushed first and torn down
+            // after, and a failed flush stops here (nothing is removed)
+            bool wholeTable = _activeShape.Kind == ShapeKind.Table;
+            if (wholeTable && !FlushAndDisarmTexts()) return false;
+            var removeActive = new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, _activeShape) });
+            PushAction(removeActive, _page);
             _activeShape = null;
+            if (wholeTable) RebuildTextLayer();
             _canvas.Invalidate();
             ContentChanged?.Invoke();
             return true;
@@ -1567,6 +1578,7 @@ public sealed class InkSurface : UserControl
         }
         else if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);
+        if (_activeShape != null && !_page.Shapes.Contains(_activeShape)) _activeShape = null;
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();
@@ -2100,6 +2112,7 @@ public sealed class InkSurface : UserControl
                 _gestureEraserStyle = EraserStyle;
                 _eraseRemoved = new List<(int, PenStroke)>();
                 _eraseRemovedShapes = new List<(int, ShapeElement)>();
+                _eraseRemovedCells = new List<(int, TextElement)>();
                 _gestureFragments = new HashSet<PenStroke>();
                 // The eraser rubs paint away too (§6.2); arm the per-tile snapshot
                 // only when this page actually has resident paint to cut into.
@@ -3041,8 +3054,10 @@ public sealed class InkSurface : UserControl
                 }
                 if (_eraseRemovedShapes.Count > 0)
                 {
-                    eraseActs.Add(new RemoveShapesAction(_eraseRemovedShapes));
+                    // the cells of an erased table are in the same action: one Undo brings frame and cells back (TODO 8.47)
+                    eraseActs.Add(new RemoveShapesAction(_eraseRemovedShapes, _eraseRemovedCells.Select(c => (c.Index, c.Cell)).ToList()));
                     _eraseRemovedShapes = new List<(int, ShapeElement)>();
+                    _eraseRemovedCells = new List<(int Index, TextElement Cell)>();
                 }
                 var paintErase = BuildPaintEraseAction();
                 if (paintErase != null) eraseActs.Add(paintErase);
@@ -3960,8 +3975,22 @@ public sealed class InkSurface : UserControl
             float tolS = sh.Size + 8f;
             if (DistToShapeOutline(sh, from) <= tolS || DistToShapeOutline(sh, to) <= tolS)
             {
+                // a table takes its cells with it (TODO 8.47). Its live text boxes are flushed first so what the
+                // user typed is in the cells Undo brings back; a flush that fails spares the table.
+                List<(int Index, TextElement Cell)>? tableCells = null;
+                if (sh.Kind == ShapeKind.Table)
+                {
+                    if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) continue;
+                    tableCells = TableCellSweep.CellsOf(_page, new[] { sh });
+                }
                 _eraseRemovedShapes.Add((i, sh));
                 RemoveShapeAt(i);
+                if (tableCells != null)
+                {
+                    foreach (var (_, cell) in tableCells) { _page.Texts.Remove(cell); _selTexts.Remove(cell); _textMoveOrig.Remove(cell); }
+                    _eraseRemovedCells.AddRange(tableCells);
+                    RebuildTextLayer();
+                }
                 if (_activeShape == sh) _activeShape = null;
             }
         }
@@ -5858,7 +5887,7 @@ public sealed class InkSurface : UserControl
         if (!HasMultiSelection && _activeShape == null) return false;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
-        var held = _lastCopied.Copy();
+        var held = _lastCopied.Copy(_page?.Texts);   // a whole table is copied with its cells (TODO 8.47)
         if (held == null) return false;
         _clipStrokes = held.Strokes;
         _clipShapes = held.Shapes;
@@ -6070,10 +6099,11 @@ public sealed class InkSurface : UserControl
             foreach (var p in c.Points) { p.X += (float)dx; p.Y += (float)dy; }
             return c;
         }).ToList();
-        var nsh = (_clipShapes ?? new()).Select(s => { var c = CloneShape(s); c.X += dx; c.Y += dy; return c; }).ToList();
-        var nt = (_clipTexts ?? new()).Select(t => { var c = CloneText(t); c.X += dx; c.Y += dy; return c; }).ToList();
+        // TODO 8.47: a pasted table comes back WITH its cells, re-linked to the pasted table (CanvasSubject.ClonePaste)
+        var (nsh, nt) = CanvasSubject.ClonePaste(_clipShapes, _clipTexts, dx, dy);
 
         PushAction(new AddMixedAction(ns, nsh, nt), _page);
+        foreach (var sh in nsh) if (sh.Kind == ShapeKind.Table) TableOps.SyncTableCellsToGrid(_page, sh);
 
         _selected.Clear(); _selectedSet.Clear();
         _selShapes.Clear(); _selShapeSet.Clear();

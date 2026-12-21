@@ -72,15 +72,22 @@ public sealed class CutTarget
         {
             int idx = page.Shapes.IndexOf(Active);
             if (idx < 0 || Active.Locked) return null;
+            // TODO 8.47: a removed table takes its cells with it in the same RemoveShapesAction; report
+            // them in CutPlan.Texts so DeleteCutTarget drops any stale cell selection too.
+            IReadOnlyList<TextElement> tableCells = Active.Kind == ShapeKind.Table
+                ? TableCellSweep.CellsOf(page, new[] { Active }).Select(c => c.Cell).ToList()
+                : Array.Empty<TextElement>();
             return new CutPlan(new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, Active) }),
-                               Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), Active);
+                               Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), tableCells, Active);
         }
         var strokes = StillOnPage(Strokes, page.Strokes);
         var shapes = StillOnPage(Shapes, page.Shapes);
         var texts = StillOnPage(Texts, page.Texts);
         if (strokes.Count + shapes.Count + texts.Count == 0) return null;
         if (strokes.Any(s => s.Locked) || shapes.Any(s => s.Locked) || texts.Any(t => LayerPick.IsTextLocked(page, t))) return null;
-        return new CutPlan(BuildDeleteOrClearSelectionAction(strokes, shapes, texts), strokes, shapes, texts, null);
+        var extraCells = TableCellSweep.CellsOf(page, shapes, texts);
+        var affectedTexts = extraCells.Count == 0 ? texts : texts.Concat(extraCells.Select(c => c.Cell)).ToList();
+        return new CutPlan(BuildDeleteOrClearSelectionAction(strokes, shapes, texts), strokes, shapes, affectedTexts, null);
     }
 
     /// <summary>True when <paramref name="texts"/> includes at least one table

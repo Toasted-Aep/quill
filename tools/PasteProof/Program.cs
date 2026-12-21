@@ -1815,7 +1815,7 @@ Console.WriteLine("  NEGATIVE CONTROL CAPTURELIVE (round 11): the cut's capture 
 ink = Mut(ink, "public CutTarget CaptureCutTarget() => CutTarget.Capture(_lastCopied);", "public CutTarget CaptureCutTarget() => CutTarget.Capture(_selected, _selShapes, _selTexts, _activeShape);");
 #elif NEGATIVE_COPYLIVE
 Console.WriteLine("  NEGATIVE CONTROL COPYLIVE (round 11): CopySelection decides by itself, a second time, from the live selection, so the copy and the cut can take different subjects");
-ink = Mut(ink, "_lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);\n        var held = _lastCopied.Copy();", "_lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);\n        var held = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape).Copy();");
+ink = Mut(ink, "_lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);\n        var held = _lastCopied.Copy(_page?.Texts);", "_lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);\n        var held = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape).Copy(_page?.Texts);");
 #elif NEGATIVE_PICTUREACTIVE
 Console.WriteLine("  NEGATIVE CONTROL PICTUREACTIVE (round 11): the picture of the copy draws the active shape first again (round 10), so a table active with its row selected pastes as the whole table");
 ink = Mut(ink, "if (subject.Active != null)\n            {\n                DrawShape(ds, subject.Active);", "if (_activeShape != null)\n            {\n                DrawShape(ds, _activeShape);");
@@ -2487,7 +2487,7 @@ Exact("(round 11, 59.72) CopySelection is EXACTLY this: commit, forget the last 
         if (!HasMultiSelection && _activeShape == null) return false;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
-        var held = _lastCopied.Copy();
+        var held = _lastCopied.Copy(_page?.Texts);
         if (held == null) return false;
         _clipStrokes = held.Strokes;
         _clipShapes = held.Shapes;

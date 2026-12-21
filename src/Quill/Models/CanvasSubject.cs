@@ -22,8 +22,9 @@ namespace Quill.Models;
 ///
 /// <para>Pure on purpose, like <see cref="CutTarget"/>: no WinUI and no Win2D, so tools/Round10Proof runs
 /// the decision, the clones and the cut over every selection state. The Delete key
-/// (<c>InkSurface.DeleteSelection</c>) is NOT changed by this: it still takes the active shape first (a
-/// NEW design choice for the owner, parked: CONCEPTS-REF 59.72).</para></summary>
+/// (<c>InkSurface.DeleteSelection</c>) used to take the active shape first; the owner's ruling of 2026-12-20
+/// (TODO 8.46) made it follow the same subject: the selected cells' contents when cells are selected, the
+/// table only when the table itself is the subject.</para></summary>
 public sealed class CanvasSubject
 {
     public IReadOnlyList<PenStroke> Strokes { get; }
@@ -61,12 +62,78 @@ public sealed class CanvasSubject
     /// leaves the other two null.</summary>
     public sealed record Held(List<PenStroke>? Strokes, List<ShapeElement>? Shapes, List<TextElement>? Texts);
 
-    /// <summary>Null when there is nothing to copy.</summary>
-    public Held? Copy()
+    /// <summary>Null when there is nothing to copy.
+    ///
+    /// <para>TABLE COPY (owner ruling 2026-12-20, TODO 8.47): a whole table is copied WITH ITS CELLS.
+    /// <paramref name="pageTexts"/> is the page's text list: each copied table's cells are cloned from it,
+    /// re-linked to the table's clone (<see cref="CloneCellsOf"/>), so the clipboard holds the frame and every
+    /// cell's text and formatting; a selected cell of a table that is being copied is not cloned a second time.
+    /// Without <paramref name="pageTexts"/> (a caller that holds none) the copy is the frame alone, as before.</para></summary>
+    public Held? Copy(IReadOnlyList<TextElement>? pageTexts = null)
     {
-        if (Active != null) return new Held(null, new List<ShapeElement> { CloneShape(Active) }, null);
+        if (Active != null)
+        {
+            var clone = CloneShape(Active);
+            List<TextElement>? cells = Active.Kind == ShapeKind.Table && pageTexts != null ? CloneCellsOf(Active, clone, pageTexts) : null;
+            if (cells is { Count: 0 }) cells = null;
+            return new Held(null, new List<ShapeElement> { clone }, cells);
+        }
         if (IsEmpty) return null;
-        return new Held(Strokes.Select(CloneStroke).ToList(), Shapes.Select(CloneShape).ToList(), Texts.Select(CloneText).ToList());
+        var shapes = new List<ShapeElement>();
+        var texts = new List<TextElement>();
+        var copiedTables = new HashSet<Guid>();
+        foreach (var sh in Shapes)
+        {
+            var c = CloneShape(sh);
+            shapes.Add(c);
+            if (sh.Kind == ShapeKind.Table && pageTexts != null)
+            {
+                copiedTables.Add(sh.Id);
+                texts.AddRange(CloneCellsOf(sh, c, pageTexts));
+            }
+        }
+        foreach (var t in Texts)
+            if (!(t.TableId is Guid tid && copiedTables.Contains(tid))) texts.Add(CloneText(t));
+        return new Held(Strokes.Select(CloneStroke).ToList(), shapes, texts);
+    }
+
+    /// <summary>Every cell of <paramref name="table"/> on the page, cloned (words, formatting, spans, fill,
+    /// border, padlock, layer) and linked to <paramref name="tableClone"/>.</summary>
+    public static List<TextElement> CloneCellsOf(ShapeElement table, ShapeElement tableClone, IReadOnlyList<TextElement> pageTexts)
+    {
+        var cells = new List<TextElement>();
+        foreach (var t in pageTexts)
+        {
+            if (t.TableId != table.Id) continue;
+            var c = t.Clone();
+            c.TableId = tableClone.Id;
+            cells.Add(c);
+        }
+        return cells;
+    }
+
+    /// <summary>The paste side of a table copy: clones <paramref name="held"/>'s shapes and texts for the page,
+    /// moved by (dx, dy). A table gets a fresh Id and its held cells are re-linked to it (they keep their row,
+    /// column, spans and text); any other held text is a free box, as ever.</summary>
+    public static (List<ShapeElement> Shapes, List<TextElement> Texts) ClonePaste(
+        IEnumerable<ShapeElement>? shapes, IEnumerable<TextElement>? texts, double dx, double dy)
+    {
+        var map = new Dictionary<Guid, Guid>();
+        var nsh = (shapes ?? Array.Empty<ShapeElement>()).Select(s =>
+        {
+            var c = CloneShape(s); c.X += dx; c.Y += dy;
+            if (s.Kind == ShapeKind.Table) map[s.Id] = c.Id;
+            return c;
+        }).ToList();
+        var nt = (texts ?? Array.Empty<TextElement>()).Select(t =>
+        {
+            TextElement c;
+            if (t.TableId is Guid g && map.TryGetValue(g, out var nid)) { c = t.Clone(); c.TableId = nid; }
+            else c = CloneText(t);
+            c.X += dx; c.Y += dy;
+            return c;
+        }).ToList();
+        return (nsh, nt);
     }
 
     public static PenStroke CloneStroke(PenStroke s) =>
