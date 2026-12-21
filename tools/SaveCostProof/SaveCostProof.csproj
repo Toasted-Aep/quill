@@ -1,0 +1,120 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Speed round 2, step 4 (F7a): byte-identity, pool-lifecycle, SyncLog parity,
+       write-path pins, and save-code negative controls (owner rule 2026-11-25).
+
+       Links the REAL shipping sources (LibraryStore.cs, SyncLog.cs, NoteModels.cs,
+       LayerModels.cs, DataSafety.cs) directly out of src/Quill.
+
+       NEGATIVE CONTROLS (-p:Control=<name>):
+         escape             - SaveWriterOptions uses UnsafeRelaxedJsonEscaping
+         bom                - WriteTemp prepends a UTF-8 BOM (0xEF 0xBB 0xBF)
+         dropflush          - SaveBytes.WriteTo drops the trailing active chunk
+         dropfsync          - WriteTemp drops fs.Flush(true)
+         indent             - SaveWriterOptions sets Indented = true
+         synclog_stale      - Save feeds SyncLog.OnSaved stale UTF-8 bytes from an earlier save
+         synclog_noclear    - SyncLog.SerializeEntityUtf8 omits _buf.Clear()
+         synclog_nodel      - SyncLog.OnSaved skips tombstone emission for deleted entities
+         noleak_release     - WriterLoop omits json.Release()
+         nosupersede_rel    - EnqueueWrite omits superseded?.Release()
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>SaveCostProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <StoreSrc>..\..\src\Quill\Services\LibraryStore.cs</StoreSrc>
+    <SyncSrc>..\..\src\Quill\Services\SyncLog.cs</SyncSrc>
+    <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
+    <SyncMut>$(MSBuildProjectDirectory)\obj\mutant\SyncLog.cs</SyncMut>
+    <StoreMutated Condition="'$(Control)' == 'escape' Or '$(Control)' == 'bom' Or '$(Control)' == 'dropflush' Or '$(Control)' == 'dropfsync' Or '$(Control)' == 'indent' Or '$(Control)' == 'synclog_stale' Or '$(Control)' == 'noleak_release' Or '$(Control)' == 'nosupersede_rel'">true</StoreMutated>
+    <SyncMutated Condition="'$(Control)' == 'synclog_noclear' Or '$(Control)' == 'synclog_nodel'">true</SyncMutated>
+    <DefineConstants Condition="'$(Control)' != ''">$(DefineConstants);MUTANT_CONTROL</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="StorePath" Value="$(StoreSrc)" Condition="'$(StoreMutated)' != 'true'" />
+    <AssemblyMetadata Include="StorePath" Value="$(StoreMut)" Condition="'$(StoreMutated)' == 'true'" />
+    <AssemblyMetadata Include="SyncPath" Value="$(SyncSrc)" Condition="'$(SyncMutated)' != 'true'" />
+    <AssemblyMetadata Include="SyncPath" Value="$(SyncMut)" Condition="'$(SyncMutated)' == 'true'" />
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Services\DataSafety.cs" Link="DataSafety.cs" />
+    <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
+    <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
+    <Compile Include="$(SyncSrc)" Link="SyncLog.cs" Condition="'$(SyncMutated)' != 'true'" />
+    <Compile Include="$(SyncMut)" Link="SyncLog.cs" Condition="'$(SyncMutated)' == 'true'" />
+  </ItemGroup>
+
+  <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Dest ParameterType="System.String" Required="true" />
+      <Find ParameterType="System.String" Required="true" />
+      <Replace ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text = System.IO.File.ReadAllText(Source).Replace("\r\n", "\n");
+        var find = Find.Replace("\r\n", "\n");
+        var replace = Replace.Replace("\r\n", "\n");
+        int at = text.IndexOf(find, System.StringComparison.Ordinal);
+        if (at < 0 || text.IndexOf(find, at + 1, System.StringComparison.Ordinal) >= 0)
+        {
+            Log.LogError("negative control: the text to mutate was not found exactly once in " + Source + ": " + Find);
+            return false;
+        }
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Dest));
+        System.IO.File.WriteAllText(Dest, text.Replace(find, replace), new System.Text.UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="MutateSources" BeforeTargets="CoreCompile" Condition="'$(Control)' != ''">
+    <MutateFile Condition="'$(Control)' == 'escape'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="Encoder = Opts.Encoder"
+                Replace="Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping" />
+    <MutateFile Condition="'$(Control)' == 'bom'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="json.WriteTo(fs);"
+                Replace="fs.Write(new byte[] { 0xEF, 0xBB, 0xBF }, 0, 3); json.WriteTo(fs);" />
+    <MutateFile Condition="'$(Control)' == 'dropflush'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (_cur != null &amp;&amp; _curUsed &gt; 0)&#10;                dest.Write(_cur, 0, _curUsed);"
+                Replace="if (false &amp;&amp; _cur != null &amp;&amp; _curUsed &gt; 0)&#10;                dest.Write(_cur, 0, _curUsed);" />
+    <MutateFile Condition="'$(Control)' == 'dropfsync'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="fs.Flush(true);   // to the physical disk, not just the OS cache"
+                Replace="fs.Flush(false);  // mutant: dropped physical platter flush" />
+    <MutateFile Condition="'$(Control)' == 'indent'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="Indented = Opts.WriteIndented,"
+                Replace="Indented = true," />
+    <MutateFile Condition="'$(Control)' == 'synclog_stale'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="private static SaveBytes? _pendingJson;"
+                Replace="private static SaveBytes? _pendingJson; private static byte[]? _mutantStaleSync;" />
+    <MutateFile Condition="'$(Control)' == 'synclog_stale'" Source="$(StoreMut)" Dest="$(StoreMut)"
+                Find="try { SyncLog.OnSaved(lib, Opts.Converters.Count == 0 ? json.AsReadOnlySequence() : default); }"
+                Replace="try { var _prev = _mutantStaleSync; _mutantStaleSync = json.ToArray(); var _s = _prev != null ? new System.Buffers.ReadOnlySequence&lt;byte&gt;(_prev) : json.AsReadOnlySequence(); SyncLog.OnSaved(lib, _s); }" />
+    <MutateFile Condition="'$(Control)' == 'noleak_release'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="finally { json.Release(); }"
+                Replace="finally { _ = json; }" />
+    <MutateFile Condition="'$(Control)' == 'nosupersede_rel'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="superseded?.Release();"
+                Replace="_ = superseded;" />
+    <MutateFile Condition="'$(Control)' == 'synclog_noclear'" Source="$(SyncSrc)" Dest="$(SyncMut)"
+                Find="_buf.Clear();&#10;        if (_writer == null)"
+                Replace="if (_buf.WrittenCount == -1) _buf.Clear();&#10;        if (_writer == null)" />
+    <MutateFile Condition="'$(Control)' == 'synclog_nodel'" Source="$(SyncSrc)" Dest="$(SyncMut)"
+                Find="if (_shadow.Count &gt; _seen.Count)"
+                Replace="if (false &amp;&amp; _shadow.Count &gt; _seen.Count)" />
+  </Target>
+
+</Project>

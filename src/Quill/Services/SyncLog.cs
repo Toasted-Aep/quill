@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -60,8 +61,17 @@ public static class SyncLog
     // don't re-attempt compaction on every save once a log is legitimately large
     private static long _compactFloor = CompactThresholdBytes;
 
-    // entity-key -> content hash; what this device believes was last persisted
-    private static readonly Dictionary<string, long> _shadow = new();
+    private readonly record struct EntityKey(string Kind, Guid Id);
+
+    private delegate void EntityVisitor(EntityKey key, Guid parent, ReadOnlySpan<byte> utf8);
+
+    // entity-key -> UTF-8 FNV-1a content hash; what this device believes was last persisted.
+    // Purely in-memory (rebuilt by Initialize and MergeForeign, never written to disk).
+    private static readonly Dictionary<EntityKey, long> _shadow = new();
+    private static readonly HashSet<EntityKey> _seen = new();
+    private static ArrayBufferWriter<byte> _buf = new(64 * 1024);
+    private static Utf8JsonWriter? _writer;
+    private const int MaxRetainedBufBytes = 2 * 1024 * 1024;
     private static Cursors _cursors = new();
     private static string? _deviceId;
     private static readonly object _lock = new();
@@ -199,13 +209,60 @@ public static class SyncLog
 
     private static string OplogPath => Path.Combine(LibraryStore.Dir, $"oplog.{DeviceId}.jsonl");
 
-    private static long Fnv(string s)
+    private static long FnvUtf8Step(long h, ReadOnlySpan<byte> bytes)
     {
         unchecked
         {
-            long h = (long)14695981039346656037UL;
-            foreach (var c in s) { h ^= c; h *= 1099511628211; }
+            for (int i = 0; i < bytes.Length; i++) { h ^= bytes[i]; h *= 1099511628211; }
             return h;
+        }
+    }
+
+    private static long FnvUtf8(ReadOnlySpan<byte> bytes) =>
+        FnvUtf8Step(unchecked((long)14695981039346656037UL), bytes);
+
+    private static long FnvUtf8(in ReadOnlySequence<byte> seq)
+    {
+        long h = unchecked((long)14695981039346656037UL);
+        foreach (var mem in seq) h = FnvUtf8Step(h, mem.Span);
+        return h;
+    }
+
+    private static string DecodeUtf8(in ReadOnlySequence<byte> seq)
+    {
+        if (seq.IsSingleSegment) return Encoding.UTF8.GetString(seq.FirstSpan);
+        byte[] tmp = ArrayPool<byte>.Shared.Rent((int)seq.Length);
+        try
+        {
+            seq.CopyTo(tmp);
+            return Encoding.UTF8.GetString(tmp, 0, (int)seq.Length);
+        }
+        finally { ArrayPool<byte>.Shared.Return(tmp); }
+    }
+
+    private static ReadOnlySpan<byte> SerializeEntityUtf8<T>(T value)
+    {
+        _buf.Clear();
+        if (_writer == null)
+            _writer = new Utf8JsonWriter(_buf, new JsonWriterOptions { Indented = Opts.WriteIndented, Encoder = Opts.Encoder });
+        else
+            _writer.Reset(_buf);
+        JsonSerializer.Serialize(_writer, value, Opts);
+        _writer.Flush();
+        return _buf.WrittenSpan;
+    }
+
+    private static void TrimBufferIfLarge()
+    {
+        if (_buf.Capacity > MaxRetainedBufBytes)
+        {
+            _buf = new ArrayBufferWriter<byte>(64 * 1024);
+            _writer?.Dispose();
+            _writer = null;
+        }
+        else
+        {
+            _buf.Clear();
         }
     }
 
@@ -223,31 +280,31 @@ public static class SyncLog
     // ActiveLayer is deliberately NOT here. It is per-user UI state - which
     // layer this person is drawing on - and syncing it would make one machine's
     // layer selection jump under the other's hand.
-    private static string PageMetaJson(NotePage p) =>
+    private static ReadOnlySpan<byte> PageMetaUtf8(NotePage p) =>
         p.Layers is { Count: > 0 }
-            ? JsonSerializer.Serialize(new
-              { p.Id, p.Name, p.CreatedTicks, p.Background, p.Grid, p.GridSpacing, p.PenRowVisible, p.Width, p.Height, p.AudioFile, p.AudioStartTicks, p.Layers }, Opts)
-            : JsonSerializer.Serialize(new
-              { p.Id, p.Name, p.CreatedTicks, p.Background, p.Grid, p.GridSpacing, p.PenRowVisible, p.Width, p.Height, p.AudioFile, p.AudioStartTicks }, Opts);
+            ? SerializeEntityUtf8(new
+              { p.Id, p.Name, p.CreatedTicks, p.Background, p.Grid, p.GridSpacing, p.PenRowVisible, p.Width, p.Height, p.AudioFile, p.AudioStartTicks, p.Layers })
+            : SerializeEntityUtf8(new
+              { p.Id, p.Name, p.CreatedTicks, p.Background, p.Grid, p.GridSpacing, p.PenRowVisible, p.Width, p.Height, p.AudioFile, p.AudioStartTicks });
 
-    private static string NbMetaJson(Notebook n) => JsonSerializer.Serialize(new { n.Id, n.Name, n.Color, n.CoverEmoji, n.Folder }, Opts);
-    private static string SecMetaJson(Section s) => JsonSerializer.Serialize(new { s.Id, s.Name }, Opts);
+    private static ReadOnlySpan<byte> NbMetaUtf8(Notebook n) => SerializeEntityUtf8(new { n.Id, n.Name, n.Color, n.CoverEmoji, n.Folder });
+    private static ReadOnlySpan<byte> SecMetaUtf8(Section s) => SerializeEntityUtf8(new { s.Id, s.Name });
 
-    private static IEnumerable<(string Key, string Kind, Guid Id, Guid Parent, string Json)> Entities(Library lib)
+    private static void VisitEntities(Library lib, EntityVisitor visit)
     {
         foreach (var nb in lib.Notebooks)
         {
-            yield return ($"nb:{nb.Id}", "nb", nb.Id, Guid.Empty, NbMetaJson(nb));
+            visit(new EntityKey("nb", nb.Id), Guid.Empty, NbMetaUtf8(nb));
             foreach (var sec in nb.Sections)
             {
-                yield return ($"sec:{sec.Id}", "sec", sec.Id, nb.Id, SecMetaJson(sec));
+                visit(new EntityKey("sec", sec.Id), nb.Id, SecMetaUtf8(sec));
                 foreach (var pg in sec.Pages)
                 {
-                    yield return ($"pg:{pg.Id}", "pg", pg.Id, sec.Id, PageMetaJson(pg));
-                    foreach (var s in pg.Strokes) yield return ($"st:{s.Id}", "st", s.Id, pg.Id, JsonSerializer.Serialize(s, Opts));
-                    foreach (var s in pg.Shapes) yield return ($"sh:{s.Id}", "sh", s.Id, pg.Id, JsonSerializer.Serialize(s, Opts));
-                    foreach (var t in pg.Texts) yield return ($"tx:{t.Id}", "tx", t.Id, pg.Id, JsonSerializer.Serialize(t, Opts));
-                    foreach (var c in pg.Comments) yield return ($"cm:{c.Id}", "cm", c.Id, pg.Id, JsonSerializer.Serialize(c, Opts));
+                    visit(new EntityKey("pg", pg.Id), sec.Id, PageMetaUtf8(pg));
+                    foreach (var s in pg.Strokes) visit(new EntityKey("st", s.Id), pg.Id, SerializeEntityUtf8(s));
+                    foreach (var s in pg.Shapes) visit(new EntityKey("sh", s.Id), pg.Id, SerializeEntityUtf8(s));
+                    foreach (var t in pg.Texts) visit(new EntityKey("tx", t.Id), pg.Id, SerializeEntityUtf8(t));
+                    foreach (var c in pg.Comments) visit(new EntityKey("cm", c.Id), pg.Id, SerializeEntityUtf8(c));
                 }
             }
         }
@@ -260,35 +317,63 @@ public static class SyncLog
         lock (_lock)
         {
             _shadow.Clear();
-            foreach (var (key, _, _, _, json) in Entities(lib)) _shadow[key] = Fnv(json);
+            VisitEntities(lib, static (key, _, utf8) => _shadow[key] = FnvUtf8(utf8));
+            TrimBufferIfLarge();
             _cursors = ReadCursors() ?? new Cursors();
         }
     }
 
     /// <summary>Stage 0: called after each library save — append ops for
-    /// everything that changed since the previous save.</summary>
-    public static void OnSaved(Library lib)
+    /// everything that changed since the previous save. Hashes each entity's
+    /// UTF-8 JSON on a reusable buffer and decodes to a string only when the
+    /// entity actually changed, avoiding ~100+ MB of per-save string garbage.</summary>
+    public static void OnSaved(Library lib) => OnSaved(lib, default);
+
+    /// <summary>Same op-log diff as <see cref="OnSaved(Library)"/>, reusing the
+    /// UTF-8 bytes <see cref="LibraryStore.Save"/> just serialised so strokes,
+    /// shapes, texts and comments are scanned and hashed in one pass instead of
+    /// being serialised a second time. Falls back to <see cref="OnSaved(Library)"/>
+    /// if no UTF-8 snapshot is supplied or its structure does not match <paramref name="lib"/>.</summary>
+    internal static void OnSaved(Library lib, ReadOnlySequence<byte> libraryUtf8)
     {
         lock (_lock)
         {
-            var seen = new HashSet<string>();
-            var sb = new StringBuilder();
+            _seen.Clear();
+            StringBuilder? sb = null;
             long ts = DateTime.UtcNow.Ticks;
-            foreach (var (key, kind, id, parent, json) in Entities(lib))
+
+            bool scanned = !libraryUtf8.IsEmpty && TryDiffFromLibraryUtf8(lib, libraryUtf8, ts, ref sb);
+            if (!scanned)
             {
-                seen.Add(key);
-                long h = Fnv(json);
-                if (_shadow.TryGetValue(key, out long prev) && prev == h) continue;
-                _shadow[key] = h;
-                sb.AppendLine(JsonSerializer.Serialize(new Op { K = kind, Id = id, Parent = parent, J = json, N = ++_cursors.Lamport, A = DeviceId, Ts = ts }, Opts));
+                _seen.Clear();
+                sb = null;
+                VisitEntities(lib, (key, parent, utf8) =>
+                {
+                    _seen.Add(key);
+                    long h = FnvUtf8(utf8);
+                    if (_shadow.TryGetValue(key, out long prev) && prev == h) return;
+                    _shadow[key] = h;
+                    sb ??= new StringBuilder();
+                    string json = Encoding.UTF8.GetString(utf8);
+                    sb.AppendLine(JsonSerializer.Serialize(new Op { K = key.Kind, Id = key.Id, Parent = parent, J = json, N = ++_cursors.Lamport, A = DeviceId, Ts = ts }, Opts));
+                });
             }
-            foreach (var gone in _shadow.Keys.Where(k => !seen.Contains(k)).ToList())
+
+            if (_shadow.Count > _seen.Count)
             {
-                var parts = gone.Split(':');
-                _shadow.Remove(gone);
-                sb.AppendLine(JsonSerializer.Serialize(new Op { K = parts[0], Id = Guid.Parse(parts[1]), J = null, N = ++_cursors.Lamport, A = DeviceId, Ts = ts }, Opts));
+                var gone = new List<EntityKey>(_shadow.Count - _seen.Count);
+                foreach (var k in _shadow.Keys)
+                    if (!_seen.Contains(k)) gone.Add(k);
+                foreach (var k in gone)
+                {
+                    _shadow.Remove(k);
+                    sb ??= new StringBuilder();
+                    sb.AppendLine(JsonSerializer.Serialize(new Op { K = k.Kind, Id = k.Id, J = null, N = ++_cursors.Lamport, A = DeviceId, Ts = ts }, Opts));
+                }
             }
-            if (sb.Length == 0) return;
+            _seen.Clear();
+            TrimBufferIfLarge();
+            if (sb == null || sb.Length == 0) return;
             try
             {
                 File.AppendAllText(OplogPath, sb.ToString());
@@ -297,6 +382,193 @@ public static class SyncLog
             catch { }
             CompactIfNeeded();
         }
+    }
+
+    private static bool TryDiffFromLibraryUtf8(Library lib, ReadOnlySequence<byte> libraryUtf8, long ts, ref StringBuilder? sb)
+    {
+        // Fast structural scan over the UTF-8 JSON just written for `lib`.
+        // Notebooks/Sections/Pages metadata still uses the hand-picked *MetaUtf8 helpers
+        // (~100 tiny objects, < 1 ms); Strokes/Shapes/Texts/Comments reuse the exact
+        // UTF-8 slices already inside libraryUtf8 so we never serialise 1M+ points twice.
+        // Because we only mutate _shadow after confirming the whole scan matched, a
+        // structural mismatch cleanly returns false without corrupting _shadow.
+        var pending = new List<(EntityKey Key, Guid Parent, long Hash, ReadOnlySequence<byte> Slice, string? MetaJson)>();
+        var tail = libraryUtf8;
+        long tailOffset = 0;
+
+        static ReadOnlySequence<byte> TakeSlice(ref ReadOnlySequence<byte> tail, ref long tailOffset, long start, long end)
+        {
+            long advance = start - tailOffset;
+            if (advance > 0) { tail = tail.Slice(advance); tailOffset = start; }
+            long len = end - start;
+            var slice = tail.Slice(0, len);
+            tail = tail.Slice(len);
+            tailOffset = end;
+            return slice;
+        }
+
+        void QueueMeta(EntityKey key, Guid parent, ReadOnlySpan<byte> utf8)
+        {
+            _seen.Add(key);
+            long h = FnvUtf8(utf8);
+            if (_shadow.TryGetValue(key, out long prev) && prev == h) return;
+            pending.Add((key, parent, h, default, Encoding.UTF8.GetString(utf8)));
+        }
+
+        bool ReadElementArray<T>(ref Utf8JsonReader reader, List<T> list, string kind, Guid pageId, Func<T, Guid> getId)
+        {
+            if (reader.TokenType == JsonTokenType.Null) return list == null || list.Count == 0;
+            if (reader.TokenType != JsonTokenType.StartArray) return false;
+            int idx = 0;
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndArray) return idx == list.Count;
+                if (idx >= list.Count) return false;
+                long start = reader.TokenStartIndex;
+                reader.Skip();
+                long end = reader.BytesConsumed;
+                var slice = TakeSlice(ref tail, ref tailOffset, start, end);
+                var key = new EntityKey(kind, getId(list[idx]));
+                _seen.Add(key);
+                long h = FnvUtf8(slice);
+                if (!_shadow.TryGetValue(key, out long prev) || prev != h)
+                    pending.Add((key, pageId, h, slice, null));
+                idx++;
+            }
+            return false;
+        }
+
+        try
+        {
+            var reader = new Utf8JsonReader(libraryUtf8, isFinalBlock: true, state: default);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return false;
+
+            bool sawNotebooks = false;
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject) break;
+                if (reader.TokenType != JsonTokenType.PropertyName) return false;
+                if (reader.ValueTextEquals("Notebooks"u8))
+                {
+                    sawNotebooks = true;
+                    if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray) return false;
+                    int ni = 0;
+                    while (reader.Read())
+                    {
+                        if (reader.TokenType == JsonTokenType.EndArray) break;
+                        if (reader.TokenType != JsonTokenType.StartObject || ni >= lib.Notebooks.Count) return false;
+                        var nb = lib.Notebooks[ni++];
+                        QueueMeta(new EntityKey("nb", nb.Id), Guid.Empty, NbMetaUtf8(nb));
+
+                        bool sawSections = false;
+                        while (reader.Read())
+                        {
+                            if (reader.TokenType == JsonTokenType.EndObject) break;
+                            if (reader.TokenType != JsonTokenType.PropertyName) return false;
+                            if (reader.ValueTextEquals("Sections"u8))
+                            {
+                                sawSections = true;
+                                if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray) return false;
+                                int si = 0;
+                                while (reader.Read())
+                                {
+                                    if (reader.TokenType == JsonTokenType.EndArray) break;
+                                    if (reader.TokenType != JsonTokenType.StartObject || si >= nb.Sections.Count) return false;
+                                    var sec = nb.Sections[si++];
+                                    QueueMeta(new EntityKey("sec", sec.Id), nb.Id, SecMetaUtf8(sec));
+
+                                    bool sawPages = false;
+                                    while (reader.Read())
+                                    {
+                                        if (reader.TokenType == JsonTokenType.EndObject) break;
+                                        if (reader.TokenType != JsonTokenType.PropertyName) return false;
+                                        if (reader.ValueTextEquals("Pages"u8))
+                                        {
+                                            sawPages = true;
+                                            if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray) return false;
+                                            int pi = 0;
+                                            while (reader.Read())
+                                            {
+                                                if (reader.TokenType == JsonTokenType.EndArray) break;
+                                                if (reader.TokenType != JsonTokenType.StartObject || pi >= sec.Pages.Count) return false;
+                                                var pg = sec.Pages[pi++];
+                                                QueueMeta(new EntityKey("pg", pg.Id), sec.Id, PageMetaUtf8(pg));
+
+                                                bool sawSt = false, sawTx = false, sawSh = false, sawCm = false;
+                                                while (reader.Read())
+                                                {
+                                                    if (reader.TokenType == JsonTokenType.EndObject) break;
+                                                    if (reader.TokenType != JsonTokenType.PropertyName) return false;
+                                                    if (reader.ValueTextEquals("Strokes"u8))
+                                                    {
+                                                        sawSt = true;
+                                                        if (!reader.Read() || !ReadElementArray(ref reader, pg.Strokes, "st", pg.Id, static s => s.Id)) return false;
+                                                    }
+                                                    else if (reader.ValueTextEquals("Texts"u8))
+                                                    {
+                                                        sawTx = true;
+                                                        if (!reader.Read() || !ReadElementArray(ref reader, pg.Texts, "tx", pg.Id, static t => t.Id)) return false;
+                                                    }
+                                                    else if (reader.ValueTextEquals("Shapes"u8))
+                                                    {
+                                                        sawSh = true;
+                                                        if (!reader.Read() || !ReadElementArray(ref reader, pg.Shapes, "sh", pg.Id, static sh => sh.Id)) return false;
+                                                    }
+                                                    else if (reader.ValueTextEquals("Comments"u8))
+                                                    {
+                                                        sawCm = true;
+                                                        if (!reader.Read() || !ReadElementArray(ref reader, pg.Comments, "cm", pg.Id, static c => c.Id)) return false;
+                                                    }
+                                                    else
+                                                    {
+                                                        if (!reader.Read()) return false;
+                                                        reader.Skip();
+                                                    }
+                                                }
+                                                if (!sawSt || !sawTx || !sawSh || !sawCm) return false;
+                                            }
+                                            if (pi != sec.Pages.Count) return false;
+                                        }
+                                        else
+                                        {
+                                            if (!reader.Read()) return false;
+                                            reader.Skip();
+                                        }
+                                    }
+                                    if (!sawPages) return false;
+                                }
+                                if (si != nb.Sections.Count) return false;
+                            }
+                            else
+                            {
+                                if (!reader.Read()) return false;
+                                reader.Skip();
+                            }
+                        }
+                        if (!sawSections) return false;
+                    }
+                    if (ni != lib.Notebooks.Count) return false;
+                }
+                else
+                {
+                    if (!reader.Read()) return false;
+                    reader.Skip();
+                }
+            }
+            if (!sawNotebooks) return false;
+        }
+        catch { return false; }
+
+        // Commit all detected changes atomically after the whole scan succeeded.
+        for (int i = 0; i < pending.Count; i++)
+        {
+            var item = pending[i];
+            _shadow[item.Key] = item.Hash;
+            sb ??= new StringBuilder();
+            string json = item.MetaJson ?? DecodeUtf8(item.Slice);
+            sb.AppendLine(JsonSerializer.Serialize(new Op { K = item.Key.Kind, Id = item.Key.Id, Parent = item.Parent, J = json, N = ++_cursors.Lamport, A = DeviceId, Ts = ts }, Opts));
+        }
+        return true;
     }
 
     /// <summary>Reads the generation from a log's header line (0 = never compacted).
@@ -461,7 +733,8 @@ public static class SyncLog
                 // remote state is now local state: refresh the shadow so the next
                 // save doesn't re-emit everything just merged
                 _shadow.Clear();
-                foreach (var (key, _, _, _, json) in Entities(lib)) _shadow[key] = Fnv(json);
+                VisitEntities(lib, static (key, _, utf8) => _shadow[key] = FnvUtf8(utf8));
+                TrimBufferIfLarge();
             }
         }
         return changedPages;
