@@ -99,14 +99,22 @@ internal static class MemberPins
         // page still flushes; when saving outside close/shutdown, tell the user once per page.
         var pageId = _curPage?.Id ?? Guid.Empty;
         bool flushOk = true;
+        bool saved = false;
         TextFlushSafety.FlushAndSave(
             () => Surface.FlushTexts(releasing),
-            () => LibraryStore.Save(_library),
+            () => saved = LibraryStore.Save(_library),
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
             ok => flushOk = ok);
-        _pendingSinceTs = null;   // everything up to here is in the write that was just queued
-        _hasContentChange = false;
-        Surface.ClearUnsavedFlushChange();
+        if (AutosavePolicy.ShouldClearUnsaved(saved))
+        {
+            _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+            _hasContentChange = false;
+            Surface.ClearUnsavedFlushChange();
+        }
+        else
+        {
+            _pendingSinceTs = AutosavePolicy.PendingAfterFailedSave(_pendingSinceTs, System.Diagnostics.Stopwatch.GetTimestamp());
+        }
         // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
         // save shows ONLY the write error (never "Everything else was saved.") without counting the
         // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
@@ -145,7 +153,7 @@ internal static class MemberPins
                     _windowClosing = true;   // round 8 (Argon F12): a notice dialog the session end tears down is not dismissed
                     SessionEnd.Finish(
                         () => CommitRecordingForShutdown(StopReason.SessionEnd, 2000),
-                        () => _pendingSinceTs != null,
+                        () => SessionEnd.NeedsSave(_pendingSinceTs != null, _hasContentChange, Surface.HasUnsavedFlushChange, LibraryStore.WriteError != null),
                         () => SaveNow(allowNotice: false),
                         LibraryStore.Flush);
                     break;
@@ -1334,6 +1342,12 @@ internal static class MemberPins
     {
         try
         {
+            if ((_hasContentChange || Surface.HasUnsavedFlushChange) && SyncLog.HasPendingForeign())
+            {
+                if (_leaveOrCloseDialogOpen) return;
+                SaveNow();
+                if (_hasContentChange || Surface.HasUnsavedFlushChange) return;
+            }
             var changed = SyncLog.MergeForeign(_library);
             if (changed.Count == 0) return;
             BuildTree();
@@ -1910,7 +1924,7 @@ internal static class MemberPins
             try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }
             bool flushOk = TryFlushSurfaceTexts("page switch", releasing: true, notify: false);
             bool flushChanged = Surface.HasUnsavedFlushChange;
-            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))
+            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null))
                 SaveNow(releasing: true);
             else
                 NotifyTextFlushOutcome(_curPage.Id, flushOk, allowNotice: true);

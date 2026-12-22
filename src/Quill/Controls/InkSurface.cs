@@ -11141,7 +11141,8 @@ public sealed class InkSurface : UserControl
             container.RenderTransform = new RotateTransform { Angle = t.Rotation };
         }
 
-        bool flyoutHooked = false;
+        bool selFlyoutHooked = false;
+        bool ctxFlyoutHooked = false;
         box.GotFocus += (_, _) =>
         {
             // §50: THE MOMENT THIS BOX WAS REACHED. Every edit path in the app
@@ -11153,11 +11154,15 @@ public sealed class InkSurface : UserControl
             // click that changed nothing.
             TableOps.ClearStaleTextSelectionOnFocus(_selTexts, t);
             NoteTextReached(t.Id, box);
-            if (!flyoutHooked)
+            if (!selFlyoutHooked && box.SelectionFlyout != null)
             {
-                flyoutHooked = true;
-                if (box.SelectionFlyout != null) box.SelectionFlyout.Closed += (_, _) => NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
-                if (box.ContextFlyout != null) box.ContextFlyout.Closed += (_, _) => NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
+                selFlyoutHooked = true;
+                box.SelectionFlyout.Closed += (_, _) => NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
+            }
+            if (!ctxFlyoutHooked && box.ContextFlyout != null)
+            {
+                ctxFlyoutHooked = true;
+                box.ContextFlyout.Closed += (_, _) => NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
             }
             ActiveTextBox = box;
             LastTextBox = box;
@@ -11167,27 +11172,28 @@ public sealed class InkSurface : UserControl
         // is the one owner of a paste into a focused box.
         box.Paste += (_, e) => TextBoxPasting?.Invoke(box, e);
         box.AddHandler(UIElement.DropEvent, new DragEventHandler((_, _) => NoteTextTouched(t.Id)), true);
+        bool ctrlCheckQueued = false;
         box.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, ke) =>
         {
-            if (restoringColours) return;
+            if (restoringColours || ctrlCheckQueued) return;
+            if (ke.Key is Windows.System.VirtualKey.Control
+                or Windows.System.VirtualKey.LeftControl
+                or Windows.System.VirtualKey.RightControl
+                or Windows.System.VirtualKey.Shift
+                or Windows.System.VirtualKey.LeftShift
+                or Windows.System.VirtualKey.RightShift) return;
             var down = Windows.UI.Core.CoreVirtualKeyStates.Down;
             bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control) & down) == down;
             bool alt = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu) & down) == down;
             if (!ctrl || alt) return;
-            switch (ke.Key)
+            ctrlCheckQueued = true;
+            if (DispatcherQueue?.TryEnqueue(() =>
             {
-                case Windows.System.VirtualKey.B:
-                case Windows.System.VirtualKey.I:
-                case Windows.System.VirtualKey.U:
-                case Windows.System.VirtualKey.E:
-                case Windows.System.VirtualKey.L:
-                case Windows.System.VirtualKey.R:
-                case Windows.System.VirtualKey.J:
-                case Windows.System.VirtualKey.Z:
-                case Windows.System.VirtualKey.Y:
-                    RaiseTextContentChanged();
-                    break;
-            }
+                ctrlCheckQueued = false;
+                if (!restoringColours && IsLiveTextBox(box))
+                    NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
+            }) != true)
+                ctrlCheckQueued = false;
         }), true);
         box.TextChanged += (_, _) =>
         {

@@ -168,6 +168,8 @@ string mainRaw = File.ReadAllText(SourcePins.FindUp(Path.Combine("src", "Quill",
 string inkRaw = File.ReadAllText(SourcePins.FindUp(Path.Combine("src", "Quill", "Controls", "InkSurface.cs"))!).Replace("\r\n", "\n");
 string wheelRaw = File.ReadAllText(SourcePins.FindUp(Path.Combine("src", "Quill", "Controls", "ToolWheel.cs"))!).Replace("\r\n", "\n");
 string safetyRaw = File.ReadAllText(SourcePins.FindUp(Path.Combine("src", "Quill", "Services", "DataSafety.cs"))!).Replace("\r\n", "\n");
+string storeRaw = File.ReadAllText(SourcePins.FindUp(Path.Combine("src", "Quill", "Services", "LibraryStore.cs"))!).Replace("\r\n", "\n");
+string syncRaw = File.ReadAllText(SourcePins.FindUp(Path.Combine("src", "Quill", "Services", "SyncLog.cs"))!).Replace("\r\n", "\n");
 
 #if WIRING_w_view_saves
 mainRaw = mainRaw.Replace("_zoomTimer.Start();\n        }", "_zoomTimer.Start();\n        }\n        ScheduleSave();");
@@ -179,14 +181,14 @@ inkRaw = inkRaw.Replace("private void OnPointerWheel(object sender, PointerRoute
 wheelRaw = wheelRaw.Replace("private void OnPressed(object sender, PointerRoutedEventArgs e)\n    {\n        if (!_on || e.Handled) return;\n        AutosavePolicy.NoteInput();", "private void OnPressed(object sender, PointerRoutedEventArgs e)\n    {\n        if (!_on || e.Handled) return;");
 #elif WIRING_w_f6_decide_before_flush
 mainRaw = mainRaw.Replace(
-    "bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            bool flushChanged = Surface.HasUnsavedFlushChange;\n            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))",
-    "bool needs = PageLeaveSavePolicy.NeedsSave(unsavedBefore, false, discarded > 0, false);\n            bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            if (needs)");
+    "bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            bool flushChanged = Surface.HasUnsavedFlushChange;\n            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null))",
+    "bool needs = PageLeaveSavePolicy.NeedsSave(unsavedBefore, false, discarded > 0, false, LibraryStore.WriteError != null);\n            bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);\n            if (needs)");
 #elif WIRING_w_f6_drop_postload_save
 mainRaw = mainRaw.Replace("if (navChanged) ScheduleSave(navigationOnly: true);", "if (navChanged) { }");
 #elif WIRING_w_f6_not_releasing
 mainRaw = mainRaw.Replace(
-    "if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))\n                SaveNow(releasing: true);",
-    "if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk))\n                SaveNow(releasing: false);");
+    "if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null))\n                SaveNow(releasing: true);",
+    "if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null))\n                SaveNow(releasing: false);");
 #elif WIRING_w_f6_drop_discard
 mainRaw = mainRaw.Replace("try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }", "discarded = 0;");
 #elif WIRING_w_f6_flush_no_flag
@@ -196,11 +198,27 @@ mainRaw = mainRaw.Replace("Surface.LoadPage(page);", "ScheduleSave();\n        S
 #elif WIRING_w_f6_reset_latch_on_flush
 inkRaw = inkRaw.Replace("public void FlushTexts(bool releasing)\n    {\n        if (_page == null) return;", "public void FlushTexts(bool releasing)\n    {\n        HasUnsavedFlushChange = false;\n        if (_page == null) return;");
 #elif WIRING_w_f6_no_clear_latch
-mainRaw = mainRaw.Replace("        _hasContentChange = false;\n        Surface.ClearUnsavedFlushChange();", "        _hasContentChange = false;");
+mainRaw = mainRaw.Replace("            _hasContentChange = false;\n            Surface.ClearUnsavedFlushChange();", "            _hasContentChange = false;");
 #elif WIRING_w_f6_no_content_flag
 mainRaw = mainRaw.Replace("if (!navigationOnly) _hasContentChange = true;", "_ = navigationOnly;");
 #elif WIRING_w_f6_format_no_save
 mainRaw = mainRaw.Replace("if (s != null) { s.CharacterFormat.Bold = FormatEffect.Toggle; ScheduleSave(); }", "if (s != null) s.CharacterFormat.Bold = FormatEffect.Toggle;");
+#elif WIRING_w_f6_clear_on_fail
+mainRaw = mainRaw.Replace(
+    "        if (AutosavePolicy.ShouldClearUnsaved(saved))\n        {\n            _pendingSinceTs = null;   // everything up to here is in the write that was just queued\n            _hasContentChange = false;\n            Surface.ClearUnsavedFlushChange();\n        }\n        else\n        {\n            _pendingSinceTs = AutosavePolicy.PendingAfterFailedSave(_pendingSinceTs, System.Diagnostics.Stopwatch.GetTimestamp());\n        }",
+    "        _pendingSinceTs = null;\n        _hasContentChange = false;\n        Surface.ClearUnsavedFlushChange();");
+#elif WIRING_w_f6_ignore_write_error
+mainRaw = mainRaw.Replace(
+    "PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null)",
+    "PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk)");
+#elif WIRING_w_f6_keep_old_pending
+mainRaw = mainRaw.Replace(
+    "        else\n        {\n            _pendingSinceTs = AutosavePolicy.PendingAfterFailedSave(_pendingSinceTs, System.Diagnostics.Stopwatch.GetTimestamp());\n        }",
+    "");
+#elif WIRING_w_f6_endsession_only_pending
+mainRaw = mainRaw.Replace(
+    "() => SessionEnd.NeedsSave(_pendingSinceTs != null, _hasContentChange, Surface.HasUnsavedFlushChange, LibraryStore.WriteError != null),",
+    "() => _pendingSinceTs != null,");
 #endif
 
 int ov0 = mainRaw.IndexOf("    private void OnViewChanged()\n", StringComparison.Ordinal);
@@ -226,6 +244,8 @@ string mainCode = SourcePins.Code(mainRaw);
 string inkCode = SourcePins.Code(inkRaw);
 string wheelCode = SourcePins.Code(wheelRaw);
 string safetyCode = SourcePins.Code(safetyRaw);
+string storeCode = SourcePins.Code(storeRaw);
+string syncCode = SourcePins.Code(syncRaw);
 
 Check("pin F5: _saveTimer.Tick routes through OnSaveTimerTick (no direct SaveNow on tick)",
       mainRaw.Contains("_saveTimer.Tick += (_, _) => OnSaveTimerTick();") &&
@@ -285,19 +305,34 @@ Check("f6 policy: flushChanged alone flips NeedsSave to true",
 Check("f6 policy: emptyBoxesDiscarded alone flips NeedsSave to true",
       PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: true, flushFailed: false));
 Check("f6 policy: flushFailed alone flips NeedsSave to true",
-      PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: true));
+      PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: true, writeError: false));
+Check("f6 policy: writeError alone flips NeedsSave to true",
+      PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: false, writeError: true));
 Check("f6 policy: 2-arg defaults behave identically",
       !PageLeaveSavePolicy.NeedsSave(false, false) &&
       PageLeaveSavePolicy.NeedsSave(true, false) &&
       PageLeaveSavePolicy.NeedsSave(false, true) &&
       PageLeaveSavePolicy.NeedsSave(true, true));
-bool all16Ok = true;
+bool all32Ok = true;
+for (int mask = 0; mask < 32; mask++)
+{
+    bool u = (mask & 1) != 0, f = (mask & 2) != 0, e = (mask & 4) != 0, x = (mask & 8) != 0, w = (mask & 16) != 0;
+    if (PageLeaveSavePolicy.NeedsSave(u, f, e, x, w) != (mask != 0)) all32Ok = false;
+}
+Check("f6 policy: exhaustive 32-row truth table matches (unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError)", all32Ok);
+
+Check("f6 save-fail policy: ShouldClearUnsaved is true only when Save returned true",
+      AutosavePolicy.ShouldClearUnsaved(true) && !AutosavePolicy.ShouldClearUnsaved(false));
+Check("f6 save-fail policy: PendingAfterFailedSave restarts clock to nowTs even when old pending timestamp exceeded 10 s cap",
+      AutosavePolicy.PendingAfterFailedSave(previousPendingSinceTs: 0, nowTs: 15_000) == 15_000 &&
+      AutosavePolicy.PendingAfterFailedSave(previousPendingSinceTs: null, nowTs: 4_200) == 4_200);
+bool endAll16Ok = true;
 for (int mask = 0; mask < 16; mask++)
 {
-    bool u = (mask & 1) != 0, f = (mask & 2) != 0, e = (mask & 4) != 0, x = (mask & 8) != 0;
-    if (PageLeaveSavePolicy.NeedsSave(u, f, e, x) != (mask != 0)) all16Ok = false;
+    bool p = (mask & 1) != 0, c = (mask & 2) != 0, l = (mask & 4) != 0, w = (mask & 8) != 0;
+    if (SessionEnd.NeedsSave(p, c, l, w) != (mask != 0)) endAll16Ok = false;
 }
-Check("f6 policy: exhaustive 16-row truth table matches (unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed)", all16Ok);
+Check("f6 session-end policy: exhaustive 16-row truth table matches (hasPendingTimer || hasContentChange || hasUnsavedFlushChange || hasWriteError)", endAll16Ok);
 
 // State-machine simulation of SwitchToPageInternal + ScheduleSave + Autosave
 {
@@ -406,13 +441,140 @@ Check("f6 policy: exhaustive 16-row truth table matches (unsavedBefore || flushC
           $"gate={latchedAfterGate} dep={latchedAtDeparture} saves={depSaves}");
 }
 
+// Review 120f fix simulations: serialise failure, saving disabled, async write failure,
+// WM_ENDSESSION after a failed save, clean page switch = 0 saves, and no save storm after failure.
+{
+    bool hasContentChange = false, hasFlushLatch = false, writeError = false;
+    long? pendingSince = null, lastChange = null, due = null;
+    int saveAttempts = 0, goodSaves = 0;
+
+    void SimEdit(long t)
+    {
+        hasContentChange = true;
+        pendingSince ??= t;
+        lastChange = t;
+        var next = AutosavePolicy.NextDelay(Ms(1500), Ms(t - pendingSince.Value));
+        due = t + (long)next.TotalMilliseconds;
+    }
+
+    bool SimSaveNow(long t, bool saveReturnsTrue, bool asyncWriteFails = false)
+    {
+        saveAttempts++;
+        due = null;
+        if (AutosavePolicy.ShouldClearUnsaved(saveReturnsTrue))
+        {
+            pendingSince = null;
+            lastChange = null;
+            hasContentChange = false;
+            hasFlushLatch = false;
+            writeError = asyncWriteFails;
+            if (!asyncWriteFails) goodSaves++;
+            return true;
+        }
+        pendingSince = AutosavePolicy.PendingAfterFailedSave(pendingSince, t);
+        return false;
+    }
+
+    bool SimSwitch(long t, bool saveReturnsTrue = true)
+    {
+        if (PageLeaveSavePolicy.NeedsSave(hasContentChange, hasFlushLatch, emptyBoxesDiscarded: false, flushFailed: false, writeError: writeError))
+        {
+            SimSaveNow(t, saveReturnsTrue);
+            return true;
+        }
+        return false;
+    }
+
+    // (a) Serialise failure -> flags stay unsaved -> page switch recovers -> next clean switch = 0 saves
+    SimEdit(0);
+    hasFlushLatch = true;
+    writeError = true;
+    SimSaveNow(1500, saveReturnsTrue: false);
+    bool stayedUnsavedAfterSerFail = hasContentChange && hasFlushLatch && pendingSince == 1500;
+    writeError = false;
+    bool switchedSaved = SimSwitch(2000, saveReturnsTrue: true);
+    bool cleanAfterRecovery = !SimSwitch(2500, saveReturnsTrue: true);
+    Check("f6 sim (serialise failure -> page switch): flags stay set when Save returns false, page switch saves once, subsequent clean switch saves 0 times",
+          stayedUnsavedAfterSerFail && switchedSaved && cleanAfterRecovery && !hasContentChange && !hasFlushLatch && goodSaves == 1,
+          $"stayed={stayedUnsavedAfterSerFail} sw={switchedSaved} clean={cleanAfterRecovery} good={goodSaves}");
+
+    // (b) Saving disabled (Save returns false, writeError stays false) -> flags stay set -> page switch saves once enabled
+    hasContentChange = false; hasFlushLatch = false; writeError = false; pendingSince = null; lastChange = null; due = null; saveAttempts = 0; goodSaves = 0;
+    SimEdit(0);
+    hasFlushLatch = true;
+    SimSaveNow(1500, saveReturnsTrue: false);
+    bool keptWhenDisabled = hasContentChange && hasFlushLatch && !writeError;
+    bool savedOnceEnabled = SimSwitch(2000, saveReturnsTrue: true);
+    bool cleanAfterEnabled = !SimSwitch(2500, saveReturnsTrue: true);
+    Check("f6 sim (saving disabled): flags stay set when saving is disabled, page switch saves once enabled, next clean switch costs 0 saves",
+          keptWhenDisabled && savedOnceEnabled && cleanAfterEnabled && !hasContentChange && !hasFlushLatch,
+          $"kept={keptWhenDisabled} saved={savedOnceEnabled} clean={cleanAfterEnabled}");
+
+    // (c) Async write failure (Save returns true clearing flags, then WriterLoop sets WriteError) -> page switch retries via writeError -> next clean switch = 0 saves
+    hasContentChange = false; hasFlushLatch = false; writeError = false; pendingSince = null; lastChange = null; due = null; saveAttempts = 0; goodSaves = 0;
+    SimEdit(0);
+    SimSaveNow(1500, saveReturnsTrue: true, asyncWriteFails: true);
+    bool flagsClearedWriteErrorSet = !hasContentChange && !hasFlushLatch && pendingSince == null && writeError;
+    bool retriedOnSwitch = SimSwitch(2000, saveReturnsTrue: true);
+    bool cleanAfterWriteRecovery = !SimSwitch(2500, saveReturnsTrue: true);
+    Check("f6 sim (async write failure -> page switch): PageLeaveSavePolicy.NeedsSave retries when WriteError != null even with flags clear, then clean switch saves 0 times",
+          flagsClearedWriteErrorSet && retriedOnSwitch && cleanAfterWriteRecovery && !writeError && goodSaves == 1,
+          $"cleared={flagsClearedWriteErrorSet} retried={retriedOnSwitch} clean={cleanAfterWriteRecovery}");
+
+    // (d) WM_ENDSESSION after failed save (both serialise failure with flags and async write failure with _pendingSinceTs == null)
+    int endSaves = 0, endFlushes = 0;
+    SessionEnd.Finish(() => { }, () => SessionEnd.NeedsSave(hasPendingTimer: false, hasContentChange: true, hasUnsavedFlushChange: false, hasWriteError: false), () => endSaves++, () => endFlushes++);
+    SessionEnd.Finish(() => { }, () => SessionEnd.NeedsSave(hasPendingTimer: false, hasContentChange: false, hasUnsavedFlushChange: true, hasWriteError: false), () => endSaves++, () => endFlushes++);
+    SessionEnd.Finish(() => { }, () => SessionEnd.NeedsSave(hasPendingTimer: false, hasContentChange: false, hasUnsavedFlushChange: false, hasWriteError: true), () => endSaves++, () => endFlushes++);
+    SessionEnd.Finish(() => { }, () => SessionEnd.NeedsSave(hasPendingTimer: false, hasContentChange: false, hasUnsavedFlushChange: false, hasWriteError: false), () => endSaves++, () => endFlushes++);
+    Check("f6 sim (WM_ENDSESSION after failed save): saves when _hasContentChange, HasUnsavedFlushChange, or WriteError is set even if _pendingSinceTs is null; skips when all clear",
+          endSaves == 3 && endFlushes == 4, $"saves={endSaves} flushes={endFlushes}");
+
+    // (e) No save storm after a failure (timing proof on AutosavePolicy.NextDelay + QuietDelay):
+    // Continuous typing hits the 10 s cap at t = 10,000 ms, SaveNow fails -> PendingAfterFailedSave restarts
+    // pendingSince to 10,000 ms. A keystroke 50 ms later gets full 1500 ms debounce (NOT 1 ms!).
+    // 20 rapid keystrokes at 100 ms spacing (10,100..12,000 ms) trigger 0 saves while typing and 1 retry at 13,500 ms.
+    long? stormPending = 0;
+    long? stormLastChange = 9_950;
+    long? stormDue = null;
+    // Save fails at t = 10,000 ms (at/past the 10 s cap):
+    stormPending = AutosavePolicy.PendingAfterFailedSave(stormPending, 10_000);
+    TimeSpan nextAfterRestart = AutosavePolicy.NextDelay(Ms(1500), Ms(10_050 - stormPending.Value));
+    TimeSpan nextIfKeptOld = AutosavePolicy.NextDelay(Ms(1500), Ms(10_050 - 0));
+    int stormRetries = 0;
+    for (long t = 10_001; t <= 15_000; t++)
+    {
+        if (stormDue != null && t >= stormDue.Value)
+        {
+            stormDue = null;
+            var wait = AutosavePolicy.QuietDelay(t, null, stormPending!.Value, 1500, stormLastChange);
+            if (wait > TimeSpan.Zero) stormDue = t + (long)wait.TotalMilliseconds;
+            else
+            {
+                stormRetries++;
+                stormPending = AutosavePolicy.PendingAfterFailedSave(stormPending, t);
+            }
+        }
+        if (t >= 10_100 && t <= 12_000 && (t - 10_100) % 100 == 0)
+        {
+            stormPending ??= t;
+            stormLastChange = t;
+            var next = AutosavePolicy.NextDelay(Ms(1500), Ms(t - stormPending.Value));
+            stormDue = t + (long)next.TotalMilliseconds;
+        }
+    }
+    Check("f6 sim (no save storm after failure): restarting _pendingSinceTs gives 1500 ms delay (vs 1 ms if kept old) and 20 rapid keystrokes trigger 1 retry, not 20",
+          nextAfterRestart == Ms(1500) && nextIfKeptOld == Ms(1) && stormRetries == 1,
+          $"afterRestart={nextAfterRestart.TotalMilliseconds}ms ifKeptOld={nextIfKeptOld.TotalMilliseconds}ms retries={stormRetries}");
+}
+
 // F6 source pins on MainWindow.SwitchToPageInternal, SaveNow, ScheduleSave, Format Bar handlers, InkSurface.FlushTexts & LoadPage
 var swBody = SourcePins.Member(mainCode, "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)");
 int IndexSw(string needle) => swBody?.IndexOf(SourcePins.Squash(needle), StringComparison.Ordinal) ?? -1;
 int iDiscard = IndexSw("Surface.DiscardEmptyBoxesOnRelease()");
 int iFlush = IndexSw("TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false)");
 int iFlushChanged = IndexSw("Surface.HasUnsavedFlushChange");
-int iDecide = IndexSw("PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk)");
+int iDecide = IndexSw("PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null)");
 int iSave = IndexSw("SaveNow(releasing: true);");
 int iClearTok = IndexSw("_textFlushNotice.ClearDepartureTokens();");
 int iLoad = IndexSw("Surface.LoadPage(page);");
@@ -436,13 +598,40 @@ Check("pin F6: SwitchToPageInternal has 0 ScheduleSave calls before LoadPage and
       iRecent > iLoad && iLastId > iLoad && iPostSched > iRecent && iPostSched > iLastId,
       $"before={schedBeforeLoadCount} after={schedAfterLoadCount} recent={iRecent} lastId={iLastId} sched={iPostSched}");
 
-Check("pin F6: navigationOnly: true appears in MainWindow.xaml.cs only once (the post-load recents+LastPageId call); SaveNow clears _hasContentChange and Surface.ClearUnsavedFlushChange() only after LibraryStore.Save",
+Check("pin F6: navigationOnly: true appears in MainWindow.xaml.cs only once (the post-load recents+LastPageId call); SaveNow clears _pendingSinceTs/_hasContentChange/HasUnsavedFlushChange only when ShouldClearUnsaved(saved) and restarts _pendingSinceTs via PendingAfterFailedSave on failure",
       SourcePins.Count(mainCode, "navigationOnly: true") == 1 &&
       SourcePins.PinIn(mainCode, "private void SaveNow(bool releasing = false, bool allowNotice = true)",
-          "() => LibraryStore.Save(_library),",
+          "bool saved = false;",
+          "() => saved = LibraryStore.Save(_library),",
+          "if (AutosavePolicy.ShouldClearUnsaved(saved))",
           "_pendingSinceTs = null;",
           "_hasContentChange = false;",
-          "Surface.ClearUnsavedFlushChange();").Ok);
+          "Surface.ClearUnsavedFlushChange();",
+          "else",
+          "_pendingSinceTs = AutosavePolicy.PendingAfterFailedSave(_pendingSinceTs, System.Diagnostics.Stopwatch.GetTimestamp());").Ok);
+
+Check("pin F6 (120f): LibraryStore.Save returns bool (false on !_savingEnabled / failed serialise, true after EnqueueWrite); WriterLoop sets WriteError on unexpected exception",
+      SourcePins.PinIn(storeCode, "public static bool Save(Library lib)",
+          "if (!_savingEnabled) return false;",
+          "if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return false;",
+          "EnqueueWrite(json);",
+          "return true;").Ok &&
+      SourcePins.PinIn(storeCode, "private static void WriterLoop(TaskCompletionSource done)",
+          "try { WriteAll(json); }",
+          "catch (Exception ex)",
+          "WriteError = $\"{ex.GetType().Name}: {ex.Message}\";").Ok);
+
+Check("pin F6 (120f): WM_ENDSESSION checks SessionEnd.NeedsSave(_pendingSinceTs != null, _hasContentChange, Surface.HasUnsavedFlushChange, LibraryStore.WriteError != null); RunForeignMerge saves before merge only when unsaved and SyncLog.HasPendingForeign()",
+      SourcePins.PinIn(mainCode, "private void OnSessionEndMessage(uint message, long wParam)",
+          "() => SessionEnd.NeedsSave(_pendingSinceTs != null, _hasContentChange, Surface.HasUnsavedFlushChange, LibraryStore.WriteError != null),").Ok &&
+      SourcePins.PinIn(mainCode, "private void RunForeignMerge()",
+          "if ((_hasContentChange || Surface.HasUnsavedFlushChange) && SyncLog.HasPendingForeign())",
+          "if (_leaveOrCloseDialogOpen) return;",
+          "SaveNow();",
+          "if (_hasContentChange || Surface.HasUnsavedFlushChange) return;",
+          "var changed = SyncLog.MergeForeign(_library);").Ok &&
+      SourcePins.PinIn(syncCode, "public static bool HasPendingForeign()",
+          "if (ReadGeneration(fs) != knownGen || fs.Length > offset) return true;").Ok);
 
 Check("pin F6: InkSurface.FlushTexts latches HasUnsavedFlushChange = true without resetting it at entry, ClearUnsavedFlushChange is the single false assignment, DiscardEmptyBoxesOnRelease latches when discarding, and LoadPage runs EndOilGesture + OpenPaintForPage",
       !inkCode.Contains("LastFlushChanged", StringComparison.Ordinal) &&
@@ -485,17 +674,27 @@ string[] formatSigs =
     "private void SetSelectionSize(string sizeStr)",
 };
 var missingFormatSched = formatSigs.Where(sig => !SourcePins.PinIn(mainCode, sig, "ScheduleSave();").Ok).ToList();
-Check("pin F6: all 21 Format Bar and selection-format handlers in MainWindow schedule save, and InkSurface raises text content change on URL linkify, Ctrl format shortcuts and flyout/blur diffs",
+Check("pin F6: all 21 Format Bar and selection-format handlers + PasteTextIntoBoxAsync schedule save; InkSurface hooks SelectionFlyout/ContextFlyout separately and checks NoteBoxChangedSinceReach after Ctrl combinations without a key list",
       missingFormatSched.Count == 0 &&
+      SourcePins.PinIn(mainCode, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)",
+          "if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);",
+          "if (done != BoxPasteOutcome.Nothing) ScheduleSave();").Ok &&
       SourcePins.PinIn(inkCode, "private static bool LinkifyBox(RichEditBox box)",
           "range.Link =",
           "linked = true;",
           "return linked;").Ok &&
       SourcePins.PinIn(inkCode, "private void BuildTextUi(TextElement t)",
+          "bool selFlyoutHooked = false;",
+          "bool ctxFlyoutHooked = false;",
+          "if (!selFlyoutHooked && box.SelectionFlyout != null)",
+          "if (!ctxFlyoutHooked && box.ContextFlyout != null)",
           "box.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(",
+          "if (!ctrl || alt) return;",
+          "NoteBoxChangedSinceReach(t.Id, box, t.Rtf);",
           "if (LinkifyBox(box)) RaiseTextContentChanged();",
-          "NoteBoxChangedSinceReach(t.Id, box, t.Rtf);").Ok,
-      missingFormatSched.Count == 0 ? "21/21 format handlers + LinkifyBox/KeyDown/NoteBoxChangedSinceReach" : "missing: " + string.Join(", ", missingFormatSched));
+          "NoteBoxChangedSinceReach(t.Id, box, t.Rtf);").Ok &&
+      SourcePins.AbsentIn(inkCode, "private void BuildTextUi(TextElement t)", "bool flyoutHooked", "case Windows.System.VirtualKey.B:").Ok,
+      missingFormatSched.Count == 0 ? "21/21 format handlers + PasteTextIntoBoxAsync + LinkifyBox/KeyDown/separate flyouts" : "missing: " + string.Join(", ", missingFormatSched));
 
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? $"ALL {checks} CHECKS PASSED" : $"{failures} OF {checks} CHECK(S) FAILED");

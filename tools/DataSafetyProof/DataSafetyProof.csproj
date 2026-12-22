@@ -1251,23 +1251,38 @@
                 Replace="_ = clamped;" />
     <!-- Speed round 2, step 2 (F6): page-leave save policy controls -->
     <MutateFile Condition="'$(Control)' == 'f6_always_skip'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError;"
                 Replace="return false;" />
     <MutateFile Condition="'$(Control)' == 'f6_always_save'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError;"
                 Replace="return true;" />
     <MutateFile Condition="'$(Control)' == 'f6_ignore_unsaved'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
-                Replace="return flushChanged || emptyBoxesDiscarded || flushFailed;" />
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError;"
+                Replace="return flushChanged || emptyBoxesDiscarded || flushFailed || writeError;" />
     <MutateFile Condition="'$(Control)' == 'f6_ignore_flush'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
-                Replace="return unsavedBefore || emptyBoxesDiscarded || flushFailed;" />
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError;"
+                Replace="return unsavedBefore || emptyBoxesDiscarded || flushFailed || writeError;" />
     <MutateFile Condition="'$(Control)' == 'f6_ignore_discard'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
-                Replace="return unsavedBefore || flushChanged || flushFailed;" />
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError;"
+                Replace="return unsavedBefore || flushChanged || flushFailed || writeError;" />
     <MutateFile Condition="'$(Control)' == 'f6_ignore_failed'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;"
-                Replace="return unsavedBefore || flushChanged || emptyBoxesDiscarded;" />
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError;"
+                Replace="return unsavedBefore || flushChanged || emptyBoxesDiscarded || writeError;" />
+    <MutateFile Condition="'$(Control)' == 'f6_ignore_write_error'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError;"
+                Replace="return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed;" />
+    <MutateFile Condition="'$(Control)' == 'f6_clear_on_fail'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="public static bool ShouldClearUnsaved(bool saved) =&gt; saved;"
+                Replace="public static bool ShouldClearUnsaved(bool saved) =&gt; true;" />
+    <MutateFile Condition="'$(Control)' == 'f6_keep_old_pending'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="        _ = previousPendingSinceTs;&#10;        return nowTs;"
+                Replace="        return previousPendingSinceTs ?? nowTs;" />
+    <MutateFile Condition="'$(Control)' == 'f6_endsession_only_pending'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="return hasPendingTimer || hasContentChange || hasUnsavedFlushChange || hasWriteError;"
+                Replace="return hasPendingTimer;" />
+    <MutateFile Condition="'$(Control)' == 'f6_save_returns_true_on_fail'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return false;"
+                Replace="if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return true;" />
   </Target>
 
 </Project>

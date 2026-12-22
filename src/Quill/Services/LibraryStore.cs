@@ -1437,9 +1437,9 @@ public static class LibraryStore
         return r;
     }
 
-    public static void Save(Library lib)
+    public static bool Save(Library lib)
     {
-        if (!_savingEnabled) return;
+        if (!_savingEnabled) return false;
         var repairs = RepairCheap(lib);
         PersistSettings(lib);
         // Serialise on the caller's (UI) thread so the model can't mutate
@@ -1451,7 +1451,7 @@ public static class LibraryStore
             // Never crash the app on save - and never be SILENT about it either:
             // this catch used to be a bare "return", which turned one bad number
             // into a session in which nothing was ever saved again.
-            if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return;   // SAVE-RECOVERY
+            if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return false;   // SAVE-RECOVERY
         }
         NoteRepairs(repairs, "on save");
         // Stage 0 op log: diff against the shadow and append change ops (#collab)
@@ -1461,6 +1461,7 @@ public static class LibraryStore
             LogProblemOnce("SyncLog.OnSaved", $"op log (SyncLog.OnSaved) failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}");
         }
         EnqueueWrite(json);
+        return true;
     }
 
     // ---- the write queue (round 2, item 7) -----------------------------------------
@@ -1531,6 +1532,7 @@ public static class LibraryStore
                 try { WriteAll(json); }
                 catch (Exception ex)
                 {
+                    WriteError = $"{ex.GetType().Name}: {ex.Message}";
                     LogProblemOnce("library write", $"a library write threw out of the write path: {ex.GetType().Name}: {ex.Message}");
                 }
             }
