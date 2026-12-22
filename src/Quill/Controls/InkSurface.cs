@@ -552,6 +552,7 @@ public sealed class InkSurface : UserControl
                 StampAtlas.Invalidate(_lastDevice);
                 _strokeCache.Clear();
                 _wetStamp.Dispose();
+                GrainField.Invalidate(_lastDevice);
                 _inkCacheDirty = true;
                 try { _inkCache?.Dispose(); } catch { }
                 _inkCache = null;
@@ -5944,7 +5945,7 @@ public sealed class InkSurface : UserControl
                 if (!multi)
                 {
                     foreach (var sh in _selShapes) DrawShape(ds, sh);
-                    foreach (var s in _selected) DrawStroke(ds, _canvas, s, System.Numerics.Vector2.Zero, null);
+                    foreach (var s in _selected) DrawStroke(ds, rt, s, System.Numerics.Vector2.Zero, null);
                 }
                 else
                     foreach (var step in plan!.Steps)
@@ -5958,7 +5959,7 @@ public sealed class InkSurface : UserControl
                         {
                             foreach (var s in _selected)
                                 if (plan.BucketOf(s.LayerKey) == step.Bucket)
-                                    DrawStroke(ds, _canvas, s, System.Numerics.Vector2.Zero, null);
+                                    DrawStroke(ds, rt, s, System.Numerics.Vector2.Zero, null);
                         }
                     }
                 // Text boxes and table cells are XAML RichEditBox overlays the
@@ -8717,6 +8718,7 @@ public sealed class InkSurface : UserControl
             StampAtlas.Invalidate(_lastDevice);
             _strokeCache.Clear();
             _wetStamp.Dispose();
+            GrainField.Invalidate(_lastDevice);
             foreach (var bmp in _bitmaps.Values)
             {
                 try { bmp?.Dispose(); } catch { }

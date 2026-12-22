@@ -949,12 +949,12 @@ try
             }
             double charAvgMs = charTotalMs / 3.0;
 
-            // Airbrush Size=10 -> spacing 2.20 -> ~2,000 stamps = ~4,400 px arc
-            var air2kPts = new List<StrokePoint>(801);
-            for (int i = 0; i <= 800; i++)
+            // Airbrush C Size=10 -> spacing 7.0 -> ~2,000 stamps = ~14,000 px arc
+            var air2kPts = new List<StrokePoint>(1201);
+            for (int i = 0; i <= 1200; i++)
             {
-                float t = i / 800f;
-                air2kPts.Add(new StrokePoint(40f + t * 1760f, 300f + 230f * MathF.Sin(t * MathF.Tau * 4.5f), 0.30f + 0.65f * MathF.Sin(t * MathF.PI)));
+                float t = i / 1200f;
+                air2kPts.Add(new StrokePoint(40f + t * 1760f, 300f + 240f * MathF.Sin(t * MathF.Tau * 14.5f), 0.30f + 0.65f * MathF.Sin(t * MathF.PI)));
             }
             var air2k = new PenStroke { Pen = PenType.Airbrush, Rv = 1, Seed = 445566, Color = "#3B6EA5", Size = 10f, Sens = 1f, Points = air2kPts };
             step3Cache.WarmBake(device, air2k, ColorUtil.Parse(air2k.Color), PenQualityLevel.Normal, 1f);
@@ -1624,6 +1624,190 @@ try
                   syncedStroke != null && syncedStroke.Rv == 1 && syncedStroke.Seed == 424242 &&
                   Math.Abs(syncedStroke.ArcStart - 37.25f) < 1e-4f && noDupPresets,
                   $"zeroFalseOps={zeroFalseOps}, addedBytes={lenAfterAdd - lenAfterUnchanged}, mergedPages={mergedIds.Count}, noDupPresets={noDupPresets}");
+        }
+
+        // ===================================================================
+        // 11. Chosen Pen Looks (Pencil F, Charcoal C, Airbrush C): Defaults,
+        //     Cache/Wet/Direct Parity, StraightTint, Quality, GrainField, NativeBatch
+        // ===================================================================
+        {
+            // 11a. Default looks match chosen picks with StraightTint on & 2048 grain on Pencil/Charcoal
+            bool looksOk =
+                PenLooks.PencilDefault.Name == "F" && PenLooks.PencilDefault.StraightTint &&
+                PenLooks.PencilDefault.Grain is { Mask: true, Res: 2048 } &&
+                PenLooks.CharcoalDefault.Name == "C" && PenLooks.CharcoalDefault.StraightTint &&
+                PenLooks.CharcoalDefault.Grain is { Mask: true, Res: 2048 } &&
+                PenLooks.AirbrushDefault.Name == "C" && PenLooks.AirbrushDefault.StraightTint &&
+                PenLooks.AirbrushDefault.Grain == null &&
+                !PenLooks.Pencil870fd20.StraightTint && !PenLooks.Charcoal870fd20.StraightTint && !PenLooks.Airbrush870fd20.StraightTint;
+            Check("Chosen pen looks: PenLooks defaults are Pencil F, Charcoal C, Airbrush C (StraightTint=true, 2048 grain masks) with 870fd20 kept for tests",
+                  looksOk);
+
+            // 11b. StraightTint fix: colored/white ink on black page is not double-premultiplied
+            var tintPts = new List<StrokePoint>(41);
+            for (int i = 0; i <= 40; i++) tintPts.Add(new StrokePoint(20f + i * 5f, 40f, 0.3f + 0.6f * (i / 40f)));
+            var tintSt = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 13579, Color = "#3B6EA5", Size = 6f, Sens = 1f, Points = tintPts };
+            long SumBright(PenLook lk)
+            {
+                using var rt = new CanvasRenderTarget(device, 240, 80, 96f);
+                using (var ds = rt.CreateDrawingSession())
+                {
+                    ds.Clear(Colors.Black);
+                    StampRenderer.DrawDirect(ds, device, tintSt, Vector2.Zero, tintSt.Points.Count, ColorUtil.Parse(tintSt.Color), 1f, PenQualityLevel.Normal, lk);
+                }
+                var px = rt.GetPixelBytes();
+                long s = 0;
+                for (int i = 0; i < px.Length; i += 4) s += px[i] + px[i + 1] + px[i + 2];
+                return s;
+            }
+            long dimSum = SumBright(PenLooks.PencilDefault with { StraightTint = false });
+            long trueSum = SumBright(PenLooks.PencilDefault);
+            Check("StraightTint fix: coloured ink on black page renders at true strength (not alpha-squared dim)",
+                  trueSum > dimSum * 1.5 && trueSum > 10000,
+                  $"straight={trueSum}, doublePremul={dimSum} ({(double)trueSum / Math.Max(1, dimSum):F2}x)");
+
+            // 11c. NativeSpriteBatch bit-identical to Win2D CanvasSpriteBatch on anisotropic rotated sprites
+            var natCmds = new List<StampRenderer.SpriteCmd>
+            {
+                new(new Vector2(64, 64), StampAtlas.SourceRect(StampAtlas.FlakeStart), new Vector4(0.2f, 0.5f, 0.9f, 0.8f), 0.7f, new Vector2(1.4f, 0.5f), 50f, 0.5f),
+                new(new Vector2(140, 64), StampAtlas.SourceRect(StampAtlas.BlobStart), new Vector4(0.9f, 0.3f, 0.2f, 0.6f), 2.1f, new Vector2(0.6f, 1.5f), 50f, 0.5f),
+            };
+            using (var rtW = new CanvasRenderTarget(device, 220, 128, 96f))
+            using (var rtN = new CanvasRenderTarget(device, 220, 128, 96f))
+            {
+                using (var ds = rtW.CreateDrawingSession()) { ds.Clear(Colors.Black); using var sb = ds.CreateSpriteBatch(); StampRenderer.DrawSpriteList(sb, StampAtlas.GetBitmap(device), natCmds); }
+                using (var ds = rtN.CreateDrawingSession()) { ds.Clear(Colors.Black); StampRenderer.DrawSpriteListFast(ds, StampAtlas.GetBitmap(device), natCmds); }
+                bool natExact = rtW.GetPixelBytes().AsSpan().SequenceEqual(rtN.GetPixelBytes());
+                Check("Bulk Direct2D ID2D1SpriteBatch path is bit-identical to Win2D CanvasSpriteBatch on anisotropic rotated sprites", natExact);
+            }
+
+            // 11d. Cache vs Direct AND Wet vs Cache parity for Pencil, Charcoal, Airbrush on Black and White pages
+            static void DiffStats(byte[] a, byte[] b, out double meanPct, out int maxLvl)
+            {
+                long sum = 0; maxLvl = 0;
+                for (int i = 0; i < a.Length; i += 4)
+                {
+                    int d0 = Math.Abs(a[i] - b[i]), d1 = Math.Abs(a[i + 1] - b[i + 1]), d2 = Math.Abs(a[i + 2] - b[i + 2]);
+                    int m = Math.Max(d0, Math.Max(d1, d2));
+                    if (m > maxLvl) maxLvl = m;
+                    sum += d0 + d1 + d2;
+                }
+                meanPct = (sum / (double)Math.Max(1, (a.Length / 4) * 3)) / 255.0 * 100.0;
+            }
+            bool cacheDirectOk = true, wetCacheOk = true;
+            var cdSummary = new List<string>();
+            var wcSummary = new List<string>();
+            foreach (var (pen, sz, hex, op) in new (PenType, float, string, float?)[]
+            {
+                (PenType.Pencil, 5f, "#184768", null),
+                (PenType.Charcoal, 8f, "#2B2A29", null),
+                (PenType.Airbrush, 18f, "#3B6EA5", 0.41f),
+            })
+            {
+                var pPts = new List<StrokePoint>(61);
+                for (int i = 0; i <= 60; i++)
+                {
+                    float t = i / 60f;
+                    pPts.Add(new StrokePoint(40f + t * 240f, 80f + 22f * MathF.Sin(t * 7f), 0.10f + 0.88f * t));
+                }
+                var st = new PenStroke { Pen = pen, Rv = 1, Seed = 5150 + (int)pen, Color = hex, Size = sz, Sens = 1f, Opacity = op, Points = pPts };
+                foreach (bool dark in new[] { true, false })
+                {
+                    var bg = dark ? Colors.Black : Colors.White;
+                    var ink = dark ? ColorUtil.Parse(hex) : Colors.Black;
+                    byte[] pxDir, pxCache, pxWet;
+                    using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+                    {
+                        using (var ds = rt.CreateDrawingSession()) { ds.Clear(bg); StampRenderer.DrawDirect(ds, device, st, Vector2.Zero, st.Points.Count, ink, 1f, PenQualityLevel.Normal); }
+                        pxDir = rt.GetPixelBytes();
+                    }
+                    using (var c = new StrokeBitmapCache())
+                    using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+                    {
+                        c.WarmBake(device, st, ink, PenQualityLevel.Normal, 1f);
+                        using (var ds = rt.CreateDrawingSession()) { ds.Clear(bg); c.DrawCached(ds, device, st, Vector2.Zero, ink, 1f, PenQualityLevel.Normal, 1f, false); }
+                        pxCache = rt.GetPixelBytes();
+                    }
+                    using (var w = new WetStampBuffer())
+                    using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+                    {
+                        var live = new PenStroke { Pen = st.Pen, Rv = st.Rv, Seed = st.Seed, Color = st.Color, Size = st.Size, Sens = st.Sens, Opacity = st.Opacity };
+                        for (int i = 0; i < st.Points.Count; i += 4)
+                        {
+                            for (int j = i; j < Math.Min(st.Points.Count, i + 4); j++) live.Points.Add(st.Points[j]);
+                            using var ds = rt.CreateDrawingSession();
+                            ds.Clear(bg);
+                            w.DrawIncremental(ds, device, live, ink, PenQualityLevel.Normal, 1f);
+                        }
+                        pxWet = rt.GetPixelBytes();
+                    }
+                    DiffStats(pxDir, pxCache, out double cdMean, out int cdMax);
+                    DiffStats(pxCache, pxWet, out double wcMean, out int wcMax);
+                    if (cdMean >= 1.0 || cdMax > 8) cacheDirectOk = false;
+                    if (wcMean >= 1.0 || wcMax > 8) wetCacheOk = false;
+                    string tag = $"{pen}/{(dark ? "B" : "W")}";
+                    cdSummary.Add($"{tag}:{cdMean:F3}%/{cdMax}");
+                    wcSummary.Add($"{tag}:{wcMean:F3}%/{wcMax}");
+                }
+            }
+            Check("App Cache vs Sheet Direct parity across Pencil, Charcoal, Airbrush on black & white pages (mean < 1%, max <= 8)",
+                  cacheDirectOk, string.Join(", ", cdSummary));
+            Check("WetStampBuffer vs StrokeBitmapCache parity across Pencil, Charcoal, Airbrush (no pop on pen lift; mean < 1%, max <= 8)",
+                  wetCacheOk, string.Join(", ", wcSummary));
+
+            // 11e. Quality parity: Fast and High preserve strength & grain of Normal (inkRatio in [0.90, 1.10])
+            bool qualOk = true;
+            var qualSummary = new List<string>();
+            foreach (var (pen, sz, op) in new (PenType, float, float?)[]
+            {
+                (PenType.Pencil, 4f, null),
+                (PenType.Charcoal, 8f, null),
+                (PenType.Airbrush, 18f, 0.41f),
+            })
+            {
+                var qPts = new List<StrokePoint>(81);
+                for (int i = 0; i <= 80; i++)
+                {
+                    float t = i / 80f;
+                    qPts.Add(new StrokePoint(30f + t * 240f, 60f + 16f * MathF.Sin(t * 8f), 0.10f + 0.88f * t));
+                }
+                var qSt = new PenStroke { Pen = pen, Rv = 1, Seed = 9991 + (int)pen, Color = "#000000", Size = sz, Sens = 1f, Opacity = op, Points = qPts };
+                double InkSum(PenQualityLevel q)
+                {
+                    using var rt = new CanvasRenderTarget(device, 320, 120, 96f);
+                    using (var ds = rt.CreateDrawingSession()) { ds.Clear(Colors.White); StampRenderer.DrawDirect(ds, device, qSt, Vector2.Zero, qSt.Points.Count, Colors.Black, 1f, q); }
+                    var px = rt.GetPixelBytes();
+                    double s = 0;
+                    for (int i = 0; i < px.Length; i += 4) s += 255 - px[i];
+                    return s;
+                }
+                double sN = InkSum(PenQualityLevel.Normal);
+                double rF = InkSum(PenQualityLevel.Fast) / Math.Max(1.0, sN);
+                double rH = InkSum(PenQualityLevel.High) / Math.Max(1.0, sN);
+                if (rF is < 0.90 or > 1.10 || rH is < 0.90 or > 1.10) qualOk = false;
+                qualSummary.Add($"{pen}(F={rF:F3},H={rH:F3})");
+            }
+            Check("Pen texture quality (Fast/Normal/High) keeps optical strength within 10% of Normal for all three pens",
+                  qualOk, string.Join(", ", qualSummary));
+
+            // 11f. GrainField shares 2048 field across devices and Invalidate(device) evicts cleanly; InkSurface wiring pins
+            using (var devG = new CanvasDevice())
+            {
+                var f1 = GrainField.GetField(PenLooks.PencilDefault.Grain!);
+                var f2 = GrainField.GetField(PenLooks.PencilDefault.Grain!);
+                var m1 = GrainField.GetMasks(devG, PenLooks.PencilDefault.Grain!);
+                var b1 = GrainField.GetDefaultBrushes(devG, PenLooks.PencilDefault.Grain!);
+                GrainField.Invalidate(devG);
+                var m2 = GrainField.GetMasks(devG, PenLooks.PencilDefault.Grain!);
+                GrainField.Invalidate(devG);
+                var pinGrainInv = PinIn(inkCode, "public InkSurface()", "GrainField.Invalidate(_lastDevice);");
+                var pinGrainInv2 = PinIn(inkCode, "private void OnCanvasDeviceReady()", "GrainField.Invalidate(_lastDevice);");
+                var pinSelRt = PinIn(inkCode, "public async Task<(byte[] Pixels, int Width, int Height)?> CaptureSelectionAsync()", "DrawStroke(ds, rt, s,");
+                Check("GrainField shares 2048 field once per spec, evicts masks/brushes on device loss, and InkSurface wires invalidation & selection device match",
+                      ReferenceEquals(f1, f2) && f1.Length == 2048 * 2048 && !ReferenceEquals(m1, m2) && b1.Length == 3 &&
+                      pinGrainInv.Ok && pinGrainInv2.Ok && pinSelRt.Ok,
+                      $"shared={ReferenceEquals(f1, f2)}, pins={pinGrainInv.Ok}/{pinGrainInv2.Ok}/{pinSelRt.Ok}");
+            }
         }
     }
 }
