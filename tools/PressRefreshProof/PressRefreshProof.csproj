@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Speed round 2, step 3 (F3 + F4 part 2):
+       Pure headless proof of PenStripPolicy (pen strip rebuild signature) and
+       DialRefreshSignature (ToolWheel per-segment and centre-glyph signatures),
+       plus source pins on MainWindow.xaml.cs and ToolWheel.cs and headless
+       micro-benchmarks of signature evaluation.
+
+       Links the shipping PenStripPolicy.cs, DialRefreshSignature.cs, DialRing.cs,
+       and NoteModels.cs directly; touches no disk files outside build output and
+       creates no windows.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>PressRefreshProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\DialProof\Shim.cs" Link="Shim.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PenStripPolicy.cs" Link="PenStripPolicy.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialRefreshSignature.cs" Link="DialRefreshSignature.cs" />
+    <Compile Include="..\..\src\Quill\Controls\DialRing.cs" Link="DialRing.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
+    <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+  </ItemGroup>
+
+</Project>

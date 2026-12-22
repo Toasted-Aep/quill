@@ -1156,14 +1156,7 @@ public sealed class FloatingWindow
     // =======================================================================
     /// <summary>Path-markup to Geometry. Shared with the window's tenants so the
     /// same authored vector icons can be used inside the content.</summary>
-    internal static Geometry ParseGeometry(string data)
-    {
-        var p = (Path)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-            "<Path xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Data='" + data + "'/>");
-        var geo = p.Data;
-        p.Data = null;   // a Geometry cannot be parented to two Paths at once
-        return geo!;
-    }
+    internal static Geometry ParseGeometry(string data) => Quill.Helpers.Icons.Geo(data);   // parsed once; a Geometry is never shared between Paths
 
     /// <summary>The size the two corner marks are DRAWN at, on
     /// <see cref="Icons"/>' 24-unit grid.

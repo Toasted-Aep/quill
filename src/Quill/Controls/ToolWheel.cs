@@ -306,6 +306,7 @@ public sealed class ToolWheel
         public required Action<string> SetMouseMode { get; init; }
         public required Func<bool> ReduceMotion { get; init; }
         public required Action Save { get; init; }
+        public Action? SyncPenStrip { get; init; }
     }
 
     /// <summary>The COPIC wheel. MainWindow points this straight at
@@ -456,6 +457,14 @@ public sealed class ToolWheel
     private readonly DialPenPreview.Cache<WriteableBitmap> _penPreviews = new();
     private readonly Image?[] _penImage = new Image?[Slots];
     private int _penPx;
+    // Speed round 2, step 3 (F4 part 2): per-segment and per-centre-glyph
+    // signatures so Refresh touches a segment's children or a centre glyph only
+    // when its visual inputs changed.
+    private readonly DialRefreshSignature.Segment?[] _segSig = new DialRefreshSignature.Segment?[Segments];
+    private readonly DialRefreshSignature.CenterGlyph?[] _glyphSig = new DialRefreshSignature.CenterGlyph?[3];
+    private uint? _lastFaceArgb;
+    private readonly uint?[] _lastReadoutFg = new uint?[3];
+    private PenQualityLevel _lastPenQuality = PenQualityLevel.Normal;
 
     private bool _on;
     private bool _mirrored;
@@ -1457,12 +1466,24 @@ public sealed class ToolWheel
         // tool, and no popped sector.
         var pg = PageGround;
         var ring = DialRing.Ring(pg);
-        _face.Fill = new SolidColorBrush(ring.Face);
-        // The ring's outer hairline is the ONLY thing that says where the dial ends
-        // now that it is the page's own colour: the page's ink at the least alpha that
-        // stands 22 L* off the face.
-        _ringEdge.Stroke = new SolidColorBrush(ring.Edge);
-        _ringEdge.Fill = null;
+        uint pgArgb = DialRefreshSignature.PackArgb(pg.A, pg.R, pg.G, pg.B);
+        if (_lastFaceArgb != pgArgb)
+        {
+            _lastFaceArgb = pgArgb;
+            _face.Fill = new SolidColorBrush(ring.Face);
+            // The ring's outer hairline is the ONLY thing that says where the dial ends
+            // now that it is the page's own colour: the page's ink at the least alpha that
+            // stands 22 L* off the face.
+            _ringEdge.Stroke = new SolidColorBrush(ring.Edge);
+            _ringEdge.Fill = null;
+        }
+
+        var penQuality = PenRenderVersion.ParseQuality(lib.PenQuality);
+        if (penQuality != _lastPenQuality)
+        {
+            _lastPenQuality = penQuality;
+            _penPreviews.Clear();
+        }
 
         _onRight = DialRing.PairOnRight(DockColumn(CurrentAnchor));
         var ids = ResolveSlots();
@@ -1479,11 +1500,6 @@ public sealed class ToolWheel
         for (int s = 0; s < Segments; s++)
         {
             var role = DialRing.RoleOfSegment(s, _onRight);
-            // §1.1: separators are hairlines between the slices. §60.18: about 30% as
-            // opaque as they were, held to a floor on every paper (DialRing.Ring).
-            _sep[s].Stroke = new SolidColorBrush(ring.Separator);
-            _mark[s].Children.Clear();
-
             FrameworkElement? art;
             double markOpacity;
             if (role.Kind != DialRing.SegmentKind.Tool)
@@ -1494,6 +1510,14 @@ public sealed class ToolWheel
                 bool canAct = role.Kind == DialRing.SegmentKind.Undo
                     ? _surface.UndoManager.CanUndo
                     : _surface.UndoManager.CanRedo;
+                var segSig = DialRefreshSignature.ForAction(role.Kind, pgArgb, canAct);
+                if (!DialRefreshSignature.NeedsSegmentUpdate(_segSig[s], segSig)) continue;
+                _segSig[s] = segSig;
+
+                // §1.1: separators are hairlines between the slices. §60.18: about 30% as
+                // opaque as they were, held to a floor on every paper (DialRing.Ring).
+                _sep[s].Stroke = new SolidColorBrush(ring.Separator);
+                _mark[s].Children.Clear();
                 _sector[s].Fill = new SolidColorBrush(Colors.Transparent);
                 _sector[s].Opacity = 1;
                 art = Icons.Mark(Icons.UndoRound, ring.GlyphInk, MarkBox,
@@ -1513,6 +1537,25 @@ public sealed class ToolWheel
                 bool hover = DialRing.HoverWash(_hoverSlot == i, act, live, empty);
                 var pen = PenOf(id);
                 var arc = SlotColour(id);
+                int px = pen != null ? PreviewPx() : 0;
+                string? extraIcon = null;
+                bool extraStroked = false;
+                if (pen == null && id.StartsWith(KindCmd, StringComparison.Ordinal) && Extra(id[KindCmd.Length..]) is { } x)
+                {
+                    extraIcon = x.Icon;
+                    extraStroked = x.Stroked;
+                }
+                var segSig = DialRefreshSignature.ForTool(
+                    i, id, pgArgb, act, hover, live,
+                    arc.HasValue, arc is { } ac ? DialRefreshSignature.PackArgb(ac.A, ac.R, ac.G, ac.B) : 0u,
+                    px, pen, penQuality, extraIcon, extraStroked);
+                if (!DialRefreshSignature.NeedsSegmentUpdate(_segSig[s], segSig)) continue;
+                _segSig[s] = segSig;
+
+                // §1.1: separators are hairlines between the slices. §60.18: about 30% as
+                // opaque as they were, held to a floor on every paper (DialRing.Ring).
+                _sep[s].Stroke = new SolidColorBrush(ring.Separator);
+                _mark[s].Children.Clear();
 
                 // ---- §60.18 (D6, D7): THE SELECTED SLOT LIGHTS UP, IT DOES NOT MOVE ----
                 Color lit = act ? DialRing.LightUp(pg, arc) : default;
@@ -1540,6 +1583,8 @@ public sealed class ToolWheel
                 else _rimArc[s].Opacity = 0;
             }
 
+            if (art != null && art.Parent is Panel oldHost && !ReferenceEquals(oldHost, _mark[s]))
+                oldHost.Children.Remove(art);
             if (art != null) _mark[s].Children.Add(art);
             _mark[s].Opacity = markOpacity;
         }
@@ -1589,16 +1634,23 @@ public sealed class ToolWheel
         var ink = ring.Ink;
         var muted = PageTheme.WithAlpha(ink, 140);
         var dotOutline = PageTheme.WithAlpha(ink, 36);
-        Glyph(_sizeGlyph, Icons.Size, enabled[0] ? ink : muted, stroked: false);
-        Glyph(_opacGlyph, Icons.Opacity, enabled[1] ? ink : muted, stroked: false);
-        Glyph(_smoothGlyph, Icons.Smoothness, enabled[2] ? ink : muted, stroked: true);
-        _sizeText.Text = read[0];
-        _opacText.Text = read[1];
-        _smoothText.Text = read[2];
-        foreach (var (t, en) in new[] { (_sizeText, enabled[0]), (_opacText, enabled[1]), (_smoothText, enabled[2]) })
+        SyncCenterGlyph(0, _sizeGlyph, Icons.Size, enabled[0] ? ink : muted, stroked: false, enabled[0]);
+        SyncCenterGlyph(1, _opacGlyph, Icons.Opacity, enabled[1] ? ink : muted, stroked: false, enabled[1]);
+        SyncCenterGlyph(2, _smoothGlyph, Icons.Smoothness, enabled[2] ? ink : muted, stroked: true, enabled[2]);
+        TextBlock[] readTexts = { _sizeText, _opacText, _smoothText };
+        for (int ri = 0; ri < 3; ri++)
         {
-            t.Foreground = new SolidColorBrush(en ? ink : muted);
-            t.Opacity = en ? 1 : 0.6;
+            var t = readTexts[ri];
+            if (t.Text != read[ri]) t.Text = read[ri];
+            var col = enabled[ri] ? ink : muted;
+            uint colArgb = DialRefreshSignature.PackArgb(col.A, col.R, col.G, col.B);
+            if (_lastReadoutFg[ri] != colArgb)
+            {
+                _lastReadoutFg[ri] = colArgb;
+                t.Foreground = new SolidColorBrush(col);
+            }
+            double op = enabled[ri] ? 1 : 0.6;
+            if (t.Opacity != op) t.Opacity = op;
         }
         // 16.5 / 16.4. Placement is state-dependent, so it happens here rather
         // than once in BuildWheel.
@@ -1671,6 +1723,15 @@ public sealed class ToolWheel
         Zone.Smooth => Sector(QuadHub, QuadSmooth, DotR, DiscR),
         _ => null,
     };
+
+    private void SyncCenterGlyph(int idx, Canvas host, string data, Color fg, bool stroked, bool enabled)
+    {
+        var sig = DialRefreshSignature.ForCenterGlyph(
+            data, DialRefreshSignature.PackArgb(fg.A, fg.R, fg.G, fg.B), stroked, enabled);
+        if (!DialRefreshSignature.NeedsCenterGlyphUpdate(_glyphSig[idx], sig)) return;
+        _glyphSig[idx] = sig;
+        Glyph(host, data, fg, stroked);
+    }
 
     private static void Glyph(Canvas host, string data, Color fg, bool stroked)
     {
@@ -2856,13 +2917,13 @@ public sealed class ToolWheel
 
         void Style(EraserStyle s, string key) =>
             Toggle(Loc.T(key), _surface.EraserMode == EraserMode.Point && _surface.EraserStyle == s, true,
-                   () => { _surface.EraserMode = EraserMode.Point; _surface.EraserStyle = s; Refresh(); });
+                   () => { _surface.EraserMode = EraserMode.Point; _surface.EraserStyle = s; _h.SyncPenStrip?.Invoke(); Refresh(); });
         Style(EraserStyle.Nudge, "Wheel.Erase.Nudge");
         Style(EraserStyle.Slice, "Wheel.Erase.Slice");
         Style(EraserStyle.HardMask, "Wheel.Erase.Hard");
         Style(EraserStyle.SoftMask, "Wheel.Erase.Soft");
         Toggle(Loc.T("Wheel.Erase.Object"), _surface.EraserMode == EraserMode.Object, true,
-               () => { _surface.EraserMode = EraserMode.Object; Refresh(); });
+               () => { _surface.EraserMode = EraserMode.Object; _h.SyncPenStrip?.Invoke(); Refresh(); });
     }
 
     // ---- flyouts -------------------------------------------------------

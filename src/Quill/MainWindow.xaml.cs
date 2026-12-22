@@ -860,7 +860,7 @@ public sealed partial class MainWindow : Window
         ApplyLiquidness(_library.Liquidness);
         ApplyPenDock();
         BuildTree();
-        BuildPenStrip();
+        SyncPenStrip(force: true);
         Icons.BindTopBar(IconToolPen, IconToolText, IconToolSelect, IconToolSpace, IconUndo, IconRedo);
         // §11.6 item 40: the panel type scale is a library setting, and the
         // floating windows have no host delegate of their own to read it with.
@@ -896,7 +896,7 @@ public sealed partial class MainWindow : Window
         // depends on the surface too, and a setting that needed a relaunch to
         // take effect would read as a bug. ApplyToolbarVisibility is idempotent
         // and cheap, so it simply runs on the same signal.
-        ToolSurfaceService.Changed += _ => { ApplyPenRowVisibility(); ApplyToolbarVisibility(); };
+        ToolSurfaceService.Changed += _ => { SyncPenStrip(); ApplyPenRowVisibility(); ApplyToolbarVisibility(); };
         _toolWheel = ToolWheel.Attach(CanvasArea, Surface, new ToolWheel.Host
         {
             Library = () => _library,
@@ -909,6 +909,7 @@ public sealed partial class MainWindow : Window
             SetMouseMode = t => SetMouseMode(Enum.Parse<MouseMode>(t)),
             ReduceMotion = () => _reduceMotion,
             Save = ScheduleSave,
+            SyncPenStrip = () => SyncPenStrip(),
         });
         ToolUiChanged += _toolWheel.Refresh;
         // Point the dial's colour disc at the system COPIC picker (the seam the
@@ -3108,7 +3109,7 @@ public sealed partial class MainWindow : Window
         try
         {
             BuildTree();
-            BuildPenStrip();
+            SyncPenStrip();
             ApplyKeyPreset();   // the F1 sheet is built from localized labels
             if (GalleryPanel.Visibility == Visibility.Visible) BuildGallery();
             Surface.Refresh();
@@ -3156,7 +3157,7 @@ public sealed partial class MainWindow : Window
             try
             {
                 BuildTree();
-                BuildPenStrip();
+                SyncPenStrip();
                 RefreshCalcHistory();
                 _settingsWin?.Refresh();   // the floating panel captures colours at build time too
                 _chromeBars?.Refresh();    // ...and so do the two floating bars
@@ -3332,8 +3333,8 @@ public sealed partial class MainWindow : Window
                 if (_accentLerpT >= 1)
                 {
                     _accentLerp!.Stop();
-                    // chrome that bakes the accent into brushes follows suit (#8-batch4)
-                    BuildPenStrip();
+                    // Preset flyouts rebuild on open and read Surface.Accent live,
+                    // so accent completion no longer needs a pen-strip rebuild.
                     RefreshEraserChip();
                     if (!_accentTimerHooked)
                     {
@@ -3827,14 +3828,10 @@ public sealed partial class MainWindow : Window
             "M10 3 H20 V6.5 H10 Z M15 43.5 L11.6 36 H18.4 Z")
     };
 
-    private static Microsoft.UI.Xaml.Media.Geometry ParseGeometry(string data)
-    {
-        var p = (Microsoft.UI.Xaml.Shapes.Path)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-            "<Path xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Data='" + data + "'/>");
-        var geo = p.Data;
-        p.Data = null;   // detach: a Geometry can't be parented to two Paths at once (#3-batch4 fix)
-        return geo;
-    }
+    // Speed round 2, step 3 (F4): Icons.Geo parses each path string once and builds a fresh
+    // Geometry from the parsed numbers (a Geometry still cannot sit on two Paths at
+    // once - #3-batch4 - so it is never shared); XamlReader.Load is only its fallback.
+    private static Microsoft.UI.Xaml.Media.Geometry ParseGeometry(string data) => Icons.Geo(data);
 
     private Color ChipBodyGrey() =>
         ((FrameworkElement)Content).ActualTheme == ElementTheme.Dark
@@ -3887,8 +3884,7 @@ public sealed partial class MainWindow : Window
 
     private static Microsoft.UI.Xaml.Shapes.Path MakeIconPath(string data, Color fill, double size = 14)
     {
-        var p = (Microsoft.UI.Xaml.Shapes.Path)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-            "<Path xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Data='" + data + "'/>");
+        var p = new Microsoft.UI.Xaml.Shapes.Path { Data = Icons.Geo(data) };
         p.Fill = new SolidColorBrush(fill);
         p.Width = size;
         p.Height = size;
@@ -3907,6 +3903,53 @@ public sealed partial class MainWindow : Window
 
 
     private PenPreset? ActivePreset() => _library?.Pens.FirstOrDefault(x => x.Id == _activePresetId);
+
+    // Speed round 2, step 3 (F3): rebuild the pen strip only when something the
+    // strip draws has changed; pressing another pen only refreshes the lift and
+    // ink swatch. BuildPenStrip() itself is left untouched for PenTrayProof's
+    // legacy hash pin.
+    private PenStripPolicy.Signature? _penStripSig;
+    private Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase? _hookedEraserFlyout;
+
+    private PenStripPolicy.Signature CurrentPenStripSignature()
+    {
+        var pg = PageTheme.PageGround;
+        return PenStripPolicy.Capture(
+            _library?.Pens,
+            _library?.PenQuality,
+            _library?.PenDock,
+            _library?.TouchMode ?? false,
+            PageTheme.IsDark,
+            PenStripPolicy.PackArgb(pg.A, pg.R, pg.G, pg.B),
+            Loc.Current,
+            Surface?.EraserMode ?? EraserMode.Object,
+            Surface?.EraserStyle ?? EraserStyle.HardMask,
+            _library?.EraserSize ?? 0);
+    }
+
+    private void HookEraserFlyoutSync()
+    {
+        if (_eraserChip?.ContextFlyout is { } fly && !ReferenceEquals(fly, _hookedEraserFlyout))
+        {
+            _hookedEraserFlyout = fly;
+            fly.Closed += (_, _) => SyncPenStrip();
+        }
+    }
+
+    private void SyncPenStrip(bool force = false)
+    {
+        if (_library == null) return;
+        var next = CurrentPenStripSignature();
+        if (!force && !PenStripPolicy.NeedsRebuild(_penStripSig, next))
+        {
+            RefreshPenSelection();
+            SyncPenRowColour();
+            return;
+        }
+        _penStripSig = next;
+        BuildPenStrip();
+        HookEraserFlyoutSync();
+    }
 
     private void BuildPenStrip()
     {
@@ -4155,12 +4198,8 @@ public sealed partial class MainWindow : Window
     private Flyout CreatePresetFlyout(PenPreset p, Microsoft.UI.Xaml.Shapes.Path bodyPath, Microsoft.UI.Xaml.Shapes.Path colPath)
     {
         var fly = new Flyout();
-        bool built = false;
         fly.Opening += (_, _) =>
         {
-            if (built) return;
-            built = true;
-
             var panel = new StackPanel { Spacing = 8, Width = 272 };
 
             var nameBox = new TextBox { Header = "Name", Text = p.Name };
@@ -4542,14 +4581,14 @@ public sealed partial class MainWindow : Window
                 fly.Hide();
                 _library.Pens.Remove(p);
                 if (_activePresetId == p.Id) ApplyPreset(_library.Pens[0]);
-                else BuildPenStrip();
+                else SyncPenStrip();
                 ScheduleSave();
             };
             panel.Children.Add(del);
 
             fly.Content = panel;
         };
-        fly.Closed += (_, _) => BuildPenStrip(); // refresh tooltips/icons after edits
+        fly.Closed += (_, _) => SyncPenStrip(); // refresh tooltips/icons after edits
         return fly;
     }
 
@@ -4564,7 +4603,7 @@ public sealed partial class MainWindow : Window
         Surface.PenPressureCurve = p.PressureCurve;
         _activePresetId = p.Id;
         SelectTool("Pen");
-        BuildPenStrip();
+        SyncPenStrip();
         // accent-follow (#6-batch2): the app tints itself to the active pen.
         // Applied visually only — the stored manual AccentColor is untouched,
         // so switching back to Manual restores the user's own pick.
@@ -4690,7 +4729,7 @@ public sealed partial class MainWindow : Window
         };
         _library.Pens.Add(p);
         _activePresetId = p.Id;
-        BuildPenStrip();
+        SyncPenStrip();
         ScheduleSave();
         ShowStatus($"Saved pen “{name}”. Right-click it to change its type, colour or feel.");
     }
@@ -6911,10 +6950,10 @@ public sealed partial class MainWindow : Window
         {
             Label = $"dial slot {slot + 1}",
             Current = () => dial.SlotPen(slot),
-            Pick = (_, preset) => dial.SetSlotPen(slot, preset),
+            Pick = (_, preset) => { dial.SetSlotPen(slot, preset); SyncPenStrip(); },
             PickTool = (tag, style) =>
             {
-                if (style is EraserStyle st) { Surface.EraserStyle = st; _library.LastEraserStyle = st; }
+                if (style is EraserStyle st) { Surface.EraserStyle = st; _library.LastEraserStyle = st; SyncPenStrip(); }
                 dial.SetSlotTool(slot, tag);
             },
             Clear = () => dial.ClearSlot(slot),
@@ -6972,7 +7011,7 @@ public sealed partial class MainWindow : Window
                     Save = ScheduleSave,
                     Status = ShowStatus,
                     StatusProblem = msg => ShowProblem(msg),
-                    SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; },
+                    SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; SyncPenStrip(); },
                 });
                 // The dial and the pen row change the selection too, so the
                 // panel's highlight and its live sample follow them.
@@ -7043,10 +7082,10 @@ public sealed partial class MainWindow : Window
             // same call the dial, the pen row and the Brushes panel are handed.
             ActivePen = ActivePreset,
             ApplyPen = ApplyPreset,
-            SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; },
-            SetEraserSize = v => Surface.EraserSize = v,
+            SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; SyncPenStrip(); },
+            SetEraserSize = v => { Surface.EraserSize = v; SyncPenStrip(); },
             SetShapeRecognition = v => Surface.ShapeRecognition = v,
-            SetPenQuality = q => { _library.PenQuality = q; Surface.PenQuality = q; },
+            SetPenQuality = q => { _library.PenQuality = q; Surface.PenQuality = q; SyncPenStrip(); ToolUiChanged?.Invoke(); },
             MouseMode = () => Surface.MouseMode.ToString(),
             SetMouseMode = t =>
             {
@@ -7215,6 +7254,7 @@ public sealed partial class MainWindow : Window
         {
             _library.TouchMode = touchToggle.IsOn;
             ApplyTouchMode(touchToggle.IsOn);
+            SyncPenStrip();
             ScheduleSave();
         };
         panel.Children.Add(touchToggle);
@@ -7412,6 +7452,7 @@ public sealed partial class MainWindow : Window
         radialDial.Toggled += (_, _) =>
         {
             _library.RadialToolDial = radialDial.IsOn;
+            SyncPenStrip();
             ApplyPenRowVisibility();   // swaps the two surfaces live, in both directions
             ScheduleSave();
         };
@@ -7449,6 +7490,8 @@ public sealed partial class MainWindow : Window
             string q = PenRenderVersion.FormatQuality(qualityLevels[idx]);
             _library.PenQuality = q;
             Surface.PenQuality = q;
+            SyncPenStrip();
+            ToolUiChanged?.Invoke();
             ScheduleSave();
         };
         panel.Children.Add(penQualityCombo);
@@ -8279,7 +8322,7 @@ public sealed partial class MainWindow : Window
         if (ActivePreset() is { } preset)
         {
             preset.Color = ColorUtil.ToHex(result);
-            BuildPenStrip();
+            SyncPenStrip();
             ScheduleSave();
         }
         Surface.PenColor = result;
@@ -9879,7 +9922,7 @@ public sealed partial class MainWindow : Window
         if (preset != null)
         {
             preset.Color = ColorUtil.ToHex(c.Value);
-            BuildPenStrip();
+            SyncPenStrip();
             ScheduleSave();
         }
         Surface.PenColor = c.Value;

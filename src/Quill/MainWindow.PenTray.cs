@@ -110,6 +110,8 @@ public sealed partial class MainWindow
             PenTrayRestore();
             _trayDock = null;
             BuildPenStrip();        // legacy build, now that the legacy shape is back
+            _penStripSig = CurrentPenStripSignature();
+            HookEraserFlyoutSync();
             return;
         }
         bool changed = _trayDock != dock;
@@ -211,6 +213,8 @@ public sealed partial class MainWindow
         PenTrayFit();
         _trayInkSink = null;
         if (keep > 0) PenTrayKeepScroll(sv, keep);
+        _penStripSig = CurrentPenStripSignature();
+        HookEraserFlyoutSync();
         return true;
     }
 
