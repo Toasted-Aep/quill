@@ -397,6 +397,32 @@ public static class SyncLog
         }
     }
 
+    /// <summary>True when another device's oplog has unread bytes or a newer compaction
+    /// generation, so <see cref="MergeForeign"/> will read and rebuild the shadow.</summary>
+    public static bool HasPendingForeign()
+    {
+        lock (_lock)
+        {
+            List<string> files;
+            try { files = Directory.GetFiles(LibraryStore.Dir, "oplog.*.jsonl").ToList(); }
+            catch { return false; }
+            foreach (var file in files)
+            {
+                var actor = Path.GetFileNameWithoutExtension(file).Split('.').Last();
+                if (actor == DeviceId) continue;
+                long offset = _cursors.Offsets.TryGetValue(actor, out var o) ? o : 0;
+                long knownGen = _cursors.Gens.TryGetValue(actor, out var g) ? g : 0;
+                try
+                {
+                    using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    if (ReadGeneration(fs) != knownGen || fs.Length > offset) return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+    }
+
     /// <summary>Stage 1: apply unseen ops from OTHER devices' logs in the same
     /// (synced) folder. Returns the ids of pages that changed.</summary>
     public static HashSet<Guid> MergeForeign(Library lib)

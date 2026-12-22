@@ -474,6 +474,307 @@ Run("f10 policy", () =>
     var s4 = SimQuiet(30_000, 1500, _ => false, t => t % 8 == 0);
     Check("f5 sim (pan only, no edit): 0 saves over 30 s", s4.saves.Count == 0);
 
+    // Speed round 2, step 2 (F6; owner rulings 2026-11-30 and 2026-12-14): PageLeaveSavePolicy.NeedsSave
+    Check("f6 policy: plain look (all false) skips departure save",
+          !PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: false));
+    Check("f6 policy: unsavedBefore alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: true, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: false));
+    Check("f6 policy: flushChanged alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: true, emptyBoxesDiscarded: false, flushFailed: false));
+    Check("f6 policy: emptyBoxesDiscarded alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: true, flushFailed: false));
+    Check("f6 policy: flushFailed alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: true, writeError: false));
+    Check("f6 policy: writeError alone flips NeedsSave to true",
+          PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: false, emptyBoxesDiscarded: false, flushFailed: false, writeError: true));
+    Check("f6 policy: 2-arg defaults match full overload",
+          !PageLeaveSavePolicy.NeedsSave(false, false) &&
+          PageLeaveSavePolicy.NeedsSave(true, false) &&
+          PageLeaveSavePolicy.NeedsSave(false, true) &&
+          PageLeaveSavePolicy.NeedsSave(true, true));
+    bool f6All32 = true;
+    for (int mask = 0; mask < 32; mask++)
+    {
+        bool u = (mask & 1) != 0, f = (mask & 2) != 0, e = (mask & 4) != 0, x = (mask & 8) != 0, w = (mask & 16) != 0;
+        if (PageLeaveSavePolicy.NeedsSave(u, f, e, x, w) != (mask != 0)) f6All32 = false;
+    }
+    Check("f6 policy: exhaustive 32-row truth table matches (unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError)", f6All32);
+
+    Check("f6 save-fail policy: ShouldClearUnsaved clears only when Save returned true",
+          AutosavePolicy.ShouldClearUnsaved(true) && !AutosavePolicy.ShouldClearUnsaved(false));
+    Check("f6 save-fail policy: PendingAfterFailedSave restarts clock to nowTs",
+          AutosavePolicy.PendingAfterFailedSave(previousPendingSinceTs: 0, nowTs: 15_000) == 15_000 &&
+          AutosavePolicy.PendingAfterFailedSave(previousPendingSinceTs: null, nowTs: 4_200) == 4_200);
+    bool f6EndAll16 = true;
+    for (int mask = 0; mask < 16; mask++)
+    {
+        bool p = (mask & 1) != 0, c = (mask & 2) != 0, l = (mask & 4) != 0, w = (mask & 8) != 0;
+        if (SessionEnd.NeedsSave(p, c, l, w) != (mask != 0)) f6EndAll16 = false;
+    }
+    Check("f6 session-end policy: exhaustive 16-row truth table matches (hasPendingTimer || hasContentChange || hasUnsavedFlushChange || hasWriteError)", f6EndAll16);
+
+    // Speed round 2, step 2 (F6 review fix): end-to-end two-flush gate + departure + foreign sync merge on real LibraryStore + SyncLog.
+    // Reproduces SwitchToPageUserAsync: GateLeaveCurrentPageAsync runs a non-releasing flush (writing model.Rtf and latching
+    // HasUnsavedFlushChange = true), then SwitchToPageInternal runs a releasing flush (seeing model.Rtf == toStore). The latch must
+    // survive into PageLeaveSavePolicy.NeedsSave so SaveNow(releasing: true) emits the tx op to oplog.<device>.jsonl BEFORE a post-switch
+    // SyncLog.MergeForeign rebuilds _shadow from _library.
+    {
+        var (_, f6Anchor, f6Data) = Case("f6-twoflush-sync");
+        Directory.CreateDirectory(f6Data);
+        WriteSettings(f6Anchor, f6Data);
+        var pageA = new NotePage { Name = "PageA" };
+        var txA = new TextElement { X = 10, Y = 20, Width = 200, Rtf = @"{\rtf1 plain}" };
+        pageA.Texts.Add(txA);
+        var pageB = new NotePage { Name = "PageB" };
+        WriteLib(Path.Combine(f6Data, "library.json"), Lib("F6", pageA, pageB));
+        ResetStore(f6Anchor);
+        var f6Lib = LibraryStore.Load();
+        LibraryStore.EnableSaving();
+        SyncLog.Initialize(f6Lib);
+        var livePageA = f6Lib.Notebooks[0].Sections[0].Pages[0];
+        var liveTxA = livePageA.Texts[0];
+        var livePageB = f6Lib.Notebooks[0].Sections[0].Pages[1];
+
+        bool hasUnsavedFlushChange = false;
+        void SimFlush(TextElement model, string toStore)
+        {
+            if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))
+                hasUnsavedFlushChange = true;
+            model.Rtf = toStore;
+        }
+
+        string boldRtf = @"{\rtf1\b bold}";
+        // Pass 1: GateLeaveCurrentPageAsync -> TryFlushSurfaceTexts("leave page", releasing: false)
+        SimFlush(liveTxA, boldRtf);
+        // Pass 2: SwitchToPageInternal -> TryFlushSurfaceTexts("page switch", releasing: true) on a 1-empty-par box / cell
+        SimFlush(liveTxA, boldRtf);
+
+        int f6DepSaves = 0;
+        if (PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: hasUnsavedFlushChange, emptyBoxesDiscarded: false, flushFailed: false))
+        {
+            f6DepSaves++;
+            LibraryStore.Save(f6Lib);
+            LibraryStore.Flush();
+            hasUnsavedFlushChange = false;
+        }
+
+        // Peer op arrives on _syncTimer right after the switch (before the post-switch navigation debounce ticks).
+        var peerStroke = new PenStroke { Color = "#112233", Points = new List<StrokePoint> { new(1, 2, 0.5f), new(3, 4, 0.5f) } };
+        string peerOpJson = JsonSerializer.Serialize(new
+        {
+            K = "st",
+            Id = peerStroke.Id,
+            Parent = livePageB.Id,
+            J = JsonSerializer.Serialize(peerStroke),
+            N = 1L,
+            A = "peerf6test",
+            Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        });
+        File.WriteAllText(Path.Combine(f6Data, "oplog.peerf6test.jsonl"), peerOpJson + "\n");
+        var mergedIds = SyncLog.MergeForeign(f6Lib);
+        // Post-merge / post-switch debounced save lands later.
+        LibraryStore.Save(f6Lib);
+        LibraryStore.Flush();
+
+        var ownLogs = Directory.GetFiles(f6Data, "oplog.*.jsonl")
+            .Where(p => !Path.GetFileName(p).Equals("oplog.peerf6test.jsonl", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        string ownLogText = ownLogs.Length == 1 ? File.ReadAllText(ownLogs[0]) : "";
+        Check("f6 two-flush + sync merge: departure save runs despite pre-switch gate flush and emits tx op to local oplog before MergeForeign rebuilds _shadow",
+              f6DepSaves == 1 && !hasUnsavedFlushChange && mergedIds.Contains(livePageB.Id) &&
+              ownLogText.Contains(liveTxA.Id.ToString(), StringComparison.OrdinalIgnoreCase) &&
+              ownLogText.Contains(@"\b bold", StringComparison.Ordinal),
+              $"depSaves={f6DepSaves} logs={ownLogs.Length}");
+
+        // Clean switch back from pageB to pageA with no further changes: 0 departure saves.
+        int cleanDepSaves = 0;
+        if (PageLeaveSavePolicy.NeedsSave(unsavedBefore: false, flushChanged: hasUnsavedFlushChange, emptyBoxesDiscarded: false, flushFailed: false))
+            cleanDepSaves++;
+        Check("f6 two-flush + sync merge: subsequent clean page switch after SaveNow cleared latch performs 0 synchronous departure saves",
+              cleanDepSaves == 0 && !hasUnsavedFlushChange);
+    }
+
+    // Review 120f end-to-end proofs on real LibraryStore + SyncLog + AutosavePolicy + PageLeaveSavePolicy + SessionEnd:
+    // (1) saving disabled; (2) serialise failure -> page switch saves; (3) async write failure -> page switch saves;
+    // (4) WM_ENDSESSION after failed save; (5) clean page switch costs 0 saves; (6) no save storm after failure;
+    // (7) SyncLog.HasPendingForeign + save-before-merge prevents swallowing unsaved edits into _shadow without extra saves on idle ticks.
+    {
+        var (sfRoot, sfAnchor, sfData) = Case("f6-savefail-e2e");
+        Directory.CreateDirectory(sfData);
+        WriteSettings(sfAnchor, sfData);
+        var sfPageA = new NotePage { Name = "PageA" };
+        var sfTxA = new TextElement { X = 10, Y = 20, Width = 200, Rtf = @"{\rtf1 initial}" };
+        sfPageA.Texts.Add(sfTxA);
+        var sfPageB = new NotePage { Name = "PageB" };
+        WriteLib(Path.Combine(sfData, "library.json"), Lib("SF0", sfPageA, sfPageB));
+        ResetStore(sfAnchor);
+        var sfLib = LibraryStore.Load();
+        SyncLog.Initialize(sfLib);
+        var liveA = sfLib.Notebooks[0].Sections[0].Pages[0];
+        var liveTx = liveA.Texts[0];
+        var liveB = sfLib.Notebooks[0].Sections[0].Pages[1];
+
+        // (1) Saving disabled: LibraryStore.Save returns false, flags remain unsaved, nothing overwritten.
+        bool hasContent = true, flushLatch = true;
+        long? pendingTs = 0;
+        liveTx.Rtf = @"{\rtf1 edited-disabled}";
+        bool savedDisabled = LibraryStore.Save(sfLib);
+        if (AutosavePolicy.ShouldClearUnsaved(savedDisabled))
+        {
+            pendingTs = null; hasContent = false; flushLatch = false;
+        }
+        else
+        {
+            pendingTs = AutosavePolicy.PendingAfterFailedSave(pendingTs, 1500);
+        }
+        Check("f6 120f (saving disabled): LibraryStore.Save returns false, flags stay set, _pendingSinceTs restarts, and disk keeps initial content",
+              !savedDisabled && hasContent && flushLatch && pendingTs == 1500 &&
+              File.ReadAllText(Path.Combine(sfData, "library.json")).Contains("initial", StringComparison.Ordinal));
+
+        LibraryStore.EnableSaving();
+        bool needAfterEnable = PageLeaveSavePolicy.NeedsSave(hasContent, flushLatch, false, false, LibraryStore.WriteError != null);
+        bool savedOnSwitch1 = false;
+        if (needAfterEnable)
+        {
+            savedOnSwitch1 = LibraryStore.Save(sfLib);
+            LibraryStore.Flush();
+            if (AutosavePolicy.ShouldClearUnsaved(savedOnSwitch1))
+            {
+                pendingTs = null; hasContent = false; flushLatch = false;
+            }
+        }
+        bool cleanAfterEnable = !PageLeaveSavePolicy.NeedsSave(hasContent, flushLatch, false, false, LibraryStore.WriteError != null);
+        Check("f6 120f (saving enabled -> page switch): departure save lands edited text, clears flags, and next clean switch costs 0 saves",
+              needAfterEnable && savedOnSwitch1 && !hasContent && !flushLatch && cleanAfterEnable &&
+              LibraryStore.WriteError == null &&
+              File.ReadAllText(Path.Combine(sfData, "library.json")).Contains("edited-disabled", StringComparison.Ordinal));
+
+        // (2) Serialise failure (undefined JsonElement in ExtensionData survives NumberRepairWalk) -> Save returns false -> page switch saves after recovery
+        liveTx.Rtf = @"{\rtf1 edited-serfail}";
+        hasContent = true; flushLatch = true; pendingTs = 0;
+        sfLib.ExtensionData = new Dictionary<string, JsonElement> { ["poison"] = default };
+        bool savedSerFail = LibraryStore.Save(sfLib);
+        if (AutosavePolicy.ShouldClearUnsaved(savedSerFail))
+        {
+            pendingTs = null; hasContent = false; flushLatch = false;
+        }
+        else
+        {
+            pendingTs = AutosavePolicy.PendingAfterFailedSave(pendingTs, 10_000);
+        }
+        bool keptAfterSerFail = !savedSerFail && hasContent && flushLatch && pendingTs == 10_000 && LibraryStore.WriteError != null;
+        // Timing check on AutosavePolicy: next keystroke 50 ms after failure gets 1500 ms delay (NOT 1 ms!)
+        TimeSpan delayAfterFail = AutosavePolicy.NextDelay(TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(10_050 - pendingTs!.Value));
+        TimeSpan stormIfOldKept = AutosavePolicy.NextDelay(TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(10_050 - 0));
+        // Recover from serialise failure; switch page -> saves!
+        sfLib.ExtensionData = null;
+        bool needAfterSerFail = PageLeaveSavePolicy.NeedsSave(hasContent, flushLatch, false, false, LibraryStore.WriteError != null);
+        bool savedSerRecover = false;
+        if (needAfterSerFail)
+        {
+            savedSerRecover = LibraryStore.Save(sfLib);
+            LibraryStore.Flush();
+            if (AutosavePolicy.ShouldClearUnsaved(savedSerRecover))
+            {
+                pendingTs = null; hasContent = false; flushLatch = false;
+            }
+        }
+        bool cleanAfterSerRecover = !PageLeaveSavePolicy.NeedsSave(hasContent, flushLatch, false, false, LibraryStore.WriteError != null);
+        Check("f6 120f (serialise failure -> page switch + no save storm): Save returns false keeping flags, clock restarts so NextDelay=1500 ms (not 1 ms), page switch saves after recovery, next clean switch costs 0 saves",
+              keptAfterSerFail && delayAfterFail == TimeSpan.FromMilliseconds(1500) && stormIfOldKept == TimeSpan.FromMilliseconds(1) &&
+              needAfterSerFail && savedSerRecover && cleanAfterSerRecover && LibraryStore.WriteError == null &&
+              File.ReadAllText(Path.Combine(sfData, "library.json")).Contains("edited-serfail", StringComparison.Ordinal),
+              $"kept={keptAfterSerFail} delay={delayAfterFail.TotalMilliseconds}ms recovered={savedSerRecover} err={LibraryStore.WriteError ?? "null"}");
+
+        // (3) Async write failure (Save returns true clearing flags, WriterLoop fails and sets WriteError) -> page switch retries via WriteError -> clean switch costs 0 saves
+        string blocker = Path.Combine(sfRoot, "not-a-dir");
+        File.WriteAllText(blocker, "block");
+        liveTx.Rtf = @"{\rtf1 edited-writefail}";
+        hasContent = true; flushLatch = true; pendingTs = 0;
+        LibraryStore.Settings.DataFolder = Path.Combine(blocker, "unwritable");
+        bool savedQueued = LibraryStore.Save(sfLib);
+        LibraryStore.Flush();
+        if (AutosavePolicy.ShouldClearUnsaved(savedQueued))
+        {
+            pendingTs = null; hasContent = false; flushLatch = false;
+        }
+        bool writeFailedWithClearFlags = savedQueued && !hasContent && !flushLatch && pendingTs == null &&
+            LibraryStore.WriteError != null &&
+            !File.ReadAllText(Path.Combine(sfData, "library.json")).Contains("edited-writefail", StringComparison.Ordinal);
+        // Disk recovers: restore writable folder, switch page with flags clear -> WriteError forces departure save
+        LibraryStore.Settings.DataFolder = sfData;
+        bool needAfterWriteFail = PageLeaveSavePolicy.NeedsSave(hasContent, flushLatch, false, false, LibraryStore.WriteError != null);
+        bool savedWriteRecover = false;
+        if (needAfterWriteFail)
+        {
+            savedWriteRecover = LibraryStore.Save(sfLib);
+            LibraryStore.Flush();
+        }
+        bool cleanAfterWriteRecover = !PageLeaveSavePolicy.NeedsSave(hasContent, flushLatch, false, false, LibraryStore.WriteError != null);
+        Check("f6 120f (async write failure -> page switch): WriteError forces departure save even with flags clear, next good write clears WriteError and lands edit, subsequent clean switch costs 0 saves",
+              writeFailedWithClearFlags && needAfterWriteFail && savedWriteRecover && cleanAfterWriteRecover &&
+              LibraryStore.WriteError == null &&
+              File.ReadAllText(Path.Combine(sfData, "library.json")).Contains("edited-writefail", StringComparison.Ordinal),
+              $"wf={writeFailedWithClearFlags} need={needAfterWriteFail} err={LibraryStore.WriteError ?? "null"}");
+
+        // (4) WM_ENDSESSION after async write failure (_pendingSinceTs == null, flags false, WriteError != null): saves and lands edit
+        liveTx.Rtf = @"{\rtf1 edited-endsession}";
+        LibraryStore.Settings.DataFolder = Path.Combine(blocker, "unwritable");
+        LibraryStore.Save(sfLib);
+        LibraryStore.Flush();
+        bool errBeforeEndSession = LibraryStore.WriteError != null;
+        LibraryStore.Settings.DataFolder = sfData;
+        int endSessionSaves = 0;
+        SessionEnd.Finish(
+            () => { },
+            () => SessionEnd.NeedsSave(hasPendingTimer: false, hasContentChange: false, hasUnsavedFlushChange: false, hasWriteError: LibraryStore.WriteError != null),
+            () => { endSessionSaves++; LibraryStore.Save(sfLib); },
+            LibraryStore.Flush);
+        int idleEndSaves = 0;
+        SessionEnd.Finish(
+            () => { },
+            () => SessionEnd.NeedsSave(hasPendingTimer: false, hasContentChange: false, hasUnsavedFlushChange: false, hasWriteError: LibraryStore.WriteError != null),
+            () => { idleEndSaves++; LibraryStore.Save(sfLib); },
+            LibraryStore.Flush);
+        Check("f6 120f (WM_ENDSESSION after failed save): retries save when WriteError != null despite _pendingSinceTs == null, clears WriteError, and skips when clean",
+              errBeforeEndSession && endSessionSaves == 1 && idleEndSaves == 0 && LibraryStore.WriteError == null &&
+              File.ReadAllText(Path.Combine(sfData, "library.json")).Contains("edited-endsession", StringComparison.Ordinal),
+              $"before={errBeforeEndSession} endSaves={endSessionSaves} idleSaves={idleEndSaves}");
+
+        // (5) Sync merge protection: HasPendingForeign is false when no peer ops exist (0 saves),
+        //     and true when a peer op arrives so save-before-merge logs the local unsaved edit before MergeForeign rebuilds _shadow.
+        var localUnsavedStroke = new PenStroke { Color = "#AA0000", Points = new List<StrokePoint> { new(5, 5, 0.5f), new(9, 9, 0.5f) } };
+        liveA.Strokes.Add(localUnsavedStroke);
+        bool pendingWhenNoPeer = SyncLog.HasPendingForeign();
+        var peerStroke2 = new PenStroke { Color = "#00AA00", Points = new List<StrokePoint> { new(2, 2, 0.5f), new(4, 4, 0.5f) } };
+        string peerOp2 = JsonSerializer.Serialize(new
+        {
+            K = "st",
+            Id = peerStroke2.Id,
+            Parent = liveB.Id,
+            J = JsonSerializer.Serialize(peerStroke2),
+            N = 1L,
+            A = "peer120ftest",
+            Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        });
+        File.WriteAllText(Path.Combine(sfData, "oplog.peer120ftest.jsonl"), peerOp2 + "\n");
+        bool pendingWhenPeerArrived = SyncLog.HasPendingForeign();
+        // Save before merge (as RunForeignMerge does when unsaved && HasPendingForeign):
+        LibraryStore.Save(sfLib);
+        LibraryStore.Flush();
+        var merged2 = SyncLog.MergeForeign(sfLib);
+        bool pendingAfterMerge = SyncLog.HasPendingForeign();
+        var sfOwnLogs = Directory.GetFiles(sfData, "oplog.*.jsonl")
+            .Where(p => !Path.GetFileName(p).Equals("oplog.peer120ftest.jsonl", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        string sfOwnText = sfOwnLogs.Length == 1 ? File.ReadAllText(sfOwnLogs[0]) : "";
+        Check("f6 120f (sync merge): HasPendingForeign is false on idle ticks (0 saves), true when peer op arrives, and save-before-merge logs local edit to oplog before MergeForeign rebuilds _shadow",
+              !pendingWhenNoPeer && pendingWhenPeerArrived && !pendingAfterMerge &&
+              merged2.Contains(liveB.Id) &&
+              sfOwnText.Contains(localUnsavedStroke.Id.ToString(), StringComparison.OrdinalIgnoreCase),
+              $"noPeer={pendingWhenNoPeer} arrived={pendingWhenPeerArrived} after={pendingAfterMerge}");
+    }
+
     Check("f10: WM_QUERYENDSESSION saves the library",
           SessionEnd.Decide(SessionEnd.WM_QUERYENDSESSION, 0) == SessionEndAction.SaveLibrary);
     Check("f10: WM_ENDSESSION with the session ending finishes the session (recording, save)",
@@ -3207,11 +3508,101 @@ Run("pins", () =>
     Check("pin speed2 F5: canvas pointer/wheel/manipulation handlers and ToolWheel feed AutosavePolicy.NoteInput()",
           System.Text.RegularExpressions.Regex.Matches(inkPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 6 &&
           System.Text.RegularExpressions.Regex.Matches(wheelPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 5);
-    Check("pin f10: ...SaveNow clears it only after LibraryStore.Save(_library)",
-          main.Contains("LibraryStore.Save(_library)") &&
+    // Speed round 2, step 2 (F6; owner rulings 2026-11-30 and 2026-12-14):
+    // SwitchToPageInternal sweeps empty boxes + flushes text first, consults PageLeaveSavePolicy.NeedsSave,
+    // saves with releasing: true only when needed, and merges recents + LastPageId into one post-load ScheduleSave.
+    int swStart = main.IndexOf("    private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)\n", StringComparison.Ordinal);
+    int swEnd = swStart < 0 ? -1 : main.IndexOf("\n    }\n", swStart, StringComparison.Ordinal);
+    string swRaw = swStart < 0 || swEnd < 0 ? "" : main.Substring(swStart, swEnd - swStart + 6);
+    string swBody = System.Text.RegularExpressions.Regex.Replace(
+        System.Text.RegularExpressions.Regex.Replace(swRaw, @"/\*[\s\S]*?\*/", ""), @"//[^\n]*", "");
+    int swDiscard = swBody.IndexOf("Surface.DiscardEmptyBoxesOnRelease()", StringComparison.Ordinal);
+    int swFlush = swBody.IndexOf("TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false)", StringComparison.Ordinal);
+    int swChanged = swBody.IndexOf("Surface.HasUnsavedFlushChange", StringComparison.Ordinal);
+    int swDecide = swBody.IndexOf("PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null)", StringComparison.Ordinal);
+    int swSave = swBody.IndexOf("SaveNow(releasing: true);", StringComparison.Ordinal);
+    int swClearTok = swBody.IndexOf("_textFlushNotice.ClearDepartureTokens();", StringComparison.Ordinal);
+    int swLoad = swBody.IndexOf("Surface.LoadPage(page);", StringComparison.Ordinal);
+    int swRecent = swBody.IndexOf("LibraryStore.RecordRecent(_library, nb, sec, page);", StringComparison.Ordinal);
+    int swLastId = swBody.IndexOf("_library.LastPageId = page.Id;", StringComparison.Ordinal);
+    int swPostSched = swBody.IndexOf("ScheduleSave(navigationOnly: true);", StringComparison.Ordinal);
+    string swPreLoad = swLoad > 0 ? swBody.Substring(0, swLoad) : "";
+    string swPostLoad = swLoad > 0 ? swBody.Substring(swLoad) : "";
+    int swSchedPre = System.Text.RegularExpressions.Regex.Matches(swPreLoad, @"\bScheduleSave\s*\(").Count;
+    int swSchedPost = System.Text.RegularExpressions.Regex.Matches(swPostLoad, @"\bScheduleSave\s*\(").Count;
+    Check("pin speed2 F6: SwitchToPageInternal sweeps empty boxes and runs guarded releasing text flush BEFORE PageLeaveSavePolicy.NeedsSave, keeps releasing: true on departure save, and runs ClearDepartureTokens before LoadPage",
+          swDiscard > 0 && swFlush > swDiscard && swChanged > swFlush && swDecide > swChanged &&
+          swSave > swDecide && swClearTok > swSave && swLoad > swClearTok,
+          $"discard={swDiscard} flush={swFlush} changed={swChanged} decide={swDecide} save={swSave} tok={swClearTok} load={swLoad}");
+    Check("pin speed2 F6: SwitchToPageInternal has 0 ScheduleSave calls before LoadPage and exactly 1 merged ScheduleSave(navigationOnly: true) after LoadPage, after RecordRecent and LastPageId",
+          swSchedPre == 0 && swSchedPost == 1 && swRecent > swLoad && swLastId > swLoad && swPostSched > swRecent && swPostSched > swLastId,
+          $"pre={swSchedPre} post={swSchedPost} recent={swRecent} lastId={swLastId} sched={swPostSched}");
+    Check("pin speed2 F6: ScheduleSave() forwards with navigationOnly: false, navigationOnly: true appears once in MainWindow, SaveNow clears _hasContentChange and HasUnsavedFlushChange only after LibraryStore.Save, and InkSurface latches HasUnsavedFlushChange across flushes + keeps paint switch flush",
+          main.Contains("private void ScheduleSave() => ScheduleSave(navigationOnly: false);") &&
+          System.Text.RegularExpressions.Regex.Matches(main, @"navigationOnly:\s*true").Count == 1 &&
+          main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("_hasContentChange = false;", StringComparison.Ordinal) &&
+          main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("Surface.ClearUnsavedFlushChange();", StringComparison.Ordinal) &&
+          !inkPin.Contains("LastFlushChanged") &&
+          !inkPin.Contains("public void FlushTexts(bool releasing)\n    {\n        HasUnsavedFlushChange = false;") &&
+          System.Text.RegularExpressions.Regex.Matches(inkPin, @"\bHasUnsavedFlushChange\s*=\s*false;").Count == 1 &&
+          inkPin.Contains("public void ClearUnsavedFlushChange() => HasUnsavedFlushChange = false;") &&
+          inkPin.Contains("if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))\n                        HasUnsavedFlushChange = true;") &&
+          inkPin.Contains("if (discarded > 0) HasUnsavedFlushChange = true;") &&
+          inkPin.Contains("EndOilGesture(GestureEnd.PageSwitch);") &&
+          inkPin.Contains("OpenPaintForPage(page);"));
+    string[] f6FormatHandlers =
+    {
+        "private void FormatBold_Click(",
+        "private void FormatItalic_Click(",
+        "private void FormatUnderline_Click(",
+        "private void FormatStrike_Click(",
+        "private void FormatSuper_Click(",
+        "private void FormatSub_Click(",
+        "private void TextColorPicker_ColorChanged(",
+        "private void HighlightPicker_ColorChanged(",
+        "private void ClearHighlight_Click(",
+        "private void FormatBullets_Click(",
+        "private void FormatIndent_Click(",
+        "private void FormatOutdent_Click(",
+        "private void FormatChecklist_Click(",
+        "private async void FormatLink_Click(",
+        "private void SetAlignment(",
+        "private void FontCombo_Changed(",
+        "private void ApplyFontSize(",
+        "private void StyleCombo_Changed(",
+        "private void StyleChip_Click(",
+        "private void SetSelectionFont(",
+        "private void SetSelectionSize(",
+    };
+    bool allFormatHandlersSchedule = f6FormatHandlers.All(sig =>
+    {
+        int h0 = main.IndexOf(sig, StringComparison.Ordinal);
+        int h1 = h0 < 0 ? -1 : main.IndexOf("\n    }\n", h0, StringComparison.Ordinal);
+        return h0 >= 0 && h1 > h0 && main.Substring(h0, h1 - h0).Contains("ScheduleSave();", StringComparison.Ordinal);
+    });
+    Check("pin speed2 F6: every Format Bar / selection-format handler + PasteTextIntoBoxAsync schedules save; RichEditBox hooks flyouts separately and checks NoteBoxChangedSinceReach on Ctrl combinations without a key list",
+          allFormatHandlersSchedule &&
+          main.Contains("if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);\n        if (done != BoxPasteOutcome.Nothing) ScheduleSave();") &&
+          inkPin.Contains("bool selFlyoutHooked = false;\n        bool ctxFlyoutHooked = false;") &&
+          inkPin.Contains("if (!selFlyoutHooked && box.SelectionFlyout != null)") &&
+          inkPin.Contains("if (!ctxFlyoutHooked && box.ContextFlyout != null)") &&
+          !inkPin.Contains("bool flyoutHooked = false;") &&
+          inkPin.Contains("if (LinkifyBox(box)) RaiseTextContentChanged();") &&
+          inkPin.Contains("NoteBoxChangedSinceReach(t.Id, box, t.Rtf);") &&
+          inkPin.Contains("box.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(") &&
+          !inkPin.Contains("case Windows.System.VirtualKey.B:"));
+    Check("pin f10: ...SaveNow clears it only after LibraryStore.Save(_library) returns true, and restarts _pendingSinceTs on failure",
+          main.Contains("() => saved = LibraryStore.Save(_library),") &&
+          main.Contains("if (AutosavePolicy.ShouldClearUnsaved(saved))") &&
+          main.Contains("_pendingSinceTs = AutosavePolicy.PendingAfterFailedSave(_pendingSinceTs, System.Diagnostics.Stopwatch.GetTimestamp());") &&
           main.IndexOf("LibraryStore.Save(_library)", StringComparison.Ordinal) < main.IndexOf("_pendingSinceTs = null;", StringComparison.Ordinal));
     Check("pin 20.10: SaveNow uses TextFlushSafety.FlushAndSave",
-          main.Contains("TextFlushSafety.FlushAndSave(\n            () => Surface.FlushTexts(releasing),\n            () => LibraryStore.Save(_library),"));
+          main.Contains("TextFlushSafety.FlushAndSave(\n            () => Surface.FlushTexts(releasing),\n            () => saved = LibraryStore.Save(_library),"));
+    Check("pin f6 (120f): LibraryStore.Save returns bool (false on !_savingEnabled or failed serialise, true after EnqueueWrite); WriterLoop sets WriteError on unexpected exception",
+          store.Contains("public static bool Save(Library lib)") &&
+          store.Contains("if (!_savingEnabled) return false;") &&
+          store.Contains("if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return false;") &&
+          store.Contains("WriteError = $\"{ex.GetType().Name}: {ex.Message}\";"));
     Check("pin f10: the subclass forwards to DefSubclassProc (so another hook still sees the messages)",
           hook.Contains("return DefSubclassProc(hWnd, msg, wParam, lParam);") && hook.Contains("SetWindowSubclass(hwnd, _proc,"));
     Check("pin f10: the window hands both messages to SessionEnd.Decide",
@@ -3220,7 +3611,7 @@ Run("pins", () =>
           hook.Split("ShutdownBlockReasonCreate(").Length == 3 /* declaration + one call */ && !main.Contains("ShutdownBlockReasonCreate(") &&
           main.Contains("_sessionEnd?.SetBlocked(() => LibraryStore.WriteInFlight)"));
     Check("pin f10: Save hands its snapshot to EnqueueWrite; the in-flight signal is raised before the writer starts and dropped in the writer's finally",
-          store.Contains("        EnqueueWrite(json);\n    }") && store.Contains("_writesInFlight = 1;") &&
+          store.Contains("        EnqueueWrite(json);\n        return true;\n    }") && store.Contains("_writesInFlight = 1;") &&
           store.Contains("        RaiseWriteInFlight(true);\n        var tcs = done;\n        Task.Run(() => WriterLoop(tcs));") &&
           store.Contains("done.TrySetResult();\n            RaiseWriteInFlight(false);"));
     Check("pin f10 (round 2): the write queue is one writer plus the latest snapshot - the ContinueWith chain is gone and Flush waits on the writer's task",
@@ -3239,7 +3630,7 @@ Run("pins", () =>
     int ec1 = ec0 < 0 ? -1 : main.IndexOf("break;", ec0, StringComparison.Ordinal);
     string endCase = ec0 < 0 || ec1 < 0 ? "" : main.Substring(ec0, ec1 - ec0);
     int ecCommit = endCase.IndexOf("() => CommitRecordingForShutdown(StopReason.SessionEnd, 2000),", StringComparison.Ordinal);
-    int ecUnsaved = endCase.IndexOf("() => _pendingSinceTs != null,", StringComparison.Ordinal);
+    int ecUnsaved = endCase.IndexOf("() => SessionEnd.NeedsSave(_pendingSinceTs != null, _hasContentChange, Surface.HasUnsavedFlushChange, LibraryStore.WriteError != null),", StringComparison.Ordinal);
     int ecSave = endCase.IndexOf("() => SaveNow(allowNotice: false),", StringComparison.Ordinal);
     int ecFlush = endCase.IndexOf("LibraryStore.Flush);", StringComparison.Ordinal);
     Check("pin f10 (W1, follow-up): WM_ENDSESSION (session ending) hands SessionEnd.Finish the recording commit FIRST, then the unsaved test, the save (with notice suppressed) and the flush (the order and 'whatever the commit does' are SessionEnd.Finish, driven above)",
@@ -3489,7 +3880,7 @@ Run("pins", () =>
     // In InkSurface.cs only FlushTexts() forwarding (2 occurrences on one line), FlushTexts(bool) declaration, and FlushTextsGuarded call FlushTexts( directly (4 total).
     Check("pin 20.10 (round 2): MainWindow.xaml.cs has no unguarded Surface.FlushTexts calls outside TextFlushSafety wrappers",
           CountOccurrences(main, "Surface.FlushTexts(") == 3 &&
-          main.Contains("() => Surface.FlushTexts(releasing),\n            () => LibraryStore.Save(_library),") &&
+          main.Contains("() => Surface.FlushTexts(releasing),\n            () => saved = LibraryStore.Save(_library),") &&
           main.Contains("() => Surface.FlushTexts(releasing),\n            ex => LibraryStore.LogProblemOnce(") &&
           main.Contains("() => Surface.FlushTexts(),\n                () => LibraryStore.SetDataFolder(f, _library),"));
     Check("pin 20.10 (round 2): InkSurface.cs has no direct FlushTexts calls outside FlushTextsGuarded",

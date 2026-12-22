@@ -2166,8 +2166,8 @@ Fingerprint("the canvas menu's Paste", mw, ctxSig,
     "ForContextMenu NewBoxAt ReadWithRetryAsync ReclaimMenuBox ShowProblem ShowStatus WaitForCopyAsync awaitPasteImageAsync awaitPasteTextIntoBoxAsync awaitPasteTextIntoBoxAsync if if privateasyncvoidContextPaste switch",
     ("box", 5), ("world", 3), ("clip", 5), ("read", 3), ("CopyIsLanding", 1));
 Fingerprint("the one inserter", mw, insSig,
-    "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert IsLiveTextBox MaterializePendingText NotePastedNewBox ShowProblem ShowProblem ShowStatus SpawnTextBoxAt WhenBoxLoadedAsync elseif if if if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
-    ("target", 8), ("done", 4), ("newBoxAt", 3), ("madeHere", 3));
+    "Contains Contains ForText GetContent GetRtfAsync GetTextAsync Insert IsLiveTextBox MaterializePendingText NotePastedNewBox ScheduleSave ShowProblem ShowProblem ShowStatus SpawnTextBoxAt WhenBoxLoadedAsync elseif if if if if if if if if if if privateasyncTaskPasteTextIntoBoxAsync",
+    ("target", 8), ("done", 5), ("newBoxAt", 3), ("madeHere", 3));
 Fingerprint("every image answer", mw, imgSig,
     "AsRandomAccessStream CanCreateOnActiveLayer Combine Combine Contains CreateAsync CreateAsync CreateDirectory FlushAsync GetBitmapAsync GetContent "
     + "GetSoftwareBitmapAsync ImageAnswerAsync InsertImage InsertImageAt NewGuid OpenReadAsync PasteCanvasAt PasteCanvasAtViewCenter SelectTool SetMouseMode SetSoftwareBitmap "
@@ -2415,7 +2415,7 @@ Check("D TextWalker is '-t59'", thumbs.Contains(Squash("public const string Text
 // on the engine; these pins are the wiring, which only the screen run proves.
 #if NEGATIVE_SAVENOWUNWIRED
 Console.WriteLine("  NEGATIVE CONTROL SAVENOWUNWIRED: SaveNow without the release's discard (round 7)");
-var saveNowCode = Code("private void SaveNow(bool releasing = false, bool allowNotice = true) { if (!_libraryReady) return; TextFlushSafety.FlushAndSave(() => Surface.FlushTexts(releasing), () => LibraryStore.Save(_library), null, null); }");
+var saveNowCode = Code("private void SaveNow(bool releasing = false, bool allowNotice = true) { if (!_libraryReady) return; bool saved = false; TextFlushSafety.FlushAndSave(() => Surface.FlushTexts(releasing), () => saved = LibraryStore.Save(_library), null, null); }");
 #else
 var saveNowCode = mw;
 #endif
@@ -2424,10 +2424,16 @@ Pin("(round 8, 59.61) a RELEASE (SaveNow(releasing: true): the window closing, a
     "if (!_libraryReady) return;",
     "if (releasing) { try { Surface.DiscardEmptyBoxesOnRelease(); } catch { } }",
     "() => Surface.FlushTexts(releasing),",
-    "() => LibraryStore.Save(_library),");
-Check("D (round 8, 59.61) nothing but SaveNow calls the release discard, and SaveNow(releasing: true) is made by the window closing and the page switch only",
-      Count(mw, "DiscardEmptyBoxesOnRelease()") == 1 && Count(mw, "SaveNow(releasing: true") == 2,
+    "() => saved = LibraryStore.Save(_library),");
+Check("D (round 8, 59.61; updated for speed2 step 2 F6) only SaveNow and SwitchToPageInternal call the release discard, and SaveNow(releasing: true) is made by the window closing and the page switch only",
+      Count(mw, "DiscardEmptyBoxesOnRelease()") == 2 && Count(mw, "SaveNow(releasing: true") == 2,
       $"{Count(mw, "DiscardEmptyBoxesOnRelease()")} calls, {Count(mw, "SaveNow(releasing: true")} releasing saves");
+Pin("(speed2 step 2 F6) SwitchToPageInternal runs the empty-box release discard BEFORE the releasing text flush and PageLeaveSavePolicy.NeedsSave, so empty boxes are swept even when the departure save is skipped",
+    mw, "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)",
+    "try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }",
+    "bool flushOk = TryFlushSurfaceTexts(\"page switch\", releasing: true, notify: false);",
+    "if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null))",
+    "SaveNow(releasing: true);");
 Pin("(round 8, 59.61) a box's LostFocus still discards an empty box (a table cell never) - through the one DiscardEmptyTextBox a release shares",
     ink, "private void BuildTextUi(TextElement t)",
     "box.LostFocus += (_, _) =>",

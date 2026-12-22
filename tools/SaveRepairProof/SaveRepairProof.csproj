@@ -96,8 +96,8 @@
     <MutateFile Condition="'$(Control)' == 'silent'" Source="$(StoreSrc)" Dest="$(StoreMut)"
                 Find="var repairs = RepairCheap(lib);" Replace="var repairs = new List&lt;string&gt;();" />
     <MutateFile Condition="'$(Control)' == 'silent'" Source="$(StoreMut)" Dest="$(StoreMut)"
-                Find="if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return;"
-                Replace="{ _ = ex; return; }" />
+                Find="if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return false;"
+                Replace="{ _ = ex; return false; }" />
     <MutateFile Condition="'$(Control)' == 'parse'" Source="$(ModelsSrc)" Dest="$(ModelsMut)"
                 Find="if (!IsValidDimension(v)) return false;" Replace="if (v &lt;= 0) return false;" />
     <MutateFile Condition="'$(Control)' == 'apply'" Source="$(ModelsSrc)" Dest="$(ModelsMut)"

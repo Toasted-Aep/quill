@@ -142,6 +142,52 @@ public static class AutosavePolicy
         long waitMs = wantedMs < untilCapMs ? wantedMs : untilCapMs;
         return TimeSpan.FromMilliseconds(waitMs);
     }
+
+    /// <summary>Review 120f fix: unsaved flags (<c>_hasContentChange</c>,
+    /// <c>HasUnsavedFlushChange</c>, <c>_pendingSinceTs</c>) may be cleared ONLY when
+    /// <c>LibraryStore.Save</c> actually serialised and queued the write.</summary>
+    public static bool ShouldClearUnsaved(bool saved) => saved;
+
+    /// <summary>Review 120f fix: after a failed or refused save, restart the pending
+    /// clock to <paramref name="nowTs"/> instead of keeping an old timestamp past the
+    /// 10 s cap, so the next edit waits a normal autosave interval instead of
+    /// triggering a 1 ms retry storm on every keystroke.</summary>
+    public static long PendingAfterFailedSave(long? previousPendingSinceTs, long nowTs)
+    {
+        _ = previousPendingSinceTs;
+        return nowTs;
+    }
+}
+
+/// <summary>Speed round 2, step 2 (F6; owner rulings 2026-11-30 and 2026-12-14):
+/// pure decision run AFTER the departure empty-box sweep and releasing text flush
+/// to decide whether leaving the current page requires an immediate
+/// <c>SaveNow(releasing: true)</c>.
+///
+/// <para>Returns <c>true</c> if any non-navigation change was unsaved before the
+/// switch (<paramref name="unsavedBefore"/>), the departure releasing text flush
+/// changed any text box's stored RTF (<paramref name="flushChanged"/>), the
+/// departure empty-box sweep discarded one or more boxes made this visit
+/// (<paramref name="emptyBoxesDiscarded"/>), the departure text flush threw
+/// (<paramref name="flushFailed"/>, so the guarded
+/// <see cref="TextFlushSafety.FlushAndSave"/> path, "Leave anyway" token handling
+/// and storage-problem reporting run unchanged), or a prior save left
+/// <c>LibraryStore.WriteError</c> set (<paramref name="writeError"/>, so an
+/// earlier failed or parked write retries on page leave). Returns <c>false</c>
+/// only when all five are <c>false</c>: a plain look at another page costs zero
+/// synchronous saves, and recents + <c>LastPageId</c> ride one merged post-load
+/// debounced save (owner OK 2026-11-30).</para></summary>
+public static class PageLeaveSavePolicy
+{
+    public static bool NeedsSave(
+        bool unsavedBefore,
+        bool flushChanged,
+        bool emptyBoxesDiscarded = false,
+        bool flushFailed = false,
+        bool writeError = false)
+    {
+        return unsavedBefore || flushChanged || emptyBoxesDiscarded || flushFailed || writeError;
+    }
 }
 
 /// <summary>What the window does with the two Windows session-end messages
@@ -174,6 +220,19 @@ public static class SessionEnd
         WM_ENDSESSION => wParam != 0 ? SessionEndAction.EndSession : SessionEndAction.Ignore,
         _ => SessionEndAction.Ignore,
     };
+
+    /// <summary>Review 120f fix: <c>WM_ENDSESSION</c> must save whenever any unsaved
+    /// state remains — a pending autosave timer, an unsaved content edit, a latched
+    /// text-flush change, or a prior <c>LibraryStore.WriteError</c> (serialise or
+    /// async write failure) — not only when <c>_pendingSinceTs</c> is set.</summary>
+    public static bool NeedsSave(
+        bool hasPendingTimer,
+        bool hasContentChange = false,
+        bool hasUnsavedFlushChange = false,
+        bool hasWriteError = false)
+    {
+        return hasPendingTimer || hasContentChange || hasUnsavedFlushChange || hasWriteError;
+    }
 
     /// <summary>Follow-up (screen step 9): what a session that IS ending does, as one function so that no step can
     /// stop the next. Finish a running recording, then save what is still unsaved, then flush the write queue. The

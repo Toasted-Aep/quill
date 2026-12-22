@@ -109,6 +109,10 @@ public sealed partial class MainWindow : Window
     // waiting. ScheduleSave caps the debounce against it; SaveNow clears it.
     private long? _pendingSinceTs;
     private long? _lastChangeTs;
+    // Speed round 2, step 2 (F6): true when any non-navigation change is waiting
+    // to be saved. Set by every ordinary ScheduleSave() call (never cleared by a
+    // navigation-only ScheduleSave); cleared in SaveNow only after LibraryStore.Save.
+    private bool _hasContentChange;
     private SessionEndHook? _sessionEnd;
     private readonly TextFlushNoticePolicy _textFlushNotice = new();
     private readonly StatusLineQueue _statusQueue = new();
@@ -2433,11 +2437,14 @@ public sealed partial class MainWindow : Window
     // =======================================================================
     // Persistence / status
     // =======================================================================
-    private void ScheduleSave()
+    private void ScheduleSave() => ScheduleSave(navigationOnly: false);
+
+    private void ScheduleSave(bool navigationOnly)
     {
         // Before the library is adopted — and forever, if the load failed — the
         // model in memory is a placeholder; never let it queue a write.
         if (!_libraryReady) return;
+        if (!navigationOnly) _hasContentChange = true;
         // Settings are tiny and must not depend on the debounced multi-MB library
         // write landing: mirror them now, so closing, crashing or another instance
         // clobbering library.json cannot lose them. No-ops unless one changed.
@@ -2513,7 +2520,7 @@ public sealed partial class MainWindow : Window
                     _windowClosing = true;   // round 8 (Argon F12): a notice dialog the session end tears down is not dismissed
                     SessionEnd.Finish(
                         () => CommitRecordingForShutdown(StopReason.SessionEnd, 2000),
-                        () => _pendingSinceTs != null,
+                        () => SessionEnd.NeedsSave(_pendingSinceTs != null, _hasContentChange, Surface.HasUnsavedFlushChange, LibraryStore.WriteError != null),
                         () => SaveNow(allowNotice: false),
                         LibraryStore.Flush);
                     break;
@@ -2566,12 +2573,22 @@ public sealed partial class MainWindow : Window
         // page still flushes; when saving outside close/shutdown, tell the user once per page.
         var pageId = _curPage?.Id ?? Guid.Empty;
         bool flushOk = true;
+        bool saved = false;
         TextFlushSafety.FlushAndSave(
             () => Surface.FlushTexts(releasing),
-            () => LibraryStore.Save(_library),
+            () => saved = LibraryStore.Save(_library),
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
             ok => flushOk = ok);
-        _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+        if (AutosavePolicy.ShouldClearUnsaved(saved))
+        {
+            _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+            _hasContentChange = false;
+            Surface.ClearUnsavedFlushChange();
+        }
+        else
+        {
+            _pendingSinceTs = AutosavePolicy.PendingAfterFailedSave(_pendingSinceTs, System.Diagnostics.Stopwatch.GetTimestamp());
+        }
         // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
         // save shows ONLY the write error (never "Everything else was saved.") without counting the
         // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
@@ -5033,27 +5050,46 @@ public sealed partial class MainWindow : Window
     private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)
     {
         if (_leaveOrCloseDialogOpen) return false;
-        if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); ScheduleSave(); }
         bool pageChanged = !ReferenceEquals(_curPage, page);
-        // §56: LoadPage below tears every live text box down, so this flush is a
-        // RELEASING one - an edited box drops its trailing empty paragraphs past
-        // the first before SaveNow stores the page. (LoadPage's own rebuild
-        // cannot do it: by then _page is the NEW page and the old boxes have no
-        // model to write to.)
-        if (_curPage != null) SaveNow(releasing: true);
+        // §56 and speed round 2, step 2 (F6; owner rulings 2026-11-30, 2026-12-14):
+        // LoadPage below tears every live text box down, so (a) sweep empty boxes
+        // made this visit and run the guarded RELEASING text flush FIRST, before
+        // deciding whether the outgoing page needs a save; (b) ask
+        // PageLeaveSavePolicy.NeedsSave whether anything was unsaved before this
+        // switch, changed by the flush/sweep, or failed to flush. Only when true
+        // run the departure SaveNow(releasing: true); a plain look at another page
+        // costs 0 synchronous saves.
+        if (_curPage != null)
+        {
+            bool unsavedBefore = _hasContentChange;
+            int discarded = 0;
+            try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }
+            bool flushOk = TryFlushSurfaceTexts("page switch", releasing: true, notify: false);
+            bool flushChanged = Surface.HasUnsavedFlushChange;
+            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null))
+                SaveNow(releasing: true);
+            else
+                NotifyTextFlushOutcome(_curPage.Id, flushOk, allowNotice: true);
+        }
         // Round 4c: the "Leave anyway" token (MarkPageTold) is good for THIS departure save only.
         _textFlushNotice.ClearDepartureTokens();
         _curNb = nb;
         _curSec = sec;
         _curPage = page;
-        if (_library.LastPageId != page.Id)
-        {
-            _library.LastPageId = page.Id;   // remembered for "Continue" at startup
-            ScheduleSave();
-        }
 
         EndContrastSession();   // a new page is never a continuation of the last one's edit
         Surface.LoadPage(page);
+        // (c) F6: merge the recent-pages and LastPageId saves into ONE debounced
+        // post-load ScheduleSave (navigation-only so rapid read-only flips cost 0
+        // synchronous departure saves; lands by autosave, edit-switch, or close).
+        bool navChanged = false;
+        if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); navChanged = true; }
+        if (_library.LastPageId != page.Id)
+        {
+            _library.LastPageId = page.Id;   // remembered for "Continue" at startup
+            navChanged = true;
+        }
+        if (navChanged) ScheduleSave(navigationOnly: true);
         // §paper-theme: the page that is now active carries its own ground and
         // the whole shell derives from it. Immediate - a page must never appear
         // for a frame wearing the previous page's chrome.
@@ -10112,13 +10148,13 @@ public sealed partial class MainWindow : Window
     private void FormatBold_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Bold = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Bold = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     private void FormatItalic_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Italic = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Italic = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     private void FormatUnderline_Click(object sender, RoutedEventArgs e)
@@ -10128,24 +10164,25 @@ public sealed partial class MainWindow : Window
         s.CharacterFormat.Underline = s.CharacterFormat.Underline == UnderlineType.Single
             ? UnderlineType.None
             : UnderlineType.Single;
+        ScheduleSave();
     }
 
     private void FormatStrike_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Strikethrough = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Strikethrough = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     private void FormatSuper_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Superscript = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Superscript = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     private void FormatSub_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.Subscript = FormatEffect.Toggle;
+        if (s != null) { s.CharacterFormat.Subscript = FormatEffect.Toggle; ScheduleSave(); }
     }
 
     /// <summary>True only while <see cref="TextColorFlyout_Opening"/> is pushing
@@ -10204,18 +10241,19 @@ public sealed partial class MainWindow : Window
         // never reached the canvas raster or either exporter.
         Surface.ClearActiveTextColour();
         s.CharacterFormat.ForegroundColor = args.NewColor;
+        ScheduleSave();
     }
 
     private void HighlightPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
         var s = Surface.ActiveTextBox?.Document.Selection;
-        if (s != null) s.CharacterFormat.BackgroundColor = args.NewColor;
+        if (s != null) { s.CharacterFormat.BackgroundColor = args.NewColor; ScheduleSave(); }
     }
 
     private void ClearHighlight_Click(object sender, RoutedEventArgs e)
     {
         var s = Sel();
-        if (s != null) s.CharacterFormat.BackgroundColor = Colors.Transparent;
+        if (s != null) { s.CharacterFormat.BackgroundColor = Colors.Transparent; ScheduleSave(); }
     }
 
     private void FormatBullets_Click(object sender, RoutedEventArgs e)
@@ -10224,6 +10262,7 @@ public sealed partial class MainWindow : Window
         if (s == null) return;
         var pf = s.ParagraphFormat;
         pf.ListType = pf.ListType == MarkerType.Bullet ? MarkerType.None : MarkerType.Bullet;
+        ScheduleSave();
     }
 
     private void FormatIndent_Click(object sender, RoutedEventArgs e)
@@ -10234,6 +10273,7 @@ public sealed partial class MainWindow : Window
         {
             var pf = s.ParagraphFormat;
             pf.SetIndents(pf.FirstLineIndent, pf.LeftIndent + 24, pf.RightIndent);
+            ScheduleSave();
         }
         catch { }
     }
@@ -10246,6 +10286,7 @@ public sealed partial class MainWindow : Window
         {
             var pf = s.ParagraphFormat;
             pf.SetIndents(pf.FirstLineIndent, Math.Max(0, pf.LeftIndent - 24), pf.RightIndent);
+            ScheduleSave();
         }
         catch { }
     }
@@ -10268,6 +10309,7 @@ public sealed partial class MainWindow : Window
             else if (body.StartsWith("☑ ")) next = body.Substring(2);
             else next = "☐ " + body;
             para.SetText(TextSetOptions.None, next + tail);
+            ScheduleSave();
         }
         catch { ShowProblem("Couldn't update the checklist here."); }
         box.Focus(FocusState.Programmatic);
@@ -10289,6 +10331,7 @@ public sealed partial class MainWindow : Window
         if (!url.Contains("://")) url = "https://" + url;
         try { sel.Link = "\"" + url + "\""; }
         catch { ShowProblem("Couldn't add that link."); return; }
+        ScheduleSave();
         box.Focus(FocusState.Programmatic);
         ShowStatus("Link added. Ctrl+click it to open.");
     }
@@ -10303,7 +10346,7 @@ public sealed partial class MainWindow : Window
     private void SetAlignment(ParagraphAlignment alignment)
     {
         var s = Sel();
-        if (s != null) s.ParagraphFormat.Alignment = alignment;
+        if (s != null) { s.ParagraphFormat.Alignment = alignment; ScheduleSave(); }
     }
 
     private void FontCombo_Changed(object sender, SelectionChangedEventArgs e)
@@ -10314,6 +10357,7 @@ public sealed partial class MainWindow : Window
         if (s != null)
         {
             s.CharacterFormat.Name = font;
+            ScheduleSave();
             Surface.ActiveTextBox?.Focus(FocusState.Programmatic);
         }
     }
@@ -10347,7 +10391,7 @@ public sealed partial class MainWindow : Window
         var box = Surface.ActiveTextBox;
         if (box != null)
         {
-            try { box.Document.Selection.CharacterFormat.Size = size; } catch { }
+            try { box.Document.Selection.CharacterFormat.Size = size; ScheduleSave(); } catch { }
             box.Focus(FocusState.Programmatic);
         }
     }
@@ -10451,6 +10495,7 @@ public sealed partial class MainWindow : Window
         cf.Weight = def.Weight;
         cf.Italic = def.Italic ? FormatEffect.On : FormatEffect.Off;
         if (def.Color is Color c) cf.ForegroundColor = c;
+        ScheduleSave();
         Surface.ActiveTextBox?.Focus(FocusState.Programmatic);
     }
 
@@ -10468,6 +10513,7 @@ public sealed partial class MainWindow : Window
             cf.Weight = def.Weight;
             cf.Italic = def.Italic ? FormatEffect.On : FormatEffect.Off;
             if (def.Color is Color c) cf.ForegroundColor = c;
+            ScheduleSave();
             Surface.ActiveTextBox?.Focus(FocusState.Programmatic);
         }
     }
@@ -11333,6 +11379,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     {
         try
         {
+            if ((_hasContentChange || Surface.HasUnsavedFlushChange) && SyncLog.HasPendingForeign())
+            {
+                if (_leaveOrCloseDialogOpen) return;
+                SaveNow();
+                if (_hasContentChange || Surface.HasUnsavedFlushChange) return;
+            }
             var changed = SyncLog.MergeForeign(_library);
             if (changed.Count == 0) return;
             BuildTree();
@@ -12452,7 +12504,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private void SetSelectionFont(string font)
     {
         var s = Surface.ActiveTextBox?.Document.Selection;
-        if (s != null) { s.CharacterFormat.Name = font; Surface.ActiveTextBox?.Focus(FocusState.Programmatic); }
+        if (s != null) { s.CharacterFormat.Name = font; ScheduleSave(); Surface.ActiveTextBox?.Focus(FocusState.Programmatic); }
     }
 
     private void SetSelectionSize(string sizeStr)
@@ -12461,6 +12513,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         if (s != null && float.TryParse(sizeStr, out float v))
         {
             s.CharacterFormat.Size = v;
+            ScheduleSave();
             Surface.ActiveTextBox?.Focus(FocusState.Programmatic);
         }
     }
@@ -13566,6 +13619,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                                    _library.DefaultFont, _library.DefaultFontSize);
         // §59.42: a box this paste made is taken off whole by the one Ctrl+Z.
         if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);
+        if (done != BoxPasteOutcome.Nothing) ScheduleSave();
         if (done == BoxPasteOutcome.Markdown) ShowStatus("Markdown pasted as rich text.");
         // §59.19 (round 4): nothing went in - no words, an RTF that was not
         // RTF or inserted nothing and no words beside it - is always said.

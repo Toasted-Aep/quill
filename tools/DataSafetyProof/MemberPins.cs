@@ -58,12 +58,13 @@ internal static class MemberPins
 
     public static readonly Pin[] All =
     {
-        new Pin("MainWindow.ScheduleSave (the autosave cap)", "src/Quill/MainWindow.xaml.cs", "private void ScheduleSave()", """
-    private void ScheduleSave()
+        new Pin("MainWindow.ScheduleSave (the autosave cap + F6 content-change flag)", "src/Quill/MainWindow.xaml.cs", "private void ScheduleSave(bool navigationOnly)", """
+    private void ScheduleSave(bool navigationOnly)
     {
         // Before the library is adopted — and forever, if the load failed — the
         // model in memory is a placeholder; never let it queue a write.
         if (!_libraryReady) return;
+        if (!navigationOnly) _hasContentChange = true;
         // Settings are tiny and must not depend on the debounced multi-MB library
         // write landing: mirror them now, so closing, crashing or another instance
         // clobbering library.json cannot lose them. No-ops unless one changed.
@@ -98,12 +99,22 @@ internal static class MemberPins
         // page still flushes; when saving outside close/shutdown, tell the user once per page.
         var pageId = _curPage?.Id ?? Guid.Empty;
         bool flushOk = true;
+        bool saved = false;
         TextFlushSafety.FlushAndSave(
             () => Surface.FlushTexts(releasing),
-            () => LibraryStore.Save(_library),
+            () => saved = LibraryStore.Save(_library),
             ex => LibraryStore.LogProblemOnce("text flush", $"text flush failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}"),
             ok => flushOk = ok);
-        _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+        if (AutosavePolicy.ShouldClearUnsaved(saved))
+        {
+            _pendingSinceTs = null;   // everything up to here is in the write that was just queued
+            _hasContentChange = false;
+            Surface.ClearUnsavedFlushChange();
+        }
+        else
+        {
+            _pendingSinceTs = AutosavePolicy.PendingAfterFailedSave(_pendingSinceTs, System.Diagnostics.Stopwatch.GetTimestamp());
+        }
         // Audit 20.10 (R4 & R3): evaluate TextFlushFailed first with WriteError state so a failed
         // save shows ONLY the write error (never "Everything else was saved.") without counting the
         // page as told; when WriteError is clear, any RepairNotice or ConflictWarning waits behind
@@ -142,7 +153,7 @@ internal static class MemberPins
                     _windowClosing = true;   // round 8 (Argon F12): a notice dialog the session end tears down is not dismissed
                     SessionEnd.Finish(
                         () => CommitRecordingForShutdown(StopReason.SessionEnd, 2000),
-                        () => _pendingSinceTs != null,
+                        () => SessionEnd.NeedsSave(_pendingSinceTs != null, _hasContentChange, Surface.HasUnsavedFlushChange, LibraryStore.WriteError != null),
                         () => SaveNow(allowNotice: false),
                         LibraryStore.Flush);
                     break;
@@ -1331,6 +1342,12 @@ internal static class MemberPins
     {
         try
         {
+            if ((_hasContentChange || Surface.HasUnsavedFlushChange) && SyncLog.HasPendingForeign())
+            {
+                if (_leaveOrCloseDialogOpen) return;
+                SaveNow();
+                if (_hasContentChange || Surface.HasUnsavedFlushChange) return;
+            }
             var changed = SyncLog.MergeForeign(_library);
             if (changed.Count == 0) return;
             BuildTree();
@@ -1564,7 +1581,12 @@ internal static class MemberPins
                     else if (outcome == TextTrim.FlushOutcome.Restored)
                         GeometryProbe.Write("[8.7]", $"flush id={id} RESTORED: the box is back at its reach baseline and the model gets what it shows (the pre-edit text if that is its words, else the box's own serialisation)");
                 }
-                if (toStore != null) model.Rtf = toStore;
+                if (toStore != null)
+                {
+                    if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))
+                        HasUnsavedFlushChange = true;
+                    model.Rtf = toStore;
+                }
             }
             catch
             {
@@ -1892,13 +1914,36 @@ internal static class MemberPins
         Close();
     }
 """, true),
-        new FragmentPin("MainWindow.SwitchToPageInternal (refuses while a prompt is open; the departure save runs; the Leave-anyway token is dropped after it)", "src/Quill/MainWindow.xaml.cs", "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)", """
+        new FragmentPin("MainWindow.SwitchToPageInternal (F6: refuses while a prompt is open; sweeps empty boxes & flushes text first; saves releasing:true only when PageLeaveSavePolicy.NeedsSave; drops Leave-anyway token; loads page; merges recents+LastPageId into one post-load ScheduleSave)", "src/Quill/MainWindow.xaml.cs", "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)", """
         if (_leaveOrCloseDialogOpen) return false;
-        if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); ScheduleSave(); }
         bool pageChanged = !ReferenceEquals(_curPage, page);
-        if (_curPage != null) SaveNow(releasing: true);
+        if (_curPage != null)
+        {
+            bool unsavedBefore = _hasContentChange;
+            int discarded = 0;
+            try { discarded = Surface.DiscardEmptyBoxesOnRelease(); } catch { }
+            bool flushOk = TryFlushSurfaceTexts("page switch", releasing: true, notify: false);
+            bool flushChanged = Surface.HasUnsavedFlushChange;
+            if (PageLeaveSavePolicy.NeedsSave(unsavedBefore, flushChanged, discarded > 0, !flushOk, LibraryStore.WriteError != null))
+                SaveNow(releasing: true);
+            else
+                NotifyTextFlushOutcome(_curPage.Id, flushOk, allowNotice: true);
+        }
         _textFlushNotice.ClearDepartureTokens();
         _curNb = nb;
+        _curSec = sec;
+        _curPage = page;
+
+        EndContrastSession();
+        Surface.LoadPage(page);
+        bool navChanged = false;
+        if (_uiReady) { LibraryStore.RecordRecent(_library, nb, sec, page); navChanged = true; }
+        if (_library.LastPageId != page.Id)
+        {
+            _library.LastPageId = page.Id;
+            navChanged = true;
+        }
+        if (navChanged) ScheduleSave(navigationOnly: true);
 """, false),
         new FragmentPin("MainWindow.SearchResult_Click (a hit on the open page only puts the flyout and gallery away; another page asks first; Stay hides the flyout)", "src/Quill/MainWindow.xaml.cs", "private async void SearchResult_Click(object sender, ItemClickEventArgs e)", """
         if (e.ClickedItem is not SearchHit hit) return;
