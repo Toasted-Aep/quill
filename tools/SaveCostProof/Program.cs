@@ -422,7 +422,7 @@ try
               pWriteTemp.Ok && pWriteTempAbsent.Ok, pWriteTemp.Ok ? pWriteTempAbsent.Why : pWriteTemp.Why);
 
         var pSave = SourcePins.PinIn(storeCode,
-            "public static void Save(Library lib)",
+            "public static bool Save(Library lib)",
             "var repairs = RepairCheap(lib);",
             "PersistSettings(lib);",
             "SaveBytes json;",
@@ -432,7 +432,7 @@ try
             "SyncLog.OnSaved(lib, Opts.Converters.Count == 0 ? json.AsReadOnlySequence() : default);",
             "EnqueueWrite(json);");
         var pSaveAbsent = SourcePins.AbsentIn(storeCode,
-            "public static void Save(Library lib)",
+            "public static bool Save(Library lib)",
             "JsonSerializer.Serialize(lib");
         Check("pin write path: Save serialises via SerializeForSave, feeds fresh UTF-8 sequence to SyncLog.OnSaved, then EnqueueWrite(json)",
               pSave.Ok && pSaveAbsent.Ok, pSave.Ok ? pSaveAbsent.Why : pSave.Why);
