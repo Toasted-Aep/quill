@@ -19588,3 +19588,35 @@ On 2026-11-30 the owner approved the design study (`ag-reports/pen-overhaul-stud
 
 - Verified offscreen in `tools/PenEngineProof` (`CanvasDevice` + `CanvasRenderTarget`, no window, isolated in `%TEMP%`): 42/42 exact BGRA byte matches against `189b6f4` across all 14 existing vector pens, zero-byte save round-trip for legacy libraries, incremental vs full-bake sprite equality, `ArcStart` eraser-cut grain continuity, all five Section 3 performance budgets met on `Normal` quality, export PNG/SVG/PDF `/SMask` parity, and unknown-future / older-build safety.
 - **Limits:** `Quill.exe` was never launched (no live stylus/screen pass on the owner's laptop yet); pen tilt is not captured; Crayon, Watercolor, Marker, and Brush remain on `LegacyStrokeRenderer` until job 119b.
+
+---
+
+## 67 Pen looks chosen by the owner - 2026-12-22 (branch `ag/pens-look`, TODO 13.3)
+
+### 67.1 Owner picks (2026-12-22)
+
+After reviewing the pick sheet (`ag-reports/pen-variants/pick-sheet.html`, rendered by `tools/PenLookSheet` on `ag/pens` at `d4e6b97` from his own test-kit strokes plus a standard set), the owner chose:
+
+- **Pencil: F** — world-locked 2048-texel fine graphite grain mask (`TexelWorld = 0.46`, `Seed = 11`, `Res = 2048`, `Floor = 0.04`), crisp round specks (`ShapeKind = 1`, `Flakes = {4, 6, 8}`), slight edge softness (`EdgeBell = 0.2`) and wobble (`EdgeWobble = 0.14`, `EdgeWobbleLen = 7`), heavy-pressure graphite sheen (`SheenAlpha = 0.32`, `SheenFrom = 0.55`, `SheenLift = 0.6`), `SpacingJitter = 0.9`, and `StraightTint = true`.
+- **Charcoal: C** — world-locked 2048-texel coarse grain mask (`TexelWorld = 0.9`, `Seed = 23`, `Res = 2048`, `Floor = 0.04`), soft radial smudge (`SmudgeShape = 1`), round crumbs (`GrainShape = 1`, `Grains = {5, 10, 16}`), sparse pressure-gated unmasked dust specks (`Specks = {0, 1, 2}`, `SpeckMinPressure = 0.35`), ragged width (`EdgeWobble = 0.18`, `EdgeWobbleLen = 10`), `SpacingJitter = 0.9`, and `StraightTint = true`.
+- **Airbrush: C** — wider smooth pitch (`SpacingFactor = 0.70`), dithered soft radial mist (`Dabs = {1, 1, 2}`, `DabAlphaJitter = 0.12`, `DabAspectJitter = 0.04`), outer halo (`ExtraRad = {1.8}`, `ExtraAlpha = {1.4}`, `ExtraEvery = 2`), outer-fringe speckle (`SpeckMode = 1`, `SpeckInner = 0.7`, `SpeckBand = 0.55`, `Dots = {2, 3, 5}`), and `StraightTint = true`.
+
+His exact words: *"your picks are perfect."* All three become the defaults in `src/Quill/Controls/PenLooks.cs` (`PencilDefault`, `CharcoalDefault`, `AirbrushDefault`), with no app dependency on `tools/PenLookSheet`. The earlier `870fd20` looks remain as `Pencil870fd20`, `Charcoal870fd20`, and `Airbrush870fd20` for tests only.
+
+### 67.2 Consistent rendering across every draw path
+
+Both limits of the `d4e6b97` pick-sheet branch are closed:
+
+1. **StraightTint everywhere:** `StraightTint = true` on all three default looks prevents Win2D's `CanvasSpriteBatch` / Direct2D's `ID2D1SpriteBatch` from premultiplying the ink colour twice, restoring true colour and brightness for white and coloured ink on dark pages (black ink on white is unaffected).
+2. **World-locked grain mask everywhere:**
+   - **Direct path (`StampRenderer.DrawDirect` -> `DrawSpriteListMasked`):** applies the 3-band pressure-blended opacity mask from `GrainField` with tight per-band clip rects (`ds.CreateLayer(brush, clipRect)`) and cached zero-offset `CanvasImageBrush`es (`GrainField.GetDefaultBrushes`).
+   - **Cached strokes (`StrokeBitmapCache.WarmBake` & `DrawCached` -> `BakeEntry`):** bakes via `StampRenderer.DrawDirect` onto pixel-snapped `CanvasRenderTarget`s padded by `StampRenderer.BakePadFor` (which covers Airbrush's `1.8x` outer halo), matching the direct path within `< 0.1%` mean difference (`<= 2` levels for Pencil and Charcoal; `<= 1` level per stroke for Airbrush).
+   - **Wet strokes (`WetStampBuffer`):** for masked looks, each 512x512 tile lazily accumulates unmasked sprites per pressure band (`Band0`, `Band1`, `Band2`, `Unmasked`) with conservative `EffectiveRadius` and pixel-snapped tile origins, then composites active bands through `ds.CreateLayer(brushes[b], clipRect)` on draw. Because all stamps in a band accumulate before the single mask multiply, the wet stroke matches the committed `StrokeBitmapCache` bake with zero pop on pen lift (`0.0000%` mean diff, `0`–`2` max levels). Overflow sprites also route through `DrawSpriteListMasked`.
+   - **Exports, thumbnails, and previews:** Vector PDF & SVG/HTML (`InkSurface.BuildVectorPageAsync` -> `StampRenderer.RenderExportImage`), PNG/flattened PDF capture (`MainWindow.CapturePageAsync`, `ExportWindow.CaptureAsync`), selection image copy (`InkSurface.CaptureSelectionAsync`, fixed to pass `rt` matching the shared device), large-page ink cache (`TryDrawInkCache`), page thumbnails (`RenderPageThumbnail`), and all previews (`PenBar.BakePenMark`, `ToolWheel.BakePenPreview` & `DrawPreview`, `BrushesWindow.DrawPreview` & tile marks via `InkSurface.RenderStrokeTo`) all render through the default looks. Settings (`SettingsWindow`) has no stroke preview and keeps its `PenQuality` selector (`1x` Fast / `2x` Normal / `3x` High).
+   - **Device recovery:** `GrainField.Invalidate(_lastDevice)` is wired alongside `StampAtlas.Invalidate(_lastDevice)` in `InkSurface` (`NewDevice` and `OnCanvasDeviceReady`).
+
+### 67.3 Pen texture quality (Fast / Normal / High) and performance
+
+- **Quality consistency:** Because the pick sheet was rendered at `Normal`, `StampRenderer` scales `SheenAlpha` (Pencil) and `ExtraAlpha` (Airbrush) by the quality spacing factor (`1.32` Fast, `1.0` Normal, `0.85` High — leaving `Normal` bit-identical to the sheet), and the Fast (`[0]`) and High (`[2]`) compensation entries (`AlphaComp[0]`, `SmudgeComp[0]/[2]`, `GrainComp[0]/[2]`, `DabComp[0]/[2]`) are tuned so Fast and High preserve the same grain mask, edge, and optical strength (`inkRatio` `0.954`–`1.015` vs Normal) while staying coarser or finer.
+- **Bulk sprite submission (`NativeSpriteBatch`):** Profiling showed >90% of dense masked commit time was per-sprite WinRT COM marshaling on `CanvasSpriteBatch.DrawFromSpriteSheet`. Submitting sprite arrays in one Direct2D `ID2D1SpriteBatch::AddSprites` + `ID2D1DeviceContext3::DrawSpriteBatch` call via Win2D's `ICanvasResourceWrapperNative` (matching Win2D's `Rotation * Scale` matrix order bit-for-bit, with clean fallback to `CanvasSpriteBatch`) cut masked commit bakes by 3x–4x while keeping `GrainField`'s 2048-texel field built once per spec and shared across devices. All `PenEngineProof` Section 3 budgets pass (`WetStroke <= 0.5 ms`, `CommitBake <= 12 ms` for ~2,000 stamps, `DenseStampedPage < 1 ms`, `PanInUncached <= 31 ms`).
+- **Untouched guarantees:** `LegacyStrokeRenderer` (`Rv == 0` strokes, 42/42 exact BGRA matches vs `189b6f4`), `OilBrush.cs`, `PaintStore.cs`, and the saved library JSON format are completely untouched. Old `Rv = 1` strokes automatically render in the new default looks.

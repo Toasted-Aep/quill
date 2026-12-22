@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Brushes;
 using Windows.Graphics.DirectX;
 
 namespace Quill.Controls;
@@ -21,6 +22,7 @@ public static class GrainField
     private static readonly object Sync = new();
     private static readonly Dictionary<string, float[]> Fields = new();
     private static readonly ConditionalWeakTable<CanvasDevice, Dictionary<string, CanvasBitmap[]>> Masks = new();
+    private static readonly ConditionalWeakTable<CanvasDevice, Dictionary<string, CanvasImageBrush[]>> DefaultBrushes = new();
 
     public static float[] GetField(GrainSpec g)
     {
@@ -84,6 +86,66 @@ public static class GrainField
             }
             perDevice[key] = made;
             return made;
+        }
+    }
+
+    /// <summary>Cached wrap/linear opacity-mask brushes at world scale (<c>offset == 0</c>), per device.</summary>
+    public static CanvasImageBrush[] GetDefaultBrushes(ICanvasResourceCreator rc, GrainSpec g)
+    {
+        var dev = rc.Device;
+        string key = FormattableString.Invariant($"{g.MaskKey}|tw={g.TexelWorld:R}");
+        lock (Sync)
+        {
+            var perDevice = DefaultBrushes.GetValue(dev, _ => new Dictionary<string, CanvasImageBrush[]>());
+            if (perDevice.TryGetValue(key, out var existing)) return existing;
+            var masks = GetMasks(rc, g);
+            var xf = Matrix3x2.CreateScale(g.TexelWorld);
+            var made = new CanvasImageBrush[3];
+            for (int b = 0; b < 3; b++)
+            {
+                made[b] = new CanvasImageBrush(dev, masks[b])
+                {
+                    ExtendX = CanvasEdgeBehavior.Wrap,
+                    ExtendY = CanvasEdgeBehavior.Wrap,
+                    Interpolation = CanvasImageInterpolation.Linear,
+                    Transform = xf
+                };
+            }
+            perDevice[key] = made;
+            return made;
+        }
+    }
+
+    /// <summary>Disposes and drops cached mask bitmaps and brushes for a lost or replaced device.</summary>
+    public static void Invalidate(CanvasDevice? device)
+    {
+        if (device == null) return;
+        lock (Sync)
+        {
+            if (DefaultBrushes.TryGetValue(device, out var perBrushes))
+            {
+                foreach (var arr in perBrushes.Values)
+                {
+                    foreach (var br in arr)
+                    {
+                        try { br?.Dispose(); } catch { }
+                    }
+                }
+                perBrushes.Clear();
+                DefaultBrushes.Remove(device);
+            }
+            if (Masks.TryGetValue(device, out var perDevice))
+            {
+                foreach (var arr in perDevice.Values)
+                {
+                    foreach (var bmp in arr)
+                    {
+                        try { bmp?.Dispose(); } catch { }
+                    }
+                }
+                perDevice.Clear();
+                Masks.Remove(device);
+            }
         }
     }
 

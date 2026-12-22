@@ -32,12 +32,12 @@ internal static class SheetBuilder
             else if (args[i] == "--out" && i + 1 < args.Length) outDir = args[++i];
         }
 
-        // 0. identity guard: the defaults must still draw exactly what 870fd20 drew
-        string goldenPath = Path.Combine(projectDir, "golden-870fd20.txt");
+        // 0. identity guard: the defaults must match golden-defaults.txt
+        string goldenPath = Path.Combine(projectDir, "golden-defaults.txt");
         if (File.Exists(goldenPath))
         {
             bool same = File.ReadAllText(goldenPath).Replace("\r\n", "\n") == Golden.Compute(device).Replace("\r\n", "\n");
-            Console.WriteLine(same ? "defaults identical to 870fd20: OK" : "DEFAULTS DIFFER FROM 870fd20");
+            Console.WriteLine(same ? "defaults match golden-defaults.txt: OK" : "DEFAULTS DIFFER FROM golden-defaults.txt");
             if (!same) return 1;
         }
 
@@ -87,6 +87,16 @@ internal static class SheetBuilder
         public bool Owner;
     }
 
+    public static void RenderDefaultTile(CanvasDevice device, PenScene scene, string letter, string file)
+    {
+        RenderTile(device, scene, new Variant(letter, "default", null!), file);
+    }
+
+    public static List<PenStroke> ComposeForCheck(PenScene scene, bool darkPage, out float contentH)
+    {
+        return Compose(scene, darkPage, out _, out _, out contentH).Select(p => p.Stroke).ToList();
+    }
+
     static void RenderTile(CanvasDevice device, PenScene scene, Variant v, string file)
     {
         // the 100% panel is as tall as the laid-out content (his strokes plus the standard set), so nothing is clipped
@@ -125,7 +135,7 @@ internal static class SheetBuilder
         rt.SaveAsync(file, CanvasBitmapFileFormat.Png).AsTask().GetAwaiter().GetResult();
     }
 
-    static void DrawPanel(CanvasDrawingSession ds, CanvasDevice device, List<Placed> strokes, PenLook look,
+    static void DrawPanel(CanvasDrawingSession ds, CanvasDevice device, List<Placed> strokes, PenLook? look,
         Color page, int px, int py, int w, int h, Vector2 worldOrigin, float zoom)
     {
         using var panel = new CanvasRenderTarget(device, w, h, 96f);

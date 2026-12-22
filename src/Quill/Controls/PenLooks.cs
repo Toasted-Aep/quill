@@ -78,12 +78,15 @@ public sealed record GrainSpec
     /// <summary>Mask value where the grain is "peak".</summary>
     public float Gain { get; init; } = 1f;
 
+    private string? _fieldKey;
+    private string? _maskKey;
+
     /// <summary>Cache key for the generated field (octaves only).</summary>
-    public string FieldKey =>
+    public string FieldKey => _fieldKey ??=
         FormattableString.Invariant($"{Coarse:R}|{Medium:R}|{Fine:R}|{Speckle:R}|{Warp:R}|{Seed}|{Res}");
 
     /// <summary>Cache key for the generated mask bitmaps.</summary>
-    public string MaskKey => FormattableString.Invariant(
+    public string MaskKey => _maskKey ??= FormattableString.Invariant(
         $"{FieldKey}|{string.Join(",", Lo)}|{string.Join(",", Hi)}|{Floor:R}|{Gain:R}");
 }
 
@@ -272,13 +275,196 @@ public sealed record AirbrushLook : PenLook
     public float SpeckBand { get; init; } = 0.5f;
 }
 
-/// <summary>The default (870fd20) look of each stamped pen. Looks are immutable records, so a
-/// chosen variant is adopted by changing the values here.</summary>
+/// <summary>The default looks of the three stamped pens (chosen by the owner on 2026-12-22 from
+/// the pick sheet: Pencil F, Charcoal C, Airbrush C, each with <see cref="PenLook.StraightTint"/>
+/// on). The earlier 870fd20 looks are kept under <c>*870fd20</c> for tests only.</summary>
 public static class PenLooks
 {
-    public static readonly PencilLook PencilDefault = new();
-    public static readonly CharcoalLook CharcoalDefault = new();
-    public static readonly AirbrushLook AirbrushDefault = new();
+    /// <summary>870fd20 Pencil look (tests only).</summary>
+    public static readonly PencilLook Pencil870fd20 = new();
+
+    /// <summary>870fd20 Charcoal look (tests only).</summary>
+    public static readonly CharcoalLook Charcoal870fd20 = new();
+
+    /// <summary>870fd20 Airbrush look (tests only).</summary>
+    public static readonly AirbrushLook Airbrush870fd20 = new();
+
+    /// <summary>Owner's chosen Pencil look (pick sheet F): world-locked fine graphite grain mask,
+    /// crisp round specks with slight edge softness and wobble, graphite sheen on heavy strokes,
+    /// and straight colour tint.</summary>
+    public static readonly PencilLook PencilDefault = new()
+    {
+        Name = "F",
+        SpacingFactor = 0.12f,
+        SpacingMin = 0.5f,
+        SpacingJitter = 0.9f,
+        PadMul = 1.8f,
+        PadAdd = 4f,
+        PadMin = 4f,
+        StraightTint = true,
+        Flakes = new[] { 4, 6, 8 },
+        AlphaComp = new[] { 1.75f, 1.12f, 0.84f },
+        RadMin = 0.35f,
+        RadBase = 0.25f,
+        RadPress = 0.37f,
+        OffsetSpread = 1.5f,
+        JitterXY = 0.8f,
+        EdgeBell = 0.2f,
+        EdgeWobble = 0.14f,
+        EdgeWobbleLen = 7f,
+        ToothMode = 2,
+        CoverLo0 = 0.78f,
+        CoverLoPress = 0.72f,
+        CoverHi0 = 0.95f,
+        CoverHiPress = 0.55f,
+        CoverCut = 0.04f,
+        AlphaBase = 0.10f,
+        AlphaPress = 0.34f,
+        AlphaVarBase = 0.55f,
+        AlphaVarSpan = 0.9f,
+        AlphaMin = 0.004f,
+        FlakeRBase = 0.22f,
+        FlakeRSpan = 0.45f,
+        RotJitter = 2.2f,
+        FlakeScaleDiv = 22f,
+        FlakeScaleMin = 0.015f,
+        FlakeYScale = 1f,
+        ShapeKind = 1,
+        SheenAlpha = 0.32f,
+        SheenLift = 0.6f,
+        SheenFrom = 0.55f,
+        Grain = new GrainSpec
+        {
+            Mask = true,
+            TexelWorld = 0.46f,
+            Coarse = 0.15f,
+            Medium = 0.3f,
+            Fine = 0.8f,
+            Speckle = 0.3f,
+            Warp = 3f,
+            Seed = 11,
+            Res = 2048,
+            Lo = new[] { 0.45f, 0.25f, 0f },
+            Hi = new[] { 0.95f, 0.75f, 0.5f },
+            Floor = 0.04f,
+            Gain = 1f,
+        },
+    };
+
+    /// <summary>Owner's chosen Charcoal look (pick sheet C): world-locked coarse grain mask,
+    /// soft radial smudge, round crumbs, sparse pressure-gated dust, ragged width, and straight
+    /// colour tint.</summary>
+    public static readonly CharcoalLook CharcoalDefault = new()
+    {
+        Name = "C",
+        SpacingFactor = 0.18f,
+        SpacingMin = 0.65f,
+        SpacingJitter = 0.9f,
+        PadMul = 3.2f,
+        PadAdd = 6f,
+        PadMin = 6f,
+        StraightTint = true,
+        Smudges = new[] { 1, 1, 3 },
+        Grains = new[] { 5, 10, 16 },
+        Specks = new[] { 0, 1, 2 },
+        SmudgeComp = new[] { 2.4f, 1.85f, 0.52f },
+        GrainComp = new[] { 2.95f, 1.2f, 0.68f },
+        RadMin = 0.5f,
+        RadBase = 0.55f,
+        RadPress = 1f,
+        EdgeWobble = 0.18f,
+        EdgeWobbleLen = 10f,
+        SmudgeSpread = 1.4f,
+        SmudgeAlphaBase = 0.02f,
+        SmudgeAlphaPress = 0.03f,
+        SmudgeRBase = 0.7f,
+        SmudgeRSpan = 0.5f,
+        SmudgeAspectBase = 0.9f,
+        SmudgeAspectSpan = 0.36f,
+        SmudgeShape = 1,
+        SmudgeScaleDiv = 18f,
+        GrainSpread = 1.5f,
+        ToothMode = 2,
+        CoverLo0 = 0.62f,
+        CoverLoPress = 0.55f,
+        CoverHi0 = 0.88f,
+        CoverHiPress = 0.4f,
+        CoverCut = 0.05f,
+        GrainAlphaBase = 0.10f,
+        GrainAlphaPress = 0.22f,
+        GrainVarBase = 0.5f,
+        GrainVarSpan = 1f,
+        GrainRBase = 0.06f,
+        GrainRSpan = 0.22f,
+        GrainAspectBase = 0.6f,
+        GrainAspectSpan = 0.9f,
+        GrainShape = 1,
+        GrainScaleDiv = 22f,
+        SpeckDistBase = 0.95f,
+        SpeckDistSpan = 0.8f,
+        SpeckAlphaBase = 0.05f,
+        SpeckAlphaSpan = 0.3f,
+        SpeckRBase = 0.18f,
+        SpeckRSpan = 0.75f,
+        SpeckMinPressure = 0.35f,
+        Grain = new GrainSpec
+        {
+            Mask = true,
+            TexelWorld = 0.9f,
+            Coarse = 0.35f,
+            Medium = 0.55f,
+            Fine = 0.45f,
+            Speckle = 0.15f,
+            Warp = 4f,
+            Seed = 23,
+            Res = 2048,
+            Lo = new[] { 0.4f, 0.18f, 0f },
+            Hi = new[] { 0.92f, 0.68f, 0.42f },
+            Floor = 0.04f,
+            Gain = 1f,
+        },
+    };
+
+    /// <summary>Owner's chosen Airbrush look (pick sheet C): wide smooth falloff with an extra
+    /// halo layer, dithered dab alpha/aspect, outer-fringe speckle, and straight colour tint.</summary>
+    public static readonly AirbrushLook AirbrushDefault = new()
+    {
+        Name = "C",
+        SpacingFactor = 0.7f,
+        SpacingMin = 0.65f,
+        SpacingJitter = 0f,
+        PadMul = 2.5f,
+        PadAdd = 6f,
+        PadMin = 6f,
+        StraightTint = true,
+        Dabs = new[] { 1, 1, 2 },
+        Dots = new[] { 2, 3, 5 },
+        DabComp = new[] { 3.3f, 2.45f, 1.14f },
+        RadMin = 0.8f,
+        RadBase = 0.9f,
+        RadPress = 1.1f,
+        DwellBase = 1.35f,
+        DwellSpeed = 0.7f,
+        DabJitter = 0.14f,
+        DabAlphaBase = 0.038f,
+        DabAlphaPress = 0.052f,
+        DabAlphaJitter = 0.12f,
+        DabAspectJitter = 0.04f,
+        ExtraRad = new[] { 1.8f },
+        ExtraAlpha = new[] { 1.4f },
+        ExtraEvery = 2,
+        SpeckSpread = 0.9f,
+        SpeckAlphaBase = 0.12f,
+        SpeckAlphaSpan = 0.2f,
+        SpeckPressBase = 0.72f,
+        SpeckPressSpan = 0.4f,
+        SpeckRBase = 0.3f,
+        SpeckRSpan = 0.35f,
+        SpeckMode = 1,
+        SpeckInner = 0.7f,
+        SpeckBand = 0.55f,
+        Grain = null,
+    };
 
     public static PenLook? Default(PenType pen) => pen switch
     {

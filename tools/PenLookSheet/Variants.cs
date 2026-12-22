@@ -42,7 +42,7 @@ internal static class Variants
     // ---------------------------------------------------------------------------------------
     static List<Variant> Pencil()
     {
-        var now = PenLooks.PencilDefault;
+        var now = PenLooks.Pencil870fd20;
 
         // A: lighter and finer
         var a = now with
@@ -126,7 +126,7 @@ internal static class Variants
     // ---------------------------------------------------------------------------------------
     static List<Variant> Charcoal()
     {
-        var now = PenLooks.CharcoalDefault;
+        var now = PenLooks.Charcoal870fd20;
 
         var a = now with
         {
@@ -221,7 +221,7 @@ internal static class Variants
     // ---------------------------------------------------------------------------------------
     static List<Variant> Airbrush()
     {
-        var now = PenLooks.AirbrushDefault;
+        var now = PenLooks.Airbrush870fd20;
 
         var a = now with
         {
