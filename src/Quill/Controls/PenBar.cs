@@ -160,6 +160,7 @@ public sealed class PenBar
     };
     private readonly ValuePopover _popover = new();
     private readonly DialPenPreview.Cache<WriteableBitmap> _penPreviewCache = new();
+    private PenQualityLevel _lastPenQuality = PenQualityLevel.Normal;
 
     private bool _on;
     private double _scale = 1;
@@ -399,6 +400,12 @@ public sealed class PenBar
     {
         if (!Enforce()) return;
         var lib = _h.Library();
+        var penQuality = PenRenderVersion.ParseQuality(lib.PenQuality);
+        if (penQuality != _lastPenQuality)
+        {
+            _lastPenQuality = penQuality;
+            _penPreviewCache.Clear();
+        }
         _scale = lib.TouchMode ? 1.1 : 1.0;
 
         var onSurface = PageTheme.OnSurface;

@@ -185,6 +185,7 @@ public sealed class BrushesWindow
     /// renders on every rebuild would be the same defect §10.5 item 20 names in
     /// Settings, so they are made once and kept until the ink moves.</summary>
     private readonly Dictionary<string, ImageSource> _marks = new();
+    private PenQualityLevel _lastPenQuality = PenQualityLevel.Normal;
 
     /// <summary>Guards the ApplyPreset → ToolUiChanged → Refresh → rebuild loop:
     /// the tap already knows it is going to rebuild.</summary>
@@ -753,6 +754,12 @@ public sealed class BrushesWindow
     /// back to <see cref="Icons.PenStroke"/> if the device is unavailable.</summary>
     private FrameworkElement MarkFor(PenType type, Color ink)
     {
+        var penQuality = PenRenderVersion.ParseQuality(_h.Library().PenQuality);
+        if (penQuality != _lastPenQuality)
+        {
+            _lastPenQuality = penQuality;
+            _marks.Clear();
+        }
         string key = $"{type}:{ColorUtil.ToHex(ink)}";
         if (!_marks.TryGetValue(key, out var img))
         {

@@ -477,6 +477,22 @@ Console.WriteLine("== 3. Source pins (F3 + F4 part 2 wiring) ==");
 
     Check("pin F4.2: ToolWheel preserves all 5 AutosavePolicy.NoteInput() lines",
           Regex.Matches(wheelRaw, @"\bAutosavePolicy\.NoteInput\(\);").Count == 5);
+
+    string penBarCode = SourcePins.Code(File.ReadAllText(SourcePins.FindUp(Path.Combine("src", "Quill", "Controls", "PenBar.cs"))!).Replace("\r\n", "\n"));
+    var penBarQPin = SourcePins.PinIn(penBarCode, "public void Refresh()",
+        "var penQuality = PenRenderVersion.ParseQuality(lib.PenQuality);",
+        "if (penQuality != _lastPenQuality)",
+        "_penPreviewCache.Clear();");
+    Check("pin F4.2: PenBar.Refresh clears _penPreviewCache when PenQuality changes",
+          penBarQPin.Ok, penBarQPin.Why);
+
+    string brushesCode = SourcePins.Code(File.ReadAllText(SourcePins.FindUp(Path.Combine("src", "Quill", "Controls", "BrushesWindow.cs"))!).Replace("\r\n", "\n"));
+    var brushesQPin = SourcePins.PinIn(brushesCode, "private FrameworkElement MarkFor(PenType type, Color ink)",
+        "var penQuality = PenRenderVersion.ParseQuality(_h.Library().PenQuality);",
+        "if (penQuality != _lastPenQuality)",
+        "_marks.Clear();");
+    Check("pin F4.2: BrushesWindow.MarkFor clears _marks when PenQuality changes",
+          brushesQPin.Ok, brushesQPin.Why);
 }
 
 Console.WriteLine();
