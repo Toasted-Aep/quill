@@ -693,7 +693,7 @@ var legacy = new (string Prefix, string Hash)[]
     ("    private Button BuildToolCell(string tag)", "9bd98ced30f262e1"),
     ("    private void BuildEraserChip()", "53c5d6f7d29f0137"),
     ("    private FrameworkElement BuildTwoToneChip(", "fb7fd09ddc4989ec"),
-    ("    private Flyout CreatePresetFlyout(", "42f209f67f0dcd32"),   // was be8187995df46bba (pen overhaul step 3) / ca94d03791e8c2c7 at 189b6f4; speed round 2 step 3 (F3) routed del.Click and fly.Closed through SyncPenStrip()
+    ("    private Flyout CreatePresetFlyout(", "1d90a72501aa190a"),   // was 42f209f67f0dcd32 (F3) / be8187995df46bba (pen overhaul step 3) / ca94d03791e8c2c7 at 189b6f4; review 136b removed the built latch so Opening rebuilds fresh every time
     ("    private void ApplyPenRowVisibility()", "9fa01768c281a315"),
     ("    private void PenRowCollapse_Click(", "4a583c0cb94cf9ad"),
     ("    private void ApplyTouchMode(bool on)", "86c3fc8765998e81"),

@@ -306,6 +306,7 @@ public sealed class ToolWheel
         public required Action<string> SetMouseMode { get; init; }
         public required Func<bool> ReduceMotion { get; init; }
         public required Action Save { get; init; }
+        public Action? SyncPenStrip { get; init; }
     }
 
     /// <summary>The COPIC wheel. MainWindow points this straight at
@@ -2916,13 +2917,13 @@ public sealed class ToolWheel
 
         void Style(EraserStyle s, string key) =>
             Toggle(Loc.T(key), _surface.EraserMode == EraserMode.Point && _surface.EraserStyle == s, true,
-                   () => { _surface.EraserMode = EraserMode.Point; _surface.EraserStyle = s; Refresh(); });
+                   () => { _surface.EraserMode = EraserMode.Point; _surface.EraserStyle = s; _h.SyncPenStrip?.Invoke(); Refresh(); });
         Style(EraserStyle.Nudge, "Wheel.Erase.Nudge");
         Style(EraserStyle.Slice, "Wheel.Erase.Slice");
         Style(EraserStyle.HardMask, "Wheel.Erase.Hard");
         Style(EraserStyle.SoftMask, "Wheel.Erase.Soft");
         Toggle(Loc.T("Wheel.Erase.Object"), _surface.EraserMode == EraserMode.Object, true,
-               () => { _surface.EraserMode = EraserMode.Object; Refresh(); });
+               () => { _surface.EraserMode = EraserMode.Object; _h.SyncPenStrip?.Invoke(); Refresh(); });
     }
 
     // ---- flyouts -------------------------------------------------------

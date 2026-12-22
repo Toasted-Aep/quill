@@ -37,6 +37,9 @@ public static class PenStripPolicy
         public uint PageGroundArgb { get; }
         public string Language { get; }
         public bool HasOilPen { get; }
+        public EraserMode EraserMode { get; }
+        public EraserStyle EraserStyle { get; }
+        public long EraserSizeBits { get; }
 
         internal Signature(
             PenEntry[] pens,
@@ -46,7 +49,10 @@ public static class PenStripPolicy
             bool darkTheme,
             uint pageGroundArgb,
             string language,
-            bool hasOilPen)
+            bool hasOilPen,
+            EraserMode eraserMode,
+            EraserStyle eraserStyle,
+            long eraserSizeBits)
         {
             Pens = pens;
             PenQuality = penQuality;
@@ -56,6 +62,9 @@ public static class PenStripPolicy
             PageGroundArgb = pageGroundArgb;
             Language = language;
             HasOilPen = hasOilPen;
+            EraserMode = eraserMode;
+            EraserStyle = eraserStyle;
+            EraserSizeBits = eraserSizeBits;
         }
 
         public bool Equals(Signature? other)
@@ -67,6 +76,9 @@ public static class PenStripPolicy
                 || DarkTheme != other.DarkTheme
                 || PageGroundArgb != other.PageGroundArgb
                 || HasOilPen != other.HasOilPen
+                || EraserMode != other.EraserMode
+                || EraserStyle != other.EraserStyle
+                || EraserSizeBits != other.EraserSizeBits
                 || !string.Equals(Dock, other.Dock, StringComparison.Ordinal)
                 || !string.Equals(Language, other.Language, StringComparison.Ordinal)
                 || Pens.Length != other.Pens.Length)
@@ -91,6 +103,9 @@ public static class PenStripPolicy
             hc.Add(PageGroundArgb);
             hc.Add(Language, StringComparer.Ordinal);
             hc.Add(HasOilPen);
+            hc.Add(EraserMode);
+            hc.Add(EraserStyle);
+            hc.Add(EraserSizeBits);
             hc.Add(Pens.Length);
             for (int i = 0; i < Pens.Length; i++) hc.Add(Pens[i]);
             return hc.ToHashCode();
@@ -131,7 +146,10 @@ public static class PenStripPolicy
         bool touchMode,
         bool darkTheme,
         uint pageGroundArgb,
-        string? language)
+        string? language,
+        EraserMode eraserMode,
+        EraserStyle eraserStyle,
+        double eraserSize)
     {
         int count = pens?.Count ?? 0;
         var entries = count == 0 ? Array.Empty<PenEntry>() : new PenEntry[count];
@@ -152,6 +170,7 @@ public static class PenStripPolicy
                 HashCurve(p),
                 PenRenderVersion.LatestRv(p.Pen));
         }
+        double normEraserSize = double.IsFinite(eraserSize) && eraserSize != 0 ? eraserSize : 0.0;
         return new Signature(
             entries,
             PenRenderVersion.ParseQuality(penQuality),
@@ -160,7 +179,10 @@ public static class PenStripPolicy
             darkTheme,
             pageGroundArgb,
             string.IsNullOrEmpty(language) ? "en" : language,
-            hasOil);
+            hasOil,
+            eraserMode,
+            eraserStyle,
+            BitConverter.DoubleToInt64Bits(normEraserSize));
     }
 
     public static bool NeedsRebuild(Signature? previous, Signature next) =>

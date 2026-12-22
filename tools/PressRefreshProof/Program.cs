@@ -60,11 +60,11 @@ uint pgDark = PenStripPolicy.PackArgb(255, 0x26, 0x2B, 0x31);
 Console.WriteLine("== 1. F3: PenStripPolicy ==");
 {
     var pens = SamplePens();
-    var baseSig = PenStripPolicy.Capture(pens, "Normal", "Bottom", touchMode: false, darkTheme: false, pgWhite, "en");
-    var sameSig = PenStripPolicy.Capture(SamplePens(), null, "Bottom", touchMode: false, darkTheme: false, pgWhite, "en");
+    var baseSig = PenStripPolicy.Capture(pens, "Normal", "Bottom", touchMode: false, darkTheme: false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0);
+    var sameSig = PenStripPolicy.Capture(SamplePens(), null, "Bottom", touchMode: false, darkTheme: false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, -0.0);
 
     Check("F3: null previous always requires rebuild", PenStripPolicy.NeedsRebuild(null, baseSig));
-    Check("F3: identical strip inputs do not rebuild (pressing another pen changes only active id)",
+    Check("F3: identical strip inputs do not rebuild (pressing another pen changes only active id; -0.0 == +0.0)",
           !PenStripPolicy.NeedsRebuild(baseSig, sameSig) && baseSig.Equals(sameSig) && baseSig.GetHashCode() == sameSig.GetHashCode());
 
     // Pressing every pen in the strip (including Oil, Charcoal, Airbrush) never alters the signature
@@ -72,87 +72,106 @@ Console.WriteLine("== 1. F3: PenStripPolicy ==");
     foreach (var pressed in pens)
     {
         Guid activeId = pressed.Id;
-        var afterPress = PenStripPolicy.Capture(pens, "Normal", "Bottom", touchMode: false, darkTheme: false, pgWhite, "en");
+        var afterPress = PenStripPolicy.Capture(pens, "Normal", "Bottom", touchMode: false, darkTheme: false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0);
         if (PenStripPolicy.NeedsRebuild(baseSig, afterPress) || activeId == Guid.Empty) anyPressRebuilt = true;
     }
     Check("F3: switching active pen across Standard, Pencil, Charcoal, Airbrush and Oil triggers 0 rebuilds", !anyPressRebuilt);
 
     // Every single input flips NeedsRebuild -> true
     var pId = SamplePens(); pId[0].Id = Guid.NewGuid();
-    Check("F3: pen id change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pId, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen id change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pId, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pName = SamplePens(); pName[0].Name = "Ink 2";
-    Check("F3: pen name change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pName, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen name change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pName, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pCol = SamplePens(); pCol[0].Color = "#D9381E";
-    Check("F3: pen colour change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pCol, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen colour change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pCol, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pType = SamplePens(); pType[0].Pen = PenType.Fountain;
-    Check("F3: pen type change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pType, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen type change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pType, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pSize = SamplePens(); pSize[1].Size = 5.5f;
-    Check("F3: pen size change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pSize, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen size change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pSize, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pOpac = SamplePens(); pOpac[1].Opacity = 0.5f;
-    Check("F3: pen opacity change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pOpac, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen opacity change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pOpac, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pSens = SamplePens(); pSens[1].Sens = 1.6f;
-    Check("F3: pen sensitivity change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pSens, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen sensitivity change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pSens, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pStab = SamplePens(); pStab[0].Stabiliser = 0.8f;
-    Check("F3: pen stabiliser change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pStab, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen stabiliser change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pStab, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pCurve = SamplePens(); pCurve[1].PressureCurve = new List<float> { 0.1f, 0.7f, 1.0f };
-    Check("F3: pen PressureCurve change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pCurve, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: pen PressureCurve change flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pCurve, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pResp0 = SamplePens(); pResp0[2].PressureResponse!.Out0 = 0.25f;
     var pResp1 = SamplePens(); pResp1[2].PressureResponse!.Out100 = 0.9f;
     var pRespB = SamplePens(); pRespB[2].PressureResponse!.Bend = -0.3f;
     Check("F3: pen PressureResponse (Out0, Out100, Bend) changes flip signature",
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pResp0, "Normal", "Bottom", false, false, pgWhite, "en")) &&
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pResp1, "Normal", "Bottom", false, false, pgWhite, "en")) &&
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pRespB, "Normal", "Bottom", false, false, pgWhite, "en")));
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pResp0, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)) &&
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pResp1, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)) &&
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pRespB, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pAdd = SamplePens(); pAdd.Add(new PenPreset { Name = "Extra", Pen = PenType.Marker, Color = "#11AA22" });
-    Check("F3: adding a pen flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pAdd, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: adding a pen flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pAdd, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pRem = SamplePens(); pRem.RemoveAt(0);
-    Check("F3: removing a pen flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pRem, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: removing a pen flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pRem, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     var pReorder = SamplePens(); (pReorder[0], pReorder[1]) = (pReorder[1], pReorder[0]);
-    Check("F3: reordering pens flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pReorder, "Normal", "Bottom", false, false, pgWhite, "en")));
+    Check("F3: reordering pens flips signature", PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pReorder, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     // Oil pen specifically
     var pNoOil = SamplePens().Where(p => p.Pen != PenType.Oil).ToList();
-    var sigNoOil = PenStripPolicy.Capture(pNoOil, "Normal", "Bottom", false, false, pgWhite, "en");
+    var sigNoOil = PenStripPolicy.Capture(pNoOil, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0);
     var pOilCol = SamplePens(); pOilCol.First(p => p.Pen == PenType.Oil).Color = "#224488";
     Check("F3: Oil pen presence (HasOilPen) and Oil pen edits flip signature",
           baseSig.HasOilPen && !sigNoOil.HasOilPen &&
           PenStripPolicy.NeedsRebuild(baseSig, sigNoOil) &&
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pOilCol, "Normal", "Bottom", false, false, pgWhite, "en")));
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(pOilCol, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     // Texture quality
     Check("F3: PenQuality Fast and High both flip signature from Normal",
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Fast", "Bottom", false, false, pgWhite, "en")) &&
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "High", "Bottom", false, false, pgWhite, "en")));
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Fast", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)) &&
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "High", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     // Dock
     Check("F3: dock change (Top, Left, Right) flips signature",
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Top", false, false, pgWhite, "en")) &&
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Left", "Left", false, false, pgWhite, "en")) &&
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Top", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)) &&
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Left", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)) &&
           PenStripPolicy.NeedsRebuild(
-              PenStripPolicy.Capture(SamplePens(), "Normal", "Left", false, false, pgWhite, "en"),
-              PenStripPolicy.Capture(SamplePens(), "Normal", "Right", false, false, pgWhite, "en")));
+              PenStripPolicy.Capture(SamplePens(), "Normal", "Left", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0),
+              PenStripPolicy.Capture(SamplePens(), "Normal", "Right", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
 
     // Touch mode, theme, page ground, language
     Check("F3: touch mode flips signature",
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", true, false, pgWhite, "en")));
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", true, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
     Check("F3: dark theme flips signature",
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, true, pgWhite, "en")));
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, true, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
     Check("F3: page ground flips signature",
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgBlue, "en")));
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgBlue, "en", EraserMode.Object, EraserStyle.HardMask, 0)));
     Check("F3: language flips signature",
-          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "tr")));
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "tr", EraserMode.Object, EraserStyle.HardMask, 0)));
+
+    // Eraser mode, style, and size (Review 136b Problem 1)
+    Check("F3: eraser mode change (Object -> Point) flips signature",
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Point, EraserStyle.HardMask, 0)));
+    Check("F3: eraser style changes (SoftMask, Slice, Nudge) each flip signature",
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.SoftMask, 0)) &&
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.Slice, 0)) &&
+          PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.Nudge, 0)));
+    var erSize24 = PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 24);
+    var erSize40 = PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 40);
+    Check("F3: eraser size changes (0 -> 24, 24 -> 40, 24 -> 0) flip signature and non-finite normalizes to 0",
+          PenStripPolicy.NeedsRebuild(baseSig, erSize24) &&
+          PenStripPolicy.NeedsRebuild(erSize24, erSize40) &&
+          PenStripPolicy.NeedsRebuild(erSize24, baseSig) &&
+          !PenStripPolicy.NeedsRebuild(baseSig, PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, double.NaN)));
+    var erCustomA = PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Point, EraserStyle.Slice, 18);
+    var erCustomB = PenStripPolicy.Capture(SamplePens(), "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Point, EraserStyle.Slice, 18);
+    Check("F3: equal non-default eraser state matches with same hash and triggers 0 rebuilds on pen press",
+          !PenStripPolicy.NeedsRebuild(erCustomA, erCustomB) && erCustomA.GetHashCode() == erCustomB.GetHashCode());
 }
 
 Console.WriteLine();
@@ -348,9 +367,16 @@ Console.WriteLine("== 3. Source pins (F3 + F4 part 2 wiring) ==");
         "SyncPenRowColour();",
         "return;",
         "_penStripSig = next;",
-        "BuildPenStrip();");
-    Check("pin F3: SyncPenStrip gates BuildPenStrip behind PenStripPolicy.NeedsRebuild and refreshes selection + swatch on skip",
+        "BuildPenStrip();",
+        "HookEraserFlyoutSync();");
+    Check("pin F3: SyncPenStrip gates BuildPenStrip behind PenStripPolicy.NeedsRebuild, refreshes selection + swatch on skip, and hooks eraser flyout close",
           syncPin.Ok, syncPin.Why);
+
+    var hookEraserPin = SourcePins.PinIn(mainCode, "private void HookEraserFlyoutSync()",
+        "_eraserChip?.ContextFlyout",
+        "fly.Closed += (_, _) => SyncPenStrip();");
+    Check("pin F3: HookEraserFlyoutSync syncs strip signature when the eraser chip's own flyout closes",
+          hookEraserPin.Ok, hookEraserPin.Why);
 
     var sigPin = SourcePins.PinIn(mainCode, "private PenStripPolicy.Signature CurrentPenStripSignature()",
         "PenStripPolicy.Capture(",
@@ -360,8 +386,11 @@ Console.WriteLine("== 3. Source pins (F3 + F4 part 2 wiring) ==");
         "_library?.TouchMode",
         "PageTheme.IsDark,",
         "PenStripPolicy.PackArgb(",
-        "Loc.Current);");
-    Check("pin F3: CurrentPenStripSignature feeds Pens, PenQuality, PenDock, TouchMode, PageTheme.IsDark, PageGround and Loc.Current",
+        "Loc.Current,",
+        "Surface?.EraserMode",
+        "Surface?.EraserStyle",
+        "_library?.EraserSize");
+    Check("pin F3: CurrentPenStripSignature feeds Pens, PenQuality, PenDock, TouchMode, PageTheme.IsDark, PageGround, Loc.Current, EraserMode, EraserStyle and EraserSize",
           sigPin.Ok, sigPin.Why);
 
     // Every edit caller in MainWindow.xaml.cs goes through SyncPenStrip (only SyncPenStrip calls BuildPenStrip directly in MainWindow.xaml.cs)
@@ -369,8 +398,59 @@ Console.WriteLine("== 3. Source pins (F3 + F4 part 2 wiring) ==");
     Check("pin F3: BuildPenStrip() is called directly in exactly one place in MainWindow.xaml.cs (inside SyncPenStrip)",
           directBuildCalls == 1, $"count={directBuildCalls}");
 
-    Check("pin F3: MainWindow.PenTray.cs keeps _penStripSig in sync after dock rebuilds",
-          Regex.Matches(trayRaw, @"_penStripSig = CurrentPenStripSignature\(\);").Count == 2);
+    Check("pin F3: MainWindow.PenTray.cs keeps _penStripSig and eraser flyout close hook in sync after dock rebuilds",
+          Regex.Matches(trayRaw, @"_penStripSig = CurrentPenStripSignature\(\);").Count == 2 &&
+          Regex.Matches(trayRaw, @"HookEraserFlyoutSync\(\);").Count == 2);
+
+    // Review 136b Problem 2: CreatePresetFlyout rebuilds fresh on every open (no built latch), ApplyAccentLive drops dead SyncPenStrip
+    var flyoutNoLatch = SourcePins.AbsentIn(mainCode, "private Flyout CreatePresetFlyout(", "bool built = false;", "if (built) return;", "built = true;");
+    var flyoutFresh = SourcePins.PinIn(mainCode, "private Flyout CreatePresetFlyout(", "fly.Opening += (_, _) =>", "fly.Content = panel;", "fly.Closed += (_, _) => SyncPenStrip();");
+    Check("pin F3 (136b #2): CreatePresetFlyout has no built latch and rebuilds fresh on every Opening",
+          flyoutNoLatch.Ok && flyoutFresh.Ok, flyoutNoLatch.Why + " " + flyoutFresh.Why);
+
+    var accentNoSync = SourcePins.AbsentIn(mainCode, "private void ApplyAccentLive(Color c)", "SyncPenStrip();");
+    Check("pin F3 (136b #2): ApplyAccentLive no longer calls dead SyncPenStrip()",
+          accentNoSync.Ok, accentNoSync.Why);
+
+    // Review 136b Problems 1 & 3 + audit: all eraser, dial, Brushes, Settings, surface-switch, touch and dial-toggle callers sync the strip
+    var surfChangedPin = SourcePins.PinIn(mainCode, "private void FinishStartup()",
+        "ToolSurfaceService.Changed += _ => { SyncPenStrip(); ApplyPenRowVisibility(); ApplyToolbarVisibility(); };",
+        "SyncPenStrip = () => SyncPenStrip(),");
+    Check("pin F3 (136b #1/#3): FinishStartup wires ToolSurfaceService.Changed and ToolWheel.Host.SyncPenStrip to SyncPenStrip",
+          surfChangedPin.Ok, surfChangedPin.Why);
+
+    var slotPickerPin = SourcePins.PinIn(mainCode, "private bool BrushPickerForSlot(int slot)",
+        "Pick = (_, preset) => { dial.SetSlotPen(slot, preset); SyncPenStrip(); },",
+        "if (style is EraserStyle st) { Surface.EraserStyle = st; _library.LastEraserStyle = st; SyncPenStrip(); }");
+    Check("pin F3 (136b #1/#3): BrushPickerForSlot calls SyncPenStrip on pen pick and eraser style pick",
+          slotPickerPin.Ok, slotPickerPin.Why);
+
+    var brushesEraserPin = SourcePins.PinIn(mainCode, "private BrushesWindow? EnsureBrushesWindow()",
+        "SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; SyncPenStrip(); },");
+    Check("pin F3 (136b #1): EnsureBrushesWindow SetEraserStyle calls SyncPenStrip",
+          brushesEraserPin.Ok, brushesEraserPin.Why);
+
+    var settingsEraserPin = SourcePins.PinIn(mainCode, "private SettingsWindow.Host PageOps =>",
+        "SetEraserStyle = st => { Surface.EraserStyle = st; _library.LastEraserStyle = st; SyncPenStrip(); },",
+        "SetEraserSize = v => { Surface.EraserSize = v; SyncPenStrip(); },");
+    Check("pin F3 (136b #1): SettingsWindow PageOps SetEraserStyle and SetEraserSize both call SyncPenStrip",
+          settingsEraserPin.Ok, settingsEraserPin.Why);
+
+    var wheelEraserPin = SourcePins.PinIn(wheelCode, "private void BuildToolOptions(",
+        "_surface.EraserMode = EraserMode.Point; _surface.EraserStyle = s; _h.SyncPenStrip?.Invoke(); Refresh();",
+        "_surface.EraserMode = EraserMode.Object; _h.SyncPenStrip?.Invoke(); Refresh();");
+    Check("pin F3 (136b #1): ToolWheel eraser options (point styles and whole-stroke) both call _h.SyncPenStrip",
+          wheelEraserPin.Ok, wheelEraserPin.Why);
+
+    var legacyTogglesPin = SourcePins.PinIn(mainCode, "private async Task<bool> ShowSettingsDialogAsync(",
+        "_library.TouchMode = touchToggle.IsOn;",
+        "ApplyTouchMode(touchToggle.IsOn);",
+        "SyncPenStrip();",
+        "_library.RadialToolDial = radialDial.IsOn;",
+        "SyncPenStrip();",
+        "ApplyPenRowVisibility();");
+    Check("pin F3 (136b audit): legacy Settings TouchMode and RadialToolDial toggles both call SyncPenStrip",
+          legacyTogglesPin.Ok, legacyTogglesPin.Why);
 
     var wheelSegPin = SourcePins.PinIn(wheelCode, "public void Refresh()",
         "var penQuality = PenRenderVersion.ParseQuality(lib.PenQuality);",
@@ -404,16 +484,16 @@ Console.WriteLine("== 4. Headless micro-benchmark ==");
 {
     const int N = 10_000;
     var pens = SamplePens();
-    var prevStrip = PenStripPolicy.Capture(pens, "Normal", "Bottom", false, false, pgWhite, "en");
+    var prevStrip = PenStripPolicy.Capture(pens, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0);
     // Warmup
-    for (int i = 0; i < 200; i++) _ = PenStripPolicy.NeedsRebuild(prevStrip, PenStripPolicy.Capture(pens, "Normal", "Bottom", false, false, pgWhite, "en"));
+    for (int i = 0; i < 200; i++) _ = PenStripPolicy.NeedsRebuild(prevStrip, PenStripPolicy.Capture(pens, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0));
 
     long alloc0 = GC.GetAllocatedBytesForCurrentThread();
     var swStrip = Stopwatch.StartNew();
     int stripRebuilds = 0;
     for (int i = 0; i < N; i++)
     {
-        var next = PenStripPolicy.Capture(pens, "Normal", "Bottom", false, false, pgWhite, "en");
+        var next = PenStripPolicy.Capture(pens, "Normal", "Bottom", false, false, pgWhite, "en", EraserMode.Object, EraserStyle.HardMask, 0);
         if (PenStripPolicy.NeedsRebuild(prevStrip, next)) stripRebuilds++;
     }
     swStrip.Stop();
