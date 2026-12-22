@@ -102,9 +102,9 @@ CutTarget.CutPlan? PlanFor(CutTarget t, NotePage page)
 // ROUND 11 (59.72): the two sides of one cut, each from the ONE subject the surface's CopySelection made.
 CanvasSubject SubjectOf(Sel s) => CanvasSubject.Of(s.S, s.H, s.T, s.Active);
 // the copy side: what the canvas clipboard is filled with (CanvasSubject.Copy)
-CanvasSubject.Held? CopySideOf(CanvasSubject subject)
+CanvasSubject.Held? CopySideOf(CanvasSubject subject, IReadOnlyList<TextElement>? pageTexts = null)
 {
-    var held = subject.Copy();
+    var held = subject.Copy(pageTexts);
 #if NEGATIVE_COPYDROPS
     // the review's mutant X9: the copy leaves its first stroke out (the cut still deletes it)
     if (held?.Strokes is { Count: > 0 }) held = held with { Strokes = held.Strokes.Skip(1).ToList() };
@@ -287,8 +287,9 @@ List<string> HeldFps(CanvasSubject.Held? h) => h == null ? new()
     : (h.Strokes ?? new()).Select(Fp).Concat((h.Shapes ?? new()).Select(Fp)).Concat((h.Texts ?? new()).Select(Fp)).ToList();
 List<string> PlanFps(CutTarget.CutPlan p)
 {
-    var l = p.Strokes.Select(Fp).Concat(p.Shapes.Select(Fp)).Concat(p.Texts.Select(Fp)).ToList();
+    var l = p.Strokes.Select(Fp).Concat(p.Shapes.Select(Fp)).ToList();
     if (p.Active != null) l.Add(Fp(p.Active));
+    l.AddRange(p.Texts.Select(Fp));
     return l;
 }
 // a page with 3 strokes, 2 loose shapes, a 2 x 2 table (the shape and its four cell boxes) and 2 loose text boxes;
@@ -364,14 +365,29 @@ List<string> PlanFps(CutTarget.CutPlan p)
         if (lk == "a text box" && sel.T.Count > 0) sel.T[0].Locked = true;
         if (lk == "the active shape" && sel.Active != null) sel.Active.Locked = true;
 
-        // the independent expectation: a multi-selection is the subject; else the active shape; else nothing
+        // the independent expectation: a multi-selection is the subject; else the active shape; else nothing;
+        // owner ruling 2026-12-20 (TODO 8.47): a whole table takes its cells with it in BOTH copy and cut
         var expected = sel.S.Select(Fp).Concat(sel.H.Select(Fp)).Concat(sel.T.Select(Fp)).ToList();
         bool multi = expected.Count > 0;
-        if (!multi && sel.Active != null) expected.Add(Fp(sel.Active));
+        if (!multi && sel.Active != null)
+        {
+            expected.Add(Fp(sel.Active));
+            if (sel.Active.Kind == ShapeKind.Table)
+                expected.AddRange(page.Texts.Where(tx => tx.TableId == sel.Active.Id).Select(Fp));
+        }
+        else if (multi)
+        {
+            var tableIds = sel.H.Where(sh => sh.Kind == ShapeKind.Table).Select(sh => sh.Id).ToHashSet();
+            if (tableIds.Count > 0)
+            {
+                var inSel = new HashSet<TextElement>(sel.T);
+                expected.AddRange(page.Texts.Where(tx => tx.TableId is Guid g && tableIds.Contains(g) && !inSel.Contains(tx)).Select(Fp));
+            }
+        }
         bool anyLocked = sel.S.Any(x => x.Locked) || sel.H.Any(x => x.Locked) || sel.T.Any(x => LayerPick.IsTextLocked(page, x)) || (!multi && sel.Active is { Locked: true });
 
         var subject = SubjectOf(sel);
-        var held = CopySideOf(subject);
+        var held = CopySideOf(subject, page.Texts);
         var target = CutSideOf(sel, subject);
         var plan = PlanFor(target, page);
         var heldFps = HeldFps(held);
@@ -416,10 +432,13 @@ List<string> PlanFps(CutTarget.CutPlan p)
     var (page, s, h, table, t, cells) = World2();
     var multi = CopySideOf(CanvasSubject.Of(new[] { s[0] }, Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table));
     var alone = CopySideOf(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table));
-    var nothing = CopySideOf(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), null));
-    Check("A14 the copy holds clones, not the originals: a multi-selection fills all three lists (a stroke here, an empty shape list and an empty text list - the active table is NOT in it); a single active shape fills the shape list alone (a clone of the table, the other two null); nothing selected copies nothing (null, so the canvas clipboard and its token are left alone)",
+    var aloneWithCells = CopySideOf(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), table), page.Texts);
+    var nothing = CopySideOf(CanvasSubject.Of(Array.Empty<PenStroke>(), Array.Empty<ShapeElement>(), Array.Empty<TextElement>(), null), page.Texts);
+    Check("A14 the copy holds clones, not the originals: a multi-selection fills all three lists (a stroke here, an empty shape list and an empty text list - the active table is NOT in it); a single active table with pageTexts carries its 4 cells re-linked to the table clone (TODO 8.47), while without pageTexts it carries the shape alone; nothing selected copies nothing (null)",
           multi != null && multi.Strokes is { Count: 1 } && multi.Shapes is { Count: 0 } && multi.Texts is { Count: 0 } && !ReferenceEquals(multi.Strokes[0], s[0])
           && alone != null && alone.Strokes == null && alone.Texts == null && alone.Shapes is { Count: 1 } && !ReferenceEquals(alone.Shapes[0], table) && alone.Shapes[0].Kind == ShapeKind.Table && alone.Shapes[0].TRows == 2
+          && aloneWithCells != null && aloneWithCells.Strokes == null && aloneWithCells.Shapes is { Count: 1 } && aloneWithCells.Texts is { Count: 4 }
+          && aloneWithCells.Texts.All(c => c.TableId == aloneWithCells.Shapes[0].Id && !cells.Contains(c))
           && nothing == null);
 }
 

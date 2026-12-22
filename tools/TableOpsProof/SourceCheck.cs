@@ -417,6 +417,82 @@ internal static class SourceCheck
         return fails;
     }
 
+    public static List<string> Round8TableDeleteWiringFailures(
+        string inkSurface, string undoRedo, string layerModels, string cutTarget, string canvasSubject)
+    {
+        var fails = new List<string>();
+        void Pin(string src, string tag, string sig, params string[] needles)
+        {
+            string? body = MethodBodyNormalised(src, sig, out string? err);
+            if (body == null) { fails.Add($"{tag}:{err ?? "not-found"}"); return; }
+            foreach (var needle in needles)
+                if (CountOccurrences(body, needle) != 1)
+                    fails.Add($"{tag}:{CountOccurrences(body, needle)}x:{needle[..Math.Min(48, needle.Length)]}");
+        }
+
+        // Ruling 2 (TODO 8.46): DeleteSelection follows multi-selection before active shape; whole active table flushes/disarms and rebuilds text layer
+        Pin(inkSurface, "r8-delSel", "public bool DeleteSelection()",
+            "if (_page == null || AnyLocked) return false;",
+            "if (!HasMultiSelection && _activeShape != null)",
+            "bool wholeTable = _activeShape.Kind == ShapeKind.Table;",
+            "if (wholeTable && !FlushAndDisarmTexts()) return false;",
+            "if (wholeTable) RebuildTextLayer();",
+            "if (_activeShape != null && !_page.Shapes.Contains(_activeShape)) _activeShape = null;");
+
+        // Ruling 1 (TODO 8.47): CopySelection copies whole table WITH its cells; PasteCanvasAt re-links cells and syncs grid
+        Pin(inkSurface, "r8-copySel", "public bool CopySelection()",
+            "var held = _lastCopied.Copy(_page?.Texts);");
+        Pin(inkSurface, "r8-pasteAt", "public bool PasteCanvasAt(Vector2 world)",
+            "var (nsh, nt) = CanvasSubject.ClonePaste(_clipShapes, _clipTexts, dx, dy);",
+            "foreach (var sh in nsh) if (sh.Kind == ShapeKind.Table) TableOps.SyncTableCellsToGrid(_page, sh);");
+
+        // Ruling 2026-12-22 (TODO 8.47): Eraser never erases tables (every mode/style). EraseAt skips via LayerPick.SparedByEraser,
+        // has no table-cell sweep or guarded flush, and CommitGesture has no _eraseRemovedCells.
+        Pin(inkSurface, "r8-eraseAt", "private void EraseAt(Vector2 from, Vector2 to)",
+            "if (LayerPick.SparedByEraser(sh)) continue;");
+        string? eraseBody = MethodBodyNormalised(inkSurface, "private void EraseAt(Vector2 from, Vector2 to)", out _);
+        if (eraseBody != null && (eraseBody.Contains("TableCellSweep", StringComparison.Ordinal) ||
+                                  eraseBody.Contains("_eraseRemovedCells", StringComparison.Ordinal) ||
+                                  eraseBody.Contains("FlushTextsGuarded", StringComparison.Ordinal)))
+            fails.Add("r8-eraseAt:leftover-table-erase-code");
+        Pin(inkSurface, "r8-eraseUp", "private void CommitGesture(GestureEnd end)",
+            "eraseActs.Add(new RemoveShapesAction(_eraseRemovedShapes));");
+        if (inkSurface.Contains("_eraseRemovedCells", StringComparison.Ordinal))
+            fails.Add("r8-ink:leftover-_eraseRemovedCells");
+
+        // Ruling 1 (TODO 8.47): UndoRedo actions & LayerModels sweep table cells in the same Undo step
+        string undoNorm = Regex.Replace(undoRedo, @"\s+", " ");
+        foreach (var (tag, needle) in new[]
+        {
+            ("r8-rmShapes-touch", "public bool TouchesText => TableCellSweep.HasTable(_items.Select(i => i.Shape));"),
+            ("r8-rmShapes-do", "_cells = TableCellSweep.CellsOf(page, _items.Select(i => i.Shape));"),
+            ("r8-rmShapes-undo", "TableCellSweep.Restore(page, _cells);"),
+            ("r8-rmMixed-touch", "public bool TouchesText => _texts.Count > 0 || TableCellSweep.HasTable(_shapes);"),
+            ("r8-rmMixed-do", "var extraCells = TableCellSweep.CellsOf(page, _shapes, _texts);"),
+            ("r8-rmMixed-undo", "TableCellSweep.Restore(page, _removedTexts);"),
+            ("r8-rmLayer-cells", "if (page.Texts[i].LayerKey == _key || (page.Texts[i].TableId is Guid cg && goneTables.Contains(cg))) _texts.Add((i, page.Texts[i]));"),
+        })
+        {
+            if (CountOccurrences(undoNorm, needle) != 1)
+                fails.Add($"{tag}:{CountOccurrences(undoNorm, needle)}x");
+        }
+
+        string layerNorm = Regex.Replace(layerModels, @"\s+", " ");
+        if (CountOccurrences(layerNorm, "page.Texts.RemoveAll(t => t.LayerKey == key || (t.TableId is Guid cg && goneTables.Contains(cg)));") != 1)
+            fails.Add("r8-layerRemove:table-cell-sweep-missing");
+        if (CountOccurrences(layerNorm, "public static bool SparedByEraser(ShapeElement shape) => shape.Kind == ShapeKind.Image || shape.Kind == ShapeKind.Table;") != 1)
+            fails.Add("r8-sparedByEraser:tables-not-spared");
+
+        Pin(cutTarget, "r8-cutPlan", "public CutPlan? Plan(NotePage page)",
+            "TableCellSweep.CellsOf(page, new[] { Active })",
+            "var extraCells = TableCellSweep.CellsOf(page, shapes, texts);");
+
+        Pin(canvasSubject, "r8-clonePaste", "public static (List<ShapeElement> Shapes, List<TextElement> Texts) ClonePaste(",
+            "if (t.TableId is Guid g && map.TryGetValue(g, out var nid)) { c = t.Clone(); c.TableId = nid; }");
+
+        return fails;
+    }
+
     public static List<string> Failures(string inkSurface, out int methods, out int statements)
     {
         methods = Wiring.Length;

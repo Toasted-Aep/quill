@@ -1563,11 +1563,21 @@ public sealed class InkSurface : UserControl
         // lock; the waste bin greys instead, so the refusal is visible before it
         // is attempted rather than after.
         if (_page == null || AnyLocked) return false;
-        if (_activeShape != null)
+        // owner ruling 2026-12-20 (TODO 8.46): DELETE FOLLOWS THE SELECTION - the same subject the copy and the
+        // cut use (CanvasSubject.Of). The active shape is the subject only when nothing is multi-selected, so a
+        // table clicked and then "Select this row" clears the row's cells and never removes the table.
+        if (!HasMultiSelection && _activeShape != null)
         {
             int idx = _page.Shapes.IndexOf(_activeShape);
-            PushAction(new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, _activeShape) }), _page);
+            if (idx < 0) return false;
+            // a whole table takes its cells with it (8.47): the live boxes are flushed first and torn down
+            // after, and a failed flush stops here (nothing is removed)
+            bool wholeTable = _activeShape.Kind == ShapeKind.Table;
+            if (wholeTable && !FlushAndDisarmTexts()) return false;
+            var removeActive = new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, _activeShape) });
+            PushAction(removeActive, _page);
             _activeShape = null;
+            if (wholeTable) RebuildTextLayer();
             _canvas.Invalidate();
             ContentChanged?.Invoke();
             return true;
@@ -1582,6 +1592,7 @@ public sealed class InkSurface : UserControl
         }
         else if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);
+        if (_activeShape != null && !_page.Shapes.Contains(_activeShape)) _activeShape = null;
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();
@@ -3962,9 +3973,9 @@ public sealed class InkSurface : UserControl
         // via LayerPick.Topmost) already refuses on. So the preview and the
         // erase agree. Paint is not layered (58.2) and is rubbed as before.
         var plan = CurrentDrawPlan(_page);
-        // shapes are erased whole in either mode — but images and padlocked tables
-        // are never erased (move/delete them with the selection tools instead;
-        // owner ruling 2026-11-24, exception to CONCEPTS-REF 58.11.5)
+        // shapes are erased whole in either mode — but images and tables are never
+        // erased (move/delete them with the selection tools instead; owner rulings
+        // 2026-11-24 and 2026-12-22, exception to CONCEPTS-REF 58.11.5)
         for (int i = _page.Shapes.Count - 1; i >= 0; i--)
         {
             var sh = _page.Shapes[i];
@@ -5873,7 +5884,7 @@ public sealed class InkSurface : UserControl
         if (!HasMultiSelection && _activeShape == null) return false;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
-        var held = _lastCopied.Copy();
+        var held = _lastCopied.Copy(_page?.Texts);   // a whole table is copied with its cells (TODO 8.47)
         if (held == null) return false;
         _clipStrokes = held.Strokes;
         _clipShapes = held.Shapes;
@@ -6085,10 +6096,11 @@ public sealed class InkSurface : UserControl
             foreach (var p in c.Points) { p.X += (float)dx; p.Y += (float)dy; }
             return c;
         }).ToList();
-        var nsh = (_clipShapes ?? new()).Select(s => { var c = CloneShape(s); c.X += dx; c.Y += dy; return c; }).ToList();
-        var nt = (_clipTexts ?? new()).Select(t => { var c = CloneText(t); c.X += dx; c.Y += dy; return c; }).ToList();
+        // TODO 8.47: a pasted table comes back WITH its cells, re-linked to the pasted table (CanvasSubject.ClonePaste)
+        var (nsh, nt) = CanvasSubject.ClonePaste(_clipShapes, _clipTexts, dx, dy);
 
         PushAction(new AddMixedAction(ns, nsh, nt), _page);
+        foreach (var sh in nsh) if (sh.Kind == ShapeKind.Table) TableOps.SyncTableCellsToGrid(_page, sh);
 
         _selected.Clear(); _selectedSet.Clear();
         _selShapes.Clear(); _selShapeSet.Clear();

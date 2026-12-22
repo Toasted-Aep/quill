@@ -419,8 +419,10 @@ public static class PageLayers
         if (mode == LayerRemoval.DeleteContent)
         {
             page.Strokes.RemoveAll(s => s.LayerKey == key);
+            // a table's cells go with the table even when a cell carries another layer key (TODO 8.47)
+            var goneTables = new HashSet<Guid>(page.Shapes.Where(s => s.LayerKey == key && s.Kind == ShapeKind.Table).Select(s => s.Id));
             page.Shapes.RemoveAll(s => s.LayerKey == key);
-            page.Texts.RemoveAll(t => t.LayerKey == key);
+            page.Texts.RemoveAll(t => t.LayerKey == key || (t.TableId is Guid cg && goneTables.Contains(cg)));
         }
         else
         {
@@ -977,11 +979,11 @@ public static class LayerPick
     /// </summary>
     public static bool Erasable(DrawPlan plan, int layerKey) => plan.IsDrawn(layerKey);
 
-    /// <summary>Owner ruling 2026-11-24 (exception to CONCEPTS-REF 58.11.5):
-    /// the eraser spares pictures and padlocked tables. Unlocked tables and all
-    /// other drawn shapes (and ink over a padlocked table) are still erased.</summary>
+    /// <summary>Owner rulings 2026-11-24 and 2026-12-22 (exception to CONCEPTS-REF 58.11.5):
+    /// the eraser never erases pictures or tables (locked or unlocked). All other drawn shapes
+    /// (and ink inside or over a table) are still erased.</summary>
     public static bool SparedByEraser(ShapeElement shape)
-        => shape.Kind == ShapeKind.Image || (shape.Kind == ShapeKind.Table && shape.Locked);
+        => shape.Kind == ShapeKind.Image || shape.Kind == ShapeKind.Table;
 }
 
 /// <summary>

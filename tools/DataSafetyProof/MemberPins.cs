@@ -1444,11 +1444,21 @@ internal static class MemberPins
         // lock; the waste bin greys instead, so the refusal is visible before it
         // is attempted rather than after.
         if (_page == null || AnyLocked) return false;
-        if (_activeShape != null)
+        // owner ruling 2026-12-20 (TODO 8.46): DELETE FOLLOWS THE SELECTION - the same subject the copy and the
+        // cut use (CanvasSubject.Of). The active shape is the subject only when nothing is multi-selected, so a
+        // table clicked and then "Select this row" clears the row's cells and never removes the table.
+        if (!HasMultiSelection && _activeShape != null)
         {
             int idx = _page.Shapes.IndexOf(_activeShape);
-            PushAction(new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, _activeShape) }), _page);
+            if (idx < 0) return false;
+            // a whole table takes its cells with it (8.47): the live boxes are flushed first and torn down
+            // after, and a failed flush stops here (nothing is removed)
+            bool wholeTable = _activeShape.Kind == ShapeKind.Table;
+            if (wholeTable && !FlushAndDisarmTexts()) return false;
+            var removeActive = new RemoveShapesAction(new List<(int, ShapeElement)> { (idx, _activeShape) });
+            PushAction(removeActive, _page);
             _activeShape = null;
+            if (wholeTable) RebuildTextLayer();
             _canvas.Invalidate();
             ContentChanged?.Invoke();
             return true;
@@ -1463,6 +1473,7 @@ internal static class MemberPins
         }
         else if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         PushAction(TableOps.BuildDeleteOrClearSelectionAction(strokes, shapes, texts), _page);
+        if (_activeShape != null && !_page.Shapes.Contains(_activeShape)) _activeShape = null;
         ClearSelection();
         RebuildTextLayer();
         ContentChanged?.Invoke();
@@ -1479,7 +1490,7 @@ internal static class MemberPins
         if (!HasMultiSelection && _activeShape == null) return false;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
-        var held = _lastCopied.Copy();
+        var held = _lastCopied.Copy(_page?.Texts);   // a whole table is copied with its cells (TODO 8.47)
         if (held == null) return false;
         _clipStrokes = held.Strokes;
         _clipShapes = held.Shapes;
