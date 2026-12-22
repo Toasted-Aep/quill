@@ -237,10 +237,6 @@ public class RemoveShapesAction : IPageAction
     // the cells that went with the tables; Do finds them again each time, so a Redo takes exactly what is there
     private List<(int Index, TextElement Cell)> _cells = new();
     public RemoveShapesAction(List<(int, ShapeElement)> items) => _items = items;
-    /// <summary>For a caller that already took the shapes AND their cells off the page (the eraser, which
-    /// pushes with alreadyDone): <paramref name="cellsAlreadyRemoved"/> are what Undo must put back.</summary>
-    public RemoveShapesAction(List<(int, ShapeElement)> items, List<(int, TextElement)> cellsAlreadyRemoved)
-    { _items = items; _cells = cellsAlreadyRemoved.Select(c => (c.Item1, c.Item2)).ToList(); }
     public string Description => "Delete shape";
     public void Do(NotePage page)
     {
@@ -435,28 +431,42 @@ public class RemoveMixedAction : IPageAction
     private readonly List<PenStroke> _strokes;
     private readonly List<ShapeElement> _shapes;
     private readonly List<TextElement> _texts;
+    // pre-removal indices captured in Do so Undo restores strokes, shapes, selected texts and swept table cells in exact z-order
+    private List<(int Index, PenStroke Item)> _removedStrokes = new();
+    private List<(int Index, ShapeElement Item)> _removedShapes = new();
+    private List<(int Index, TextElement Cell)> _removedTexts = new();
     public RemoveMixedAction(List<PenStroke> strokes, List<ShapeElement> shapes, List<TextElement> texts)
     {
         _strokes = strokes; _shapes = shapes; _texts = texts;
     }
     public string Description => "Delete selection";
     // a table among the shapes takes ALL its cells with it (owner ruling 2026-12-20, TODO 8.47), selected or not
-    private List<(int Index, TextElement Cell)> _extraCells = new();
     public bool TouchesText => _texts.Count > 0 || TableCellSweep.HasTable(_shapes);
     public void Do(NotePage page)
     {
-        _extraCells = TableCellSweep.CellsOf(page, _shapes, _texts);
-        foreach (var s in _strokes) page.Strokes.Remove(s);
-        foreach (var s in _shapes) page.Shapes.Remove(s);
-        foreach (var t in _texts) page.Texts.Remove(t);
-        foreach (var (_, c) in _extraCells) page.Texts.Remove(c);
+        _removedStrokes.Clear();
+        _removedShapes.Clear();
+        _removedTexts.Clear();
+        var strokeSet = new HashSet<PenStroke>(_strokes);
+        var shapeSet = new HashSet<ShapeElement>(_shapes);
+        var textSet = new HashSet<TextElement>(_texts);
+        var extraCells = TableCellSweep.CellsOf(page, _shapes, _texts);
+        foreach (var (_, c) in extraCells) textSet.Add(c);
+        for (int i = 0; i < page.Strokes.Count; i++)
+            if (strokeSet.Contains(page.Strokes[i])) _removedStrokes.Add((i, page.Strokes[i]));
+        for (int i = 0; i < page.Shapes.Count; i++)
+            if (shapeSet.Contains(page.Shapes[i])) _removedShapes.Add((i, page.Shapes[i]));
+        for (int i = 0; i < page.Texts.Count; i++)
+            if (textSet.Contains(page.Texts[i])) _removedTexts.Add((i, page.Texts[i]));
+        foreach (var (_, s) in _removedStrokes) page.Strokes.Remove(s);
+        foreach (var (_, s) in _removedShapes) page.Shapes.Remove(s);
+        foreach (var (_, t) in _removedTexts) page.Texts.Remove(t);
     }
     public void Undo(NotePage page)
     {
-        page.Strokes.AddRange(_strokes);
-        page.Shapes.AddRange(_shapes);
-        page.Texts.AddRange(_texts);
-        TableCellSweep.Restore(page, _extraCells);
+        foreach (var (idx, s) in _removedStrokes) page.Strokes.Insert(Math.Clamp(idx, 0, page.Strokes.Count), s);
+        foreach (var (idx, s) in _removedShapes) page.Shapes.Insert(Math.Clamp(idx, 0, page.Shapes.Count), s);
+        TableCellSweep.Restore(page, _removedTexts);
     }
     public Rect? AffectedBounds(NotePage page) => ActionBounds.Union(
         ActionBounds.Of(_strokes),

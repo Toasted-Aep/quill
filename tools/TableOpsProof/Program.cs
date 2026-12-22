@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
+using Quill.Helpers;
 using Quill.Models;
 using Quill.Services;
 using TableOpsSourceCheck;
@@ -1759,20 +1761,22 @@ internal static class Program
                 propFails.Count == 0 && mwFails.Count == 0, string.Join("; ", propFails.Concat(mwFails)));
         }
 
-        // ---------------- 9d: Eraser ruling (2026-11-24) — eraser spares padlocked tables, erases unlocked tables and other locked shapes ----------------
+        // ---------------- 9d: Eraser rulings (2026-11-24 and 2026-12-22) — eraser never erases tables (locked or unlocked) or images; other shapes remain erasable ----------------
         {
             var lockedTable = new ShapeElement { Kind = ShapeKind.Table, Locked = true };
             var unlockedTable = new ShapeElement { Kind = ShapeKind.Table, Locked = false };
             var imgUnlocked = new ShapeElement { Kind = ShapeKind.Image, Locked = false };
             var imgLocked = new ShapeElement { Kind = ShapeKind.Image, Locked = true };
             var lockedRect = new ShapeElement { Kind = ShapeKind.Rect, Locked = true };
-            Check("[9d] Eraser ruling: LayerPick.SparedByEraser spares padlocked tables and images, while unlocked tables and other locked shapes remain erasable",
+            var unlockedRect = new ShapeElement { Kind = ShapeKind.Rect, Locked = false };
+            Check("[9d] Eraser ruling (2026-12-22): LayerPick.SparedByEraser spares all tables (locked and unlocked) and images, while other shapes remain erasable",
                 LayerPick.SparedByEraser(lockedTable) &&
-                !LayerPick.SparedByEraser(unlockedTable) &&
+                LayerPick.SparedByEraser(unlockedTable) &&
                 LayerPick.SparedByEraser(imgUnlocked) &&
                 LayerPick.SparedByEraser(imgLocked) &&
-                !LayerPick.SparedByEraser(lockedRect),
-                $"lt={LayerPick.SparedByEraser(lockedTable)} ut={LayerPick.SparedByEraser(unlockedTable)} lr={LayerPick.SparedByEraser(lockedRect)}");
+                !LayerPick.SparedByEraser(lockedRect) &&
+                !LayerPick.SparedByEraser(unlockedRect),
+                $"lt={LayerPick.SparedByEraser(lockedTable)} ut={LayerPick.SparedByEraser(unlockedTable)} lr={LayerPick.SparedByEraser(lockedRect)} ur={LayerPick.SparedByEraser(unlockedRect)}");
         }
 
         // ---------------- 9e: Soft line break ruling (2026-11-24) — typing after trailing \line lands AFTER \line ----------------
@@ -2291,26 +2295,7 @@ internal static class Program
             undo.Undo(page);
             bool mixedU2 = PageSnap(page) == snap0;
 
-            // Path 3: Eraser (alreadyDone: true with RemoveShapesAction(shapes, cellsAlreadyRemoved))
-            var sweptCells = TableCellSweep.CellsOf(page, new[] { table });
-            int eIdx = page.Shapes.IndexOf(table);
-            page.Shapes.RemoveAt(eIdx);
-            foreach (var (_, c) in sweptCells) page.Texts.Remove(c);
-            var eraseAct = new RemoveShapesAction(new List<(int, ShapeElement)> { (eIdx, table) }, sweptCells);
-            undo.Push(eraseAct, page, alreadyDone: true);
-            bool eraseDel = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox) && eraseAct.TouchesText;
-            undo.Undo(page);
-            bool eraseU1 = PageSnap(page) == snap0;
-            undo.Redo(page);
-            bool eraseR1 = page.Shapes.Count == 0 && page.Texts.Count == 1;
-            undo.Undo(page);
-            bool eraseU2 = PageSnap(page) == snap0;
-            undo.Redo(page);
-            bool eraseR2 = page.Shapes.Count == 0 && page.Texts.Count == 1;
-            undo.Undo(page);
-            bool eraseU3 = PageSnap(page) == snap0;
-
-            // Path 4: Deleting the table's layer (RemoveLayerAction), even with a cell carrying another layer key
+            // Path 3: Deleting the table's layer (RemoveLayerAction), even with a cell carrying another layer key
             var layer2 = PageLayers.Add(page, "Tables");
             table.LayerKey = layer2.Key;
             for (int i = 0; i < cells.Count; i++)
@@ -2327,12 +2312,11 @@ internal static class Program
             undo.Undo(page);
             bool layerU2 = PageSnap(page) == snapLayer;
 
-            Check("[12a] Ruling 1 (8.47): active Delete, lassoed table Delete, Eraser, and Layer Delete each remove table + all cells in ONE Undo step and restore byte-identical across Undo/Redo twice",
+            Check("[12a] Ruling 1 (8.47): active Delete, lassoed table Delete, and Layer Delete each remove table + all cells in ONE Undo step and restore byte-identical across Undo/Redo twice",
                 touchesText && deletedAll && u1 && r1 && u2 && r2 && u3 &&
                 mixedTouches && mixedDel && mixedU1 && mixedR1 && mixedU2 &&
-                eraseDel && eraseU1 && eraseR1 && eraseU2 && eraseR2 && eraseU3 &&
                 layerDel && layerU1 && layerR1 && layerU2,
-                $"active=({touchesText},{deletedAll},{u1},{r1},{u2},{r2},{u3}) mixed=({mixedTouches},{mixedDel},{mixedU1},{mixedR1},{mixedU2}) erase=({eraseDel},{eraseU1},{eraseR1},{eraseU2},{eraseR2},{eraseU3}) layer=({layerDel},{layerU1},{layerR1},{layerU2})");
+                $"active=({touchesText},{deletedAll},{u1},{r1},{u2},{r2},{u3}) mixed=({mixedTouches},{mixedDel},{mixedU1},{mixedR1},{mixedU2}) layer=({layerDel},{layerU1},{layerR1},{layerU2})");
         }
 
         // 12b: Cut whole table & Paste (and double-Paste), bringing back frame + all cells with text, formatting and row heights
@@ -2456,7 +2440,7 @@ internal static class Program
                 $"activeNull={activePlan == null} lassoNull={lassoPlan == null} rowNull={rowPlan == null} cellLocked={anyCellLocked} eraserSpares={eraserSpares}");
         }
 
-        // 12e: SourceCheck wiring pins for Rulings 1 & 2
+        // 12e: SourceCheck wiring pins for Rulings 2026-12-20 & 2026-12-22
         {
             string root = FindRepoRoot();
             string inkSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Controls", "InkSurface.cs"));
@@ -2465,8 +2449,263 @@ internal static class Program
             string cutSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Models", "CutTarget.cs"));
             string subjSrc = File.ReadAllText(Path.Combine(root, "src", "Quill", "Models", "CanvasSubject.cs"));
             var r8Fails = TableOpsSourceCheck.SourceCheck.Round8TableDeleteWiringFailures(inkSrc, undoSrc, layerSrc, cutSrc, subjSrc);
-            Check("[12e] Owner rulings 2026-12-20 SourceCheck pins (DeleteSelection order + whole-table flush/rebuild, CopySelection/PasteCanvasAt table cells, Eraser flush+cells, UndoRedo/LayerModels/CutTarget cell sweep)",
+            Check("[12e] Owner rulings 2026-12-20 & 2026-12-22 SourceCheck pins (DeleteSelection order + whole-table flush/rebuild, CopySelection/PasteCanvasAt table cells, Eraser skips all tables with no _eraseRemovedCells/flush, UndoRedo/LayerModels/CutTarget cell sweep)",
                 r8Fails.Count == 0, string.Join("; ", r8Fails));
+        }
+
+        // 12f: Owner ruling 2026-12-22 — Eraser never erases tables (every mode & style, over border / inside cell / across whole table),
+        // still erases ink it crosses, Undo restores only the ink, and non-table shapes keep main's behaviour
+        {
+            static float DistToRectOutline(ShapeElement s, Vector2 p)
+            {
+                var c1 = new Vector2((float)s.X, (float)s.Y);
+                var c2 = new Vector2((float)(s.X + s.W), (float)s.Y);
+                var c3 = new Vector2((float)(s.X + s.W), (float)(s.Y + s.H));
+                var c4 = new Vector2((float)s.X, (float)(s.Y + s.H));
+                return Math.Min(Math.Min(GeometryUtil.DistToSegment(p, c1, c2), GeometryUtil.DistToSegment(p, c2, c3)),
+                                Math.Min(GeometryUtil.DistToSegment(p, c3, c4), GeometryUtil.DistToSegment(p, c4, c1)));
+            }
+
+            static PenStroke MakeVerticalStroke(float x, float yCenter)
+            {
+                var pts = new List<StrokePoint>();
+                for (int k = 0; k < 6; k++) pts.Add(new StrokePoint(x, yCenter + (k - 2.5f) * 10f, 0.7f));
+                return new PenStroke { Points = pts, Size = 2.5f };
+            }
+
+            static IPageAction? RunEraseGesture(NotePage page, UndoRedoManager undo, EraserMode mode, EraserStyle style, float radius, params (Vector2 From, Vector2 To)[] segs)
+            {
+                var plan = DrawPlan.For(page);
+                var remStrokes = new List<(int, PenStroke)>();
+                var remShapes = new List<(int, ShapeElement)>();
+                var fragsSet = new HashSet<PenStroke>();
+
+                foreach (var (from, to) in segs)
+                {
+                    for (int i = page.Shapes.Count - 1; i >= 0; i--)
+                    {
+                        var sh = page.Shapes[i];
+                        if (LayerPick.SparedByEraser(sh)) continue;
+                        if (sh.Kind == ShapeKind.Image) continue;
+                        if (!LayerPick.Erasable(plan, sh.LayerKey)) continue;
+                        float tolS = sh.Size + 8f;
+                        if (DistToRectOutline(sh, from) <= tolS || DistToRectOutline(sh, to) <= tolS)
+                        {
+                            remShapes.Add((i, sh));
+                            page.Shapes.RemoveAt(i);
+                        }
+                    }
+
+                    if (mode == EraserMode.Object)
+                    {
+                        for (int i = page.Strokes.Count - 1; i >= 0; i--)
+                        {
+                            var s = page.Strokes[i];
+                            if (!LayerPick.Erasable(plan, s.LayerKey)) continue;
+                            float tol = s.Size + 6f;
+                            if (s.Points.Any(p => GeometryUtil.DistToSegment(new Vector2(p.X, p.Y), from, to) <= tol))
+                            {
+                                remStrokes.Add((i, s));
+                                page.Strokes.RemoveAt(i);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int i = page.Strokes.Count - 1; i >= 0; i--)
+                        {
+                            var s = page.Strokes[i];
+                            if (!LayerPick.Erasable(plan, s.LayerKey)) continue;
+                            if (!s.Points.Any(p => GeometryUtil.DistToSegment(new Vector2(p.X, p.Y), from, to) <= radius)) continue;
+                            var frags = StrokeFragmenter.Split(s, style, from, to, radius);
+                            if (frags == null) continue;
+                            page.Strokes.RemoveAt(i);
+                            if (!fragsSet.Remove(s)) remStrokes.Add((i, s));
+                            int ins = i;
+                            foreach (var f in frags)
+                            {
+                                page.Strokes.Insert(ins++, f);
+                                fragsSet.Add(f);
+                            }
+                        }
+                    }
+                }
+
+                var acts = new List<IPageAction>();
+                if (remStrokes.Count > 0)
+                {
+                    if (mode == EraserMode.Object) acts.Add(new RemoveStrokesAction(remStrokes));
+                    else acts.Add(new ReplaceStrokesAction(remStrokes, fragsSet.Where(f => page.Strokes.Contains(f)).ToList()));
+                }
+                if (remShapes.Count > 0) acts.Add(new RemoveShapesAction(remShapes));
+                IPageAction? pushed = acts.Count == 1 ? acts[0] : acts.Count > 1 ? new CompositeAction(acts, "Erase") : null;
+                if (pushed != null) undo.Push(pushed, page, alreadyDone: true);
+                return pushed;
+            }
+
+            var combos = new (string Label, EraserMode Mode, EraserStyle Style)[]
+            {
+                ("Object", EraserMode.Object, EraserStyle.HardMask),
+                ("Point/Hard", EraserMode.Point, EraserStyle.HardMask),
+                ("Point/Soft", EraserMode.Point, EraserStyle.SoftMask),
+                ("Point/Slice", EraserMode.Point, EraserStyle.Slice),
+                ("Point/Nudge", EraserMode.Point, EraserStyle.Nudge),
+            };
+
+            var failures = new List<string>();
+            int checkedCases = 0;
+
+            foreach (bool locked in new[] { false, true })
+            foreach (var (label, mode, style) in combos)
+            {
+                // Three paths: (1) over outer border, (2) inside a cell, (3) across the whole table
+                var (page0, table0, _, _, _) = BuildRichTablePage();
+                float tx = (float)table0.X, ty = (float)table0.Y, tw = (float)table0.W, th = (float)table0.H;
+                var paths = new (string PathName, (Vector2 From, Vector2 To)[] Segs, Vector2 InkAt)[]
+                {
+                    ("border", new[] { (new Vector2(tx + 10f, ty), new Vector2(tx + 80f, ty)) }, new Vector2(tx + 45f, ty)),
+                    ("cell", new[] { (new Vector2(tx + 25f, ty + 26f), new Vector2(tx + 95f, ty + 26f)) }, new Vector2(tx + 60f, ty + 26f)),
+                    ("whole", new[]
+                    {
+                        (new Vector2(tx - 20f, ty + th * 0.5f), new Vector2(tx, ty + th * 0.5f)),
+                        (new Vector2(tx, ty + th * 0.5f), new Vector2(tx + tw, ty + th * 0.5f)),
+                        (new Vector2(tx + tw, ty + th * 0.5f), new Vector2(tx + tw + 20f, ty + th * 0.5f)),
+                    }, new Vector2(tx + tw * 0.5f, ty + th * 0.5f)),
+                };
+
+                foreach (var (pathName, segs, inkAt) in paths)
+                {
+                    var (page, table, cells, freeBox, _) = BuildRichTablePage();
+                    table.Locked = locked;
+                    var ink = MakeVerticalStroke(inkAt.X, inkAt.Y);
+                    page.Strokes.Add(ink);
+                    string snapBefore = PageSnap(page);
+                    var cellRtfsBefore = cells.Select(c => c.Rtf).ToArray();
+                    var undo = new UndoRedoManager();
+
+                    var act = RunEraseGesture(page, undo, mode, style, 12f, segs);
+                    checkedCases++;
+
+                    bool tableIntact = page.Shapes.Count == 1 && ReferenceEquals(page.Shapes[0], table) &&
+                                       page.Texts.Count == cells.Count + 1 &&
+                                       cells.All(c => page.Texts.Contains(c)) &&
+                                       cells.Select(c => c.Rtf).SequenceEqual(cellRtfsBefore) &&
+                                       ReferenceEquals(page.Texts[0], freeBox);
+                    bool inkAffected = !page.Strokes.Contains(ink);
+                    bool actInkOnly = act != null && !act.TouchesText &&
+                                      (mode == EraserMode.Object ? act is RemoveStrokesAction : act is ReplaceStrokesAction);
+
+                    undo.Undo(page);
+                    bool undoRestoredOnlyInk = PageSnap(page) == snapBefore && page.Strokes.Contains(ink) &&
+                                               page.Shapes.Count == 1 && ReferenceEquals(page.Shapes[0], table);
+                    undo.Redo(page);
+                    bool redoInkOnly = !page.Strokes.Contains(ink) && page.Shapes.Count == 1 && ReferenceEquals(page.Shapes[0], table);
+                    undo.Undo(page);
+                    bool undo2Ok = PageSnap(page) == snapBefore;
+
+                    if (!(tableIntact && inkAffected && actInkOnly && undoRestoredOnlyInk && redoInkOnly && undo2Ok))
+                        failures.Add($"{(locked ? "locked" : "unlocked")}/{label}/{pathName}: intact={tableIntact} ink={inkAffected} act={actInkOnly} u1={undoRestoredOnlyInk} r1={redoInkOnly} u2={undo2Ok}");
+                }
+            }
+
+            // Other shapes (non-table Rect) still erase as on main
+            var (pageOther, tableOther, _, _, _) = BuildRichTablePage();
+            var rect = new ShapeElement { Kind = ShapeKind.Rect, X = 600, Y = 100, W = 100, H = 80, Size = 2 };
+            pageOther.Shapes.Add(rect);
+            string snapOther = PageSnap(pageOther);
+            var undoOther = new UndoRedoManager();
+            var rectAct = RunEraseGesture(pageOther, undoOther, EraserMode.Point, EraserStyle.HardMask, 12f,
+                (new Vector2(610, 100), new Vector2(650, 100)));
+            bool otherErased = rectAct is RemoveShapesAction && !pageOther.Shapes.Contains(rect) && pageOther.Shapes.Contains(tableOther);
+            undoOther.Undo(pageOther);
+            bool otherRestored = PageSnap(pageOther) == snapOther;
+            if (!otherErased || !otherRestored) failures.Add($"other-rect: erased={otherErased} restored={otherRestored}");
+
+            Check($"[12f] Ruling 2026-12-22: Eraser spares tables across all {checkedCases} cases (Object + Point Hard/Soft/Slice/Nudge; border, cell, whole; unlocked & locked), still erases ink, Undo restores only ink, and non-table shapes keep main's behaviour",
+                failures.Count == 0, failures.Count == 0 ? $"{checkedCases} cases + non-table rect" : string.Join("; ", failures.Take(5)));
+        }
+
+        // 12g: Review 141 z-order fix — RemoveMixedAction and RemoveLayerAction preserve exact page.Texts/page.Shapes z-order
+        // when lassoing a table + subset of its cells + free box, or two tables interleaved with free text boxes
+        {
+            var page = new NotePage();
+            var rect0 = new ShapeElement { Kind = ShapeKind.Rect, X = 10, Y = 10, W = 40, H = 30 };
+            var t1 = new ShapeElement { Kind = ShapeKind.Table, X = 100, Y = 100, W = 200, H = 90, TRows = 2, TCols = 2,
+                TRowH = new List<double> { 45, 45 }, TColW = new List<double> { 100, 100 } };
+            var rect1 = new ShapeElement { Kind = ShapeKind.Rect, X = 320, Y = 100, W = 40, H = 30 };
+            var t2 = new ShapeElement { Kind = ShapeKind.Table, X = 400, Y = 100, W = 200, H = 90, TRows = 2, TCols = 2,
+                TRowH = new List<double> { 45, 45 }, TColW = new List<double> { 100, 100 } };
+            page.Shapes.AddRange(new[] { rect0, t1, rect1, t2 });
+
+            var t1Cells = new List<TextElement>();
+            for (int r = 0; r < 2; r++)
+                for (int c = 0; c < 2; c++)
+                {
+                    var cell = new TextElement { TableId = t1.Id, TableRow = r, TableCol = c, Rtf = TableOps.PlainTextToRtf($"T1_{r}{c}") };
+                    t1Cells.Add(cell);
+                    page.Texts.Add(cell);
+                }
+            // Free box lying geometrically inside T1's bounds and between T1 and T2 in Texts z-order
+            var freeMid = new TextElement { X = 120, Y = 115, Width = 80, Rtf = TableOps.PlainTextToRtf("FreeMidInsideT1") };
+            page.Texts.Add(freeMid);
+
+            var t2Cells = new List<TextElement>();
+            for (int r = 0; r < 2; r++)
+                for (int c = 0; c < 2; c++)
+                {
+                    var cell = new TextElement { TableId = t2.Id, TableRow = r, TableCol = c, Rtf = TableOps.PlainTextToRtf($"T2_{r}{c}") };
+                    t2Cells.Add(cell);
+                    page.Texts.Add(cell);
+                }
+            var freeTop = new TextElement { X = 50, Y = 300, Width = 120, Rtf = TableOps.PlainTextToRtf("FreeTop") };
+            page.Texts.Add(freeTop);
+            string snap0 = PageSnap(page);
+            var undo = new UndoRedoManager();
+
+            // Case 1: Lasso selects T1 + subset of T1's cells (t1Cells[0], t1Cells[1]) + freeTop (NOT T2, NOT freeMid)
+            var act1 = new RemoveMixedAction(new List<PenStroke>(), new List<ShapeElement> { t1 },
+                new List<TextElement> { t1Cells[0], t1Cells[1], freeTop });
+            undo.Push(act1, page);
+            bool c1Del = !page.Shapes.Contains(t1) && page.Shapes.Contains(t2) &&
+                         t1Cells.All(c => !page.Texts.Contains(c)) && !page.Texts.Contains(freeTop) &&
+                         page.Texts.Contains(freeMid) && t2Cells.All(c => page.Texts.Contains(c));
+            undo.Undo(page);
+            bool c1U1 = PageSnap(page) == snap0;
+            undo.Redo(page);
+            bool c1R1 = !page.Shapes.Contains(t1) && page.Texts.Count == 5;
+            undo.Undo(page);
+            bool c1U2 = PageSnap(page) == snap0;
+
+            // Case 2: Lasso selects BOTH tables T1 and T2 + subset t1Cells[0] (freeMid and freeTop stay)
+            var act2 = new RemoveMixedAction(new List<PenStroke>(), new List<ShapeElement> { t1, t2 },
+                new List<TextElement> { t1Cells[0] });
+            undo.Push(act2, page);
+            bool c2Del = page.Shapes.SequenceEqual(new[] { rect0, rect1 }) &&
+                         page.Texts.SequenceEqual(new[] { freeMid, freeTop });
+            undo.Undo(page);
+            bool c2U1 = PageSnap(page) == snap0;
+            undo.Redo(page);
+            bool c2R1 = page.Texts.SequenceEqual(new[] { freeMid, freeTop });
+            undo.Undo(page);
+            bool c2U2 = PageSnap(page) == snap0;
+
+            // Case 3: Layer delete with TWO tables on layer2 (interleaved with base-layer freeMid & freeTop)
+            var layer2 = PageLayers.Add(page, "TwoTables");
+            t1.LayerKey = layer2.Key;
+            t2.LayerKey = layer2.Key;
+            foreach (var c in t1Cells) c.LayerKey = layer2.Key;
+            foreach (var c in t2Cells) c.LayerKey = layer2.Key;
+            t2Cells[3].LayerKey = PageLayers.BaseKey; // drifted cell key
+            string snapLayer = PageSnap(page);
+            undo.Push(new RemoveLayerAction(layer2.Key, LayerRemoval.DeleteContent), page);
+            bool c3Del = page.Shapes.SequenceEqual(new[] { rect0, rect1 }) &&
+                         page.Texts.SequenceEqual(new[] { freeMid, freeTop });
+            undo.Undo(page);
+            bool c3U1 = PageSnap(page) == snapLayer;
+
+            Check("[12g] Review 141 z-order fix: lasso (one table + subset of cells + free box, and two tables) and two-table layer delete spare other tables/free boxes and restore exact page.Shapes & page.Texts z-order on Undo/Redo",
+                c1Del && c1U1 && c1R1 && c1U2 && c2Del && c2U1 && c2R1 && c2U2 && c3Del && c3U1,
+                $"c1=({c1Del},{c1U1},{c1R1},{c1U2}) c2=({c2Del},{c2U1},{c2R1},{c2U2}) c3=({c3Del},{c3U1})");
         }
     }
 

@@ -1,9 +1,11 @@
 // Engine-level proof harness for ag/table-ops. Drives the shipped TableOps,
 // UndoRedo actions, RtfRunParser, TextTrim/TextFlushPolicy, and LibraryStore
 // against the real RichEdit engine (WinUIEdit.dll) hosted in a message-only window.
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.UI.Text;
+using Quill.Helpers;
 using Quill.Models;
 using Quill.Services;
 using WFontWeight = Windows.UI.Text.FontWeight;
@@ -2430,27 +2432,11 @@ internal static class Program
                 $"whole={refuseWhole} row={refuseRow} cutNull={cutPlan == null} eraser={refuseEraser} untouched={untouched}");
         }
 
-        // 5. Eraser and Layer delete remove table + all cells in one Undo step and restore in real WinUIEdit across Undo/Redo twice
+        // 5. Layer delete removes table + all cells in one Undo step and restores byte-identical WinUIEdit cells (incl. post-Undo live edit across Redo + Undo)
         {
             var (page, table, cells, freeBox, s) = BuildStyledTableSurface();
             string rtf00 = cells[0, 0].Rtf;
-            // Eraser path (alreadyDone: true)
-            s.FlushTexts();
-            int eIdx = page.Shapes.IndexOf(table);
-            var swept = TableCellSweep.CellsOf(page, new[] { table });
-            page.Shapes.RemoveAt(eIdx);
-            foreach (var (_, c) in swept) page.Texts.Remove(c);
-            s.Rebuild();
-            s.UndoManager.Push(new RemoveShapesAction(new List<(int, ShapeElement)> { (eIdx, table) }, swept), page, alreadyDone: true);
-            bool erased = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1;
-            s.Undo();
-            bool eu1 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00 && Plain(s.Ui[cells[0, 0].Id]) == "BoldRed";
-            s.Redo();
-            bool er1 = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1;
-            s.Undo();
-            bool eu2 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00;
 
-            // Layer delete path (RemoveLayerAction)
             var layer2 = PageLayers.Add(page, "TableLayer");
             table.LayerKey = layer2.Key;
             foreach (var c in cells) c.LayerKey = layer2.Key;
@@ -2460,14 +2446,158 @@ internal static class Program
             bool layerGone = page.Shapes.Count == 0 && page.Texts.Count == 1 && ReferenceEquals(page.Texts[0], freeBox) && s.Ui.Count == 1;
             s.Undo();
             bool lu1 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00 && Plain(s.Ui[cells[0, 0].Id]) == "BoldRed";
+            // Type a live edit in WinUIEdit after Undo, then Redo and Undo again: post-Undo edit must survive!
+            s.Type(cells[1, 1], " AfterUndo");
             s.Redo();
             bool lr1 = page.Shapes.Count == 0 && page.Texts.Count == 1 && s.Ui.Count == 1;
             s.Undo();
-            bool lu2 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00;
+            bool lu2 = page.Shapes.Contains(table) && page.Texts.Count == 5 && cells[0, 0].Rtf == rtf00 &&
+                       Plain(s.Ui[cells[1, 1].Id]) == "BottomRight AfterUndo";
 
-            Check("[E11.eraser_and_layer_delete] Eraser and Layer delete remove table + cells in one Undo step and restore byte-identical WinUIEdit cells across Undo/Redo twice",
-                erased && eu1 && er1 && eu2 && layerGone && lu1 && lr1 && lu2,
-                $"erase=({erased},{eu1},{er1},{eu2}) layer=({layerGone},{lu1},{lr1},{lu2})");
+            Check("[E11.layer_delete] Layer delete removes table + cells in one Undo step and restores byte-identical WinUIEdit cells across Undo/Redo twice (including post-Undo live typing)",
+                layerGone && lu1 && lr1 && lu2,
+                $"layer=({layerGone},{lu1},{lr1},{lu2})");
+        }
+
+        // 6. Owner ruling 2026-12-22: Eraser never erases tables (every mode & style; over border, inside cell, across whole table),
+        // still erases ink it crosses, Undo restores only ink, and WinUIEdit cells remain intact & typable
+        {
+            static float DistToRectOutline(ShapeElement sh, Vector2 p)
+            {
+                var c1 = new Vector2((float)sh.X, (float)sh.Y);
+                var c2 = new Vector2((float)(sh.X + sh.W), (float)sh.Y);
+                var c3 = new Vector2((float)(sh.X + sh.W), (float)(sh.Y + sh.H));
+                var c4 = new Vector2((float)sh.X, (float)(sh.Y + sh.H));
+                return Math.Min(Math.Min(GeometryUtil.DistToSegment(p, c1, c2), GeometryUtil.DistToSegment(p, c2, c3)),
+                                Math.Min(GeometryUtil.DistToSegment(p, c3, c4), GeometryUtil.DistToSegment(p, c4, c1)));
+            }
+
+            static PenStroke MakeVerticalStroke(float x, float yCenter)
+            {
+                var pts = new List<StrokePoint>();
+                for (int k = 0; k < 6; k++) pts.Add(new StrokePoint(x, yCenter + (k - 2.5f) * 10f, 0.7f));
+                return new PenStroke { Points = pts, Size = 2.5f };
+            }
+
+            static IPageAction? RunErase(Surface s, EraserMode mode, EraserStyle style, float radius, params (Vector2 From, Vector2 To)[] segs)
+            {
+                var page = s.Page;
+                var plan = DrawPlan.For(page);
+                var remStrokes = new List<(int, PenStroke)>();
+                var remShapes = new List<(int, ShapeElement)>();
+                var fragsSet = new HashSet<PenStroke>();
+                foreach (var (from, to) in segs)
+                {
+                    for (int i = page.Shapes.Count - 1; i >= 0; i--)
+                    {
+                        var sh = page.Shapes[i];
+                        if (LayerPick.SparedByEraser(sh)) continue;
+                        if (sh.Kind == ShapeKind.Image) continue;
+                        if (!LayerPick.Erasable(plan, sh.LayerKey)) continue;
+                        float tolS = sh.Size + 8f;
+                        if (DistToRectOutline(sh, from) <= tolS || DistToRectOutline(sh, to) <= tolS)
+                        {
+                            remShapes.Add((i, sh));
+                            page.Shapes.RemoveAt(i);
+                        }
+                    }
+                    if (mode == EraserMode.Object)
+                    {
+                        for (int i = page.Strokes.Count - 1; i >= 0; i--)
+                        {
+                            var st = page.Strokes[i];
+                            if (!LayerPick.Erasable(plan, st.LayerKey)) continue;
+                            float tol = st.Size + 6f;
+                            if (st.Points.Any(p => GeometryUtil.DistToSegment(new Vector2(p.X, p.Y), from, to) <= tol))
+                            {
+                                remStrokes.Add((i, st));
+                                page.Strokes.RemoveAt(i);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int i = page.Strokes.Count - 1; i >= 0; i--)
+                        {
+                            var st = page.Strokes[i];
+                            if (!LayerPick.Erasable(plan, st.LayerKey)) continue;
+                            if (!st.Points.Any(p => GeometryUtil.DistToSegment(new Vector2(p.X, p.Y), from, to) <= radius)) continue;
+                            var frags = StrokeFragmenter.Split(st, style, from, to, radius);
+                            if (frags == null) continue;
+                            page.Strokes.RemoveAt(i);
+                            if (!fragsSet.Remove(st)) remStrokes.Add((i, st));
+                            int ins = i;
+                            foreach (var f in frags) { page.Strokes.Insert(ins++, f); fragsSet.Add(f); }
+                        }
+                    }
+                }
+                var acts = new List<IPageAction>();
+                if (remStrokes.Count > 0)
+                {
+                    if (mode == EraserMode.Object) acts.Add(new RemoveStrokesAction(remStrokes));
+                    else acts.Add(new ReplaceStrokesAction(remStrokes, fragsSet.Where(f => page.Strokes.Contains(f)).ToList()));
+                }
+                if (remShapes.Count > 0) acts.Add(new RemoveShapesAction(remShapes));
+                IPageAction? pushed = acts.Count == 1 ? acts[0] : acts.Count > 1 ? new CompositeAction(acts, "Erase") : null;
+                if (pushed != null) s.UndoManager.Push(pushed, page, alreadyDone: true);
+                return pushed;
+            }
+
+            var combos = new (string Label, EraserMode Mode, EraserStyle Style)[]
+            {
+                ("Object", EraserMode.Object, EraserStyle.HardMask),
+                ("Point/Hard", EraserMode.Point, EraserStyle.HardMask),
+                ("Point/Soft", EraserMode.Point, EraserStyle.SoftMask),
+                ("Point/Slice", EraserMode.Point, EraserStyle.Slice),
+                ("Point/Nudge", EraserMode.Point, EraserStyle.Nudge),
+            };
+            var fails = new List<string>();
+            int cases = 0;
+
+            foreach (var (label, mode, style) in combos)
+            {
+                var (page, table, cells, freeBox, s) = BuildStyledTableSurface();
+                // Add live untyped-to-model edit in WinUIEdit to confirm eraser leaves live WinUIEdit untouched too
+                s.Type(cells[1, 1], " Live");
+                float tx = (float)table.X, ty = (float)table.Y, tw = (float)table.W, th = (float)table.H;
+                var paths = new (string Name, (Vector2 From, Vector2 To)[] Segs, Vector2 InkAt)[]
+                {
+                    ("border", new[] { (new Vector2(tx + 10f, ty), new Vector2(tx + 80f, ty)) }, new Vector2(tx + 45f, ty)),
+                    ("cell", new[] { (new Vector2(tx + 25f, ty + 25f), new Vector2(tx + 95f, ty + 25f)) }, new Vector2(tx + 60f, ty + 25f)),
+                    ("whole", new[]
+                    {
+                        (new Vector2(tx - 20f, ty + th * 0.5f), new Vector2(tx, ty + th * 0.5f)),
+                        (new Vector2(tx, ty + th * 0.5f), new Vector2(tx + tw, ty + th * 0.5f)),
+                        (new Vector2(tx + tw, ty + th * 0.5f), new Vector2(tx + tw + 20f, ty + th * 0.5f)),
+                    }, new Vector2(tx + tw * 0.5f, ty + th * 0.5f)),
+                };
+
+                foreach (var (pathName, segs, inkAt) in paths)
+                {
+                    var ink = MakeVerticalStroke(inkAt.X, inkAt.Y);
+                    page.Strokes.Add(ink);
+                    int strokesBefore = page.Strokes.Count;
+                    var act = RunErase(s, mode, style, 12f, segs);
+                    cases++;
+
+                    bool tableOk = page.Shapes.Count == 1 && ReferenceEquals(page.Shapes[0], table) &&
+                                   page.Texts.Count == 5 && s.Ui.Count == 5 &&
+                                   Plain(s.Ui[cells[0, 0].Id]) == "BoldRed" &&
+                                   Plain(s.Ui[cells[1, 1].Id]) == "BottomRight Live";
+                    bool inkOk = !page.Strokes.Contains(ink) && act != null && !act.TouchesText;
+
+                    s.Undo();
+                    bool undoOk = page.Strokes.Count == strokesBefore && page.Strokes.Contains(ink) &&
+                                  page.Shapes.Count == 1 && ReferenceEquals(page.Shapes[0], table) &&
+                                  Plain(s.Ui[cells[1, 1].Id]) == "BottomRight Live";
+                    if (!(tableOk && inkOk && undoOk))
+                        fails.Add($"{label}/{pathName}: table={tableOk} ink={inkOk} undo={undoOk}");
+                    page.Strokes.Remove(ink);
+                }
+            }
+
+            Check($"[E11.eraser_spares_table] Ruling 2026-12-22: Eraser spares table & live WinUIEdit cells across all {cases} mode/style/path combinations, erases crossed ink, and Undo restores only ink",
+                fails.Count == 0, fails.Count == 0 ? $"{cases} cases" : string.Join("; ", fails.Take(5)));
         }
     }
 }

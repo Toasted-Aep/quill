@@ -464,7 +464,6 @@ public sealed class InkSurface : UserControl
     private Vector2 _shapeStart, _resizeAnchor;
     private (double X, double Y, double W, double H) _shapeOrig;
     private List<(int Index, ShapeElement Shape)> _eraseRemovedShapes = new();
-    private List<(int Index, TextElement Cell)> _eraseRemovedCells = new();   // TODO 8.47: the cells of an erased table
     private readonly CanvasTextFormat _labelFormat = new() { FontSize = 15 };
 
     private bool _rectSelect;
@@ -2112,7 +2111,6 @@ public sealed class InkSurface : UserControl
                 _gestureEraserStyle = EraserStyle;
                 _eraseRemoved = new List<(int, PenStroke)>();
                 _eraseRemovedShapes = new List<(int, ShapeElement)>();
-                _eraseRemovedCells = new List<(int, TextElement)>();
                 _gestureFragments = new HashSet<PenStroke>();
                 // The eraser rubs paint away too (§6.2); arm the per-tile snapshot
                 // only when this page actually has resident paint to cut into.
@@ -3054,10 +3052,8 @@ public sealed class InkSurface : UserControl
                 }
                 if (_eraseRemovedShapes.Count > 0)
                 {
-                    // the cells of an erased table are in the same action: one Undo brings frame and cells back (TODO 8.47)
-                    eraseActs.Add(new RemoveShapesAction(_eraseRemovedShapes, _eraseRemovedCells.Select(c => (c.Index, c.Cell)).ToList()));
+                    eraseActs.Add(new RemoveShapesAction(_eraseRemovedShapes));
                     _eraseRemovedShapes = new List<(int, ShapeElement)>();
-                    _eraseRemovedCells = new List<(int Index, TextElement Cell)>();
                 }
                 var paintErase = BuildPaintEraseAction();
                 if (paintErase != null) eraseActs.Add(paintErase);
@@ -3962,9 +3958,9 @@ public sealed class InkSurface : UserControl
         // via LayerPick.Topmost) already refuses on. So the preview and the
         // erase agree. Paint is not layered (58.2) and is rubbed as before.
         var plan = CurrentDrawPlan(_page);
-        // shapes are erased whole in either mode — but images and padlocked tables
-        // are never erased (move/delete them with the selection tools instead;
-        // owner ruling 2026-11-24, exception to CONCEPTS-REF 58.11.5)
+        // shapes are erased whole in either mode — but images and tables are never
+        // erased (move/delete them with the selection tools instead; owner rulings
+        // 2026-11-24 and 2026-12-22, exception to CONCEPTS-REF 58.11.5)
         for (int i = _page.Shapes.Count - 1; i >= 0; i--)
         {
             var sh = _page.Shapes[i];
@@ -3975,22 +3971,8 @@ public sealed class InkSurface : UserControl
             float tolS = sh.Size + 8f;
             if (DistToShapeOutline(sh, from) <= tolS || DistToShapeOutline(sh, to) <= tolS)
             {
-                // a table takes its cells with it (TODO 8.47). Its live text boxes are flushed first so what the
-                // user typed is in the cells Undo brings back; a flush that fails spares the table.
-                List<(int Index, TextElement Cell)>? tableCells = null;
-                if (sh.Kind == ShapeKind.Table)
-                {
-                    if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) continue;
-                    tableCells = TableCellSweep.CellsOf(_page, new[] { sh });
-                }
                 _eraseRemovedShapes.Add((i, sh));
                 RemoveShapeAt(i);
-                if (tableCells != null)
-                {
-                    foreach (var (_, cell) in tableCells) { _page.Texts.Remove(cell); _selTexts.Remove(cell); _textMoveOrig.Remove(cell); }
-                    _eraseRemovedCells.AddRange(tableCells);
-                    RebuildTextLayer();
-                }
                 if (_activeShape == sh) _activeShape = null;
             }
         }

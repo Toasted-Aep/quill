@@ -3498,9 +3498,8 @@ Run("pins", () =>
           ink.Contains("public void FlushTexts(bool releasing)") &&
           ink.Contains("() => FlushTexts(releasing),"));
     Check("pin 20.10 (round 4a / R3_A09-A17): InkSurface.cs uses exact negated ShouldProceed + return guards with stopOnFail: true on every in-page mutating caller (including DeleteCutTarget, FlushAndDisarmTexts, Undo/Redo/Fill/Border callbacks, divider double-tap, table layout drags, padlock toggles, and InsertImage/UpdateEquationImage), BuildVectorPageAsync, RebuildTextLayer, and TryFlushForExport, leaving exactly 5 bare FlushTextsGuarded() calls",
-          CountOccurrences(ink, "FlushTextsGuarded(") == 43 &&
+          CountOccurrences(ink, "FlushTextsGuarded(") == 42 &&
           CountOccurrences(ink, "private bool FlushTextsGuarded(bool releasing = false, bool notify = true, bool stopOnFail = false)") == 1 &&
-          CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) continue;") == 1 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) { LastCutStoppedByFlush = true; return false; }") == 1 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;") == 14 &&
           CountOccurrences(ink, "if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return false;") == 5 &&
