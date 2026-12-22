@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Quill.Models;
@@ -1215,7 +1217,7 @@ public static class LibraryStore
     /// <summary>The failure path of <see cref="Save"/>: log why, repair every
     /// non-finite number in the whole model, serialise again. Returns false (with
     /// WriteError set) only if the model STILL cannot be serialised.</summary>
-    private static bool RecoverFromSerializeFailure(Library lib, Exception ex, List<string> repairs, out string json)
+    private static bool RecoverFromSerializeFailure(Library lib, Exception ex, List<string> repairs, out SaveBytes json)
     {
         LogProblem($"library save: the library could not be serialised ({ex.GetType().Name}: {ex.Message}); " +
                    "repairing non-finite numbers and trying again");
@@ -1224,7 +1226,7 @@ public static class LibraryStore
         PersistSettings(lib);
         try
         {
-            json = JsonSerializer.Serialize(lib, Opts);
+            json = SerializeForSave(lib);
             _serializeError = null;
             return true;
         }
@@ -1234,7 +1236,7 @@ public static class LibraryStore
                        "Nothing was written; library.json keeps its last good content.");
             _serializeError = "Quill could not save your notes: they contain data that cannot be written " +
                               $"({ex2.Message}). Nothing new has reached library.json; see crash.log.";
-            json = "";
+            json = null!;
             return false;
         }
     }
@@ -1443,9 +1445,11 @@ public static class LibraryStore
         var repairs = RepairCheap(lib);
         PersistSettings(lib);
         // Serialise on the caller's (UI) thread so the model can't mutate
-        // mid-write, then push the actual file IO to a worker (#52).
-        string json;
-        try { json = JsonSerializer.Serialize(lib, Opts); _serializeError = null; }
+        // mid-write, then push the actual file IO to a worker (#52). Straight to
+        // pooled UTF-8 chunks (speed round 2, step 4, F7a) so a 51 MB save no
+        // longer allocates a ~102 MB LOH UTF-16 string and re-encodes it on disk.
+        SaveBytes json;
+        try { json = SerializeForSave(lib); _serializeError = null; }
         catch (Exception ex)
         {
             // Never crash the app on save - and never be SILENT about it either:
@@ -1454,14 +1458,244 @@ public static class LibraryStore
             if (!RecoverFromSerializeFailure(lib, ex, repairs, out json)) return false;   // SAVE-RECOVERY
         }
         NoteRepairs(repairs, "on save");
-        // Stage 0 op log: diff against the shadow and append change ops (#collab)
-        try { SyncLog.OnSaved(lib); }
+        // Stage 0 op log: diff against the shadow and append change ops (#collab).
+        // Pass the already-serialised UTF-8 chunks so SyncLog hashes elements in
+        // one scan instead of serialising the whole library a second time.
+        try { SyncLog.OnSaved(lib, Opts.Converters.Count == 0 ? json.AsReadOnlySequence() : default); }
         catch (Exception ex)
         {
             LogProblemOnce("SyncLog.OnSaved", $"op log (SyncLog.OnSaved) failed, the save itself goes on: {ex.GetType().Name}: {ex.Message}");
         }
         EnqueueWrite(json);
         return true;
+    }
+
+    // ---- pooled UTF-8 snapshot buffer (speed round 2, step 4, F7a) ------------------
+    // Replaces the ~102 MB UTF-16 string (LOH + gen 2 GC) and the StreamWriter
+    // UTF-16 -> UTF-8 re-encode on every library save. Utf8JsonWriter writes directly
+    // into 64 KB chunks (below the 85 KB .NET LOH threshold) held in a bounded pool
+    // (capped at 64 MB). The bytes written to disk are byte-identical to
+    // JsonSerializer.Serialize(lib, Opts) + new StreamWriter(fs) (UTF-8, no BOM).
+    //
+    // OWNERSHIP: SerializeForSave returns a fresh snapshot; EnqueueWrite takes
+    // ownership and releases any superseded pending snapshot; WriterLoop releases
+    // each snapshot in finally after WriteAll finishes (including TrySnapshot).
+    // A released snapshot throws ObjectDisposedException if read or written again.
+    internal sealed class SaveBytes : IBufferWriter<byte>, IDisposable
+    {
+        internal const int ChunkSize = 64 * 1024;           // < 85 KB LOH threshold
+        private const int MaxPooledChunks = 1024;           // at most 64 MB kept pooled
+        private static readonly Stack<byte[]> _free = new();
+        private static int _outstanding;
+        private static readonly UTF8Encoding StrictUtf8NoBom = new(false, true);
+
+        /// <summary>Pooled chunks currently checked out (0 when idle; verified by SaveCostProof).</summary>
+        internal static int Outstanding => Volatile.Read(ref _outstanding);
+        internal static int Pooled { get { lock (_free) return _free.Count; } }
+
+        private readonly List<(byte[] Buf, int Used)> _parts = new();
+        private byte[]? _cur;
+        private int _curUsed;
+        private int _rentedCount;
+        private long _length;
+        private int _released;
+
+        public long Length => _length;
+
+        internal static SaveBytes FromString(string text)
+        {
+            var b = new SaveBytes();
+            try
+            {
+                int maxBytes = StrictUtf8NoBom.GetMaxByteCount(text.Length);
+                if (maxBytes > 0)
+                {
+                    var span = b.GetSpan(maxBytes);
+                    int written = StrictUtf8NoBom.GetBytes(text, span);
+                    b.Advance(written);
+                }
+                return b;
+            }
+            catch { b.Release(); throw; }
+        }
+
+        private void ThrowIfReleased()
+        {
+            if (Volatile.Read(ref _released) != 0) throw new ObjectDisposedException(nameof(SaveBytes));
+        }
+
+        private byte[] RentStandard()
+        {
+            byte[]? a = null;
+            lock (_free) { if (_free.Count > 0) a = _free.Pop(); }
+            Interlocked.Increment(ref _outstanding);
+            _rentedCount++;
+            return a ?? new byte[ChunkSize];
+        }
+
+        private void ReturnStandard(byte[] buf)
+        {
+            lock (_free)
+            {
+                if (_free.Count < MaxPooledChunks) _free.Push(buf);
+            }
+            Interlocked.Decrement(ref _outstanding);
+            _rentedCount--;
+        }
+
+        private void EnsureCapacity(int sizeHint)
+        {
+            ThrowIfReleased();
+            if (sizeHint < 0) throw new ArgumentOutOfRangeException(nameof(sizeHint));
+            int need = sizeHint == 0 ? 1 : sizeHint;
+            if (_cur != null && _cur.Length - _curUsed >= need) return;
+            if (_cur != null)
+            {
+                if (_curUsed > 0) _parts.Add((_cur, _curUsed));
+                else if (_cur.Length == ChunkSize) ReturnStandard(_cur);
+                _cur = null;
+                _curUsed = 0;
+            }
+            _cur = need <= ChunkSize ? RentStandard() : new byte[need];
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _cur.AsMemory(_curUsed);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _cur.AsSpan(_curUsed);
+        }
+
+        public void Advance(int count)
+        {
+            ThrowIfReleased();
+            if (count < 0 || _cur == null || _curUsed + count > _cur.Length)
+                throw new ArgumentOutOfRangeException(nameof(count));
+            _curUsed += count;
+            _length += count;
+        }
+
+        /// <summary>Writes every byte in order to the destination stream.</summary>
+        internal void WriteTo(Stream dest)
+        {
+            ThrowIfReleased();
+            for (int i = 0; i < _parts.Count; i++)
+            {
+                var (buf, used) = _parts[i];
+                if (used > 0) dest.Write(buf, 0, used);
+            }
+            if (_cur != null && _curUsed > 0)
+                dest.Write(_cur, 0, _curUsed);
+        }
+
+        private sealed class ChunkSegment : ReadOnlySequenceSegment<byte>
+        {
+            public ChunkSegment(ReadOnlyMemory<byte> memory) => Memory = memory;
+
+            public ChunkSegment Append(ReadOnlyMemory<byte> memory)
+            {
+                var next = new ChunkSegment(memory) { RunningIndex = RunningIndex + Memory.Length };
+                Next = next;
+                return next;
+            }
+        }
+
+        /// <summary>Zero-copy multi-segment view over the written UTF-8 chunks
+        /// (used by SyncLog.OnSaved while the snapshot is still owned by Save).</summary>
+        internal ReadOnlySequence<byte> AsReadOnlySequence()
+        {
+            ThrowIfReleased();
+            ChunkSegment? first = null, last = null;
+            for (int i = 0; i < _parts.Count; i++)
+            {
+                var (buf, used) = _parts[i];
+                if (used <= 0) continue;
+                var mem = new ReadOnlyMemory<byte>(buf, 0, used);
+                if (first == null) first = last = new ChunkSegment(mem);
+                else last = last!.Append(mem);
+            }
+            if (_cur != null && _curUsed > 0)
+            {
+                var mem = new ReadOnlyMemory<byte>(_cur, 0, _curUsed);
+                if (first == null) first = last = new ChunkSegment(mem);
+                else last = last!.Append(mem);
+            }
+            return first == null
+                ? ReadOnlySequence<byte>.Empty
+                : new ReadOnlySequence<byte>(first, 0, last!, last!.Memory.Length);
+        }
+
+        internal byte[] ToArray()
+        {
+            ThrowIfReleased();
+            var all = new byte[_length];
+            int at = 0;
+            for (int i = 0; i < _parts.Count; i++)
+            {
+                var (buf, used) = _parts[i];
+                if (used > 0) { Buffer.BlockCopy(buf, 0, all, at, used); at += used; }
+            }
+            if (_cur != null && _curUsed > 0)
+                Buffer.BlockCopy(_cur, 0, all, at, _curUsed);
+            return all;
+        }
+
+        /// <summary>Returns pooled chunks to the pool. Safe to call more than once.</summary>
+        internal void Release()
+        {
+            if (Interlocked.Exchange(ref _released, 1) != 0) return;
+            if (_rentedCount > 0)
+            {
+                lock (_free)
+                {
+                    for (int i = 0; i < _parts.Count; i++)
+                    {
+                        var buf = _parts[i].Buf;
+                        if (buf.Length == ChunkSize && _free.Count < MaxPooledChunks) _free.Push(buf);
+                    }
+                    if (_cur != null && _cur.Length == ChunkSize && _free.Count < MaxPooledChunks)
+                        _free.Push(_cur);
+                }
+                Interlocked.Add(ref _outstanding, -_rentedCount);
+                _rentedCount = 0;
+            }
+            _parts.Clear();
+            _cur = null;
+            _curUsed = 0;
+            _length = 0;
+        }
+
+        public void Dispose() => Release();
+    }
+
+    private static JsonWriterOptions SaveWriterOptions() => new()
+    {
+        Indented = Opts.WriteIndented,
+        Encoder = Opts.Encoder
+    };
+
+    /// <summary>Serialises the whole library straight to pooled UTF-8 chunks, byte-identical
+    /// to <c>JsonSerializer.Serialize(lib, Opts)</c> written as UTF-8 without BOM.</summary>
+    internal static SaveBytes SerializeForSave(Library lib)
+    {
+        var buf = new SaveBytes();
+        try
+        {
+            using var w = new Utf8JsonWriter(buf, SaveWriterOptions());
+            JsonSerializer.Serialize(w, lib, Opts);
+            w.Flush();
+            return buf;
+        }
+        catch
+        {
+            buf.Release();
+            throw;
+        }
     }
 
     // ---- the write queue (round 2, item 7) -----------------------------------------
@@ -1485,20 +1719,23 @@ public static class LibraryStore
     // an older snapshot can still never land after a newer one. Flush waits for the
     // writer to drain, pending snapshot included.
     private static readonly object _queueLock = new();
-    private static string? _pendingJson;
+    private static SaveBytes? _pendingJson;
     private static int _writesInFlight;       // 1 while the writer is running (or about to), else 0
 
     /// <summary>How many snapshots were dropped because a newer one replaced them
     /// before they started writing (diagnostic; the harness reads it).</summary>
     public static int SupersededWrites { get; private set; }
 
-    private static void EnqueueWrite(string json)
+    private static void EnqueueWrite(SaveBytes json)
     {
         TaskCompletionSource? done = null;
+        SaveBytes? superseded = null;
         lock (_queueLock)
         {
+            superseded = _pendingJson;
             if (_pendingJson != null) SupersededWrites++;
             _pendingJson = json;
+            if (ReferenceEquals(superseded, _pendingJson)) superseded = null;
             if (_writesInFlight == 0)
             {
                 // The in-flight signal (finding 10) is raised BEFORE the write is queued
@@ -1509,6 +1746,7 @@ public static class LibraryStore
                 _lastWrite = done.Task;
             }
         }
+        superseded?.Release();
         if (done == null) return;            // the running writer will pick the new snapshot up
         RaiseWriteInFlight(true);
         var tcs = done;
@@ -1522,7 +1760,7 @@ public static class LibraryStore
         {
             while (true)
             {
-                string? json;
+                SaveBytes? json;
                 lock (_queueLock)
                 {
                     json = _pendingJson;
@@ -1535,6 +1773,7 @@ public static class LibraryStore
                     WriteError = $"{ex.GetType().Name}: {ex.Message}";
                     LogProblemOnce("library write", $"a library write threw out of the write path: {ex.GetType().Name}: {ex.Message}");
                 }
+                finally { json.Release(); }
             }
         }
         finally
@@ -1700,7 +1939,7 @@ public static class LibraryStore
     // writer's work without filling the disk.
     private static DateTime _lastConflictCopyUtc = DateTime.MinValue;
 
-    private static void WriteAll(string json)
+    private static void WriteAll(SaveBytes json)
     {
         lock (_writeLock)
         {
@@ -1765,22 +2004,27 @@ public static class LibraryStore
     // Temp file + flush + atomic replace. The destination is NEVER opened for
     // writing, so a failure or a crash at any point leaves the previous file
     // exactly as it was. Throws if it could not complete.
-    private static void WriteAtomic(string path, string json)
+    private static void WriteAtomic(string path, SaveBytes json)
     {
         var tmp = path + ".tmp";
         WriteTemp(tmp, json);
         PromoteTemp(tmp, path);
     }
 
-    /// <summary>Writes the payload to a scratch file and forces it all the way to
-    /// the platter. Nothing is promoted until this has returned, so a partially
-    /// written temp can never become the live file.</summary>
-    private static void WriteTemp(string tmp, string json)
+    /// <summary>Small text files (settings.json, trash.json): same atomic UTF-8 (no BOM) write.</summary>
+    private static void WriteAtomic(string path, string json)
     {
-        using var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None);
-        using var sw = new StreamWriter(fs);
-        sw.Write(json);
-        sw.Flush();       // StreamWriter buffer + encoder -> the FileStream
+        using var bytes = SaveBytes.FromString(json);
+        WriteAtomic(path, bytes);
+    }
+
+    /// <summary>Writes the UTF-8 payload (no BOM, matching the previous StreamWriter default)
+    /// to a scratch file and forces it all the way to the platter. Nothing is promoted until
+    /// this has returned, so a partially written temp can never become the live file.</summary>
+    private static void WriteTemp(string tmp, SaveBytes json)
+    {
+        using var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, SaveBytes.ChunkSize);
+        json.WriteTo(fs);
         fs.Flush(true);   // to the physical disk, not just the OS cache
     }
 
@@ -1816,7 +2060,7 @@ public static class LibraryStore
         catch { }
     }
 
-    private static void WriteCore(string json)
+    private static void WriteCore(SaveBytes json)
     {
         Exception? last = null;
         try { Directory.CreateDirectory(Dir); } catch (Exception ex) { last = ex; }
@@ -1911,7 +2155,7 @@ public static class LibraryStore
 
     // Keep periodic timestamped snapshots (throttled to one per 15 min, newest 12
     // retained). These are the safety net behind "library.json" + "library.json.bak".
-    private static void TrySnapshot(string json)
+    private static void TrySnapshot(SaveBytes json)
     {
         try
         {
