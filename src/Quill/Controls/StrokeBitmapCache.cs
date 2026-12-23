@@ -152,12 +152,13 @@ public sealed class StrokeBitmapCache : IDisposable
         PenStroke s,
         Color color,
         PenQualityLevel quality,
-        float viewZoom)
+        float viewZoom,
+        PenLook? look = null)
     {
         EnsureDevice(rc.Device);
         if (s.Points.Count == 0) return (0, 0);
 
-        var sig = StrokeSignature.Of(s, color, quality);
+        var sig = StrokeSignature.Of(s, color, quality, look);
         float reqZoom = ClampZoom(viewZoom);
         if (_map.TryGetValue(s.Id, out var existing))
         {
@@ -170,7 +171,7 @@ public sealed class StrokeBitmapCache : IDisposable
             RemoveNode(existing);
         }
 
-        var (entry, stamps, sprites) = BakeEntry(rc, s, color, quality, sig, reqZoom);
+        var (entry, stamps, sprites) = BakeEntry(rc, s, color, quality, sig, reqZoom, look);
         InsertEntry(entry);
         return (stamps, sprites);
     }
@@ -190,12 +191,13 @@ public sealed class StrokeBitmapCache : IDisposable
         float layerMul,
         PenQualityLevel quality,
         float viewZoom,
-        bool isPanningOrZooming)
+        bool isPanningOrZooming,
+        PenLook? look = null)
     {
         if (s.Points.Count == 0 || layerMul <= 0f) return;
         EnsureDevice(rc.Device);
 
-        var sig = StrokeSignature.Of(s, color, quality);
+        var sig = StrokeSignature.Of(s, color, quality, look);
         float reqZoom = ClampZoom(viewZoom);
         CacheEntry? entry = null;
 
@@ -221,12 +223,12 @@ public sealed class StrokeBitmapCache : IDisposable
             {
                 RemoveNode(node);
                 if (CanBakeInFrame())
-                    entry = BakeIntoCacheTimed(rc, s, color, quality, sig, reqZoom);
+                    entry = BakeIntoCacheTimed(rc, s, color, quality, sig, reqZoom, look);
             }
         }
         else if (CanBakeInFrame())
         {
-            entry = BakeIntoCacheTimed(rc, s, color, quality, sig, reqZoom);
+            entry = BakeIntoCacheTimed(rc, s, color, quality, sig, reqZoom, look);
         }
 
         if (entry == null)
@@ -237,9 +239,9 @@ public sealed class StrokeBitmapCache : IDisposable
             // and the LRU cap is hit (no follow-up bake will replace it), draw all three
             // bands at Fast quality so a single-band fallback never stays on screen.
             bool useFastPreview = isPanningOrZooming || !HitCapThisFrame;
-            var (stamps, sprites) = useFastPreview
+            var (stamps, sprites) = useFastPreview && look == null
                 ? StampRenderer.DrawDirectFastPreview(ds, rc, s, offset, s.Points.Count, color, layerMul)
-                : StampRenderer.DrawDirect(ds, rc, s, offset, s.Points.Count, color, layerMul, PenQualityLevel.Fast);
+                : StampRenderer.DrawDirect(ds, rc, s, offset, s.Points.Count, color, layerMul, PenQualityLevel.Fast, look);
             if (useFastPreview) HasFastPreviewThisFrame = true;
             LastFrameStamps += stamps;
             LastFrameSprites += sprites;
@@ -284,10 +286,11 @@ public sealed class StrokeBitmapCache : IDisposable
         Color color,
         PenQualityLevel quality,
         StrokeSignature sig,
-        float reqZoom)
+        float reqZoom,
+        PenLook? look = null)
     {
         long t0 = _frameBudgetActive ? Stopwatch.GetTimestamp() : 0L;
-        var (baked, stamps, sprites) = BakeEntry(rc, s, color, quality, sig, reqZoom);
+        var (baked, stamps, sprites) = BakeEntry(rc, s, color, quality, sig, reqZoom, look);
         InsertEntry(baked);
         if (_frameBudgetActive)
             _frameBakeElapsedTicks += Math.Max(1L, Stopwatch.GetTimestamp() - t0);
@@ -321,10 +324,11 @@ public sealed class StrokeBitmapCache : IDisposable
         Color color,
         PenQualityLevel quality,
         StrokeSignature sig,
-        float reqZoom)
+        float reqZoom,
+        PenLook? look = null)
     {
         s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-        float pad = StampRenderer.BakePadFor(s);
+        float pad = StampRenderer.BakePadFor(s, look);
         double rawWx = bx0 - pad;
         double rawWy = by0 - pad;
         double rawWw = Math.Max(2.0, (bx1 - bx0) + pad * 2.0);
@@ -353,7 +357,7 @@ public sealed class StrokeBitmapCache : IDisposable
             bds.Transform = Matrix3x2.CreateTranslation((float)-wx, (float)-wy) *
                             Matrix3x2.CreateScale(scale);
             (stamps, sprites) = StampRenderer.DrawDirect(
-                bds, rc, s, Vector2.Zero, s.Points.Count, color, 1f, quality);
+                bds, rc, s, Vector2.Zero, s.Points.Count, color, 1f, quality, look);
         }
 
         TotalBakes++;
@@ -424,9 +428,10 @@ public sealed class StrokeBitmapCache : IDisposable
         int Seed,
         int ArcStartBits,
         int CurveHash,
-        PenQualityLevel Quality)
+        PenQualityLevel Quality,
+        PenLook? Look)
     {
-        public static StrokeSignature Of(PenStroke s, Color color, PenQualityLevel quality)
+        public static StrokeSignature Of(PenStroke s, Color color, PenQualityLevel quality, PenLook? look = null)
         {
             int n = s.Points.Count;
             var first = n > 0 ? s.Points[0] : new StrokePoint();
@@ -453,7 +458,8 @@ public sealed class StrokeBitmapCache : IDisposable
                 s.Seed,
                 BitConverter.SingleToInt32Bits(s.ArcStart),
                 curve,
-                quality);
+                quality,
+                look);
         }
     }
 }
@@ -487,6 +493,7 @@ public sealed class WetStampBuffer : IDisposable
     private float _activeArcStart;
     private GrainSpec? _activeGrain;
     private bool _activeStraightTint;
+    private PenLook? _activeLook;
     private float _bakeScale = 1f;
     private Vector2 _originWorld;
     private bool _hasOrigin;
@@ -504,30 +511,37 @@ public sealed class WetStampBuffer : IDisposable
         PenStroke wetStroke,
         Color color,
         PenQualityLevel quality,
-        float viewZoom)
+        float viewZoom,
+        PenLook? look = null)
     {
         EnsureDevice(rc.Device);
         var pts = wetStroke.Points;
         int n = pts.Count;
         if (n == 0) return (0, 0);
 
+        var resolvedLook = look != null && look.Pen == wetStroke.Pen ? look : PenLooks.Default(wetStroke.Pen);
+        if (resolvedLook is MarkerLook)
+        {
+            return StampRenderer.DrawDirect(ds, rc, wetStroke, Vector2.Zero, n, color, 1f, quality, resolvedLook);
+        }
+
         if (n == 1)
         {
             // Single-point press before movement begins: draw tap preview directly;
             // segment stamping begins as soon as the second point arrives and fixes tangent.
-            return StampRenderer.DrawDirect(ds, rc, wetStroke, Vector2.Zero, 1, color, 1f, quality);
+            return StampRenderer.DrawDirect(ds, rc, wetStroke, Vector2.Zero, 1, color, 1f, quality, resolvedLook);
         }
 
         if (!_hasOrigin || wetStroke.Seed != _activeSeed || wetStroke.Pen != _activePen ||
-            wetStroke.ArcStart != _activeArcStart || n < _stampedPoints)
+            wetStroke.ArcStart != _activeArcStart || !ReferenceEquals(resolvedLook, _activeLook) || n < _stampedPoints)
         {
             Reset();
             _activeSeed = wetStroke.Seed;
             _activePen = wetStroke.Pen;
             _activeArcStart = wetStroke.ArcStart;
-            var look = PenLooks.Default(wetStroke.Pen);
-            _activeGrain = look?.Grain is { Mask: true } g ? g : null;
-            _activeStraightTint = look?.StraightTint ?? false;
+            _activeLook = resolvedLook;
+            _activeGrain = resolvedLook is not WatercolorLook && resolvedLook?.Grain is { Mask: true } g ? g : null;
+            _activeStraightTint = resolvedLook?.StraightTint ?? false;
             _bakeScale = float.IsFinite(viewZoom) && viewZoom > 0f ? Math.Clamp(viewZoom, 0.5f, 4f) : 1f;
             _originWorld = new Vector2(
                 MathF.Floor(pts[0].X * _bakeScale) / _bakeScale,
@@ -544,37 +558,101 @@ public sealed class WetStampBuffer : IDisposable
         {
             _newSprites.Clear();
             (newStamps, newSprites, _accumArc) = StampRenderer.CollectSprites(
-                wetStroke, Vector2.Zero, _stampedPoints, n, _accumArc, color, 1f, quality, _newSprites);
+                wetStroke, Vector2.Zero, _stampedPoints, n, _accumArc, color, 1f, quality, _newSprites, resolvedLook);
             _stampedPoints = n;
 
             if (_newSprites.Count > 0)
                 StampSpritesIntoTiles(rc, _newSprites);
         }
 
-        if (_activeGrain != null)
+        if (resolvedLook is WatercolorLook wcLook)
         {
-            DrawMaskedTiles(ds, rc, _activeGrain);
-        }
-        else
-        {
+            float op = Math.Clamp(wetStroke.Opacity ?? 1f, 0.02f, 1f) * (color.A / 255f);
             foreach (var tile in _tiles.Values)
             {
-                if (tile.Target != null)
-                    ds.DrawImage((CanvasBitmap)tile.Target, tile.WorldRect);
+                if (tile.Target == null) continue;
+                if (tile.WaterDirty || tile.Band0 == null)
+                {
+                    tile.Band0 ??= RentClearTarget(rc);
+                    using var cds = tile.Band0.CreateDrawingSession();
+                    cds.Clear(Colors.Transparent);
+                    // Only run the wet-fringe effect over the tile's inked pixel sub-rect
+                    float tw = (float)tile.WorldRect.Width;
+                    float th = (float)tile.WorldRect.Height;
+                    int px0 = Math.Clamp((int)MathF.Floor((tile.InkMinX - (float)tile.WorldRect.X) * _bakeScale) - 2, 0, TilePx - 1);
+                    int py0 = Math.Clamp((int)MathF.Floor((tile.InkMinY - (float)tile.WorldRect.Y) * _bakeScale) - 2, 0, TilePx - 1);
+                    int px1 = Math.Clamp((int)MathF.Ceiling((tile.InkMaxX - (float)tile.WorldRect.X) * _bakeScale) + 2, px0 + 1, TilePx);
+                    int py1 = Math.Clamp((int)MathF.Ceiling((tile.InkMaxY - (float)tile.WorldRect.Y) * _bakeScale) + 2, py0 + 1, TilePx);
+                    var subPx = new Rect(px0, py0, px1 - px0, py1 - py0);
+                    if (wcLook.Grain is { Mask: true })
+                    {
+                        // Align world-locked grain mask with tile world origin
+                        cds.Transform = Matrix3x2.CreateTranslation((float)-tile.WorldRect.X, (float)-tile.WorldRect.Y) *
+                                        Matrix3x2.CreateScale(_bakeScale);
+                        var subWorld = new Rect(
+                            tile.WorldRect.X + px0 / (double)_bakeScale,
+                            tile.WorldRect.Y + py0 / (double)_bakeScale,
+                            (px1 - px0) / (double)_bakeScale,
+                            (py1 - py0) / (double)_bakeScale);
+                        StampRenderer.CompositeWatercolorScratch(cds, rc, tile.Target, subWorld, subPx, color, op, wcLook, Vector2.Zero);
+                    }
+                    else
+                    {
+                        StampRenderer.CompositeWatercolorScratch(cds, rc, tile.Target, subPx, subPx, color, op, wcLook, Vector2.Zero);
+                    }
+                    tile.WaterDirty = false;
+                }
+                ds.DrawImage((CanvasBitmap)tile.Band0, tile.WorldRect);
             }
+            return (newStamps, newSprites);
         }
 
-        if (_overflowSprites.Count > 0)
+        float strokeOp = resolvedLook is BrushLook br && br.StrokeOpacity < 0.999f ? br.StrokeOpacity : 1f;
+        CanvasActiveLayer? opLayer = null;
+        if (strokeOp < 0.999f && _tiles.Count > 0)
         {
-            var atlas = StampAtlas.GetBitmap(rc);
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            foreach (var tile in _tiles.Values)
+            {
+                var r = tile.WorldRect;
+                if (r.X < x0) x0 = r.X; if (r.Y < y0) y0 = r.Y;
+                if (r.X + r.Width > x1) x1 = r.X + r.Width;
+                if (r.Y + r.Height > y1) y1 = r.Y + r.Height;
+            }
+            opLayer = ds.CreateLayer(strokeOp, new Rect(x0, y0, Math.Max(1.0, x1 - x0), Math.Max(1.0, y1 - y0)));
+        }
+
+        try
+        {
             if (_activeGrain != null)
             {
-                StampRenderer.DrawSpriteListMasked(ds, rc, atlas, _overflowSprites, _activeGrain, Vector2.Zero, _activeStraightTint);
+                DrawMaskedTiles(ds, rc, _activeGrain);
             }
             else
             {
-                StampRenderer.DrawSpriteListFast(ds, atlas, _overflowSprites);
+                foreach (var tile in _tiles.Values)
+                {
+                    if (tile.Target != null)
+                        ds.DrawImage((CanvasBitmap)tile.Target, tile.WorldRect);
+                }
             }
+
+            if (_overflowSprites.Count > 0)
+            {
+                var atlas = StampRenderer.AtlasFor(rc, resolvedLook);
+                if (_activeGrain != null)
+                {
+                    StampRenderer.DrawSpriteListMasked(ds, rc, atlas, _overflowSprites, _activeGrain, Vector2.Zero, _activeStraightTint);
+                }
+                else
+                {
+                    StampRenderer.DrawSpriteListFast(ds, atlas, _overflowSprites);
+                }
+            }
+        }
+        finally
+        {
+            opLayer?.Dispose();
         }
 
         return (newStamps, newSprites);
@@ -652,6 +730,7 @@ public sealed class WetStampBuffer : IDisposable
         _activeArcStart = 0f;
         _activeGrain = null;
         _activeStraightTint = false;
+        _activeLook = null;
         _hasOrigin = false;
         CoarsenCount = 0;
         DroppedSpriteCount = 0;
@@ -671,6 +750,7 @@ public sealed class WetStampBuffer : IDisposable
         _activeArcStart = 0f;
         _activeGrain = null;
         _activeStraightTint = false;
+        _activeLook = null;
         _hasOrigin = false;
         _device = null;
         CoarsenCount = 0;
@@ -693,11 +773,11 @@ public sealed class WetStampBuffer : IDisposable
         tile.Target = tile.Band0 = tile.Band1 = tile.Band2 = tile.Unmasked = null;
     }
 
-    private CanvasRenderTarget RentClearTarget(ICanvasResourceCreator rc)
+    private CanvasRenderTarget RentClearTarget(ICanvasResourceCreator rc, bool clearWhite = false)
     {
         var rt = _pool.Count > 0 ? _pool.Pop() : new CanvasRenderTarget(rc, TilePx, TilePx, 96f);
         using var clearDs = rt.CreateDrawingSession();
-        clearDs.Clear(Colors.Transparent);
+        clearDs.Clear(clearWhite ? Colors.White : Colors.Transparent);
         return rt;
     }
 
@@ -751,9 +831,10 @@ public sealed class WetStampBuffer : IDisposable
             CoarsenTiles(rc);
         }
 
-        var atlas = StampAtlas.GetBitmap(rc);
+        var atlas = StampRenderer.AtlasFor(rc, _activeLook);
         bool anyUnallocated = false;
         bool masked = _activeGrain != null;
+        bool isWatercolor = _activeLook is WatercolorLook;
 
         for (int ty = ty0; ty <= ty1; ty++)
         {
@@ -774,13 +855,33 @@ public sealed class WetStampBuffer : IDisposable
                         continue;
                     }
                     tile = new WetTile(new Rect(wx, wy, tileWorld, tileWorld));
-                    if (!masked) tile.Target = RentClearTarget(rc);
+                    if (!masked) tile.Target = RentClearTarget(rc, clearWhite: isWatercolor);
                     _tiles[(tx, ty)] = tile;
                 }
 
                 var tileXf = Matrix3x2.CreateTranslation(-wx, -wy) * Matrix3x2.CreateScale(_bakeScale);
 
-                if (!masked)
+                if (isWatercolor)
+                {
+                    tile.Target ??= RentClearTarget(rc, clearWhite: true);
+                    using var tds = tile.Target.CreateDrawingSession();
+                    tds.Transform = tileXf;
+                    StampRenderer.DrawWatercolorSubsetMin(tds, atlas, sprites, wx, wy, wx1, wy1);
+                    for (int i = 0; i < sprites.Count; i++)
+                    {
+                        var sp = sprites[i];
+                        float r = StampRenderer.EffectiveRadius(in sp);
+                        if (sp.Position.X + r < wx || sp.Position.X - r > wx1 ||
+                            sp.Position.Y + r < wy || sp.Position.Y - r > wy1)
+                            continue;
+                        if (sp.Position.X - r < tile.InkMinX) tile.InkMinX = sp.Position.X - r;
+                        if (sp.Position.Y - r < tile.InkMinY) tile.InkMinY = sp.Position.Y - r;
+                        if (sp.Position.X + r > tile.InkMaxX) tile.InkMaxX = sp.Position.X + r;
+                        if (sp.Position.Y + r > tile.InkMaxY) tile.InkMaxY = sp.Position.Y + r;
+                    }
+                    tile.WaterDirty = true;
+                }
+                else if (!masked)
                 {
                     tile.Target ??= RentClearTarget(rc);
                     using var tds = tile.Target.CreateDrawingSession();
@@ -922,7 +1023,7 @@ public sealed class WetStampBuffer : IDisposable
 
                 var rt = _pool.Count > 0 ? _pool.Pop() : new CanvasRenderTarget(rc, TilePx, TilePx, 96f);
                 using var cds = rt.CreateDrawingSession();
-                cds.Clear(Colors.Transparent);
+                cds.Clear(_activeLook is WatercolorLook ? Colors.White : Colors.Transparent);
                 foreach (var (okey, oldTile) in members)
                 {
                     var src = pick(oldTile);
@@ -941,10 +1042,12 @@ public sealed class WetStampBuffer : IDisposable
                 var nt = new WetTile(new Rect(nwx, nwy, newTileWorld, newTileWorld))
                 {
                     Target = DownsampleSlot(nkey, members, t => t.Target),
-                    Band0 = DownsampleSlot(nkey, members, t => t.Band0),
+                    Band0 = _activeLook is WatercolorLook ? null : DownsampleSlot(nkey, members, t => t.Band0),
                     Band1 = DownsampleSlot(nkey, members, t => t.Band1),
                     Band2 = DownsampleSlot(nkey, members, t => t.Band2),
                     Unmasked = DownsampleSlot(nkey, members, t => t.Unmasked),
+                    WaterDirty = _activeLook is WatercolorLook,
+                    InkMinX = nwx, InkMinY = nwy, InkMaxX = nwx + newTileWorld, InkMaxY = nwy + newTileWorld,
                 };
                 newTiles[nkey] = nt;
             }
@@ -974,6 +1077,9 @@ public sealed class WetStampBuffer : IDisposable
         public CanvasRenderTarget? Band1;
         public CanvasRenderTarget? Band2;
         public CanvasRenderTarget? Unmasked;
+        public bool WaterDirty;
+        public float InkMinX = float.MaxValue, InkMinY = float.MaxValue;
+        public float InkMaxX = float.MinValue, InkMaxY = float.MinValue;
 
         public WetTile(Rect worldRect) { WorldRect = worldRect; }
 
