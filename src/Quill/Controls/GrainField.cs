@@ -19,10 +19,44 @@ public static class GrainField
     /// field repeats less often (it repeats every Res * TexelWorld world px).</summary>
     public const int Size = 512;
 
+    private sealed record MaskEntry(CanvasBitmap[] Bitmaps, long Bytes);
+
+    private sealed class PressureToken
+    {
+        private readonly long _bytes;
+        public PressureToken(long bytes)
+        {
+            _bytes = bytes;
+            if (bytes > 0) GC.AddMemoryPressure(bytes);
+        }
+        ~PressureToken()
+        {
+            if (_bytes > 0) GC.RemoveMemoryPressure(_bytes);
+        }
+    }
+
     private static readonly object Sync = new();
     private static readonly Dictionary<string, float[]> Fields = new();
-    private static readonly ConditionalWeakTable<CanvasDevice, Dictionary<string, CanvasBitmap[]>> Masks = new();
+    private static readonly ConditionalWeakTable<CanvasDevice, Dictionary<string, MaskEntry>> Masks = new();
     private static readonly ConditionalWeakTable<CanvasDevice, Dictionary<string, CanvasImageBrush[]>> DefaultBrushes = new();
+    private static readonly ConditionalWeakTable<object, PressureToken> PressureAnchors = new();
+    private static readonly List<WeakReference<PressureToken>> RetiredTokens = new();
+
+    internal static int LiveRetiredSetCount
+    {
+        get
+        {
+            lock (Sync)
+            {
+                for (int i = RetiredTokens.Count - 1; i >= 0; i--)
+                {
+                    if (!RetiredTokens[i].TryGetTarget(out _))
+                        RetiredTokens.RemoveAt(i);
+                }
+                return RetiredTokens.Count;
+            }
+        }
+    }
 
     public static float[] GetField(GrainSpec g)
     {
@@ -66,8 +100,8 @@ public static class GrainField
         string key = g.MaskKey;
         lock (Sync)
         {
-            var perDevice = Masks.GetValue(dev, _ => new Dictionary<string, CanvasBitmap[]>());
-            if (perDevice.TryGetValue(key, out var existing)) return existing;
+            var perDevice = Masks.GetValue(dev, _ => new Dictionary<string, MaskEntry>());
+            if (perDevice.TryGetValue(key, out var existing)) return existing.Bitmaps;
             var field = GetField(g);
             var made = new CanvasBitmap[3];
             for (int band = 0; band < 3; band++)
@@ -84,7 +118,8 @@ public static class GrainField
                 made[band] = CanvasBitmap.CreateFromBytes(dev, px, g.Res, g.Res,
                     DirectXPixelFormat.B8G8R8A8UIntNormalized, 96f, CanvasAlphaMode.Premultiplied);
             }
-            perDevice[key] = made;
+            long bytes = 3L * g.Res * g.Res * 4L;
+            perDevice[key] = new MaskEntry(made, bytes);
             return made;
         }
     }
@@ -116,37 +151,71 @@ public static class GrainField
         }
     }
 
-    /// <summary>Disposes and drops cached mask bitmaps and brushes for a lost or replaced device.</summary>
+    /// <summary>
+    /// Detaches cached mask bitmaps and brushes for a lost or replaced device without
+    /// disposing them under a live reader (e.g. a background thumbnail draw). Retired
+    /// mask bytes are reported to the GC via memory pressure and, if a previous retired
+    /// set is still alive, a non-locked collection reclaims unreferenced sets so VRAM
+    /// stays bounded.
+    /// </summary>
     public static void Invalidate(CanvasDevice? device)
     {
         if (device == null) return;
+        bool nudgeGc = false;
         lock (Sync)
         {
-            if (DefaultBrushes.TryGetValue(device, out var perBrushes))
-            {
-                foreach (var arr in perBrushes.Values)
-                {
-                    foreach (var br in arr)
-                    {
-                        try { br?.Dispose(); } catch { }
-                    }
-                }
-                perBrushes.Clear();
+            DefaultBrushes.TryGetValue(device, out var perBrushes);
+            if (perBrushes != null)
                 DefaultBrushes.Remove(device);
-            }
-            if (Masks.TryGetValue(device, out var perDevice))
+
+            Masks.TryGetValue(device, out var perDevice);
+            if (perDevice != null)
+                Masks.Remove(device);
+
+            if (perBrushes == null && perDevice == null) return;
+
+            long retiredBytes = 0;
+            if (perDevice != null)
             {
-                foreach (var arr in perDevice.Values)
+                foreach (var entry in perDevice.Values)
+                    retiredBytes += entry.Bytes;
+            }
+
+            if (retiredBytes > 0)
+            {
+                for (int i = RetiredTokens.Count - 1; i >= 0; i--)
                 {
-                    foreach (var bmp in arr)
+                    if (!RetiredTokens[i].TryGetTarget(out _))
+                        RetiredTokens.RemoveAt(i);
+                }
+                if (RetiredTokens.Count >= 1)
+                    nudgeGc = true;
+
+                var token = new PressureToken(retiredBytes);
+                if (perDevice != null)
+                {
+                    foreach (var entry in perDevice.Values)
                     {
-                        try { bmp?.Dispose(); } catch { }
+                        PressureAnchors.AddOrUpdate(entry.Bitmaps, token);
+                        foreach (var bmp in entry.Bitmaps)
+                            if (bmp != null) PressureAnchors.AddOrUpdate(bmp, token);
                     }
                 }
-                perDevice.Clear();
-                Masks.Remove(device);
+                if (perBrushes != null)
+                {
+                    foreach (var arr in perBrushes.Values)
+                    {
+                        PressureAnchors.AddOrUpdate(arr, token);
+                        foreach (var br in arr)
+                            if (br != null) PressureAnchors.AddOrUpdate(br, token);
+                    }
+                }
+                RetiredTokens.Add(new WeakReference<PressureToken>(token));
             }
         }
+
+        if (nudgeGc)
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
     }
 
     // ---------------------------------------------------------------------------------------

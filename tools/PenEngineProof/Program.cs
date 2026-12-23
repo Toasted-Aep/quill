@@ -1451,12 +1451,12 @@ try
             bool pdfInterleaved = pdfP0 > 0 && pdfP0 < pdfI0 && pdfI0 < pdfP1 && pdfP1 < pdfI1 && pdfI1 < pdfP2;
 
             var pinS3Bounds = PinIn(inkCode, "public Rect? ContentBoundsWorld()",
-                "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : 0f",
+                "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : 0f",
                 "Inc(a - pad, b - pad); Inc(c + pad, d + pad);");
             var pinS3Anchor = PinIn(inkCode, "public async Task<PdfVectorPage?> BuildVectorPageAsync(",
                 "inkImages.Add(inkImg with { InsertBeforePath = paths.Count });");
 
-            Check("S3: Vector PDF & SVG pad ContentBoundsWorld by StampRenderer.PadFor and interleave stamped & plain strokes in exact draw order",
+            Check("S3: Vector PDF & SVG pad ContentBoundsWorld by StampRenderer.BakePadFor and interleave stamped & plain strokes in exact draw order",
                   imgChar != null && imgAir != null && svgInterleaved && pdfInterleaved && pinS3Bounds.Ok && pinS3Anchor.Ok,
                   $"svgInterleaved={svgInterleaved}, pdfInterleaved={pdfInterleaved}, pins={pinS3Bounds.Ok}/{pinS3Anchor.Ok}");
         }
@@ -1807,6 +1807,274 @@ try
                       ReferenceEquals(f1, f2) && f1.Length == 2048 * 2048 && !ReferenceEquals(m1, m2) && b1.Length == 3 &&
                       pinGrainInv.Ok && pinGrainInv2.Ok && pinSelRt.Ok,
                       $"shared={ReferenceEquals(f1, f2)}, pins={pinGrainInv.Ok}/{pinGrainInv2.Ok}/{pinSelRt.Ok}");
+            }
+
+            // 11g. Review 143b item 1: Airbrush halo fits inside BakePadFor at all 5 InkSurface sites (sizes 24 & 48, opacity 0.8, full pressure)
+            {
+                var p1 = PinIn(inkCode, "public Rect? ContentBoundsWorld()", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : 0f");
+                var p2 = PinIn(inkCode, "private void OnPointerMoved(object sender, PointerRoutedEventArgs e)", "Math.Max(PenSize * 3f, StampRenderer.BakePadFor(Pen, PenSize)) * ViewZoom + 12");
+                var p3 = PinIn(inkCode, "void DrawStrokeStep(int bucket)", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f");
+                var p4 = PinIn(inkCode, "private static bool TryContentBounds(NotePage page, int targetWidth, int targetHeight,", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 0.5f");
+                var p5 = PinIn(inkCode, "private bool TryDrawInkCache(CanvasDrawingSession ds, ICanvasResourceCreator sender,", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f");
+                var a1 = AbsentIn(inkCode, "public Rect? ContentBoundsWorld()", "StampRenderer.PadFor");
+                var a2 = AbsentIn(inkCode, "private void OnPointerMoved(object sender, PointerRoutedEventArgs e)", "StampRenderer.PadFor");
+                var a3 = AbsentIn(inkCode, "void DrawStrokeStep(int bucket)", "StampRenderer.PadFor");
+                var a4 = AbsentIn(inkCode, "private static bool TryContentBounds(NotePage page, int targetWidth, int targetHeight,", "StampRenderer.PadFor");
+                var a5 = AbsentIn(inkCode, "private bool TryDrawInkCache(CanvasDrawingSession ds, ICanvasResourceCreator sender,", "StampRenderer.PadFor");
+                bool padUnchanged = MathF.Abs(StampRenderer.PadFor(PenType.Airbrush, 24f) - 66f) < 0.001f
+                    && MathF.Abs(StampRenderer.PadFor(PenType.Airbrush, 48f) - 126f) < 0.001f;
+
+                bool airBoundsOk = true;
+                var airDetails = new List<string>();
+                foreach (float sz in new[] { 24f, 48f })
+                {
+                    float oldPad = StampRenderer.PadFor(PenType.Airbrush, sz);
+                    float bakePad = StampRenderer.BakePadFor(PenType.Airbrush, sz);
+                    float dirtyWorldPad1x = (Math.Max(sz * 3f, bakePad) * 1f + 12f) / 1f;
+                    float dirtyWorldPad2x = (Math.Max(sz * 3f, bakePad) * 2f + 12f) / 2f;
+                    int margin = (int)Math.Ceiling(bakePad + 80f);
+                    float strokeLen = 160f;
+                    int w = margin * 2 + (int)strokeLen;
+                    int h = margin * 2;
+                    var airPts = new List<StrokePoint>(33);
+                    for (int i = 0; i <= 32; i++)
+                        airPts.Add(new StrokePoint(margin + strokeLen * (i / 32f), margin, 1.0f));
+                    var airSt = new PenStroke { Pen = PenType.Airbrush, Rv = 1, Seed = 4242 + (int)sz, Color = "#3B6EA5", Size = sz, Sens = 1f, Opacity = 0.8f, Points = airPts };
+                    airSt.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
+
+                    using var rt = new CanvasRenderTarget(device, w, h, 96f);
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.Transparent);
+                        StampRenderer.DrawDirect(ds, device, airSt, Vector2.Zero, airSt.Points.Count, ColorUtil.Parse("#3B6EA5"), 1f, PenQualityLevel.Normal);
+                    }
+                    var px = rt.GetPixelBytes();
+                    int outOld = 0, outBake = 0, outDirty1 = 0, outDirty2 = 0;
+                    for (int y = 0; y < h; y++)
+                    {
+                        int row = y * w * 4;
+                        float py = y + 0.5f;
+                        for (int x = 0; x < w; x++)
+                        {
+                            if (px[row + x * 4 + 3] == 0) continue;
+                            float pxw = x + 0.5f;
+                            if (pxw < bx0 - oldPad || pxw > bx1 + oldPad || py < by0 - oldPad || py > by1 + oldPad) outOld++;
+                            if (pxw < bx0 - bakePad || pxw > bx1 + bakePad || py < by0 - bakePad || py > by1 + bakePad) outBake++;
+                            if (pxw < bx0 - dirtyWorldPad1x || pxw > bx1 + dirtyWorldPad1x || py < by0 - dirtyWorldPad1x || py > by1 + dirtyWorldPad1x) outDirty1++;
+                            if (pxw < bx0 - dirtyWorldPad2x || pxw > bx1 + dirtyWorldPad2x || py < by0 - dirtyWorldPad2x || py > by1 + dirtyWorldPad2x) outDirty2++;
+                        }
+                    }
+                    if (outBake != 0 || outDirty1 != 0 || outDirty2 != 0 || MathF.Abs(StampRenderer.BakePadFor(airSt) - bakePad) > 0.001f)
+                        airBoundsOk = false;
+                    airDetails.Add($"sz={sz}(outOld={outOld},outBake={outBake},d1={outDirty1},d2={outDirty2},bake={bakePad:F1})");
+                }
+                bool pinsOk = p1.Ok && p2.Ok && p3.Ok && p4.Ok && p5.Ok && a1.Ok && a2.Ok && a3.Ok && a4.Ok && a5.Ok;
+                Check("Airbrush halo padding: all 5 InkSurface sites use BakePadFor (PadFor unchanged) and no inked pixel escapes bounds or dirty rect at size 24 & 48 (op 0.8, p 1.0)",
+                      pinsOk && padUnchanged && airBoundsOk,
+                      $"pins={pinsOk}, padUnchanged={padUnchanged}, {string.Join(", ", airDetails)}");
+            }
+
+            // 11h. Review 143b item 2: GrainField.Invalidate detaches safely under readers, gives fresh brushes next, and keeps retired sets bounded
+            {
+                bool raceOk = true;
+                int retiredAfterMulti = 0;
+                string? raceErr = null;
+                var spec2048 = PenLooks.PencilDefault.Grain!;
+                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+                static (bool HoldSafe, bool FreshOk) RunHoldTest(GrainSpec spec)
+                {
+                    bool hs = false, fo = false;
+                    using (var devHold = new CanvasDevice())
+                    {
+                        var oldMasks = GrainField.GetMasks(devHold, spec);
+                        var oldBrushes = GrainField.GetDefaultBrushes(devHold, spec);
+                        GrainField.Invalidate(devHold);
+
+                        using (var rt = new CanvasRenderTarget(devHold, 64, 64, 96f))
+                        {
+                            using (var ds = rt.CreateDrawingSession())
+                            {
+                                ds.Clear(Colors.Transparent);
+                                using var layer = ds.CreateLayer(oldBrushes[0], new Windows.Foundation.Rect(0, 0, 64, 64));
+                                ds.FillRectangle(0, 0, 64, 64, Colors.Black);
+                            }
+                            var px = rt.GetPixelBytes();
+                            for (int i = 3; i < px.Length; i += 4)
+                                if (px[i] > 0) { hs = true; break; }
+                        }
+
+                        var newMasks = GrainField.GetMasks(devHold, spec);
+                        var newBrushes = GrainField.GetDefaultBrushes(devHold, spec);
+                        fo = !ReferenceEquals(oldMasks, newMasks) && !ReferenceEquals(oldBrushes, newBrushes)
+                            && !ReferenceEquals(oldBrushes[0], newBrushes[0]);
+                        GrainField.Invalidate(devHold);
+                    }
+                    return (hs, fo);
+                }
+                var (holdSafe, freshOk) = RunHoldTest(spec2048);
+
+                // Multi-invalidate boundedness with a compact 512 spec (keeps test fast)
+                var specSmall = PenLooks.PencilDefault.Grain! with { Res = 512, Seed = 777 };
+                void DropOne(GrainSpec gs)
+                {
+                    using var d = new CanvasDevice();
+                    _ = GrainField.GetDefaultBrushes(d, gs);
+                    GrainField.Invalidate(d);
+                }
+                for (int k = 0; k < 4; k++) DropOne(specSmall);
+                int retiredImmediate = GrainField.LiveRetiredSetCount;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
+                retiredAfterMulti = GrainField.LiveRetiredSetCount;
+
+                // Concurrent reader + invalidator stress test
+                using (var devRace = new CanvasDevice())
+                {
+                    using var cts = new CancellationTokenSource();
+                    var readerTask = Task.Run(() =>
+                    {
+                        try
+                        {
+                            while (!cts.Token.IsCancellationRequested)
+                            {
+                                var brs = GrainField.GetDefaultBrushes(devRace, specSmall);
+                                using var rt = new CanvasRenderTarget(devRace, 32, 32, 96f);
+                                using var ds = rt.CreateDrawingSession();
+                                ds.Clear(Colors.Transparent);
+                                using var layer = ds.CreateLayer(brs[0], new Windows.Foundation.Rect(0, 0, 32, 32));
+                                ds.FillRectangle(0, 0, 32, 32, Colors.Black);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            raceErr = ex.ToString();
+                            raceOk = false;
+                        }
+                    });
+                    for (int k = 0; k < 25; k++)
+                    {
+                        _ = GrainField.GetDefaultBrushes(devRace, specSmall);
+                        GrainField.Invalidate(devRace);
+                        Thread.Sleep(2);
+                    }
+                    cts.Cancel();
+                    readerTask.Wait();
+                    GrainField.Invalidate(devRace);
+                }
+
+                Check("GrainField.Invalidate detaches without disposing under readers, returns fresh brushes next, bounds retired sets, and survives concurrent draw+invalidate",
+                      holdSafe && freshOk && retiredImmediate <= 2 && retiredAfterMulti == 0 && raceOk,
+                      $"holdSafe={holdSafe}, fresh={freshOk}, retiredImm={retiredImmediate}, retiredAfterDrain={retiredAfterMulti}, raceOk={raceOk}{(raceErr != null ? " err=" + raceErr : "")}");
+            }
+
+            // 11i. Review 143b item 3: NativeSpriteBatch caches each (Ptr, Fn) pair in one immutable record read/written via Volatile
+            {
+                string? stampPath = FindUp(Path.Combine("src", "Quill", "Controls", "StampRenderer.cs"));
+                string stampCode = stampPath != null ? Code(File.ReadAllText(stampPath)) : "";
+                var pinPair = PinIn(stampCode, "private static class NativeSpriteBatch",
+                    "private sealed record CachedFn<T>(nint Ptr, T Fn) where T : Delegate;",
+                    "private static CachedFn<GetNativeResourceFn>? _cachedGetNative;",
+                    "private static CachedFn<CreateSpriteBatchFn>? _cachedCreateSb;",
+                    "private static CachedFn<DrawSpriteBatchFn>? _cachedDrawSb;",
+                    "private static CachedFn<AddSpritesFn>? _cachedAddSprites;",
+                    "var cached = Volatile.Read(ref slot);",
+                    "Volatile.Write(ref slot, new CachedFn<T>(fnPtr, fn));",
+                    "ResolveFn(ref _cachedGetNative, fnPtr)",
+                    "ResolveFn(ref _cachedCreateSb, createPtr)",
+                    "ResolveFn(ref _cachedAddSprites, addPtr)",
+                    "ResolveFn(ref _cachedDrawSb, drawPtr)");
+                var pinOldGone = AbsentIn(stampCode, "private static class NativeSpriteBatch",
+                    "_cachedGetNativePtr", "_cachedGetNativeFn",
+                    "_cachedCreateSbPtr", "_cachedCreateSbFn",
+                    "_cachedDrawSbPtr", "_cachedDrawSbFn",
+                    "_cachedAddSpritesPtr", "_cachedAddSpritesFn");
+                Check("NativeSpriteBatch caches function pointer and delegate together in one immutable CachedFn<T> read/written atomically",
+                      pinPair.Ok && pinOldGone.Ok,
+                      pinPair.Ok ? pinOldGone.Why : pinPair.Why);
+            }
+
+            // 11j. Review 143b item 4: cache-full settled frame uses full 3-band Fast path instead of single-band preview
+            {
+                var filler1 = new PenStroke
+                {
+                    Pen = PenType.Pencil, Rv = 1, Seed = 3001, Color = "#111111", Size = 5f, Sens = 1f,
+                    Points = new List<StrokePoint> { new(100, 100, 0.7f), new(900, 900, 0.7f) }
+                };
+                var filler2 = new PenStroke
+                {
+                    Pen = PenType.Pencil, Rv = 1, Seed = 3002, Color = "#111111", Size = 5f, Sens = 1f,
+                    Points = new List<StrokePoint> { new(100, 100, 0.7f), new(900, 900, 0.7f) }
+                };
+                var rampPts = new List<StrokePoint>(81);
+                for (int i = 0; i <= 80; i++)
+                {
+                    float t = i / 80f;
+                    rampPts.Add(new StrokePoint(30f + t * 260f, 80f + 16f * MathF.Sin(t * 7f), 0.05f + 0.93f * t));
+                }
+                var ramp = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 3003, Color = "#1A1A1A", Size = 8f, Sens = 1f, Points = rampPts };
+
+                byte[] pxFullFast, pxSingle, pxSettledCap, pxPanCap;
+                bool capHit = false, pendingSettled = true;
+                int directSettled = 0;
+
+                using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+                {
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.White);
+                        StampRenderer.DrawDirect(ds, device, ramp, Vector2.Zero, ramp.Points.Count, Colors.Black, 1f, PenQualityLevel.Fast);
+                    }
+                    pxFullFast = rt.GetPixelBytes();
+
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.White);
+                        StampRenderer.DrawDirectFastPreview(ds, device, ramp, Vector2.Zero, ramp.Points.Count, Colors.Black, 1f);
+                    }
+                    pxSingle = rt.GetPixelBytes();
+                }
+
+                using (var capCache = new StrokeBitmapCache(4L * 1024 * 1024))
+                using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+                {
+                    capCache.WarmBake(device, filler1, Colors.Black, PenQualityLevel.Normal, 1f);
+                    capCache.BeginFrame(bakeBudgetMs: 100.0, maxBakesPerFrame: 1);
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.White);
+                        capCache.DrawCached(ds, device, filler2, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
+                        // Clear filler2's pixels before drawing ramp so comparison isolates ramp.
+                        ds.Clear(Colors.White);
+                        capCache.DrawCached(ds, device, ramp, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
+                    }
+                    pxSettledCap = rt.GetPixelBytes();
+                    capHit = capCache.HitCapThisFrame;
+                    pendingSettled = capCache.HasPendingBakes;
+                    directSettled = capCache.LastFrameDirectDraws;
+                }
+
+                using (var capCache2 = new StrokeBitmapCache(4L * 1024 * 1024))
+                using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+                {
+                    capCache2.WarmBake(device, filler1, Colors.Black, PenQualityLevel.Normal, 1f);
+                    capCache2.BeginFrame(bakeBudgetMs: 100.0, maxBakesPerFrame: 1);
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.White);
+                        capCache2.DrawCached(ds, device, filler2, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
+                        ds.Clear(Colors.White);
+                        capCache2.DrawCached(ds, device, ramp, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
+                    }
+                    pxPanCap = rt.GetPixelBytes();
+                }
+
+                DiffStats(pxFullFast, pxSingle, out _, out int singleVsFullMax);
+                bool settledMatchesFull = pxSettledCap.AsSpan().SequenceEqual(pxFullFast);
+                bool panMatchesSingle = pxPanCap.AsSpan().SequenceEqual(pxSingle);
+                Check("StrokeBitmapCache cache-full frame uses full 3-band Fast draw when settled and single-band preview only while panning/zooming",
+                      capHit && !pendingSettled && directSettled == 1 && singleVsFullMax > 40 && settledMatchesFull && panMatchesSingle,
+                      $"capHit={capHit}, pending={pendingSettled}, direct={directSettled}, singleVsFullMax={singleVsFullMax}, settledExact={settledMatchesFull}, panExact={panMatchesSingle}");
             }
         }
     }

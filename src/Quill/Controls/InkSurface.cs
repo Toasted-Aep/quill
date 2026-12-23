@@ -752,7 +752,7 @@ public sealed class InkSurface : UserControl
         {
             if (s.Points.Count == 0) continue;
             s.GetBounds(out float a, out float b, out float c, out float d);
-            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : 0f;
+            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : 0f;
             Inc(a - pad, b - pad); Inc(c + pad, d + pad);
         }
         foreach (var sh in _page.Shapes)
@@ -2654,7 +2654,7 @@ public sealed class InkSurface : UserControl
                             mnX = Math.Min(mnX, _wet[i].X); mxX = Math.Max(mxX, _wet[i].X);
                             mnY = Math.Min(mnY, _wet[i].Y); mxY = Math.Max(mxY, _wet[i].Y);
                         }
-                        double pad = Math.Max(PenSize * 3f, StampRenderer.PadFor(Pen, PenSize)) * ViewZoom + 12;
+                        double pad = Math.Max(PenSize * 3f, StampRenderer.BakePadFor(Pen, PenSize)) * ViewZoom + 12;
                         InvalidateScreenRect(new Rect(
                             mnX * ViewZoom + ViewOffset.X - pad, mnY * ViewZoom + ViewOffset.Y - pad,
                             (mxX - mnX) * ViewZoom + 2 * pad, (mxY - mnY) * ViewZoom + 2 * pad));
@@ -6809,7 +6809,7 @@ public sealed class InkSurface : UserControl
                 }
 
                 s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-                float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : s.Size * 2.5f + 6f;
+                float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f;
                 if (bx1 + off.X >= visMinX - pad && bx0 + off.X <= visMaxX + pad &&
                     by1 + off.Y >= visMinY - pad && by0 + off.Y <= visMaxY + pad)
                 {
@@ -11723,7 +11723,7 @@ public sealed class InkSurface : UserControl
             if (s.Points.Count == 0) continue;
             if (ThumbLayerMul(page, s.LayerKey) <= 0f) continue;
             s.GetBounds(out float a, out float b, out float c, out float d);
-            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : s.Size * 0.5f;
+            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 0.5f;
             Add(a - pad, b - pad, c + pad, d + pad);
         }
         foreach (var sh in page.Shapes)
@@ -11815,7 +11815,7 @@ public sealed class InkSurface : UserControl
                         {
                             if (cacheMulti && cachePlan.BucketOf(s.LayerKey) != step.Bucket) continue;
                             s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-                            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.PadFor(s) : s.Size * 2.5f + 6f;
+                            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f;
                             if (bx1 < world.Left - pad || bx0 > world.Right + pad ||
                                 by1 < world.Top - pad || by0 > world.Bottom + pad) continue;
                             DrawStroke(cds, sender, s, Vector2.Zero, null);

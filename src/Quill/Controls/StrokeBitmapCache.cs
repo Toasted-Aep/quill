@@ -228,11 +228,14 @@ public sealed class StrokeBitmapCache : IDisposable
 
         if (entry == null)
         {
-            // Frame bake budget reached for uncached strokes: draw directly at Fast
-            // quality so the stroke stays visible on this frame with minimal GPU cost,
-            // and bake at full quality on a subsequent frame.
-            var (stamps, sprites) = StampRenderer.DrawDirectFastPreview(
-                ds, rc, s, offset, s.Points.Count, color, layerMul);
+            // Frame bake budget reached for uncached strokes: keep the single-band preview
+            // while panning/zooming or while a follow-up bake is still queued (under the
+            // 96 MB LRU cap) so settling after panning stays under budget. Once settled
+            // and the LRU cap is hit (no follow-up bake will replace it), draw all three
+            // bands at Fast quality so a single-band fallback never stays on screen.
+            var (stamps, sprites) = (isPanningOrZooming || !HitCapThisFrame)
+                ? StampRenderer.DrawDirectFastPreview(ds, rc, s, offset, s.Points.Count, color, layerMul)
+                : StampRenderer.DrawDirect(ds, rc, s, offset, s.Points.Count, color, layerMul, PenQualityLevel.Fast);
             LastFrameStamps += stamps;
             LastFrameSprites += sprites;
             LastFrameDirectDraws++;

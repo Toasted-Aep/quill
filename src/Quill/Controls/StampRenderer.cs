@@ -67,20 +67,24 @@ public static class StampRenderer
         };
     }
 
-    /// <summary>Padding for offscreen stroke targets (cache bake and vector export): covers
-    /// <see cref="PadFor(PenStroke, PenLook?)"/> plus any wide concentric airbrush halo so
-    /// cached and exported strokes match unclipped direct drawing.</summary>
-    public static float BakePadFor(PenStroke s, PenLook? look = null)
+    /// <summary>Padding for offscreen stroke targets and <see cref="InkSurface"/> bounds, culling
+    /// and wet dirty rects: covers <see cref="PadFor(PenStroke, PenLook?)"/> plus any wide
+    /// concentric airbrush halo so strokes never clip.</summary>
+    public static float BakePadFor(PenStroke s, PenLook? look = null) => BakePadFor(s.Pen, s.Size, look);
+
+    public static float BakePadFor(PenType pen, float size, PenLook? look = null)
     {
-        float pad = PadFor(s, look);
-        var resolved = look != null && look.Pen == s.Pen ? look : PenLooks.Default(s.Pen);
+        float pad = PadFor(pen, size, look);
+        var resolved = look != null && look.Pen == pen ? look : PenLooks.Default(pen);
         if (resolved is AirbrushLook air && air.ExtraRad.Length > 0)
         {
             float maxExtra = 1f;
             for (int i = 0; i < air.ExtraRad.Length; i++)
                 if (air.ExtraRad[i] > maxExtra) maxExtra = air.ExtraRad[i];
-            float maxRad = Math.Max(air.RadMin, Math.Max(0.5f, s.Size) * (air.RadBase + air.RadPress));
-            pad = Math.Max(pad, maxRad * maxExtra + 6f);
+            float maxRad = Math.Max(air.RadMin, Math.Max(0.5f, size) * (air.RadBase + air.RadPress));
+            // StampAtlas soft dab cells wobble up to +/-15% (non-zero pixels span <= 30.5 px from center vs UnitRadius 26).
+            const float softDabMaxFactor = 31f / StampAtlas.UnitRadius;
+            pad = Math.Max(pad, maxRad * maxExtra * softDabMaxFactor + 6f);
         }
         return pad;
     }
@@ -1327,14 +1331,21 @@ public static class StampRenderer
             return count == 0 || Submit(ds, atlas, b, count);
         }
 
-        private static nint _cachedGetNativePtr;
-        private static GetNativeResourceFn? _cachedGetNativeFn;
-        private static nint _cachedCreateSbPtr;
-        private static CreateSpriteBatchFn? _cachedCreateSbFn;
-        private static nint _cachedDrawSbPtr;
-        private static DrawSpriteBatchFn? _cachedDrawSbFn;
-        private static nint _cachedAddSpritesPtr;
-        private static AddSpritesFn? _cachedAddSpritesFn;
+        private sealed record CachedFn<T>(nint Ptr, T Fn) where T : Delegate;
+
+        private static CachedFn<GetNativeResourceFn>? _cachedGetNative;
+        private static CachedFn<CreateSpriteBatchFn>? _cachedCreateSb;
+        private static CachedFn<DrawSpriteBatchFn>? _cachedDrawSb;
+        private static CachedFn<AddSpritesFn>? _cachedAddSprites;
+
+        private static T ResolveFn<T>(ref CachedFn<T>? slot, nint fnPtr) where T : Delegate
+        {
+            var cached = Volatile.Read(ref slot);
+            if (cached != null && cached.Ptr == fnPtr) return cached.Fn;
+            var fn = Marshal.GetDelegateForFunctionPointer<T>(fnPtr);
+            Volatile.Write(ref slot, new CachedFn<T>(fnPtr, fn));
+            return fn;
+        }
 
         private static bool TryGetNative(object winrtObj, ref Guid targetIid, out nint nativePtr)
         {
@@ -1348,9 +1359,7 @@ public static class StampRenderer
             {
                 nint vtbl = Marshal.ReadIntPtr(wrapperPtr);
                 nint fnPtr = Marshal.ReadIntPtr(vtbl, SlotGetNativeResource * nint.Size);
-                var fn = fnPtr == _cachedGetNativePtr && _cachedGetNativeFn != null
-                    ? _cachedGetNativeFn
-                    : (_cachedGetNativeFn = Marshal.GetDelegateForFunctionPointer<GetNativeResourceFn>(_cachedGetNativePtr = fnPtr));
+                var fn = ResolveFn(ref _cachedGetNative, fnPtr);
                 hr = fn(wrapperPtr, nint.Zero, 0f, ref targetIid, out nativePtr);
                 return hr >= 0 && nativePtr != nint.Zero;
             }
@@ -1372,16 +1381,12 @@ public static class StampRenderer
 
                 nint dcVtbl = Marshal.ReadIntPtr(dc3);
                 nint createPtr = Marshal.ReadIntPtr(dcVtbl, SlotDc3CreateSpriteBatch * nint.Size);
-                var createSb = createPtr == _cachedCreateSbPtr && _cachedCreateSbFn != null
-                    ? _cachedCreateSbFn
-                    : (_cachedCreateSbFn = Marshal.GetDelegateForFunctionPointer<CreateSpriteBatchFn>(_cachedCreateSbPtr = createPtr));
+                var createSb = ResolveFn(ref _cachedCreateSb, createPtr);
                 if (createSb(dc3, out batch) < 0 || batch == nint.Zero) return false;
 
                 nint sbVtbl = Marshal.ReadIntPtr(batch);
                 nint addPtr = Marshal.ReadIntPtr(sbVtbl, SlotSbAddSprites * nint.Size);
-                var addSprites = addPtr == _cachedAddSpritesPtr && _cachedAddSpritesFn != null
-                    ? _cachedAddSpritesFn
-                    : (_cachedAddSpritesFn = Marshal.GetDelegateForFunctionPointer<AddSpritesFn>(_cachedAddSpritesPtr = addPtr));
+                var addSprites = ResolveFn(ref _cachedAddSprites, addPtr);
 
                 var hDst = GCHandle.Alloc(b.SharedDst, GCHandleType.Pinned);
                 var hSrc = GCHandle.Alloc(b.Src, GCHandleType.Pinned);
@@ -1412,9 +1417,7 @@ public static class StampRenderer
                 try
                 {
                     nint drawPtr = Marshal.ReadIntPtr(dcVtbl, SlotDc3DrawSpriteBatch * nint.Size);
-                    var drawSb = drawPtr == _cachedDrawSbPtr && _cachedDrawSbFn != null
-                        ? _cachedDrawSbFn
-                        : (_cachedDrawSbFn = Marshal.GetDelegateForFunctionPointer<DrawSpriteBatchFn>(_cachedDrawSbPtr = drawPtr));
+                    var drawSb = ResolveFn(ref _cachedDrawSb, drawPtr);
                     drawSb(dc3, batch, 0u, (uint)count, bmp, D2dInterpLinear, D2dSpriteOptionsNone);
                 }
                 finally
