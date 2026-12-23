@@ -132,20 +132,47 @@ public static class HtmlSvgExporter
               .Append("\" fill=\"").Append(Esc(t.Color)).Append('"')
               .Append(Turn(t.Angle, t.CentreX, t.CentreY))
               .Append(" xml:space=\"preserve\">");
-            foreach (var run in runs)
+            int ri = 0;
+            while (ri < runs.Count)
             {
-                if (run.Text.Length == 0) continue;
-                sb.Append("<tspan font-size=\"").Append(N(run.Size))
-                  .Append("\" font-family=\"").Append(Esc(string.IsNullOrEmpty(run.Font) ? "Segoe UI" : run.Font))
-                  .Append(", sans-serif\"");
-                if (run.Bold) sb.Append(" font-weight=\"bold\"");
-                if (run.Italic) sb.Append(" font-style=\"italic\"");
-                // 43.3: only a run that names a colour of its own gets a fill. The
-                // rest inherit the <text> element's, which is the box's answer, so
-                // an uncoloured page's SVG is unchanged attribute for attribute.
-                if (run.Colour is { Length: > 0 })
-                    sb.Append(" fill=\"").Append(Esc(run.Colour)).Append('"');
-                sb.Append('>').Append(Esc(run.Text)).Append("</tspan>");
+                if (runs[ri].Text.Length == 0) { ri++; continue; }
+                string? safeLink = ExportLinks.SanitizeUrl(runs[ri].Link);
+                int rj = ri + 1;
+                bool hasVisible = !string.IsNullOrWhiteSpace(runs[ri].Text);
+                while (rj < runs.Count)
+                {
+                    if (runs[rj].Text.Length == 0) { rj++; continue; }
+                    if (!string.Equals(ExportLinks.SanitizeUrl(runs[rj].Link), safeLink, StringComparison.Ordinal))
+                        break;
+                    if (!hasVisible && !string.IsNullOrWhiteSpace(runs[rj].Text))
+                        hasVisible = true;
+                    rj++;
+                }
+
+                bool wrapAnchor = safeLink != null && hasVisible;
+                if (wrapAnchor)
+                {
+                    string escHref = ExportLinks.EscapeHtmlAttr(safeLink!);
+                    sb.Append("<a href=\"").Append(escHref).Append("\" xlink:href=\"").Append(escHref).Append("\">");
+                }
+                for (int rk = ri; rk < rj; rk++)
+                {
+                    var run = runs[rk];
+                    if (run.Text.Length == 0) continue;
+                    sb.Append("<tspan font-size=\"").Append(N(run.Size))
+                      .Append("\" font-family=\"").Append(Esc(string.IsNullOrEmpty(run.Font) ? "Segoe UI" : run.Font))
+                      .Append(", sans-serif\"");
+                    if (run.Bold) sb.Append(" font-weight=\"bold\"");
+                    if (run.Italic) sb.Append(" font-style=\"italic\"");
+                    // 43.3: only a run that names a colour of its own gets a fill. The
+                    // rest inherit the <text> element's, which is the box's answer, so
+                    // an uncoloured page's SVG is unchanged attribute for attribute.
+                    if (run.Colour is { Length: > 0 })
+                        sb.Append(" fill=\"").Append(Esc(run.Colour)).Append('"');
+                    sb.Append('>').Append(Esc(run.Text)).Append("</tspan>");
+                }
+                if (wrapAnchor) sb.Append("</a>");
+                ri = rj;
             }
             sb.Append("</text>");
         }

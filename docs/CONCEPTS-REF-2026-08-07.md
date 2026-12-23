@@ -19760,3 +19760,30 @@ Four small follow-ups from review 143b closed on branch `ag/pens-fix` (TODO 13.4
 3. **Atomic `NativeSpriteBatch` delegate cache:** stores each `(Ptr, Fn)` pair in one immutable `CachedFn<T>` record accessed via `Volatile.Read` / `Volatile.Write` in `ResolveFn<T>`, eliminating split pointer/delegate updates.
 4. **Settled cache-full fallback:** `StrokeBitmapCache.DrawCached` uses `DrawDirectFastPreview` (single-band) only while `isPanningOrZooming` is true or a follow-up bake is queued (`!HitCapThisFrame`, keeping the first settled post-pan frame inside `S2`'s 45 ms budget); settled cache-full frames (`HitCapThisFrame`) draw all three grain bands via `StampRenderer.DrawDirect(..., PenQualityLevel.Fast)`.
 5. **Review 145b fixes:** `StrokeBitmapCache.HasFastPreviewThisFrame` (reset in `BeginFrame`, `ResetFrameStats`, and `Clear`) marks frames that drew any single-band preview so `_zoomSettleTimer.Tick` and mouse-pan end (`CommitGesture`) schedule a settled repaint on `> 96 MB` pages; `_canvas.ManipulationCompleted` and touch `PointerCanceled`/`PointerCaptureLost` call `EndTouchPan()` to clear `_touchPanActive` and schedule one settled repaint (keeping ruler twist and palm check unchanged); `PenLookSheet` now reads `ag-reports\pens-look-session-2\lib\library.json` and skips cleanly if missing.
+
+---
+
+## 71 Clickable links in exports - 2026-12-23 (branch `ag/export-links`, TODO 15.1)
+
+### 71.1 RTF parsing and scheme safety
+
+- **`PdfVectorTextRun.Link` (`src/Quill/Services/PdfExporter.cs:34-35`):** optional 7th parameter (`string? Link = null`), so all existing callers, `Normalise`, `ResolveChosenColours`, `TableOps.ApplyHeaderBold`, and `InkSurface.WrapRunLines` carry link URLs across wrapped visual lines and table cells without altering non-link runs.
+- **`ExportLinks` (`src/Quill/Services/PdfExporter.cs:57-159`):** shared pure-BCL URL safety and escaping helper:
+  - `SanitizeUrl`: allows only `http://`, `https://` (with non-empty whitespace-free authority), and `mailto:` (with non-empty target), rejecting control characters (`< 0x20`, `0x7F`) and all other schemes (`javascript:`, `file:`, `data:`, `vbscript:`, relative paths) as `null` so they export as plain text.
+  - `EscapePdfUri`: encodes UTF-8 bytes >= `0x80` and spaces/controls as uppercase `%XX`, and escapes `(`, `)`, `\` as `\(`, `\)`, `\\` for 7-bit ASCII PDF `/URI (...)` literal strings.
+  - `EscapeHtmlAttr`: escapes `&`, `<`, `>`, `"`, `'` for double-quoted HTML/SVG attributes.
+  - `EscapeMarkdownUrl` / `EscapeMarkdownText`: escapes spaces, parentheses, angle brackets, backslashes, and quotes in Markdown link targets, and brackets/backslashes in Markdown link labels.
+- **`RtfRunParser` (`src/Quill/Services/RtfRunParser.cs:20-35, 72, 93-127, 328-475`):** inside `{\field ...}`, parses `{\*\fldinst ...}` and `{\fldinst ...}` (supporting braced/unbraced `HYPERLINK`, `\fldedit`/switches, quoted/unquoted targets, and `\'xx`/`\uN`/`\\` RTF escapes) and propagates the sanitized URL to sibling `{\fldrslt ...}` runs while leaving non-`HYPERLINK` fields (`DATE`, `PAGE`) untouched. `RtfPlainText` and `TableOps.RtfToPlainText` are untouched and keep plain-text behaviour.
+
+### 71.2 PDF, SVG, HTML, and Markdown export
+
+- **Vector PDF (`src/Quill/Services/PdfExporter.cs:259-264, 499-921, 1055-1135`):** `CreateVector` builds each page's content stream and `PdfLinkAnnot` list before assigning object IDs, coalesces contiguous runs on each visual line sharing the same sanitized URL (re-checked via `ExportLinks.SanitizeUrl`), and emits one `/Type /Annot /Subtype /Link /Border [0 0 0] /A << /Type /Action /S /URI /URI (...) >>` per line piece attached to its page's `/Annots [...]` array (omitted on pages without links). Coordinates follow each page's `OffsetX`/`OffsetY`, font size, and glyph advances; rotated text boxes (`|Angle| >= 0.01`) emit counterclockwise `/QuadPoints` aligned with the `Tm` rotation matrix plus a tight axis-aligned bounding `/Rect`. Text keeps its existing colour and styling. Table cells flow through `TableOps.ParseCellRuns` -> `WrapRunLines` -> `CreateVector` on the same path.
+- **SVG and HTML (`src/Quill/Services/HtmlSvgExporter.cs:135-177`):** `PageToSvg` (and `BuildHtml`, which embeds each page SVG) wraps contiguous runs of the same sanitized link in `<a href="..." xlink:href="...">` inside `<text>` (preserving `transform="rotate(...)"` and every `<tspan>` attribute), omitting `<a>` when no safe link is present.
+- **Markdown (`src/Quill/Services/RtfRunParser.cs:261-322`, `src/Quill/MainWindow.xaml.cs:11275`, `tools/DataSafetyProof/MemberPins.cs:780`):** `RtfRunParser.ToMarkdown` emits `[text](url)` for boxes containing safe links and delegates directly to `RtfPlainText.Extract` when no safe link is present; `MainWindow.ExportMarkdownAsync` calls `RtfRunParser.ToMarkdown(t.Rtf)` while `RtfToText` (search and AI context) stays on `RtfPlainText.Extract`.
+
+### 71.3 Verification and limits
+
+- `src/Quill/Quill.csproj` Debug and Release (`-p:Platform=x64 --no-incremental`): `0` warnings, `0` errors.
+- All `39` `tools/` projects (excluding `SyncSim`) built cleanly; `38/39` passed on the first run (`ExportFormatProof` `123` passed / `1` skipped `Lora`, `TableOpsProof` `129/129`, all five data-safety harnesses passed with isolation confirmed: `DataSafetyProof` `1211` PASS, `SaveRepairProof` `178` PASS, `Round10Proof` `36/36`, `SingleInstanceProof` `197/197`, `AutosaveQuietProof` `70/70`). `PenEngineProof` hit busy-machine timing/GC jitter (`4/59` failed on initial run, `5/59` on solo re-run; `S3` vector export interleaving and isolation passed; no pen-engine files were modified). `docs/paper-proof` restored after `PaperProof`.
+- Both required mutants built cleanly and were caught by `ExportFormatProof` in disposable `%TEMP%` copies (deleted afterward): `drop_annotation` (`6/123` failed) and `allow_javascript` (`1/123` failed).
+- **Limits (needs screen):** `Quill.exe` was not launched. Clicking exported links in external PDF viewers (Acrobat/Edge/Chrome) and browsers on live Quill notes awaits the owner's review.

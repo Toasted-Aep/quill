@@ -32,7 +32,7 @@ public record PdfVectorImage(double X, double Y, double W, double H, int PixW, i
 // already folded the second into the first, so an emitter never has to know the
 // difference and four of them cannot come to four different views of it.
 public record PdfVectorTextRun(string Text, float Size, string Font, bool Bold, bool Italic,
-                               string? Colour = null);
+                               string? Colour = null, string? Link = null);
 // One visual line. Text/Size/Font mirror the first run so older single-format
 // consumers keep working; Runs carries the per-run formatting the emitters use.
 //
@@ -47,6 +47,119 @@ public record PdfVectorPage(double Width, double Height, double OffsetX, double 
                             List<PdfVectorPath> Paths, List<PdfVectorDot> Dots,
                             List<PdfVectorImage> Images, List<PdfVectorText> Texts,
                             List<PdfVectorImage>? InkImages = null);
+
+/// <summary>
+/// URL safety and escaping shared by RTF link parsing and every exporter
+/// (PDF, SVG, HTML, Markdown). Allows only http, https and mailto links;
+/// every other scheme (javascript:, file:, data:, ...) returns null so callers
+/// emit plain text.
+/// </summary>
+public static class ExportLinks
+{
+    public static string? SanitizeUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string s = raw.Trim();
+        if (s.Length == 0) return null;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (c < 0x20 || c == 0x7F) return null;
+        }
+        if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            s.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            int hostStart = s.IndexOf("://", StringComparison.Ordinal) + 3;
+            if (hostStart >= s.Length) return null;
+            int hostEnd = s.IndexOfAny(new[] { '/', '?', '#' }, hostStart);
+            string authority = hostEnd < 0 ? s[hostStart..] : s[hostStart..hostEnd];
+            if (authority.Length == 0) return null;
+            for (int i = 0; i < authority.Length; i++)
+                if (char.IsWhiteSpace(authority[i])) return null;
+            return s;
+        }
+        if (s.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+        {
+            if (s.Length <= 7) return null;
+            for (int i = 7; i < s.Length; i++)
+                if (!char.IsWhiteSpace(s[i])) return s;
+            return null;
+        }
+        return null;
+    }
+
+    /// <summary>Encodes a URI for a PDF literal string <c>/URI (...)</c>:
+    /// non-ASCII UTF-8 bytes and spaces are percent-encoded, and PDF string
+    /// delimiters (<c>(</c>, <c>)</c>, <c>\</c>) are backslash-escaped.</summary>
+    public static string EscapePdfUri(string url)
+    {
+        byte[] utf8 = Encoding.UTF8.GetBytes(url);
+        var sb = new StringBuilder(utf8.Length + 16);
+        foreach (byte b in utf8)
+        {
+            if (b < 0x20 || b == 0x7F || b == 0x20 || b >= 0x80)
+                sb.Append('%').Append(b.ToString("X2", System.Globalization.CultureInfo.InvariantCulture));
+            else if (b is (byte)'(' or (byte)')' or (byte)'\\')
+                sb.Append('\\').Append((char)b);
+            else
+                sb.Append((char)b);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Escapes a string for a double-quoted HTML or SVG attribute value.</summary>
+    public static string EscapeHtmlAttr(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (char c in s)
+        {
+            if (c < 0x20 && c != '\t' && c != '\n' && c != '\r') continue;
+            switch (c)
+            {
+                case '&': sb.Append("&amp;"); break;
+                case '<': sb.Append("&lt;"); break;
+                case '>': sb.Append("&gt;"); break;
+                case '"': sb.Append("&quot;"); break;
+                case '\'': sb.Append("&#39;"); break;
+                default: sb.Append(c); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Escapes characters that terminate or break a Markdown <c>(url)</c> destination.</summary>
+    public static string EscapeMarkdownUrl(string url)
+    {
+        var sb = new StringBuilder(url.Length + 8);
+        foreach (char c in url)
+        {
+            switch (c)
+            {
+                case ' ': sb.Append("%20"); break;
+                case '(': sb.Append("%28"); break;
+                case ')': sb.Append("%29"); break;
+                case '<': sb.Append("%3C"); break;
+                case '>': sb.Append("%3E"); break;
+                case '\\': sb.Append("%5C"); break;
+                case '"': sb.Append("%22"); break;
+                default: sb.Append(c); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Escapes brackets and backslashes inside a Markdown <c>[text]</c> label.</summary>
+    public static string EscapeMarkdownText(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        foreach (char c in text)
+        {
+            if (c is '\\' or '[' or ']') sb.Append('\\');
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+}
 
 /// <summary>
 /// Minimal dependency-free PDF writer: each page is a full-bleed RGB image
@@ -142,6 +255,13 @@ public static class PdfExporter
         public int TtfId { get; set; }
         public FontSubsetInfo Subset { get; set; } = new();
     }
+
+    private readonly record struct PdfLinkAnnot(
+        string Uri,
+        double XMin, double YMin, double XMax, double YMax,
+        bool HasQuad,
+        double Qx0, double Qy0, double Qx1, double Qy1,
+        double Qx2, double Qy2, double Qx3, double Qy3);
 
     public static byte[] CreateVector(IReadOnlyList<PdfVectorPage> pages)
     {
@@ -374,182 +494,16 @@ public static class PdfExporter
             }
         }
 
-        // ---- object numbering: Catalog 1, Pages 2, ExtGState 3, Helvetica 4,
-        //      then font objects, then per page: page, content, one object per image ----
-        var pageIds = new int[pages.Count];
-        var contentIds = new int[pages.Count];
-        var imageIds = new int[pages.Count][];
-        var inkImageIds = new int[pages.Count][];
-        var inkMaskIds = new int[pages.Count][];
-        for (int i = 0; i < pages.Count; i++)
-        {
-            pageIds[i] = nextObjId++;
-            contentIds[i] = nextObjId++;
-            imageIds[i] = new int[pages[i].Images.Count];
-            for (int j = 0; j < imageIds[i].Length; j++) imageIds[i][j] = nextObjId++;
-            int inkCount = pages[i].InkImages?.Count ?? 0;
-            inkImageIds[i] = inkCount > 0 ? new int[inkCount] : Array.Empty<int>();
-            inkMaskIds[i] = inkCount > 0 ? new int[inkCount] : Array.Empty<int>();
-            for (int j = 0; j < inkCount; j++)
-            {
-                inkImageIds[i][j] = nextObjId++;
-                inkMaskIds[i][j] = nextObjId++;
-            }
-        }
-        int total = nextObjId - 1;
-
-        WriteAscii("%PDF-1.4\n");
-        ms.Write(new byte[] { 0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A }, 0, 6);
-
-        // Catalog
-        BeginObj();
-        WriteAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
-
-        // Pages
-        BeginObj();
-        var kids = new StringBuilder();
-        foreach (var id in pageIds) kids.Append($"{id} 0 R ");
-        WriteAscii($"2 0 obj\n<< /Type /Pages /Kids [ {kids}] /Count {pages.Count} >>\nendobj\n");
-
-        // ExtGState
-        BeginObj();
-        WriteAscii("3 0 obj\n<< /Type /ExtGState /CA 0.35 /ca 0.35 >>\nendobj\n");
-
-        // Helvetica fallback (Font 4)
-        BeginObj();
-        WriteAscii("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n");
-
-        static string MakeSubsetTag(int index)
-        {
-            uint v = (uint)(((long)index * 19937L + 17576321L) % 308915776L);
-            char[] chars = new char[6];
-            for (int c = 5; c >= 0; c--)
-            {
-                chars[c] = (char)('A' + (v % 26));
-                v /= 26;
-            }
-            return new string(chars);
-        }
-
-        static string SanitizePdfName(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "CustomFont";
-            var sbName = new StringBuilder(s.Length);
-            foreach (char c in s)
-            {
-                if (c > 32 && c < 127 && c is not ('(' or ')' or '<' or '>' or '[' or ']' or '{' or '}' or '/' or '%' or '#'))
-                    sbName.Append(c);
-            }
-            return sbName.Length > 0 ? sbName.ToString() : "CustomFont";
-        }
-
-        // Write custom Type0 font objects
-        for (int fontIdx = 0; fontIdx < fontObjectsList.Count; fontIdx++)
-        {
-            var f = fontObjectsList[fontIdx];
-            byte[] compTtf = Deflate(f.Subset.FontBytes);
-            // 1. TTF Stream
-            BeginObj();
-            WriteAscii($"{f.TtfId} 0 obj\n<< /Length {compTtf.Length} /Length1 {f.Subset.FontBytes.Length} /Filter /FlateDecode >>\nstream\n");
-            ms.Write(compTtf, 0, compTtf.Length);
-            WriteAscii("\nendstream\nendobj\n");
-
-            // 2. FontDescriptor
-            string psName = $"{MakeSubsetTag(fontIdx)}+{SanitizePdfName(f.Subset.PostScriptName)}";
-            int flags = f.Subset.IsSymbolic ? 4 : 32;
-            if (f.Subset.IsFixedPitch) flags |= 1;
-            if (f.Subset.IsItalic) flags |= 64;
-            BeginObj();
-            WriteAscii(
-                $"{f.DescriptorId} 0 obj\n<< /Type /FontDescriptor /FontName /{psName} /Flags {flags} " +
-                $"/FontBBox [{f.Subset.FontBBox[0]} {f.Subset.FontBBox[1]} {f.Subset.FontBBox[2]} {f.Subset.FontBBox[3]}] " +
-                $"/ItalicAngle {f.Subset.ItalicAngle} /Ascent {f.Subset.Ascent} /Descent {f.Subset.Descent} " +
-                $"/CapHeight {f.Subset.CapHeight} /StemV 80 /FontFile2 {f.TtfId} 0 R >>\nendobj\n");
-
-            // 3. CIDFontType2 with /DW and /W array
-            var wsb = new StringBuilder();
-            wsb.Append("[ 0 [ ");
-            for (ushort gid = 0; gid < f.Subset.GidToWidth.Count; gid++)
-            {
-                int w = f.Subset.GidToWidth.TryGetValue(gid, out var width) ? width : 600;
-                wsb.Append(w).Append(' ');
-            }
-            wsb.Append("] ]");
-
-            BeginObj();
-            WriteAscii(
-                $"{f.CidFontId} 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{psName} " +
-                "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> " +
-                $"/FontDescriptor {f.DescriptorId} 0 R /CIDToGIDMap /Identity /DW 1000 /W {wsb} >>\nendobj\n");
-
-            // 4. ToUnicode CMap
-            var cmapSb = new StringBuilder();
-            cmapSb.Append("/CIDInit /ProcSet findresource begin\n")
-                  .Append("12 dict begin\n")
-                  .Append("begincmap\n")
-                  .Append("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
-                  .Append("/CMapName /Custom-ToUnicode def\n")
-                  .Append("/CMapType 2 def\n")
-                  .Append("1 begincodespacerange\n")
-                  .Append("<0000> <FFFF>\n")
-                  .Append("endcodespacerange\n");
-
-            var mappings = f.Subset.GidToUnicodeHex.OrderBy(m => m.Key).ToList();
-            for (int chunk = 0; chunk < mappings.Count; chunk += 100)
-            {
-                int count = Math.Min(100, mappings.Count - chunk);
-                cmapSb.Append($"{count} beginbfchar\n");
-                for (int m = 0; m < count; m++)
-                {
-                    var item = mappings[chunk + m];
-                    cmapSb.Append($"<{item.Key:X4}> <{item.Value}>\n");
-                }
-                cmapSb.Append("endbfchar\n");
-            }
-            cmapSb.Append("endcmap\n")
-                  .Append("CMapName currentdict /CMap defineresource pop\n")
-                  .Append("end\nend\n");
-
-            byte[] cmapBytes = Encoding.ASCII.GetBytes(cmapSb.ToString());
-            byte[] compCmap = Deflate(cmapBytes);
-            BeginObj();
-            WriteAscii($"{f.ToUnicodeId} 0 obj\n<< /Length {compCmap.Length} /Filter /FlateDecode >>\nstream\n");
-            ms.Write(compCmap, 0, compCmap.Length);
-            WriteAscii("\nendstream\nendobj\n");
-
-            // 5. Type0 Font Dictionary
-            BeginObj();
-            WriteAscii(
-                $"{f.Type0FontId} 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /{psName} " +
-                $"/Encoding /Identity-H /DescendantFonts [{f.CidFontId} 0 R] /ToUnicode {f.ToUnicodeId} 0 R >>\nendobj\n");
-        }
-
-        // Write pages
+        // Build each page's compressed content stream and link annotations first so
+        // every page knows its exact /Annots count before object IDs are assigned.
+        var pageContents = new byte[pages.Count][];
+        var pageAnnots = new List<PdfLinkAnnot>[pages.Count];
         for (int i = 0; i < pages.Count; i++)
         {
             var pg = pages[i];
             double wPt = pg.Width * k, hPt = pg.Height * k;
-
-            var xobjects = new StringBuilder();
-            for (int j = 0; j < pg.Images.Count; j++)
-                xobjects.Append($"/Im{j} {imageIds[i][j]} 0 R ");
-            for (int j = 0; j < inkImageIds[i].Length; j++)
-                xobjects.Append($"/InkIm{j} {inkImageIds[i][j]} 0 R ");
-
-            var fontResList = new StringBuilder();
-            fontResList.Append("/F0 4 0 R ");
-            foreach (var f in fontObjectsList)
-            {
-                fontResList.Append($"/{f.ResName} {f.Type0FontId} 0 R ");
-            }
-
-            BeginObj();
-            WriteAscii(
-                $"{pageIds[i]} 0 obj\n<< /Type /Page /Parent 2 0 R " +
-                $"/MediaBox [0 0 {Num(wPt)} {Num(hPt)}] " +
-                $"/Resources << /ExtGState << /GHl 3 0 R >> /Font << {fontResList}>> " +
-                $"/XObject << {xobjects}>> >> " +
-                $"/Contents {contentIds[i]} 0 R >>\nendobj\n");
+            var annots = new List<PdfLinkAnnot>();
+            pageAnnots[i] = annots;
 
             string X(double wx) => Num((wx - pg.OffsetX) * k);
             string Y(double wy) => Num(hPt - (wy - pg.OffsetY) * k);
@@ -700,12 +654,13 @@ public static class PdfExporter
 
                 double angRad = t.Angle * Math.PI / 180.0;
                 double cosR = Math.Cos(angRad), sinR = Math.Sin(angRad);
+                bool rotated = Math.Abs(t.Angle) >= 0.01;
 
                 void SetTm(double xPt, double yPt, bool oblique)
                 {
                     if (!oblique)
                     {
-                        if (Math.Abs(t.Angle) < 0.01)
+                        if (!rotated)
                             sb.Append($"1 0 0 1 {Num(xPt)} {Num(yPt)} Tm\n");
                         else
                             // Negated for the y-flip, exactly as the image matrix above.
@@ -715,7 +670,7 @@ public static class PdfExporter
                     {
                         // 12 degree synthetic oblique skew: tan(12 deg) ~ 0.212557
                         const double slant = 0.212557;
-                        if (Math.Abs(t.Angle) < 0.01)
+                        if (!rotated)
                         {
                             sb.Append($"1 0 {NumM(slant)} 1 {Num(xPt)} {Num(yPt)} Tm\n");
                         }
@@ -744,8 +699,57 @@ public static class PdfExporter
                 string curColour = t.Color;
                 double cumWidthPt = 0;
 
+                string? openLink = null;
+                double linkStartU = 0, linkEndU = 0;
+                double linkMaxAsc = 0, linkMinDesc = 0;
+                bool linkHasVisible = false;
+
+                void FlushLinkSpan()
+                {
+                    if (openLink != null && linkHasVisible && linkEndU > linkStartU)
+                    {
+                        (double X, double Y) Pt(double u, double v) =>
+                            rotated
+                                ? (startXPt + u * cosR + v * sinR, startYPt - u * sinR + v * cosR)
+                                : (startXPt + u, startYPt + v);
+
+                        // Counterclockwise quad in PDF user space (BL, BR, TR, TL)
+                        var bl = Pt(linkStartU, linkMinDesc);
+                        var br = Pt(linkEndU, linkMinDesc);
+                        var tr = Pt(linkEndU, linkMaxAsc);
+                        var tl = Pt(linkStartU, linkMaxAsc);
+
+                        double xMin = Math.Min(Math.Min(bl.X, br.X), Math.Min(tr.X, tl.X));
+                        double yMin = Math.Min(Math.Min(bl.Y, br.Y), Math.Min(tr.Y, tl.Y));
+                        double xMax = Math.Max(Math.Max(bl.X, br.X), Math.Max(tr.X, tl.X));
+                        double yMax = Math.Max(Math.Max(bl.Y, br.Y), Math.Max(tr.Y, tl.Y));
+
+                        annots.Add(new PdfLinkAnnot(
+                            openLink, xMin, yMin, xMax, yMax,
+                            rotated, bl.X, bl.Y, br.X, br.Y, tr.X, tr.Y, tl.X, tl.Y));
+                    }
+                    openLink = null;
+                    linkStartU = 0;
+                    linkEndU = 0;
+                    linkMaxAsc = 0;
+                    linkMinDesc = 0;
+                    linkHasVisible = false;
+                }
+
                 foreach (var (r, resolved, subChunks) in runChunks)
                 {
+                    string? safeLink = ExportLinks.SanitizeUrl(r.Link);
+                    if (!string.Equals(safeLink, openLink, StringComparison.Ordinal))
+                    {
+                        FlushLinkSpan();
+                        if (safeLink != null)
+                        {
+                            openLink = safeLink;
+                            linkStartU = cumWidthPt;
+                            linkEndU = cumWidthPt;
+                        }
+                    }
+
                     foreach (var (fRes, cps) in subChunks)
                     {
                         bool needSynthBold = fRes?.Subset.IsSyntheticBold ?? (resolved?.IsSyntheticBold ?? r.Bold);
@@ -792,8 +796,9 @@ public static class PdfExporter
                             curColour = wantColour;
                         }
 
+                        double fontSizePt = r.Size * k;
                         string fontTag = fRes != null ? fRes.ResName : "F0";
-                        sb.Append($"/{fontTag} ").Append(Num(r.Size * k)).Append(" Tf ");
+                        sb.Append($"/{fontTag} ").Append(Num(fontSizePt)).Append(" Tf ");
 
                         if (fRes != null)
                         {
@@ -805,7 +810,7 @@ public static class PdfExporter
                                 ushort gid = fRes.Subset.CodePointToGid.TryGetValue(cp, out var g) ? g : (ushort)0;
                                 hexSb.Append($"{gid:X4}");
                                 int w = fRes.Subset.GidToWidth.TryGetValue(gid, out var width) ? width : 600;
-                                cumWidthPt += (w / 1000.0) * (r.Size * k);
+                                cumWidthPt += (w / 1000.0) * fontSizePt;
                             }
                             hexSb.Append("> Tj\n");
                             sb.Append(hexSb);
@@ -837,20 +842,231 @@ public static class PdfExporter
                                 }
                                 FlushHelveticaActualText();
                                 textSb.Append(cp > 255 ? '?' : (char)cp);
-                                cumWidthPt += 0.6 * (r.Size * k);
+                                cumWidthPt += 0.6 * fontSizePt;
                             }
                             FlushHelveticaText();
                             FlushHelveticaActualText();
                         }
+
+                        if (openLink != null)
+                        {
+                            double asc = fRes != null && fRes.Subset.Ascent > 0
+                                ? (fRes.Subset.Ascent / 1000.0) * fontSizePt
+                                : 0.85 * fontSizePt;
+                            double desc = fRes != null && fRes.Subset.Descent < 0
+                                ? (fRes.Subset.Descent / 1000.0) * fontSizePt
+                                : -0.22 * fontSizePt;
+                            if (asc > linkMaxAsc) linkMaxAsc = asc;
+                            if (desc < linkMinDesc) linkMinDesc = desc;
+                            linkEndU = cumWidthPt;
+                            if (!linkHasVisible && !string.IsNullOrWhiteSpace(r.Text))
+                                linkHasVisible = true;
+                        }
                     }
                 }
 
+                FlushLinkSpan();
                 if (boldOn) sb.Append("0 Tr\n");
                 sb.Append("ET\n");
             }
 
             byte[] raw = Encoding.Latin1.GetBytes(sb.ToString());
-            byte[] compressed = Deflate(raw);
+            pageContents[i] = Deflate(raw);
+        }
+
+        // ---- object numbering: Catalog 1, Pages 2, ExtGState 3, Helvetica 4,
+        //      then font objects, then per page: page, content, images, link annots ----
+        var pageIds = new int[pages.Count];
+        var contentIds = new int[pages.Count];
+        var imageIds = new int[pages.Count][];
+        var inkImageIds = new int[pages.Count][];
+        var inkMaskIds = new int[pages.Count][];
+        var annotIds = new int[pages.Count][];
+        for (int i = 0; i < pages.Count; i++)
+        {
+            pageIds[i] = nextObjId++;
+            contentIds[i] = nextObjId++;
+            imageIds[i] = new int[pages[i].Images.Count];
+            for (int j = 0; j < imageIds[i].Length; j++) imageIds[i][j] = nextObjId++;
+            int inkCount = pages[i].InkImages?.Count ?? 0;
+            inkImageIds[i] = inkCount > 0 ? new int[inkCount] : Array.Empty<int>();
+            inkMaskIds[i] = inkCount > 0 ? new int[inkCount] : Array.Empty<int>();
+            for (int j = 0; j < inkCount; j++)
+            {
+                inkImageIds[i][j] = nextObjId++;
+                inkMaskIds[i][j] = nextObjId++;
+            }
+            int annotCount = pageAnnots[i].Count;
+            annotIds[i] = annotCount > 0 ? new int[annotCount] : Array.Empty<int>();
+            for (int j = 0; j < annotCount; j++) annotIds[i][j] = nextObjId++;
+        }
+        int total = nextObjId - 1;
+
+        WriteAscii("%PDF-1.4\n");
+        ms.Write(new byte[] { 0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A }, 0, 6);
+
+        // Catalog
+        BeginObj();
+        WriteAscii("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+        // Pages
+        BeginObj();
+        var kids = new StringBuilder();
+        foreach (var id in pageIds) kids.Append($"{id} 0 R ");
+        WriteAscii($"2 0 obj\n<< /Type /Pages /Kids [ {kids}] /Count {pages.Count} >>\nendobj\n");
+
+        // ExtGState
+        BeginObj();
+        WriteAscii("3 0 obj\n<< /Type /ExtGState /CA 0.35 /ca 0.35 >>\nendobj\n");
+
+        // Helvetica fallback (Font 4)
+        BeginObj();
+        WriteAscii("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n");
+
+        static string MakeSubsetTag(int index)
+        {
+            uint v = (uint)(((long)index * 19937L + 17576321L) % 308915776L);
+            char[] chars = new char[6];
+            for (int c = 5; c >= 0; c--)
+            {
+                chars[c] = (char)('A' + (v % 26));
+                v /= 26;
+            }
+            return new string(chars);
+        }
+
+        static string SanitizePdfName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "CustomFont";
+            var sbName = new StringBuilder(s.Length);
+            foreach (char c in s)
+            {
+                if (c > 32 && c < 127 && c is not ('(' or ')' or '<' or '>' or '[' or ']' or '{' or '}' or '/' or '%' or '#'))
+                    sbName.Append(c);
+            }
+            return sbName.Length > 0 ? sbName.ToString() : "CustomFont";
+        }
+
+        // Write custom Type0 font objects
+        for (int fontIdx = 0; fontIdx < fontObjectsList.Count; fontIdx++)
+        {
+            var f = fontObjectsList[fontIdx];
+            byte[] compTtf = Deflate(f.Subset.FontBytes);
+            // 1. TTF Stream
+            BeginObj();
+            WriteAscii($"{f.TtfId} 0 obj\n<< /Length {compTtf.Length} /Length1 {f.Subset.FontBytes.Length} /Filter /FlateDecode >>\nstream\n");
+            ms.Write(compTtf, 0, compTtf.Length);
+            WriteAscii("\nendstream\nendobj\n");
+
+            // 2. FontDescriptor
+            string psName = $"{MakeSubsetTag(fontIdx)}+{SanitizePdfName(f.Subset.PostScriptName)}";
+            int flags = f.Subset.IsSymbolic ? 4 : 32;
+            if (f.Subset.IsFixedPitch) flags |= 1;
+            if (f.Subset.IsItalic) flags |= 64;
+            BeginObj();
+            WriteAscii(
+                $"{f.DescriptorId} 0 obj\n<< /Type /FontDescriptor /FontName /{psName} /Flags {flags} " +
+                $"/FontBBox [{f.Subset.FontBBox[0]} {f.Subset.FontBBox[1]} {f.Subset.FontBBox[2]} {f.Subset.FontBBox[3]}] " +
+                $"/ItalicAngle {f.Subset.ItalicAngle} /Ascent {f.Subset.Ascent} /Descent {f.Subset.Descent} " +
+                $"/CapHeight {f.Subset.CapHeight} /StemV 80 /FontFile2 {f.TtfId} 0 R >>\nendobj\n");
+
+            // 3. CIDFontType2 with /DW and /W array
+            var wsb = new StringBuilder();
+            wsb.Append("[ 0 [ ");
+            for (ushort gid = 0; gid < f.Subset.GidToWidth.Count; gid++)
+            {
+                int w = f.Subset.GidToWidth.TryGetValue(gid, out var width) ? width : 600;
+                wsb.Append(w).Append(' ');
+            }
+            wsb.Append("] ]");
+
+            BeginObj();
+            WriteAscii(
+                $"{f.CidFontId} 0 obj\n<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{psName} " +
+                "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> " +
+                $"/FontDescriptor {f.DescriptorId} 0 R /CIDToGIDMap /Identity /DW 1000 /W {wsb} >>\nendobj\n");
+
+            // 4. ToUnicode CMap
+            var cmapSb = new StringBuilder();
+            cmapSb.Append("/CIDInit /ProcSet findresource begin\n")
+                  .Append("12 dict begin\n")
+                  .Append("begincmap\n")
+                  .Append("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
+                  .Append("/CMapName /Custom-ToUnicode def\n")
+                  .Append("/CMapType 2 def\n")
+                  .Append("1 begincodespacerange\n")
+                  .Append("<0000> <FFFF>\n")
+                  .Append("endcodespacerange\n");
+
+            var mappings = f.Subset.GidToUnicodeHex.OrderBy(m => m.Key).ToList();
+            for (int chunk = 0; chunk < mappings.Count; chunk += 100)
+            {
+                int count = Math.Min(100, mappings.Count - chunk);
+                cmapSb.Append($"{count} beginbfchar\n");
+                for (int m = 0; m < count; m++)
+                {
+                    var item = mappings[chunk + m];
+                    cmapSb.Append($"<{item.Key:X4}> <{item.Value}>\n");
+                }
+                cmapSb.Append("endbfchar\n");
+            }
+            cmapSb.Append("endcmap\n")
+                  .Append("CMapName currentdict /CMap defineresource pop\n")
+                  .Append("end\nend\n");
+
+            byte[] cmapBytes = Encoding.ASCII.GetBytes(cmapSb.ToString());
+            byte[] compCmap = Deflate(cmapBytes);
+            BeginObj();
+            WriteAscii($"{f.ToUnicodeId} 0 obj\n<< /Length {compCmap.Length} /Filter /FlateDecode >>\nstream\n");
+            ms.Write(compCmap, 0, compCmap.Length);
+            WriteAscii("\nendstream\nendobj\n");
+
+            // 5. Type0 Font Dictionary
+            BeginObj();
+            WriteAscii(
+                $"{f.Type0FontId} 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /{psName} " +
+                $"/Encoding /Identity-H /DescendantFonts [{f.CidFontId} 0 R] /ToUnicode {f.ToUnicodeId} 0 R >>\nendobj\n");
+        }
+
+        // Write pages
+        for (int i = 0; i < pages.Count; i++)
+        {
+            var pg = pages[i];
+            double wPt = pg.Width * k, hPt = pg.Height * k;
+
+            var xobjects = new StringBuilder();
+            for (int j = 0; j < pg.Images.Count; j++)
+                xobjects.Append($"/Im{j} {imageIds[i][j]} 0 R ");
+            for (int j = 0; j < inkImageIds[i].Length; j++)
+                xobjects.Append($"/InkIm{j} {inkImageIds[i][j]} 0 R ");
+
+            var fontResList = new StringBuilder();
+            fontResList.Append("/F0 4 0 R ");
+            foreach (var f in fontObjectsList)
+            {
+                fontResList.Append($"/{f.ResName} {f.Type0FontId} 0 R ");
+            }
+
+            var annotsEntry = "";
+            if (annotIds[i].Length > 0)
+            {
+                var asb = new StringBuilder();
+                asb.Append(" /Annots [ ");
+                for (int j = 0; j < annotIds[i].Length; j++)
+                    asb.Append($"{annotIds[i][j]} 0 R ");
+                asb.Append(']');
+                annotsEntry = asb.ToString();
+            }
+
+            BeginObj();
+            WriteAscii(
+                $"{pageIds[i]} 0 obj\n<< /Type /Page /Parent 2 0 R " +
+                $"/MediaBox [0 0 {Num(wPt)} {Num(hPt)}] " +
+                $"/Resources << /ExtGState << /GHl 3 0 R >> /Font << {fontResList}>> " +
+                $"/XObject << {xobjects}>> >> " +
+                $"/Contents {contentIds[i]} 0 R{annotsEntry} >>\nendobj\n");
+
+            byte[] compressed = pageContents[i];
             BeginObj();
             WriteAscii($"{contentIds[i]} 0 obj\n<< /Length {compressed.Length} /Filter /FlateDecode >>\nstream\n");
             ms.Write(compressed, 0, compressed.Length);
@@ -898,6 +1114,20 @@ public static class PdfExporter
                     ms.Write(compAlpha, 0, compAlpha.Length);
                     WriteAscii("\nendstream\nendobj\n");
                 }
+            }
+
+            for (int j = 0; j < pageAnnots[i].Count; j++)
+            {
+                var a = pageAnnots[i][j];
+                BeginObj();
+                string quad = a.HasQuad
+                    ? $"/QuadPoints [{Num(a.Qx0)} {Num(a.Qy0)} {Num(a.Qx1)} {Num(a.Qy1)} {Num(a.Qx2)} {Num(a.Qy2)} {Num(a.Qx3)} {Num(a.Qy3)}] "
+                    : "";
+                WriteAscii(
+                    $"{annotIds[i][j]} 0 obj\n<< /Type /Annot /Subtype /Link " +
+                    $"/Rect [{Num(a.XMin)} {Num(a.YMin)} {Num(a.XMax)} {Num(a.YMax)}] " +
+                    quad +
+                    $"/Border [0 0 0] /A << /Type /Action /S /URI /URI ({ExportLinks.EscapePdfUri(a.Uri)}) >> >>\nendobj\n");
             }
         }
 

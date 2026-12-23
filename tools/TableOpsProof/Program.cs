@@ -148,6 +148,8 @@ internal static class Program
             TestFixRound5();
             Console.WriteLine("=== 12. Owner Rulings 2026-12-20 (TODO 8.46 & 8.47): Table Delete Takes Its Cells, Delete Follows Selection ===");
             TestTableDeleteRulings();
+            Console.WriteLine("=== 13. Clickable Export Links: RtfRunParser, Table Cells, PDF/SVG/HTML, Markdown, Safety ===");
+            TestExportLinks();
 
         }
         finally
@@ -2707,6 +2709,169 @@ internal static class Program
                 c1Del && c1U1 && c1R1 && c1U2 && c2Del && c2U1 && c2R1 && c2U2 && c3Del && c3U1,
                 $"c1=({c1Del},{c1U1},{c1R1},{c1U2}) c2=({c2Del},{c2U1},{c2R1},{c2U2}) c3=({c3Del},{c3U1})");
         }
+    }
+
+    private static void TestExportLinks()
+    {
+        // 13a. RtfRunParser parses all RichEdit / Quill HYPERLINK forms, keeping colour, bold/italic, and Unicode escapes
+        string richLinkRtf =
+            @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}" +
+            @"{\colortbl ;\red20\green20\blue19;\red11\green87\blue208;}" +
+            @"\pard\cf1\f0\fs32 See {\field{\*\fldinst{HYPERLINK ""https://example.com/x""}}{\fldrslt{\ul\cf2 link}}} and " +
+            @"{\field{\*\fldinst HYPERLINK ""http://example.org/y""}{\fldrslt plain}} or " +
+            @"{\field\fldedit{\*\fldinst{HYPERLINK ""mailto:notes@example.com"" \t ""_blank""}}{\fldrslt{mail \b me\b0}}}\par}";
+        var parsedA = RtfRunParser.Parse(richLinkRtf, 16f, "Segoe UI");
+        var runsA = parsedA.SelectMany(l => l).ToList();
+        var linkRunsA = runsA.Where(r => r.Link != null).ToList();
+        bool formsOk = parsedA.Count == 1 &&
+            linkRunsA.Count == 4 &&
+            linkRunsA[0].Text == "link" && linkRunsA[0].Link == "https://example.com/x" && linkRunsA[0].Colour == "#0B57D0" &&
+            linkRunsA[1].Text == "plain" && linkRunsA[1].Link == "http://example.org/y" &&
+            linkRunsA[2].Text == "mail " && linkRunsA[2].Link == "mailto:notes@example.com" && !linkRunsA[2].Bold &&
+            linkRunsA[3].Text == "me" && linkRunsA[3].Link == "mailto:notes@example.com" && linkRunsA[3].Bold &&
+            runsA.Where(r => r.Link == null).All(r => r.Text is "See " or " and " or " or ");
+
+        // Unquoted URL, RTF Unicode/hex/backslash escapes inside \fldinst, multi-line \fldrslt, and non-HYPERLINK DATE field
+        string escapedInstRtf =
+            @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}\f0\fs28 " +
+            @"{\field{\*\fldinst{HYPERLINK https://example.com/unquoted}}{\fldrslt{unq}}} " +
+            @"{\field{\*\fldinst{HYPERLINK ""https://tr.wikipedia.org/wiki/\u304?stanbul_(il)/caf\'e9\\a""}}{\fldrslt{wiki}}} " +
+            @"{\field{\*\fldinst{DATE}}{\fldrslt{2026-12-23}}}\par}";
+        var runsEsc = RtfRunParser.Parse(escapedInstRtf, 14f, "Segoe UI").SelectMany(l => l).ToList();
+        var linkedEsc = runsEsc.Where(r => r.Link != null).ToList();
+        bool escInstOk = linkedEsc.Count == 2 &&
+            linkedEsc[0].Link == "https://example.com/unquoted" && linkedEsc[0].Text == "unq" &&
+            linkedEsc[1].Link == "https://tr.wikipedia.org/wiki/İstanbul_(il)/café\\a" && linkedEsc[1].Text == "wiki" &&
+            runsEsc.Any(r => r.Text.Contains("2026-12-23") && r.Link == null);
+
+        Check("[13a] RtfRunParser extracts HYPERLINK URLs across RichEdit forms (braced, unbraced, \\fldedit/switches, unquoted, \\uN/\\'xx/\\\\ escapes) while ignoring non-HYPERLINK fields",
+            formsOk && escInstOk,
+            $"formsOk={formsOk}, escInstOk={escInstOk}, decoded={linkedEsc.LastOrDefault()?.Link}");
+
+        // 13b. Unsafe schemes are dropped by RtfRunParser while preserving visible text
+        string unsafeRtf =
+            @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}\f0\fs28 " +
+            @"{\field{\*\fldinst{HYPERLINK ""javascript:alert(1)""}}{\fldrslt{badjs}}} " +
+            @"{\field{\*\fldinst{HYPERLINK ""file:///C:/Windows/win.ini""}}{\fldrslt{badfile}}} " +
+            @"{\field{\*\fldinst{HYPERLINK ""data:text/html,hi""}}{\fldrslt{baddata}}}\par}";
+        var unsafeRuns = RtfRunParser.Parse(unsafeRtf, 14f, "Segoe UI").SelectMany(l => l).ToList();
+        string unsafeRunText = string.Concat(unsafeRuns.Select(r => r.Text));
+        Check("[13b] RtfRunParser drops javascript:, file:, and data: links to plain text",
+            unsafeRuns.All(r => r.Link == null) && unsafeRunText == "badjs badfile baddata",
+            $"links={unsafeRuns.Count(r => r.Link != null)}, text='{unsafeRunText}'");
+
+        // 13c. RtfPlainText and TableOps.RtfToPlainText behave identically to before (no URL leakage)
+        string plainRich = RtfPlainText.Extract(richLinkRtf);
+        string oneLineRich = RtfPlainText.OneLine(richLinkRtf);
+        string tablePlainRich = TableOps.RtfToPlainText(richLinkRtf);
+        bool holdsNothingFalse = !RtfPlainText.HoldsNothing(richLinkRtf);
+        Check("[13c] RtfPlainText (Extract, OneLine, HoldsNothing) and TableOps.RtfToPlainText keep plain text without leaking HYPERLINK URLs",
+            plainRich == "See link and plain or mail me" &&
+            oneLineRich == "See link and plain or mail me" &&
+            tablePlainRich == "See link and plain or mail me" &&
+            holdsNothingFalse,
+            $"plain='{plainRich}'");
+
+        // 13d. Table cells (header bold cell, body cell with two links + javascript:, wrapped 2-line cell, merged cell, and rotated cell)
+        var (page, table, _) = BuildTablePage(2, 2);
+        table.HeaderRow = true;
+        var c00 = page.Texts.Single(t => t.TableRow == 0 && t.TableCol == 0);
+        var c01 = page.Texts.Single(t => t.TableRow == 0 && t.TableCol == 1);
+        var c10 = page.Texts.Single(t => t.TableRow == 1 && t.TableCol == 0);
+        var c11 = page.Texts.Single(t => t.TableRow == 1 && t.TableCol == 1);
+
+        c00.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}\f0\fs28 " +
+                  @"{\field{\*\fldinst{HYPERLINK ""https://en.wikipedia.org/wiki/Caf\'e9_(disambiguation)""}}{\fldrslt{Header Cafe}}}\par}";
+        c01.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}\f0\fs28 " +
+                  @"{\field{\*\fldinst{HYPERLINK ""https://example.com/merged-donor""}}{\fldrslt{Merged}}}\par}";
+        c10.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}\f0\fs28 " +
+                  @"{\field{\*\fldinst{HYPERLINK ""https://cell.one/a""}}{\fldrslt{One}}} " +
+                  @"{\field{\*\fldinst{HYPERLINK ""javascript:alert(1)""}}{\fldrslt{Blocked}}} " +
+                  @"{\field{\*\fldinst{HYPERLINK ""mailto:cell@example.com""}}{\fldrslt{Two}}}\par}";
+        c11.Rtf = @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}\f0\fs28 " +
+                  @"{\field{\*\fldinst{HYPERLINK ""https://cell.wrap/two-lines""}}{\fldrslt{Line A\par Line B}}}\par}";
+
+        // Verify TableOps.ParseCellRuns preserves Link AND applies header bolding
+        var headerLines = TableOps.ParseCellRuns(page, c00, 14f, "Segoe UI");
+        bool headerBoldKeepsLink = headerLines.Count == 1 && headerLines[0].Count == 1 &&
+            headerLines[0][0].Bold &&
+            headerLines[0][0].Link == "https://en.wikipedia.org/wiki/Café_(disambiguation)";
+
+        // Build PdfVectorPage from table cells (unrotated cells + one rotated cell)
+        var vTexts = new List<PdfVectorText>();
+        foreach (var cell in new[] { c00, c10, c11 })
+        {
+            var cellLines = TableOps.ParseCellRuns(page, cell, 14f, "Segoe UI");
+            double by = cell.Y + 16;
+            for (int li = 0; li < cellLines.Count; li++)
+            {
+                var line = cellLines[li];
+                float sz = line.Count > 0 ? line.Max(r => r.Size) : 14f;
+                by += li == 0 ? sz : sz * 1.35;
+                if (line.Count == 0) continue;
+                vTexts.Add(new PdfVectorText((float)(cell.X + 4), (float)by, sz, "#141413",
+                    string.Concat(line.Select(r => r.Text)), line[0].Font, line,
+                    cell.Rotation, cell.X + cell.Width / 2.0, cell.Y + 22.0));
+            }
+        }
+        // Also add a rotated cell (25 degrees)
+        var rotCellLines = TableOps.ParseCellRuns(page, c01, 14f, "Segoe UI");
+        vTexts.Add(new PdfVectorText((float)(c01.X + 4), (float)(c01.Y + 30), 14f, "#141413",
+            "Merged", "Segoe UI", rotCellLines[0], 25.0, c01.X + c01.Width / 2.0, c01.Y + 22.0));
+
+        var tableVecPage = new PdfVectorPage(
+            600, 320, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(), vTexts);
+        byte[] tablePdf = PdfExporter.CreateVector(new[] { tableVecPage });
+        string tablePdfStr = Encoding.Latin1.GetString(tablePdf);
+        string tableSvg = HtmlSvgExporter.PageToSvg(tableVecPage);
+        string tableHtml = HtmlSvgExporter.BuildHtml("Table Links", new[] { tableVecPage });
+
+        // Expect 6 link annots: c00 (1) + c10 (2, javascript dropped) + c11 (2 lines) + rotated c01 (1 with /QuadPoints)
+        int pdfLinkCount = Regex.Matches(tablePdfStr, @"/Subtype /Link\b").Count;
+        int pdfQuadCount = Regex.Matches(tablePdfStr, @"/QuadPoints \[").Count;
+        int svgAnchorCount = Regex.Matches(tableSvg, @"<a href=""[^""]+"" xlink:href=""[^""]+""").Count;
+        bool pdfUrisOk =
+            tablePdfStr.Contains(@"/URI (https://en.wikipedia.org/wiki/Caf%C3%A9_\(disambiguation\))", StringComparison.Ordinal) &&
+            tablePdfStr.Contains(@"/URI (https://cell.one/a)", StringComparison.Ordinal) &&
+            tablePdfStr.Contains(@"/URI (mailto:cell@example.com)", StringComparison.Ordinal) &&
+            tablePdfStr.Contains(@"/URI (https://cell.wrap/two-lines)", StringComparison.Ordinal) &&
+            tablePdfStr.Contains(@"/URI (https://example.com/merged-donor)", StringComparison.Ordinal) &&
+            !tablePdfStr.Contains("javascript:", StringComparison.OrdinalIgnoreCase);
+        bool svgHtmlTableOk =
+            svgAnchorCount == 6 &&
+            tableSvg.Contains("https://en.wikipedia.org/wiki/Café_(disambiguation)", StringComparison.Ordinal) &&
+            tableHtml.Contains("mailto:cell@example.com", StringComparison.Ordinal) &&
+            !tableSvg.Contains("javascript:", StringComparison.OrdinalIgnoreCase) &&
+            !tableHtml.Contains("javascript:", StringComparison.OrdinalIgnoreCase);
+
+        // Merge c00 + c01 and verify both links survive rich merge into ParseCellRuns
+        var mergeUndo = new UndoRedoManager();
+        bool mergedOk = TableOps.MergeCells(page, table, new[] { c00, c01 }, mergeUndo, "Segoe UI");
+        var mergedCellRuns = TableOps.ParseCellRuns(page, c00, 14f, "Segoe UI").SelectMany(l => l).Where(r => r.Link != null).ToList();
+        bool mergedLinksSurvive = mergedOk &&
+            mergedCellRuns.Any(r => r.Link == "https://en.wikipedia.org/wiki/Café_(disambiguation)") &&
+            mergedCellRuns.Any(r => r.Link == "https://example.com/merged-donor");
+
+        Check("[13d] Table cells (header bold, multi-link + blocked javascript:, 2-line wrap, rotated cell, and merged cell) export exact links to PDF, SVG, and HTML",
+            headerBoldKeepsLink && pdfLinkCount == 6 && pdfQuadCount == 1 && pdfUrisOk && svgHtmlTableOk && mergedLinksSurvive,
+            $"hdr={headerBoldKeepsLink}, pdfLinks={pdfLinkCount}, quads={pdfQuadCount}, svgAnchors={svgAnchorCount}, merged={mergedLinksSurvive}");
+
+        // 13e. Markdown export (RtfRunParser.ToMarkdown): [text](url), escaping, unsafe scheme stripped, non-link unchanged
+        string plainBoxRtf = TableOps.PlainTextToRtf("Just plain notes\nSecond line", "Segoe UI");
+        string mdPlain = RtfRunParser.ToMarkdown(plainBoxRtf);
+        string mdRich = RtfRunParser.ToMarkdown(richLinkRtf);
+        string mdUnsafe = RtfRunParser.ToMarkdown(unsafeRtf);
+        string mdParens = RtfRunParser.ToMarkdown(
+            @"{\rtf1\ansi\deff0{\fonttbl{\f0\fnil\fcharset0 Segoe UI;}}\f0\fs28 " +
+            @"See {\field{\*\fldinst{HYPERLINK ""https://tr.wikipedia.org/wiki/\u304?stanbul_(il)""}}{\fldrslt{[Istanbul]}}} now\par}");
+        Check("[13e] RtfRunParser.ToMarkdown emits [text](url) with escaped parens/brackets, strips unsafe schemes, and matches RtfPlainText when no link exists",
+            mdPlain == RtfPlainText.Extract(plainBoxRtf) &&
+            mdRich == "See [link](https://example.com/x) and [plain](http://example.org/y) or [mail me](mailto:notes@example.com)" &&
+            mdUnsafe == "badjs badfile baddata" &&
+            !mdUnsafe.Contains("javascript:", StringComparison.OrdinalIgnoreCase) &&
+            mdParens == "See [\\[Istanbul\\]](https://tr.wikipedia.org/wiki/İstanbul_%28il%29) now",
+            $"mdRich='{mdRich}', mdParens='{mdParens}'");
     }
 
 

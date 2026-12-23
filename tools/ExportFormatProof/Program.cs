@@ -2939,6 +2939,493 @@ try
                   File.Exists(explicitSamplePath) && new FileInfo(explicitSamplePath).Length == samplePdfBytes.Length);
         }
     });
+
+    // ===========================================================================
+    // 11. Clickable Links in PDF, SVG, and HTML Exports
+    // ===========================================================================
+    await SafeStepAsync("Clickable links: PDF annotations, rotation QuadPoints, SVG/HTML anchors, and scheme safety", async () =>
+    {
+        static bool TryReadPdfLiteralString(string s, int openParenIndex, out string rawInside, out string unescaped, out int closeParenIndex, out bool allAscii7)
+        {
+            rawInside = "";
+            unescaped = "";
+            closeParenIndex = -1;
+            allAscii7 = true;
+            if (openParenIndex < 0 || openParenIndex >= s.Length || s[openParenIndex] != '(') return false;
+            var rawSb = new StringBuilder();
+            var valSb = new StringBuilder();
+            int depth = 1;
+            for (int idx = openParenIndex + 1; idx < s.Length; idx++)
+            {
+                char ch = s[idx];
+                if (ch < 0x20 || ch > 0x7E) allAscii7 = false;
+                if (ch == '\\')
+                {
+                    if (idx + 1 >= s.Length) return false;
+                    char next = s[idx + 1];
+                    if (next < 0x20 || next > 0x7E) allAscii7 = false;
+                    rawSb.Append('\\').Append(next);
+                    valSb.Append(next);
+                    idx++;
+                    continue;
+                }
+                if (ch == '(') { depth++; rawSb.Append(ch); valSb.Append(ch); continue; }
+                if (ch == ')')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        rawInside = rawSb.ToString();
+                        unescaped = valSb.ToString();
+                        closeParenIndex = idx;
+                        return true;
+                    }
+                    rawSb.Append(ch);
+                    valSb.Append(ch);
+                    continue;
+                }
+                rawSb.Append(ch);
+                valSb.Append(ch);
+            }
+            return false;
+        }
+
+        static double[] ParseNumArray(string body, string key)
+        {
+            var m = Regex.Match(body, Regex.Escape(key) + @"\s*\[\s*([^\]]+)\]");
+            if (!m.Success) return Array.Empty<double>();
+            return m.Groups[1].Value
+                .Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(tok => double.Parse(tok, CultureInfo.InvariantCulture))
+                .ToArray();
+        }
+
+        static (List<(int PageIdx, string RawUri, string Uri, bool AllAscii7, double[] Rect, double[] Quad, double[] Border, bool HasLinkSubtype, bool HasUriAction)> Annots,
+                List<List<(double A, double B, double C, double D, double E, double F)>> PageTms,
+                List<double[]> MediaBoxes,
+                List<string> PageStreams)
+            ParsePdfLinksAndText(byte[] pdf)
+        {
+            string latin1 = Encoding.Latin1.GetString(pdf);
+            var objects = new Dictionary<int, (int Start, string Body)>();
+            foreach (Match om in Regex.Matches(latin1, @"(\d+) 0 obj\n(.*?)\nendobj", RegexOptions.Singleline))
+            {
+                int id = int.Parse(om.Groups[1].Value, CultureInfo.InvariantCulture);
+                objects[id] = (om.Index, om.Groups[2].Value);
+            }
+
+            var pageIds = new List<int>();
+            if (objects.TryGetValue(2, out var pagesObj))
+            {
+                var km = Regex.Match(pagesObj.Body, @"/Kids\s*\[\s*([^\]]+)\]");
+                if (km.Success)
+                {
+                    foreach (Match rm in Regex.Matches(km.Groups[1].Value, @"(\d+)\s+0\s+R"))
+                        pageIds.Add(int.Parse(rm.Groups[1].Value, CultureInfo.InvariantCulture));
+                }
+            }
+
+            var annots = new List<(int, string, string, bool, double[], double[], double[], bool, bool)>();
+            var pageTms = new List<List<(double, double, double, double, double, double)>>();
+            var mediaBoxes = new List<double[]>();
+            var pageStreams = new List<string>();
+
+            for (int pi = 0; pi < pageIds.Count; pi++)
+            {
+                string pBody = objects[pageIds[pi]].Body;
+                mediaBoxes.Add(ParseNumArray(pBody, "/MediaBox"));
+
+                // Decompress page content stream and collect Tm matrices
+                var tms = new List<(double, double, double, double, double, double)>();
+                string decStream = "";
+                var cm = Regex.Match(pBody, @"/Contents\s+(\d+)\s+0\s+R");
+                if (cm.Success)
+                {
+                    int cid = int.Parse(cm.Groups[1].Value, CultureInfo.InvariantCulture);
+                    var (cStart, cBody) = objects[cid];
+                    var lm = Regex.Match(cBody, @"/Length\s+(\d+)");
+                    int sRel = cBody.IndexOf("stream\n", StringComparison.Ordinal);
+                    if (lm.Success && sRel >= 0)
+                    {
+                        int slen = int.Parse(lm.Groups[1].Value, CultureInfo.InvariantCulture);
+                        int absStart = cStart + $"{cid} 0 obj\n".Length + sRel + "stream\n".Length;
+                        using var compMs = new MemoryStream(pdf, absStart, slen);
+                        using var zl = new ZLibStream(compMs, CompressionMode.Decompress);
+                        using var outMs = new MemoryStream();
+                        zl.CopyTo(outMs);
+                        decStream = Encoding.Latin1.GetString(outMs.ToArray());
+                        foreach (Match tm in Regex.Matches(decStream,
+                            @"(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+Tm"))
+                        {
+                            tms.Add((
+                                double.Parse(tm.Groups[1].Value, CultureInfo.InvariantCulture),
+                                double.Parse(tm.Groups[2].Value, CultureInfo.InvariantCulture),
+                                double.Parse(tm.Groups[3].Value, CultureInfo.InvariantCulture),
+                                double.Parse(tm.Groups[4].Value, CultureInfo.InvariantCulture),
+                                double.Parse(tm.Groups[5].Value, CultureInfo.InvariantCulture),
+                                double.Parse(tm.Groups[6].Value, CultureInfo.InvariantCulture)));
+                        }
+                    }
+                }
+                pageTms.Add(tms);
+                pageStreams.Add(decStream);
+
+                var am = Regex.Match(pBody, @"/Annots\s*\[\s*([^\]]+)\]");
+                if (!am.Success) continue;
+                foreach (Match refM in Regex.Matches(am.Groups[1].Value, @"(\d+)\s+0\s+R"))
+                {
+                    int aid = int.Parse(refM.Groups[1].Value, CultureInfo.InvariantCulture);
+                    if (!objects.TryGetValue(aid, out var aObj)) continue;
+                    string ab = aObj.Body;
+                    bool hasLinkSubtype = ab.Contains("/Type /Annot", StringComparison.Ordinal) &&
+                                          ab.Contains("/Subtype /Link", StringComparison.Ordinal);
+                    bool hasUriAction = ab.Contains("/A <<", StringComparison.Ordinal) &&
+                                        ab.Contains("/S /URI", StringComparison.Ordinal);
+                    double[] rect = ParseNumArray(ab, "/Rect");
+                    double[] quad = ParseNumArray(ab, "/QuadPoints");
+                    double[] border = ParseNumArray(ab, "/Border");
+                    string rawUri = "", uri = "";
+                    bool ascii7 = false;
+                    int uriIdx = ab.IndexOf("/URI (", StringComparison.Ordinal);
+                    if (uriIdx >= 0)
+                        TryReadPdfLiteralString(ab, uriIdx + 5, out rawUri, out uri, out _, out ascii7);
+                    annots.Add((pi, rawUri, uri, ascii7, rect, quad, border, hasLinkSubtype, hasUriAction));
+                }
+            }
+            return (annots, pageTms, mediaBoxes, pageStreams);
+        }
+
+        static List<(string? Href, string? XlinkHref, string Text)> ParseSvgAnchors(string svg)
+        {
+            XNamespace svgNs = "http://www.w3.org/2000/svg";
+            XNamespace xlinkNs = "http://www.w3.org/1999/xlink";
+            var doc = XDocument.Parse(svg, LoadOptions.PreserveWhitespace);
+            return doc.Descendants(svgNs + "a")
+                .Select(a => (a.Attribute("href")?.Value, a.Attribute(xlinkNs + "href")?.Value, a.Value))
+                .ToList();
+        }
+
+        // 11a. One link (moved + scaled page with OffsetX/OffsetY) + text keeps its chosen colour
+        var singleLinkPage = new PdfVectorPage(
+            600, 300, 40, 25, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(120f, 100f, 20f, "#141413", "Visit Quill docs now", "Segoe UI",
+                    new List<PdfVectorTextRun>
+                    {
+                        new("Visit ", 20f, "Segoe UI", false, false, null, null),
+                        new("Quill docs", 20f, "Segoe UI", false, false, "#0B57D0", "https://example.com/quill"),
+                        new(" now", 20f, "Segoe UI", false, false, null, null),
+                    }),
+            });
+        byte[] singlePdf = PdfExporter.CreateVector(new[] { singleLinkPage });
+        VerifyPdfStructure("links-single", singlePdf, expectedPageCount: 1);
+        var singleParsed = ParsePdfLinksAndText(singlePdf);
+        var singleDeep = InspectVectorPdfDeep(singlePdf);
+        bool singleRectOverText = singleParsed.Annots.Count == 1 && singleParsed.PageTms[0].Count == 1 &&
+            singleParsed.Annots[0].Rect.Length == 4 &&
+            singleParsed.Annots[0].Rect[0] > singleParsed.PageTms[0][0].E && // starts after "Visit "
+            singleParsed.Annots[0].Rect[2] > singleParsed.Annots[0].Rect[0] + 20.0 &&
+            singleParsed.Annots[0].Rect[1] < singleParsed.PageTms[0][0].F && // below baseline
+            singleParsed.Annots[0].Rect[3] > singleParsed.PageTms[0][0].F + 8.0; // above baseline
+        // #0B57D0 -> 11/255=0.043137, 87/255=0.341176, 208/255=0.815686
+        bool singleColourKept = singleParsed.PageStreams[0].Contains("0.043137 0.341176 0.815686 rg", StringComparison.Ordinal);
+        Check("Links [11a]: single moved/scaled link creates 1 /Subtype /Link /Border [0 0 0] /S /URI annot over its exact text span and keeps run colour",
+              singleDeep.DeepIssues.Count == 0 &&
+              singleParsed.Annots.Count == 1 &&
+              singleParsed.Annots[0].HasLinkSubtype &&
+              singleParsed.Annots[0].HasUriAction &&
+              singleParsed.Annots[0].Border.SequenceEqual(new[] { 0.0, 0.0, 0.0 }) &&
+              singleParsed.Annots[0].Quad.Length == 0 &&
+              singleParsed.Annots[0].Uri == "https://example.com/quill" &&
+              singleRectOverText && singleColourKept,
+              $"count={singleParsed.Annots.Count}, uri={singleParsed.Annots.FirstOrDefault().Uri}, rectOver={singleRectOverText}, colour={singleColourKept}");
+
+        string singleSvg = HtmlSvgExporter.PageToSvg(singleLinkPage);
+        string singleHtml = HtmlSvgExporter.BuildHtml("Single Link", new[] { singleLinkPage });
+        var singleSvgAnchors = ParseSvgAnchors(singleSvg);
+        var singleHtmlSvgMatch = Regex.Match(singleHtml, @"<svg\b.*?</svg>", RegexOptions.Singleline);
+        var singleHtmlAnchors = singleHtmlSvgMatch.Success ? ParseSvgAnchors(singleHtmlSvgMatch.Value) : new();
+        Check("Links [11a-svg/html]: single link emits <a href xlink:href> wrapping linked tspan and keeps fill colour",
+              singleSvgAnchors.Count == 1 &&
+              singleSvgAnchors[0].Href == "https://example.com/quill" &&
+              singleSvgAnchors[0].XlinkHref == "https://example.com/quill" &&
+              singleSvgAnchors[0].Text == "Quill docs" &&
+              singleSvg.Contains("fill=\"#0B57D0\"", StringComparison.Ordinal) &&
+              singleHtmlAnchors.Count == 1 &&
+              singleHtmlAnchors[0].Href == "https://example.com/quill",
+              $"svgAnchors={singleSvgAnchors.Count}, htmlAnchors={singleHtmlAnchors.Count}");
+
+        // 11b. A link that wraps onto two visual lines -> 2 PDF annotations + 2 SVG/HTML anchors
+        var wrappedLinkPage = new PdfVectorPage(
+            400, 260, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(24f, 60f, 16f, "#141413", "Read the full", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("Read the full", 16f, "Segoe UI", false, false, "#0B57D0", "https://example.com/wrapped") }),
+                new(24f, 82f, 16f, "#141413", "architecture guide", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("architecture guide", 16f, "Segoe UI", false, false, "#0B57D0", "https://example.com/wrapped") }),
+            });
+        byte[] wrappedPdf = PdfExporter.CreateVector(new[] { wrappedLinkPage });
+        VerifyPdfStructure("links-wrapped", wrappedPdf, expectedPageCount: 1);
+        var wrappedParsed = ParsePdfLinksAndText(wrappedPdf);
+        bool wrappedRectsOk = wrappedParsed.Annots.Count == 2 && wrappedParsed.PageTms[0].Count == 2 &&
+            Math.Abs(wrappedParsed.Annots[0].Rect[0] - wrappedParsed.PageTms[0][0].E) < 0.05 &&
+            wrappedParsed.Annots[0].Rect[1] < wrappedParsed.PageTms[0][0].F &&
+            wrappedParsed.Annots[0].Rect[3] > wrappedParsed.PageTms[0][0].F &&
+            Math.Abs(wrappedParsed.Annots[1].Rect[0] - wrappedParsed.PageTms[0][1].E) < 0.05 &&
+            wrappedParsed.Annots[1].Rect[1] < wrappedParsed.PageTms[0][1].F &&
+            wrappedParsed.Annots[1].Rect[3] > wrappedParsed.PageTms[0][1].F &&
+            wrappedParsed.Annots[0].Rect[1] > wrappedParsed.Annots[1].Rect[3]; // line 0 sits strictly above line 1 in PDF y-up
+        var wrappedSvgAnchors = ParseSvgAnchors(HtmlSvgExporter.PageToSvg(wrappedLinkPage));
+        Check("Links [11b]: a link wrapped onto two lines emits 2 PDF annotations (each over its own line) and 2 SVG/HTML anchors",
+              wrappedParsed.Annots.Count == 2 &&
+              wrappedParsed.Annots.All(a => a.Uri == "https://example.com/wrapped" && a.HasLinkSubtype && a.HasUriAction) &&
+              wrappedRectsOk &&
+              wrappedSvgAnchors.Count == 2 &&
+              wrappedSvgAnchors.All(a => a.Href == "https://example.com/wrapped" && a.XlinkHref == "https://example.com/wrapped"),
+              $"pdfCount={wrappedParsed.Annots.Count}, rectsOk={wrappedRectsOk}, svgCount={wrappedSvgAnchors.Count}");
+
+        // 11c. Rotated text box (30 deg and -45 deg, moved with OffsetX/OffsetY): /QuadPoints + bounding /Rect
+        var rotatedLinkPage = new PdfVectorPage(
+            640, 480, 20, 15, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(140f, 180f, 18f, "#141413", "Tilted link", "Segoe UI",
+                    new List<PdfVectorTextRun>
+                    {
+                        new("Pre ", 18f, "Segoe UI", false, false, null, null),
+                        new("Tilted link", 18f, "Segoe UI", false, false, "#0B57D0", "https://example.com/rot30"),
+                    },
+                    Angle: 30.0, CentreX: 220, CentreY: 185),
+                new(300f, 300f, 16f, "#141413", "Counter link", "Segoe UI",
+                    new List<PdfVectorTextRun>
+                    {
+                        new("Counter link", 16f, "Segoe UI", false, false, "#0B57D0", "https://example.com/rotm45"),
+                    },
+                    Angle: -45.0, CentreX: 350, CentreY: 300),
+            });
+        byte[] rotatedPdf = PdfExporter.CreateVector(new[] { rotatedLinkPage });
+        VerifyPdfStructure("links-rotated", rotatedPdf, expectedPageCount: 1);
+        var rotParsed = ParsePdfLinksAndText(rotatedPdf);
+        bool rotQuadsOk = rotParsed.Annots.Count == 2 && rotParsed.PageTms[0].Count == 2;
+        if (rotQuadsOk)
+        {
+            for (int ri = 0; ri < 2; ri++)
+            {
+                var a = rotParsed.Annots[ri];
+                var tm = rotParsed.PageTms[0][ri];
+                if (a.Quad.Length != 8 || a.Rect.Length != 4) { rotQuadsOk = false; break; }
+                double[] xs = { a.Quad[0], a.Quad[2], a.Quad[4], a.Quad[6] };
+                double[] ys = { a.Quad[1], a.Quad[3], a.Quad[5], a.Quad[7] };
+                // /Rect must tightly bound the 4 /QuadPoints corners
+                bool boundsMatch =
+                    Math.Abs(a.Rect[0] - xs.Min()) < 0.03 &&
+                    Math.Abs(a.Rect[1] - ys.Min()) < 0.03 &&
+                    Math.Abs(a.Rect[2] - xs.Max()) < 0.03 &&
+                    Math.Abs(a.Rect[3] - ys.Max()) < 0.03;
+                // CCW orientation: cross(p1 - p0, p2 - p1) > 0
+                double cross = (a.Quad[2] - a.Quad[0]) * (a.Quad[5] - a.Quad[3]) -
+                               (a.Quad[3] - a.Quad[1]) * (a.Quad[4] - a.Quad[2]);
+                double quadArea = Math.Abs(cross);
+                double rectArea = (a.Rect[2] - a.Rect[0]) * (a.Rect[3] - a.Rect[1]);
+                // Quad edge p0->p1 direction must match Tm baseline direction (tm.A, tm.B)
+                double edgeDx = a.Quad[2] - a.Quad[0], edgeDy = a.Quad[3] - a.Quad[1];
+                double edgeLen = Math.Sqrt(edgeDx * edgeDx + edgeDy * edgeDy);
+                double dotDir = edgeLen > 0 ? (edgeDx * tm.A + edgeDy * tm.B) / edgeLen : 0;
+                // Quad midpoint must lie on the rotated line passing through Tm origin (tm.E, tm.F)
+                double midX = (xs[0] + xs[1] + xs[2] + xs[3]) / 4.0;
+                double midY = (ys[0] + ys[1] + ys[2] + ys[3]) / 4.0;
+                // Project (mid - tmOrigin) onto baseline (tm.A, tm.B) and ascent normal (tm.C, tm.D)
+                double along = (midX - tm.E) * tm.A + (midY - tm.F) * tm.B;
+                double perp = (midX - tm.E) * tm.C + (midY - tm.F) * tm.D;
+                bool overText = along > 5.0 && perp > 0.0 && perp < 15.0;
+                if (!(boundsMatch && cross > 10.0 && quadArea < rectArea && dotDir > 0.999 && overText))
+                    rotQuadsOk = false;
+            }
+        }
+        string rotSvg = HtmlSvgExporter.PageToSvg(rotatedLinkPage);
+        var rotSvgAnchors = ParseSvgAnchors(rotSvg);
+        Check("Links [11c]: rotated boxes emit CCW /QuadPoints aligned with Tm + tight bounding /Rect in PDF and rotated <a> in SVG",
+              rotQuadsOk &&
+              rotParsed.Annots[0].Uri == "https://example.com/rot30" &&
+              rotParsed.Annots[1].Uri == "https://example.com/rotm45" &&
+              rotSvgAnchors.Count == 2 &&
+              rotSvg.Contains("transform=\"rotate(30 ", StringComparison.Ordinal) &&
+              rotSvg.Contains("transform=\"rotate(-45 ", StringComparison.Ordinal),
+              $"rotQuadsOk={rotQuadsOk}, svgAnchors={rotSvgAnchors.Count}");
+
+        // 11d. Two links in one box (+ multi-run same link coalescing + table cell geometry)
+        var multiLinkPage = new PdfVectorPage(
+            700, 360, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>
+            {
+                // Table cell outline around (80, 140, 220, 44)
+                new(new List<(float, float)> { (80f, 140f), (300f, 140f), (300f, 184f), (80f, 184f) }, "#CCCCCC", 1f, true, 1f),
+            },
+            new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(40f, 70f, 16f, "#141413", "See First and Second", "Segoe UI",
+                    new List<PdfVectorTextRun>
+                    {
+                        new("See ", 16f, "Segoe UI", false, false, null, null),
+                        new("First ", 16f, "Segoe UI", false, false, "#0B57D0", "https://first.example/a"),
+                        new("Bold", 16f, "Segoe UI", true, false, "#0B57D0", "https://first.example/a"),
+                        new(" and ", 16f, "Segoe UI", false, false, null, null),
+                        new("Second", 16f, "Segoe UI", false, false, "#0B57D0", "mailto:second@example.org"),
+                    }),
+                // Table cell at (84, 168) inside cell rect (80..300, 140..184)
+                new(84f, 168f, 14f, "#141413", "Cell ref", "Segoe UI",
+                    new List<PdfVectorTextRun>
+                    {
+                        new("Cell ref", 14f, "Segoe UI", true, false, "#0B57D0", "http://cell.example/row1"),
+                    }),
+            });
+        byte[] multiPdf = PdfExporter.CreateVector(new[] { multiLinkPage });
+        VerifyPdfStructure("links-two-and-cell", multiPdf, expectedPageCount: 1);
+        var multiParsed = ParsePdfLinksAndText(multiPdf);
+        bool twoLinksDisjoint = multiParsed.Annots.Count == 3 &&
+            multiParsed.Annots[0].Uri == "https://first.example/a" &&
+            multiParsed.Annots[1].Uri == "mailto:second@example.org" &&
+            multiParsed.Annots[2].Uri == "http://cell.example/row1" &&
+            multiParsed.Annots[0].Rect[0] > multiParsed.PageTms[0][0].E + 10.0 && // after "See "
+            multiParsed.Annots[1].Rect[0] > multiParsed.Annots[0].Rect[2] + 5.0;  // after " and "
+        // Cell link rect must lie inside table cell (80..300, 140..184) in PDF coords (k = 0.75, hPt = 270)
+        double cellPdfLeft = 80 * 0.75, cellPdfRight = 300 * 0.75;
+        double cellPdfBot = 270 - 184 * 0.75, cellPdfTop = 270 - 140 * 0.75;
+        bool cellRectInside = multiParsed.Annots.Count == 3 &&
+            multiParsed.Annots[2].Rect[0] >= cellPdfLeft &&
+            multiParsed.Annots[2].Rect[2] <= cellPdfRight &&
+            multiParsed.Annots[2].Rect[1] >= cellPdfBot &&
+            multiParsed.Annots[2].Rect[3] <= cellPdfTop;
+        var multiSvgAnchors = ParseSvgAnchors(HtmlSvgExporter.PageToSvg(multiLinkPage));
+        Check("Links [11d]: two links in one box (with coalesced bold run) + table cell link emit 3 exact annotations and 3 SVG anchors",
+              twoLinksDisjoint && cellRectInside &&
+              multiSvgAnchors.Count == 3 &&
+              multiSvgAnchors[0].Href == "https://first.example/a" && multiSvgAnchors[0].Text == "First Bold" &&
+              multiSvgAnchors[1].Href == "mailto:second@example.org" && multiSvgAnchors[1].Text == "Second" &&
+              multiSvgAnchors[2].Href == "http://cell.example/row1" && multiSvgAnchors[2].Text == "Cell ref",
+              $"pdfAnnots={multiParsed.Annots.Count}, disjoint={twoLinksDisjoint}, cellInside={cellRectInside}, svgAnchors={multiSvgAnchors.Count}");
+
+        // 11e. Disallowed schemes (javascript:, file:, data:, vbscript:, mixed-case, control char) MUST NOT export as links
+        var unsafePage = new PdfVectorPage(
+            600, 260, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(30f, 50f, 15f, "#141413", "JS link", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("JS link", 15f, "Segoe UI", false, false, null, "javascript:alert(1)") }),
+                new(30f, 80f, 15f, "#141413", "Mixed JS", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("Mixed JS", 15f, "Segoe UI", false, false, null, "JaVaScRiPt:void(0)") }),
+                new(30f, 110f, 15f, "#141413", "Tab JS", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("Tab JS", 15f, "Segoe UI", false, false, null, "java\tscript:alert(1)") }),
+                new(30f, 140f, 15f, "#141413", "File link", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("File link", 15f, "Segoe UI", false, false, null, "file:///C:/Windows/win.ini") }),
+                new(30f, 170f, 15f, "#141413", "Data link", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("Data link", 15f, "Segoe UI", false, false, null, "data:text/html,<script>alert(1)</script>") }),
+                new(30f, 200f, 15f, "#141413", "VB link", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("VB link", 15f, "Segoe UI", false, false, null, "vbscript:msgbox(1)") }),
+            });
+        byte[] unsafePdf = PdfExporter.CreateVector(new[] { unsafePage });
+        VerifyPdfStructure("links-unsafe-schemes", unsafePdf, expectedPageCount: 1);
+        var unsafeParsed = ParsePdfLinksAndText(unsafePdf);
+        var unsafeDeep = InspectVectorPdfDeep(unsafePdf);
+        string unsafePdfLatin1 = Encoding.Latin1.GetString(unsafePdf);
+        string unsafeSvg = HtmlSvgExporter.PageToSvg(unsafePage);
+        string unsafeHtml = HtmlSvgExporter.BuildHtml("Unsafe Links", new[] { unsafePage });
+        var unsafeSvgAnchors = ParseSvgAnchors(unsafeSvg);
+        bool unsafePlainTextKept = unsafeDeep.DecodedPages.Count == 1 &&
+            unsafeDeep.DecodedPages[0].Contains("JS link", StringComparison.Ordinal) &&
+            unsafeDeep.DecodedPages[0].Contains("File link", StringComparison.Ordinal) &&
+            unsafeDeep.DecodedPages[0].Contains("Data link", StringComparison.Ordinal);
+        Check("Links [11e]: javascript:, file:, data:, vbscript:, mixed-case and control-char links are dropped in PDF/SVG/HTML while keeping plain text",
+              unsafeParsed.Annots.Count == 0 &&
+              !unsafePdfLatin1.Contains("/Annots", StringComparison.Ordinal) &&
+              !unsafePdfLatin1.Contains("javascript:", StringComparison.OrdinalIgnoreCase) &&
+              !unsafePdfLatin1.Contains("file:///", StringComparison.OrdinalIgnoreCase) &&
+              !unsafePdfLatin1.Contains("data:text/html", StringComparison.OrdinalIgnoreCase) &&
+              unsafeSvgAnchors.Count == 0 &&
+              !unsafeSvg.Contains("javascript:", StringComparison.OrdinalIgnoreCase) &&
+              !unsafeHtml.Contains("javascript:", StringComparison.OrdinalIgnoreCase) &&
+              unsafePlainTextKept,
+              $"pdfAnnots={unsafeParsed.Annots.Count}, svgAnchors={unsafeSvgAnchors.Count}, plainKept={unsafePlainTextKept}");
+
+        // 11f. URL with parentheses, backslash, ampersand, quotes, and non-ASCII characters
+        const string trickyUrl1 = "https://tr.wikipedia.org/wiki/İstanbul_(il)?q=a\\b&x=\"1\"";
+        const string trickyUrl2 = "https://en.wikipedia.org/wiki/Café_(disambiguation)";
+        var trickyPage = new PdfVectorPage(
+            700, 220, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(30f, 70f, 16f, "#141413", "Istanbul wiki", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("Istanbul wiki", 16f, "Segoe UI", false, false, "#0B57D0", trickyUrl1) }),
+                new(30f, 120f, 16f, "#141413", "Cafe wiki", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("Cafe wiki", 16f, "Segoe UI", false, false, "#0B57D0", trickyUrl2) }),
+            });
+        byte[] trickyPdf = PdfExporter.CreateVector(new[] { trickyPage });
+        VerifyPdfStructure("links-escaping", trickyPdf, expectedPageCount: 1);
+        var trickyParsed = ParsePdfLinksAndText(trickyPdf);
+        string trickySvg = HtmlSvgExporter.PageToSvg(trickyPage);
+        string trickyHtml = HtmlSvgExporter.BuildHtml("Escaping", new[] { trickyPage });
+        var trickySvgAnchors = ParseSvgAnchors(trickySvg);
+        bool trickyPdfOk = trickyParsed.Annots.Count == 2 &&
+            trickyParsed.Annots[0].AllAscii7 &&
+            trickyParsed.Annots[0].RawUri.Contains("%C4%B0", StringComparison.Ordinal) &&
+            trickyParsed.Annots[0].RawUri.Contains(@"\(il\)", StringComparison.Ordinal) &&
+            trickyParsed.Annots[0].RawUri.Contains(@"a\\b", StringComparison.Ordinal) &&
+            trickyParsed.Annots[0].Uri == "https://tr.wikipedia.org/wiki/%C4%B0stanbul_(il)?q=a\\b&x=\"1\"" &&
+            trickyParsed.Annots[1].AllAscii7 &&
+            trickyParsed.Annots[1].RawUri.Contains("Caf%C3%A9_\\(disambiguation\\)", StringComparison.Ordinal) &&
+            trickyParsed.Annots[1].Uri == "https://en.wikipedia.org/wiki/Caf%C3%A9_(disambiguation)";
+        bool trickySvgHtmlOk = trickySvgAnchors.Count == 2 &&
+            trickySvgAnchors[0].Href == trickyUrl1 &&
+            trickySvgAnchors[0].XlinkHref == trickyUrl1 &&
+            trickySvgAnchors[1].Href == trickyUrl2 &&
+            trickySvgAnchors[1].XlinkHref == trickyUrl2 &&
+            trickySvg.Contains("&amp;x=&quot;1&quot;", StringComparison.Ordinal) &&
+            trickyHtml.Contains("&amp;x=&quot;1&quot;", StringComparison.Ordinal);
+        Check("Links [11f]: URLs with parentheses, backslashes, quotes, ampersands, and non-ASCII escape cleanly in PDF, SVG, and HTML",
+              trickyPdfOk && trickySvgHtmlOk,
+              $"pdfOk={trickyPdfOk}, svgHtmlOk={trickySvgHtmlOk}, raw0={trickyParsed.Annots.FirstOrDefault().RawUri}");
+
+        // 11g. Multi-page placement (Page 0 has 1 link, Page 1 has 0 links, Page 2 has 2 links) + Windows.Data.Pdf render check
+        var mp0 = new PdfVectorPage(
+            500, 300, 10, 20, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(60f, 80f, 16f, "#141413", "Page zero", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("Page zero", 16f, "Segoe UI", false, false, "#0B57D0", "https://page0.example") }),
+            });
+        var mp1 = new PdfVectorPage(
+            500, 300, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>(), new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(60f, 80f, 16f, "#141413", "No links here", "Segoe UI",
+                    new List<PdfVectorTextRun> { new("No links here", 16f, "Segoe UI", false, false) }),
+            });
+        var mp2 = rotatedLinkPage; // 2 rotated links on Page 2
+        byte[] multiPagePdf = PdfExporter.CreateVector(new[] { mp0, mp1, mp2 });
+        VerifyPdfStructure("links-multipage", multiPagePdf, expectedPageCount: 3);
+        var mpParsed = ParsePdfLinksAndText(multiPagePdf);
+        WriteTempBytes("links-multipage-render.pdf", multiPagePdf);
+        bool mpRenders = await VerifyPdfRendersNonBlankAsync(Path.Combine(scratch, "links-multipage-render.pdf"));
+        var mp0Annots = mpParsed.Annots.Where(a => a.PageIdx == 0).ToList();
+        var mp1Annots = mpParsed.Annots.Where(a => a.PageIdx == 1).ToList();
+        var mp2Annots = mpParsed.Annots.Where(a => a.PageIdx == 2).ToList();
+        Check("Links [11g]: multi-page PDF attaches links to the right pages (1, 0, 2) and Windows.Data.Pdf renders the rotated/linked PDF cleanly",
+              mp0Annots.Count == 1 && mp0Annots[0].Uri == "https://page0.example" &&
+              mp1Annots.Count == 0 &&
+              mp2Annots.Count == 2 && mp2Annots[0].Uri == "https://example.com/rot30" && mp2Annots[1].Uri == "https://example.com/rotm45" &&
+              mpRenders,
+              $"counts=({mp0Annots.Count},{mp1Annots.Count},{mp2Annots.Count}), renders={mpRenders}");
+    });
 }
 finally
 {

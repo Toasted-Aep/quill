@@ -11272,7 +11272,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     md.AppendLine().AppendLine($"### {pg.Name}");
                     md.AppendLine($"![{pg.Name}]({img})");
                     var texts = string.Join("\n\n",
-                        pg.Texts.Select(t => RtfToText(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
+                        pg.Texts.Select(t => RtfRunParser.ToMarkdown(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
                     if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
                 }
