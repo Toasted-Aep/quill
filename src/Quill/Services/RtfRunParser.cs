@@ -28,6 +28,9 @@ public static class RtfRunParser
         /// the box's answer". Null is the whole of the pre-41 behaviour, so a run
         /// that names no colour still comes out exactly as it did.</summary>
         public string? Colour;
+        /// <summary>Sanitized http/https/mailto URL from an enclosing RTF HYPERLINK field, or null.</summary>
+        public string? Link;
+        public bool InField;
         public int Uc;
     }
 
@@ -66,7 +69,7 @@ public static class RtfRunParser
             FlushPendingBytes();
             if (sb.Length == 0) return;
             var name = fonts.TryGetValue(fmt.FontIdx, out var n) && n.Length > 0 ? n : defaultFont;
-            cur.Add(new PdfVectorTextRun(sb.ToString(), fmt.Size, name, fmt.Bold, fmt.Italic, fmt.Colour));
+            cur.Add(new PdfVectorTextRun(sb.ToString(), fmt.Size, name, fmt.Bold, fmt.Italic, fmt.Colour, fmt.Link));
             sb.Clear();
         }
 
@@ -84,6 +87,21 @@ public static class RtfRunParser
             if (c == '{')
             {
                 FlushPendingBytes();
+                // Field instruction group inside {\field ...}: extract HYPERLINK URL onto the
+                // enclosing field's fmt so the sibling {\fldrslt ...} inherits it, then skip the
+                // instruction text itself (never emitted as visible body text).
+                if (IsWordGroup(rtf, i, "{\\*\\fldinst") || IsWordGroup(rtf, i, "{\\fldinst"))
+                {
+                    int ge = SkipGroupEnd(rtf, i);
+                    if (fmt.InField && ge >= 0 &&
+                        TryParseHyperlinkInstruction(rtf, i, ge, fontsWithCharset, fmt.FontIdx, fmt.Uc, out string? rawUrl))
+                    {
+                        Flush();
+                        fmt.Link = ExportLinks.SanitizeUrl(rawUrl);
+                    }
+                    i = ge >= 0 ? ge : rtf.Length - 1;
+                    continue;
+                }
                 // header, ignorable and picture groups carry no body text: skip them whole
                 bool skipped = IsWordGroup(rtf, i, "{\\pict") || IsWordGroup(rtf, i, "{\\nonshppict");
                 if (!skipped)
@@ -104,7 +122,9 @@ public static class RtfRunParser
                 }
                 else
                 {
-                    Flush(); stack.Push(fmt);
+                    Flush();
+                    stack.Push(fmt);
+                    fmt.InField = IsWordGroup(rtf, i, "{\\field");
                 }
                 continue;
             }
@@ -233,6 +253,245 @@ public static class RtfRunParser
 
         Normalise(lines);
         return lines;
+    }
+
+    /// <summary>Converts RTF to Markdown text, preserving safe http/https/mailto
+    /// links as <c>[text](url)</c>. Falls back to <see cref="RtfPlainText.Extract"/>
+    /// when no safe link is present so boxes without links export identically.</summary>
+    public static string ToMarkdown(string? rtf)
+    {
+        if (string.IsNullOrEmpty(rtf)) return "";
+        var lines = Parse(rtf, 16f, "");
+        bool hasSafeLink = false;
+        foreach (var line in lines)
+        {
+            foreach (var run in line)
+            {
+                if (ExportLinks.SanitizeUrl(run.Link) != null && !string.IsNullOrWhiteSpace(run.Text))
+                {
+                    hasSafeLink = true;
+                    break;
+                }
+            }
+            if (hasSafeLink) break;
+        }
+        if (!hasSafeLink) return RtfPlainText.Extract(rtf);
+
+        var outLines = new List<string>(lines.Count);
+        foreach (var line in lines)
+        {
+            var sb = new StringBuilder();
+            int ri = 0;
+            while (ri < line.Count)
+            {
+                string? safeLink = ExportLinks.SanitizeUrl(line[ri].Link);
+                var span = new StringBuilder();
+                span.Append(line[ri].Text);
+                int rj = ri + 1;
+                while (rj < line.Count && string.Equals(ExportLinks.SanitizeUrl(line[rj].Link), safeLink, StringComparison.Ordinal))
+                {
+                    span.Append(line[rj].Text);
+                    rj++;
+                }
+                string text = span.ToString();
+                if (safeLink != null && !string.IsNullOrWhiteSpace(text))
+                {
+                    int lead = 0;
+                    while (lead < text.Length && char.IsWhiteSpace(text[lead])) lead++;
+                    int trail = text.Length;
+                    while (trail > lead && char.IsWhiteSpace(text[trail - 1])) trail--;
+                    if (lead > 0) sb.Append(text.AsSpan(0, lead));
+                    sb.Append('[')
+                      .Append(ExportLinks.EscapeMarkdownText(text[lead..trail]))
+                      .Append("](")
+                      .Append(ExportLinks.EscapeMarkdownUrl(safeLink))
+                      .Append(')');
+                    if (trail < text.Length) sb.Append(text.AsSpan(trail));
+                }
+                else
+                {
+                    sb.Append(text);
+                }
+                ri = rj;
+            }
+            outLines.Add(sb.ToString().TrimEnd());
+        }
+        while (outLines.Count > 0 && outLines[^1].Length == 0) outLines.RemoveAt(outLines.Count - 1);
+        while (outLines.Count > 0 && outLines[0].Length == 0) outLines.RemoveAt(0);
+        return string.Join("\n", outLines);
+    }
+
+    /// <summary>Decodes an RTF <c>{\*\fldinst ...}</c> or <c>{\fldinst ...}</c> group
+    /// and extracts the target URL if it is a <c>HYPERLINK</c> field instruction.
+    /// Returns true when the field IS a HYPERLINK instruction (even if the URL is empty
+    /// or unsafe), and false for non-HYPERLINK fields (DATE, PAGE, etc.).</summary>
+    private static bool TryParseHyperlinkInstruction(
+        string rtf, int groupStart, int groupEnd,
+        Dictionary<int, (string Family, int Charset)> fontsWithCharset,
+        int initFontIdx, int initUc,
+        out string? rawUrl)
+    {
+        rawUrl = null;
+        if (groupEnd <= groupStart + 1) return false;
+
+        int i = groupStart + 1; // skip opening '{'
+        if (i + 1 < groupEnd && rtf[i] == '\\' && rtf[i + 1] == '*') i += 2;
+        if (i + 8 <= groupEnd && string.CompareOrdinal(rtf, i, "\\fldinst", 0, 8) == 0 &&
+            (i + 8 == groupEnd || !char.IsAsciiLetter(rtf[i + 8])))
+        {
+            i += 8;
+            if (i < groupEnd && rtf[i] == ' ') i++;
+        }
+
+        var sb = new StringBuilder();
+        var pendingBytes = new List<byte>();
+        var stack = new Stack<(int FontIdx, int Uc)>();
+        int fontIdx = initFontIdx;
+        int uc = initUc;
+
+        void FlushBytes()
+        {
+            if (pendingBytes.Count == 0) return;
+            int cs = fontsWithCharset.TryGetValue(fontIdx >= 0 ? fontIdx : 0, out var fe) ? fe.Charset : 0;
+            sb.Append(EncodingFromCharset(cs).GetString(pendingBytes.ToArray()));
+            pendingBytes.Clear();
+        }
+
+        for (; i < groupEnd; i++)
+        {
+            char c = rtf[i];
+            if (c is '\r' or '\n' or '\0') continue;
+            if (c == '{')
+            {
+                FlushBytes();
+                if (i + 2 < groupEnd && rtf[i + 1] == '\\' && rtf[i + 2] == '*')
+                {
+                    int ge = SkipGroupEnd(rtf, i);
+                    i = ge >= 0 && ge < groupEnd ? ge : groupEnd - 1;
+                }
+                else
+                {
+                    stack.Push((fontIdx, uc));
+                }
+                continue;
+            }
+            if (c == '}')
+            {
+                FlushBytes();
+                if (stack.Count > 0) (fontIdx, uc) = stack.Pop();
+                continue;
+            }
+            if (c == '\\')
+            {
+                if (i + 3 < groupEnd && rtf[i + 1] == '\'' &&
+                    byte.TryParse(rtf.AsSpan(i + 2, 2), System.Globalization.NumberStyles.HexNumber, null, out byte bv))
+                {
+                    pendingBytes.Add(bv);
+                    i += 3;
+                    continue;
+                }
+                FlushBytes();
+                if (i + 1 < groupEnd && (rtf[i + 1] is '{' or '}' or '\\'))
+                {
+                    sb.Append(rtf[i + 1]);
+                    i++;
+                    continue;
+                }
+                if (i + 1 < groupEnd && rtf[i + 1] == '~') { sb.Append(' '); i++; continue; }
+                if (i + 1 < groupEnd && rtf[i + 1] == '_') { sb.Append('-'); i++; continue; }
+                if (i + 1 < groupEnd && rtf[i + 1] == '-') { i++; continue; }
+                i++;
+                int ws = i;
+                while (i < groupEnd && char.IsLetter(rtf[i])) i++;
+                string word = rtf[ws..i];
+                int ns = i;
+                while (i < groupEnd && (rtf[i] == '-' || char.IsDigit(rtf[i]))) i++;
+                string num = rtf[ns..i];
+                if (i >= groupEnd || rtf[i] != ' ') i--;
+
+                switch (word)
+                {
+                    case "f":
+                        if (int.TryParse(num, out int fi)) fontIdx = fi;
+                        break;
+                    case "uc":
+                        if (int.TryParse(num, out int ucn) && ucn >= 0) uc = ucn;
+                        break;
+                    case "bin":
+                        if (int.TryParse(num, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int bn) && bn > 0)
+                            i = Math.Min(groupEnd - 1, i + bn);
+                        break;
+                    case "u":
+                        if (int.TryParse(num, out int ucode))
+                        {
+                            sb.Append(ucode < 0 ? (char)(ucode + 65536) : (char)ucode);
+                            for (int skip = 0; skip < uc && i + 1 < groupEnd; skip++)
+                            {
+                                if (i + 4 < groupEnd && rtf[i + 1] == '\\' && rtf[i + 2] == '\'')
+                                    i += 4;
+                                else if (i + 2 < groupEnd && rtf[i + 1] == '\\' && (rtf[i + 2] is '{' or '}' or '\\'))
+                                    i += 2;
+                                else if (rtf[i + 1] is '{' or '}')
+                                    break;
+                                else
+                                    i++;
+                            }
+                        }
+                        break;
+                }
+                continue;
+            }
+            FlushBytes();
+            sb.Append(c);
+        }
+        FlushBytes();
+
+        string inst = sb.ToString().Trim();
+        if (inst.Length <= 9 ||
+            !inst.StartsWith("HYPERLINK", StringComparison.OrdinalIgnoreCase) ||
+            !char.IsWhiteSpace(inst[9]))
+            return false;
+
+        int p = 9;
+        static void SkipWs(string s, ref int idx)
+        {
+            while (idx < s.Length && char.IsWhiteSpace(s[idx])) idx++;
+        }
+        static string ReadArg(string s, ref int idx)
+        {
+            SkipWs(s, ref idx);
+            if (idx >= s.Length) return "";
+            if (s[idx] == '"')
+            {
+                idx++;
+                int start = idx;
+                while (idx < s.Length && s[idx] != '"') idx++;
+                string val = s[start..idx];
+                if (idx < s.Length && s[idx] == '"') idx++;
+                return val;
+            }
+            int ustart = idx;
+            while (idx < s.Length && !char.IsWhiteSpace(s[idx])) idx++;
+            return s[ustart..idx];
+        }
+
+        while (p < inst.Length)
+        {
+            SkipWs(inst, ref p);
+            if (p >= inst.Length) break;
+            // Word/RTF HYPERLINK switches: \l, \t, \o take an argument; \m, \n, \h are flags
+            if (inst[p] == '\\' && p + 1 < inst.Length && char.IsAsciiLetter(inst[p + 1]) &&
+                (p + 2 == inst.Length || char.IsWhiteSpace(inst[p + 2])))
+            {
+                char sw = char.ToLowerInvariant(inst[p + 1]);
+                p += 2;
+                if (sw is 'l' or 't' or 'o') _ = ReadArg(inst, ref p);
+                continue;
+            }
+            rawUrl = ReadArg(inst, ref p);
+            return true;
+        }
+        return true;
     }
 
     private static bool IsWordGroup(string s, int at, string prefix)
