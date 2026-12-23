@@ -727,6 +727,17 @@ public class NotePage : KeepsUnknownFields
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HasPaint { get; set; }
 
+    // ---- Per-page UTF-8 save cache (speed round 2, step F7b, Option A) ----
+    // Strictly in-memory fields (never serialised; zero file-format change).
+    // The active page is always re-serialised; non-active pages are invalidated
+    // centrally via LibraryStore.InvalidatePage / InvalidateSaveCache.
+    internal byte[]? _saveCacheBuf;
+    internal int _saveCacheLen;
+    internal long _saveCacheEpoch;
+    internal bool _saveCacheDirty = true;
+
+    internal void InvalidateSaveCache() => _saveCacheDirty = true;
+
     public override string ToString() => Name;
 }
 
@@ -1334,6 +1345,7 @@ public static class PageSizes
         }
         page.PageSize = preset;
         page.PageUnit = unit;
+        page.InvalidateSaveCache();
         return true;
     }
 

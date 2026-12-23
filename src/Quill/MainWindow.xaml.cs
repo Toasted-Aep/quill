@@ -5129,6 +5129,7 @@ public sealed partial class MainWindow : Window
             navChanged = true;
         }
         if (navChanged) ScheduleSave(navigationOnly: true);
+        LibraryStore.SetActivePage(page);
         // §paper-theme: the page that is now active carries its own ground and
         // the whole shell derives from it. Immediate - a page must never appear
         // for a frame wearing the previous page's chrome.
@@ -5290,7 +5291,7 @@ public sealed partial class MainWindow : Window
         {
             case Notebook nb: nb.Name = name; break;
             case Section sec: sec.Name = name; break;
-            case NotePage pg: pg.Name = name; break;
+            case NotePage pg: pg.Name = name; LibraryStore.InvalidatePage(pg); break;
         }
         BuildTree();
         if (_curNb != null && _curSec != null && _curPage != null)
@@ -5367,7 +5368,11 @@ public sealed partial class MainWindow : Window
                 List<Section> targets = selSec != null ? new() { selSec }
                     : selNb != null ? selNb.Sections.ToList()
                     : _library.Notebooks.SelectMany(n => n.Sections).ToList();
-                foreach (var sec in targets) ReorderBy(sec.Pages, asc, p => p.CreatedTicks);
+                foreach (var sec in targets)
+                {
+                    ReorderBy(sec.Pages, asc, p => p.CreatedTicks);
+                    LibraryStore.InvalidatePages(sec.Pages);
+                }
                 ShowStatus(asc ? "Pages: oldest first." : "Pages: newest first.");
                 break;
             }
@@ -5407,6 +5412,7 @@ public sealed partial class MainWindow : Window
             {
                 var (_, sec) = FindContext(pg);
                 if (sec != null) moved = MoveInList(sec.Pages, pg, delta);
+                if (moved) LibraryStore.InvalidatePage(pg);
                 break;
             }
         }
@@ -5653,7 +5659,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            if (page.Strokes.Count == 0) { page.OcrText = " "; return; }
+            if (page.Strokes.Count == 0) { page.OcrText = " "; LibraryStore.InvalidatePage(page); return; }
             var analyzer = new Windows.UI.Input.Inking.Analysis.InkAnalyzer();
             var builder = new Windows.UI.Input.Inking.InkStrokeBuilder();
             foreach (var s in page.Strokes)
@@ -5670,10 +5676,12 @@ public sealed partial class MainWindow : Window
             foreach (var w in words)
                 sb.Append(((Windows.UI.Input.Inking.Analysis.InkAnalysisInkWord)w).RecognizedText).Append(' ');
             page.OcrText = sb.Length > 0 ? sb.ToString() : " ";
+            LibraryStore.InvalidatePage(page);
         }
         catch
         {
             page.OcrText = " "; // mark as attempted so we don't retry endlessly
+            LibraryStore.InvalidatePage(page);
             _inkAnalysisBroken = true;
         }
     }
@@ -6496,6 +6504,7 @@ public sealed partial class MainWindow : Window
             var n2 = await PromptAsync("Rename page", pg.Name);
             if (n2 == null) return;
             pg.Name = n2;
+            LibraryStore.InvalidatePage(pg);
             ScheduleSave(); BuildTree(); BuildGallery();
             if (ReferenceEquals(pg, _curPage))
             {
@@ -11126,6 +11135,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             progressDlg.Hide();
 
             _curNb.Sections.Add(sec);
+            LibraryStore.InvalidatePages(sec.Pages);
             BuildTree();
             ScheduleSave();
             if (sec.Pages.Count > 0) SwitchToPageInternal(_curNb, sec, sec.Pages[0]);

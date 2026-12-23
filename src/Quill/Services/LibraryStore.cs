@@ -844,6 +844,8 @@ public static class LibraryStore
     {
         foreach (var p in typeof(Library).GetProperties())
             if (p.CanRead && p.CanWrite) p.SetValue(target, p.GetValue(src));
+        _activePage = null;
+        InvalidateAllPageCaches();
     }
 
     /// <summary>Loads a library from an arbitrary file (for the Settings "Import" action).</summary>
@@ -861,7 +863,13 @@ public static class LibraryStore
             if (have.Contains(nb.Id)) continue;
             // deep clone via JSON so the two libraries never share references
             var clone = JsonSerializer.Deserialize<Notebook>(JsonSerializer.Serialize(nb, Opts), Opts);
-            if (clone != null) { target.Notebooks.Add(clone); have.Add(clone.Id); added++; }
+            if (clone != null)
+            {
+                InvalidatePages(clone.Sections.SelectMany(s => s.Pages));
+                target.Notebooks.Add(clone);
+                have.Add(clone.Id);
+                added++;
+            }
         }
         foreach (var f in source.Folders)
             if (!target.Folders.Contains(f)) target.Folders.Add(f);
@@ -1196,7 +1204,11 @@ public static class LibraryStore
                 {
                     if (pg == null) continue;
                     var what = PageSizes.Repair(pg);
-                    if (what != null) r.Add($"{nb.Name} / {sec.Name} / {pg.Name} ({pg.Id}): {what}");
+                    if (what != null)
+                    {
+                        InvalidatePage(pg);
+                        r.Add($"{nb.Name} / {sec.Name} / {pg.Name} ({pg.Id}): {what}");
+                    }
                 }
             }
         }
@@ -1223,6 +1235,7 @@ public static class LibraryStore
                    "repairing non-finite numbers and trying again");
         try { repairs.AddRange(RepairEverything(lib)); }
         catch (Exception walkEx) { LogProblem($"library save: the repair walk itself failed ({walkEx.GetType().Name}: {walkEx.Message})"); }
+        InvalidateAllPageCaches(forceFullNextSave: true);
         PersistSettings(lib);
         try
         {
@@ -1580,6 +1593,48 @@ public static class LibraryStore
             _length += count;
         }
 
+        internal void WriteByte(byte b)
+        {
+            var span = GetSpan(1);
+            span[0] = b;
+            Advance(1);
+        }
+
+        /// <summary>Copies raw UTF-8 bytes directly into pooled 64 KB SOH chunks
+        /// (speed round 2, step F7b), avoiding LOH allocations when splicing cached pages.</summary>
+        internal void WriteBytes(ReadOnlySpan<byte> src)
+        {
+            ThrowIfReleased();
+            int offset = 0;
+            while (offset < src.Length)
+            {
+                if (_cur == null || _curUsed == _cur.Length)
+                {
+                    if (_cur != null && _curUsed > 0) _parts.Add((_cur, _curUsed));
+                    _cur = RentStandard();
+                    _curUsed = 0;
+                }
+                int space = _cur.Length - _curUsed;
+                int take = Math.Min(space, src.Length - offset);
+                src.Slice(offset, take).CopyTo(_cur.AsSpan(_curUsed, take));
+                _curUsed += take;
+                _length += take;
+                offset += take;
+            }
+        }
+
+        internal ReadOnlyMemory<byte> FirstChunkMemory()
+        {
+            ThrowIfReleased();
+            for (int i = 0; i < _parts.Count; i++)
+            {
+                var (buf, used) = _parts[i];
+                if (used > 0) return new ReadOnlyMemory<byte>(buf, 0, used);
+            }
+            if (_cur != null && _curUsed > 0) return new ReadOnlyMemory<byte>(_cur, 0, _curUsed);
+            return ReadOnlyMemory<byte>.Empty;
+        }
+
         /// <summary>Writes every byte in order to the destination stream.</summary>
         internal void WriteTo(Stream dest)
         {
@@ -1673,6 +1728,211 @@ public static class LibraryStore
         public void Dispose() => Release();
     }
 
+    // ---- Per-page UTF-8 save cache (speed round 2, step F7b, Option A) --------
+    // Strictly in-memory; zero file-format change. The active page is ALWAYS
+    // re-serialised; non-active pages are cached as exact UTF-8 JSON bytes and
+    // invalidated centrally through SetActivePage / InvalidatePage / InvalidatePages
+    // / InvalidateAllPageCaches. Whenever anything is uncertain (no active page set,
+    // RecoverFromSerializeFailure, SyncLog.MergeForeign, custom Opts.Converters,
+    // indented writer, or non-default encoder), SerializeForSave falls back to a
+    // full cold serialisation.
+    private static NotePage? _activePage;
+    private static WeakReference<Library>? _cachedLib;
+    private static long _cacheEpoch = 1;
+    private static bool _forceFullNextSave;
+
+    private static ArrayBufferWriter<byte> _pageScratch = new(64 * 1024);
+    private static Utf8JsonWriter? _pageWriter;
+    private const int MaxRetainedPageScratchBytes = 4 * 1024 * 1024;
+
+    private sealed class IncrementalSaveContext
+    {
+        public readonly SaveBytes Target;
+        public readonly NotePage ActivePage;
+        public readonly long Epoch;
+        public readonly HashSet<NotePage> RebuiltPages = new();
+        public int CachedHits;
+        public int RebuiltCount;
+
+        public IncrementalSaveContext(SaveBytes target, NotePage activePage, long epoch)
+        {
+            Target = target;
+            ActivePage = activePage;
+            Epoch = epoch;
+        }
+    }
+
+    [ThreadStatic]
+    private static IncrementalSaveContext? _saveCtx;
+
+    private sealed class LastSaveIncrementalInfo
+    {
+        public readonly Library Lib;
+        public readonly long ByteLength;
+        public readonly ReadOnlyMemory<byte> FirstChunk;
+        public readonly HashSet<NotePage> RebuiltPages;
+
+        public LastSaveIncrementalInfo(Library lib, long byteLength, ReadOnlyMemory<byte> firstChunk,
+            HashSet<NotePage> rebuiltPages)
+        {
+            Lib = lib;
+            ByteLength = byteLength;
+            FirstChunk = firstChunk;
+            RebuiltPages = rebuiltPages;
+        }
+    }
+
+    private static LastSaveIncrementalInfo? _lastSaveInfo;
+
+    internal static int LastSaveCachedPages { get; private set; }
+    internal static int LastSaveRebuiltPages { get; private set; }
+    internal static bool LastSaveUsedIncremental { get; private set; }
+
+    /// <summary>Registers the currently open page so incremental saves ALWAYS
+    /// re-serialise it and never rely on per-edit dirty flags for active-page edits.
+    /// Switching away from a previous active page marks that outgoing page dirty so
+    /// any unsaved view/RefFrame/flush state from its visit is picked up on the next save.</summary>
+    public static void SetActivePage(NotePage? page)
+    {
+        var prev = _activePage;
+        if (prev != null && !ReferenceEquals(prev, page))
+            prev.InvalidateSaveCache();
+        _activePage = page;
+        if (page != null)
+            page.InvalidateSaveCache();
+    }
+
+    /// <summary>Central invalidation for a single page whose model was mutated
+    /// while it may not be the active page.</summary>
+    public static void InvalidatePage(NotePage? page)
+    {
+        page?.InvalidateSaveCache();
+    }
+
+    /// <summary>Central invalidation for a set of pages (e.g. delete, restore,
+    /// merge, reorder, PDF import).</summary>
+    public static void InvalidatePages(IEnumerable<NotePage>? pages)
+    {
+        if (pages == null) return;
+        foreach (var pg in pages) pg?.InvalidateSaveCache();
+    }
+
+    /// <summary>Central whole-library cache invalidation (O(1) epoch bump).
+    /// When <paramref name="forceFullNextSave"/> is true (used by
+    /// <see cref="RecoverFromSerializeFailure"/> and <see cref="SyncLog.MergeForeign"/>),
+    /// the next save falls back to a full cold serialisation.</summary>
+    public static void InvalidateAllPageCaches(bool forceFullNextSave = false)
+    {
+        _cacheEpoch++;
+        if (forceFullNextSave) _forceFullNextSave = true;
+    }
+
+    internal static bool TryConsumeIncrementalInfo(
+        Library lib, in ReadOnlySequence<byte> libraryUtf8, out HashSet<NotePage>? rebuiltPages)
+    {
+        var info = _lastSaveInfo;
+        _lastSaveInfo = null;
+        if (info != null && ReferenceEquals(info.Lib, lib) &&
+            !libraryUtf8.IsEmpty && libraryUtf8.Length == info.ByteLength &&
+            libraryUtf8.First.Equals(info.FirstChunk))
+        {
+            rebuiltPages = info.RebuiltPages;
+            return true;
+        }
+        rebuiltPages = null;
+        return false;
+    }
+
+    private sealed class PagesListConverter : JsonConverter<List<NotePage>>
+    {
+        public override List<NotePage>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => throw new NotSupportedException("Incremental save converter is write-only.");
+
+        public override void Write(Utf8JsonWriter writer, List<NotePage> value, JsonSerializerOptions options)
+        {
+            var ctx = _saveCtx ?? throw new InvalidOperationException("No active incremental save context.");
+            writer.WriteStartArray();
+            writer.Flush();
+            for (int i = 0; i < value.Count; i++)
+            {
+                if (i > 0) ctx.Target.WriteByte((byte)',');
+                var pg = value[i];
+                if (pg == null)
+                {
+                    ctx.Target.WriteBytes("null"u8);
+                    continue;
+                }
+                ReadOnlySpan<byte> bytes = GetOrSerializePageUtf8(pg, ctx);
+                ctx.Target.WriteBytes(bytes);
+            }
+            writer.WriteEndArray();
+        }
+    }
+
+    private static readonly JsonSerializerOptions IncrementalOpts = CreateIncrementalOpts();
+
+    private static JsonSerializerOptions CreateIncrementalOpts()
+    {
+        var o = new JsonSerializerOptions { WriteIndented = false };
+        o.Converters.Add(new PagesListConverter());
+        return o;
+    }
+
+    private static ReadOnlySpan<byte> GetOrSerializePageUtf8(NotePage pg, IncrementalSaveContext ctx)
+    {
+        bool isActive = ReferenceEquals(pg, ctx.ActivePage);
+        if (!isActive && !pg._saveCacheDirty && pg._saveCacheEpoch == ctx.Epoch &&
+            pg._saveCacheBuf != null && pg._saveCacheLen > 0)
+        {
+            ctx.CachedHits++;
+            return pg._saveCacheBuf.AsSpan(0, pg._saveCacheLen);
+        }
+
+        _pageScratch.Clear();
+        if (_pageWriter == null)
+            _pageWriter = new Utf8JsonWriter(_pageScratch, SaveWriterOptions());
+        else
+            _pageWriter.Reset(_pageScratch);
+        JsonSerializer.Serialize(_pageWriter, pg, Opts);
+        _pageWriter.Flush();
+        var written = _pageScratch.WrittenSpan;
+
+        StorePageCache(pg, written, ctx.Epoch);
+        ctx.RebuiltPages.Add(pg);
+        ctx.RebuiltCount++;
+        return pg._saveCacheBuf.AsSpan(0, pg._saveCacheLen);
+    }
+
+    private static void StorePageCache(NotePage pg, ReadOnlySpan<byte> utf8, long epoch)
+    {
+        int len = utf8.Length;
+        byte[]? buf = pg._saveCacheBuf;
+        if (buf == null || buf.Length < len || (buf.Length > 4096 && buf.Length > len * 2))
+        {
+            int cap = len < 256 ? Math.Max(len, 64) : len + (len >> 3);
+            buf = new byte[cap];
+            pg._saveCacheBuf = buf;
+        }
+        utf8.CopyTo(buf);
+        pg._saveCacheLen = len;
+        pg._saveCacheEpoch = epoch;
+        pg._saveCacheDirty = false;
+    }
+
+    private static void TrimPageScratchIfLarge()
+    {
+        if (_pageScratch.Capacity > MaxRetainedPageScratchBytes)
+        {
+            _pageScratch = new ArrayBufferWriter<byte>(64 * 1024);
+            _pageWriter?.Dispose();
+            _pageWriter = null;
+        }
+        else
+        {
+            _pageScratch.Clear();
+        }
+    }
+
     private static JsonWriterOptions SaveWriterOptions() => new()
     {
         Indented = Opts.WriteIndented,
@@ -1680,19 +1940,83 @@ public static class LibraryStore
     };
 
     /// <summary>Serialises the whole library straight to pooled UTF-8 chunks, byte-identical
-    /// to <c>JsonSerializer.Serialize(lib, Opts)</c> written as UTF-8 without BOM.</summary>
-    internal static SaveBytes SerializeForSave(Library lib)
+    /// to <c>JsonSerializer.Serialize(lib, Opts)</c> written as UTF-8 without BOM.
+    /// Uses cached per-page UTF-8 bytes when an active page is registered and nothing is
+    /// uncertain; otherwise falls back to a full cold serialisation.</summary>
+    internal static SaveBytes SerializeForSave(Library lib) => SerializeForSave(lib, forceFull: false);
+
+    internal static SaveBytes SerializeForSave(Library lib, bool forceFull)
     {
+        var writerOpts = SaveWriterOptions();
+        var active = _activePage;
+        bool canIncremental = !forceFull && !_forceFullNextSave && active != null &&
+                              Opts.Converters.Count == 0 && !writerOpts.Indented && writerOpts.Encoder == null;
+        if (canIncremental)
+            return SerializeIncremental(lib, active!, writerOpts);
+        return SerializeFull(lib, writerOpts);
+    }
+
+    private static SaveBytes SerializeIncremental(Library lib, NotePage activePage, JsonWriterOptions writerOpts)
+    {
+        bool sameLib = _cachedLib != null && _cachedLib.TryGetTarget(out var prevLib) && ReferenceEquals(prevLib, lib);
+        if (!sameLib)
+        {
+            _cacheEpoch++;
+            _cachedLib = new WeakReference<Library>(lib);
+        }
+
         var buf = new SaveBytes();
+        var ctx = new IncrementalSaveContext(buf, activePage, _cacheEpoch);
+        _saveCtx = ctx;
         try
         {
-            using var w = new Utf8JsonWriter(buf, SaveWriterOptions());
-            JsonSerializer.Serialize(w, lib, Opts);
+            using var w = new Utf8JsonWriter(buf, writerOpts);
+            JsonSerializer.Serialize(w, lib, IncrementalOpts);
             w.Flush();
+            LastSaveUsedIncremental = true;
+            LastSaveCachedPages = ctx.CachedHits;
+            LastSaveRebuiltPages = ctx.RebuiltCount;
+            _lastSaveInfo = new LastSaveIncrementalInfo(lib, buf.Length, buf.FirstChunkMemory(), ctx.RebuiltPages);
             return buf;
         }
         catch
         {
+            _lastSaveInfo = null;
+            buf.Release();
+            throw;
+        }
+        finally
+        {
+            _saveCtx = null;
+            TrimPageScratchIfLarge();
+        }
+    }
+
+    private static SaveBytes SerializeFull(Library lib, JsonWriterOptions writerOpts)
+    {
+        var buf = new SaveBytes();
+        try
+        {
+            using var w = new Utf8JsonWriter(buf, writerOpts);
+            JsonSerializer.Serialize(w, lib, Opts);
+            w.Flush();
+            _forceFullNextSave = false;
+            _cacheEpoch++;
+            _cachedLib = new WeakReference<Library>(lib);
+            _lastSaveInfo = null;
+            LastSaveUsedIncremental = false;
+            LastSaveCachedPages = 0;
+            int total = 0;
+            foreach (var nb in lib.Notebooks)
+                if (nb?.Sections != null)
+                    foreach (var sec in nb.Sections)
+                        if (sec?.Pages != null) total += sec.Pages.Count;
+            LastSaveRebuiltPages = total;
+            return buf;
+        }
+        catch
+        {
+            _lastSaveInfo = null;
             buf.Release();
             throw;
         }
@@ -2325,6 +2649,7 @@ public static class LibraryStore
             Notebook = nb
         })) return false;
         lib.Notebooks.RemoveAt(idx);
+        InvalidatePages(nb.Sections.SelectMany(s => s.Pages));
         PruneRecents(lib);   // its pages are gone from the tree now
         Save(lib);
         // 4.2: every page under this notebook just left the live tree for
@@ -2351,6 +2676,7 @@ public static class LibraryStore
             Section = sec
         })) return false;
         parent.Sections.RemoveAt(idx);
+        InvalidatePages(sec.Pages);
         PruneRecents(lib);
         Save(lib);
         // 4.2: same reasoning as DeleteNotebook - these pages are confirmed
@@ -2376,6 +2702,7 @@ public static class LibraryStore
             Page = page
         })) return false;
         sec.Pages.RemoveAt(idx);
+        InvalidatePage(page);
         PruneRecents(lib);
         Save(lib);
         // 4.2 ("thumbs/ keeps PNGs of deleted pages indefinitely"): this page
@@ -2430,6 +2757,7 @@ public static class LibraryStore
         if (nb == null) return false;
         if (lib.Notebooks.Any(n => n.Id == nb.Id)) return false;   // already present
         int idx = Math.Clamp(e.OriginalIndex, 0, lib.Notebooks.Count);
+        InvalidatePages(nb.Sections.SelectMany(s => s.Pages));
         lib.Notebooks.Insert(idx, nb);
         return true;
     }
@@ -2442,6 +2770,7 @@ public static class LibraryStore
                      ?? EnsureRecoveryNotebook(lib);
         if (parent.Sections.Any(s => s.Id == sec.Id)) return false;
         int idx = Math.Clamp(e.OriginalIndex, 0, parent.Sections.Count);
+        InvalidatePages(sec.Pages);
         parent.Sections.Insert(idx, sec);
         return true;
     }
@@ -2459,6 +2788,7 @@ public static class LibraryStore
                        ?? EnsureRecoverySection(lib);
         if (sec.Pages.Any(p => p.Id == page.Id)) return false;
         int idx = Math.Clamp(e.OriginalIndex, 0, sec.Pages.Count);
+        InvalidatePage(page);
         sec.Pages.Insert(idx, page);
         return true;
     }
