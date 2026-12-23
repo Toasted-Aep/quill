@@ -53,6 +53,7 @@ public sealed class StrokeBitmapCache : IDisposable
     public int LastFrameDirectDraws { get; private set; }
     public bool HasPendingBakes { get; private set; }
     public bool HitCapThisFrame { get; private set; }
+    public bool HasFastPreviewThisFrame { get; private set; }
 
     public void BeginFrame(double bakeBudgetMs = DefaultBakeBudgetMs, int maxBakesPerFrame = DefaultMaxBakesPerFrame)
     {
@@ -62,6 +63,7 @@ public sealed class StrokeBitmapCache : IDisposable
         LastFrameDirectDraws = 0;
         HasPendingBakes = false;
         HitCapThisFrame = false;
+        HasFastPreviewThisFrame = false;
         _frameEvictions = 0;
         if (double.IsFinite(bakeBudgetMs) && bakeBudgetMs > 0.0)
         {
@@ -87,6 +89,7 @@ public sealed class StrokeBitmapCache : IDisposable
         LastFrameDirectDraws = 0;
         HasPendingBakes = false;
         HitCapThisFrame = false;
+        HasFastPreviewThisFrame = false;
         _frameBudgetActive = false;
         _frameBakeElapsedTicks = 0;
         _frameMaxBakes = int.MaxValue;
@@ -233,9 +236,11 @@ public sealed class StrokeBitmapCache : IDisposable
             // 96 MB LRU cap) so settling after panning stays under budget. Once settled
             // and the LRU cap is hit (no follow-up bake will replace it), draw all three
             // bands at Fast quality so a single-band fallback never stays on screen.
-            var (stamps, sprites) = (isPanningOrZooming || !HitCapThisFrame)
+            bool useFastPreview = isPanningOrZooming || !HitCapThisFrame;
+            var (stamps, sprites) = useFastPreview
                 ? StampRenderer.DrawDirectFastPreview(ds, rc, s, offset, s.Points.Count, color, layerMul)
                 : StampRenderer.DrawDirect(ds, rc, s, offset, s.Points.Count, color, layerMul, PenQualityLevel.Fast);
+            if (useFastPreview) HasFastPreviewThisFrame = true;
             LastFrameStamps += stamps;
             LastFrameSprites += sprites;
             LastFrameDirectDraws++;
@@ -264,6 +269,8 @@ public sealed class StrokeBitmapCache : IDisposable
         CurrentBytes = 0;
         _device = null;
         HasPendingBakes = false;
+        HitCapThisFrame = false;
+        HasFastPreviewThisFrame = false;
     }
 
     public void Dispose() => Clear();

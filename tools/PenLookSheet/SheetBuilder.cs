@@ -42,7 +42,12 @@ internal static class SheetBuilder
         }
 
         // 1. copy the owner's kit library to %TEMP% and read the copy (the original is never opened)
-        string kitLib = @"C:\Users\irony\Downloads\Quill Gem - Fable\ag-reports\pens-look-session\lib\library.json";
+        string kitLib = @"C:\Users\irony\Downloads\Quill Gem - Fable\ag-reports\pens-look-session-2\lib\library.json";
+        if (!File.Exists(kitLib))
+        {
+            Console.WriteLine($"SKIP sheet build: kit library not found: {kitLib}");
+            return 0;
+        }
         string tmp = Path.Combine(Path.GetTempPath(), "quill-penlook-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmp);
         string copy = Path.Combine(tmp, "library.json");

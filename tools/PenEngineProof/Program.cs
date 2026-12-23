@@ -1994,87 +1994,18 @@ try
                       pinPair.Ok ? pinOldGone.Why : pinPair.Why);
             }
 
-            // 11j. Review 143b item 4: cache-full settled frame uses full 3-band Fast path instead of single-band preview
+            // 11j. Review 143b item 4 + 145b item 1: cache-full settled frame uses full 3-band Fast path; fast-preview flag tracks panning vs settled & Clear
             {
-                var filler1 = new PenStroke
-                {
-                    Pen = PenType.Pencil, Rv = 1, Seed = 3001, Color = "#111111", Size = 5f, Sens = 1f,
-                    Points = new List<StrokePoint> { new(100, 100, 0.7f), new(900, 900, 0.7f) }
-                };
-                var filler2 = new PenStroke
-                {
-                    Pen = PenType.Pencil, Rv = 1, Seed = 3002, Color = "#111111", Size = 5f, Sens = 1f,
-                    Points = new List<StrokePoint> { new(100, 100, 0.7f), new(900, 900, 0.7f) }
-                };
-                var rampPts = new List<StrokePoint>(81);
-                for (int i = 0; i <= 80; i++)
-                {
-                    float t = i / 80f;
-                    rampPts.Add(new StrokePoint(30f + t * 260f, 80f + 16f * MathF.Sin(t * 7f), 0.05f + 0.93f * t));
-                }
-                var ramp = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 3003, Color = "#1A1A1A", Size = 8f, Sens = 1f, Points = rampPts };
-
-                byte[] pxFullFast, pxSingle, pxSettledCap, pxPanCap;
-                bool capHit = false, pendingSettled = true;
-                int directSettled = 0;
-
-                using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
-                {
-                    using (var ds = rt.CreateDrawingSession())
-                    {
-                        ds.Clear(Colors.White);
-                        StampRenderer.DrawDirect(ds, device, ramp, Vector2.Zero, ramp.Points.Count, Colors.Black, 1f, PenQualityLevel.Fast);
-                    }
-                    pxFullFast = rt.GetPixelBytes();
-
-                    using (var ds = rt.CreateDrawingSession())
-                    {
-                        ds.Clear(Colors.White);
-                        StampRenderer.DrawDirectFastPreview(ds, device, ramp, Vector2.Zero, ramp.Points.Count, Colors.Black, 1f);
-                    }
-                    pxSingle = rt.GetPixelBytes();
-                }
-
-                using (var capCache = new StrokeBitmapCache(4L * 1024 * 1024))
-                using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
-                {
-                    capCache.WarmBake(device, filler1, Colors.Black, PenQualityLevel.Normal, 1f);
-                    capCache.BeginFrame(bakeBudgetMs: 100.0, maxBakesPerFrame: 1);
-                    using (var ds = rt.CreateDrawingSession())
-                    {
-                        ds.Clear(Colors.White);
-                        capCache.DrawCached(ds, device, filler2, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
-                        // Clear filler2's pixels before drawing ramp so comparison isolates ramp.
-                        ds.Clear(Colors.White);
-                        capCache.DrawCached(ds, device, ramp, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
-                    }
-                    pxSettledCap = rt.GetPixelBytes();
-                    capHit = capCache.HitCapThisFrame;
-                    pendingSettled = capCache.HasPendingBakes;
-                    directSettled = capCache.LastFrameDirectDraws;
-                }
-
-                using (var capCache2 = new StrokeBitmapCache(4L * 1024 * 1024))
-                using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
-                {
-                    capCache2.WarmBake(device, filler1, Colors.Black, PenQualityLevel.Normal, 1f);
-                    capCache2.BeginFrame(bakeBudgetMs: 100.0, maxBakesPerFrame: 1);
-                    using (var ds = rt.CreateDrawingSession())
-                    {
-                        ds.Clear(Colors.White);
-                        capCache2.DrawCached(ds, device, filler2, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
-                        ds.Clear(Colors.White);
-                        capCache2.DrawCached(ds, device, ramp, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
-                    }
-                    pxPanCap = rt.GetPixelBytes();
-                }
-
-                DiffStats(pxFullFast, pxSingle, out _, out int singleVsFullMax);
-                bool settledMatchesFull = pxSettledCap.AsSpan().SequenceEqual(pxFullFast);
-                bool panMatchesSingle = pxPanCap.AsSpan().SequenceEqual(pxSingle);
+                var (ok11j, detail11j) = RunCheck11j(device);
                 Check("StrokeBitmapCache cache-full frame uses full 3-band Fast draw when settled and single-band preview only while panning/zooming",
-                      capHit && !pendingSettled && directSettled == 1 && singleVsFullMax > 40 && settledMatchesFull && panMatchesSingle,
-                      $"capHit={capHit}, pending={pendingSettled}, direct={directSettled}, singleVsFullMax={singleVsFullMax}, settledExact={settledMatchesFull}, panExact={panMatchesSingle}");
+                      ok11j, detail11j);
+            }
+
+            // 11k. Review 145b fixes: settle tick & mouse pan end repaint after fast preview; touch pan clears _touchPanActive and repaints settled
+            {
+                var (ok11k, detail11k) = RunCheck11k(inkCode);
+                Check("InkSurface repaints after fast preview on settle tick/mouse pan end and clears _touchPanActive on completion/cancel/capture-loss",
+                      ok11k, detail11k);
             }
         }
     }
@@ -2082,6 +2013,178 @@ try
 finally
 {
     try { if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true); } catch { }
+}
+
+static (bool Ok, string Detail) RunCheck11j(CanvasDevice device)
+{
+    var filler1 = new PenStroke
+    {
+        Pen = PenType.Pencil, Rv = 1, Seed = 3001, Color = "#111111", Size = 5f, Sens = 1f,
+        Points = new List<StrokePoint> { new(100, 100, 0.7f), new(900, 900, 0.7f) }
+    };
+    var filler2 = new PenStroke
+    {
+        Pen = PenType.Pencil, Rv = 1, Seed = 3002, Color = "#111111", Size = 5f, Sens = 1f,
+        Points = new List<StrokePoint> { new(100, 100, 0.7f), new(900, 900, 0.7f) }
+    };
+    var filler3 = new PenStroke
+    {
+        Pen = PenType.Pencil, Rv = 1, Seed = 3004, Color = "#111111", Size = 5f, Sens = 1f,
+        Points = new List<StrokePoint> { new(100, 100, 0.7f), new(900, 900, 0.7f) }
+    };
+    var rampPts = new List<StrokePoint>(81);
+    for (int i = 0; i <= 80; i++)
+    {
+        float t = i / 80f;
+        rampPts.Add(new StrokePoint(30f + t * 260f, 80f + 16f * MathF.Sin(t * 7f), 0.05f + 0.93f * t));
+    }
+    var ramp = new PenStroke { Pen = PenType.Pencil, Rv = 1, Seed = 3003, Color = "#1A1A1A", Size = 8f, Sens = 1f, Points = rampPts };
+
+    byte[] pxFullFast, pxSingle, pxSettledCap, pxPanCap;
+    bool capHit, pendingSettled, settledPreview;
+    bool panCapHit, panPreview, settledAfterPanCap, settledAfterPanPreview;
+    bool preClearPreview, postClearPreview;
+    int directSettled;
+
+    using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+    {
+        using (var ds = rt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.White);
+            StampRenderer.DrawDirect(ds, device, ramp, Vector2.Zero, ramp.Points.Count, Colors.Black, 1f, PenQualityLevel.Fast);
+        }
+        pxFullFast = rt.GetPixelBytes();
+
+        using (var ds = rt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.White);
+            StampRenderer.DrawDirectFastPreview(ds, device, ramp, Vector2.Zero, ramp.Points.Count, Colors.Black, 1f);
+        }
+        pxSingle = rt.GetPixelBytes();
+    }
+
+    using (var capCache = new StrokeBitmapCache(4L * 1024 * 1024))
+    using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+    {
+        capCache.WarmBake(device, filler1, Colors.Black, PenQualityLevel.Normal, 1f);
+        capCache.BeginFrame(bakeBudgetMs: 100.0, maxBakesPerFrame: 1);
+        using (var ds = rt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.White);
+            capCache.DrawCached(ds, device, filler2, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
+            // Clear filler2's pixels before drawing ramp so comparison isolates ramp.
+            ds.Clear(Colors.White);
+            capCache.DrawCached(ds, device, ramp, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
+        }
+        pxSettledCap = rt.GetPixelBytes();
+        capHit = capCache.HitCapThisFrame;
+        pendingSettled = capCache.HasPendingBakes;
+        directSettled = capCache.LastFrameDirectDraws;
+        settledPreview = capCache.HasFastPreviewThisFrame;
+    }
+
+    using (var capCache2 = new StrokeBitmapCache(4L * 1024 * 1024))
+    using (var rt = new CanvasRenderTarget(device, 340, 160, 96f))
+    {
+        capCache2.WarmBake(device, filler1, Colors.Black, PenQualityLevel.Normal, 1f);
+        capCache2.BeginFrame(bakeBudgetMs: 100.0, maxBakesPerFrame: 1);
+        using (var ds = rt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.White);
+            capCache2.DrawCached(ds, device, filler2, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
+            ds.Clear(Colors.White);
+            capCache2.DrawCached(ds, device, ramp, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
+        }
+        pxPanCap = rt.GetPixelBytes();
+        panCapHit = capCache2.HitCapThisFrame;
+        panPreview = capCache2.HasFastPreviewThisFrame;
+
+        // Follow-up settled frame on the full cache (filler3 evicts filler2) must clear the preview flag.
+        capCache2.BeginFrame(bakeBudgetMs: 100.0, maxBakesPerFrame: 1);
+        using (var ds = rt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.White);
+            capCache2.DrawCached(ds, device, filler3, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
+            ds.Clear(Colors.White);
+            capCache2.DrawCached(ds, device, ramp, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: false);
+        }
+        settledAfterPanCap = capCache2.HitCapThisFrame;
+        settledAfterPanPreview = capCache2.HasFastPreviewThisFrame;
+
+        // Another panning frame sets the flag again; Clear must reset it.
+        capCache2.BeginFrame(bakeBudgetMs: 100.0, maxBakesPerFrame: 1);
+        using (var ds = rt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.White);
+            capCache2.DrawCached(ds, device, filler1, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
+            capCache2.DrawCached(ds, device, ramp, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, isPanningOrZooming: true);
+        }
+        preClearPreview = capCache2.HasFastPreviewThisFrame;
+        capCache2.Clear();
+        postClearPreview = capCache2.HasFastPreviewThisFrame;
+    }
+
+    int singleVsFullMax = 0;
+    for (int i = 0; i < pxFullFast.Length; i++)
+    {
+        int d = Math.Abs(pxFullFast[i] - pxSingle[i]);
+        if (d > singleVsFullMax) singleVsFullMax = d;
+    }
+    bool settledMatchesFull = pxSettledCap.AsSpan().SequenceEqual(pxFullFast);
+    bool panMatchesSingle = pxPanCap.AsSpan().SequenceEqual(pxSingle);
+    bool ok = capHit && !pendingSettled && directSettled == 1 && !settledPreview &&
+              panCapHit && panPreview && settledAfterPanCap && !settledAfterPanPreview &&
+              preClearPreview && !postClearPreview &&
+              singleVsFullMax > 40 && settledMatchesFull && panMatchesSingle;
+    string detail = $"capHit={capHit}, pending={pendingSettled}, direct={directSettled}, settledPrev={settledPreview}, panCap={panCapHit}, panPrev={panPreview}, settledAfterCap={settledAfterPanCap}, settledAfterPrev={settledAfterPanPreview}, clearPrev={preClearPreview}->{postClearPreview}, singleVsFullMax={singleVsFullMax}, settledExact={settledMatchesFull}, panExact={panMatchesSingle}";
+    return (ok, detail);
+}
+
+static (bool Ok, string Detail) RunCheck11k(string inkCode)
+{
+    var pinSettle = PinIn(inkCode, "public InkSurface()",
+        "_zoomSettleTimer.Tick",
+        "if (_strokeCache.HasFastPreviewThisFrame)",
+        "needRepaint = true;",
+        "if (needRepaint)",
+        "_canvas.Invalidate();");
+    var pinMousePanEnd = PinIn(inkCode, "private void CommitGesture(GestureEnd end)",
+        "if (_mousePanning)",
+        "_mousePanning = false;",
+        "_activePointer = null;",
+        "if (_strokeCache.HasFastPreviewThisFrame)",
+        "ScheduleSettledRepaint();");
+    var pinTouchWire = PinIn(inkCode, "public InkSurface()",
+        "_canvas.ManipulationStarted += OnManipStarted;",
+        "_canvas.ManipulationDelta += OnManipDelta;",
+        "_canvas.ManipulationCompleted += OnManipCompleted;");
+    var pinTouchDone = PinIn(inkCode, "private void OnManipCompleted(object sender, ManipulationCompletedRoutedEventArgs e)",
+        "EndTouchPan();");
+    var pinTouchLost = PinIn(inkCode, "private void OnPointerLost(object sender, PointerRoutedEventArgs e)",
+        "if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch)",
+        "EndTouchPan();",
+        "if (_activePointer == null || e.Pointer.PointerId != _activePointer) return;");
+    var pinEndTouch = PinIn(inkCode, "private void EndTouchPan()",
+        "if (!_touchPanActive) return;",
+        "_touchPanActive = false;",
+        "ScheduleSettledRepaint();");
+    var pinSchedule = PinIn(inkCode, "private void ScheduleSettledRepaint()",
+        "if (_zoomSettleTimer.IsEnabled) return;",
+        "if (Environment.TickCount64 - _lastViewChangeMs >= 200)",
+        "_canvas.Invalidate();",
+        "else",
+        "_zoomSettleTimer.Start();");
+    var pinPalm = PinIn(inkCode, "private void OnManipStarted(",
+        "Environment.TickCount64 - _lastPenSeenMs > 400;");
+    var pinRuler = PinIn(inkCode, "private void OnManipDelta(",
+        "if (RulerMode && Math.Abs(e.Delta.Rotation) > 0.01)");
+    bool allOk = pinSettle.Ok && pinMousePanEnd.Ok && pinTouchWire.Ok && pinTouchDone.Ok &&
+                 pinTouchLost.Ok && pinEndTouch.Ok && pinSchedule.Ok && pinPalm.Ok && pinRuler.Ok;
+    string why = allOk ? "" : string.Join("; ", new[] {
+        pinSettle.Why, pinMousePanEnd.Why, pinTouchWire.Why, pinTouchDone.Why,
+        pinTouchLost.Why, pinEndTouch.Why, pinSchedule.Why, pinPalm.Why, pinRuler.Why
+    }.Where(s => s.Length > 0));
+    return (allOk, why);
 }
 
 static string ExtractFirstPdfContentStream(byte[] pdfBytes)

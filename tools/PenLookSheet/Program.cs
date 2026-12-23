@@ -116,7 +116,12 @@ static class ApplyCheck
     public static int Run(CanvasDevice device, string projectDir)
     {
         int failures = 0;
-        const string kitLib = @"C:\Users\irony\Downloads\Quill Gem - Fable\ag-reports\pens-look-session\lib\library.json";
+        const string kitLib = @"C:\Users\irony\Downloads\Quill Gem - Fable\ag-reports\pens-look-session-2\lib\library.json";
+        if (!File.Exists(kitLib))
+        {
+            Console.WriteLine($"SKIP --apply-check: kit library not found: {kitLib}");
+            return 0;
+        }
         const string origDir = @"C:\Users\irony\Downloads\Quill Gem - Fable\ag-reports\pen-variants";
         string appliedDir = Path.Combine(origDir, "applied");
         Directory.CreateDirectory(appliedDir);

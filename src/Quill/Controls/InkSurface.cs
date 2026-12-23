@@ -623,6 +623,7 @@ public sealed class InkSurface : UserControl
             ManipulationModes.TranslateInertia | ManipulationModes.ScaleInertia;
         _canvas.ManipulationStarted += OnManipStarted;
         _canvas.ManipulationDelta += OnManipDelta;
+        _canvas.ManipulationCompleted += OnManipCompleted;
 
         _replayTimer.Tick += ReplayTick;
         _holdTimer.Tick += HoldTick;
@@ -671,6 +672,8 @@ public sealed class InkSurface : UserControl
             CanvasDevice? curDev = null;
             try { curDev = _canvas.Device; } catch { }
             if (curDev != null && _strokeCache.NeedsLodRefresh(ViewZoom, curDev))
+                needRepaint = true;
+            if (_strokeCache.HasFastPreviewThisFrame)
                 needRepaint = true;
             if (needRepaint)
                 _canvas.Invalidate();
@@ -907,6 +910,25 @@ public sealed class InkSurface : UserControl
         {
             PanBy(pan);
         }
+    }
+
+    private void OnManipCompleted(object sender, ManipulationCompletedRoutedEventArgs e) =>
+        EndTouchPan();
+
+    private void EndTouchPan()
+    {
+        if (!_touchPanActive) return;
+        _touchPanActive = false;
+        ScheduleSettledRepaint();
+    }
+
+    private void ScheduleSettledRepaint()
+    {
+        if (_zoomSettleTimer.IsEnabled) return;
+        if (Environment.TickCount64 - _lastViewChangeMs >= 200)
+            _canvas.Invalidate();
+        else
+            _zoomSettleTimer.Start();
     }
 
     private void OnPointerWheel(object sender, PointerRoutedEventArgs e)
@@ -2850,6 +2872,8 @@ public sealed class InkSurface : UserControl
 
     private void OnPointerLost(object sender, PointerRoutedEventArgs e)
     {
+        if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch)
+            EndTouchPan();
         if (_activePointer == null || e.Pointer.PointerId != _activePointer) return;
         CommitGesture(GestureEnd.PointerLost);
     }
@@ -2947,6 +2971,8 @@ public sealed class InkSurface : UserControl
             EndOilGesture(GestureEnd.Reset);
             _mousePanning = false;
             _activePointer = null;
+            if (_strokeCache.HasFastPreviewThisFrame)
+                ScheduleSettledRepaint();
             return;
         }
         if (_page == null)
