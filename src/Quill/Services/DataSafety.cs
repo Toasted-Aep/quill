@@ -641,6 +641,7 @@ public static class TakeCommit
         bool replaced = !string.IsNullOrEmpty(previous) && previous != path;
         page.AudioFile = path;
         page.AudioStartTicks = startTicks;
+        page.InvalidateSaveCache();
         return new TakeCommitResult(TakeCommitKind.Committed, replaced, previous, had);
     }
 }
@@ -836,6 +837,7 @@ public static class AudioTakeAdoption
                         {
                             page.AudioFile = take.Path;
                             page.AudioStartTicks = 0;
+                            page.InvalidateSaveCache();
                             result.Adopted.Add(new AdoptedTake(page.Id, page.Name, take.Path));
                         }
                         continue;
@@ -867,6 +869,7 @@ public static class AudioTakeAdoption
                             continue;
                         }
                         page.AudioFile = sameName;     // AudioStartTicks is deliberately NOT touched
+                        page.InvalidateSaveCache();
                         result.Repointed.Add(new AdoptedTake(page.Id, page.Name, sameName));
                         named = sameName;
                     }

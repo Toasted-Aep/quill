@@ -1816,6 +1816,7 @@ public class UndoRedoManager
     public void Push(IPageAction action, NotePage page, bool alreadyDone = false)
     {
         if (!alreadyDone) action.Do(page);
+        page.InvalidateSaveCache();
         _undo.Push(action);
         _redo.Clear();
         Changed?.Invoke();
@@ -1826,6 +1827,7 @@ public class UndoRedoManager
         if (_undo.Count == 0) return;
         var a = _undo.Pop();
         a.Undo(page);
+        page.InvalidateSaveCache();
         _redo.Push(a);
         Changed?.Invoke();
     }
@@ -1835,6 +1837,7 @@ public class UndoRedoManager
         if (_redo.Count == 0) return;
         var a = _redo.Pop();
         a.Do(page);
+        page.InvalidateSaveCache();
         _undo.Push(a);
         Changed?.Invoke();
     }
@@ -1874,6 +1877,7 @@ public class UndoRedoManager
     public void PutBack(IPageAction action, NotePage page)
     {
         action.Do(page);
+        page.InvalidateSaveCache();
         _undo.Push(action);
         Changed?.Invoke();
     }

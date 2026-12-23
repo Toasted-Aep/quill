@@ -67,7 +67,10 @@ public static class LeftoverBoxes
         var lines = found.SelectMany(f => f.Boxes.Select(b => LogLine(now, f.Page.Id, b))).ToList();
         if (lines.Count > 0) log(lines);
         foreach (var (page, boxes) in found)
+        {
             page.Texts.RemoveAll(new HashSet<TextElement>(boxes).Contains);
+            page.InvalidateSaveCache();
+        }
         lib.EmptyBoxSweepDone = true;
         return new SweepResult(true, lines.Count, lines);
     }

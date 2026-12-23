@@ -1,0 +1,182 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Speed round 2, step F7b (Option A): per-page cached UTF-8 incremental save,
+       incremental SyncLog.OnSaved, 2,500-step randomised byte-identity model run,
+       invalidation-site source pins, and 18 compiling save-code mutants.
+
+       Links the REAL shipping sources directly out of src/Quill.
+
+       NEGATIVE CONTROLS (-p:Control=<name>):
+         skip_active_rule           - GetOrSerializePageUtf8 skips active-page always-reserialise
+         skip_switch_inval          - SetActivePage skips invalidating outgoing page on switch-away
+         skip_inval_page            - LibraryStore.InvalidatePage becomes a no-op
+         skip_inval_pages           - LibraryStore.InvalidatePages becomes a no-op
+         skip_inval_all             - LibraryStore.InvalidateAllPageCaches omits epoch bump
+         skip_full_fallback_recover - RecoverFromSerializeFailure omits full-save fallback
+         skip_full_fallback_merge   - SyncLog.MergeForeign omits full-save fallback
+         skip_force_full_flag       - SerializeForSave ignores _forceFullNextSave
+         skip_repair_cheap_inval    - RepairCheap omits InvalidatePage(pg)
+         skip_takecommit_inval      - TakeCommit.Apply omits page.InvalidateSaveCache()
+         skip_adoption_inval        - AudioTakeAdoption.Adopt (rule 1) omits page.InvalidateSaveCache()
+         skip_repoint_inval         - AudioTakeAdoption.Adopt (rule 3) omits page.InvalidateSaveCache()
+         skip_sweep_inval           - LeftoverBoxes.SweepOnce omits page.InvalidateSaveCache()
+         skip_undo_inval            - UndoRedoManager.Undo omits page.InvalidateSaveCache()
+         skip_restore_inval         - RestorePage omits InvalidatePage(page)
+         skip_synclog_inc_del       - SyncLog.TryDiffIncremental skips element deletion tombstones
+         bad_raw_separator          - PagesListConverter omits comma separator between pages
+         skip_mw_rename_inval       - MainWindow.Rename_Click omits LibraryStore.InvalidatePage(pg)
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>IncrementalSaveProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+
+    <StoreSrc>..\..\src\Quill\Services\LibraryStore.cs</StoreSrc>
+    <SyncSrc>..\..\src\Quill\Services\SyncLog.cs</SyncSrc>
+    <SafetySrc>..\..\src\Quill\Services\DataSafety.cs</SafetySrc>
+    <SweepSrc>..\..\src\Quill\Models\LeftoverBoxes.cs</SweepSrc>
+    <UndoSrc>..\..\src\Quill\Services\UndoRedo.cs</UndoSrc>
+    <ModelsSrc>..\..\src\Quill\Models\NoteModels.cs</ModelsSrc>
+    <MainWinSrc>..\..\src\Quill\MainWindow.xaml.cs</MainWinSrc>
+
+    <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
+    <SyncMut>$(MSBuildProjectDirectory)\obj\mutant\SyncLog.cs</SyncMut>
+    <SafetyMut>$(MSBuildProjectDirectory)\obj\mutant\DataSafety.cs</SafetyMut>
+    <SweepMut>$(MSBuildProjectDirectory)\obj\mutant\LeftoverBoxes.cs</SweepMut>
+    <UndoMut>$(MSBuildProjectDirectory)\obj\mutant\UndoRedo.cs</UndoMut>
+    <MainWinMut>$(MSBuildProjectDirectory)\obj\mutant\MainWindow.xaml.cs</MainWinMut>
+
+    <StoreMutated Condition="'$(Control)' == 'skip_active_rule' Or '$(Control)' == 'skip_switch_inval' Or '$(Control)' == 'skip_inval_page' Or '$(Control)' == 'skip_inval_pages' Or '$(Control)' == 'skip_inval_all' Or '$(Control)' == 'skip_full_fallback_recover' Or '$(Control)' == 'skip_force_full_flag' Or '$(Control)' == 'skip_repair_cheap_inval' Or '$(Control)' == 'skip_restore_inval' Or '$(Control)' == 'bad_raw_separator'">true</StoreMutated>
+    <SyncMutated Condition="'$(Control)' == 'skip_full_fallback_merge' Or '$(Control)' == 'skip_synclog_inc_del'">true</SyncMutated>
+    <SafetyMutated Condition="'$(Control)' == 'skip_takecommit_inval' Or '$(Control)' == 'skip_adoption_inval' Or '$(Control)' == 'skip_repoint_inval'">true</SafetyMutated>
+    <SweepMutated Condition="'$(Control)' == 'skip_sweep_inval'">true</SweepMutated>
+    <UndoMutated Condition="'$(Control)' == 'skip_undo_inval'">true</UndoMutated>
+    <MainWinMutated Condition="'$(Control)' == 'skip_mw_rename_inval'">true</MainWinMutated>
+    <DefineConstants Condition="'$(Control)' != ''">$(DefineConstants);MUTANT_CONTROL</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="StorePath" Value="$(StoreSrc)" Condition="'$(StoreMutated)' != 'true'" />
+    <AssemblyMetadata Include="StorePath" Value="$(StoreMut)" Condition="'$(StoreMutated)' == 'true'" />
+    <AssemblyMetadata Include="SyncPath" Value="$(SyncSrc)" Condition="'$(SyncMutated)' != 'true'" />
+    <AssemblyMetadata Include="SyncPath" Value="$(SyncMut)" Condition="'$(SyncMutated)' == 'true'" />
+    <AssemblyMetadata Include="SafetyPath" Value="$(SafetySrc)" Condition="'$(SafetyMutated)' != 'true'" />
+    <AssemblyMetadata Include="SafetyPath" Value="$(SafetyMut)" Condition="'$(SafetyMutated)' == 'true'" />
+    <AssemblyMetadata Include="SweepPath" Value="$(SweepSrc)" Condition="'$(SweepMutated)' != 'true'" />
+    <AssemblyMetadata Include="SweepPath" Value="$(SweepMut)" Condition="'$(SweepMutated)' == 'true'" />
+    <AssemblyMetadata Include="UndoPath" Value="$(UndoSrc)" Condition="'$(UndoMutated)' != 'true'" />
+    <AssemblyMetadata Include="UndoPath" Value="$(UndoMut)" Condition="'$(UndoMutated)' == 'true'" />
+    <AssemblyMetadata Include="ModelsPath" Value="$(ModelsSrc)" />
+    <AssemblyMetadata Include="MainWinPath" Value="$(MainWinSrc)" Condition="'$(MainWinMutated)' != 'true'" />
+    <AssemblyMetadata Include="MainWinPath" Value="$(MainWinMut)" Condition="'$(MainWinMutated)' == 'true'" />
+
+    <Compile Include="Program.cs" />
+    <Compile Include="Shim.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
+
+    <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
+    <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
+    <Compile Include="$(SyncSrc)" Link="SyncLog.cs" Condition="'$(SyncMutated)' != 'true'" />
+    <Compile Include="$(SyncMut)" Link="SyncLog.cs" Condition="'$(SyncMutated)' == 'true'" />
+    <Compile Include="$(SafetySrc)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' != 'true'" />
+    <Compile Include="$(SafetyMut)" Link="DataSafety.cs" Condition="'$(SafetyMutated)' == 'true'" />
+    <Compile Include="$(SweepSrc)" Link="LeftoverBoxes.cs" Condition="'$(SweepMutated)' != 'true'" />
+    <Compile Include="$(SweepMut)" Link="LeftoverBoxes.cs" Condition="'$(SweepMutated)' == 'true'" />
+    <Compile Include="$(UndoSrc)" Link="UndoRedo.cs" Condition="'$(UndoMutated)' != 'true'" />
+    <Compile Include="$(UndoMut)" Link="UndoRedo.cs" Condition="'$(UndoMutated)' == 'true'" />
+  </ItemGroup>
+
+  <UsingTask TaskName="MutateFile" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Source ParameterType="System.String" Required="true" />
+      <Dest ParameterType="System.String" Required="true" />
+      <Find ParameterType="System.String" Required="true" />
+      <Replace ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text = System.IO.File.ReadAllText(Source).Replace("\r\n", "\n");
+        var find = Find.Replace("\r\n", "\n");
+        var replace = Replace.Replace("\r\n", "\n");
+        int at = text.IndexOf(find, System.StringComparison.Ordinal);
+        if (at < 0 || text.IndexOf(find, at + 1, System.StringComparison.Ordinal) >= 0)
+        {
+            Log.LogError("negative control: the text to mutate was not found exactly once in " + Source + ": " + Find);
+            return false;
+        }
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Dest));
+        System.IO.File.WriteAllText(Dest, text.Replace(find, replace), new System.Text.UTF8Encoding(false));
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="MutateSources" BeforeTargets="CoreCompile" Condition="'$(Control)' != ''">
+    <MutateFile Condition="'$(Control)' == 'skip_active_rule'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="bool isActive = ReferenceEquals(pg, ctx.ActivePage);"
+                Replace="bool isActive = false;" />
+    <MutateFile Condition="'$(Control)' == 'skip_switch_inval'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (prev != null &amp;&amp; !ReferenceEquals(prev, page))&#10;            prev.InvalidateSaveCache();"
+                Replace="if (false &amp;&amp; prev != null &amp;&amp; !ReferenceEquals(prev, page))&#10;            prev.InvalidateSaveCache();" />
+    <MutateFile Condition="'$(Control)' == 'skip_inval_page'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="public static void InvalidatePage(NotePage? page)&#10;    {&#10;        page?.InvalidateSaveCache();&#10;    }"
+                Replace="public static void InvalidatePage(NotePage? page)&#10;    {&#10;        _ = page;&#10;    }" />
+    <MutateFile Condition="'$(Control)' == 'skip_inval_pages'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="foreach (var pg in pages) pg?.InvalidateSaveCache();"
+                Replace="foreach (var pg in pages) _ = pg;" />
+    <MutateFile Condition="'$(Control)' == 'skip_inval_all'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="_cacheEpoch++;&#10;        if (forceFullNextSave) _forceFullNextSave = true;"
+                Replace="if (forceFullNextSave) _forceFullNextSave = true;" />
+    <MutateFile Condition="'$(Control)' == 'skip_full_fallback_recover'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="InvalidateAllPageCaches(forceFullNextSave: true);&#10;        PersistSettings(lib);"
+                Replace="PersistSettings(lib);" />
+    <MutateFile Condition="'$(Control)' == 'skip_full_fallback_merge'" Source="$(SyncSrc)" Dest="$(SyncMut)"
+                Find="LibraryStore.InvalidateAllPageCaches(forceFullNextSave: true);"
+                Replace="/* mutant: skipped MergeForeign full-save fallback */" />
+    <MutateFile Condition="'$(Control)' == 'skip_force_full_flag'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="bool canIncremental = !forceFull &amp;&amp; !_forceFullNextSave &amp;&amp; active != null &amp;&amp;"
+                Replace="bool canIncremental = !forceFull &amp;&amp; active != null &amp;&amp;" />
+    <MutateFile Condition="'$(Control)' == 'skip_repair_cheap_inval'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="InvalidatePage(pg);&#10;                        r.Add($&quot;{nb.Name}"
+                Replace="r.Add($&quot;{nb.Name}" />
+    <MutateFile Condition="'$(Control)' == 'skip_takecommit_inval'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="page.AudioStartTicks = startTicks;&#10;        page.InvalidateSaveCache();"
+                Replace="page.AudioStartTicks = startTicks;" />
+    <MutateFile Condition="'$(Control)' == 'skip_adoption_inval'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="page.AudioStartTicks = 0;&#10;                            page.InvalidateSaveCache();"
+                Replace="page.AudioStartTicks = 0;" />
+    <MutateFile Condition="'$(Control)' == 'skip_repoint_inval'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
+                Find="page.AudioFile = sameName;     // AudioStartTicks is deliberately NOT touched&#10;                        page.InvalidateSaveCache();"
+                Replace="page.AudioFile = sameName;     // AudioStartTicks is deliberately NOT touched" />
+    <MutateFile Condition="'$(Control)' == 'skip_sweep_inval'" Source="$(SweepSrc)" Dest="$(SweepMut)"
+                Find="page.Texts.RemoveAll(new HashSet&lt;TextElement&gt;(boxes).Contains);&#10;            page.InvalidateSaveCache();"
+                Replace="page.Texts.RemoveAll(new HashSet&lt;TextElement&gt;(boxes).Contains);" />
+    <MutateFile Condition="'$(Control)' == 'skip_undo_inval'" Source="$(UndoSrc)" Dest="$(UndoMut)"
+                Find="a.Undo(page);&#10;        page.InvalidateSaveCache();"
+                Replace="a.Undo(page);" />
+    <MutateFile Condition="'$(Control)' == 'skip_restore_inval'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="InvalidatePage(page);&#10;        sec.Pages.Insert(idx, page);"
+                Replace="sec.Pages.Insert(idx, page);" />
+    <MutateFile Condition="'$(Control)' == 'skip_synclog_inc_del'" Source="$(SyncSrc)" Dest="$(SyncMut)"
+                Find="if (oldKeys != null)&#10;                        {&#10;                            for (int i = 0; i &lt; oldKeys.Count; i++)"
+                Replace="if (false &amp;&amp; oldKeys != null)&#10;                        {&#10;                            for (int i = 0; i &lt; oldKeys.Count; i++)" />
+    <MutateFile Condition="'$(Control)' == 'bad_raw_separator'" Source="$(StoreSrc)" Dest="$(StoreMut)"
+                Find="if (i &gt; 0) ctx.Target.WriteByte((byte)',');"
+                Replace="if (false &amp;&amp; i &gt; 0) ctx.Target.WriteByte((byte)',');" />
+    <MutateFile Condition="'$(Control)' == 'skip_mw_rename_inval'" Source="$(MainWinSrc)" Dest="$(MainWinMut)"
+                Find="case NotePage pg: pg.Name = name; LibraryStore.InvalidatePage(pg); break;"
+                Replace="case NotePage pg: pg.Name = name; break;" />
+  </Target>
+
+</Project>
