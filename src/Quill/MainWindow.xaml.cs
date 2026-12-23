@@ -8467,6 +8467,7 @@ public sealed partial class MainWindow : Window
     {
         if (AnyTextInputFocused)
         {
+            if (Surface.TryUndoFocusedPastedBox()) { args.Handled = true; return; }
             args.Handled = false;
             return;
         }

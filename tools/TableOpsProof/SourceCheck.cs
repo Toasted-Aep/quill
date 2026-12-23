@@ -25,7 +25,7 @@ internal static class SourceCheck
                 "if (_page == null) return; var page = _page; if (!TableOps.SetSelectedCellsBorder(() => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)), () => GetSelectedTableCells(table), borderHex, borderWidth, a => PushAction(a, page))) return;" },
                 new[] { ("TableOps.SetSelectedCellsBorder(", 1), ("FlushTextsGuarded(stopOnFail: true)", 1) }),
             ("undo", "public void Undo()", new[] {
-                "var act = UndoManager.PeekUndo; bool touchesText = act?.TouchesText ?? true; if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return; _afterUndoFlush?.Invoke(); UndoManager.Undo(_page);" },
+                "var act = UndoManager.PeekUndo; bool touchesText = act?.TouchesText ?? true; if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return; _afterUndoFlush?.Invoke(); bool restoredPastedBox = RestorePastedBoxBeforeUndo(act); UndoManager.Undo(_page);" },
                 new[] { ("TableOps.FlushBeforeUndoRedo(", 1), ("FlushTextsGuarded(stopOnFail: true)", 1), ("UndoManager.Undo(", 1) }),
             ("redo", "public void Redo()", new[] {
                 "var act = UndoManager.PeekRedo; bool touchesText = act?.TouchesText ?? true; if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return; UndoManager.Redo(_page);" },

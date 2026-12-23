@@ -141,6 +141,8 @@
          -p:Negative=SWEEPONMERGE  the sync merge runs the sweep again (D)
          -p:Negative=SWEEPCRASHLOG  the removals are logged into crash.log (D)
          -p:Negative=CUTSAYSCUT  a cut that removed nothing still says "Cut." (D)
+         -p:Negative=PASTEDUNDORETRY  pre-fix UndoAccel_Invoked and InkSurface.Undo (item 1)
+         -p:Negative=PASTEDTYPED  pre-fix NotePastedBoxTextChanged / RemovePastedBoxIfUndone (item 2)
 
        59.19: this harness models "the text went in". What the engine does
        with each kind of insert is tools/PasteEngineProof's.

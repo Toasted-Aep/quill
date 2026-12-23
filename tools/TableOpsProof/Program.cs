@@ -1417,8 +1417,8 @@ internal static class Program
             var wCases = new (string Id, string Mut)[]
             {
                 ("W1", inkSrc.Replace(
-                    C("        if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;\n        _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it\n        UndoManager.Undo(_page);"),
-                    C("        UndoManager.Undo(_page);\n        if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;\n        _afterUndoFlush?.Invoke();"))),
+                    C("        if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;\n        _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it\n        bool restoredPastedBox = RestorePastedBoxBeforeUndo(act);\n        UndoManager.Undo(_page);"),
+                    C("        UndoManager.Undo(_page);\n        if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;\n        _afterUndoFlush?.Invoke();\n        bool restoredPastedBox = RestorePastedBoxBeforeUndo(act);"))),
                 ("W2", inkSrc.Replace(
                     C("        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))\n            return;\n"),
                     C("        if (!TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts))\n            return;\n        TableOps.MergeCells(_page, table, selected, UndoManager, PendingFontFamily, FlushAndDisarmTexts);\n"))),

@@ -1292,6 +1292,65 @@ static class Proof
                   $"zero-length after Undo {zero}, not empty after Undo {notEmpty}, zero-length by hand {handZero}, not empty by hand {handNotEmpty}{(f7.Length > 0 ? "; first " + f7 : "")}");
             Check("K8 StoryIsEmpty as a function: null, empty, only paragraph marks and spaces are empty; any word is not",
                   PasteRoute.StoryIsEmpty(null) && PasteRoute.StoryIsEmpty("") && PasteRoute.StoryIsEmpty("\r") && PasteRoute.StoryIsEmpty("\r\r \r") && !PasteRoute.StoryIsEmpty("a\r") && !PasteRoute.StoryIsEmpty("\rb"));
+
+            // Item 2 (paste-undo): on the real engine, Redo after Undo restores the pasted
+            // RTF identically (so ClearPasteBorn keeps _pasteBorn on a redo), while typing
+            // new text after emptying (either by hand or after Undo) clears _pasteBorn so
+            // Ctrl+Z then Ctrl+Y brings back the typed text, not the old pasted RTF.
+            int badRedoRtf = 0, badTypedHand = 0, badTypedUndo = 0, badRoundTrip = 0;
+            string fRedoRtf = "", fTypedHand = "", fTypedUndo = "", fRoundTrip = "";
+            foreach (var (name, c, plain) in kinds)
+            {
+                // K9: paste -> Undo -> Redo keeps _pasteBorn (matchesPasted == true)
+                var (dr, oler) = NewBoxK();
+                Paste(dr, oler, c, plain);
+                string pRtf = Rtf(dr);
+                dr.Undo();
+                bool sawEmptyR = PasteRoute.StoryIsEmpty(Story(dr));
+                dr.Redo();
+                string afterRedoRtf = Rtf(dr);
+                bool matchesR = string.Equals(afterRedoRtf, pRtf, StringComparison.Ordinal);
+                if ((!sawEmptyR || !matchesR || PasteRoute.ClearPasteBorn(sawEmptyR, PasteRoute.StoryIsEmpty(Story(dr)), dr.CanRedo(), matchesR)) && badRedoRtf++ == 0)
+                    fRedoRtf = $"{name}: sawEmpty={sawEmptyR} matchesRtf={matchesR} canRedo={dr.CanRedo()} len={pRtf.Length}->{afterRedoRtf.Length}";
+
+                // K10a: paste -> select all + Delete -> type new text -> ClearPasteBorn == true -> Undo + Redo keeps typed text
+                var (dh, oleh) = NewBoxK();
+                Paste(dh, oleh, c, plain);
+                string pRtfH = Rtf(dh);
+                dh.Selection.SetRange(0, Story(dh).Length);
+                dh.Selection.SetText(TextSetOptions.None, "");
+                bool sawEmptyH = PasteRoute.StoryIsEmpty(Story(dh));
+                dh.Selection.TypeText("new words");
+                bool emptyH = PasteRoute.StoryIsEmpty(Story(dh));
+                bool matchesH = string.Equals(Rtf(dh), pRtfH, StringComparison.Ordinal);
+                if ((!sawEmptyH || !PasteRoute.ClearPasteBorn(sawEmptyH, emptyH, dh.CanRedo(), matchesH)) && badTypedHand++ == 0)
+                    fTypedHand = $"{name}: sawEmpty={sawEmptyH} empty={emptyH} canRedo={dh.CanRedo()} matches={matchesH}";
+                dh.Undo();
+                dh.Redo();
+                if (Story(dh).TrimEnd('\r') != "new words" && badRoundTrip++ == 0)
+                    fRoundTrip = $"{name} (hand): got {Esc(Story(dh))}";
+
+                // K10b: paste -> Undo (flush failed) -> type new text -> ClearPasteBorn == true -> Undo + Redo keeps typed text
+                var (du, oleu) = NewBoxK();
+                Paste(du, oleu, c, plain);
+                string pRtfU = Rtf(du);
+                du.Undo();
+                bool sawEmptyU = PasteRoute.StoryIsEmpty(Story(du));
+                du.Selection.TypeText("fresh typed");
+                bool emptyU = PasteRoute.StoryIsEmpty(Story(du));
+                bool matchesU = string.Equals(Rtf(du), pRtfU, StringComparison.Ordinal);
+                if ((!sawEmptyU || !PasteRoute.ClearPasteBorn(sawEmptyU, emptyU, du.CanRedo(), matchesU)) && badTypedUndo++ == 0)
+                    fTypedUndo = $"{name}: sawEmpty={sawEmptyU} empty={emptyU} canRedo={du.CanRedo()} matches={matchesU}";
+                du.Undo();
+                du.Redo();
+                if (Story(du).TrimEnd('\r') != "fresh typed" && badRoundTrip++ == 0)
+                    fRoundTrip = $"{name} (undo): got {Esc(Story(du))}";
+            }
+            Check($"K9 paste, Undo, Redo on the engine: RTF matches PastedRtf identically so ClearPasteBorn keeps _pasteBorn on a redo ({n} kinds)",
+                  badRedoRtf == 0, badRedoRtf == 0 ? "" : $"{badRedoRtf} wrong; first {fRedoRtf}");
+            Check($"K10 emptying a pasted box (by hand or via Undo) and typing new text triggers ClearPasteBorn, and Undo then Redo restores the typed text ({n} kinds, both ways)",
+                  badTypedHand == 0 && badTypedUndo == 0 && badRoundTrip == 0,
+                  $"hand={badTypedHand} ({fTypedHand}), undo={badTypedUndo} ({fTypedUndo}), rt={badRoundTrip} ({fRoundTrip})");
         }
 
         // ---- Part L: round 8 (59.61), screen run 30 step 1 h2 -----------------------

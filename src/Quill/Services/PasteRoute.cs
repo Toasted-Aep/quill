@@ -303,6 +303,44 @@ public static class PasteRoute
     public static bool PastedBoxUndone(bool empty, bool canRedo, bool creationIsLastAction)
         => empty && canRedo && creationIsLastAction;
 
+    /// <summary>What <c>InkSurface.Undo</c> should do with <c>_pasteBorn</c>
+    /// after the guarded flush passes and before <c>UndoManager.Undo</c> pops
+    /// the top action.</summary>
+    public enum PastedBoxUndoEffect
+    {
+        Keep,
+        ClearOnly,
+        RestorePastedAndClear,
+    }
+
+    /// <summary>Whether Ctrl+Z pressed while a paste-born box still has focus
+    /// should run page-history Undo instead of being handed to RichEdit (which
+    /// would swallow it as a no-op when <c>CanUndo()</c> is false after an
+    /// earlier guarded flush failed).</summary>
+    public static bool RouteFocusedPastedBoxUndo(bool empty, bool canUndo, bool canRedo, bool creationIsLastAction)
+        => !canUndo && PastedBoxUndone(empty, canRedo, creationIsLastAction);
+
+    /// <summary>Decides what direct <c>InkSurface.Undo</c> (Dial, toolbar,
+    /// History panel, menu) does with <c>_pasteBorn</c> once the guarded flush
+    /// has passed and before the history pop. When the box was emptied by an
+    /// earlier Ctrl+Z whose flush failed, <c>RestorePastedAndClear</c> puts
+    /// <c>PastedRtf</c> back before popping <c>AddTextAction</c> so Redo does
+    /// not lose the pasted text and both Undo paths match.</summary>
+    public static PastedBoxUndoEffect OnUndoAfterFlush(
+        bool creationIsLastAction, bool isLiveBox, bool empty, bool canRedo)
+    {
+        if (!creationIsLastAction) return PastedBoxUndoEffect.Keep;
+        if (isLiveBox && PastedBoxUndone(empty, canRedo, creationIsLastAction: true))
+            return PastedBoxUndoEffect.RestorePastedAndClear;
+        return PastedBoxUndoEffect.ClearOnly;
+    }
+
+    /// <summary>Whether <c>_pasteBorn</c> should be cleared once a box that was
+    /// emptied holds non-empty text with nothing left to redo and that text is
+    /// not the pasted content restored by Redo.</summary>
+    public static bool ClearPasteBorn(bool sawEmpty, bool empty, bool canRedo, bool matchesPasted)
+        => sawEmpty && !empty && !canRedo && !matchesPasted;
+
     /// <summary>Round 7 (the round 6 review's M8): THE SENSE OF "THE BOX IS
     /// EMPTY" that <see cref="PastedBoxUndone"/>'s first input is read in - the
     /// one the box's own LostFocus discard uses (<c>IsNullOrWhiteSpace</c> over

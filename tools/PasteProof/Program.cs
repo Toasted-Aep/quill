@@ -586,6 +586,102 @@ Check("A12e Quill's own mark with no picture is routed to the async mark check (
           all && !PasteRoute.PastedBoxUndone(true, false, true) && PasteRoute.PastedBoxUndone(true, true, true));
 }
 
+// Item 1 (paste-undo): after a failed guarded flush leaves a paste-born box empty
+// and focused with CanUndo() == false, a second Ctrl+Z and a second Dial Undo must
+// reach the same state without losing PastedRtf.
+{
+    bool routeOk = true, undoOk = true;
+    foreach (bool e in new[] { false, true })
+    foreach (bool u in new[] { false, true })
+    foreach (bool r in new[] { false, true })
+    foreach (bool top in new[] { false, true })
+        routeOk &= PasteRoute.RouteFocusedPastedBoxUndo(e, u, r, top) == (!u && e && r && top);
+    foreach (bool top in new[] { false, true })
+    foreach (bool live in new[] { false, true })
+    foreach (bool e in new[] { false, true })
+    foreach (bool r in new[] { false, true })
+    {
+        var expect = !top ? PasteRoute.PastedBoxUndoEffect.Keep
+            : (live && e && r) ? PasteRoute.PastedBoxUndoEffect.RestorePastedAndClear
+            : PasteRoute.PastedBoxUndoEffect.ClearOnly;
+        undoOk &= PasteRoute.OnUndoAfterFlush(top, live, e, r) == expect;
+    }
+
+    // Simulate paste -> Ctrl+Z (flush fails) -> optional second fail -> Ctrl+Z vs Dial Undo -> Redo.
+    static (bool boxOnPage, bool pasteBornActive, string modelRtf, bool focusedSurface, bool topIsCreation)
+        RunSecondUndo(bool viaCtrlZ, bool secondFlushSucceeds)
+    {
+        const string pastedRtf = "{\\rtf1 pasted}";
+        bool boxOnPage = true, pasteBornActive = true, focusedSurface = false, topIsCreation = true;
+        string modelRtf = pastedRtf;
+        // 1st Ctrl+Z empties box; flush fails so nothing is popped and _pasteBorn stays active.
+        bool empty = true, canUndo = false, canRedo = true;
+        // 2nd Undo attempt
+        if (viaCtrlZ)
+        {
+            if (PasteRoute.RouteFocusedPastedBoxUndo(empty, canUndo, canRedo, topIsCreation) && secondFlushSucceeds)
+            {
+                pasteBornActive = false;
+                modelRtf = pastedRtf;
+                boxOnPage = false;
+                topIsCreation = false;
+                focusedSurface = true;
+            }
+        }
+        else if (secondFlushSucceeds)
+        {
+            modelRtf = "{\\rtf1 }"; // flush wrote empty live box before Undo ran
+            var eff = PasteRoute.OnUndoAfterFlush(topIsCreation, isLiveBox: true, empty, canRedo);
+            if (eff == PasteRoute.PastedBoxUndoEffect.RestorePastedAndClear)
+            {
+                pasteBornActive = false;
+                modelRtf = pastedRtf;
+                focusedSurface = true;
+            }
+            else if (eff == PasteRoute.PastedBoxUndoEffect.ClearOnly)
+            {
+                pasteBornActive = false;
+            }
+            boxOnPage = false;
+            topIsCreation = false;
+        }
+        return (boxOnPage, pasteBornActive, modelRtf, focusedSurface, topIsCreation);
+    }
+
+    var ctrlZ = RunSecondUndo(viaCtrlZ: true, secondFlushSucceeds: true);
+    var dial = RunSecondUndo(viaCtrlZ: false, secondFlushSucceeds: true);
+    var ctrlZFail = RunSecondUndo(viaCtrlZ: true, secondFlushSucceeds: false);
+    var dialFail = RunSecondUndo(viaCtrlZ: false, secondFlushSucceeds: false);
+    bool sameSuccess = ctrlZ == dial && !ctrlZ.boxOnPage && !ctrlZ.pasteBornActive
+        && ctrlZ.modelRtf == "{\\rtf1 pasted}" && ctrlZ.focusedSurface && !ctrlZ.topIsCreation;
+    bool sameFail = ctrlZFail == dialFail && ctrlZFail.boxOnPage && ctrlZFail.pasteBornActive
+        && ctrlZFail.modelRtf == "{\\rtf1 pasted}" && !ctrlZFail.focusedSurface && ctrlZFail.topIsCreation;
+    Check("A12l after a failed guarded flush on a pasted box, a second Ctrl+Z and a Dial Undo agree: both keep _pasteBorn and PastedRtf if flush fails again, and both restore PastedRtf, remove the box, clear _pasteBorn and take focus when it succeeds",
+          routeOk && undoOk && sameSuccess && sameFail,
+          $"route={routeOk} undo={undoOk} success={sameSuccess} ({ctrlZ} vs {dial}) fail={sameFail} ({ctrlZFail} vs {dialFail})");
+}
+
+// Item 2 (paste-undo): _pasteBorn is cleared once an emptied paste-born box holds
+// newly typed text (not a redo), never on initial paste, typing over without emptying,
+// or Redo back to the pasted content.
+{
+    bool clearOk = true;
+    foreach (bool sawEmpty in new[] { false, true })
+    foreach (bool empty in new[] { false, true })
+    foreach (bool canRedo in new[] { false, true })
+    foreach (bool matches in new[] { false, true })
+        clearOk &= PasteRoute.ClearPasteBorn(sawEmpty, empty, canRedo, matches)
+                   == (sawEmpty && !empty && !canRedo && !matches);
+    Check("A12m ClearPasteBorn clears _pasteBorn only after the box was emptied and now holds non-empty non-pasted text with nothing to redo (never on fresh paste, typing without emptying, while empty, or on Redo)",
+          clearOk
+          && !PasteRoute.ClearPasteBorn(false, false, false, true)
+          && !PasteRoute.ClearPasteBorn(false, false, false, false)
+          && !PasteRoute.ClearPasteBorn(true, true, true, false)
+          && !PasteRoute.ClearPasteBorn(true, false, false, true)
+          && !PasteRoute.ClearPasteBorn(true, false, true, true)
+          && PasteRoute.ClearPasteBorn(true, false, false, false));
+}
+
 // PasteOnce, on its own.
 {
     var o = new PasteOnce();
@@ -2016,6 +2112,16 @@ Pin("paste-text failure lines use ShowProblem, not ShowStatus (both null-text ne
     mw, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)",
     "if (newBoxAt != null) ShowProblem(\"Could not paste that text.\");",
     "else if (done == BoxPasteOutcome.Nothing) ShowProblem(\"Could not paste that text.\");");
+Check("paste/copy/cut failure status lines use ShowProblem (2 each = 6) and never ShowStatus",
+      Count(mw, "ShowProblem(\"Could not paste that text.\");") == 2
+      && Count(mw, "ShowProblem(ClipboardBusyCopy);") == 2
+      && Count(mw, "ShowProblem(ClipboardBusyCut);") == 2
+      && Count(mw, "ShowStatus(\"Could not paste that text.\");") == 0
+      && Count(mw, "ShowStatus(ClipboardBusyCopy);") == 0
+      && Count(mw, "ShowStatus(ClipboardBusyCut);") == 0,
+      $"CouldNotPaste={Count(mw, "ShowProblem(\"Could not paste that text.\");")}/{Count(mw, "ShowStatus(\"Could not paste that text.\");")}, "
+      + $"Copy={Count(mw, "ShowProblem(ClipboardBusyCopy);")}/{Count(mw, "ShowStatus(ClipboardBusyCopy);")}, "
+      + $"Cut={Count(mw, "ShowProblem(ClipboardBusyCut);")}/{Count(mw, "ShowStatus(ClipboardBusyCut);")}");
 // Round 6 (59.42, run 29 step 16): a box a paste just made has not been through
 // its template; the text goes in after its Loaded, as an existing box's does.
 // ORDER is the pin: the wait is between making the box and inserting.
@@ -2039,7 +2145,59 @@ Pin("(round 6, 59.42) WhenBoxLoadedAsync returns for a box that has loaded, wait
 Pin("(round 6, 59.42) the box's own TextChanged asks, for the box a paste made only, whether its undo emptied it",
     ink, "private void BuildTextUi(TextElement t)",
     "if (_pasteBorn is { } pb && ReferenceEquals(pb.Box, box))",
+    "if (NotePastedBoxTextChanged(pb))",
     "DispatcherQueue.TryEnqueue(() => RemovePastedBoxIfUndone(pb));");
+#if NEGATIVE_PASTEDUNDORETRY
+Console.WriteLine("  NEGATIVE CONTROL PASTEDUNDORETRY: pre-fix UndoAccel_Invoked and InkSurface.Undo (no _pasteBorn handling after a failed flush)");
+var undoRetryInk = Code("public void Undo() { if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return; _afterUndoFlush?.Invoke(); UndoManager.Undo(_page); }");
+var undoRetryMw = Code("private void UndoAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args) { if (AnyTextInputFocused) { args.Handled = false; return; } Surface.Undo(); args.Handled = true; }");
+#else
+var undoRetryInk = ink;
+var undoRetryMw = mw;
+#endif
+#if NEGATIVE_PASTEDTYPED
+Console.WriteLine("  NEGATIVE CONTROL PASTEDTYPED: pre-fix RemovePastedBoxIfUndone and NotePastedBoxTextChanged (never clears _pasteBorn on newly typed text)");
+var typedClearInk = Code("private bool NotePastedBoxTextChanged(PasteBorn pb) { return true; } private void RemovePastedBoxIfUndone(PasteBorn pb) { if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return; }");
+#else
+var typedClearInk = ink;
+#endif
+Pin("(paste-undo item 1) UndoAccel_Invoked routes focused paste-born Ctrl+Z with CanUndo()==false through Surface.TryUndoFocusedPastedBox()",
+    undoRetryMw, "private void UndoAccel_Invoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)",
+    "if (AnyTextInputFocused)",
+    "if (Surface.TryUndoFocusedPastedBox()) { args.Handled = true; return; }",
+    "args.Handled = false;");
+Pin("(paste-undo item 1) InkSurface.Undo handles _pasteBorn after the guarded flush and before UndoManager.Undo, and takes keyboard if a pasted box was restored",
+    undoRetryInk, "public void Undo()",
+    "_afterUndoFlush?.Invoke();",
+    "bool restoredPastedBox = RestorePastedBoxBeforeUndo(act);",
+    "UndoManager.Undo(_page);",
+    "if (restoredPastedBox)",
+    "if (!TakeKeyboardForSurface())");
+Pin("(paste-undo item 1) TryUndoFocusedPastedBox gates on PasteRoute.RouteFocusedPastedBoxUndo and delegates to RemovePastedBoxIfUndone",
+    ink, "public bool TryUndoFocusedPastedBox()",
+    "canUndo = pb.Box.Document.CanUndo();",
+    "canRedo = pb.Box.Document.CanRedo();",
+    "if (!PasteRoute.RouteFocusedPastedBoxUndo(empty, canUndo, canRedo, creationOnTop)) return false;",
+    "RemovePastedBoxIfUndone(pb);");
+Pin("(paste-undo item 1) RestorePastedBoxBeforeUndo gates on PasteRoute.OnUndoAfterFlush and restores PastedRtf before popping AddTextAction",
+    ink, "private bool RestorePastedBoxBeforeUndo(IPageAction? act)",
+    "PasteRoute.OnUndoAfterFlush(creationOnTop, isLive, empty, canRedo)",
+    "case PasteRoute.PastedBoxUndoEffect.RestorePastedAndClear:",
+    "_pasteBorn = null;",
+    "pb.Text.Rtf = pb.PastedRtf;",
+    "case PasteRoute.PastedBoxUndoEffect.ClearOnly:");
+Pin("(paste-undo item 1) LoadPage and DiscardEmptyTextBox clear _pasteBorn",
+    ink, "public void LoadPage(NotePage page)", "_pasteBorn = null;");
+Pin("(paste-undo item 2) NotePastedBoxTextChanged tracks SawEmpty and clears _pasteBorn via PasteRoute.ClearPasteBorn when non-pasted text is typed",
+    typedClearInk, "private bool NotePastedBoxTextChanged(PasteBorn pb)",
+    "if (empty) { pb.SawEmpty = true; return true; }",
+    "if (PasteRoute.ClearPasteBorn(pb.SawEmpty, empty, canRedo, matchesPasted))",
+    "_pasteBorn = null;",
+    "if (matchesPasted) pb.SawEmpty = false;");
+Pin("(paste-undo item 2) RemovePastedBoxIfUndone also checks PasteRoute.ClearPasteBorn before PastedBoxUndone",
+    typedClearInk, "private void RemovePastedBoxIfUndone(PasteBorn pb)",
+    "if (PasteRoute.ClearPasteBorn(pb.SawEmpty, empty, canRedo, matchesPasted))",
+    "_pasteBorn = null;");
 Pin("(round 6, 59.42; round 7) the box is taken off through PAGE HISTORY - Undo, with the pasted RTF put back after its flush - only when PasteRoute.PastedBoxUndone says so, 'empty' read by PasteRoute.StoryIsEmpty, and the surface then takes the keyboard (its returned value looked at)",
     ink, "private void RemovePastedBoxIfUndone(PasteBorn pb)",
     "if (!ReferenceEquals(_pasteBorn, pb) || _page == null) return;",
@@ -2338,6 +2496,12 @@ Pin("(round 8, 59.58) Ctrl+C claims the key press before its first await; only t
     "args.Handled = true;", "if (!Surface.CopySelection()) return;",
     "var pushed = await PushSelectionToClipboardAsync();",
     "if (pushed == PushOutcome.Landed) ShowStatus(\"Copied.\");",
+    "else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);");
+Pin("(item 3) the canvas menu's Copy also reports a busy clipboard with ShowProblem(ClipboardBusyCopy)",
+    mw, "private async void ContextCopy()",
+    "if (!Surface.CopySelection()) return;",
+    "var pushed = await PushSelectionToClipboardAsync();",
+    "if (pushed == PushOutcome.Landed) ShowStatus(",
     "else if (pushed == PushOutcome.Failed) ShowProblem(ClipboardBusyCopy);");
 // Round 9 (59.65): the command palette's "paste image" is routed by no key press, so it reads the shape
 // itself; a shape that could not be read counts as having seen the mark (the review's mutant R5 dropped
