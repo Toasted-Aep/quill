@@ -974,6 +974,7 @@ public sealed class InkSurface : UserControl
         StopReplay();
         CancelPendingText();
         _lastFailedFlushBoxId = null;
+        _pasteBorn = null;
         _page = page;
         _textMadeThisVisit.Clear();   // round 8 (59.61): every box of the page just loaded is pre-existing
         // Evict decoded image bitmaps the new page doesn't reference — the cache
@@ -1384,6 +1385,7 @@ public sealed class InkSurface : UserControl
         bool touchesText = act?.TouchesText ?? true;
         if (!TableOps.FlushBeforeUndoRedo(act, FlushAndDisarmTexts, () => TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true)))) return;
         _afterUndoFlush?.Invoke();   // 59.42: only RemovePastedBoxIfUndone sets it
+        bool restoredPastedBox = RestorePastedBoxBeforeUndo(act);
         UndoManager.Undo(_page);
         PruneStrokeCache();
         _gridDirty = true;
@@ -1396,6 +1398,17 @@ public sealed class InkSurface : UserControl
             TableOps.SyncAllTablesToGrid(_page);
             RebuildTextLayer();
             RefitTablesForLayoutAction(act);
+        }
+        if (restoredPastedBox)
+        {
+            if (!TakeKeyboardForSurface())
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!TakeKeyboardForSurface() && GeometryProbe.On)
+                        GeometryProbe.Write("[8.7]", "pasted box removed: the surface could not take the keyboard");
+                });
+            }
         }
         if (act != null) FlashAction(act);
         _canvas.Invalidate();
@@ -9359,7 +9372,10 @@ public sealed class InkSurface : UserControl
     /// belongs to, and its RTF as the paste left it - what Redo has to bring
     /// back, because the control's own undo has emptied the live box by the
     /// time the box is taken off the page.</summary>
-    private sealed record PasteBorn(TextElement Text, RichEditBox Box, string PastedRtf);
+    private sealed record PasteBorn(TextElement Text, RichEditBox Box, string PastedRtf)
+    {
+        public bool SawEmpty { get; set; }
+    }
 
     private PasteBorn? _pasteBorn;
 
@@ -9390,6 +9406,106 @@ public sealed class InkSurface : UserControl
         }
     }
 
+    /// <summary>Tracks whether a paste-born box was emptied and clears
+    /// <see cref="_pasteBorn"/> once it holds typed text that is not a redo.
+    /// Returns false when <see cref="_pasteBorn"/> is no longer active so the
+    /// queued removal check does not run.</summary>
+    private bool NotePastedBoxTextChanged(PasteBorn pb)
+    {
+        if (!ReferenceEquals(_pasteBorn, pb) || _page == null) return false;
+        if (!IsLiveTextBox(pb.Box)) { _pasteBorn = null; return false; }
+        bool empty;
+        try
+        {
+            pb.Box.Document.GetText(TextGetOptions.None, out string plain);
+            empty = PasteRoute.StoryIsEmpty(plain);
+        }
+        catch { return true; }
+        if (empty) { pb.SawEmpty = true; return true; }
+        if (!pb.SawEmpty) return true;
+        try
+        {
+            bool canRedo = pb.Box.Document.CanRedo();
+            pb.Box.Document.GetText(TextGetOptions.FormatRtf, out string liveRtf);
+            bool matchesPasted = string.Equals(liveRtf, pb.PastedRtf, StringComparison.Ordinal);
+            if (PasteRoute.ClearPasteBorn(pb.SawEmpty, empty, canRedo, matchesPasted))
+            {
+                _pasteBorn = null;
+                return false;
+            }
+            if (matchesPasted) pb.SawEmpty = false;
+        }
+        catch { }
+        return true;
+    }
+
+    /// <summary>When a paste-born box still has focus after an earlier failed
+    /// guarded flush left it empty with <c>CanUndo() == false</c>, Ctrl+Z would
+    /// be swallowed by RichEdit while Dial Undo runs <see cref="Undo"/>. Routes
+    /// that Ctrl+Z through <see cref="RemovePastedBoxIfUndone"/> so both paths
+    /// produce the same result.</summary>
+    public bool TryUndoFocusedPastedBox()
+    {
+        if (_pasteBorn is not { } pb || _page == null) return false;
+        if (!IsLiveTextBox(pb.Box)) { _pasteBorn = null; return false; }
+        if (pb.Box.FocusState == FocusState.Unfocused) return false;
+        try
+        {
+            if (XamlRoot != null && !ReferenceEquals(FocusManager.GetFocusedElement(XamlRoot), pb.Box))
+                return false;
+        }
+        catch { }
+        bool empty, canUndo, canRedo;
+        try
+        {
+            pb.Box.Document.GetText(TextGetOptions.None, out string plain);
+            empty = PasteRoute.StoryIsEmpty(plain);
+            canUndo = pb.Box.Document.CanUndo();
+            canRedo = pb.Box.Document.CanRedo();
+        }
+        catch { return false; }
+        bool creationOnTop = UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);
+        if (!PasteRoute.RouteFocusedPastedBoxUndo(empty, canUndo, canRedo, creationOnTop)) return false;
+        RemovePastedBoxIfUndone(pb);
+        return true;
+    }
+
+    /// <summary>Handles <see cref="_pasteBorn"/> on direct <see cref="Undo"/>
+    /// calls (Dial, toolbar, History panel, menu) after the guarded flush has
+    /// passed and before <see cref="UndoRedoManager.Undo"/> pops the action, so
+    /// a second Undo after a failed flush restores <c>PastedRtf</c> and takes
+    /// keyboard focus just like Ctrl+Z.</summary>
+    private bool RestorePastedBoxBeforeUndo(IPageAction? act)
+    {
+        if (_pasteBorn is not { } pb || _page == null) return false;
+        bool creationOnTop = act is AddTextAction a && ReferenceEquals(a.Text, pb.Text);
+        if (!creationOnTop) return false;
+        bool isLive = IsLiveTextBox(pb.Box);
+        bool empty = false, canRedo = false;
+        if (isLive)
+        {
+            try
+            {
+                pb.Box.Document.GetText(TextGetOptions.None, out string plain);
+                empty = PasteRoute.StoryIsEmpty(plain);
+                canRedo = pb.Box.Document.CanRedo();
+            }
+            catch { isLive = false; }
+        }
+        switch (PasteRoute.OnUndoAfterFlush(creationOnTop, isLive, empty, canRedo))
+        {
+            case PasteRoute.PastedBoxUndoEffect.RestorePastedAndClear:
+                _pasteBorn = null;
+                pb.Text.Rtf = pb.PastedRtf;
+                return true;
+            case PasteRoute.PastedBoxUndoEffect.ClearOnly:
+                _pasteBorn = null;
+                return false;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>59.42: the box's own undo has run (its <c>TextChanged</c>). If it
     /// left the box empty with the undone paste still to redo, and the box's
     /// creation is the last page action, the box goes through page history -
@@ -9409,6 +9525,22 @@ public sealed class InkSurface : UserControl
         }
         catch { return; }
         bool creationOnTop = UndoManager.PeekUndo is AddTextAction a && ReferenceEquals(a.Text, pb.Text);
+        if (pb.SawEmpty && !empty)
+        {
+            try
+            {
+                pb.Box.Document.GetText(TextGetOptions.FormatRtf, out string liveRtf);
+                bool matchesPasted = string.Equals(liveRtf, pb.PastedRtf, StringComparison.Ordinal);
+                if (PasteRoute.ClearPasteBorn(pb.SawEmpty, empty, canRedo, matchesPasted))
+                {
+                    _pasteBorn = null;
+                    return;
+                }
+                if (matchesPasted) pb.SawEmpty = false;
+            }
+            catch { }
+        }
+        else if (empty) pb.SawEmpty = true;
         if (!PasteRoute.PastedBoxUndone(empty, canRedo, creationOnTop)) return;
         bool undid = false;
         try
@@ -10609,6 +10741,7 @@ public sealed class InkSurface : UserControl
         _trimRefused.Remove(t.Id);
         _textStoredBeforeEdit.Remove(t.Id);   // 59.41
         _textMadeThisVisit.Remove(t.Id);      // round 8 (59.61)
+        if (_pasteBorn is { } pb && ReferenceEquals(pb.Box, box)) _pasteBorn = null;
         if (raiseChanged) ContentChanged?.Invoke();
     }
 
@@ -11255,7 +11388,10 @@ public sealed class InkSurface : UserControl
             // 59.42: a box a paste made, undone back to empty, goes whole. Only
             // that box, and only after the control's own undo has run.
             if (_pasteBorn is { } pb && ReferenceEquals(pb.Box, box))
-                DispatcherQueue.TryEnqueue(() => RemovePastedBoxIfUndone(pb));
+            {
+                if (NotePastedBoxTextChanged(pb))
+                    DispatcherQueue.TryEnqueue(() => RemovePastedBoxIfUndone(pb));
+            }
         };
         box.LostFocus += (_, _) =>
         {
