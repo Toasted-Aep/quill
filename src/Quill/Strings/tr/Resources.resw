@@ -556,6 +556,15 @@
   <data name="Pen.Airbrush" xml:space="preserve">
     <value>Püskürtme</value>
   </data>
+  <data name="Pen.Marker1" xml:space="preserve">
+    <value>Markör 1</value>
+  </data>
+  <data name="Pen.Marker2" xml:space="preserve">
+    <value>Markör 2</value>
+  </data>
+  <data name="Pen.Marker3" xml:space="preserve">
+    <value>Markör 3</value>
+  </data>
   <data name="Settings.PenQuality.Header" xml:space="preserve">
     <value>Kalem doku kalitesi</value>
   </data>

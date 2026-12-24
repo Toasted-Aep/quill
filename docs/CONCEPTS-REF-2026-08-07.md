@@ -19827,3 +19827,40 @@ A new write that can happen after an await, in a flyout or on a timer goes throu
 - All `39` `tools/` projects (excluding `SyncSim`) built cleanly; `38/39` passed on the first run (`ExportFormatProof` `123` passed / `1` skipped `Lora`, `TableOpsProof` `129/129`, all five data-safety harnesses passed with isolation confirmed: `DataSafetyProof` `1211` PASS, `SaveRepairProof` `178` PASS, `Round10Proof` `36/36`, `SingleInstanceProof` `197/197`, `AutosaveQuietProof` `70/70`). `PenEngineProof` hit busy-machine timing/GC jitter (`4/59` failed on initial run, `5/59` on solo re-run; `S3` vector export interleaving and isolation passed; no pen-engine files were modified). `docs/paper-proof` restored after `PaperProof`.
 - Both required mutants built cleanly and were caught by `ExportFormatProof` in disposable `%TEMP%` copies (deleted afterward): `drop_annotation` (`6/123` failed) and `allow_javascript` (`1/123` failed).
 - **Limits (needs screen):** `Quill.exe` was not launched. Clicking exported links in external PDF viewers (Acrobat/Edge/Chrome) and browsers on live Quill notes awaits the owner's review.
+
+## 73 The six looks picked from pick sheet 2 - 2026-12-24 (branch `duet/pens2-looks`, TODO 13.5)
+
+Owner, 2026-12-24: *"crayon d, watercolour d, brush a, and for marker Im struggling between a, d and f can you add them as marker 1, 2, 3 please?"*
+
+### 73.1 What draws with what
+
+- New Crayon, Watercolor and Brush strokes are saved with `Rv = 1` and drawn from `PenLooks.CrayonDefault` (D), `WatercolorDefault` (D) and `BrushDefault` (A). Every number is the pick sheet's at Normal quality.
+- Marker 1, 2 and 3 are pens of their own: `Marker1Default` (A), `Marker2Default` (D), `Marker3Default` (F). The nib's numbers live once, in `PenRenderVersion.NibOf`, and the look, the preview width (`MaxStampWidth`) and the shape outline (`PenStyle`) all read them there.
+- The classic Marker keeps its old look and has no `PenLook`. Every stroke already in a file has `Rv = 0` and keeps the exact picture it had, whatever its pen.
+- `PenRenderVersion.HasPenLook` is the one list of pens drawn from a record. `PenEngineProof` checks that it and `PenLooks.Default` name the same pens.
+- Fast and High: the sheet was drawn at Normal only. The sheet's own Fast Crayon laid 15% too little wax and its High 10% too much, so `Chunks`, `Crumbs`, `ChunkComp` and `CrumbComp` have other Fast and High entries than the sheet's. Normal is untouched.
+
+### 73.2 Why the markers are numbers 101, 102 and 103
+
+`PenType` is saved as its number. 17, 18 and 19 were next in line, but a very early build had more pens, and the owner's real library still holds strokes numbered 17 to 24 and a preset "My Fountain" numbered 18 from it. Taking those numbers would have turned that preset and those strokes into markers. So 17 to 100 stay free for good, and the pen editor's list maps its rows to pens by hand (`TypeOfRow`).
+
+A build from before this section reads a marker stroke as a pen it does not know: it draws a plain line of the pen's size, keeps the number and the points, and saves them back. The daily build of 2026-12-24 (`d900b94`) also keeps `Rv` and `Seed`, so the stroke is a marker again in this build. The same goes for a new Crayon, Watercolor or Brush stroke, which that build shows in the old look.
+
+`PenSeeding.SeedTrialMarkersOnce` adds the three presets at the end of an existing library's pens once (`Library.TrialMarkersSeeded`), with the colour, size and pressure settings of the library's own Marker so that only the look differs. That Marker is not touched. A brand-new library does not get them in its pen row (the first-run row keeps its ruling); the Brushes window has them. In the pen row the three wear one, two and three bands (`PenChipData`): the row shows no names, and pens of one colour looked the same.
+
+### 73.3 A long marker line
+
+A marker stroke is one even tint that never darkens where it crosses itself. Drawn as one outline that costs more the longer the line gets: 23 ms a frame at 3,000 points and 192 ms at 8,000 (Marker 3: 545 ms). Now:
+
+- the live stroke lays its outline in pieces of 96 points, 12 shared, onto mask tiles with `CanvasBlend.Min`, so a piece laid over another changes nothing, and only the last piece is drawn again per frame;
+- a saved stroke over 768 points goes the same way in `StampRenderer.DrawMarkerInChunks`; a shorter one is one outline;
+- `CanvasBlend.Min` only works through a sprite batch in Win2D, not through `DrawImage`;
+- the whole stroke's opacity is rounded to a whole level (`MarkerOpacity`), so the live and the saved stroke cannot differ by a rounding step.
+
+What is left between live, pieces and one outline is the edge softening where two parts of the same line cross: a handful of pixels.
+
+### 73.4 Verification and limits
+
+- `PenLookSheet --apply2-check` draws the pick sheet's scene through the app's own route (stroke cache, live buffer, `PenLooks.Default`) and compares it with the sheet's variants on a dark and a white page at 1x and 2x: at most 13 levels on 2 pixels. It also compares live with saved, Fast and High with Normal, and the promised preview width with the drawn one. The yardstick for shape at Fast and High is the owner's Pencil, which loses 15% of its specks' shape at Fast; the Crayon loses 17%.
+- `PenEngineProof` section 13 holds the same for the six pens (page = export path = live stroke, export pictures' strength, old strokes byte for byte, older build, seeding, budgets, a 4,000-point line).
+- **Needs the owner's hand:** a real pen on the real screen. The looks were compared as pixels and photographed in a test copy of the app; nobody has yet written with them.

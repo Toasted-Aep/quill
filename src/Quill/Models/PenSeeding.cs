@@ -45,12 +45,42 @@ public static class PenSeeding
     };
 
     /// <summary>The whole seeding, in its order: first-run pens for a library with no pens, THEN the
-    /// one-time Oil seed and the one-time Charcoal/Airbrush seed (both only ever append).</summary>
+    /// one-time Oil seed, the one-time Charcoal/Airbrush seed and the one-time marker seed (each only
+    /// ever appends). A brand-new library does not get the three trial markers in its pen row: they are
+    /// there to be compared by someone who already keeps pens, and the Brushes window has them anyway.</summary>
     public static void Seed(Library lib)
     {
-        if (lib.Pens.Count == 0) lib.Pens.AddRange(FirstRunPens());
+        if (lib.Pens.Count == 0)
+        {
+            lib.Pens.AddRange(FirstRunPens());
+            lib.TrialMarkersSeeded = true;
+        }
         SeedOilOnce(lib);
         SeedOverhaulPensOnce(lib);
+        SeedTrialMarkersOnce(lib);
+    }
+
+    /// <summary>One-time seed of Marker 1, 2 and 3 (CONCEPTS-REF 73). All three take the colour, size and
+    /// response of the marker the library already keeps, so the only difference between them is the look.
+    /// That marker itself is left exactly as it is.</summary>
+    public static void SeedTrialMarkersOnce(Library lib)
+    {
+        if (lib.TrialMarkersSeeded) return;
+        lib.TrialMarkersSeeded = true;
+        var own = lib.Pens.FirstOrDefault(p => p.Pen == PenType.Marker);
+        foreach (var (pen, name) in new[] { (PenType.Marker1, "Marker 1"), (PenType.Marker2, "Marker 2"), (PenType.Marker3, "Marker 3") })
+        {
+            if (lib.Pens.Any(p => p.Pen == pen)) continue;
+            lib.Pens.Add(new PenPreset
+            {
+                Name = name, Pen = pen,
+                Color = own?.Color ?? "#141413", Size = own?.Size ?? 8f, Sens = own?.Sens ?? 1f, Opacity = own?.Opacity ?? 1f,
+                Stabiliser = own?.Stabiliser ?? 0f,
+                // copies, never the same object: Settings edits a pen's curve in place
+                PressureCurve = own?.PressureCurve?.ToList(),
+                PressureResponse = own?.PressureResponse is { } r ? new PressureCurve2 { Out0 = r.Out0, Out100 = r.Out100, Bend = r.Bend } : null,
+            });
+        }
     }
 
     /// <summary>One-time seed of the Oil preset. Runs independently of the first-run seed, so

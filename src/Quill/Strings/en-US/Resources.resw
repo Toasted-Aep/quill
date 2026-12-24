@@ -556,6 +556,15 @@
   <data name="Pen.Airbrush" xml:space="preserve">
     <value>Airbrush</value>
   </data>
+  <data name="Pen.Marker1" xml:space="preserve">
+    <value>Marker 1</value>
+  </data>
+  <data name="Pen.Marker2" xml:space="preserve">
+    <value>Marker 2</value>
+  </data>
+  <data name="Pen.Marker3" xml:space="preserve">
+    <value>Marker 3</value>
+  </data>
   <data name="Settings.PenQuality.Header" xml:space="preserve">
     <value>Pen texture quality</value>
   </data>

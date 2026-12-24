@@ -689,7 +689,7 @@ try
                 case 0: // Active page: add stroke (incl. Rv=1/Seed/ArcStart/Opacity/Locked/LayerKey)
                 {
                     CountOp("active_add_stroke");
-                    var pt = (PenType)rng.Next(Enum.GetValues<PenType>().Length);
+                    var pt = Enum.GetValues<PenType>()[rng.Next(Enum.GetValues<PenType>().Length)];
                     var st = new PenStroke
                     {
                         Id = DetGuid(++idCounter), Pen = pt, Color = $"#{rng.Next(0xFFFFFF):X6}",
@@ -1473,7 +1473,7 @@ static void Run51MbBenchmark(string scratch, JsonSerializerOptions opts)
                     for (int j = 0; j < 55; j++)
                         pts.Add(new StrokePoint(k * 3.1f + j * 1.7f, (k % 20) * 14.3f + j * 0.9f, 0.25f + (j % 10) * 0.07f));
                     var st = new PenStroke { Id = DetGuid(gid++), Pen = pen, Size = 3.5f, Points = pts };
-                    if (pen is PenType.Pencil or PenType.Charcoal or PenType.Airbrush)
+                    if (PenRenderVersion.HasPenLook(pen))
                     {
                         st.Rv = 1; st.Seed = gid * 13; st.ArcStart = (k % 7) * 4.5f;
                     }

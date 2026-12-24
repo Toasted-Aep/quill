@@ -423,7 +423,9 @@ try
                            PenRenderVersion.LatestRv(PenType.Airbrush) == 1;
         foreach (var pt in legacyVectorPens)
         {
-            if (pt != PenType.Pencil && PenRenderVersion.LatestRv(pt) != 0)
+            // Crayon, Watercolor and Brush draw new strokes with the owner's picks since 2026-12-24 (CONCEPTS-REF 73)
+            bool picked = pt is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush;
+            if (PenRenderVersion.LatestRv(pt) != (picked ? 1 : 0))
                 expectedRvs = false;
         }
         var oldPencil = new PenStroke
@@ -846,10 +848,12 @@ try
     // 8. Step 3: Charcoal & Airbrush (PenType ordinals, Presets, Renders, Previews, Budgets)
     // =======================================================================
     {
-        Check("PenType ordinals: Charcoal=15 and Airbrush=16 are appended at the end after Oil=14 without shifting any existing pen",
+        Check("PenType ordinals: Charcoal=15 and Airbrush=16 follow Oil=14, Marker 1 to 3 are 101 to 103, and 17 to 100 stay free (a very early build saved pens there)",
               (int)PenType.Standard == 0 && (int)PenType.FeltTip == 13 &&
               (int)PenType.Oil == 14 && (int)PenType.Charcoal == 15 && (int)PenType.Airbrush == 16 &&
-              Enum.GetValues<PenType>().Length == 17);
+              (int)PenType.Marker1 == 101 && (int)PenType.Marker2 == 102 && (int)PenType.Marker3 == 103 &&
+              !Enum.GetValues<PenType>().Any(p => (int)p is >= 17 and <= 100) &&
+              Enum.GetValues<PenType>().Length == 20);
 
         var seededLib = new Library();
         PenSeeding.Seed(seededLib);
@@ -2008,11 +2012,602 @@ try
                       ok11k, detail11k);
             }
         }
+
+        // 12. Pick-sheet 2 looks (Crayon, Watercolor, Brush, Marker)
+        foreach (var (lbl12, ok12, det12) in RunSection12(device))
+            Check(lbl12, ok12, det12);
+
+        // 13. The six picked looks as the app draws them (defaults only, no look handed in)
+        foreach (var (lbl13, ok13, det13) in RunSection13(device))
+            Check(lbl13, ok13, det13);
     }
 }
 finally
 {
     try { if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true); } catch { }
+}
+
+static List<(string Label, bool Ok, string Detail)> RunSection12(CanvasDevice device)
+{
+    var res = new List<(string, bool, string)>();
+    void Check(string label, bool ok, string detail = "") => res.Add((label, ok, detail));
+    {
+            static bool Is(PenType pen, string letter) =>
+                PenRenderVersion.LatestRv(pen) == 1 && PenLooks.Default(pen) is { } l && l.Name == letter && l.Pen == pen && l.StraightTint;
+            bool picksLive =
+                Is(PenType.Crayon, "D") && Is(PenType.Watercolor, "D") && Is(PenType.Brush, "A") &&
+                Is(PenType.Marker1, "A") && Is(PenType.Marker2, "D") && Is(PenType.Marker3, "F") &&
+                PenRenderVersion.LatestRv(PenType.Marker) == 0 && PenLooks.Default(PenType.Marker) == null;
+            Check("Pick-sheet 2 picks are the app defaults: Crayon D, Watercolor D, Brush A, Marker 1/2/3 = A/D/F; the classic Marker keeps its old look (Rv=0, no PenLook)",
+                  picksLive, "");
+            // A pen in one list and not in the other would be stamped with no look, or carry a look nothing draws.
+            var split = Enum.GetValues<PenType>().Where(p => PenRenderVersion.HasPenLook(p) != (PenLooks.Default(p) != null)).ToList();
+            Check("Every pen that HasPenLook has a PenLooks.Default, and no other pen has one",
+                  split.Count == 0 && !PenRenderVersion.HasPenLook((PenType)18) && PenLooks.Default((PenType)18) == null, string.Join(",", split));
+
+            var testLooks = new (string Name, PenType Pen, float Size, PenLook Look)[]
+            {
+                ("Crayon", PenType.Crayon, 14f, new CrayonLook
+                {
+                    Name = "TestCrayon",
+                    SpacingFactor = 0.14f, SpacingMin = 0.52f, SpacingJitter = 0.82f,
+                    Chunks = new[] { 5, 8, 12 }, Crumbs = new[] { 1, 2, 4 },
+                    ChunkComp = new[] { 1.60f, 1.02f, 0.70f }, CrumbComp = new[] { 1.50f, 1.0f, 0.68f },
+                    RadBase = 0.55f, RadPress = 0.60f, OffsetSpread = 1.56f, EdgeWobble = 0.18f,
+                    Grain = new GrainSpec
+                    {
+                        Res = 2048, TexelWorld = 0.62f, Coarse = 0.24f, Medium = 0.50f, Fine = 0.54f, Speckle = 0.18f,
+                        Warp = 3.0f, Seed = 43,
+                        Lo = new[] { 0.44f, 0.22f, 0.00f }, Hi = new[] { 0.90f, 0.64f, 0.34f }, Floor = 0.05f, Gain = 1f,
+                    },
+                }),
+                ("Watercolor", PenType.Watercolor, 16f, new WatercolorLook
+                {
+                    Name = "TestWatercolor",
+                    SpacingFactor = 0.16f, SpacingMin = 0.6f, Dabs = new[] { 1, 1, 2 },
+                    RadBase = 0.86f, RadPress = 0.88f, EdgeWobble = 0.17f,
+                    InteriorAlpha = 0.42f, FringeAlpha = 0.76f, FringeCenter = 0.36f, FringeWidth = 0.26f, EdgeSoftness = 0.22f,
+                    PressAlphaMin = 0.68f,
+                    Grain = new GrainSpec
+                    {
+                        Res = 2048, TexelWorld = 0.72f, Coarse = 0.24f, Medium = 0.54f, Fine = 0.50f, Speckle = 0.12f,
+                        Warp = 3.6f, Seed = 71,
+                        Lo = new[] { 0.12f, 0.12f, 0.12f }, Hi = new[] { 0.92f, 0.92f, 0.92f }, Floor = 0.62f, Gain = 1f,
+                    },
+                }),
+                ("Brush", PenType.Brush, 13f, new BrushLook
+                {
+                    Name = "TestBrush",
+                    SpacingFactor = 0.12f, SpacingMin = 0.42f,
+                    Bristles = new[] { 5, 9, 13 },
+                    BodyComp = new[] { 1.35f, 1.0f, 0.84f }, BristleComp = new[] { 1.58f, 1.0f, 0.70f },
+                    RadBase = 0.10f, RadPress = 1.75f, PressExp = 1.80f,
+                    FlatWidth = 0.98f, EdgeBell = 0.55f, BodyDryFade = 0.72f, DrySplit = 0.68f,
+                    BristleShape = 1,
+                }),
+                ("Marker", PenType.Marker, 15f, new MarkerLook
+                {
+                    Name = "TestMarker",
+                    NibAngleDeg = 45f, WidthMul = 1.65f, ThinRatio = 0.22f, BaseAlpha = 0.72f,
+                }),
+                ("MarkerSoft", PenType.Marker, 15f, new MarkerLook
+                {
+                    Name = "TestMarkerSoft",
+                    NibAngleDeg = 40f, WidthMul = 1.65f, ThinRatio = 0.30f, PressWidth = 0.75f,
+                    BaseAlpha = 0.80f, TipRoundness = 0.40f, EdgeSoftness = 1.6f,
+                }),
+            };
+
+            bool allPathsOk = true;
+            bool allBoundsOk = true;
+            bool allDetOk = true;
+            var pathSummary = new List<string>();
+            var boundsSummary = new List<string>();
+            var detSummary = new List<string>();
+
+            foreach (var (name, pen, sz, lk) in testLooks)
+            {
+                var pts = new List<StrokePoint>(61);
+                for (int i = 0; i <= 60; i++)
+                {
+                    float t = i / 60f;
+                    pts.Add(new StrokePoint(60f + t * 200f, 90f + 22f * MathF.Sin(t * 7f), 0.10f + 0.90f * t));
+                }
+                var st = new PenStroke { Pen = pen, Rv = 1, Seed = 71000 + (int)pen, Color = "#1E6BB8", Size = sz, Sens = 1f, Points = pts };
+                var tap = new PenStroke { Pen = pen, Rv = 1, Seed = 71099, Color = "#1E6BB8", Size = sz, Sens = 1f, Points = new() { new(90f, 90f, 0.7f) } };
+                var micro = new PenStroke { Pen = pen, Rv = 1, Seed = 71088, Color = "#1E6BB8", Size = sz, Sens = 1f, Points = new() { new(90f, 90f, 0.7f), new(90.2f, 90.1f, 0.7f) } };
+                var inkCol = ColorUtil.Parse(st.Color);
+
+                // (a) No draw path crashes across Fast/Normal/High, Direct/Cache/Wet, tap & micro
+                bool pOk = true;
+                try
+                {
+                    foreach (var q in new[] { PenQualityLevel.Fast, PenQualityLevel.Normal, PenQualityLevel.High })
+                    {
+                        using var rt = new CanvasRenderTarget(device, 340, 180, 96f);
+                        using (var ds = rt.CreateDrawingSession())
+                        {
+                            ds.Clear(Colors.Transparent);
+                            StampRenderer.DrawDirect(ds, device, st, Vector2.Zero, st.Points.Count, inkCol, 1f, q, lk);
+                            StampRenderer.DrawDirect(ds, device, tap, Vector2.Zero, 1, inkCol, 1f, q, lk);
+                            StampRenderer.DrawDirect(ds, device, micro, Vector2.Zero, 2, inkCol, 1f, q, lk);
+                        }
+                        var px = rt.GetPixelBytes();
+                        int inked = 0;
+                        for (int k = 3; k < px.Length; k += 4) if (px[k] > 4) inked++;
+                        if (inked < 100) pOk = false;
+                    }
+                    using (var cache = new StrokeBitmapCache())
+                    using (var rt = new CanvasRenderTarget(device, 340, 180, 96f))
+                    {
+                        cache.WarmBake(device, st, inkCol, PenQualityLevel.Normal, 1f, lk);
+                        using var ds = rt.CreateDrawingSession();
+                        ds.Clear(Colors.White);
+                        cache.DrawCached(ds, device, st, Vector2.Zero, inkCol, 1f, PenQualityLevel.Normal, 1f, false, lk);
+                    }
+                    using (var wet = new WetStampBuffer())
+                    using (var rt = new CanvasRenderTarget(device, 340, 180, 96f))
+                    {
+                        var live = new PenStroke { Pen = st.Pen, Rv = st.Rv, Seed = st.Seed, Color = st.Color, Size = st.Size, Sens = st.Sens };
+                        for (int i = 0; i < st.Points.Count; i += 6)
+                        {
+                            for (int j = i; j < Math.Min(st.Points.Count, i + 6); j++) live.Points.Add(st.Points[j]);
+                            using var ds = rt.CreateDrawingSession();
+                            ds.Clear(Colors.White);
+                            wet.DrawIncremental(ds, device, live, inkCol, PenQualityLevel.Normal, 1f, lk);
+                        }
+                    }
+                }
+                catch { pOk = false; }
+                if (!pOk) allPathsOk = false;
+                pathSummary.Add($"{name}={(pOk ? "ok" : "FAIL")}");
+
+                // (b) Bounds check: every inked pixel sits inside [bx0 - bakePad, by0 - bakePad, bx1 + bakePad, by1 + bakePad]
+                float bakePad = StampRenderer.BakePadFor(st, lk);
+                int margin = (int)Math.Ceiling(bakePad + 60f);
+                int bw = margin * 2 + 140;
+                int bh = margin * 2 + 40;
+                var bPts = new List<StrokePoint>(33);
+                for (int i = 0; i <= 32; i++)
+                {
+                    float t = i / 32f;
+                    bPts.Add(new StrokePoint(margin + 140f * t, margin + 20f * MathF.Sin(t * MathF.Tau), 1.0f));
+                }
+                var bSt = new PenStroke { Pen = pen, Rv = 1, Seed = 72000 + (int)pen, Color = "#1E6BB8", Size = sz, Sens = 1f, Points = bPts };
+                bSt.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
+                int outsidePx = 0;
+                using (var rt = new CanvasRenderTarget(device, bw, bh, 96f))
+                {
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.Transparent);
+                        StampRenderer.DrawDirect(ds, device, bSt, Vector2.Zero, bSt.Points.Count, inkCol, 1f, PenQualityLevel.High, lk);
+                    }
+                    var px = rt.GetPixelBytes();
+                    for (int y = 0; y < bh; y++)
+                    {
+                        for (int x = 0; x < bw; x++)
+                        {
+                            byte a = px[(y * bw + x) * 4 + 3];
+                            if (a <= 2) continue;
+                            if (x < bx0 - bakePad || x > bx1 + bakePad || y < by0 - bakePad || y > by1 + bakePad)
+                                outsidePx++;
+                        }
+                    }
+                }
+                if (outsidePx > 0) allBoundsOk = false;
+                boundsSummary.Add($"{name}(pad={bakePad:F1},out={outsidePx})");
+
+                // (c) Determinism check: two independent renders are bit-identical
+                byte[] RenderOnce()
+                {
+                    using var rt = new CanvasRenderTarget(device, 340, 180, 96f);
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.Transparent);
+                        StampRenderer.DrawDirect(ds, device, st, Vector2.Zero, st.Points.Count, inkCol, 1f, PenQualityLevel.Normal, lk);
+                    }
+                    return rt.GetPixelBytes();
+                }
+                var r1 = RenderOnce();
+                var r2 = RenderOnce();
+                bool det = r1.AsSpan().SequenceEqual(r2);
+                if (!det) allDetOk = false;
+                detSummary.Add($"{name}={(det ? "exact" : "DIFF")}");
+            }
+
+            Check("Pick-sheet 2 looks draw cleanly without crashes across Fast/Normal/High and Direct/Cache/Wet/tap/micro paths",
+                  allPathsOk, string.Join(", ", pathSummary));
+            Check("Pick-sheet 2 BakePadFor bounds cover 100% of inked pixels at full pressure (0 outside pixels)",
+                  allBoundsOk, string.Join(", ", boundsSummary));
+            Check("Pick-sheet 2 pixel output is bit-identical across repeated draws (deterministic)",
+                  allDetOk, string.Join(", ", detSummary));
+
+            // (d) Marker one-pass no-self-overlap darkening & Watercolor wet-fringe invariants
+            {
+                var mkLook = new MarkerLook { Name = "InvMarker", NibAngleDeg = 45f, WidthMul = 1.6f, ThinRatio = 0.25f, BaseAlpha = 0.50f };
+                var fig8 = new List<StrokePoint>(81);
+                for (int i = 0; i <= 80; i++)
+                {
+                    float t = i / 80f;
+                    float th = t * MathF.Tau;
+                    fig8.Add(new StrokePoint(120f + 70f * MathF.Sin(th), 90f + 45f * MathF.Sin(th * 2f), 0.7f));
+                }
+                var mkStroke = new PenStroke { Pen = PenType.Marker, Rv = 1, Seed = 1, Color = "#1E6BB8", Size = 12f, Points = fig8 };
+                int maxSingleA = 0;
+                using (var rt = new CanvasRenderTarget(device, 240, 180, 96f))
+                {
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.Transparent);
+                        StampRenderer.DrawDirect(ds, device, mkStroke, Vector2.Zero, mkStroke.Points.Count, ColorUtil.Parse("#1E6BB8"), 1f, PenQualityLevel.Normal, mkLook);
+                    }
+                    var px = rt.GetPixelBytes();
+                    for (int k = 3; k < px.Length; k += 4) if (px[k] > maxSingleA) maxSingleA = px[k];
+                }
+                // Two separate strokes crossing at (120, 90) MUST darken above single-pass 0.50 (~128)
+                var sA = new PenStroke { Pen = PenType.Marker, Rv = 1, Color = "#1E6BB8", Size = 12f, Points = new() { new(60, 60, 0.7f), new(180, 120, 0.7f) } };
+                var sB = new PenStroke { Pen = PenType.Marker, Rv = 1, Color = "#1E6BB8", Size = 12f, Points = new() { new(60, 120, 0.7f), new(180, 60, 0.7f) } };
+                int maxTwoA = 0;
+                using (var rt = new CanvasRenderTarget(device, 240, 180, 96f))
+                {
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.Transparent);
+                        StampRenderer.DrawDirect(ds, device, sA, Vector2.Zero, 2, ColorUtil.Parse("#1E6BB8"), 1f, PenQualityLevel.Normal, mkLook);
+                        StampRenderer.DrawDirect(ds, device, sB, Vector2.Zero, 2, ColorUtil.Parse("#1E6BB8"), 1f, PenQualityLevel.Normal, mkLook);
+                    }
+                    var px = rt.GetPixelBytes();
+                    for (int k = 3; k < px.Length; k += 4) if (px[k] > maxTwoA) maxTwoA = px[k];
+                }
+                bool markerOnePassOk = maxSingleA >= 124 && maxSingleA <= 130 && maxTwoA >= 180;
+
+                // Watercolor wet fringe: rim alpha > interior alpha AND self-crossing interior stays flat
+                var wcLook = new WatercolorLook
+                {
+                    Name = "InvWC", RadBase = 1.0f, RadPress = 0.0f, EdgeWobble = 0f, DabJitter = 0f, DabAspectSpan = 0f,
+                    InteriorAlpha = 0.35f, FringeAlpha = 0.78f, FringeCenter = 0.34f, FringeWidth = 0.22f, EdgeSoftness = 0.20f,
+                    PressAlphaMin = 1.0f, Grain = null
+                };
+                var wcPts = new List<StrokePoint>(65);
+                for (int i = 0; i <= 32; i++) wcPts.Add(new StrokePoint(40f + i * 5f, 90f, 0.8f));
+                for (int i = 0; i <= 32; i++) wcPts.Add(new StrokePoint(120f, 30f + i * 3.75f, 0.8f)); // self-crossing at (120, 90)
+                var wcStroke = new PenStroke { Pen = PenType.Watercolor, Rv = 1, Seed = 42, Color = "#1B5E99", Size = 18f, Points = wcPts };
+                int wcCenterA = 0, wcRimMaxA = 0;
+                using (var rt = new CanvasRenderTarget(device, 240, 180, 96f))
+                {
+                    using (var ds = rt.CreateDrawingSession())
+                    {
+                        ds.Clear(Colors.Transparent);
+                        StampRenderer.DrawDirect(ds, device, wcStroke, Vector2.Zero, wcStroke.Points.Count, ColorUtil.Parse("#1B5E99"), 1f, PenQualityLevel.Normal, wcLook);
+                    }
+                    var px = rt.GetPixelBytes();
+                    wcCenterA = px[(90 * 240 + 120) * 4 + 3];
+                    for (int y = 60; y <= 120; y++)
+                    {
+                        byte a = px[(y * 240 + 70) * 4 + 3];
+                        if (a > wcRimMaxA) wcRimMaxA = a;
+                    }
+                }
+                bool wcFringeOk = wcCenterA >= 80 && wcCenterA <= 105 && wcRimMaxA >= 165 && wcRimMaxA > wcCenterA + 60;
+                Check("Marker one-pass vector ribbon never self-darkens & Watercolor wet-fringe max accumulation preserves flat interior + dark rim",
+                      markerOnePassOk && wcFringeOk,
+                      $"Marker(singleMaxA={maxSingleA}, twoStrokeMaxA={maxTwoA}), Watercolor(crossCenterA={wcCenterA}, rimMaxA={wcRimMaxA})");
+            }
+
+            // (e) Performance budgets: WetStroke (<= 3.0 ms/frame) and CommitBake (<= 25.0 ms) for Crayon, Watercolor, Brush, Marker
+            {
+                var benchTargets = new (string Name, PenType Pen, float Size, PenLook Look)[]
+                {
+                    ("Crayon", PenType.Crayon, 7f, testLooks[0].Look),
+                    ("Watercolor", PenType.Watercolor, 9f, testLooks[1].Look),
+                    ("Brush", PenType.Brush, 7f, testLooks[2].Look),
+                    ("Marker", PenType.Marker, 8.5f, testLooks[3].Look),
+                };
+
+                bool wetBudgetsOk = true;
+                bool commitBudgetsOk = true;
+                var wetLog = new List<string>();
+                var commitLog = new List<string>();
+
+                using var syncTarget = new CanvasRenderTarget(device, 16, 16, 96f);
+                foreach (var (name, pen, sz, lk) in benchTargets)
+                {
+                    // WetStroke benchmark (60 frames x 4 new pts/frame)
+                    using var wetRt = new CanvasRenderTarget(device, 256, 256, 96f);
+                    using var wb = new WetStampBuffer();
+                    var wPts = new List<StrokePoint>(244) { new(20f, 128f, 0.5f) };
+                    var wSt = new PenStroke { Pen = pen, Rv = 1, Seed = 88000 + (int)pen, Color = "#1A1A1A", Size = sz, Sens = 1f, Points = wPts };
+                    wPts.Add(new StrokePoint(24f, 129f, 0.55f));
+                    using (var wds = wetRt.CreateDrawingSession()) { wds.Clear(Colors.White); wb.DrawIncremental(wds, wetRt, wSt, Colors.Black, PenQualityLevel.Normal, 1f, lk); }
+                    _ = wetRt.GetPixelBytes(0, 0, 1, 1);
+                    wb.Reset(); wPts.Clear(); wPts.Add(new StrokePoint(20f, 128f, 0.5f));
+                    const int nFrames = 60;
+                    var swWet = Stopwatch.StartNew();
+                    for (int f = 0; f < nFrames; f++)
+                    {
+                        for (int k = 0; k < 4; k++)
+                        {
+                            float t = wPts.Count / 240f;
+                            wPts.Add(new StrokePoint(20f + t * 880f, 128f + 60f * MathF.Sin(t * 14f), 0.25f + 0.70f * MathF.Sin(t * MathF.PI)));
+                        }
+                        var hd = wPts[^1];
+                        using var ds = wetRt.CreateDrawingSession();
+                        ds.Clear(Colors.White);
+                        ds.Transform = Matrix3x2.CreateTranslation(128f - hd.X, 128f - hd.Y);
+                        wb.DrawIncremental(ds, wetRt, wSt, Colors.Black, PenQualityLevel.Normal, 1f, lk);
+                    }
+                    _ = wetRt.GetPixelBytes(0, 0, 1, 1);
+                    swWet.Stop();
+                    double wetMs = swWet.Elapsed.TotalMilliseconds / nFrames;
+                    Console.WriteLine($"BENCHMARK [WetStroke {name} new]: avg={wetMs:F3} ms/frame (budget <= 3.0 ms)");
+                    if (wetMs > 3.0) wetBudgetsOk = false;
+                    wetLog.Add($"{name}={wetMs:F3}ms");
+
+                    // CommitBake benchmark (~1,800-2,000 stamps or 600-point long stroke)
+                    float step = Math.Max(lk.SpacingMin, sz * lk.SpacingFactor);
+                    float targetArc = pen == PenType.Marker ? 1800f : Math.Min(3600f, 1950f * step);
+                    float amp = 110f;
+                    float cycles = Math.Max(2f, targetArc / (4f * amp));
+                    var cPts = new List<StrokePoint>(601);
+                    for (int i = 0; i <= 600; i++)
+                    {
+                        float t = i / 600f;
+                        cPts.Add(new StrokePoint(40f + t * 1360f, 180f + amp * MathF.Sin(t * MathF.Tau * cycles), 0.25f + 0.70f * MathF.Sin(t * MathF.PI)));
+                    }
+                    var cSt = new PenStroke { Pen = pen, Rv = 1, Seed = 89000 + (int)pen, Color = "#1A1A1A", Size = sz, Sens = 1f, Points = cPts };
+                    using var cCache = new StrokeBitmapCache();
+                    // Warmup
+                    cCache.WarmBake(device, cSt, Colors.Black, PenQualityLevel.Normal, 1f, lk);
+                    _ = syncTarget.GetPixelBytes(0, 0, 1, 1);
+                    int cStamps = 0, cSprites = 0;
+                    const int cRuns = 3;
+                    double cSum = 0;
+                    for (int r = 0; r < cRuns; r++)
+                    {
+                        cCache.Clear();
+                        var swC = Stopwatch.StartNew();
+                        (cStamps, cSprites) = cCache.WarmBake(device, cSt, Colors.Black, PenQualityLevel.Normal, 1f, lk);
+                        _ = syncTarget.GetPixelBytes(0, 0, 1, 1);
+                        swC.Stop();
+                        cSum += swC.Elapsed.TotalMilliseconds;
+                    }
+                    double cMs = cSum / cRuns;
+                    Console.WriteLine($"BENCHMARK [CommitBake {name} new, {cStamps} st / {cSprites} sp]: {cMs:F2} ms (budget <= 25.0 ms)");
+                    if (cMs > 25.0) commitBudgetsOk = false;
+                    commitLog.Add($"{name}={cMs:F2}ms");
+                }
+
+                Check("Pick-sheet 2 WetStroke frame budgets <= 3.0 ms/frame (Crayon, Watercolor, Brush, Marker)",
+                      wetBudgetsOk, string.Join(", ", wetLog));
+                Check("Pick-sheet 2 CommitBake budgets <= 25.0 ms (Crayon, Watercolor, Brush, Marker)",
+                      commitBudgetsOk, string.Join(", ", commitLog));
+            }
+        }
+    return res;
+}
+
+/// <summary>CONCEPTS-REF 73: the owner's six picks through the app's own route. Nothing here names a look,
+/// so what is measured is what <see cref="PenLooks.Default"/> gives the page.</summary>
+static List<(string Label, bool Ok, string Detail)> RunSection13(CanvasDevice device)
+{
+    var res = new List<(string, bool, string)>();
+    void Check(string label, bool ok, string detail = "") => res.Add((label, ok, detail));
+    var six = new (PenType Pen, float Size)[]
+    {
+        (PenType.Crayon, 7f), (PenType.Watercolor, 14f), (PenType.Brush, 9f),
+        (PenType.Marker1, 9f), (PenType.Marker2, 9f), (PenType.Marker3, 9f),
+    };
+    static void Diff(byte[] a, byte[] b, out double meanPct, out int over8)
+    {
+        long sum = 0; over8 = 0;
+        for (int i = 0; i < a.Length; i++) { int d = Math.Abs(a[i] - b[i]); sum += d; if (d > 8) over8++; }
+        meanPct = sum / (double)a.Length / 255.0 * 100.0;
+    }
+
+    // (a) direct = cache = wet, on a black and a white page: exports, page and live stroke all look alike
+    {
+        bool cacheOk = true, wetOk = true, exportOk = true;
+        var log = new List<string>();
+        var exportLog = new List<string>();
+        foreach (var (pen, size) in six)
+            foreach (bool dark in new[] { true, false })
+            {
+                var pts = new List<StrokePoint>();
+                for (int i = 0; i <= 120; i++)
+                {
+                    float t = i / 120f;
+                    pts.Add(new StrokePoint(40f + t * 260f, 90f + 34f * MathF.Sin(t * 9f), 0.10f + 0.88f * t));
+                }
+                var st = new PenStroke { Pen = pen, Rv = PenRenderVersion.LatestRv(pen), Seed = 73000 + (int)pen, Color = "#1E6BB8", Size = size, Points = pts };
+                var ink = ColorUtil.Parse(st.Color);
+                byte[] Shot(Action<CanvasDrawingSession> draw)
+                {
+                    using var rt = new CanvasRenderTarget(device, 340, 180, 96f);
+                    using (var ds = rt.CreateDrawingSession()) { ds.Clear(dark ? Colors.Black : Colors.White); draw(ds); }
+                    return rt.GetPixelBytes();
+                }
+                var direct = Shot(ds => StampRenderer.DrawDirect(ds, device, st, Vector2.Zero, pts.Count, ink, 1f, PenQualityLevel.Normal));
+                using var cache = new StrokeBitmapCache();
+                cache.WarmBake(device, st, ink, PenQualityLevel.Normal, 1f);
+                var baked = Shot(ds => cache.DrawCached(ds, device, st, Vector2.Zero, ink, 1f, PenQualityLevel.Normal, 1f, false));
+                using var wet = new WetStampBuffer();
+                var live = st.CloneWithPoints(new List<StrokePoint>());
+                byte[] lifted = direct;
+                for (int i = 0; i < pts.Count; i += 5)
+                {
+                    live.Points.AddRange(pts.Skip(i).Take(5));
+                    lifted = Shot(ds => wet.DrawIncremental(ds, device, live, ink, PenQualityLevel.Normal, 1f));
+                }
+                Diff(direct, baked, out double m1, out int o1);
+                Diff(baked, lifted, out double m2, out int o2);
+                if (m1 >= 0.10 || o1 > 12) cacheOk = false;
+                if (m2 >= 0.10 || o2 > 12) wetOk = false;
+                log.Add($"{pen}/{(dark ? "B" : "W")}:{m1:F3}%/{o1},{m2:F3}%/{o2}");
+
+                // PDF, SVG and HTML carry a stamped stroke as a picture with its own transparency: laid on the
+                // page it must have the page's strength (its pixels sit on a grid of their own, so sums, not pixels).
+                if (StampRenderer.RenderExportImage(device, st, ink, 1f, PenQualityLevel.Normal, 1f) is not { } img) { exportOk = false; continue; }
+                double onPage = 0, inFile = 0;
+                int bg = dark ? 0 : 255;
+                for (int i = 0; i < direct.Length; i++) if (i % 4 != 3) onPage += Math.Abs(direct[i] - bg);
+                for (int i = 0; i < img.Bgra8.Length; i++)
+                    if (i % 4 != 3) inFile += Math.Abs(img.Bgra8[i] - bg) * img.Bgra8[i - i % 4 + 3] / 255.0;
+                double ratio = inFile / Math.Max(1, onPage);
+                if (ratio is < 0.98 or > 1.02) exportOk = false;
+                exportLog.Add($"{pen}/{(dark ? "B" : "W")}={ratio:F3}");
+            }
+        Check("Six picks: the picture in a PDF, SVG or HTML export is as strong as the page (within 2%)", exportOk, string.Join(" ", exportLog));
+        Check("Six picks: saved page vs direct path (exports, print) are the same picture on black & white (mean < 0.1%, at most 12 channel values over 8 levels)", cacheOk, string.Join(" ", log));
+        Check("Six picks: the live stroke is the saved stroke, so nothing pops when the pen lifts (same limits)", wetOk, string.Join(" ", log));
+    }
+
+    // (b) Fast and High keep Normal's strength
+    {
+        bool ok = true;
+        var log = new List<string>();
+        foreach (var (pen, size) in six)
+        {
+            var pts = new List<StrokePoint>();
+            for (int i = 0; i <= 90; i++) { float t = i / 90f; pts.Add(new StrokePoint(30f + t * 250f, 60f + 16f * MathF.Sin(t * 8f), 0.10f + 0.88f * t)); }
+            var st = new PenStroke { Pen = pen, Rv = 1, Seed = 74000 + (int)pen, Color = "#000000", Size = size, Points = pts };
+            double Ink(PenQualityLevel q)
+            {
+                using var rt = new CanvasRenderTarget(device, 320, 120, 96f);
+                using (var ds = rt.CreateDrawingSession()) { ds.Clear(Colors.White); StampRenderer.DrawDirect(ds, device, st, Vector2.Zero, pts.Count, Colors.Black, 1f, q); }
+                var px = rt.GetPixelBytes(); double s = 0;
+                for (int i = 0; i < px.Length; i += 4) s += 255 - px[i];
+                return s;
+            }
+            double n = Math.Max(1, Ink(PenQualityLevel.Normal)), f = Ink(PenQualityLevel.Fast) / n, h = Ink(PenQualityLevel.High) / n;
+            if (f is < 0.90 or > 1.10 || h is < 0.90 or > 1.10) ok = false;
+            log.Add($"{pen}(F={f:F3},H={h:F3})");
+        }
+        Check("Six picks: Fast and High keep Normal's strength within 10%", ok, string.Join(" ", log));
+    }
+
+    // (c) what was already on the page stays as it was drawn
+    {
+        bool ok = true;
+        foreach (var pen in new[] { PenType.Crayon, PenType.Watercolor, PenType.Brush, PenType.Marker })
+        {
+            var old = JsonSerializer.Deserialize<PenStroke>("{\"Pen\":" + (int)pen + ",\"Color\":\"#1E6BB8\",\"Size\":9,\"Points\":[{\"X\":20,\"Y\":30,\"Pressure\":0.3},{\"X\":80,\"Y\":50,\"Pressure\":0.8},{\"X\":140,\"Y\":24,\"Pressure\":0.5}]}")!;
+            var again = JsonSerializer.Deserialize<PenStroke>(JsonSerializer.Serialize(old))!;
+            ok &= old.Rv == 0 && again.Rv == 0 && !PenRenderVersion.UsesStampEngine(old) && !PenRenderVersion.UsesStampEngine(again);
+            byte[] Shot(bool baseline)
+            {
+                using var rt = new CanvasRenderTarget(device, 170, 80, 96f);
+                using (var ds = rt.CreateDrawingSession())
+                {
+                    ds.Clear(Colors.White);
+                    var c = ColorUtil.Parse(again.Color);
+                    if (baseline) Baseline189b6f4.Draw(ds, rt, again, Vector2.Zero, again.Points.Count, c, 1f);
+                    else if (PenRenderVersion.UsesStampEngine(again)) StampRenderer.DrawDirect(ds, rt, again, Vector2.Zero, again.Points.Count, c, 1f, PenQualityLevel.Normal);
+                    else LegacyStrokeRenderer.Draw(ds, rt, again, Vector2.Zero, again.Points.Count, c, 1f);
+                }
+                return rt.GetPixelBytes();
+            }
+            ok &= Shot(true).AsSpan().SequenceEqual(Shot(false));
+        }
+        Check("Old crayon, watercolor, brush and marker strokes (no Rv in the file) are byte-for-byte the picture they were, before and after a save", ok);
+    }
+
+    // (d) the pens in a file: an older build keeps them and draws them, and a very early build's pens stay unknown
+    {
+        var page = new NotePage();
+        foreach (var pen in new[] { PenType.Marker1, PenType.Marker2, PenType.Marker3 })
+            page.Strokes.Add(new PenStroke { Pen = pen, Rv = 1, Seed = 5, Color = "#1E6BB8", Size = 8f, Points = new() { new(15, 15 + ((int)pen - 101) * 20, 0.4f), new(95, 20 + ((int)pen - 101) * 20, 0.8f) } });
+        var inOld = JsonSerializer.Deserialize<OlderBuild189b6f4Page>(JsonSerializer.Serialize(page))!;
+        var back = JsonSerializer.Deserialize<NotePage>(JsonSerializer.Serialize(inOld))!;
+        int inked = 0;
+        using (var rt = new CanvasRenderTarget(device, 120, 70, 96f))
+        {
+            using (var ds = rt.CreateDrawingSession())
+            {
+                ds.Clear(Colors.White);
+                foreach (var s in inOld.Strokes)
+                    Baseline189b6f4.Draw(ds, rt, new PenStroke { Pen = (PenType)(int)s.Pen, Color = s.Color, Size = s.Size, Sens = s.Sens, Points = s.Points }, Vector2.Zero, s.Points.Count, ColorUtil.Parse(s.Color), 1f);
+            }
+            var px = rt.GetPixelBytes();
+            for (int i = 0; i < px.Length; i += 4) if (px[i + 2] < 200) inked++;
+        }
+        Check("Marker 1 to 3 in an older build: every stroke loads, shows as a plain line, and keeps its pen number and points when that build saves",
+              back.Strokes.Select(s => (int)s.Pen).SequenceEqual(new[] { 101, 102, 103 }) && back.Strokes.All(s => s.Points.Count == 2) && inked > 1200, $"inked={inked}");
+
+        var early = JsonSerializer.Deserialize<Library>("{\"OilPenSeeded\":true,\"OverhaulPensSeeded\":true,\"Pens\":[{\"Name\":\"My Fountain\",\"Pen\":18,\"Color\":\"#112233\",\"Size\":4},{\"Name\":\"Mine\",\"Pen\":5,\"Color\":\"#AA5500\",\"Size\":11,\"Sens\":0.7,\"Opacity\":0.6,\"Stabiliser\":0.3,\"PressureCurve\":[0,0.4,1]}]}")!;
+        string mineBefore = JsonSerializer.Serialize(early.Pens[1]);
+        PenSeeding.Seed(early);
+        var three = early.Pens.Skip(2).ToList();
+        bool seeded = early.Pens.Count == 5 && early.TrialMarkersSeeded &&
+            (int)early.Pens[0].Pen == 18 && early.Pens[0].Name == "My Fountain" && !PenRenderVersion.HasPenLook(early.Pens[0].Pen) &&
+            JsonSerializer.Serialize(early.Pens[1]) == mineBefore &&
+            three.Select(p => p.Pen).SequenceEqual(new[] { PenType.Marker1, PenType.Marker2, PenType.Marker3 }) &&
+            three.All(p => p.Color == "#AA5500" && p.Size == 11f && p.Sens == 0.7f && p.Opacity == 0.6f && p.Stabiliser == 0.3f &&
+                           p.PressureCurve is { Count: 3 } && !ReferenceEquals(p.PressureCurve, early.Pens[1].PressureCurve)) &&
+            !ReferenceEquals(three[0].PressureCurve, three[1].PressureCurve);
+        Check("Marker 1 to 3 join an existing library once, set up like its own Marker; that Marker and the early build's pen 18 are untouched", seeded, string.Join(", ", early.Pens.Select(p => $"{p.Name}={(int)p.Pen}")));
+
+        early.TrialMarkersSeeded = false;                       // an older build saved the library and dropped the record
+        PenSeeding.Seed(early);
+        bool once = early.Pens.Count == 5;
+        early.Pens.RemoveAll(p => p.Pen is PenType.Marker1 or PenType.Marker2 or PenType.Marker3);
+        PenSeeding.Seed(early);
+        bool stayDeleted = early.Pens.Count == 2;
+        var fresh = new Library();
+        PenSeeding.Seed(fresh);
+        Check("The marker seed never doubles, deleted markers stay deleted, and a brand-new library starts without them",
+              once && stayDeleted && fresh.TrialMarkersSeeded && !fresh.Pens.Any(p => (int)p.Pen > 100));
+    }
+
+    // (e) frame budgets with the real looks; a marker line must not get slower the longer it is
+    {
+        bool wetOk = true, bakeOk = true, longOk = true;
+        var log = new List<string>();
+        static double Median(List<double> v) { v.Sort(); return v[v.Count / 2]; }
+        foreach (var (pen, size) in six)
+        {
+            StrokePoint P(int i) => new(500 + 430 * MathF.Sin(i * 0.0213f), 350 + 290 * MathF.Sin(i * 0.0149f + 1f), 0.5f + 0.3f * MathF.Sin(i * 0.05f));
+            using var rt = new CanvasRenderTarget(device, 1000, 700, 96f);
+            double Frame(int already)
+            {
+                using var wet = new WetStampBuffer();
+                var live = new PenStroke { Pen = pen, Rv = 1, Seed = 9, Color = "#1E6BB8", Size = size };
+                for (int i = 0; i < already; i++) live.Points.Add(P(i));
+                var ms = new List<double>();
+                for (int f = 0; f < 32; f++)
+                {
+                    for (int k = 0; k < 4; k++) live.Points.Add(P(live.Points.Count));
+                    var sw = Stopwatch.StartNew();
+                    using (var ds = rt.CreateDrawingSession()) { ds.Clear(Colors.White); wet.DrawIncremental(ds, device, live, Colors.Black, PenQualityLevel.Normal, 1f); }
+                    _ = rt.GetPixelBytes(0, 0, 1, 1);
+                    if (f > 0) ms.Add(sw.Elapsed.TotalMilliseconds);
+                }
+                return Median(ms);
+            }
+            double shortMs = Frame(40), longMs = Frame(4000);
+            var line = new PenStroke { Pen = pen, Rv = 1, Seed = 9, Color = "#1E6BB8", Size = size };
+            for (int i = 0; i < 600; i++) line.Points.Add(P(i));
+            var bakes = new List<double>();
+            using (var cache = new StrokeBitmapCache())
+                for (int r = 0; r < 6; r++)
+                {
+                    cache.Clear();
+                    var sw = Stopwatch.StartNew();
+                    cache.WarmBake(device, line, Colors.Black, PenQualityLevel.Normal, 1f);
+                    if (r > 0) bakes.Add(sw.Elapsed.TotalMilliseconds);
+                }
+            double bake = Median(bakes);
+            Console.WriteLine($"BENCHMARK [Pick {pen}]: live frame {shortMs:F2} ms, on a 4,000-point line {longMs:F2} ms, bake {bake:F2} ms");
+            if (shortMs > 8.3) wetOk = false;
+            if (longMs > 8.3) longOk = false;
+            if (bake > 25.0) bakeOk = false;
+            log.Add($"{pen}={shortMs:F2}/{longMs:F2}/{bake:F2}");
+        }
+        Check("Six picks: a live frame fits a 120 Hz frame with the picture read back (<= 8.3 ms)", wetOk, string.Join(" ", log));
+        Check("Six picks: it still does on a 4,000-point line (<= 8.3 ms)", longOk, string.Join(" ", log));
+        Check("Six picks: baking a 600-point stroke <= 25 ms", bakeOk, string.Join(" ", log));
+    }
+    return res;
 }
 
 static (bool Ok, string Detail) RunCheck11j(CanvasDevice device)

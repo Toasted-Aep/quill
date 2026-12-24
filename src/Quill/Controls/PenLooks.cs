@@ -275,9 +275,205 @@ public sealed record AirbrushLook : PenLook
     public float SpeckBand { get; init; } = 0.5f;
 }
 
-/// <summary>The default looks of the three stamped pens (chosen by the owner on 2026-12-22 from
-/// the pick sheet: Pencil F, Charcoal C, Airbrush C, each with <see cref="PenLook.StraightTint"/>
-/// on). The earlier 870fd20 looks are kept under <c>*870fd20</c> for tests only.</summary>
+public sealed record CrayonLook : PenLook
+{
+    public CrayonLook()
+    {
+        SpacingFactor = 0.14f; SpacingMin = 0.55f; PadMul = 2.4f; PadAdd = 6f; PadMin = 6f;
+        StraightTint = true;
+    }
+
+    public override PenType Pen => PenType.Crayon;
+
+    // per quality (Fast, Normal, High)
+    public int[] Chunks { get; init; } = { 3, 5, 8 };
+    public int[] Crumbs { get; init; } = { 1, 2, 4 };
+    public float[] ChunkComp { get; init; } = { 1.55f, 1.0f, 0.72f };
+    public float[] CrumbComp { get; init; } = { 1.45f, 1.0f, 0.70f };
+
+    // mark radius = max(RadMin, size * (RadBase + RadPress * pr))
+    public float RadMin { get; init; } = 0.6f;
+    public float RadBase { get; init; } = 0.55f;
+    public float RadPress { get; init; } = 0.65f;
+
+    public float OffsetSpread { get; init; } = 1.65f;
+    public float JitterXY { get; init; } = 0.8f;
+    public float EdgeBell { get; init; } = 0.15f;
+    public float EdgeWobble { get; init; } = 0.20f;
+    public float EdgeWobbleLen { get; init; } = 8f;
+
+    /// <summary>0 = PaperTooth gate; 1 = smooth GrainField gate; 2 = mask alone.</summary>
+    public int ToothMode { get; init; } = 2;
+    public float CoverLo0 { get; init; } = 0.65f;
+    public float CoverLoPress { get; init; } = 0.55f;
+    public float CoverHi0 { get; init; } = 0.90f;
+    public float CoverHiPress { get; init; } = 0.45f;
+    public float CoverCut { get; init; } = 0.04f;
+
+    // main wax chunks
+    public float AlphaBase { get; init; } = 0.22f;
+    public float AlphaPress { get; init; } = 0.42f;
+    public float AlphaVarBase { get; init; } = 0.65f;
+    public float AlphaVarSpan { get; init; } = 0.70f;
+    public float ChunkRBase { get; init; } = 0.24f;
+    public float ChunkRSpan { get; init; } = 0.44f;
+    public float ChunkYScale { get; init; } = 0.82f;
+    /// <summary>0 = blob, 1 = crisp dot, 2 = soft dab, 3 = flake.</summary>
+    public int ChunkShape { get; init; } = 0;
+    public float ChunkScaleDiv { get; init; } = 18f;
+    /// <summary>0 = fully random rotation, 1 = follows stroke tangent +/- RotJitter.</summary>
+    public float RotFollow { get; init; } = 0.35f;
+    public float RotJitter { get; init; } = 0.8f;
+
+    // ragged outer wax crumbs
+    public float CrumbSpread { get; init; } = 2.0f;
+    public float CrumbAlphaBase { get; init; } = 0.14f;
+    public float CrumbAlphaPress { get; init; } = 0.24f;
+    public float CrumbRBase { get; init; } = 0.12f;
+    public float CrumbRSpan { get; init; } = 0.24f;
+    public int CrumbShape { get; init; } = 0;
+    public float CrumbScaleDiv { get; init; } = 20f;
+
+    // optional creamy wax under-core (thickens heavy strokes smoothly)
+    public float CoreFillAlpha { get; init; } = 0f;
+    public float CoreFillRad { get; init; } = 0.78f;
+
+    // optional wax burnish sheen on heavy pressure
+    public float SheenAlpha { get; init; } = 0f;
+    public float SheenLift { get; init; } = 0.45f;
+    public float SheenFrom { get; init; } = 0.65f;
+}
+
+public sealed record BrushLook : PenLook
+{
+    public BrushLook()
+    {
+        SpacingFactor = 0.14f; SpacingMin = 0.45f; PadMul = 2.6f; PadAdd = 6f; PadMin = 6f;
+        StraightTint = true;
+    }
+
+    public override PenType Pen => PenType.Brush;
+
+    // per quality (Fast, Normal, High)
+    public int[] Bristles { get; init; } = { 5, 8, 12 };
+    public float[] BodyComp { get; init; } = { 1.32f, 1.0f, 0.85f };
+    public float[] BristleComp { get; init; } = { 1.48f, 1.0f, 0.72f };
+
+    // radius = max(RadMin, size * (RadBase + RadPress * pr^PressExp))
+    public float RadMin { get; init; } = 0.35f;
+    public float RadBase { get; init; } = 0.12f;
+    public float RadPress { get; init; } = 1.45f;
+    public float PressExp { get; init; } = 1.6f;
+
+    /// <summary>Lateral bristle spread factor (1 = normal round, &gt; 1 = broad flat hog-bristle).</summary>
+    public float FlatWidth { get; init; } = 1.0f;
+    /// <summary>0 = uniform flat bristle fan, 1 = denser toward center (pointed sable round).</summary>
+    public float EdgeBell { get; init; } = 0.45f;
+    public float EdgeWobble { get; init; } = 0.08f;
+    public float EdgeWobbleLen { get; init; } = 14f;
+
+    // central wet ink body
+    public float BodyAlphaBase { get; init; } = 0.30f;
+    public float BodyAlphaPress { get; init; } = 0.55f;
+    public float BodyRadMul { get; init; } = 0.72f;
+    public float BodyAspect { get; init; } = 1.8f;
+    /// <summary>0 = blob, 1 = dot, 2 = soft dab, 3 = flake.</summary>
+    public int BodyShape { get; init; } = 2;
+    public float BodyScaleDiv { get; init; } = 26f;
+    /// <summary>How much high stroke speed thins the central wet body into dry bristles (0..1).</summary>
+    public float BodyDryFade { get; init; } = 0.45f;
+
+    // continuous stroke-locked bristle tracks
+    public float BristleAlphaBase { get; init; } = 0.24f;
+    public float BristleAlphaPress { get; init; } = 0.42f;
+    public float BristleThickBase { get; init; } = 0.14f;
+    public float BristleThickSpan { get; init; } = 0.16f;
+    public float BristleLenMul { get; init; } = 2.8f;
+    public int BristleShape { get; init; } = 2;
+    public float BristleScaleDiv { get; init; } = 26f;
+    public float BristleWander { get; init; } = 0.12f;
+    public float BristleWanderLen { get; init; } = 28f;
+    /// <summary>Dry-brush bristle splitting on fast strokes and light pressure (0..1).</summary>
+    public float DrySplit { get; init; } = 0.45f;
+    public float DryStreakLen { get; init; } = 22f;
+    public float RotJitter { get; init; } = 0.06f;
+
+    /// <summary>Overall wash/ink translucency multiplier (1 = opaque ink, &lt; 1 = glazing brush).</summary>
+    public float StrokeOpacity { get; init; } = 1.0f;
+}
+
+public sealed record WatercolorLook : PenLook
+{
+    public WatercolorLook()
+    {
+        SpacingFactor = 0.16f; SpacingMin = 0.6f; PadMul = 2.8f; PadAdd = 10f; PadMin = 10f;
+        StraightTint = true;
+    }
+
+    public override PenType Pen => PenType.Watercolor;
+
+    // per quality (Fast, Normal, High)
+    public int[] Dabs { get; init; } = { 1, 1, 2 };
+
+    // radius = max(RadMin, size * (RadBase + RadPress * pr))
+    public float RadMin { get; init; } = 1.2f;
+    public float RadBase { get; init; } = 0.85f;
+    public float RadPress { get; init; } = 0.95f;
+    public float EdgeWobble { get; init; } = 0.16f;
+    public float EdgeWobbleLen { get; init; } = 14f;
+    public float DabJitter { get; init; } = 0.10f;
+    public float DabAspectSpan { get; init; } = 0.16f;
+    /// <summary>0 = smooth organic water drop, 1 = livelier irregular bloom drop.</summary>
+    public int ShapeVariant { get; init; } = 0;
+
+    // wet-fringe transfer curve over max-accumulated scratch buffer
+    /// <summary>Flat translucent interior wash opacity (0..1).</summary>
+    public float InteriorAlpha { get; init; } = 0.38f;
+    /// <summary>Darker coffee-ring pigment rim opacity along outer stroke edge (0..1).</summary>
+    public float FringeAlpha { get; init; } = 0.78f;
+    /// <summary>Coverage position in (0..1) where the wet fringe peaks.</summary>
+    public float FringeCenter { get; init; } = 0.34f;
+    /// <summary>Width of the wet fringe rim in coverage units.</summary>
+    public float FringeWidth { get; init; } = 0.24f;
+    /// <summary>Outer boundary feathering width before the fringe peak.</summary>
+    public float EdgeSoftness { get; init; } = 0.18f;
+    /// <summary>Wash strength multiplier at zero pressure (scales linearly to 1.0 at full pressure).</summary>
+    public float PressAlphaMin { get; init; } = 0.60f;
+}
+
+public sealed record MarkerLook : PenLook
+{
+    public MarkerLook()
+    {
+        SpacingFactor = 0.5f; SpacingMin = 1f; PadMul = 1.8f; PadAdd = 6f; PadMin = 6f;
+        StraightTint = true;
+    }
+
+    /// <summary>Which marker this look belongs to: several pens share this one record type.</summary>
+    public PenType ForPen { get; init; } = PenType.Marker;
+    public override PenType Pen => ForPen;
+
+    /// <summary>Fixed chisel nib angle in degrees.</summary>
+    public float NibAngleDeg { get; init; } = 45f;
+    /// <summary>Chisel long-axis width multiplier relative to stroke Size.</summary>
+    public float WidthMul { get; init; } = 1.55f;
+    /// <summary>Ratio of chisel short thickness to chisel long width (0.15..0.85).</summary>
+    public float ThinRatio { get; init; } = 0.24f;
+    /// <summary>Pressure width sensitivity: scale = 1 + PressWidth * (pr - 0.5).</summary>
+    public float PressWidth { get; init; } = 0f;
+    /// <summary>Single-pass uniform ink alpha (overlaps within one stroke never darken).</summary>
+    public float BaseAlpha { get; init; } = 0.78f;
+    /// <summary>0 = crisp flat chisel corners, &gt; 0 = rounded stadium/bullet chisel corners (0..1).</summary>
+    public float TipRoundness { get; init; } = 0f;
+    /// <summary>0 = razor-sharp vector edge, &gt; 0 = soft felt bleed halo in world px (still one-pass).</summary>
+    public float EdgeSoftness { get; init; } = 0f;
+    public float MinWidth { get; init; } = 1.0f;
+}
+
+/// <summary>The default looks of the pens drawn from a record, all chosen by the owner from pick
+/// sheets and all with <see cref="PenLook.StraightTint"/> on: Pencil F, Charcoal C, Airbrush C
+/// (2026-12-22), then Crayon D, Watercolor D, Brush A and Marker A, D and F as Marker 1, 2 and 3
+/// (2026-12-24). The earlier 870fd20 looks are kept under <c>*870fd20</c> for tests only.</summary>
 public static class PenLooks
 {
     /// <summary>870fd20 Pencil look (tests only).</summary>
@@ -466,11 +662,202 @@ public static class PenLooks
         Grain = null,
     };
 
+    /// <summary>Owner's chosen Crayon look (pick sheet 2, D): a sharp wax pencil. Narrow crisp broken
+    /// edge, fine tight grain, wide pressure range.</summary>
+    public static readonly CrayonLook CrayonDefault = new()
+    {
+        Name = "D",
+        SpacingFactor = 0.12f,
+        SpacingMin = 0.45f,
+        SpacingJitter = 0.85f,
+        PadMul = 2.4f,
+        PadAdd = 6f,
+        PadMin = 6f,
+        StraightTint = true,
+        // Normal is the owner's pick. Fast and High are set to give the same strength as Normal: the sheet's
+        // own Fast drew 15% too little wax and its High 10% too much (Apply2Check section 4).
+        Chunks = new[] { 7, 6, 9 },
+        Crumbs = new[] { 1, 1, 2 },
+        ChunkComp = new[] { 1.24f, 1.0f, 0.62f },
+        CrumbComp = new[] { 1.40f, 1.0f, 0.70f },
+        RadMin = 0.45f,
+        RadBase = 0.28f,
+        RadPress = 0.58f,
+        OffsetSpread = 1.38f,
+        JitterXY = 0.8f,
+        EdgeBell = 0.05f,
+        EdgeWobble = 0.18f,
+        EdgeWobbleLen = 5.5f,
+        ToothMode = 2,
+        AlphaBase = 0.18f,
+        AlphaPress = 0.46f,
+        AlphaVarBase = 0.60f,
+        AlphaVarSpan = 0.80f,
+        ChunkRBase = 0.14f,
+        ChunkRSpan = 0.24f,
+        ChunkYScale = 0.72f,
+        ChunkShape = 3,
+        ChunkScaleDiv = 16.5f,
+        RotFollow = 0.85f,
+        RotJitter = 0.45f,
+        CrumbSpread = 1.52f,
+        CrumbAlphaBase = 0.10f,
+        CrumbAlphaPress = 0.18f,
+        CrumbRBase = 0.08f,
+        CrumbRSpan = 0.14f,
+        CrumbShape = 1,
+        CrumbScaleDiv = 22f,
+        CoreFillAlpha = 0f,
+        SheenAlpha = 0f,
+        Grain = new GrainSpec
+        {
+            Mask = true,
+            TexelWorld = 0.45f,
+            Coarse = 0.14f,
+            Medium = 0.36f,
+            Fine = 0.78f,
+            Speckle = 0.24f,
+            Warp = 2.8f,
+            Seed = 53,
+            Res = 2048,
+            Lo = new[] { 0.48f, 0.26f, 0.02f },
+            Hi = new[] { 0.92f, 0.70f, 0.42f },
+            Floor = 0.04f,
+            Gain = 1f,
+        },
+    };
+
+    /// <summary>Owner's chosen Watercolor look (pick sheet 2, D): rich juicy pigment. A deep wash that
+    /// goes from pale to dark with pressure, with a bold pooling rim on soft hot-press paper.</summary>
+    public static readonly WatercolorLook WatercolorDefault = new()
+    {
+        Name = "D",
+        SpacingFactor = 0.15f,
+        SpacingMin = 0.55f,
+        SpacingJitter = 0f,
+        PadMul = 2.8f,
+        PadAdd = 10f,
+        PadMin = 10f,
+        StraightTint = true,
+        Dabs = new[] { 1, 1, 2 },
+        RadMin = 1.0f,
+        RadBase = 0.72f,
+        RadPress = 0.96f,
+        EdgeWobble = 0.14f,
+        EdgeWobbleLen = 14f,
+        DabJitter = 0.07f,
+        DabAspectSpan = 0.14f,
+        ShapeVariant = 0,
+        InteriorAlpha = 0.60f,
+        FringeAlpha = 0.92f,
+        FringeCenter = 0.30f,
+        FringeWidth = 0.24f,
+        EdgeSoftness = 0.18f,
+        PressAlphaMin = 0.30f,
+        Grain = new GrainSpec
+        {
+            Mask = true,
+            TexelWorld = 0.65f,
+            Coarse = 0.22f,
+            Medium = 0.48f,
+            Fine = 0.42f,
+            Speckle = 0.08f,
+            Warp = 3.2f,
+            Seed = 79,
+            Res = 2048,
+            Lo = new[] { 0.10f, 0.10f, 0.10f },
+            Hi = new[] { 0.90f, 0.90f, 0.90f },
+            Floor = 0.76f,
+            Gain = 1f,
+        },
+    };
+
+    /// <summary>Owner's chosen Brush look (pick sheet 2, A): a fine pointed sable. Silky wet taper,
+    /// velvety edges, no dry split.</summary>
+    public static readonly BrushLook BrushDefault = new()
+    {
+        Name = "A",
+        SpacingFactor = 0.12f,
+        SpacingMin = 0.40f,
+        SpacingJitter = 0f,
+        PadMul = 2.6f,
+        PadAdd = 6f,
+        PadMin = 6f,
+        StraightTint = true,
+        Bristles = new[] { 4, 6, 9 },
+        BodyComp = new[] { 1.32f, 1.0f, 0.85f },
+        BristleComp = new[] { 1.50f, 1.0f, 0.72f },
+        RadMin = 0.35f,
+        RadBase = 0.12f,
+        RadPress = 1.35f,
+        PressExp = 1.50f,
+        FlatWidth = 0.68f,
+        EdgeBell = 1.0f,
+        EdgeWobble = 0.03f,
+        EdgeWobbleLen = 20f,
+        BodyAlphaBase = 0.55f,
+        BodyAlphaPress = 0.45f,
+        BodyRadMul = 0.90f,
+        BodyAspect = 1.55f,
+        BodyShape = 0,
+        BodyDryFade = 0.05f,
+        BristleAlphaBase = 0.30f,
+        BristleAlphaPress = 0.46f,
+        BristleThickBase = 0.16f,
+        BristleThickSpan = 0.14f,
+        BristleLenMul = 2.4f,
+        BristleShape = 0,
+        BristleWander = 0.03f,
+        BristleWanderLen = 36f,
+        DrySplit = 0f,
+        DryStreakLen = 30f,
+        RotJitter = 0.02f,
+        StrokeOpacity = 1.0f,
+        Grain = null,
+    };
+
+    /// <summary>Marker 1 (pick sheet 2, A): a classic 45 degree alcohol chisel. Crisp flat nib, one even
+    /// see-through tint per stroke, and a second stroke over it deepens it.</summary>
+    public static readonly MarkerLook Marker1Default = Marker(PenType.Marker1, "A", edgeSoftness: 0f);
+
+    /// <summary>Marker 2 (pick sheet 2, D): a rounded felt tip that widens with pressure.</summary>
+    public static readonly MarkerLook Marker2Default = Marker(PenType.Marker2, "D", edgeSoftness: 0f);
+
+    /// <summary>Marker 3 (pick sheet 2, F): a chisel that widens with pressure and bleeds softly at the edge.</summary>
+    public static readonly MarkerLook Marker3Default = Marker(PenType.Marker3, "F", edgeSoftness: 1.6f);
+
+    // The nib's own numbers live in PenRenderVersion.NibOf, which the previews and the shapes ask too.
+    private static MarkerLook Marker(PenType pen, string name, float edgeSoftness)
+    {
+        var nib = PenRenderVersion.NibOf(pen)!.Value;
+        return new MarkerLook
+        {
+            ForPen = pen,
+            Name = name,
+            NibAngleDeg = nib.AngleDeg,
+            WidthMul = nib.WidthMul,
+            ThinRatio = nib.ThinRatio,
+            PressWidth = nib.PressWidth,
+            BaseAlpha = nib.BaseAlpha,
+            MinWidth = nib.MinWidth,
+            TipRoundness = nib.TipRoundness,
+            EdgeSoftness = edgeSoftness,
+        };
+    }
+
+    /// <summary>The look a pen draws with, or null for a pen that has none. The classic Marker has none on
+    /// purpose. Must name every pen <see cref="PenRenderVersion.HasPenLook"/> names (PenEngineProof checks).</summary>
     public static PenLook? Default(PenType pen) => pen switch
     {
         PenType.Pencil => PencilDefault,
         PenType.Charcoal => CharcoalDefault,
         PenType.Airbrush => AirbrushDefault,
+        PenType.Crayon => CrayonDefault,
+        PenType.Watercolor => WatercolorDefault,
+        PenType.Brush => BrushDefault,
+        PenType.Marker1 => Marker1Default,
+        PenType.Marker2 => Marker2Default,
+        PenType.Marker3 => Marker3Default,
         _ => null
     };
 }
