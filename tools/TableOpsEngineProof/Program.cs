@@ -1058,6 +1058,16 @@ internal static class Program
             s4.Undo(); s4.Rebuild();
             Check($"[E12e] {how}: a box that was green all over is green again", b4.TextColor == Green && !Names(b4, Red), (b4.TextColor ?? "null") + " " + Colours(b4));
 
+            var (s8, b8) = Page(ownColours: true);
+            Recolour(s8, b8);
+            s8.Undo();
+            s8.Type(b8, " later");
+            s8.FlushTexts();
+            s8.Redo();
+            s8.Undo();
+            Check($"[E12j] {how}: ...and the words' own colours come back with them",
+                ModelPlain(b8) == "Hello there later" && Names(b8, Green) && !Names(b8, Red), Colours(b8));
+
             var (s5, b5) = Page(ownColours: false);
             Recolour(s5, b5);
             s5.Undo();

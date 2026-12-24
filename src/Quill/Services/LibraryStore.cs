@@ -589,10 +589,8 @@ public static class LibraryStore
         {
             var tmp = FilePath + ".tmp";
             if (!File.Exists(tmp)) return;
-            // somebody is writing it right now: not an interrupted save
-            using (new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.None)) { }
             var found = Read(tmp, preserveCorrupt: false, noteRepairs: false, hash: true);
-            if (found.Kind != ReadKind.Ok) return;
+            if (found.Kind != ReadKind.Ok) return;   // cut short, or somebody is writing it right now
             if (File.Exists(FilePath) && new FileInfo(FilePath).Length == new FileInfo(tmp).Length &&
                 found.Sha != null && found.Sha.AsSpan().SequenceEqual(ShaOfFile(FilePath))) return;   // it holds nothing library.json does not
             if (File.Exists(PendingPath)) SetAsideEarlierParkedCopy();

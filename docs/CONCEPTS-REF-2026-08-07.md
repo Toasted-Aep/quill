@@ -20078,7 +20078,7 @@ Measured on the real `RichEditBox` (`tools/TextReopenProof`, in a window off the
 
 ### 78.11 Verification and limits
 
-- `tools/SmallFixesProof` (new, 63 checks): against `3897ed4` 27 fail. `tools/TableOpsEngineProof` E12: 11 fail there. `tools/TextReopenProof` (new, 16 checks): without the put-back 9 fail, with the old stamp 1.
+- `tools/SmallFixesProof` (new, 66 checks): against `3897ed4` 28 fail. `tools/TableOpsEngineProof` E12: 13 fail there. `tools/TextReopenProof` (new, 17 checks): without the put-back 9 fail, with the old stamp 1.
 - By reading and pins only: the tap on a box whose focus fails (78.1), a press on an object over a table's line (78.6), and which page questions call `PageContextTextAsync` (78.5).
 - Not tried by hand in the running app. Two machines were simulated by files on one.
 - Settings' finger taps (TODO 8.18) are not touched: see that row.

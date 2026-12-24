@@ -128,6 +128,12 @@ internal static class Program
         ReadBack(LibPath(d), out now);
         Check("[1] an edit taken back is written as well", now == "ONE EDITED", now);
 
+        lib = Open(d);
+        lib.Notebooks[0].Name = "TWO"; SaveAndWait(lib);
+        lib.Notebooks[0].Name = "ONE EDITED"; SaveAndWait(lib);
+        ReadBack(LibPath(d), out now);
+        Check("[1] ...also when it is back to exactly what was opened", now == "ONE EDITED", now);
+
         File.Delete(LibPath(d));
         SaveAndWait(lib);
         Check("[1] a library.json that has gone is written again, unchanged or not", File.Exists(LibPath(d)));
@@ -139,6 +145,10 @@ internal static class Program
         SaveAndWait(lib);
         ReadBack(LibPath(d), out now);
         Check("[1] a save that was blocked is tried again by the next one", parked && now == "THREE" && LibraryStore.WriteError == null, $"parked {parked}, {now}");
+        lib.Notebooks[0].Name = "FOUR";
+        using (new FileStream(LibPath(d), FileMode.Open, FileAccess.Read, FileShare.None)) SaveAndWait(lib);
+        lib.Notebooks[0].Name = "THREE"; SaveAndWait(lib);
+        Check("[1] ...and so is one that takes the blocked edit back, so the warning goes", LibraryStore.WriteError == null, LibraryStore.WriteError ?? "");
     }
 
     // ---- 2. somebody else's version, whatever its date -----------------------------------
@@ -153,6 +163,17 @@ internal static class Program
         lib.Notebooks[0].Name = "MINE EDITED"; SaveAndWait(lib);
         var kept = Conflicts(d);
         Check("[2] their version with an OLDER date is kept before mine is written", kept.Length == 1 && Sha(kept[0]) == theirs && LibraryStore.ConflictWarning != null, kept.Length + " kept");
+
+        d = Case("foreign-same-size");
+        Restart(d); LibraryStore.EnableSaving(); SaveAndWait(Made("MINE"));
+        lib = Open(d); SaveAndWait(lib);
+        var b = File.ReadAllBytes(LibPath(d)); int at = b.AsSpan().IndexOf("MINE"u8);
+        "ELSE"u8.CopyTo(b.AsSpan(at)); File.WriteAllBytes(LibPath(d), b);
+        File.SetLastWriteTimeUtc(LibPath(d), DateTime.UtcNow.AddHours(-3));
+        theirs = Sha(LibPath(d));
+        lib.Notebooks[0].Name = "MINE EDITED"; SaveAndWait(lib);
+        kept = Conflicts(d);
+        Check("[2] ...and so is one of the same size", at > 0 && kept.Length == 1 && Sha(kept[0]) == theirs, kept.Length + " kept");
 
         d = Case("foreign-late");
         Restart(d); LibraryStore.EnableSaving(); SaveAndWait(Made("MINE"));
@@ -234,8 +255,11 @@ internal static class Program
         d = Case("interrupted-busy");
         Put(d, "library.json", "BEFORE", now.AddMinutes(-10));
         Put(d, "library.json.tmp", "BEING WRITTEN", now);
-        using (new FileStream(LibPath(d) + ".tmp", FileMode.Open, FileAccess.Write, FileShare.None)) lib = Open(d);
-        Check("[3] one that somebody is writing at this moment is left alone", !LibraryStore.LoadFailed && Marker(lib) == "BEFORE" && File.Exists(LibPath(d) + ".tmp"));
+        Put(d, "library.pending.json", "PARKED EARLIER", now.AddMinutes(-20));
+        ht = Sha(Path.Combine(d, "library.pending.json"));
+        using (new FileStream(LibPath(d) + ".tmp", FileMode.Open, FileAccess.Write, FileShare.Read)) lib = Open(d);
+        Check("[3] one that somebody is writing at this moment is left alone, and so is an earlier parked copy",
+              !LibraryStore.LoadFailed && Marker(lib) == "BEFORE" && File.Exists(LibPath(d) + ".tmp") && Sha(LibraryStore.PendingPath) == ht);
 
         d = Case("interrupted-two");
         Put(d, "library.json", "BEFORE", now.AddMinutes(-10));

@@ -164,6 +164,9 @@ internal sealed class App : Application, IXamlMetadataProvider
         var p2 = await Shown(Box(plain, 40, Ink));
         Check("[8] a stored box that names no size takes the box's, as before", Look(p2).StartsWith("no size named 30"), Look(p2));
 
+        string bold = @"{\rtf1\ansi\f0\fs24 a \b word\b0\par}", italic = @"{\rtf1\ansi\f0\fs24 a \i word\i0\par}", neither = @"{\rtf1\ansi\f0\fs24 a word\par\par}";
+        Check("[9] bold or italics gone is a loss, bold that is new is not (a header cell)",
+              RtfRunParser.RunFormatLost(bold, neither) && RtfRunParser.RunFormatLost(italic, neither) && !RtfRunParser.RunFormatLost(neither, bold) && !RtfRunParser.RunFormatLost(bold, bold));
         Check("[9] typed into before it loaded: never put back", !RtfRunParser.RunFormatLost(stored, typed) && !RtfRunParser.RunFormatLost(typed, stored));
         string ink = SourcePins.CodeOf("src", "Quill", "Controls", "InkSurface.cs");
         Check("[9] BuildTextUi puts the document back on Loaded, by these two rules",
