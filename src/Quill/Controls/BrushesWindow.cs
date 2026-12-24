@@ -638,8 +638,7 @@ public sealed class BrushesWindow
             float w = (float)Math.Max(64, _previewHost.ActualWidth > 1 ? _previewHost.ActualWidth : 432);
             float hgt = (float)_previewH;
             var dev = CanvasDevice.GetSharedDevice();
-            float dpi = 96f;
-            try { if (_previewHost.XamlRoot is { } r) dpi = (float)(96 * r.RasterizationScale); } catch { }
+            float dpi = MarkDpi();
 
             var src = new CanvasImageSource(dev, w, hgt, dpi);
             using (var ds = src.CreateDrawingSession(Colors.Transparent))
@@ -845,10 +844,11 @@ public sealed class BrushesWindow
             _lastPenQuality = penQuality;
             _marks.Clear();
         }
-        string key = $"{type}:{ColorUtil.ToHex(ink)}";
+        float dpi = MarkDpi();
+        string key = $"{type}:{ColorUtil.ToHex(ink)}:{dpi:0}";
         if (!_marks.TryGetValue(key, out var img))
         {
-            img = RenderMark(type, ink)!;
+            img = RenderMark(type, ink, dpi)!;
             if (img != null) _marks[key] = img;
         }
         if (img == null) return Icons.Mark(Icons.PenStroke(type), ink, CellMark);
@@ -862,15 +862,21 @@ public sealed class BrushesWindow
         };
     }
 
-    private ImageSource? RenderMark(PenType type, Color ink)
+    /// <summary>The first cells are built before this window is attached to the screen, when it has no scale of its
+    /// own to give. The page's is asked then: a mark made at 100% and stretched to 200% has steps in it, and a thin
+    /// Ballpoint looks broken into pieces.</summary>
+    private float MarkDpi()
+    {
+        try { return (float)(96 * ((_previewHost.XamlRoot ?? _surface.XamlRoot)?.RasterizationScale ?? 1.0)); }
+        catch { return 96f; }
+    }
+
+    private ImageSource? RenderMark(PenType type, Color ink, float dpi)
     {
         try
         {
             const float box = (float)CellMark;
             var dev = CanvasDevice.GetSharedDevice();
-            float dpi = 96f;
-            try { if (_previewHost.XamlRoot is { } r) dpi = (float)(96 * r.RasterizationScale); } catch { }
-
             var src = new CanvasImageSource(dev, box, box, dpi);
             using (var ds = src.CreateDrawingSession(Colors.Transparent))
             {

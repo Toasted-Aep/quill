@@ -19939,7 +19939,7 @@ The study is `ag-reports/duet-app-pens-study.md`, the picture sheet `ag-reports/
 | 114, 115 | Dry Brush, Spatter | separate hairs, drops of very different sizes |
 | 116, 117 | Hatch, Halftone | the stroke uncovers a pattern that belongs to the page |
 
-New Ballpoint strokes (`Rv = 1`) go pale and skip at light pressure. Ballpoint strokes already in a file keep the clean line they had.
+New Ballpoint strokes (`Rv = 1`) go pale at light pressure and never skip. Ballpoint strokes already in a file keep the clean line they had.
 
 - The looks are records in `AppPenLooks`. The line pens' widths live once, in `PenRenderVersion.LineLawOf`.
 - The numbers follow 73.2: 17 to 100 stay free for good.

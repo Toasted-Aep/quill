@@ -190,9 +190,65 @@ internal static class Apply3Check
         Console.WriteLine("=== 7. FILES: line pens as vector lines, the rest as pictures ===");
         Files(device, darkPage);
 
+        Console.WriteLine("=== 7b. BALLPOINT ONLY PALES: no gap at any size and pressure, on a sharp screen ===");
+        Whole(device);
+
         if (args.Contains("--timings")) Timings3(device);
         Console.WriteLine(_failures == 0 ? "\nALL APPLY-3 CHECKS PASSED" : $"\n{_failures} APPLY-3 CHECK(S) FAILED");
         return _failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Follows a stroke at 200% and asks at every pixel along it how dark it is at its darkest across its width.
+    /// Returns the weakest spot as a share of the stroke's own middle value.</summary>
+    static double Weakest(CanvasDevice device, PenStroke s, bool cached)
+    {
+        const float scale = 2f;
+        using var rt = new CanvasRenderTarget(device, 240, 40, 96f * scale);
+        using (var ds = rt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.White);
+            if (cached)
+            {
+                using var cache = new StrokeBitmapCache { DisplayScale = scale };
+                cache.BeginFrame(10_000, 100);
+                cache.DrawCached(ds, device, s, Vector2.Zero, Colors.Black, 1f, PenQualityLevel.Normal, 1f, false);
+                ds.Flush();
+            }
+            else StampRenderer.DrawDirect(ds, device, s, Vector2.Zero, s.Points.Count, Colors.Black, 1f, PenQualityLevel.Normal);
+        }
+        var px = rt.GetPixelBytes();
+        int w = (int)rt.SizeInPixels.Width, h = (int)rt.SizeInPixels.Height;
+        var peak = new List<double>();
+        for (int x = (int)(14 * scale); x < (int)(226 * scale); x++)
+        {
+            double best = 0;
+            for (int y = 0; y < h; y++) best = Math.Max(best, (255 - px[(y * w + x) * 4 + 1]) / 255.0);
+            peak.Add(best);
+        }
+        var order = peak.OrderBy(v => v).ToList();
+        return order[0] / Math.Max(1e-6, order[order.Count / 2]);
+    }
+
+    static void Whole(CanvasDevice device)
+    {
+        foreach (float size in new[] { 1f, 2f, 3.4f, 5f })
+        {
+            var row = new List<string>(); double worst = 1;
+            foreach (float pr in new[] { 0.05f, 0.15f, 0.35f, 1f })
+            {
+                double least = 1;
+                for (int seed = 0; seed < 4; seed++)
+                {
+                    var pts = new List<StrokePoint>();
+                    for (int i = 0; i <= 220; i++) pts.Add(new StrokePoint(10 + i, 20 + 6 * MathF.Sin(i * 0.05f), pr));
+                    var s = new PenStroke { Pen = PenType.Ballpoint, Rv = 1, Seed = 77 + seed * 1013, Color = "#000000", Size = size, Points = pts };
+                    least = Math.Min(least, Math.Min(Weakest(device, s, false), Weakest(device, s, true)));
+                }
+                worst = Math.Min(worst, least);
+                row.Add($"{pr:0.00}: {least * 100:F0}%");
+            }
+            Say(worst >= 0.4, $"Ballpoint size {size:0.0}: weakest spot against its middle, by pressure: {string.Join(", ", row)} (at least 40%, a gap is 0)");
+        }
     }
 
     static void Hands(CanvasDevice device)
