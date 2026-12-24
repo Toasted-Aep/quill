@@ -42,7 +42,6 @@ internal static class Sheet3Builder
             RenderPhone(device, pen, variants, Path.Combine(outDir, "phone", $"{Array.IndexOf(Variants3.Pens, pen) + 1:00} {Variants3.NameOf(pen)}.png"));
             Console.WriteLine("sheet3 " + pen);
         }
-        if (args.Contains("--sketch")) RenderSketch(device, Path.Combine(outDir, "phone", "15 Brushes window, sketch.png"));
         return 0;
     }
 
@@ -104,63 +103,6 @@ internal static class Sheet3Builder
         rt.SaveAsync(file, CanvasBitmapFileFormat.Png).AsTask().GetAwaiter().GetResult();
     }
 
-    /// <summary>A sketch, not the app: the Brushes window with its pens in groups. The marks are the real pens.</summary>
-    static void RenderSketch(CanvasDevice device, string file)
-    {
-        var groups = new (string Name, PenType[] Pens)[]
-        {
-            ("Writing", new[] { PenType.Standard, PenType.Ballpoint, PenType.Rollerball, PenType.Gel, PenType.Monoline, PenType.Fountain,
-                PenType.Calligraphy, PenType.FeltTip, PenType.SpeedPen, PenType.FlowPen, PenType.DipPen }),
-            ("Markers", new[] { PenType.Highlighter, PenType.Marker, PenType.Marker1, PenType.Marker2, PenType.Marker3 }),
-            ("Lines and patterns", new[] { PenType.Dotted, PenType.Dashed, PenType.Hatch, PenType.Halftone }),
-            ("Pencils and chalk", new[] { PenType.Pencil, PenType.FinePencil, PenType.GraphiteStick, PenType.Charcoal, PenType.Crayon, PenType.Chalk, PenType.OilPastel }),
-            ("Paint", new[] { PenType.Brush, PenType.DryBrush, PenType.Watercolor, PenType.Airbrush, PenType.Spatter }),
-        };
-        const int cols = 4, cw = 94, ch = 74, top = 210, gh = 34;
-        int h = top + 10 + groups.Sum(g => gh + ch * ((g.Pens.Length + cols - 1) / cols) + 8);
-        using var rt = new CanvasRenderTarget(device, HalfW * Px, h * Px, 96f);
-        using (var ds = rt.CreateDrawingSession())
-        {
-            ds.Clear(Back);
-            ds.Transform = Matrix3x2.CreateScale(Px);
-            using var title = new CanvasTextFormat { FontFamily = "Segoe UI", FontSize = 19, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
-            using var name = new CanvasTextFormat { FontFamily = "Segoe UI", FontSize = 12, HorizontalAlignment = CanvasHorizontalAlignment.Center, WordWrapping = CanvasWordWrapping.NoWrap };
-            using var note = new CanvasTextFormat { FontFamily = "Segoe UI", FontSize = 13 };
-            var all = groups.SelectMany(g => g.Pens).ToArray();
-            ds.DrawText("Today: one long strip you scroll", 12, 8, Gold, title);
-            for (int i = 0; i < 5; i++) Cell(all[i], 12 + i * cw, 42);
-            ds.DrawText("It has 19 pens now, and would have 32.", 12, 122, Dim, note);
-            ds.DrawText("Sketch: the same pens in groups", 12, 160, Gold, title);
-            float y = top - 10;
-            foreach (var g in groups)
-            {
-                ds.DrawText(g.Name, 12, y + 4, Soft, title);
-                for (int i = 0; i < g.Pens.Length; i++) Cell(g.Pens[i], 12 + i % cols * cw, y + gh + i / cols * ch);
-                y += gh + ch * ((g.Pens.Length + cols - 1) / cols) + 8;
-            }
-
-            void Cell(PenType pen, float x, float cy)
-            {
-                bool added = (int)pen >= (int)PenType.SpeedPen;
-                ds.FillRoundedRectangle(x + 2, cy, cw - 8, 48, 7, 7, DarkPage);
-                if (added) ds.DrawRoundedRectangle(x + 2, cy, cw - 8, 48, 7, 7, Color.FromArgb(120, 240, 190, 80), 1f);
-                var pts = new List<Vector2>();
-                float inset = pen is PenType.GraphiteStick or PenType.Chalk or PenType.Hatch or PenType.Halftone or PenType.Spatter or PenType.Watercolor or PenType.Airbrush ? 19 : 14;
-                for (int i = 0; i <= 60; i++) { float t = i / 60f; pts.Add(new Vector2(x + inset + t * (cw - 4 - inset * 2), cy + 24 - 8 * MathF.Sin(t * MathF.Tau))); }
-                float size = pen switch
-                {
-                    PenType.Hatch or PenType.Halftone => 6f, PenType.GraphiteStick => 5.5f, PenType.DryBrush => 6f, PenType.Chalk or PenType.OilPastel => 4.6f,
-                    PenType.Spatter or PenType.Airbrush or PenType.Watercolor => 5f, PenType.Dotted => 3f, PenType.Dashed => 2.2f, PenType.Highlighter => 3f, _ => 3.4f
-                };
-                var s = Hand(pen, "#F2F2F4", size, pts, (t, _) => 0.2f + 0.7f * MathF.Sin(t * MathF.PI), 1f, 77);
-                if (PenRenderVersion.HasPenLook(pen)) StampRenderer.DrawDirect(ds, device, s, Vector2.Zero, s.Points.Count, Hex(s.Color), 1f, PenQualityLevel.Normal, null);
-                else LegacyStrokeRenderer.Draw(ds, device, s, Vector2.Zero, s.Points.Count, Hex(s.Color), 1f);
-                ds.DrawText(Variants3.NameOf(pen), x + 2 + (cw - 8) / 2f, cy + 50, added ? Gold : Soft, name);
-            }
-        }
-        rt.SaveAsync(file, CanvasBitmapFileFormat.Png).AsTask().GetAwaiter().GetResult();
-    }
-
     static void RenderPen(CanvasDevice device, PenType pen, List<Variant3> variants, string file)
     {
         int w = HalfW * 2 + Gap, h = variants.Count * (HeadH + RowH);
@@ -201,7 +143,7 @@ internal static class Sheet3Builder
         PenType.DipPen => (4.0f, "#F2F2F4", "#16161A"),
         PenType.Dotted => (2.6f, "#7FC8FF", "#1E6BB8"),
         PenType.Dashed => (2.0f, "#7FC8FF", "#1E6BB8"),
-        PenType.FinePencil => (2.0f, "#D8D8DC", "#2C2C30"),
+        PenType.Pencil1 => (2.0f, "#D8D8DC", "#2C2C30"),
         PenType.GraphiteStick => (9f, "#D8D8DC", "#2C2C30"),
         PenType.Chalk => (6f, "#F4F1E6", "#3A6EA5"),
         PenType.OilPastel => (6f, "#FF9D5C", "#D1495B"),
@@ -209,7 +151,7 @@ internal static class Sheet3Builder
         PenType.Spatter => (7f, "#7FC8FF", "#1E4E8C"),
         PenType.Hatch => (9f, "#FFC857", "#C0392B"),
         PenType.Halftone => (9f, "#7FE0B0", "#1E6BB8"),
-        PenType.BallpointSkip => (2.2f, "#9DB8FF", "#1C3FAA"),
+        PenType.Ballpoint => (2.2f, "#9DB8FF", "#1C3FAA"),
         _ => (4f, "#FFFFFF", "#000000")
     };
 
@@ -220,7 +162,7 @@ internal static class Sheet3Builder
         var list = new List<(PenStroke, PenLook?)>();
         int seq = 0;
         void Add(List<Vector2> path, float sz, Func<float, Vector2, float> pressure, float pace = 1f) =>
-            list.Add((Hand(look == null ? PenType.Ballpoint : pen, ink, sz, path, pressure, pace, 0x7A00 + (int)pen * 977 + ++seq * 7919), look));
+            list.Add((Hand(pen, ink, sz, path, pressure, pace, 0x7A00 + (int)pen * 977 + ++seq * 7919), look));
         void Plain(List<Vector2> path, float sz) =>
             list.Add((Hand(PenType.Standard, plain, sz, path, (_, _) => 0.5f, 1f, 1), null));
         // heavier on the way down, lighter at both ends
@@ -259,7 +201,7 @@ internal static class Sheet3Builder
             return list;
         }
 
-        bool fine = pen is PenType.SpeedPen or PenType.FlowPen or PenType.DipPen or PenType.FinePencil or PenType.BallpointSkip;
+        bool fine = pen is PenType.SpeedPen or PenType.FlowPen or PenType.DipPen or PenType.Pencil1 or PenType.Ballpoint;
         if (fine)
         {
             Add(Word(26, 14, 92), size, Writing);
@@ -426,16 +368,16 @@ internal static class Variants3
 {
     public static readonly PenType[] Pens =
     {
-        PenType.SpeedPen, PenType.FlowPen, PenType.DipPen, PenType.Dotted, PenType.Dashed, PenType.FinePencil,
+        PenType.SpeedPen, PenType.FlowPen, PenType.DipPen, PenType.Dotted, PenType.Dashed, PenType.Pencil1,
         PenType.GraphiteStick, PenType.Chalk, PenType.OilPastel, PenType.DryBrush, PenType.Spatter,
-        PenType.Hatch, PenType.Halftone, PenType.BallpointSkip,
+        PenType.Hatch, PenType.Halftone, PenType.Ballpoint,
     };
 
     /// <summary>The version recommended to the owner.</summary>
     public static string PickOf(PenType pen) => pen switch
     {
         PenType.SpeedPen or PenType.FlowPen or PenType.GraphiteStick => "C",
-        PenType.BallpointSkip => "Now",
+        PenType.Ballpoint => "Now",
         _ => "A"
     };
 
@@ -445,17 +387,17 @@ internal static class Variants3
         PenType.Standard => "Pen", PenType.FeltTip => "Felt Tip", PenType.Watercolor => "Watercolour",
         PenType.Marker1 => "Marker 1", PenType.Marker2 => "Marker 2", PenType.Marker3 => "Marker 3",
         PenType.SpeedPen => "Speed Pen", PenType.FlowPen => "Flow Pen", PenType.DipPen => "Dip Pen",
-        PenType.FinePencil => "Fine Pencil", PenType.GraphiteStick => "Graphite Stick", PenType.OilPastel => "Oil Pastel",
-        PenType.DryBrush => "Dry Brush", PenType.BallpointSkip => "Ballpoint, three new looks",
+        PenType.Pencil1 => "Fine Pencil", PenType.Pencil2 => "Pencil 2", PenType.GraphiteStick => "Graphite Stick", PenType.OilPastel => "Oil Pastel",
+        PenType.DryBrush => "Dry Brush", PenType.Ballpoint => "Ballpoint, three new looks",
         _ => pen.ToString()
     };
 
     static PenRenderVersion.LineLaw Law(float min, float max, float exp, float least) => new(min, max, exp, least);
 
-    /// <summary>A is the version in <see cref="AppPenLooks"/>. The summary is what the owner reads.</summary>
+    /// <summary>A is the version in <see cref="Sheet3Looks"/>. The summary is what the owner reads.</summary>
     public static List<Variant3> For(PenType pen)
     {
-        var a = AppPenLooks.Default(pen)!;
+        var a = Sheet3Looks.Default(pen)!;
         List<Variant3> Three(string sa, string sb, PenLook b, string sc, PenLook c) => new() { new("A", sa, a), new("B", sb, b), new("C", sc, c) };
         switch (pen)
         {
@@ -494,7 +436,7 @@ internal static class Variants3
                     "Short dashes, close together", l with { Name = "B", On = 1.5f, Off = 2.3f },
                     "Long dashes", l with { Name = "C", On = 6.5f, Off = 3.6f });
             }
-            case PenType.FinePencil:
+            case PenType.Pencil1:
             {
                 var l = (PencilLook)a;
                 return Three("Mechanical pencil, 0.5 mm HB: thin and even",

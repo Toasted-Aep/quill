@@ -40,6 +40,36 @@ public sealed class StrokeBitmapCache : IDisposable
         _maxBytes = Math.Max(4L * 1024 * 1024, maxBytes);
     }
 
+    private float _displayScale = 1f;
+
+    /// <summary>The thin writing pens among the stamped ones: Ballpoint, which used to be a clean line, and the two
+    /// mechanical pencils. Made at the page's size and enlarged by a sharp screen they would look out of focus beside
+    /// the pens drawn as lines, so they are made at the screen's size (CONCEPTS-REF 75).</summary>
+    internal static bool IsFine(PenType pen) => pen is PenType.Ballpoint or PenType.Pencil1 or PenType.Pencil2;
+
+    /// <summary>Screen pixels per page unit at 100% zoom, for the pens of <see cref="IsFine"/>.</summary>
+    public float DisplayScale
+    {
+        get => _displayScale;
+        set
+        {
+            float v = float.IsFinite(value) ? Math.Clamp(value, 1f, 3f) : 1f;
+            if (Math.Abs(v - _displayScale) < 0.01f) return;
+            _displayScale = v;
+            Clear();
+        }
+    }
+
+    private const double SharpMaxPixels = 1.5e6;
+
+    /// <summary>How much finer than the zoom a stroke is baked. A long line stays at the plain size, so that a few
+    /// of them cannot fill the cache.</summary>
+    private float SharpFactor(PenType pen, double pixels)
+    {
+        if (_displayScale <= 1f || !IsFine(pen)) return 1f;
+        return (float)Math.Clamp(Math.Sqrt(SharpMaxPixels / Math.Max(1.0, pixels)), 1.0, _displayScale);
+    }
+
     public long MaxBytes => _maxBytes;
     public long CurrentBytes { get; private set; }
     public int EntryCount => _map.Count;
@@ -335,7 +365,7 @@ public sealed class StrokeBitmapCache : IDisposable
         double rawWh = Math.Max(2.0, (by1 - by0) + pad * 2.0);
 
         int maxSide = Math.Min(MaxBitmapSidePx, (int)rc.Device.MaximumBitmapSizeInPixels);
-        float scale = reqZoom;
+        float scale = reqZoom * SharpFactor(s.Pen, rawWw * rawWh * reqZoom * reqZoom);
         if (rawWw * scale > maxSide - 2 || rawWh * scale > maxSide - 2)
         {
             float f = (float)Math.Min((maxSide - 2) / (rawWw * scale), (maxSide - 2) / (rawWh * scale));
@@ -504,6 +534,9 @@ public sealed class WetStampBuffer : IDisposable
     /// <summary>Tiles of these looks hold an inverted mask (white = no ink) that is coloured in once, into Band0.</summary>
     private bool MaskTiles => _activeLook is WatercolorLook or MarkerLook;
 
+    /// <summary>As <see cref="StrokeBitmapCache.DisplayScale"/>, so that a fine pen is as sharp live as saved.</summary>
+    public float DisplayScale { get; set; } = 1f;
+
     public int StampedPoints => _stampedPoints;
     public int ActiveTileCount => _tiles.Count;
     public float BakeScale => _bakeScale;
@@ -544,7 +577,8 @@ public sealed class WetStampBuffer : IDisposable
             _activeLook = resolvedLook;
             _activeGrain = resolvedLook is not WatercolorLook && resolvedLook?.Grain is { Mask: true } g ? g : null;
             _activeStraightTint = resolvedLook?.StraightTint ?? false;
-            _bakeScale = float.IsFinite(viewZoom) && viewZoom > 0f ? Math.Clamp(viewZoom, 0.5f, 4f) : 1f;
+            float screen = StrokeBitmapCache.IsFine(wetStroke.Pen) && float.IsFinite(DisplayScale) ? Math.Clamp(DisplayScale, 1f, 3f) : 1f;
+            _bakeScale = float.IsFinite(viewZoom) && viewZoom > 0f ? Math.Clamp(viewZoom * screen, 0.5f, 4f) : 1f;
             _originWorld = new Vector2(
                 MathF.Floor(pts[0].X * _bakeScale) / _bakeScale,
                 MathF.Floor(pts[0].Y * _bakeScale) / _bakeScale);

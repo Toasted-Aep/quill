@@ -146,6 +146,8 @@ public static class StampRenderer
             _ => 1.0f
         };
         look ??= PenLooks.Default(s.Pen);
+        // Every drop is a thing of its own: at another spacing they would all land somewhere else.
+        if (look is SpatterLook) qMul = 1f;
         if (look != null && look.Pen == s.Pen)
             return Math.Max(look.SpacingMin, sz * look.SpacingFactor * qMul);
         return Math.Max(0.6f, sz * 0.16f * qMul);
@@ -743,7 +745,7 @@ public static class StampRenderer
         List<SpriteCmd> dest)
     {
         var rng = new StampRng(strokeSeed, stampIndex);
-        if (s.Pen >= PenType.SpeedPen)
+        if (s.Pen is >= PenType.SpeedPen or PenType.Ballpoint)
         {
             // The pens of CONCEPTS-REF 75 share the older pens' recipes, so the look says which one draws.
             switch (look)
@@ -766,7 +768,7 @@ public static class StampRenderer
                     break;
                 case SpatterLook spatter:
                     EmitSpatterStamp(spatter, s.Size, worldPos, offset, pr, stampIndex,
-                        ref rng, rNorm, gNorm, bNorm, op, quality, dest);
+                        ref rng, rNorm, gNorm, bNorm, op, dest);
                     break;
             }
             return;
@@ -1235,13 +1237,10 @@ public static class StampRenderer
         float gNorm,
         float bNorm,
         float op,
-        PenQualityLevel quality,
         List<SpriteCmd> dest)
     {
-        // Every drop is there at every quality: leaving some out would move the picture, not coarsen it. The
-        // spacing alone changes, so the count per stamp makes up for it.
-        float qMul = quality switch { PenQualityLevel.Fast => 1.32f, PenQualityLevel.High => 0.85f, _ => 1f };
-        float expected = (L.Drops + L.DropsPress * pr) * qMul;
+        // The same drops at every quality (StampSpacing keeps their places too): others would be another picture.
+        float expected = L.Drops + L.DropsPress * pr;
         int drops = (int)expected;
         if (rng.NextFloat() < expected - drops) drops++;
         float reach = Math.Max(L.RadMin, size * (L.RadBase + L.RadPress * pr));

@@ -104,6 +104,8 @@ if (mode == "--tint-test")
     return 0;
 }
 
+if (mode == "--apply3-check" || mode == "--check3") return Apply3Check.Run(device, args);
+
 if (mode == "--apply-check")
 {
     return ApplyCheck.Run(device, ProjectDir());

@@ -4,6 +4,7 @@ using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI;
 using Quill.Models;
+using Quill.Services;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -184,7 +185,7 @@ public static class ShapePens
                 Vector2 a = P(pts[i - 1]), b = P(pts[i]);
                 float w1 = W(i);
                 // Where the width changes fast, more and shorter pieces keep the edge smooth.
-                int cuts = Math.Clamp((int)MathF.Ceiling(MathF.Abs(w1 - w0) / 0.3f), 1, 12);
+                int cuts = Math.Clamp((int)MathF.Ceiling(MathF.Abs(w1 - w0) / 0.5f), 1, 12);
                 for (int k = 0; k < cuts; k++)
                 {
                     float t0 = k / (float)cuts, t1 = (k + 1) / (float)cuts;
@@ -232,6 +233,73 @@ public static class ShapePens
         }
         // A piece left over from erasing can be shorter than a gap. It still has to be there to be seen and removed.
         if (emitted == 0) yield return new Piece(P(pts[0]), P(pts[0]), width);
+    }
+
+    // ------------------------------------------------- outlines and vector files
+
+    private static readonly CanvasStrokeStyle DotOutline = OutlineOf(AppPenLooks.Dotted);
+    private static readonly CanvasStrokeStyle DashOutline = OutlineOf(AppPenLooks.Dashed);
+
+    private static CanvasStrokeStyle OutlineOf(LineLook L) => new()
+    {
+        // In line widths, as the strokes' own dots and dashes are.
+        CustomDashStyle = new[] { L.Kind == LineKind.Dots ? 0f : L.On, L.Off },
+        DashCap = CanvasCapStyle.Round, StartCap = CanvasCapStyle.Round, EndCap = CanvasCapStyle.Round,
+        LineJoin = CanvasLineJoin.Round,
+    };
+
+    /// <summary>How a shape's outline is broken up by this pen; null for a pen that draws it whole.</summary>
+    public static CanvasStrokeStyle? OutlineStyle(PenType pen) => pen switch
+    {
+        PenType.Dotted => DotOutline,
+        PenType.Dashed => DashOutline,
+        _ => null
+    };
+
+    /// <summary>A shape's outline as this pen breaks it up, for a vector file.</summary>
+    public static IEnumerable<List<(float X, float Y)>> BreakOutline(List<(float X, float Y)> pts, bool closed, PenType pen, float width)
+    {
+        if (PenLooks.Default(pen) is not LineLook { Kind: not LineKind.Ribbon } L) { yield return pts; yield break; }
+        var s = new PenStroke { Pen = pen, Size = width / Math.Max(1e-3f, L.Law.Width(1f, 0.5f)) };
+        foreach (var p in pts) s.Points.Add(new StrokePoint(p.X, p.Y, 0.5f));
+        if (closed && pts.Count > 0) s.Points.Add(new StrokePoint(pts[0].X, pts[0].Y, 0.5f));
+        foreach (var path in ExportPaths(s, L, 1f)) yield return path.Points;
+    }
+
+    /// <summary>A line pen's stroke for PDF, SVG and HTML: clean vector lines, sharp at any size. Neighbouring
+    /// pieces of nearly the same width become one path.</summary>
+    public static List<PdfVectorPath> ExportPaths(PenStroke s, LineLook L, float alpha)
+    {
+        var paths = new List<PdfVectorPath>();
+        List<(float X, float Y)>? run = null;
+        float lo = 0f, hi = 0f;
+        Vector2 last = default;
+        void Close()
+        {
+            if (run != null) paths.Add(new PdfVectorPath(run, s.Color, (lo + hi) * 0.5f, false, alpha));
+            run = null;
+        }
+        foreach (var p in Pieces(s, s.Points.Count, L))
+        {
+            if (p.A == p.B)
+            {
+                Close();
+                // A line of no length with round ends is a dot, but some readers leave it out.
+                paths.Add(new PdfVectorPath(new List<(float X, float Y)> { (p.A.X - 0.01f, p.A.Y), (p.A.X + 0.01f, p.A.Y) }, s.Color, p.Width, false, alpha));
+                continue;
+            }
+            float nlo = Math.Min(lo, p.Width), nhi = Math.Max(hi, p.Width);
+            if (run == null || p.A != last || nhi - nlo > Math.Max(0.12f, nlo * 0.06f))
+            {
+                Close();
+                run = new List<(float X, float Y)> { (p.A.X, p.A.Y) };
+                nlo = nhi = p.Width;
+            }
+            run.Add((p.B.X, p.B.Y));
+            (lo, hi, last) = (nlo, nhi, p.B);
+        }
+        Close();
+        return paths;
     }
 
     // --------------------------------------------------------------- patterns

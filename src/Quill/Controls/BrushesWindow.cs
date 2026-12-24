@@ -37,10 +37,15 @@ namespace Quill.Controls;
 /// read <c>Pen · Fountain · Dynamic Pen · Fixed Width</c> and its tool row reads
 /// <c>Selection · Nudge · Slice · Hard Mask</c>. Those are Concepts' brushes.
 /// What §4 fixes is the LAYOUT and the TYPOGRAPHY; the content is Quill's own
-/// <see cref="PenType"/> — all nineteen non-oil brush members — and Quill's own tools, whose
+/// <see cref="PenType"/> — every member but Oil — and Quill's own tools, whose
 /// eraser styles happen to line up with the reference's tool row almost exactly.
-/// Each Basics cell's silhouette is likewise the real mark that brush leaves,
+/// Each cell's silhouette is likewise the real mark that brush leaves,
 /// rendered at 40 DIP by the real renderer rather than hand-authored.</para>
+///
+/// <para><b>75: the brushes stand in groups.</b> With thirty-three of them the one
+/// long strip §4 shows became a hunt, so <see cref="PenGroups"/> puts them by kind
+/// in a grid that follows the window's width, and the preview strip stays in place
+/// above it: choosing from the last group still shows what was chosen.</para>
 ///
 /// <para><b>Selecting a brush actually selects it.</b> Every cell routes through
 /// <c>Host.ApplyPreset</c> / <c>Host.SelectTool</c> — the very delegates
@@ -50,17 +55,16 @@ namespace Quill.Controls;
 /// panel back in step when the selection is made somewhere else.</para>
 ///
 /// <para><b>What this is NOT.</b> It is the shell and the wiring for a pen
-/// library, not a set of new brush engines. Every cell here drives one of the
-/// nineteen brush engines Quill already has. Adding a genuinely new brush — a Krita
-/// bristle, a Fresco oil, a Concepts Dynamic Pen — is renderer work in
-/// InkSurface plus a parameter model PenPreset does not have yet, and the
-/// Subscribed band says so on the surface rather than listing packs that cannot
-/// be installed.</para>
+/// library, not a set of new brush engines. Every cell here drives a brush the
+/// page's own engine draws; a new one is a look in PenLooks or AppPenLooks, and the
+/// Subscribed band says on the surface that other apps' brush files cannot be
+/// installed.</para>
 /// </summary>
 public sealed class BrushesWindow
 {
     // ---- §4 geometry -----------------------------------------------------
     private const double PreviewH = 205;   // §4 item 2: "~205 DIP tall"
+    private const double PreviewMinH = 72; // 75: in a very low window the strip gives way to the brushes
     private const double CheckSq = 8;      // §8's transparency checkerboard
     private const double BandH = 30;       // §4 items 3 and 6: the 30 DIP bands
     private const double CellMark = 40;    // §4 item 4: "silhouette ~40 DIP"
@@ -71,7 +75,7 @@ public sealed class BrushesWindow
     // §4's type, all of it through T() so §10.5 item 22's developer scale
     // reaches this panel as well as Settings.
     private const double BandSize = 30;    // "My Brushes" / "Subscribed"
-    private const double GroupSize = 16;   // "Basics" / "Tools"
+    private const double GroupSize = 16;   // "Writing" / "Tools"
     private const double CellNameSize = 13;
     private const double PackNameSize = 17;
     private const double PackDescSize = 14;
@@ -172,6 +176,9 @@ public sealed class BrushesWindow
     // the panel showing "could not be built" the first time anything refreshed it.
     private Image _preview = NewPreviewImage();
     private Border _previewHost = new() { Height = PreviewH };
+    private double _previewH = PreviewH;
+    private FrameworkElement? _bannerPinned, _bannerInBody;   // the same words in two places, one of them shown
+    private FrameworkElement? _currentCell;
 
     private static Image NewPreviewImage() => new()
     {
@@ -181,7 +188,7 @@ public sealed class BrushesWindow
         VerticalAlignment = VerticalAlignment.Top,
     };
 
-    /// <summary>Rendered 40 DIP marks, keyed by pen type and ink. Nineteen live
+    /// <summary>Rendered 40 DIP marks, keyed by pen type and ink. Thirty-three live
     /// renders on every rebuild would be the same defect §10.5 item 20 names in
     /// Settings, so they are made once and kept until the ink moves.</summary>
     private readonly Dictionary<string, ImageSource> _marks = new();
@@ -222,7 +229,7 @@ public sealed class BrushesWindow
         _win.ContentPadding = new Thickness(0);
         _win.InfoRequested = () => _h.Status(
             "The strip at the top is the selected brush drawn live by the page's own renderer. " +
-            "Basics picks the brush; Tools picks what a drag does instead of marking.");
+            "The groups below it pick the brush; Tools picks what a drag does instead of marking.");
 
         // 11.3 item 25: a Colors tab BESIDE Brushes, in this same window. The
         // tab row appears on its own now that there are two of them -
@@ -234,6 +241,7 @@ public sealed class BrushesWindow
             ("Colors", BuildColors),
         });
 
+        _win.Resized = FitPreview;
         PageTheme.Changed += () => { if (IsOpen) { _marks.Clear(); Refresh(); } };
         // Closing the panel by any route — the header X, Hide(), a dismissal —
         // abandons the aim. A stale target would otherwise reappear the next
@@ -259,7 +267,9 @@ public sealed class BrushesWindow
         HookPagePress();
         _win.Show();
         Rebuild(preserveScroll: false);
+        FitPreview();
         DrawPreview();
+        if (_currentCell != null) _win.OpenAt(_currentCell);
     }
 
     /// <summary>Rebuild the body, and <b>only ever after the window is up.</b>
@@ -299,10 +309,12 @@ public sealed class BrushesWindow
         _target = target;
         // Show first, THEN rebuild - see Rebuild. Scroll is kept only when the
         // panel was already up, which is 11.25 item 3's "the existing panel
-        // stays where it is"; a fresh open starts at the top as it always did.
+        // stays where it is"; a fresh open shows the brush the slot holds.
         if (!open) _win.Show();
         Rebuild(preserveScroll: open);
+        FitPreview();
         DrawPreview();
+        if (!open && _currentCell != null) _win.OpenAt(_currentCell);
     }
 
     /// <summary>11.3 item 25: open this panel on its <c>Colors</c> tab. The
@@ -408,14 +420,16 @@ public sealed class BrushesWindow
     // =======================================================================
     private FrameworkElement BuildBody()
     {
+        // 75: the strip, and what the library is aimed at, stay in place; the rest scrolls under them.
+        var head = new StackPanel { Background = B(PanelFill) };
         var root = new StackPanel { Background = B(PanelFill) };
 
         // 2. the live preview strip
         _preview = NewPreviewImage();
+        _preview.Height = _previewH;
         _previewHost = new Border
         {
-            Height = PreviewH,
-            MinHeight = PreviewH,
+            Height = _previewH,
             Child = _preview,
             // A Border with a radius clips its child, which keeps the sample off
             // the window's own rounded top corners.
@@ -429,34 +443,48 @@ public sealed class BrushesWindow
         {
             if (Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 1) DrawPreview();
         };
-        root.Children.Add(_previewHost);
-        root.Children.Add(Hairline());
+        head.Children.Add(_previewHost);
+        head.Children.Add(Hairline());
 
         // 11.24 item 1: when the library is aimed at a slot it has to SAY so,
-        // directly under the strip it is changing the meaning of.
-        if (_target is { } tgt) root.Children.Add(TargetBanner(tgt));
+        // directly under the strip it is changing the meaning of. In a window
+        // too low for that it is the first thing of the scrolling part instead.
+        _bannerPinned = _bannerInBody = null;
+        if (_target is { } tgt)
+        {
+            head.Children.Add(_bannerPinned = TargetBanner(tgt));
+            root.Children.Add(_bannerInBody = TargetBanner(tgt));
+        }
 
         // 3. My Brushes
         root.Children.Add(Band("My Brushes"));
-
-        // 4. Basics — every PenType Quill has
-        root.Children.Add(Group("Basics"));
-        var basics = Strip();
-        foreach (var t in BrushOrder) basics.Children.Add(BrushCell(t));
-        root.Children.Add(Inset(StripScroll.Horizontal(basics)));
 
         // 5. Tools. 11.25 item 1: brushes and TOOLS travel together, so that
         // one right-click reaches either - every dial sector supplies PickTool
         // and therefore always shows this row. It is left out only for the pen
         // row, whose cells ARE presets and cannot store Slice; offering it
-        // there would be a control that does nothing.
-        if (_target == null || _target.PickTool != null)
+        // there would be a control that does nothing. 75: aimed at a slot it
+        // comes first, or it would be five groups of brushes away.
+        void AddTools()
         {
             root.Children.Add(Group("Tools"));
             var tools = Strip();
             foreach (var t in ToolCells) tools.Children.Add(ToolCell(t));
             root.Children.Add(Inset(StripScroll.Horizontal(tools)));
         }
+        if (_target?.PickTool != null) AddTools();
+
+        // 4. The brushes, by kind
+        _currentCell = null;
+        foreach (var g in PenGroups.All)
+        {
+            root.Children.Add(Group(Loc.T(g.Key)));
+            var grid = new CellGrid { Margin = new Thickness(Pad, 0, Pad, 0) };
+            foreach (var t in g.Pens) grid.Children.Add(BrushCell(t));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(grid, g.Key);
+            root.Children.Add(grid);
+        }
+        if (_target == null) AddTools();
 
         root.Children.Add(Spacer(14));
         root.Children.Add(Hairline());
@@ -466,7 +494,54 @@ public sealed class BrushesWindow
         foreach (var p in Packs) root.Children.Add(PackRow(p));
         root.Children.Add(Spacer(18));
 
-        return root;
+        FitPreview();
+        return new FloatingWindow.PinnedTab { Head = head, Body = root };
+    }
+
+    /// <summary>75: the strip is §4's 205 DIP wherever there is room for it, and never takes more than about a
+    /// third of a low window, so that at the smallest size a row of brushes is still in reach.</summary>
+    private void FitPreview()
+    {
+        double room = _win.ContentRoom;
+        double h = Math.Clamp(Math.Round(room * 0.36), PreviewMinH, PreviewH);
+        bool pin = room >= 480;
+        if (_bannerPinned != null) _bannerPinned.Visibility = pin ? Visibility.Visible : Visibility.Collapsed;
+        if (_bannerInBody != null) _bannerInBody.Visibility = pin ? Visibility.Collapsed : Visibility.Visible;
+        if (Math.Abs(h - _previewH) < 0.5 && Math.Abs(_previewHost.Height - h) < 0.5) return;
+        _previewH = h;
+        _previewHost.Height = h;
+        _preview.Height = h;
+        if (IsOpen) DrawPreview();
+    }
+
+    /// <summary>Cells of one width in as many columns as the window has room for, spread over all of it.</summary>
+    private sealed class CellGrid : Panel
+    {
+        private int _cols = 1;
+        private double _cell, _row;
+
+        protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size room)
+        {
+            double w = double.IsFinite(room.Width) ? room.Width : CellW * 4 + CellGap * 3;
+            _cols = Math.Max(1, (int)((w + CellGap) / (CellW + CellGap)));
+            _cell = Math.Max(1, (w - CellGap * (_cols - 1)) / _cols);
+            _row = 0;
+            foreach (var c in Children)
+            {
+                c.Measure(new Windows.Foundation.Size(_cell, double.PositiveInfinity));
+                _row = Math.Max(_row, c.DesiredSize.Height);
+            }
+            int rows = (Children.Count + _cols - 1) / _cols;
+            return new Windows.Foundation.Size(w, Math.Max(0, rows * (_row + CellGap) - CellGap));
+        }
+
+        protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size size)
+        {
+            for (int i = 0; i < Children.Count; i++)
+                Children[i].Arrange(new Windows.Foundation.Rect(
+                    i % _cols * (_cell + CellGap), i / _cols * (_row + CellGap), _cell, _row));
+            return size;
+        }
     }
 
     /// <summary>The targeting banner (11.24 item 1). It carries the slot's name
@@ -561,7 +636,7 @@ public sealed class BrushesWindow
         try
         {
             float w = (float)Math.Max(64, _previewHost.ActualWidth > 1 ? _previewHost.ActualWidth : 432);
-            float hgt = (float)PreviewH;
+            float hgt = (float)_previewH;
             var dev = CanvasDevice.GetSharedDevice();
             float dpi = 96f;
             try { if (_previewHost.XamlRoot is { } r) dpi = (float)(96 * r.RasterizationScale); } catch { }
@@ -704,22 +779,8 @@ public sealed class BrushesWindow
     }
 
     // =======================================================================
-    // Basics — Quill's nineteen brushes (§4 item 4)
+    // The brushes (§4 item 4; grouped by PenGroups, 75)
     // =======================================================================
-    /// <summary>Every <see cref="PenType"/> member, ordered as a pen tray rather
-    /// than as a declaration: the everyday marks first, the wet and dry media
-    /// after them. Adding a member to the enum without adding it here is a
-    /// compile-time nothing, so <see cref="BrushCell"/> is driven off this array
-    /// and a debug check keeps the two the same length.</summary>
-    private static readonly PenType[] BrushOrder =
-    {
-        PenType.Standard, PenType.Ballpoint, PenType.Rollerball, PenType.Gel,
-        PenType.Monoline, PenType.Fountain, PenType.Calligraphy, PenType.FeltTip,
-        PenType.Marker, PenType.Marker1, PenType.Marker2, PenType.Marker3,
-        PenType.Highlighter, PenType.Brush, PenType.Watercolor,
-        PenType.Pencil, PenType.Charcoal, PenType.Crayon, PenType.Airbrush,
-    };
-
     /// <summary>Display names, using localized strings for the new pens and
     /// established labels for the classic brushes.</summary>
     private static string NameOf(PenType t) => t switch
@@ -732,7 +793,25 @@ public sealed class BrushesWindow
         PenType.Marker1 => Helpers.Loc.T("Pen.Marker1"),
         PenType.Marker2 => Helpers.Loc.T("Pen.Marker2"),
         PenType.Marker3 => Helpers.Loc.T("Pen.Marker3"),
+        >= PenType.SpeedPen and <= PenType.Halftone => Helpers.Loc.T("Pen." + t),
         _ => t.ToString(),
+    };
+
+    /// <summary>What sets a pen apart, for those whose name does not say it.</summary>
+    private static string? HintOf(PenType t) => t switch
+    {
+        PenType.SpeedPen => "Wide when you go slowly, thin when you go fast.",
+        PenType.FlowPen => "Thin when you go slowly, wide when you go fast.",
+        PenType.DipPen => "Ends in a point and swells when you press.",
+        PenType.Dotted => "A line of round dots.",
+        PenType.Dashed => "A line of dashes.",
+        PenType.Hatch => "Uncovers slanted lines that stay in step across strokes.",
+        PenType.Halftone => "Uncovers a dot pattern that stays in step across strokes.",
+        PenType.Pencil1 => "A mechanical pencil: one thin width, darker when you press.",
+        PenType.Pencil2 => "A softer mechanical pencil with more of the paper in it.",
+        PenType.GraphiteStick => "The side of a graphite stick, for broad shading.",
+        PenType.Spatter => "Drops of very different sizes.",
+        _ => null
     };
 
     private FrameworkElement BrushCell(PenType type)
@@ -743,12 +822,14 @@ public sealed class BrushesWindow
         // would light the wrong cell.
         bool on = _target != null ? pen?.Pen == type : _h.ToolTag() == "Pen" && pen?.Pen == type;
         var mark = MarkFor(type, on ? Ink : PageTheme.WithAlpha(Ink, 0xC8));
-        var cell = Cell(mark, NameOf(type), on, () => ChooseBrush(type));
+        var cell = Cell(mark, NameOf(type), on, () => ChooseBrush(type), fill: true);
+        if (pen?.Pen == type) _currentCell = cell;
         ToolTipService.SetToolTip(cell, _target is { } t
             ? (on ? $"{NameOf(type)} — what {t.Label} holds now."
+                  : HintOf(type) is { } what ? $"{what} Put it in {t.Label}."
                   : $"Put the {NameOf(type).ToLowerInvariant()} in {t.Label}.")
             : on ? $"{NameOf(type)} — the brush the sample above is drawn with."
-                 : $"Draw with the {NameOf(type).ToLowerInvariant()}.");
+                 : HintOf(type) ?? $"Draw with the {NameOf(type).ToLowerInvariant()}.");
         return cell;
     }
 
@@ -800,7 +881,17 @@ public sealed class BrushesWindow
                 {
                     Pen = type,
                     Color = ColorUtil.ToHex(ink),
-                    Size = 3.4f,
+                    // the broad ones a little larger, or their texture would not show in 40 DIP
+                    Size = type switch
+                    {
+                        PenType.Hatch or PenType.Halftone or PenType.DryBrush => 6f,
+                        PenType.GraphiteStick => 5.5f,
+                        PenType.Chalk or PenType.OilPastel => 4.6f,
+                        PenType.Spatter => 4.4f,
+                        PenType.Dashed => 2.2f,
+                        PenType.Dotted => 3f,
+                        _ => 3.4f
+                    },
                     Sens = 1f,
                     Rv = rv,
                     Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
@@ -844,7 +935,7 @@ public sealed class BrushesWindow
                 Name = NameOf(type),
                 Pen = type,
                 Color = active?.Color ?? "#141413",
-                Size = active?.Size ?? 3.5f,
+                Size = PenGroups.FirstSize(type, active?.Size ?? 3.5f),
                 Opacity = active?.Opacity ?? 1f,
                 Sens = active?.Sens ?? 1f,
             };
@@ -972,8 +1063,8 @@ public sealed class BrushesWindow
             "The brush engines above, built into the app and always available.", true),
         new("Pressure & Tilt",
             "Per-pen pressure curves and stabiliser, edited from the dial or the pen editor.", true),
-        new("Krita, Fresco and Concepts brushes",
-            "Not installed. These need brush engines and a per-brush parameter model Quill has not got yet — no pack format, no store, and nothing here pretends otherwise.", false),
+        new("After Concepts, Krita and Fresco",
+            "Speed Pen, Dip Pen, Chalk, Hatch and ten more, made in Quill's own engine after a study of those apps. They are in the groups above. The apps' own brush files cannot be installed.", true),
     };
 
     private FrameworkElement PackRow(PackDef p)
@@ -1071,13 +1162,14 @@ public sealed class BrushesWindow
     /// <summary>One cell: the silhouette over its name. §4 gives no selected
     /// state for a cell, so it takes the pen row's (§2): a 2 DIP OnSurface rule
     /// under the mark, which reads without tinting the mark itself.</summary>
-    private FrameworkElement Cell(FrameworkElement mark, string name, bool selected, Action tap)
+    /// <param name="fill">True in the grid, which gives every cell its width; a strip's cells are all 74 DIP.</param>
+    private FrameworkElement Cell(FrameworkElement mark, string name, bool selected, Action tap, bool fill = false)
     {
         mark.HorizontalAlignment = HorizontalAlignment.Center;
 
         var stack = new StackPanel
         {
-            Width = CellW,
+            Width = fill ? double.NaN : CellW,
             Background = B(Colors.Transparent),
         };
         stack.Children.Add(mark);
@@ -1105,7 +1197,9 @@ public sealed class BrushesWindow
         // A bare Button: keyboard focus, an invoke pattern and an accessible name,
         // and it cannot be fired by a sideways drag because the strip's scroller
         // takes the pointer capture before any Click is raised.
-        return StripScroll.Bare(stack, name, tap);
+        var cell = StripScroll.Bare(stack, name, tap);
+        if (fill) cell.HorizontalAlignment = HorizontalAlignment.Stretch;
+        return cell;
     }
 
     private static FrameworkElement Hairline() => new Border { Height = 1, Background = B(Line) };

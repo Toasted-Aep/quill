@@ -31,7 +31,9 @@
     <Compile Include="SheetBuilder.cs" />
     <Compile Include="Sheet2Builder.cs" />
     <Compile Include="Sheet3Builder.cs" />
+    <Compile Include="Sheet3Looks.cs" />
     <Compile Include="Apply2Check.cs" />
+    <Compile Include="Apply3Check.cs" />
     <Compile Include="Shim.cs" />
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />

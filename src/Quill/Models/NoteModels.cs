@@ -54,15 +54,15 @@ public enum PenType
     DipPen = 106,          // hairline to bold with pressure, pointed ends
     Dotted = 107,
     Dashed = 108,
-    FinePencil = 109,      // mechanical pencil
-    GraphiteStick = 110,
-    Chalk = 111,
-    OilPastel = 112,
-    DryBrush = 113,
-    Spatter = 114,
-    Hatch = 115,
-    Halftone = 116,
-    BallpointSkip = 117    // a ballpoint that fades and skips
+    Pencil1 = 109,         // mechanical pencil, hard lead
+    Pencil2 = 110,         // the same, softer lead
+    GraphiteStick = 111,
+    Chalk = 112,
+    OilPastel = 113,
+    DryBrush = 114,
+    Spatter = 115,
+    Hatch = 116,
+    Halftone = 117
 }
 
 /// <summary>Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision
@@ -89,7 +89,7 @@ public static class PenRenderVersion
         pen is PenType.Pencil or PenType.Charcoal or PenType.Airbrush
             or PenType.Crayon or PenType.Watercolor or PenType.Brush
             or PenType.Marker1 or PenType.Marker2 or PenType.Marker3
-            or (>= PenType.SpeedPen and <= PenType.BallpointSkip);
+            or PenType.Ballpoint or (>= PenType.SpeedPen and <= PenType.Halftone);
 
     /// <summary>New pens drawn as clean lines and shapes, not stamps: always drawn straight onto the page, so
     /// they are as sharp as the Standard pen at any zoom (CONCEPTS-REF 75).</summary>
@@ -109,7 +109,7 @@ public static class PenRenderVersion
 
     public static LineLaw? LineLawOf(PenType pen) => pen switch
     {
-        PenType.SpeedPen => new LineLaw(0.35f, 1.35f, 1f, 0.45f),
+        PenType.SpeedPen => new LineLaw(0.10f, 1.80f, 1.2f, 0.35f),
         PenType.FlowPen => new LineLaw(0.45f, 1.70f, 1f, 0.45f),
         PenType.DipPen => new LineLaw(0.10f, 1.90f, 1.45f, 0.35f),
         PenType.Dotted => new LineLaw(1f, 1f, 1f, 0.8f),
@@ -246,11 +246,11 @@ public static class PenRenderVersion
         if (LineLawOf(s.Pen) is { } law) return Math.Max(0.6f, law.Width(s.Size, pMax));
         return s.Pen switch
         {
-            PenType.FinePencil or PenType.BallpointSkip => Math.Max(0.6f, s.Size * (0.50f + 0.30f * pMax)),
+            PenType.Pencil1 or PenType.Pencil2 or PenType.Ballpoint => Math.Max(0.6f, s.Size * (0.50f + 0.30f * pMax)),
             PenType.GraphiteStick => Math.Max(1.5f, s.Size * (1.70f + 0.90f * pMax)),
-            PenType.Chalk => Math.Max(1.5f, s.Size * (1.55f + 0.75f * pMax)),
+            PenType.Chalk => Math.Max(1.5f, s.Size * (0.95f + 0.75f * pMax)),
             PenType.OilPastel => Math.Max(1.2f, s.Size * (1.00f + 1.05f * pMax)),
-            PenType.DryBrush => Math.Max(0.8f, s.Size * (0.45f + 2.05f * MathF.Pow(pMax, 1.4f))),
+            PenType.DryBrush => Math.Max(0.8f, s.Size * (0.25f + 2.15f * MathF.Pow(pMax, 1.4f))),
             PenType.Spatter => Math.Max(2f, s.Size * (2.6f + 2.4f * pMax)),
             PenType.Pencil => Math.Max(0.6f, s.Size * (0.58f + 0.92f * pMax)),
             PenType.Charcoal => Math.Max(1.0f, s.Size * (1.15f + 1.95f * pMax)),

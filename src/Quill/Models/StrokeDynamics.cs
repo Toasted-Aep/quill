@@ -99,6 +99,55 @@ public static class StrokeDynamics
         return first;
     }
 
+    /// <summary>Follows one stroke from pen down to pen up for the page: which pressure to keep for every point,
+    /// and what the hand itself did. Pens that simply follow the hand pass through unchanged.</summary>
+    public sealed class Shaper
+    {
+        private readonly List<float> _hand = new();
+        private SpeedMeter _meter;
+        private PenType _pen;
+
+        /// <summary>Pen down. <paramref name="resumed"/> is what the hand did in a stroke that is picked up again.</summary>
+        public float Begin(PenType pen, float x, float y, float pressure, ulong micros, IReadOnlyList<float>? resumed = null)
+        {
+            _pen = pen;
+            _hand.Clear();
+            if (resumed != null) _hand.AddRange(resumed);
+            _hand.Add(pressure);
+            _meter.Start(x, y, micros);
+            return FollowsSpeed(pen) ? PressureAt(pen, HalfSpeed) : pressure;
+        }
+
+        /// <summary>The pressure to keep for a new point.</summary>
+        public float Next(float x, float y, float pressure, ulong micros, float zoom)
+        {
+            _hand.Add(pressure);
+            return FollowsSpeed(_pen) ? _meter.Next(_pen, x, y, micros, zoom) : pressure;
+        }
+
+        /// <summary>Brings the live stroke's ends to a point.</summary>
+        /// <returns>The first point that changed, or the number of points if none did.</returns>
+        public int Shape(List<StrokePoint> pts, float size) =>
+            HasPointedEnds(_pen) ? ApplyPoints(pts, _hand, size) : pts.Count;
+
+        /// <summary>Gives the points the hand's own pressures back, before the stroke is tidied up at pen up.</summary>
+        public void Unshape(List<StrokePoint> pts)
+        {
+            if (!HasPointedEnds(_pen)) return;
+            for (int i = 0; i < pts.Count && i < _hand.Count; i++) pts[i].Pressure = _hand[i];
+        }
+
+        /// <summary>Pen up, after tidying: shapes the finished stroke.</summary>
+        /// <returns>What the hand did, for a stroke that is picked up again; null for pens that need no record.</returns>
+        public List<float>? Finish(List<StrokePoint> pts, float size)
+        {
+            if (!HasPointedEnds(_pen)) return null;
+            var hand = pts.ConvertAll(p => p.Pressure);
+            ApplyPoints(pts, hand, size);
+            return hand;
+        }
+    }
+
     private static float Gap(List<StrokePoint> pts, int i)
     {
         float dx = pts[i].X - pts[i - 1].X, dy = pts[i].Y - pts[i - 1].Y;
