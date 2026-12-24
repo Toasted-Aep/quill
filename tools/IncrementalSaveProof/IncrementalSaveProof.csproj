@@ -176,8 +176,8 @@
                 Find="InvalidatePage(pg);&#10;                        r.Add($&quot;{nb.Name}"
                 Replace="r.Add($&quot;{nb.Name}" />
     <MutateFile Condition="'$(Control)' == 'skip_takecommit_inval'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="page.AudioStartTicks = startTicks;&#10;        page.InvalidateSaveCache();"
-                Replace="page.AudioStartTicks = startTicks;" />
+                Find="        page.InvalidateSaveCache();&#10;        return new TakeCommitResult(TakeCommitKind.Committed"
+                Replace="        return new TakeCommitResult(TakeCommitKind.Committed" />
     <MutateFile Condition="'$(Control)' == 'skip_adoption_inval'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="page.AudioStartTicks = 0;&#10;                            page.InvalidateSaveCache();"
                 Replace="page.AudioStartTicks = 0;" />

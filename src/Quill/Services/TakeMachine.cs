@@ -69,6 +69,23 @@ public sealed class TakeHost
     public Func<Func<Task<PlatformStopResult>>, Task<PlatformStopResult>> RunOffUi { get; init; } = f => Task.Run(f);
     /// <summary>A take was decided by an ordinary stop (not at a shutdown).</summary>
     public Action<RecordingTake> Decided { get; init; } = _ => { };
+    /// <summary>The words of a string key (the window hands in Loc.T; the harness gets the English of <see cref="TakeWords"/>).</summary>
+    public Func<string, string> Word { get; init; } = TakeWords.English;
+}
+
+/// <summary>CONCEPTS-REF 77: the two lines the machine says when a recording goes on. The words shown are the .resw ones.</summary>
+public static class TakeWords
+{
+    public const string Continuing = "Status.RecordContinuing";
+    public const string Added = "Status.RecordAdded";
+    public static string English(string key) => key switch
+    {
+        Continuing => "Continuing this page's recording…",
+        Added => "Added {0} to this page's recording.",
+        _ => key,
+    };
+    /// <summary>A length as the recorder shows it: 0:07, 12:34, and with hours from one hour up (m:ss alone started again at 0:00).</summary>
+    public static string Clock(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t:mm\\:ss}" : t.ToString(@"m\:ss");
 }
 
 /// <summary>Round 5 (review major K62; orchestrator, no choice): ONE recording take, with the page, the file and the start tick it
@@ -416,8 +433,7 @@ public sealed class TakeMachine
                 takeHasContent: () => _host.HasContent(t.Path),
                 stillRecording: () => false,
                 stopProblem: () => _device.LastStopProblem,
-                pageRecording: () => t.Page.AudioFile is { } earlier && !string.IsNullOrWhiteSpace(earlier) && earlier != t.Path && _host.HasContent(earlier)
-                    ? System.IO.Path.GetFileName(earlier) : null,
+                pageRecording: () => TakeCommit.GoodRecording(t.Page, t.Path, _host.HasContent) is { } earlier ? System.IO.Path.GetFileName(earlier) : null,
                 markRecorderStopped: () => _device.MarkStoppedAtShutdown(),
                 forgetTake: () => { lock (_lock) DecideLeftLocked(t); },
                 timeoutMs: left,
@@ -506,9 +522,7 @@ public sealed class TakeMachine
         t.DeviceRunning = true;
         t.Phase = TakePhase.Recording;
         if (t.StopRequested) { BeginPlatformStopLocked(t); return; }   // STOP WINS: the second it caught is settled like any short recording
-        Say(t.Page.AudioFile != null && t.Path != t.Page.AudioFile
-            ? "Recording a new take… the existing recording is kept."
-            : "Recording started…");
+        Say(PageAudio.Of(t.Page).Any(p => p.File != t.Path) ? _host.Word(TakeWords.Continuing) : "Recording started…");
         RenderLocked();
     }
 
@@ -638,8 +652,8 @@ public sealed class TakeMachine
                 t.Outcome = TakeOutcome.Committed;
                 try { _host.Changed(); } catch { }
                 words = mic ? MicLostKept
-                    : done.Replaced
-                        ? $"New take saved ({duration.TotalSeconds:F0}s). The previous recording is kept at {System.IO.Path.GetFileName(done.Previous)}."
+                    : done.Continued
+                        ? string.Format(_host.Word(TakeWords.Added), TakeWords.Clock(duration))
                         : $"Recording saved ({duration.TotalSeconds:F0}s).";
                 break;
         }

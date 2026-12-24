@@ -319,9 +319,9 @@ public sealed partial class MainWindow : Window
         _audioPlayer.PlaybackEnded += () => DispatcherQueue.TryEnqueue(() =>
         {
             AudioPlayIcon.Glyph = "";   // back to the play icon
+            ResetAudioSlider();
             Surface.AudioPlayheadPosition = null;
             Surface.Refresh();
-            AudioSlider.Value = 0;
             AudioTimeText.Text = "0:00";
         });
         _audioPlayer.PositionChanged += pos => { DispatcherQueue.TryEnqueue(() => UpdateAudioPlayerPosition(pos)); };
@@ -13995,6 +13995,12 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // are written by Render alone.
     private int _audioSyncEpoch;
     private long? _playbackTicks;   // the page's recording's start tick, for the ink filter while it plays (0 = unknown = none)
+    // CONCEPTS-REF 77: a recording that was continued has several parts
+    private AudioTimeline? _audioTimeline;   // where the ink sits on them
+    private int _missingAudioParts;          // how many of them cannot be played now
+    private TimeSpan _recordFrom;            // how long the page's recording was when Record was pressed: the clock goes on from there
+
+    private static string AudioDir => System.IO.Path.Combine(LibraryStore.Dir, "audio");
 
     private async void SyncAudioPlaybackStateForCurrentPage()
     {
@@ -14015,13 +14021,17 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
         Surface.AudioPlayheadPosition = null;
         _playbackTicks = null;
+        _audioTimeline = null;
+        _missingAudioParts = 0;
         _rec.Refresh();
 
-        if (_curPage != null && !string.IsNullOrEmpty(_curPage.AudioFile) && System.IO.File.Exists(_curPage.AudioFile))
+        var parts = _curPage == null ? new List<AudioPart>() : PageAudio.Of(_curPage);
+        var files = parts.Select(p => PageAudio.Find(p, AudioDir)).ToList();
+        if (files.Any(f => f != null))
         {
             try
             {
-                await _audioPlayer.OpenAsync(_curPage.AudioFile);
+                var lengths = await _audioPlayer.OpenAsync(files.OfType<string>().ToList());
                 if (epoch != _audioSyncEpoch) return;
                 AudioPlayBtn.IsEnabled = true;
                 AudioSlider.IsEnabled = true;
@@ -14031,7 +14041,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                 // 0 = the start tick is unknown (a take re-attached at load, finding
                 // 11): no ink sync, which is NOT the same as ink synced to tick zero
                 // (every stroke would read as "in the future" and be hidden on playback).
-                _playbackTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;
+                (_audioTimeline, _missingAudioParts) = Quill.Services.AudioTimeline.Of(parts, files, lengths);
+                _playbackTicks = _audioTimeline?.FirstStartTicks;
                 _rec.Refresh();
             }
             catch (OperationCanceledException) { return; }
@@ -14054,13 +14065,21 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (_rec.Phase == TakePhase.Idle) AudioTimeText.Text = "0:00";
         }
         AudioPlayIcon.Glyph = "\uE768"; // Play icon
-        AudioSlider.Value = 0;
+        ResetAudioSlider();
         AudioSpeedBtn.Content = "1.0x";
+    }
+
+    /// <summary>The slider back to the start without its handler, which would put the playhead at 0:00 and so hide the page's ink.</summary>
+    private void ResetAudioSlider()
+    {
+        _updatingAudioSlider = true;
+        try { AudioSlider.Value = 0; }
+        finally { _updatingAudioSlider = false; }
     }
 
     private void UpdateAudioPlayerPosition(TimeSpan position)
     {
-        if (_updatingAudioSlider) return;
+        if (_updatingAudioSlider || _rec.Phase != TakePhase.Idle) return;   // a late tick must not hide the ink of a recording that has begun
         _updatingAudioSlider = true;
         try
         {
@@ -14069,7 +14088,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             {
                 AudioSlider.Value = (position.TotalSeconds / duration.TotalSeconds) * 100.0;
             }
-            AudioTimeText.Text = position.ToString(@"m\:ss");
+            AudioTimeText.Text = TakeWords.Clock(position);
 
             // Sync with InkSurface drawing!
             Surface.AudioPlayheadPosition = position;
@@ -14083,9 +14102,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private void SeekAudioToStroke(PenStroke stroke)
     {
-        if (_curPage == null || _curPage.AudioStartTicks == 0 || string.IsNullOrEmpty(_curPage.AudioFile)) return;
-        var pos = Quill.Services.AudioPlayer.StrokeTicksToAudioPosition(stroke.CreatedTicks, _curPage.AudioStartTicks);
-        _audioPlayer.SeekTo(pos);
+        if (_curPage == null || _audioTimeline == null || _rec.Phase != TakePhase.Idle) return;   // never sound into an open microphone
+        _audioPlayer.SeekTo(TimeSpan.FromTicks(Math.Max(0, _audioTimeline.OffsetOf(stroke.CreatedTicks))));
         if (!_audioPlayer.IsPlaying)
         {
             _audioPlayer.Play();
@@ -14096,10 +14114,18 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     /// <summary>The Record button, the dial's record cell and the Quill dropdown all land here. Round 8 (OWNER RULING 2026-11-10): the toggle's
     /// own state is IGNORED; the take state machine decides what a press means (Idle: begin; Starting or Recording: stop, and a stop pressed
     /// during a start wins; a stop already running: say so and begin nothing), and <see cref="RenderRecorder"/> sets the button from the
-    /// machine's state afterwards. A new take ALWAYS goes to a new file: the page's existing recording is never opened for writing.</summary>
+    /// machine's state afterwards. A new take ALWAYS goes to a new file: the page's existing recording is never opened for writing.
+    /// CONCEPTS-REF 77 (OWNER RULING 2026-11-25): on a page that has a recording the take continues it, and the clock goes on from its end.</summary>
     private async void AudioRecord_Click(object sender, RoutedEventArgs e)
     {
-        if (_rec.Phase == TakePhase.Idle) _audioPlayer.Pause();
+        if (_rec.Phase == TakePhase.Idle)
+        {
+            _recordFrom = _audioPlayer.IsOpen ? _audioPlayer.Duration : TimeSpan.Zero;
+            _audioPlayer.Pause();
+            Surface.AudioPlayheadPosition = null;   // paused in the middle, the playhead would hide the ink written from now on
+            AudioPlayIcon.Glyph = "\uE768"; // Play icon
+            ResetAudioSlider();
+        }
         try { await _rec.Press(_curPage); }
         catch (Exception ex) { ShowProblem($"Failed to start recording: {ex.Message}"); _rec.Refresh(); }
     }
@@ -14112,10 +14138,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             PathFor = (page, inUse) =>
             {
-                var dir = System.IO.Path.Combine(LibraryStore.Dir, "audio");
+                var dir = AudioDir;
                 Directory.CreateDirectory(dir);
-                return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);   // round 9: never a file an earlier take may still write to
+                // round 9: never a file an earlier take may still write to
+                return PageAudio.Of(page).Count > 0
+                    ? Quill.Services.AudioRecorder.NextPartPath(dir, page.Id, DateTime.Now, inUse)
+                    : Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);
             },
+            Word = Loc.T,
             Render = view => UiThreadCall.Dispatch(DispatcherQueue.HasThreadAccess, () => RenderRecorder(view), call => DispatcherQueue.TryEnqueue(() => call())),
             KeepOff = KeepTakeOffPage,
             Changed = ScheduleSave,
@@ -14139,7 +14169,11 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             AudioRecordBtn.IsChecked = view.ButtonOn;
             RecordDot.Fill = new SolidColorBrush(view.DotRecording ? Colors.DarkRed : Colors.Red);
             Surface.RecordingStartTicks = view.SurfaceTicks(_playbackTicks);
-            if (view.Phase != TakePhase.Idle || _renderedPhase != TakePhase.Idle) AudioTimeText.Text = view.Elapsed.ToString(@"m\:ss");
+            Surface.AudioTimeline = view.LiveTicks == null ? _audioTimeline : null;
+            bool idle = view.Phase == TakePhase.Idle;
+            if (!idle || _renderedPhase != TakePhase.Idle) AudioTimeText.Text = TakeWords.Clock(idle ? TimeSpan.Zero : _recordFrom + view.Elapsed);
+            if (idle != (_renderedPhase == TakePhase.Idle))   // the earlier part is not played, or moved through, while the page records
+                AudioPlayBtn.IsEnabled = AudioSlider.IsEnabled = AudioSpeedBtn.IsEnabled = AudioSaveBtn.IsEnabled = idle && _audioPlayer.IsOpen;
             if (view.StatusSerial != _renderedStatus)
             {
                 _renderedStatus = view.StatusSerial;
@@ -14247,6 +14281,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             _audioPlayer.Play();
             AudioPlayIcon.Glyph = "\uE71A"; // Pause icon
+            if (_missingAudioParts > 0) ShowStatus(Loc.T("Status.RecordPartMissing"));
         }
         else
         {
@@ -14266,7 +14301,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         {
             var targetPos = TimeSpan.FromSeconds((AudioSlider.Value / 100.0) * duration.TotalSeconds);
             _audioPlayer.SeekTo(targetPos);
-            AudioTimeText.Text = targetPos.ToString(@"m\:ss");
+            AudioTimeText.Text = TakeWords.Clock(targetPos);
             Surface.AudioPlayheadPosition = targetPos;
             Surface.Refresh();
         }
@@ -14287,11 +14322,14 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void AudioSave_Click(object sender, RoutedEventArgs e)
     {
-        if (_curPage == null || string.IsNullOrEmpty(_curPage.AudioFile) || !System.IO.File.Exists(_curPage.AudioFile))
+        var files = _curPage == null ? new List<string?>() : PageAudio.Of(_curPage).Select(p => PageAudio.Find(p, AudioDir)).ToList();
+        var have = files.OfType<string>().ToList();
+        if (_curPage == null || have.Count == 0)
         {
             ShowStatus("No audio recording available for this page.");
             return;
         }
+        string? joined = null;   // CONCEPTS-REF 77.4: a recording with several parts is saved as one file, made for this
 
         try
         {
@@ -14304,14 +14342,32 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             var destFile = await picker.PickSaveFileAsync();
             if (destFile != null)
             {
-                var srcFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(_curPage.AudioFile);
+                if (have.Count > 1)
+                {
+                    var temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"quill-audio-{Guid.NewGuid():N}.m4a");
+                    try { await Task.Run(() => M4aJoiner.Join(have, temp)); joined = temp; }
+                    catch (Exception ex) when (ex is NotSupportedException or InvalidDataException)
+                    {
+                        LibraryStore.LogNote($"audio: the parts of the recording were saved one by one: {ex.Message}");
+                    }
+                }
+                var srcFile = await Windows.Storage.StorageFile.GetFileFromPathAsync(joined ?? have[0]);
                 await srcFile.CopyAndReplaceAsync(destFile);
-                ShowStatus("Audio file saved successfully.");
+                if (joined == null && have.Count > 1)
+                {
+                    await Task.Run(() => { for (int i = 1; i < have.Count; i++) System.IO.File.Copy(have[i], M4aJoiner.FreeName(destFile.Path, i + 1), overwrite: false); });
+                    ShowStatus(Loc.T("Status.RecordSavedParts", have.Count));
+                }
+                else ShowStatus(have.Count < files.Count ? Loc.T("Status.RecordSavedGap") : "Audio file saved successfully.");
             }
         }
         catch (Exception ex)
         {
             ShowProblem($"Failed to save audio file: {ex.Message}");
+        }
+        finally
+        {
+            if (joined != null) { try { System.IO.File.Delete(joined); } catch { } }
         }
     }
 

@@ -111,8 +111,8 @@ var allKeys = rawEntriesByLang.Values
     .Distinct(StringComparer.Ordinal)
     .ToList();
 
-Check("Union of all .resw keys is 208 keys",
-      allKeys.Count == 208,
+Check("Union of all .resw keys is 213 keys",
+      allKeys.Count == 213,
       $"allKeys.Count={allKeys.Count}");
 
 foreach (var (tag, _) in Loc.Languages)
@@ -160,17 +160,17 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 208 keys",
-      trMap.Count == 208 && itMap.Count == 208 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 213 keys",
+      trMap.Count == 213 && itMap.Count == 213 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
-Check("All 208 en-US keys are present in tr/Resources.resw (0 missing)",
-      enMap.Count == 208 && trMap.Count == 208 && missingInTr.Count == 0,
+Check("All 213 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 213 && trMap.Count == 213 && missingInTr.Count == 0,
       $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
-Check("All 208 en-US keys are present in it/Resources.resw (0 missing)",
-      enMap.Count == 208 && itMap.Count == 208 && missingInIt.Count == 0,
+Check("All 213 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 213 && itMap.Count == 213 && missingInIt.Count == 0,
       $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
 Check("tr/Resources.resw keys follow the exact same ordering as en-US",
@@ -273,9 +273,9 @@ Check("[it] 5 Italian review wording decisions (2026-11-11) are pinned exactly",
 // ---------------------------------------------------------------------------
 var expectedListHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 {
-    ["en-US"] = "2861b8a1cbb90ec83bbc76c47514bcc0780ccc018dc88428d9a209a436b436e6",
-    ["tr"] = "391fc0d3263bb91b08b00da981a019acab315550eed0098e301c22e0baf931b0",
-    ["it"] = "8b33a4aa636ee56bfb2cd557c061a5e111af91584439008a8fa45e5f8dd87184"
+    ["en-US"] = "8419b4014bd520c76a269566a32ab2c3c0f919c1f74114162a90b9b39328853a",
+    ["tr"] = "caf88f80a4989e165190dd8009d8baf64bc50f183b1cbfbfa26421e3acc6a094",
+    ["it"] = "5760d4d32aeb201aac529de408174b8456e35a4a95dcbb897fa437048cab8657"
 };
 
 static Dictionary<string, string> ParseBaseline(string text) =>
@@ -321,11 +321,11 @@ foreach (var (tag, _) in Loc.Languages)
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (208), tr (208), and it (208)",
+Check("Loc._tables loaded en-US (213), tr (213), and it (213)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 208 &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 208 &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 208,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 213 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 213 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 213,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -414,9 +414,9 @@ Check("All strings across all languages have balanced braces",
       malformedBraceCount == 0,
       $"malformedBraceCount={malformedBraceCount}");
 Check("All parameterized keys use contiguous 0-based placeholder indices (0..N-1)",
-      nonContiguousCount == 0 && parameterizedKeys.Count == 13,
+      nonContiguousCount == 0 && parameterizedKeys.Count == 15,
       $"nonContiguous={nonContiguousCount}, parameterizedKeys={parameterizedKeys.Count}");
-Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 208 keys",
+Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 213 keys",
       mismatchCount == 0,
       $"checked {allKeys.Count} keys across {Loc.Languages.Length} languages");
 
@@ -649,6 +649,11 @@ Status.StorageUpdated=Storage folder updated — notebooks now sync from here.
 Status.StorageOpenElsewhere=That storage folder is already open in another Quill window. Nothing was changed.
 Status.TextFlushFailed=Some text on this page could not be saved. Everything else was saved.
 Status.TextFlushStopped=Stopped: some text on this page could not be saved. Nothing on screen was changed.
+Status.RecordContinuing=Continuing this page's recording…
+Status.RecordAdded=Added {0} to this page's recording.
+Status.RecordPartMissing=Part of this recording can't be found or opened, so it is skipped.
+Status.RecordSavedParts=Saved as {0} files, because the parts could not be joined into one.
+Status.RecordSavedGap=Audio saved, without a part that can't be found.
 Dialog.TextFlushLeave.Title=Some text could not be saved
 Dialog.TextFlushLeave.Body=One text box on this page could not be saved. If you leave now, what you typed in it since it was last saved will be gone. Stay to copy it first.
 Dialog.TextFlushLeave.Stay=Stay on page
@@ -860,6 +865,11 @@ Status.StorageUpdated=Depo klasörü güncellendi — defterler artık buradan e
 Status.StorageOpenElsewhere=Bu depo klasörü başka bir Quill penceresinde zaten açık. Hiçbir şey değiştirilmedi.
 Status.TextFlushFailed=Bu sayfadaki bazı metinler kaydedilemedi. Diğer her şey kaydedildi.
 Status.TextFlushStopped=Durduruldu: bu sayfadaki bazı metinler kaydedilemedi. Ekranda hiçbir şey değiştirilmedi.
+Status.RecordContinuing=Bu sayfanın kaydına devam ediliyor…
+Status.RecordAdded=Bu sayfanın kaydına {0} eklendi.
+Status.RecordPartMissing=Bu kaydın bir bölümü bulunamıyor veya açılamıyor, bu yüzden atlanıyor.
+Status.RecordSavedParts=Bölümler tek dosyada birleştirilemediği için {0} dosya olarak kaydedildi.
+Status.RecordSavedGap=Ses kaydedildi, ancak bulunamayan bir bölüm eksik.
 Dialog.TextFlushLeave.Title=Bazı metinler kaydedilemedi
 Dialog.TextFlushLeave.Body=Bu sayfadaki bir metin kutusu kaydedilemedi. Şimdi ayrılırsanız, son kayıttan beri bu kutuya yazdıklarınız kaybolur. Önce kopyalamak için sayfada kalın.
 Dialog.TextFlushLeave.Stay=Sayfada kal
@@ -1071,6 +1081,11 @@ Status.StorageUpdated=Cartella di archivio aggiornata — i taccuini si sincroni
 Status.StorageOpenElsewhere=Questa cartella di archivio è già aperta in un'altra finestra di Quill. Non è stato modificato nulla.
 Status.TextFlushFailed=Non è stato possibile salvare parte del testo in questa pagina. Tutto il resto è stato salvato.
 Status.TextFlushStopped=Interrotto: non è stato possibile salvare parte del testo in questa pagina. Sullo schermo non è cambiato nulla.
+Status.RecordContinuing=La registrazione di questa pagina continua…
+Status.RecordAdded=Registrazione di questa pagina: aggiunti {0}.
+Status.RecordPartMissing=Una parte di questa registrazione non si trova o non si apre, quindi viene saltata.
+Status.RecordSavedParts=Salvata in {0} file, perché le parti non si potevano unire.
+Status.RecordSavedGap=Audio salvato, senza una parte che non si trova.
 Dialog.TextFlushLeave.Title=Non è stato possibile salvare parte del testo
 Dialog.TextFlushLeave.Body=Non è stato possibile salvare una casella di testo in questa pagina. Se esci ora, quello che hai scritto nella casella dall'ultimo salvataggio andrà perso. Resta per copiarlo prima.
 Dialog.TextFlushLeave.Stay=Resta nella pagina

@@ -152,6 +152,14 @@ int ArgInt(string name, int fallback)
 }
 
 // The exact source file this build compiled or pins (a control's mutated copy included), as code.
+// the page fields SyncLog sends, written out by hand; the parts of a continued recording (77.3) only when there are any
+string PageJson(NotePage pg) => pg.AudioParts != null
+    ? JsonSerializer.Serialize(new { pg.Id, pg.Name, pg.CreatedTicks, pg.Background, pg.Grid, pg.GridSpacing, pg.PenRowVisible, pg.Width, pg.Height, pg.AudioFile, pg.AudioStartTicks, pg.AudioParts }, storeOpts)
+    : JsonSerializer.Serialize(new { pg.Id, pg.Name, pg.CreatedTicks, pg.Background, pg.Grid, pg.GridSpacing, pg.PenRowVisible, pg.Width, pg.Height, pg.AudioFile, pg.AudioStartTicks }, storeOpts);
+string PageWithLayersJson(NotePage pg) => pg.AudioParts != null
+    ? JsonSerializer.Serialize(new { pg.Id, pg.Name, pg.CreatedTicks, pg.Background, pg.Grid, pg.GridSpacing, pg.PenRowVisible, pg.Width, pg.Height, pg.AudioFile, pg.AudioStartTicks, pg.AudioParts, pg.Layers }, storeOpts)
+    : JsonSerializer.Serialize(new { pg.Id, pg.Name, pg.CreatedTicks, pg.Background, pg.Grid, pg.GridSpacing, pg.PenRowVisible, pg.Width, pg.Height, pg.AudioFile, pg.AudioStartTicks, pg.Layers }, storeOpts);
+
 string CompiledSource(string key)
 {
     string rel = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == key).Value ?? "";
@@ -181,8 +189,8 @@ Dictionary<(string K, Guid Id), string> SnapshotSyncEntities(Library lib)
             foreach (var pg in sec.Pages)
             {
                 map[("pg", pg.Id)] = pg.Layers is { Count: > 0 }
-                    ? JsonSerializer.Serialize(new { pg.Id, pg.Name, pg.CreatedTicks, pg.Background, pg.Grid, pg.GridSpacing, pg.PenRowVisible, pg.Width, pg.Height, pg.AudioFile, pg.AudioStartTicks, pg.Layers }, storeOpts)
-                    : JsonSerializer.Serialize(new { pg.Id, pg.Name, pg.CreatedTicks, pg.Background, pg.Grid, pg.GridSpacing, pg.PenRowVisible, pg.Width, pg.Height, pg.AudioFile, pg.AudioStartTicks }, storeOpts);
+                    ? PageWithLayersJson(pg)
+                    : PageJson(pg);
                 foreach (var s in pg.Strokes) map[("st", s.Id)] = JsonSerializer.Serialize(s, storeOpts);
                 foreach (var s in pg.Shapes) map[("sh", s.Id)] = JsonSerializer.Serialize(s, storeOpts);
                 foreach (var t in pg.Texts) map[("tx", t.Id)] = JsonSerializer.Serialize(t, storeOpts);
@@ -206,8 +214,8 @@ List<(string K, string Id, string Parent, string? J)> DiffOracle(
             foreach (var pg in sec.Pages)
             {
                 string pgMeta = pg.Layers is { Count: > 0 }
-                    ? JsonSerializer.Serialize(new { pg.Id, pg.Name, pg.CreatedTicks, pg.Background, pg.Grid, pg.GridSpacing, pg.PenRowVisible, pg.Width, pg.Height, pg.AudioFile, pg.AudioStartTicks, pg.Layers }, storeOpts)
-                    : JsonSerializer.Serialize(new { pg.Id, pg.Name, pg.CreatedTicks, pg.Background, pg.Grid, pg.GridSpacing, pg.PenRowVisible, pg.Width, pg.Height, pg.AudioFile, pg.AudioStartTicks }, storeOpts);
+                    ? PageWithLayersJson(pg)
+                    : PageJson(pg);
                 next[("pg", pg.Id)] = (sec.Id, pgMeta);
                 foreach (var s in pg.Strokes) next[("st", s.Id)] = (pg.Id, JsonSerializer.Serialize(s, storeOpts));
                 foreach (var s in pg.Shapes) next[("sh", s.Id)] = (pg.Id, JsonSerializer.Serialize(s, storeOpts));
