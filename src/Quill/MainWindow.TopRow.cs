@@ -6,7 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 
 namespace Quill;
 
@@ -27,8 +27,9 @@ public sealed partial class MainWindow
     /// <summary>Middle line of the text bar: 4 DIP of padding and controls 32 tall.</summary>
     private const double TextBarCentre = 21;
 
-    private Border? _dragStrip;
+    private InputNonClientPointerSource? _caption;
     private bool _penNear;
+    private string _captionNow = "";
 
     /// <summary>Whether the clusters are the only bar. True wherever the floating
     /// bars belong on screen and the tool surface carries undo and redo, in a window
@@ -37,51 +38,71 @@ public sealed partial class MainWindow
         _chromeBars != null && _library.RadialToolDial && (!_uiHidden || _floatPen) && SurfaceCarriesUndo;
 
     /// <summary>The empty part of the row moves the window, like the title bar it
-    /// stands in for. It lies directly on the page, under every other control.
+    /// stands in for. Windows does the moving: the row's bare stretches are handed to it
+    /// as caption, so dragging, snapping to an edge and the double click that fills the
+    /// screen are its own.
     ///
-    /// <para>A PEN GOES THROUGH IT. A pen announces itself by hovering before it
-    /// touches, so the strip steps aside until a mouse moves again, and a stroke can
-    /// start at the very top of the page.</para></summary>
+    /// <para>A PEN GOES THROUGH. A pen announces itself by hovering before it touches,
+    /// so the caption is withdrawn until a mouse moves again, and a stroke can start at
+    /// the very top of the page.</para></summary>
     private void AttachDragStrip()
     {
-        _dragStrip = new Border
+        try { _caption = InputNonClientPointerSource.GetForWindowId(AppWindow.Id); }
+        catch { return; }
+        void Near(PointerDeviceType kind)
         {
-            Height = DragStripHeight,
-            VerticalAlignment = VerticalAlignment.Top,
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Visibility = Visibility.Collapsed,
-        };
-        CanvasArea.Children.Insert(CanvasArea.Children.IndexOf(Surface) + 1, _dragStrip);
-        WireWindowDrag(_dragStrip, double.PositiveInfinity);
-        WireWindowDrag(FormatBar, double.PositiveInfinity);
-        WireWindowDrag(GalleryPanel, ChromeBars.Metrics.RowTop + ChromeBars.Metrics.IconPitch);
-        void Near(object s, PointerRoutedEventArgs e)
-        {
-            var kind = e.Pointer.PointerDeviceType;
             if (kind == PointerDeviceType.Touch || (kind == PointerDeviceType.Pen) == _penNear) return;
             _penNear = kind == PointerDeviceType.Pen;
-            if (_dragStrip != null) _dragStrip.IsHitTestVisible = !_penNear;
+            SyncCaption();
         }
-        RootGrid.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(Near), true);
-        RootGrid.AddHandler(UIElement.PointerEnteredEvent, new PointerEventHandler(Near), true);
+        var over = new PointerEventHandler((_, e) => Near(e.Pointer.PointerDeviceType));
+        RootGrid.AddHandler(UIElement.PointerMovedEvent, over, true);
+        RootGrid.AddHandler(UIElement.PointerEnteredEvent, over, true);
+        _caption.PointerEntered += (_, e) => Near(e.PointerDeviceType);
+        _caption.PointerMoved += (_, e) => Near(e.PointerDeviceType);
+        // The stretches follow the row: a longer page name, a narrower window, the text
+        // bar, the gallery. Cheap to ask, and nothing is sent unless the answer moved.
+        RootGrid.LayoutUpdated += (_, _) => SyncCaption();
     }
 
-    private void WireWindowDrag(FrameworkElement el, double depth)
+    /// <summary>Which rectangles of the window are title bar right now, in DIP.</summary>
+    private IEnumerable<Rect> CaptionParts()
     {
-        bool Bare(object? src, double y) => RowFolded && y <= depth && !OverInteractive(src)
-            && AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen;
-        el.PointerPressed += (_, e) =>
+        if (_penNear || AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen
+            || LoadingVeil.Visibility == Visibility.Visible) yield break;
+        double w = RootGrid.ActualWidth;
+        if (TopBar.Visibility == Visibility.Visible)
         {
-            var p = e.GetCurrentPoint(el);
-            if (!p.Properties.IsLeftButtonPressed || !Bare(e.OriginalSource, p.Position.Y)) return;
-            try
-            {
-                ReleaseCapture();
-                SendMessage(WinRT.Interop.WindowNative.GetWindowHandle(this), WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
-            }
-            catch { }
-        };
-        el.DoubleTapped += (_, e) => { if (Bare(e.OriginalSource, e.GetPosition(el).Y)) ToggleMaximise(); };
+            // the old bar: from its last button to the pinned ones
+            double from = (TopBarScroll.Content as FrameworkElement)?.ActualWidth + 6 ?? 0;
+            double to = w - TopBarPinned.ActualWidth - 6;
+            if (TopBar.Opacity > 0.9 && to > from) yield return new Rect(from, 0, to - from, TopBar.ActualHeight);
+            yield break;
+        }
+        if (_uiHidden) yield break;
+        double free = Math.Max(0, w - StripReserve);
+        if (GalleryPanel.Visibility == Visibility.Visible) { yield return new Rect(0, 0, free, 26); yield break; }
+        if (FormatBar.Visibility == Visibility.Visible) { yield return new Rect(0, 0, free, 4); yield break; }
+        yield return new Rect(0, 0, free, ChromeBars.Metrics.RowTop);
+        if (_chromeBars?.FreeStretch(RootGrid) is { } gap)
+            yield return new Rect(gap.From, 0, Math.Max(0, gap.To - gap.From), DragStripHeight);
+    }
+
+    private void SyncCaption()
+    {
+        if (_caption == null) return;
+        try
+        {
+            double k = RootGrid.XamlRoot?.RasterizationScale ?? 1;
+            var parts = CaptionParts().Where(r => r.Width >= 1 && r.Height >= 1).Select(r => new Windows.Graphics.RectInt32(
+                (int)Math.Round(r.X * k), (int)Math.Round(r.Y * k), (int)Math.Round(r.Width * k), (int)Math.Round(r.Height * k))).ToArray();
+            string now = string.Join(";", parts.Select(r => $"{r.X},{r.Y},{r.Width},{r.Height}"));
+            if (now == _captionNow) return;
+            _captionNow = now;
+            if (parts.Length == 0) _caption.ClearRegionRects(NonClientRegionKind.Caption);
+            else _caption.SetRegionRects(NonClientRegionKind.Caption, parts);
+        }
+        catch { }
     }
 
     /// <summary>The parts of the row that depend on its state, set together.</summary>
@@ -92,7 +113,6 @@ public sealed partial class MainWindow
         // With the text bar up the buttons end that one: it is the topmost bar then.
         _fsChrome?.SetPinned(window, covers, FormatBarUp ? TextBarCentre
             : ChromeBars.Metrics.RowTop + ChromeBars.Metrics.IconPitch / 2);
-        if (_dragStrip != null) _dragStrip.Visibility = window ? Visibility.Visible : Visibility.Collapsed;
         // the gallery's own buttons stand in the same corner
         GalleryHeaderRow.Margin = new Thickness(0, 0, folded ? StripReserve - 14 : 0, 0);
     }

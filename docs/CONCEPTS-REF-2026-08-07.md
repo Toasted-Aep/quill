@@ -20016,13 +20016,13 @@ The page reaches the window's top edge and the two clusters of `ChromeBars` are 
 
 Where Concepts and Quill have different needs:
 
-- **Concepts keeps its title bar; Quill has none.** So its menu and its window buttons joined the row. The top 32 DIP of the page, the height of that title bar, move the window with a mouse or a finger, and a double click fills the screen. A pen goes through to the page: it announces itself by hovering, and the strip steps aside until a mouse moves again.
+- **Concepts keeps its title bar; Quill has none.** So its menu and its window buttons joined the row. The clear stretch between the clusters, 32 DIP high like that title bar, and the 10 DIP above them are handed to Windows as caption (`MainWindow.SyncCaption`): dragging, snapping and the double click that fills the screen are its own. A pen goes through to the page: it announces itself by hovering, and the caption is withdrawn until a mouse moves again.
 - **The notebook path** is in the page name's tooltip. The notebook panel, free space, brushes, history, recording, the calculator and hiding everything are in the menu. Its "Show" lines say "Hide" while the thing is up.
 - **A narrow window** shortens the page name first, then drops the angle, the zoom and the full screen button, in that order. The rest fits down to about 680 DIP.
 - **With the text bar up** the window buttons end that bar, because it is the topmost one.
 - **The old bar stays** for the legacy pen row, which has no undo of its own, and when the floating bars are off (`MainWindow.RowFolded`).
 - **The theme colour** had the old bar as its only place (1 Nov ruling). On a page nothing shows it now; the gallery still does.
 
-Found on the way and put right: menu rows built by `ChromeUi.MenuItem` never showed their marks, and searching from the keyboard in full screen had nothing to open from.
+Found on the way and put right: a press on the old bar's empty part did not move the window (the message it sent ends at once; measured with real mouse input), menu rows built by `ChromeUi.MenuItem` never showed their marks, and searching from the keyboard in full screen had nothing to open from.
 
 `MenuMarkProof` holds the reviewed list of menus.

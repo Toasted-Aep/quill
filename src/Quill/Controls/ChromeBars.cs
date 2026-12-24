@@ -792,6 +792,20 @@ public sealed class ChromeBars
         return menu;
     }
 
+    /// <summary>§76.2: the clear stretch of the row between the two clusters, in
+    /// <paramref name="root"/>'s coordinates, or null when there is none.</summary>
+    public (double From, double To)? FreeStretch(UIElement root)
+    {
+        if (!_on || _left.ActualWidth <= 0 || _right.ActualWidth <= 0) return null;
+        try
+        {
+            double from = _left.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(_left.ActualWidth, 0)).X;
+            double to = _right.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+            return to > from ? (from, to) : null;
+        }
+        catch { return null; }
+    }
+
     /// <summary>Where a flyout with no button of its own can hang.</summary>
     public FrameworkElement? MenuAnchor => _on ? _menuButton : null;
 
