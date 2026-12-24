@@ -738,11 +738,13 @@ public sealed class InkSurface : UserControl
         OnViewChanged();
     }
 
-    /// <summary>World-space bounding rectangle of everything on the page (strokes,
-    /// shapes, text boxes and the title header). Used by whole-page export.</summary>
+    /// <summary>World-space bounding rectangle of everything DRAWN on the page (strokes,
+    /// shapes, text boxes and the title header). Used by whole-page export, so a hidden
+    /// layer's marks do not stretch the picture (74.6).</summary>
     public Rect? ContentBoundsWorld()
     {
         if (_page == null) return null;
+        var plan = CurrentDrawPlan(_page);
         double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
         void Inc(double x, double y)
         {
@@ -754,13 +756,14 @@ public sealed class InkSurface : UserControl
 
         foreach (var s in _page.Strokes)
         {
-            if (s.Points.Count == 0) continue;
+            if (s.Points.Count == 0 || !plan.IsDrawn(s.LayerKey)) continue;
             s.GetBounds(out float a, out float b, out float c, out float d);
             float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : 0f;
             Inc(a - pad, b - pad); Inc(c + pad, d + pad);
         }
         foreach (var sh in _page.Shapes)
         {
+            if (!plan.IsDrawn(sh.LayerKey)) continue;
             var r = ShapeBounds(sh);
             Inc(r.Left, r.Top); Inc(r.Right, r.Bottom);
         }
@@ -964,6 +967,10 @@ public sealed class InkSurface : UserControl
     // =======================================================================
     // Page lifecycle
     // =======================================================================
+    /// <summary>74.4: another page has just become the open one. The Layers panel ends a name
+    /// being typed and a row being dragged, and shows the new page's layers.</summary>
+    public event Action? PageLoaded;
+
     public void LoadPage(NotePage page)
     {
         // §58.10 ruling B: a page switch mid-oil-stroke ends the gesture ON THE
@@ -978,6 +985,7 @@ public sealed class InkSurface : UserControl
         _pasteBorn = null;
         _page = page;
         _textMadeThisVisit.Clear();   // round 8 (59.61): every box of the page just loaded is pre-existing
+        PageLoaded?.Invoke();   // 74.4
         // Evict decoded image bitmaps the new page doesn't reference — the cache
         // previously only ever grew, keeping every pasted image of the whole
         // session resident in GPU memory (#perf-roadmap).
@@ -4319,10 +4327,10 @@ public sealed class InkSurface : UserControl
     /// to replicate <c>ActiveLayer</c> for the same reason, calling it "per-user
     /// UI state". Putting a mode switch on the undo stack would bury the drawing
     /// operations the user actually wants back.</para></summary>
-    public void SetActiveLayer(int layerKey)
+    public void SetActiveLayer(NotePage owner, int layerKey)
     {
-        if (_page == null) return;
-        PageLayers.SetActive(_page, layerKey);
+        if (_page == null || !ReferenceEquals(owner, _page)) return;
+        PageWrites.SetActiveLayer(owner, layerKey);
     }
 
     /// <summary>49.8: runs one of the four structural layer edits — add, rename,
@@ -4341,10 +4349,25 @@ public sealed class InkSurface : UserControl
     /// deletion took its <c>TextElement</c> off the page first, the next flush
     /// would look the id up, miss, and silently drop the edit. Flushing first
     /// means the box that is about to be deleted is deleted with its words in
-    /// it — which is what undo then brings back.</para></summary>
-    public void ApplyLayerAction(IPageAction action)
+    /// it — which is what undo then brings back.</para>
+    ///
+    /// <para><b><paramref name="owner"/> is the page the button was drawn for</b>, and an
+    /// action for any other page than the open one is dropped (74.2): layer keys start
+    /// again on every page, so a tap landing just after a page switch would otherwise
+    /// delete the new page's layer of the same number.</para>
+    ///
+    /// <para>Adding and renaming change no mark and no text box, so they take none of the
+    /// tail: the selection and the caret stay where they are.</para></summary>
+    public void ApplyLayerAction(NotePage owner, IPageAction action)
     {
-        if (_page == null) return;
+        if (_page == null || !ReferenceEquals(owner, _page)) return;
+        if (action is AddLayerAction or RenameLayerAction)
+        {
+            PushAction(action, _page);
+            ContentChanged?.Invoke();
+            return;
+        }
+        StopReplay();
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;
         PushAction(action, _page);
         // A deleted layer can take the selected element with it, and a selection
@@ -5930,6 +5953,9 @@ public sealed class InkSurface : UserControl
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
         var held = _lastCopied.Copy(_page?.Texts);   // a whole table is copied with its cells (TODO 8.47)
         if (held == null) return false;
+        LayerPaste.StackAsDrawn(_page, held.Strokes, s => s.LayerKey);   // 74.5
+        LayerPaste.StackAsDrawn(_page, held.Shapes, s => s.LayerKey);
+        LayerPaste.StackAsDrawn(_page, held.Texts, t => t.LayerKey);
         _clipStrokes = held.Strokes;
         _clipShapes = held.Shapes;
         _clipTexts = held.Texts;
@@ -6107,15 +6133,12 @@ public sealed class InkSurface : UserControl
         bool any = _clipStrokes is { Count: > 0 } || _clipShapes is { Count: > 0 } || _clipTexts is { Count: > 0 };
         if (!any) return false;
 
-        // §58.11 R1 for PASTE: a pasted element keeps the key it was copied
-        // with (18.10), so paste does not use the active layer - it lands on
-        // the layers those keys name HERE. If any of them draws nothing, paste
-        // creates nothing (the pasted elements would be invisible, and selected
-        // - which R2 forbids) and says which layer, with the one-tap Show.
-        var keys = (_clipStrokes ?? new()).Select(s => s.LayerKey)
-            .Concat((_clipShapes ?? new()).Select(s => s.LayerKey))
-            .Concat((_clipTexts ?? new()).Select(t => t.LayerKey));
-        var refused = LayerGate.RefusesContentOn(_page, keys);
+        // §58.11 R1 for PASTE, and 74.5: everything pasted lands on the ACTIVE
+        // layer. If that layer draws nothing, paste creates nothing (the pasted
+        // elements would be invisible, and selected - which R2 forbids) and
+        // says which layer, with the one-tap Show.
+        int target = ActiveLayerKey;
+        var refused = LayerGate.RefusesContentOn(_page, new[] { target });
         if (refused.Count > 0)
         {
             CreationRefused?.Invoke(_page, LayerGate.RefusalMessage(_page, refused, paste: true),
@@ -6142,6 +6165,7 @@ public sealed class InkSurface : UserControl
         }).ToList();
         // TODO 8.47: a pasted table comes back WITH its cells, re-linked to the pasted table (CanvasSubject.ClonePaste)
         var (nsh, nt) = CanvasSubject.ClonePaste(_clipShapes, _clipTexts, dx, dy);
+        LayerPaste.LandOn(target, ns, nsh, nt);
 
         PushAction(new AddMixedAction(ns, nsh, nt), _page);
         foreach (var sh in nsh) if (sh.Kind == ShapeKind.Table) TableOps.SyncTableCellsToGrid(_page, sh);
@@ -10372,9 +10396,16 @@ public sealed class InkSurface : UserControl
         if (_page == null) return null;
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, FlushTextsGuarded(stopOnFail: true))) return null;
         var content = ContentBoundsWorld() ?? new Rect(0, 0, 800, 600);
+        // 74.6: the file follows the screen's own plan. A hidden layer is not in it, a layer's
+        // opacity is, and across layers the layer order wins. A page with one layer at 100% takes
+        // the path it always took, byte for byte.
+        var plan = DrawPlan.For(_page);
+        bool layered = plan.LayerCount > 1 || LayerMultiplier(PageLayers.BaseKey) != 1f;
+        var placed = new Dictionary<ShapeElement, PdfVectorImage>();
         // make sure text boxes are inside the exported area too
         foreach (var t in _page.Texts)
         {
+            if (!plan.IsDrawn(t.LayerKey)) continue;
             var est = new Rect(t.X, t.Y, Math.Max(60, t.Width), 60);
             content = content.IsEmpty ? est : RectUnion(content, est);
         }
@@ -10391,7 +10422,7 @@ public sealed class InkSurface : UserControl
         // ---- images, decoded to pixels for embedding ----
         foreach (var sh in _page.Shapes)
         {
-            if (sh.Kind != ShapeKind.Image || sh.ImagePath == null) continue;
+            if (sh.Kind != ShapeKind.Image || sh.ImagePath == null || !plan.IsDrawn(sh.LayerKey)) continue;
             try
             {
                 CanvasBitmap? bmp = _bitmaps.TryGetValue(sh.ImagePath, out var cached) ? cached : null;
@@ -10401,16 +10432,20 @@ public sealed class InkSurface : UserControl
                 // centre comes from ShapeCenter, the same helper DrawShape rotates
                 // about, so the export agrees with the canvas by construction.
                 var ic = ShapeCenter(sh);
-                images.Add(new PdfVectorImage(sh.X, sh.Y, Math.Max(1, sh.W), Math.Max(1, sh.H),
-                    (int)bmp.SizeInPixels.Width, (int)bmp.SizeInPixels.Height, bmp.GetPixelBytes(),
-                    sh.Rotation, ic.X, ic.Y));
+                var pixels = bmp.GetPixelBytes();
+                var image = new PdfVectorImage(sh.X, sh.Y, Math.Max(1, sh.W), Math.Max(1, sh.H),
+                    (int)bmp.SizeInPixels.Width, (int)bmp.SizeInPixels.Height,
+                    layered ? StampRenderer.StraightAlpha(pixels, LayerMultiplier(sh.LayerKey)) : pixels,
+                    sh.Rotation, ic.X, ic.Y);
+                if (layered) placed[sh] = image; else images.Add(image);
             }
             catch { /* unreadable image: skip, ink still exports */ }
         }
 
         // ---- text boxes as selectable PDF text ----
-        foreach (var t in _page.Texts)
+        foreach (var t in PageLayers.TextsInPaintOrder(_page))
         {
+            if (!plan.IsDrawn(t.LayerKey)) continue;
             // 25: THE EXPORTER TAKES THE SAME ANSWER THE SCREEN TOOK. It used to
             // compute one hardcoded black-or-white for the whole PAGE, outside
             // this loop, so every box on it exported the same colour whatever was
@@ -10446,7 +10481,7 @@ public sealed class InkSurface : UserControl
                 texts.Add(new PdfVectorText(
                     (float)(t.X + 4), (float)baseline,
                     size, boxHex, string.Concat(line.Select(r => r.Text)), line[0].Font, line,
-                    t.Rotation, tc.X, tc.Y));
+                    t.Rotation, tc.X, tc.Y, LayerMultiplier(t.LayerKey)));
             }
         }
 
@@ -10483,27 +10518,34 @@ public sealed class InkSurface : UserControl
             }
         }
 
-        // ---- shapes ----
-        foreach (var sh in _page.Shapes)
-            FlattenShape(sh, paths);
-
-        // ---- ink strokes ----
+        // ---- shapes, then ink strokes, one layer at a time, bottom first ----
         var inkImages = new List<PdfVectorImage>();
-        foreach (var s in _page.Strokes)
+        foreach (var step in plan.Steps)
         {
-            if (s.Points.Count == 0) continue;
-            if (PenRenderVersion.UsesStampEngine(s))
+            float lm = step.Multiplier;
+            if (step.Kind == DrawStepKind.Shapes)
+                foreach (var sh in _page.Shapes)
+                {
+                    if (plan.BucketOf(sh.LayerKey) != step.Bucket) continue;
+                    if (placed.TryGetValue(sh, out var image)) inkImages.Add(image with { InsertBeforePath = paths.Count });
+                    else FlattenShape(sh, paths, lm);
+                }
+            if (step.Kind != DrawStepKind.Strokes) continue;
+            foreach (var s in _page.Strokes)
             {
-                float lm = LayerMultiplier(s.LayerKey);
-                if (lm > 0f && StampRenderer.RenderExportImage(_canvas, s, ColorUtil.Parse(s.Color), lm, _penQualityLevel) is { } inkImg)
-                    inkImages.Add(inkImg with { InsertBeforePath = paths.Count });
-                continue;
+                if (s.Points.Count == 0 || plan.BucketOf(s.LayerKey) != step.Bucket) continue;
+                if (PenRenderVersion.UsesStampEngine(s))
+                {
+                    if (StampRenderer.RenderExportImage(_canvas, s, ColorUtil.Parse(s.Color), lm, _penQualityLevel) is { } inkImg)
+                        inkImages.Add(inkImg with { InsertBeforePath = paths.Count });
+                    continue;
+                }
+                var pts = new List<(float X, float Y)>(s.Points.Count);
+                foreach (var p in s.Points) pts.Add((p.X, p.Y));
+                if (pts.Count == 1) pts.Add((pts[0].X + 0.2f, pts[0].Y + 0.2f)); // dot taps
+                bool hl = s.Pen == PenType.Highlighter;
+                paths.Add(new PdfVectorPath(pts, s.Color, s.Size * (hl ? 1.6f : 1f), false, (hl ? 0.35f : 1f) * lm));
             }
-            var pts = new List<(float X, float Y)>(s.Points.Count);
-            foreach (var p in s.Points) pts.Add((p.X, p.Y));
-            if (pts.Count == 1) pts.Add((pts[0].X + 0.2f, pts[0].Y + 0.2f)); // dot taps
-            bool hl = s.Pen == PenType.Highlighter;
-            paths.Add(new PdfVectorPath(pts, s.Color, s.Size * (hl ? 1.6f : 1f), false, hl ? 0.35f : 1f));
         }
 
         return new PdfVectorPage(w, h, minX, minY, _page.Background, paths, dots, images, texts,
@@ -10607,7 +10649,7 @@ public sealed class InkSurface : UserControl
     private static PdfVectorPath LinePath(double x0, double y0, double x1, double y1, string color, float width)
         => new(new List<(float X, float Y)> { ((float)x0, (float)y0), ((float)x1, (float)y1) }, color, width, false, 1f);
 
-    private void FlattenShape(ShapeElement s, List<PdfVectorPath> paths)
+    private void FlattenShape(ShapeElement s, List<PdfVectorPath> paths, float alpha)
     {
         void Add(List<(float X, float Y)> pts, bool closed)
         {
@@ -10620,7 +10662,7 @@ public sealed class InkSurface : UserControl
                     pts[i] = (rp.X, rp.Y);
                 }
             }
-            paths.Add(new PdfVectorPath(pts, s.Color, Math.Max(1f, s.Size), closed, 1f));
+            paths.Add(new PdfVectorPath(pts, s.Color, Math.Max(1f, s.Size), closed, alpha));
         }
         void AddLine(double x0, double y0, double x1, double y1)
             => Add(new List<(float X, float Y)> { ((float)x0, (float)y0), ((float)x1, (float)y1) }, false);
@@ -10810,7 +10852,7 @@ public sealed class InkSurface : UserControl
         LastTextBox = null;
         if (_page == null) return;
         TableOps.HealDuplicateTextIds(_page);
-        foreach (var t in _page.Texts)
+        foreach (var t in PageLayers.TextsInPaintOrder(_page))
         {
             // §49: a text box is a XAML overlay, not a Win2D mark, so the layer
             // answer lands here instead of in a draw call. A hidden layer's box

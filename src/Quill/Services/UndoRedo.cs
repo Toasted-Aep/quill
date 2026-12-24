@@ -1387,9 +1387,9 @@ public class RenameLayerAction : IPageAction
 /// reordering must not touch a single element. Anything that changed an
 /// element's <c>LayerKey</c> here would be repointing content at a different
 /// layer to express a change of position, which is the exact hazard 18.3 says
-/// the key exists to prevent. <c>tools/LayerRoundTrip</c> asserts the whole
-/// element census is unmoved across a reorder, with a negative control that
-/// shows the assertion can fail.</para>
+/// the key exists to prevent. <c>tools/LayerRoundTrip</c> section 33 runs THIS
+/// action through the real undo stack and compares every stroke, shape and text
+/// box before and after.</para>
 ///
 /// <para><c>_applied</c> is set only when the index ACTUALLY moved.
 /// <see cref="PageLayers.Move"/> clamps, so "move the top layer up" succeeds and
@@ -1409,10 +1409,9 @@ public class MoveLayerAction : IPageAction
     }
 
     public string Description => "Reorder layers";
-    // Layer order decides which INK is on top. The live text layer is a XAML
-    // overlay above the whole canvas and its order does not follow a layer's
-    // (49.8 says so in as many words), so nothing here can move a text box.
-    public bool TouchesText => false;
+    // No text box changes, but the boxes stack among themselves in layer order
+    // (74.6), and that order is set when the text layer is built.
+    public bool TouchesText => true;
 
     public void Do(NotePage page)
     {

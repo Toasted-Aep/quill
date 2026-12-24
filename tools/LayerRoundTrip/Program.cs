@@ -1694,11 +1694,9 @@ if (oplogs.Length == 1)
         "switch (GestureRules.EndOil(OilGestureActive, why))",
         "case OilEnd.Discard: try { if (_page != null) _oil!.Discard(_canvas, _page); } catch { }");
     // W8
-    Pin("W8 - PasteCanvasAt refuses on every pasted element's layer before it places anything",
+    Pin("W8 - PasteCanvasAt refuses on the ACTIVE layer, where it all lands (74.5), before it places anything",
         inkSrc, "public bool PasteCanvasAt(Vector2 world)",
-        "var keys = (_clipStrokes ?? new()).Select(s => s.LayerKey) .Concat((_clipShapes ?? new()).Select(s => s.LayerKey)) "
-        + ".Concat((_clipTexts ?? new()).Select(t => t.LayerKey));",
-        "var refused = LayerGate.RefusesContentOn(_page, keys); if (refused.Count > 0) "
+        "int target = ActiveLayerKey; var refused = LayerGate.RefusesContentOn(_page, new[] { target }); if (refused.Count > 0) "
         + "{ CreationRefused?.Invoke(_page, LayerGate.RefusalMessage(_page, refused, paste: true), "
         + "refused.Select(l => l.Key).ToArray()); return false; }",
         "double minX = double.MaxValue");
@@ -1846,6 +1844,13 @@ if (oplogs.Length == 1)
     Check("58.12 insert - with the real R1 gate on a hidden active layer, the tool is not switched",
           !switched);
 }
+
+// ---------------------------------------------------------------------------
+// 33. 74 - THE LAYERS PANEL'S CONTROLS. In Controls74.cs.
+// ---------------------------------------------------------------------------
+Quill.Tools.Controls74.Run(Check,
+    (label, code, method, inOrder) => { var (ok, why) = PinIn(code, method, inOrder); Check("pin " + label, ok, why); },
+    path => Code(File.ReadAllText(path)), Squash, Path.Combine(RepoRoot(), "src", "Quill"));
 
 // ---------------------------------------------------------------------------
 Report();

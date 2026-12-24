@@ -42,7 +42,8 @@ public record PdfVectorTextRun(string Text, float Size, string Font, bool Bold, 
 // lines out around their individual midpoints instead of turning the box.
 public record PdfVectorText(float X, float Y, float Size, string Color, string Text, string Font,
                             List<PdfVectorTextRun>? Runs = null,
-                            double Angle = 0, double CentreX = 0, double CentreY = 0);
+                            double Angle = 0, double CentreX = 0, double CentreY = 0,
+                            float Alpha = 1f);   // 74.6: the opacity of the box's layer
 public record PdfVectorPage(double Width, double Height, double OffsetX, double OffsetY, string Background,
                             List<PdfVectorPath> Paths, List<PdfVectorDot> Dots,
                             List<PdfVectorImage> Images, List<PdfVectorText> Texts,
@@ -498,12 +499,25 @@ public static class PdfExporter
         // every page knows its exact /Annots count before object IDs are assigned.
         var pageContents = new byte[pages.Count][];
         var pageAnnots = new List<PdfLinkAnnot>[pages.Count];
+        var pageFades = new SortedSet<int>[pages.Count];
         for (int i = 0; i < pages.Count; i++)
         {
             var pg = pages[i];
             double wPt = pg.Width * k, hPt = pg.Height * k;
             var annots = new List<PdfLinkAnnot>();
             pageAnnots[i] = annots;
+            var fades = new SortedSet<int>();
+            pageFades[i] = fades;
+
+            // 74.6: one graphics state per opacity the page uses. 0.35 is the
+            // highlighter's, which every file already carries as GHl.
+            string Fade(float alpha)
+            {
+                int thousandths = Math.Clamp((int)Math.Round(alpha * 1000), 0, 1000);
+                if (thousandths == 350) return "GHl";
+                fades.Add(thousandths);
+                return "GA" + thousandths;
+            }
 
             string X(double wx) => Num((wx - pg.OffsetX) * k);
             string Y(double wy) => Num(hPt - (wy - pg.OffsetY) * k);
@@ -589,7 +603,7 @@ public static class PdfExporter
                 var p = pg.Paths[pi];
                 if (p.Points.Count < 2) continue;
                 bool translucent = p.Alpha < 0.99f;
-                if (translucent) sb.Append("q /GHl gs\n");
+                if (translucent) sb.Append($"q /{Fade(p.Alpha)} gs\n");
                 sb.Append(Rgb(p.Color, "RG")).Append('\n');
                 sb.Append(Num(Math.Max(0.35, p.Width * k))).Append(" w\n");
                 sb.Append($"{X(p.Points[0].X)} {Y(p.Points[0].Y)} m\n");
@@ -649,6 +663,8 @@ public static class PdfExporter
                 // every line of the box, which is what makes the box turn rigidly
                 // rather than each line pivoting where it happens to sit.
                 var anchor = TurnWorld(t.X, t.Y, t.CentreX, t.CentreY, t.Angle);
+                bool faded = t.Alpha < 0.99f;
+                if (faded) sb.Append($"q /{Fade(t.Alpha)} gs\n");
                 sb.Append("BT ").Append(Rgb(t.Color, "rg")).Append(' ')
                   .Append(Rgb(t.Color, "RG")).Append(' ');
 
@@ -868,6 +884,7 @@ public static class PdfExporter
                 FlushLinkSpan();
                 if (boldOn) sb.Append("0 Tr\n");
                 sb.Append("ET\n");
+                if (faded) sb.Append("Q\n");
             }
 
             byte[] raw = Encoding.Latin1.GetBytes(sb.ToString());
@@ -1058,11 +1075,14 @@ public static class PdfExporter
                 annotsEntry = asb.ToString();
             }
 
+            var fadeStates = string.Concat(pageFades[i].Select(a =>
+                $"/GA{a} << /Type /ExtGState /CA {NumM(a / 1000.0)} /ca {NumM(a / 1000.0)} >> "));
+
             BeginObj();
             WriteAscii(
                 $"{pageIds[i]} 0 obj\n<< /Type /Page /Parent 2 0 R " +
                 $"/MediaBox [0 0 {Num(wPt)} {Num(hPt)}] " +
-                $"/Resources << /ExtGState << /GHl 3 0 R >> /Font << {fontResList}>> " +
+                $"/Resources << /ExtGState << /GHl 3 0 R {fadeStates}>> /Font << {fontResList}>> " +
                 $"/XObject << {xobjects}>> >> " +
                 $"/Contents {contentIds[i]} 0 R{annotsEntry} >>\nendobj\n");
 

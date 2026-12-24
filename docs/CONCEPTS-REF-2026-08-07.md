@@ -4446,7 +4446,8 @@ cannot be seen. Every resolution path therefore falls **towards** visibility:
 - A garbled key read through `TolerantIntConverter` becomes 0, the base layer.
 - Deleting a layer **reassigns its content to the base layer by default**
   (`LayerRemoval.ReassignToBase`). Deleting the content with it is available and
-  is never the default.
+  is never the default. *(Superseded by the owner's ruling, §49.10: deleting a
+  layer deletes what is on it, as one undo step. 74 puts the button on it.)*
 - The base layer cannot be deleted. A page always has at least one layer, so
   there is always somewhere for content to be.
 
@@ -4500,7 +4501,8 @@ Written down because each is a place where a later change loses data quietly.
   fragments a stroke, how duplicate works and how the selection clone works —
   without it, erasing through a stroke on layer 3 drops its fragments onto the
   base layer. This is fixed as part of the model, not left to the renderer.
-- **Cross-page paste must re-key.** Keys are page-scoped (18.3).
+- **Cross-page paste must re-key.** Keys are page-scoped (18.3). *(Done in 74.5:
+  everything pasted lands on the layer being drawn on.)*
 - **A table and its cells must share a layer.** A `ShapeElement` of kind `Table`
   and the `TextElement`s carrying its cells (`TableId`) are one object to the
   user and three lists to the model. Nothing stops them being assigned
@@ -4582,9 +4584,11 @@ made quietly:
    string, not an enum, per the `ToolSurface` precedent.
 2. **Whether hidden layers export.** Currently `Hidden` is carried into PSD as a
    layer flag rather than dropped — the PSD keeps the content and hides it. PDF
-   and SVG export have no such flag and would have to drop it.
+   and SVG export have no such flag and would have to drop it. *(They do since
+   74.6.)*
 3. **Deleting a layer.** Default is reassign-to-base. Photoshop deletes the
    content. The safe default was chosen; the other is one enum value away.
+   *(Ruled: the content goes with it, §49.10.)*
 4. **A cap on layer count.** None is imposed.
 5. **Layer names are derived in English** (`"Layer 3"`) when `Name` is empty.
    `Helpers/Loc.cs` exists; whether a derived name should be localised — and so
@@ -13015,7 +13019,7 @@ base layer that is always visible, so an existing page never refuses.
 | `InsertImage` (~8370) and `InsertImageAt` (~5748): the image picker (`ChromeBars` ~1310), image paste (`MainWindow` ~12254), a new equation's image | first line, and the picker and paste ask before a file is written into the library's assets | refused; a pending caret is left where it was |
 | `InsertTable` (~8951) | `InsertTable_Click` (~9473) asks before the dialog opens, and the surface again | refused |
 | New equation | `InsertOrEditEquationAsync` (~9581) before the editor opens | refused. Editing an existing equation creates nothing and is not asked |
-| Canvas paste (Ctrl+V, the context menu's Paste) | `PasteCanvasAt` (~5680) | a pasted element keeps the key it was copied with (18.10), so paste does not use the active layer. It is refused if any of those keys resolves to a layer that draws nothing, and the message names that layer; "Show it" shows every layer named. *(Corrected in 58.12: a message over several layers named none of them, and the status line after the action named only the first. Every message now names every refused layer, and the label is "Show them" when there are several; 58.12.3.)* |
+| Canvas paste (Ctrl+V, the context menu's Paste) | `PasteCanvasAt` (~5680) | *(Superseded by 74.5: a paste lands on the active layer and is refused only when THAT layer draws nothing.)* a pasted element keeps the key it was copied with (18.10), so paste does not use the active layer. It is refused if any of those keys resolves to a layer that draws nothing, and the message names that layer; "Show it" shows every layer named. *(Corrected in 58.12: a message over several layers named none of them, and the status line after the action named only the first. Every message now names every refused layer, and the label is "Show them" when there are several; 58.12.3.)* |
 | Duplicate (selection, and the box being typed in) | not asked | a copy keeps its source's key. Under R2 nothing on an invisible layer can be selected, and a box being typed in exists only on a visible layer, so a copy cannot land on an invisible one |
 | Table rows, columns, merge and split | not asked | these edit an existing table, which is selected and so visible; its cells take the table's key |
 | PDF import | not asked | makes new pages; nothing lands on the open page's active layer |
@@ -19864,3 +19868,52 @@ What is left between live, pieces and one outline is the edge softening where tw
 - `PenLookSheet --apply2-check` draws the pick sheet's scene through the app's own route (stroke cache, live buffer, `PenLooks.Default`) and compares it with the sheet's variants on a dark and a white page at 1x and 2x: at most 13 levels on 2 pixels. It also compares live with saved, Fast and High with Normal, and the promised preview width with the drawn one. The yardstick for shape at Fast and High is the owner's Pencil, which loses 15% of its specks' shape at Fast; the Crayon loses 17%.
 - `PenEngineProof` section 13 holds the same for the six pens (page = export path = live stroke, export pictures' strength, old strokes byte for byte, older build, seeding, budgets, a 4,000-point line).
 - **Needs the owner's hand:** a real pen on the real screen. The looks were compared as pixels and photographed in a test copy of the app; nobody has yet written with them.
+
+## 74 The Layers panel's controls - 2026-12-24 (branch `duet/layer-buttons`, TODO 8.6)
+
+The operations were built in §49.8 and nothing called them. The panel now does: add, rename in place, drag to reorder, delete, choose the layer being drawn on. Section 73 belongs to branch `duet/pens2-looks`.
+
+### 74.1 What the panel shows
+
+- One row per layer, top layer first: a drag handle (order-A), the name, what is on it, the visibility switch. A page with one layer has no handle.
+- Tapping a row makes it the layer new marks go on. That row carries the accent ring of a chosen chip and is the only one open: opacity, Rename, Delete (wastebin-A). The first layer has no Delete, and says why once there is a second. Its words use the full ink, because the caption ink is held to 4.5:1 on the bare plate and not on the row's wash.
+- "Add layer" (add-A) puts the new layer directly above the chosen one and chooses it.
+- **"Layer N" now counts by the layer's key, not its place** (`PageLayers.DisplayName`). By place, dragging an unnamed layer past an unnamed neighbour swapped the two names back and the move looked like nothing had happened. Derived names are still never stored.
+- The new words go through `Loc` (`Layers.*`, English, Turkish, Italian). Status lines that existed stay in English, as "Layer N" does (18.12 item 5).
+
+### 74.2 Every control holds its page
+
+Layer keys start again on every page, and an open Layers pane was not rebuilt when the page turned to one of the same colour, so a tap could reach the new page's layer of the same number. Each row holds the page it was drawn for. `InkSurface.ApplyLayerAction(owner, ...)` and `SetActiveLayer(owner, ...)` drop anything for a page that is not open; the switch and the slider write to their own page through `PageWrites`, which marks its saved bytes (71.4). `InkSurface.PageLoaded` rebuilds the pane. It is not rebuilt while a pointer is down in it, a row is being dragged or a name is being typed; it catches up afterwards, and keeps its scroll place.
+
+`LayerEdits` answers null for an edit that would change nothing (a drop in place, the same name), because `UndoRedoManager.Push` would record it and empty the redo stack.
+
+### 74.3 Dragging
+
+`LayerDrag` (pure) decides the landing row from the rows' own heights: the dragged row passes a neighbour once its leading edge crosses that neighbour's middle. The handle switches off the scroller's manipulation so touch and pen drag rather than scroll; near the pane's edge the pane scrolls. A lost pointer puts the row back. If the page's layers changed under the hand, the drop does nothing.
+
+### 74.4 A name being typed
+
+`LayerRename` holds its page and writes each keystroke to it at once, so an autosave, a page turn or closing the window keeps the words. Enter, a tap elsewhere or closing the pane ends it as ONE undoable rename; Escape puts the old name back. When the page has already turned, the name is written without an undo step, because the stack belongs to the page now open. If the surface refuses the action, the name is written directly.
+
+### 74.5 Paste
+
+Everything pasted lands on the chosen layer, a table's cells with their table (18.10). A copy across several layers is put in drawn order first, so it still stacks the same on one layer. Within that one layer shapes paint under strokes, as they always have.
+
+### 74.6 Order and visibility outside the canvas
+
+- Text boxes stack among themselves in layer order (`PageLayers.TextsInPaintOrder`), as the gallery card already had them. They stay above all ink (58.2). `MoveLayerAction.TouchesText` is therefore true.
+- **Vector PDF, SVG and HTML** (TODO 8.9): `BuildVectorPageAsync` walks the `DrawPlan`. Hidden layers are left out of the file and of its bounds, layer opacity is applied to paths, pictures and text, and layer order wins across element types. A page with one layer at 100% takes the path it always took. On other pages a picture goes in among the ink with its alpha instead of under everything.
+- **PDF opacity:** each opacity gets its own graphics state (`/GA500` is 50%). Until now every path under 99% was written as the highlighter's 35%, which nothing noticed because only 100% and 35% existed.
+- **Markdown** writes no hidden layer's text boxes.
+- **Left as they are:** the AI features and the page's recognised handwriting still read hidden layers; copying a selection as a picture ignores the opacity of a text box's layer; a page's flattened oil paint stays below all layers.
+
+### 74.7 Verification and limits
+
+- `tools/LayerRoundTrip` section 33 (`Controls74.cs`) runs the shipping `LayerEdits`, `LayerDrag`, `LayerRename`, `LayerPaste`, `PageWrites` and undo actions through the real undo stack and the real incremental save: add, reorder, delete and rename with their undo and redo over strokes, shapes, text boxes and table cells; every drag from and to every row; paste; and a one-layer page back byte for byte. The WinUI and Win2D wiring is pinned to its source text.
+- `tools/ExportFormatProof` renders a faded page through Windows' own PDF reader and measures it.
+- 30 deliberate breaks (27 of the controls, 3 of the exporters), each caught.
+- All 40 tool programs except `SyncSim` pass in Release. Updated for this change: `LocProof` (15 new strings), the pinned members in `DataSafetyProof`, `PasteProof` and `LayerRoundTrip`, and one expectation in `ExportFormatProof` (98.5% is no longer written as 35%). `Quill.csproj` Debug and Release x64: 0 warnings, 0 errors.
+- The panel itself was built and driven in a scratch copy of the app with made-up notes (its data, paint and sync folders redirected): add, rename, choose, fade, hide, delete, undo, paste, export, a page turned in the middle of a name, closing the pane in the middle of a name, Turkish and Italian, light and dark paper.
+- **Limits:** the same session wrote and checked this. Nobody has dragged a row with a real pen, finger or mouse: the landing arithmetic is proved, the feel, the edge scrolling and the touch keyboard are not. Reordering has no keyboard route. The status lines and "Layer N" are English only. On a faded layer an ordinary pen stroke with widely spaced points shows darker beads where its pieces overlap; that is how a see-through stroke of that pen already draws, not new here.
+- **Undoing the very first Add** leaves this device's page with no layer list, and a peer that had already synced it keeps an empty extra layer.
+- **Merging with `duet/pens2-looks`:** if that branch adds strings too, `LocProof`'s counts and hashes have to be made again.
