@@ -1003,13 +1003,7 @@ public class RecolourTextsAction : IPageAction
     public RecolourTextsAction(List<TextElement> texts, string? to, string? pageInk = null)
     {
         _texts = texts; _to = to; _pageInk = pageInk;
-        Capture();
-    }
-
-    private void Capture()
-    {
-        _before.Clear();
-        foreach (var t in _texts) _before.Add((t.TextColor, t.Rtf));
+        foreach (var t in texts) _before.Add((t.TextColor, t.Rtf));
     }
 
     public string Description => "Text colour";
@@ -1017,7 +1011,6 @@ public class RecolourTextsAction : IPageAction
 
     public void Do(NotePage page)
     {
-        Capture();   // 78.2: a Redo starts from the words as they are now, not as they were at the first Do
         foreach (var t in _texts) t.TextColor = _to;
     }
 

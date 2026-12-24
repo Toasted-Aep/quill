@@ -20086,7 +20086,7 @@ Owner's words, 24 Dec: "what more things are there to do now? I want you to star
 
 - `ShouldDisarmBeforeUndoRedo` includes `RecolourTextsAction`, so the rebuild after the undo no longer writes the still coloured boxes over the RTF the undo put back.
 - That alone would lose words typed after the colour, which is why R21 had left it out. So the undo decides per box (`RtfColourUndo`): if the box is still the same document but for its colours, the captured RTF goes back exactly; otherwise the newer document stays and only the colour the action wrote is replaced in its colour table. Any doubt keeps the words.
-- `Do` captures again. Before, words typed between an Undo and a Redo were gone after the next Undo. **That was lost work, and it happened.**
+- The same rule covers Redo. Before, words typed between an Undo and a Redo were gone after the next Undo. **That was lost work, and it happened.**
 
 ### 78.3 The autosave tick
 
