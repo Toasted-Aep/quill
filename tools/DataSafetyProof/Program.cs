@@ -802,6 +802,7 @@ Run("f10 in flight", () =>
     void Handler(bool on) => Raise(events, on);
     LibraryStore.WriteInFlightChanged += Handler;
     Check("f10: idle, nothing is in flight", !LibraryStore.WriteInFlight);
+    lib.Notebooks[0].Name = "A, edited";   // 78.8: with nothing new there is nothing to write
     using (var hold = Hold(libPath))
     {
         LibraryStore.Save(lib);
@@ -985,6 +986,7 @@ Run("f10 block-reason marshalling", () =>
         LibraryStore.WriteInFlightChanged += handler;
         const string Reason = "Quill is saving your notes.";
         Check("f10 marshal (real window): idle, Windows holds no reason", Quill.Tools.TestWindow.Reason(win) == null);
+        lib.Notebooks[0].Name = "edited";   // 78.8: with nothing new there is nothing to write
         using (var hold = Hold(libPath))
         {
             LibraryStore.Save(lib);              // UI thread: the 'write started' signal runs inline
