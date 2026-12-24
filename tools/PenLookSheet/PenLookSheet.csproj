@@ -30,6 +30,7 @@
     <Compile Include="Variants2.cs" />
     <Compile Include="SheetBuilder.cs" />
     <Compile Include="Sheet2Builder.cs" />
+    <Compile Include="Apply2Check.cs" />
     <Compile Include="Shim.cs" />
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />

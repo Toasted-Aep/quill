@@ -765,8 +765,8 @@ public static class Icons
     {
         Models.PenType.Fountain or Models.PenType.Brush or Models.PenType.Watercolor
             or Models.PenType.Airbrush => StrokeTaper,
-        Models.PenType.Marker or Models.PenType.FeltTip
-            or Models.PenType.Calligraphy or Models.PenType.Highlighter => StrokeChisel,
+        Models.PenType.Marker or Models.PenType.Marker1 or Models.PenType.Marker2 or Models.PenType.Marker3
+            or Models.PenType.FeltTip or Models.PenType.Calligraphy or Models.PenType.Highlighter => StrokeChisel,
         Models.PenType.Pencil or Models.PenType.Crayon or Models.PenType.Charcoal => StrokeGrain,
         _ => StrokeRound,
     };

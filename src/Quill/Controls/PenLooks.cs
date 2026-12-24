@@ -449,7 +449,9 @@ public sealed record MarkerLook : PenLook
         StraightTint = true;
     }
 
-    public override PenType Pen => PenType.Marker;
+    /// <summary>Which marker this look belongs to: several pens share this one record type.</summary>
+    public PenType ForPen { get; init; } = PenType.Marker;
+    public override PenType Pen => ForPen;
 
     /// <summary>Fixed chisel nib angle in degrees.</summary>
     public float NibAngleDeg { get; init; } = 45f;
@@ -468,9 +470,10 @@ public sealed record MarkerLook : PenLook
     public float MinWidth { get; init; } = 1.0f;
 }
 
-/// <summary>The default looks of the three stamped pens (chosen by the owner on 2026-12-22 from
-/// the pick sheet: Pencil F, Charcoal C, Airbrush C, each with <see cref="PenLook.StraightTint"/>
-/// on). The earlier 870fd20 looks are kept under <c>*870fd20</c> for tests only.</summary>
+/// <summary>The default looks of the pens drawn from a record, all chosen by the owner from pick
+/// sheets and all with <see cref="PenLook.StraightTint"/> on: Pencil F, Charcoal C, Airbrush C
+/// (2026-12-22), then Crayon D, Watercolor D, Brush A and Marker A, D and F as Marker 1, 2 and 3
+/// (2026-12-24). The earlier 870fd20 looks are kept under <c>*870fd20</c> for tests only.</summary>
 public static class PenLooks
 {
     /// <summary>870fd20 Pencil look (tests only).</summary>
@@ -659,11 +662,202 @@ public static class PenLooks
         Grain = null,
     };
 
+    /// <summary>Owner's chosen Crayon look (pick sheet 2, D): a sharp wax pencil. Narrow crisp broken
+    /// edge, fine tight grain, wide pressure range.</summary>
+    public static readonly CrayonLook CrayonDefault = new()
+    {
+        Name = "D",
+        SpacingFactor = 0.12f,
+        SpacingMin = 0.45f,
+        SpacingJitter = 0.85f,
+        PadMul = 2.4f,
+        PadAdd = 6f,
+        PadMin = 6f,
+        StraightTint = true,
+        // Normal is the owner's pick. Fast and High are set to give the same strength as Normal: the sheet's
+        // own Fast drew 15% too little wax and its High 10% too much (Apply2Check section 4).
+        Chunks = new[] { 7, 6, 9 },
+        Crumbs = new[] { 1, 1, 2 },
+        ChunkComp = new[] { 1.24f, 1.0f, 0.62f },
+        CrumbComp = new[] { 1.40f, 1.0f, 0.70f },
+        RadMin = 0.45f,
+        RadBase = 0.28f,
+        RadPress = 0.58f,
+        OffsetSpread = 1.38f,
+        JitterXY = 0.8f,
+        EdgeBell = 0.05f,
+        EdgeWobble = 0.18f,
+        EdgeWobbleLen = 5.5f,
+        ToothMode = 2,
+        AlphaBase = 0.18f,
+        AlphaPress = 0.46f,
+        AlphaVarBase = 0.60f,
+        AlphaVarSpan = 0.80f,
+        ChunkRBase = 0.14f,
+        ChunkRSpan = 0.24f,
+        ChunkYScale = 0.72f,
+        ChunkShape = 3,
+        ChunkScaleDiv = 16.5f,
+        RotFollow = 0.85f,
+        RotJitter = 0.45f,
+        CrumbSpread = 1.52f,
+        CrumbAlphaBase = 0.10f,
+        CrumbAlphaPress = 0.18f,
+        CrumbRBase = 0.08f,
+        CrumbRSpan = 0.14f,
+        CrumbShape = 1,
+        CrumbScaleDiv = 22f,
+        CoreFillAlpha = 0f,
+        SheenAlpha = 0f,
+        Grain = new GrainSpec
+        {
+            Mask = true,
+            TexelWorld = 0.45f,
+            Coarse = 0.14f,
+            Medium = 0.36f,
+            Fine = 0.78f,
+            Speckle = 0.24f,
+            Warp = 2.8f,
+            Seed = 53,
+            Res = 2048,
+            Lo = new[] { 0.48f, 0.26f, 0.02f },
+            Hi = new[] { 0.92f, 0.70f, 0.42f },
+            Floor = 0.04f,
+            Gain = 1f,
+        },
+    };
+
+    /// <summary>Owner's chosen Watercolor look (pick sheet 2, D): rich juicy pigment. A deep wash that
+    /// goes from pale to dark with pressure, with a bold pooling rim on soft hot-press paper.</summary>
+    public static readonly WatercolorLook WatercolorDefault = new()
+    {
+        Name = "D",
+        SpacingFactor = 0.15f,
+        SpacingMin = 0.55f,
+        SpacingJitter = 0f,
+        PadMul = 2.8f,
+        PadAdd = 10f,
+        PadMin = 10f,
+        StraightTint = true,
+        Dabs = new[] { 1, 1, 2 },
+        RadMin = 1.0f,
+        RadBase = 0.72f,
+        RadPress = 0.96f,
+        EdgeWobble = 0.14f,
+        EdgeWobbleLen = 14f,
+        DabJitter = 0.07f,
+        DabAspectSpan = 0.14f,
+        ShapeVariant = 0,
+        InteriorAlpha = 0.60f,
+        FringeAlpha = 0.92f,
+        FringeCenter = 0.30f,
+        FringeWidth = 0.24f,
+        EdgeSoftness = 0.18f,
+        PressAlphaMin = 0.30f,
+        Grain = new GrainSpec
+        {
+            Mask = true,
+            TexelWorld = 0.65f,
+            Coarse = 0.22f,
+            Medium = 0.48f,
+            Fine = 0.42f,
+            Speckle = 0.08f,
+            Warp = 3.2f,
+            Seed = 79,
+            Res = 2048,
+            Lo = new[] { 0.10f, 0.10f, 0.10f },
+            Hi = new[] { 0.90f, 0.90f, 0.90f },
+            Floor = 0.76f,
+            Gain = 1f,
+        },
+    };
+
+    /// <summary>Owner's chosen Brush look (pick sheet 2, A): a fine pointed sable. Silky wet taper,
+    /// velvety edges, no dry split.</summary>
+    public static readonly BrushLook BrushDefault = new()
+    {
+        Name = "A",
+        SpacingFactor = 0.12f,
+        SpacingMin = 0.40f,
+        SpacingJitter = 0f,
+        PadMul = 2.6f,
+        PadAdd = 6f,
+        PadMin = 6f,
+        StraightTint = true,
+        Bristles = new[] { 4, 6, 9 },
+        BodyComp = new[] { 1.32f, 1.0f, 0.85f },
+        BristleComp = new[] { 1.50f, 1.0f, 0.72f },
+        RadMin = 0.35f,
+        RadBase = 0.12f,
+        RadPress = 1.35f,
+        PressExp = 1.50f,
+        FlatWidth = 0.68f,
+        EdgeBell = 1.0f,
+        EdgeWobble = 0.03f,
+        EdgeWobbleLen = 20f,
+        BodyAlphaBase = 0.55f,
+        BodyAlphaPress = 0.45f,
+        BodyRadMul = 0.90f,
+        BodyAspect = 1.55f,
+        BodyShape = 0,
+        BodyDryFade = 0.05f,
+        BristleAlphaBase = 0.30f,
+        BristleAlphaPress = 0.46f,
+        BristleThickBase = 0.16f,
+        BristleThickSpan = 0.14f,
+        BristleLenMul = 2.4f,
+        BristleShape = 0,
+        BristleWander = 0.03f,
+        BristleWanderLen = 36f,
+        DrySplit = 0f,
+        DryStreakLen = 30f,
+        RotJitter = 0.02f,
+        StrokeOpacity = 1.0f,
+        Grain = null,
+    };
+
+    /// <summary>Marker 1 (pick sheet 2, A): a classic 45 degree alcohol chisel. Crisp flat nib, one even
+    /// see-through tint per stroke, and a second stroke over it deepens it.</summary>
+    public static readonly MarkerLook Marker1Default = Marker(PenType.Marker1, "A", edgeSoftness: 0f);
+
+    /// <summary>Marker 2 (pick sheet 2, D): a rounded felt tip that widens with pressure.</summary>
+    public static readonly MarkerLook Marker2Default = Marker(PenType.Marker2, "D", edgeSoftness: 0f);
+
+    /// <summary>Marker 3 (pick sheet 2, F): a chisel that widens with pressure and bleeds softly at the edge.</summary>
+    public static readonly MarkerLook Marker3Default = Marker(PenType.Marker3, "F", edgeSoftness: 1.6f);
+
+    // The nib's own numbers live in PenRenderVersion.NibOf, which the previews and the shapes ask too.
+    private static MarkerLook Marker(PenType pen, string name, float edgeSoftness)
+    {
+        var nib = PenRenderVersion.NibOf(pen)!.Value;
+        return new MarkerLook
+        {
+            ForPen = pen,
+            Name = name,
+            NibAngleDeg = nib.AngleDeg,
+            WidthMul = nib.WidthMul,
+            ThinRatio = nib.ThinRatio,
+            PressWidth = nib.PressWidth,
+            BaseAlpha = nib.BaseAlpha,
+            MinWidth = nib.MinWidth,
+            TipRoundness = nib.TipRoundness,
+            EdgeSoftness = edgeSoftness,
+        };
+    }
+
+    /// <summary>The look a pen draws with, or null for a pen that has none. The classic Marker has none on
+    /// purpose. Must name every pen <see cref="PenRenderVersion.HasPenLook"/> names (PenEngineProof checks).</summary>
     public static PenLook? Default(PenType pen) => pen switch
     {
         PenType.Pencil => PencilDefault,
         PenType.Charcoal => CharcoalDefault,
         PenType.Airbrush => AirbrushDefault,
+        PenType.Crayon => CrayonDefault,
+        PenType.Watercolor => WatercolorDefault,
+        PenType.Brush => BrushDefault,
+        PenType.Marker1 => Marker1Default,
+        PenType.Marker2 => Marker2Default,
+        PenType.Marker3 => Marker3Default,
         _ => null
     };
 }

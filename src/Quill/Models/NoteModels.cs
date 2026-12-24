@@ -40,7 +40,13 @@ public enum PenType
     // member anywhere but the end silently repaints every saved stroke.
     Oil,
     Charcoal,
-    Airbrush
+    Airbrush,
+    // The three markers on trial (CONCEPTS-REF 73). EXPLICIT numbers, well clear of the end: a very early
+    // build had more pens, and real libraries still hold strokes and a pen preset numbered 17 to 24 from it.
+    // Taking 17, 18 and 19 would have turned the owner's "My Fountain" preset (18) into a marker.
+    Marker1 = 101,
+    Marker2 = 102,
+    Marker3 = 103
 }
 
 /// <summary>Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision
@@ -59,14 +65,54 @@ public static class PenRenderVersion
 {
     public const int PreviewSeed = 0x51A7F00D;
 
-    public static int LatestRv(PenType pen) => pen switch
-    {
-        PenType.Pencil or PenType.Charcoal or PenType.Airbrush => 1,
-        _ => 0
-    };
+    public static int LatestRv(PenType pen) => HasPenLook(pen) ? 1 : 0;
 
-    public static bool UsesStampEngine(PenStroke s) =>
-        s.Rv >= 1 && s.Pen is PenType.Pencil or PenType.Charcoal or PenType.Airbrush;
+    /// <summary>The pens drawn from a <c>PenLook</c> record. The classic Marker is not one of them: it
+    /// keeps its old look, and Marker 1 to 3 are pens of their own beside it (CONCEPTS-REF 73).</summary>
+    public static bool HasPenLook(PenType pen) =>
+        pen is PenType.Pencil or PenType.Charcoal or PenType.Airbrush
+            or PenType.Crayon or PenType.Watercolor or PenType.Brush
+            or PenType.Marker1 or PenType.Marker2 or PenType.Marker3;
+
+    /// <summary>A saved stroke with <c>Rv = 0</c> never uses the new looks, whatever its pen, so old
+    /// crayon, watercolor and brush strokes keep the picture they were drawn with.</summary>
+    public static bool UsesStampEngine(PenStroke s) => s.Rv >= 1 && HasPenLook(s.Pen);
+
+    /// <summary>The nib of a chisel marker: the numbers its look, its preview width and the outline of a
+    /// shape drawn with it all share, so the three cannot drift apart.</summary>
+    public readonly record struct MarkerNib(float AngleDeg, float WidthMul, float ThinRatio, float PressWidth,
+                                            float BaseAlpha, float MinWidth, float TipRoundness)
+    {
+        /// <summary>Half the long and half the short side of the nib at this size and pressure.</summary>
+        public (float HalfLong, float HalfShort) Half(float size, float pressure)
+        {
+            float scale = Math.Max(0.25f, 1f + PressWidth * (pressure - 0.5f));
+            float hw = Math.Max(MinWidth * 0.5f, size * WidthMul * 0.5f * scale);
+            return (hw, Math.Max(MinWidth * 0.35f, hw * ThinRatio));
+        }
+
+        /// <summary>The width a line drawn in direction (<paramref name="dx"/>, <paramref name="dy"/>) comes out at.</summary>
+        public float WidthAlong(float size, float pressure, float dx, float dy)
+        {
+            var (hw, ht) = Half(size, pressure);
+            float len = MathF.Sqrt(dx * dx + dy * dy);
+            if (len < 1e-5f) return 2f * hw;
+            float a = AngleDeg * (MathF.PI / 180f);
+            float ux = MathF.Cos(a), uy = MathF.Sin(a);
+            dx /= len; dy /= len;
+            float r = MathF.Min(hw, ht) * Math.Clamp(TipRoundness, 0f, 1f);   // a rounded corner sticks out less
+            return 2f * ((hw - r) * MathF.Abs(dx * uy - dy * ux) + (ht - r) * MathF.Abs(dx * ux + dy * uy) + r);
+        }
+    }
+
+    /// <summary>Marker 1, 2 and 3 are the owner's picks A, D and F of pick sheet 2 (2026-12-24).</summary>
+    public static MarkerNib? NibOf(PenType pen) => pen switch
+    {
+        PenType.Marker1 => new MarkerNib(45f, 1.65f, 0.22f, 0f, 0.72f, 1.0f, 0f),
+        PenType.Marker2 => new MarkerNib(45f, 1.35f, 0.72f, 0.95f, 0.86f, 1.0f, 0.95f),
+        PenType.Marker3 => new MarkerNib(40f, 1.65f, 0.30f, 0.75f, 0.80f, 1.0f, 0.40f),
+        _ => null
+    };
 
     public static PenQualityLevel ParseQuality(string? value)
     {
@@ -132,6 +178,18 @@ public static class PenRenderVersion
     {
         int n = s.Points.Count;
         if (n == 0) return 0f;
+        if (NibOf(s.Pen) is { } nib)
+        {
+            float widest = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                var a = s.Points[Math.Max(0, i - 1)];
+                var b = s.Points[i];
+                widest = Math.Max(widest, nib.WidthAlong(s.Size, EvaluateStampedPressure(s, b.Pressure), b.X - a.X, b.Y - a.Y));
+                if (n > 1 && i == 0) widest = 0f;   // the first point has no direction of its own yet
+            }
+            return Math.Max(0.6f, widest);
+        }
         float pMax = 0.03f;
         for (int i = 0; i < n; i++)
         {
@@ -143,6 +201,9 @@ public static class PenRenderVersion
             PenType.Pencil => Math.Max(0.6f, s.Size * (0.58f + 0.92f * pMax)),
             PenType.Charcoal => Math.Max(1.0f, s.Size * (1.15f + 1.95f * pMax)),
             PenType.Airbrush => Math.Max(1.2f, s.Size * (1.80f + 2.20f * pMax)),
+            PenType.Crayon => Math.Max(0.9f, s.Size * (0.22f + 1.16f * pMax)),
+            PenType.Watercolor => Math.Max(1.5f, s.Size * (1.32f + 1.80f * pMax)),
+            PenType.Brush => Math.Max(0.6f, s.Size * (0.26f + 1.70f * MathF.Pow(pMax, 1.5f))),
             _ => Math.Max(0.6f, s.Size)
         };
     }
@@ -1024,6 +1085,9 @@ public class Library : KeepsUnknownFields
     // written only when true so untouched pre-overhaul fixtures gain zero bytes.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OverhaulPensSeeded { get; set; }
+    // One-time seed record for the Marker 1, 2 and 3 presets (CONCEPTS-REF 73), written only when true.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TrialMarkersSeeded { get; set; }
     // show comment pins even when the Comment tool is not active (#A3)
     public bool ShowCommentPins { get; set; }
     // Hold-still shape recognition (the Precision panel's "Recognition" switch,

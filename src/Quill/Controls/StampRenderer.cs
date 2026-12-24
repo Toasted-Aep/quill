@@ -296,6 +296,9 @@ public static class StampRenderer
         var resolvedLook = look != null && look.Pen == s.Pen ? look : PenLooks.Default(s.Pen);
         if (resolvedLook is MarkerLook markerLook)
         {
+            // The quick preview of a page being panned leaves the soft edge out: one blur per stroke is
+            // what made a page full of Marker 3 late, and the settled repaint puts it back.
+            if (singleBandPreview && markerLook.EdgeSoftness > 0f) markerLook = markerLook with { EdgeSoftness = 0f };
             int segs = DrawMarkerRibbon(ds, rc, s, offset, pointLimit, color, layerMul, quality, markerLook);
             return (segs, segs);
         }
@@ -1794,10 +1797,148 @@ public static class StampRenderer
         int n = Math.Min(pointLimit, pts.Count);
         if (n <= 0 || layerMul <= 0f) return 0;
 
-        float op = Math.Clamp((s.Opacity ?? 1f) * layerMul * L.BaseAlpha, 0.02f, 1f) * (color.A / 255f);
-        byte outA = (byte)Math.Clamp((int)MathF.Round(op * 255f), 1, 255);
-        var fillCol = Color.FromArgb(outA, color.R, color.G, color.B);
+        float op = MarkerOpacity(s, color, layerMul, L);
+        if (n > MarkerWholeMax)
+        {
+            DrawMarkerInChunks(ds, rc, s, offset, n, color, op, quality, L);
+            return n - 1;
+        }
 
+        if (L.EdgeSoftness > 0.05f)
+        {
+            s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
+            float pad = BakePadFor(s, L);
+            var clip = new Rect(bx0 + offset.X - pad, by0 + offset.Y - pad,
+                Math.Max(2f, bx1 - bx0 + pad * 2f), Math.Max(2f, by1 - by0 + pad * 2f));
+            using var layer = ds.CreateLayer(op, clip);
+            using var geo = BuildMarkerRibbon(rc, s, offset, 0, n - 1, quality, L);
+            FillMarker(ds, rc, geo, Color.FromArgb(255, color.R, color.G, color.B), L);
+        }
+        else
+        {
+            byte outA = (byte)Math.Clamp((int)MathF.Round(op * 255f), 1, 255);
+            using var geo = BuildMarkerRibbon(rc, s, offset, 0, n - 1, quality, L);
+            ds.FillGeometry(geo, Color.FromArgb(outA, color.R, color.G, color.B));
+        }
+
+        return Math.Max(1, n - 1);
+    }
+
+    /// <summary>Points per piece when a marker stroke is laid down piece by piece, and how many points two
+    /// neighbouring pieces share. One outline for the whole stroke costs more than its length: a stroke that
+    /// keeps crossing itself took 23 ms a frame at 3,000 points and 190 ms at 8,000 (CONCEPTS-REF 73).</summary>
+    internal const int MarkerChunk = 96, MarkerChunkOverlap = 12;
+    /// <summary>Saved strokes up to this many points are filled as one outline, exactly as on the pick sheet.</summary>
+    internal const int MarkerWholeMax = 768;
+
+    /// <summary>Rounded to a whole level of 255, so every way of drawing a marker comes out the same.</summary>
+    internal static float MarkerOpacity(PenStroke s, Color color, float layerMul, MarkerLook L) =>
+        Math.Clamp(MathF.Round(Math.Clamp((s.Opacity ?? 1f) * layerMul * L.BaseAlpha, 0.02f, 1f) * color.A), 1f, 255f) / 255f;
+
+    /// <summary>Lays one ribbon down opaque: crisp, or with the soft felt bleed around it.</summary>
+    private static void FillMarker(CanvasDrawingSession ds, ICanvasResourceCreator rc, CanvasGeometry geo, Color solid, MarkerLook L)
+    {
+        if (L.EdgeSoftness <= 0.05f)
+        {
+            ds.FillGeometry(geo, solid);
+            return;
+        }
+        using var cl = new CanvasCommandList(rc);
+        using (var clds = cl.CreateDrawingSession())
+            clds.FillGeometry(geo, solid);
+        using var blur = new GaussianBlurEffect
+        {
+            Source = cl,
+            BlurAmount = Math.Clamp(L.EdgeSoftness * 0.85f, 0.2f, 4f),
+            BorderMode = EffectBorderMode.Soft,
+        };
+        ds.DrawImage(blur);
+        ds.FillGeometry(geo, Color.FromArgb(235, solid.R, solid.G, solid.B));
+    }
+
+    /// <summary>Adds the piece <c>[first .. last]</c> to an opaque mask (white = no ink, black = ink), keeping at
+    /// every pixel whichever of old and new is darker. So a piece can be drawn again as it grows, and pieces
+    /// that share points or cross each other never darken: the same rule as one outline for the whole stroke.
+    /// <paramref name="work"/> is a scratch target of the mask's own size.</summary>
+    internal static void AddMarkerPiece(
+        CanvasRenderTarget mask, CanvasRenderTarget work, Matrix3x2 worldToPx, CanvasGeometry piece, MarkerLook L)
+    {
+        using (var wds = work.CreateDrawingSession())
+        {
+            wds.Clear(Colors.White);
+            wds.Transform = worldToPx;
+            FillMarker(wds, work, piece, Colors.Black, L);
+        }
+        using var mds = mask.CreateDrawingSession();
+        mds.Antialiasing = CanvasAntialiasing.Aliased;
+        mds.Blend = CanvasBlend.Min;
+        // A sprite, because DrawImage refuses every blend but the ordinary one.
+        using var sb = mds.CreateSpriteBatch(CanvasSpriteSortMode.None, CanvasImageInterpolation.NearestNeighbor);
+        sb.Draw(work, Vector2.Zero);
+    }
+
+    /// <summary>Colours a mask from <see cref="AddMarkerPiece"/> in once, at the stroke's opacity.</summary>
+    internal static void CompositeMarkerMask(
+        CanvasDrawingSession ds, CanvasBitmap mask, Rect dst, Rect src, Color color, float op)
+    {
+        using var tint = new ColorMatrixEffect
+        {
+            Source = mask,
+            ClampOutput = true,
+            ColorMatrix = new Matrix5x4
+            {
+                M51 = color.R / 255f, M52 = color.G / 255f, M53 = color.B / 255f,
+                M14 = -op, M54 = op,
+            }
+        };
+        ds.DrawImage(tint, dst, src);
+    }
+
+    /// <summary>The next piece of a marker stroke that starts at <paramref name="first"/>: its last point, and
+    /// where the piece after it starts. Drawing live and drawing from the file cut at the same places.</summary>
+    internal static (int Last, int Next) MarkerPiece(int first, int count) =>
+        count - 1 - first > MarkerChunk
+            ? (first + MarkerChunk, first + MarkerChunk - MarkerChunkOverlap)
+            : (count - 1, count);
+
+    private static void DrawMarkerInChunks(
+        CanvasDrawingSession ds, ICanvasResourceCreator rc, PenStroke s, Vector2 offset, int n,
+        Color color, float op, PenQualityLevel quality, MarkerLook L)
+    {
+        s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
+        float pad = BakePadFor(s, L);
+        var m = ds.Transform;
+        float dsScale = MathF.Sqrt(m.M11 * m.M11 + m.M12 * m.M12);
+        float scale = float.IsFinite(dsScale) && dsScale > 0.1f ? Math.Clamp(dsScale, 1f, 4f) : 1f;
+        int maxSide = Math.Min(2048, (int)rc.Device.MaximumBitmapSizeInPixels);
+        double rawW = bx1 - bx0 + pad * 2.0, rawH = by1 - by0 + pad * 2.0;
+        double fit = Math.Min((maxSide - 2) / (rawW * scale), (maxSide - 2) / (rawH * scale));
+        if (fit < 1.0) scale *= (float)fit;
+        double wx = Math.Floor((bx0 - pad) * scale) / scale, wy = Math.Floor((by0 - pad) * scale) / scale;
+        int pxW = Math.Clamp((int)Math.Ceiling((bx1 + pad - wx) * scale), 1, maxSide);
+        int pxH = Math.Clamp((int)Math.Ceiling((by1 + pad - wy) * scale), 1, maxSide);
+        var worldToPx = Matrix3x2.CreateTranslation((float)-wx, (float)-wy) * Matrix3x2.CreateScale(scale);
+
+        using var mask = new CanvasRenderTarget(rc, pxW, pxH, 96f);
+        using var work = new CanvasRenderTarget(rc, pxW, pxH, 96f);
+        using (var mds = mask.CreateDrawingSession()) mds.Clear(Colors.White);
+        for (int first = 0; first < n;)
+        {
+            var (last, next) = MarkerPiece(first, n);
+            using var geo = BuildMarkerRibbon(rc, s, Vector2.Zero, first, last, quality, L);
+            AddMarkerPiece(mask, work, worldToPx, geo, L);
+            first = next;
+        }
+        CompositeMarkerMask(ds, mask,
+            new Rect(wx + offset.X, wy + offset.Y, pxW / (double)scale, pxH / (double)scale),
+            new Rect(0, 0, pxW, pxH), color, op);
+    }
+
+    /// <summary>The outline of points <c>[first .. last]</c>: the swept nib as one winding-filled figure.</summary>
+    internal static CanvasGeometry BuildMarkerRibbon(
+        ICanvasResourceCreator rc, PenStroke s, Vector2 offset, int first, int last, PenQualityLevel quality, MarkerLook L)
+    {
+        var pts = s.Points;
         float radAng = L.NibAngleDeg * (MathF.PI / 180f);
         var u = new Vector2(MathF.Cos(radAng), MathF.Sin(radAng));
         var v = new Vector2(-u.Y, u.X);
@@ -1805,7 +1946,6 @@ public static class StampRenderer
         int tipVerts = L.TipRoundness <= 0.01f ? 4 : (quality == PenQualityLevel.Fast ? 6 : quality == PenQualityLevel.High ? 10 : 8);
         float minStepSq = quality == PenQualityLevel.Fast ? 1.4f * 1.4f : 0.25f * 0.25f;
 
-        CanvasGeometry BuildRibbon(float expand)
         {
             using var pb = new CanvasPathBuilder(rc);
             pb.SetFilledRegionDetermination(CanvasFilledRegionDetermination.Winding);
@@ -1819,8 +1959,8 @@ public static class StampRenderer
             {
                 float pr = PenRenderVersion.EvaluateStampedPressure(s, pressure);
                 float pScale = Math.Max(0.25f, 1f + L.PressWidth * (pr - 0.5f));
-                float hw = Math.Max(L.MinWidth * 0.5f, s.Size * L.WidthMul * 0.5f * pScale) + expand;
-                float ht = Math.Max(L.MinWidth * 0.35f, hw * L.ThinRatio) + expand;
+                float hw = Math.Max(L.MinWidth * 0.5f, s.Size * L.WidthMul * 0.5f * pScale);
+                float ht = Math.Max(L.MinWidth * 0.35f, hw * L.ThinRatio);
 
                 if (tipVerts == 4)
                 {
@@ -1854,24 +1994,23 @@ public static class StampRenderer
                 pb.EndFigure(CanvasFigureLoop.Closed);
             }
 
-            if (n == 1)
+            if (last <= first)
             {
-                MakeTip(new Vector2(pts[0].X, pts[0].Y) + offset, pts[0].Pressure, polyA);
+                MakeTip(new Vector2(pts[first].X, pts[first].Y) + offset, pts[first].Pressure, polyA);
                 EmitPoly(polyA, tipVerts);
             }
             else
             {
-                var prevPt = new Vector2(pts[0].X, pts[0].Y) + offset;
-                float prevPr = pts[0].Pressure;
-                MakeTip(prevPt, prevPr, polyA);
+                var prevPt = new Vector2(pts[first].X, pts[first].Y) + offset;
+                MakeTip(prevPt, pts[first].Pressure, polyA);
                 bool anySeg = false;
 
-                for (int i = 1; i < n; i++)
+                for (int i = first + 1; i <= last; i++)
                 {
                     var curPt = new Vector2(pts[i].X, pts[i].Y) + offset;
                     float dx = curPt.X - prevPt.X;
                     float dy = curPt.Y - prevPt.Y;
-                    if (i < n - 1 && dx * dx + dy * dy < minStepSq) continue;
+                    if (i < last && dx * dx + dy * dy < minStepSq) continue;
 
                     MakeTip(curPt, pts[i].Pressure, polyB);
                     for (int k = 0; k < tipVerts; k++)
@@ -1893,34 +2032,6 @@ public static class StampRenderer
 
             return CanvasGeometry.CreatePath(pb);
         }
-
-        if (L.EdgeSoftness > 0.05f)
-        {
-            s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-            float pad = BakePadFor(s, L);
-            var clip = new Rect(bx0 + offset.X - pad, by0 + offset.Y - pad,
-                Math.Max(2f, bx1 - bx0 + pad * 2f), Math.Max(2f, by1 - by0 + pad * 2f));
-            using var layer = ds.CreateLayer(op, clip);
-            using var geo = BuildRibbon(0f);
-            using var cl = new CanvasCommandList(rc);
-            using (var clds = cl.CreateDrawingSession())
-                clds.FillGeometry(geo, Color.FromArgb(255, color.R, color.G, color.B));
-            using var blur = new GaussianBlurEffect
-            {
-                Source = cl,
-                BlurAmount = Math.Clamp(L.EdgeSoftness * 0.85f, 0.2f, 4f),
-                BorderMode = EffectBorderMode.Soft,
-            };
-            ds.DrawImage(blur);
-            ds.FillGeometry(geo, Color.FromArgb(235, color.R, color.G, color.B));
-        }
-        else
-        {
-            using var geo = BuildRibbon(0f);
-            ds.FillGeometry(geo, fillCol);
-        }
-
-        return Math.Max(1, n - 1);
     }
 
     private static int ConvexHullCcw(Span<Vector2> pts, Span<Vector2> outHull)

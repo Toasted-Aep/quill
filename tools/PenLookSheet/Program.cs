@@ -109,6 +109,11 @@ if (mode == "--apply-check")
     return ApplyCheck.Run(device, ProjectDir());
 }
 
+if (mode == "--apply2-check")
+{
+    return Apply2Check.Run(device, args.Skip(1).ToArray());
+}
+
 if (mode == "--sheet2")
 {
     return Sheet2Builder.Run(device, args.Skip(1).ToArray());

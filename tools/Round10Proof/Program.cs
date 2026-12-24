@@ -607,7 +607,7 @@ void Seed(Library lib)
 }
 {
     // an existing library that the old order made: Oil alone - it keeps its choice
-    var lib = new Library { OilPenSeeded = true, OverhaulPensSeeded = true };
+    var lib = new Library { OilPenSeeded = true, OverhaulPensSeeded = true, TrialMarkersSeeded = true };
     lib.Pens.Add(PenSeeding.OilPreset());
     var id = lib.Pens[0].Id;
     Seed(lib);
@@ -621,11 +621,12 @@ void Seed(Library lib)
     var other = new PenPreset { Name = "Other", Pen = PenType.Pencil };
     lib.Pens.AddRange(new[] { mine, other });
     Seed(lib);
-    Check("C4 an existing library with its own pens and no Oil yet: Oil, Charcoal and Airbrush are appended once at the end; the user's first pen stays Pens[0] and no first-run pen is added",
-          lib.Pens.Count == 5 && ReferenceEquals(lib.Pens[0], mine) && ReferenceEquals(lib.Pens[1], other)
+    Check("C4 an existing library with its own pens and no Oil yet: Oil, Charcoal, Airbrush and Marker 1 to 3 are appended once at the end; the user's first pen stays Pens[0] and no first-run pen is added",
+          lib.Pens.Count == 8 && ReferenceEquals(lib.Pens[0], mine) && ReferenceEquals(lib.Pens[1], other)
           && lib.Pens[2].Pen == PenType.Oil && lib.Pens[3].Pen == PenType.Charcoal && lib.Pens[4].Pen == PenType.Airbrush
-          && lib.OilPenSeeded && lib.OverhaulPensSeeded);
-    var lib2 = new Library { OilPenSeeded = true, OverhaulPensSeeded = true };
+          && lib.Pens.Skip(5).Select(p => p.Pen).SequenceEqual(new[] { PenType.Marker1, PenType.Marker2, PenType.Marker3 })
+          && lib.OilPenSeeded && lib.OverhaulPensSeeded && lib.TrialMarkersSeeded);
+    var lib2 = new Library { OilPenSeeded = true, OverhaulPensSeeded = true, TrialMarkersSeeded = true };
     lib2.Pens.AddRange(new[] { new PenPreset { Name = "Only", Pen = PenType.Pencil } });
     Seed(lib2);
     Check("C5 an existing library that already had the one-time seeds and deleted them does not get them back, and does not get the first-run pens either",
@@ -638,7 +639,7 @@ void Seed(Library lib)
     var back = JsonSerializer.Deserialize<Library>(JsonSerializer.Serialize(lib))!;
     Seed(back);
     Check("C6 through System.Text.Json: a fresh library saved and loaded again still starts on Ink and is not seeded a second time (7 pens)",
-          back.Pens.Count == 7 && back.Pens[0].Name == "Ink" && back.OilPenSeeded && back.OverhaulPensSeeded);
+          back.Pens.Count == 7 && back.Pens[0].Name == "Ink" && back.OilPenSeeded && back.OverhaulPensSeeded && back.TrialMarkersSeeded);
 }
 
 // =====================================================================================================

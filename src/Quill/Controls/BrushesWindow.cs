@@ -37,7 +37,7 @@ namespace Quill.Controls;
 /// read <c>Pen · Fountain · Dynamic Pen · Fixed Width</c> and its tool row reads
 /// <c>Selection · Nudge · Slice · Hard Mask</c>. Those are Concepts' brushes.
 /// What §4 fixes is the LAYOUT and the TYPOGRAPHY; the content is Quill's own
-/// <see cref="PenType"/> — all sixteen non-oil brush members — and Quill's own tools, whose
+/// <see cref="PenType"/> — all nineteen non-oil brush members — and Quill's own tools, whose
 /// eraser styles happen to line up with the reference's tool row almost exactly.
 /// Each Basics cell's silhouette is likewise the real mark that brush leaves,
 /// rendered at 40 DIP by the real renderer rather than hand-authored.</para>
@@ -51,7 +51,7 @@ namespace Quill.Controls;
 ///
 /// <para><b>What this is NOT.</b> It is the shell and the wiring for a pen
 /// library, not a set of new brush engines. Every cell here drives one of the
-/// sixteen brush engines Quill already has. Adding a genuinely new brush — a Krita
+/// nineteen brush engines Quill already has. Adding a genuinely new brush — a Krita
 /// bristle, a Fresco oil, a Concepts Dynamic Pen — is renderer work in
 /// InkSurface plus a parameter model PenPreset does not have yet, and the
 /// Subscribed band says so on the surface rather than listing packs that cannot
@@ -181,7 +181,7 @@ public sealed class BrushesWindow
         VerticalAlignment = VerticalAlignment.Top,
     };
 
-    /// <summary>Rendered 40 DIP marks, keyed by pen type and ink. Sixteen live
+    /// <summary>Rendered 40 DIP marks, keyed by pen type and ink. Nineteen live
     /// renders on every rebuild would be the same defect §10.5 item 20 names in
     /// Settings, so they are made once and kept until the ink moves.</summary>
     private readonly Dictionary<string, ImageSource> _marks = new();
@@ -704,7 +704,7 @@ public sealed class BrushesWindow
     }
 
     // =======================================================================
-    // Basics — Quill's sixteen brushes (§4 item 4)
+    // Basics — Quill's nineteen brushes (§4 item 4)
     // =======================================================================
     /// <summary>Every <see cref="PenType"/> member, ordered as a pen tray rather
     /// than as a declaration: the everyday marks first, the wet and dry media
@@ -715,7 +715,8 @@ public sealed class BrushesWindow
     {
         PenType.Standard, PenType.Ballpoint, PenType.Rollerball, PenType.Gel,
         PenType.Monoline, PenType.Fountain, PenType.Calligraphy, PenType.FeltTip,
-        PenType.Marker, PenType.Highlighter, PenType.Brush, PenType.Watercolor,
+        PenType.Marker, PenType.Marker1, PenType.Marker2, PenType.Marker3,
+        PenType.Highlighter, PenType.Brush, PenType.Watercolor,
         PenType.Pencil, PenType.Charcoal, PenType.Crayon, PenType.Airbrush,
     };
 
@@ -728,6 +729,9 @@ public sealed class BrushesWindow
         PenType.Watercolor => "Watercolour",
         PenType.Charcoal => Helpers.Loc.T("Pen.Charcoal"),
         PenType.Airbrush => Helpers.Loc.T("Pen.Airbrush"),
+        PenType.Marker1 => Helpers.Loc.T("Pen.Marker1"),
+        PenType.Marker2 => Helpers.Loc.T("Pen.Marker2"),
+        PenType.Marker3 => Helpers.Loc.T("Pen.Marker3"),
         _ => t.ToString(),
     };
 
@@ -965,7 +969,7 @@ public sealed class BrushesWindow
     private static readonly PackDef[] Packs =
     {
         new("Quill Basics",
-            "The fourteen brush engines above, built into the app and always available.", true),
+            "The brush engines above, built into the app and always available.", true),
         new("Pressure & Tilt",
             "Per-pen pressure curves and stabiliser, edited from the dial or the pen editor.", true),
         new("Krita, Fresco and Concepts brushes",

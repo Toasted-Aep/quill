@@ -497,6 +497,12 @@ public sealed class WetStampBuffer : IDisposable
     private float _bakeScale = 1f;
     private Vector2 _originWorld;
     private bool _hasOrigin;
+    private int _markerFrom;                    // first point of the marker piece still growing
+    private bool _markerTooBig;                 // the stroke outgrew the tiles: draw it whole instead
+    private CanvasRenderTarget? _markerWork;    // one tile-sized scratch target for marker pieces
+
+    /// <summary>Tiles of these looks hold an inverted mask (white = no ink) that is coloured in once, into Band0.</summary>
+    private bool MaskTiles => _activeLook is WatercolorLook or MarkerLook;
 
     public int StampedPoints => _stampedPoints;
     public int ActiveTileCount => _tiles.Count;
@@ -520,16 +526,12 @@ public sealed class WetStampBuffer : IDisposable
         if (n == 0) return (0, 0);
 
         var resolvedLook = look != null && look.Pen == wetStroke.Pen ? look : PenLooks.Default(wetStroke.Pen);
-        if (resolvedLook is MarkerLook)
-        {
-            return StampRenderer.DrawDirect(ds, rc, wetStroke, Vector2.Zero, n, color, 1f, quality, resolvedLook);
-        }
-
-        if (n == 1)
+        if (n == 1 || (resolvedLook is MarkerLook && n <= StampRenderer.MarkerChunk))
         {
             // Single-point press before movement begins: draw tap preview directly;
             // segment stamping begins as soon as the second point arrives and fixes tangent.
-            return StampRenderer.DrawDirect(ds, rc, wetStroke, Vector2.Zero, 1, color, 1f, quality, resolvedLook);
+            // A short marker stroke is one small outline: drawing it whole is the cheapest way.
+            return StampRenderer.DrawDirect(ds, rc, wetStroke, Vector2.Zero, n, color, 1f, quality, resolvedLook);
         }
 
         if (!_hasOrigin || wetStroke.Seed != _activeSeed || wetStroke.Pen != _activePen ||
@@ -553,6 +555,9 @@ public sealed class WetStampBuffer : IDisposable
 
         int newStamps = 0;
         int newSprites = 0;
+
+        if (resolvedLook is MarkerLook markerLook)
+            return DrawMarkerTiles(ds, rc, wetStroke, n, color, quality, markerLook);
 
         if (n > _stampedPoints)
         {
@@ -658,6 +663,107 @@ public sealed class WetStampBuffer : IDisposable
         return (newStamps, newSprites);
     }
 
+    /// <summary>The long marker stroke: only the piece still growing is laid down again each frame, so a
+    /// frame costs the same however long the stroke already is.</summary>
+    private (int NewStamps, int NewSprites) DrawMarkerTiles(
+        CanvasDrawingSession ds, ICanvasResourceCreator rc, PenStroke s, int n,
+        Color color, PenQualityLevel quality, MarkerLook L)
+    {
+        int added = n - _stampedPoints;
+        if (added > 0 && !_markerTooBig)
+        {
+            while (true)
+            {
+                var (last, next) = StampRenderer.MarkerPiece(_markerFrom, n);
+                if (!AddMarkerPieceToTiles(rc, s, _markerFrom, last, quality, L)) { _markerTooBig = true; break; }
+                if (next >= n) break;
+                _markerFrom = next;
+            }
+        }
+        _stampedPoints = n;
+        if (_markerTooBig)
+            return StampRenderer.DrawDirect(ds, rc, s, Vector2.Zero, n, color, 1f, quality, L);
+
+        float op = StampRenderer.MarkerOpacity(s, color, 1f, L);
+        foreach (var tile in _tiles.Values)
+        {
+            if (tile.Target == null) continue;
+            if (tile.WaterDirty || tile.Band0 == null)
+            {
+                tile.Band0 ??= RentClearTarget(rc);
+                using var cds = tile.Band0.CreateDrawingSession();
+                cds.Clear(Colors.Transparent);
+                var all = new Rect(0, 0, TilePx, TilePx);
+                StampRenderer.CompositeMarkerMask(cds, tile.Target, all, all, color, op);
+                tile.WaterDirty = false;
+            }
+            ds.DrawImage((CanvasBitmap)tile.Band0, tile.WorldRect);
+        }
+        return (added, added);
+    }
+
+    private bool AddMarkerPieceToTiles(
+        ICanvasResourceCreator rc, PenStroke s, int first, int last, PenQualityLevel quality, MarkerLook L)
+    {
+        var pts = s.Points;
+        float pad = StampRenderer.BakePadFor(s, L);
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+        for (int i = first; i <= last; i++)
+        {
+            minX = MathF.Min(minX, pts[i].X); maxX = MathF.Max(maxX, pts[i].X);
+            minY = MathF.Min(minY, pts[i].Y); maxY = MathF.Max(maxY, pts[i].Y);
+        }
+
+        bool Touches(float x0, float y0, float x1, float y1)
+        {
+            for (int i = first; i <= last; i++)
+            {
+                var a = pts[Math.Max(first, i - 1)];
+                var b = pts[i];
+                if (MathF.Max(a.X, b.X) + pad >= x0 && MathF.Min(a.X, b.X) - pad <= x1 &&
+                    MathF.Max(a.Y, b.Y) + pad >= y0 && MathF.Min(a.Y, b.Y) - pad <= y1)
+                    return true;
+            }
+            return false;
+        }
+
+        var wanted = new List<(int Tx, int Ty)>();
+        float tileWorld;
+        while (true)
+        {
+            tileWorld = TilePx / _bakeScale;
+            wanted.Clear();
+            int tx0 = (int)MathF.Floor((minX - pad - _originWorld.X) / tileWorld), tx1 = (int)MathF.Floor((maxX + pad - _originWorld.X) / tileWorld);
+            int ty0 = (int)MathF.Floor((minY - pad - _originWorld.Y) / tileWorld), ty1 = (int)MathF.Floor((maxY + pad - _originWorld.Y) / tileWorld);
+            int missing = 0;
+            for (int ty = ty0; ty <= ty1 && missing <= MaxActiveTiles; ty++)
+                for (int tx = tx0; tx <= tx1 && missing <= MaxActiveTiles; tx++)
+                {
+                    float wx = _originWorld.X + tx * tileWorld, wy = _originWorld.Y + ty * tileWorld;
+                    if (!Touches(wx, wy, wx + tileWorld, wy + tileWorld)) continue;
+                    wanted.Add((tx, ty));
+                    if (!_tiles.ContainsKey((tx, ty))) missing++;
+                }
+            if (_tiles.Count + missing <= MaxActiveTiles) break;
+            if (_bakeScale * 0.5f < MinBakeScale) return false;
+            CoarsenTiles(rc);
+        }
+
+        _markerWork ??= new CanvasRenderTarget(rc, TilePx, TilePx, 96f);
+        using var piece = StampRenderer.BuildMarkerRibbon(rc, s, Vector2.Zero, first, last, quality, L);
+        foreach (var key in wanted)
+        {
+            float wx = _originWorld.X + key.Tx * tileWorld, wy = _originWorld.Y + key.Ty * tileWorld;
+            if (!_tiles.TryGetValue(key, out var tile))
+                _tiles[key] = tile = new WetTile(new Rect(wx, wy, tileWorld, tileWorld));
+            tile.Target ??= RentClearTarget(rc, clearWhite: true);
+            StampRenderer.AddMarkerPiece(tile.Target, _markerWork,
+                Matrix3x2.CreateTranslation(-wx, -wy) * Matrix3x2.CreateScale(_bakeScale), piece, L);
+            tile.WaterDirty = true;
+        }
+        return true;
+    }
+
     private void DrawMaskedTiles(CanvasDrawingSession ds, ICanvasResourceCreator rc, GrainSpec grain)
     {
         if (_tiles.Count == 0) return;
@@ -726,6 +832,8 @@ public sealed class WetStampBuffer : IDisposable
         _newSprites.Clear();
         _overflowSprites.Clear();
         _stampedPoints = 0;
+        _markerFrom = 0;
+        _markerTooBig = false;
         _accumArc = 0f;
         _activeArcStart = 0f;
         _activeGrain = null;
@@ -738,6 +846,10 @@ public sealed class WetStampBuffer : IDisposable
 
     public void Dispose()
     {
+        SafeDispose(_markerWork);
+        _markerWork = null;
+        _markerFrom = 0;
+        _markerTooBig = false;
         foreach (var tile in _tiles.Values)
             ReleaseTileTargets(tile, toPool: false);
         _tiles.Clear();
@@ -1023,7 +1135,7 @@ public sealed class WetStampBuffer : IDisposable
 
                 var rt = _pool.Count > 0 ? _pool.Pop() : new CanvasRenderTarget(rc, TilePx, TilePx, 96f);
                 using var cds = rt.CreateDrawingSession();
-                cds.Clear(_activeLook is WatercolorLook ? Colors.White : Colors.Transparent);
+                cds.Clear(MaskTiles ? Colors.White : Colors.Transparent);
                 foreach (var (okey, oldTile) in members)
                 {
                     var src = pick(oldTile);
@@ -1042,11 +1154,11 @@ public sealed class WetStampBuffer : IDisposable
                 var nt = new WetTile(new Rect(nwx, nwy, newTileWorld, newTileWorld))
                 {
                     Target = DownsampleSlot(nkey, members, t => t.Target),
-                    Band0 = _activeLook is WatercolorLook ? null : DownsampleSlot(nkey, members, t => t.Band0),
+                    Band0 = MaskTiles ? null : DownsampleSlot(nkey, members, t => t.Band0),
                     Band1 = DownsampleSlot(nkey, members, t => t.Band1),
                     Band2 = DownsampleSlot(nkey, members, t => t.Band2),
                     Unmasked = DownsampleSlot(nkey, members, t => t.Unmasked),
-                    WaterDirty = _activeLook is WatercolorLook,
+                    WaterDirty = MaskTiles,
                     InkMinX = nwx, InkMinY = nwy, InkMaxX = nwx + newTileWorld, InkMaxY = nwy + newTileWorld,
                 };
                 newTiles[nkey] = nt;

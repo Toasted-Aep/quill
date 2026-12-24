@@ -108,7 +108,7 @@ try
         ("L04 control chars, HTML escapes & lone surrogate", MakeControlAndEscapeLib()),
         ("L05 tables, merged cells & styling", MakeTablesLib()),
         ("L06 equations, axes & rotations", MakeEquationsLib()),
-        ("L07 all 17 PenTypes, Rv=1/Seed/ArcStart & PressureCurve", MakePensRvLib()),
+        ("L07 all 20 PenTypes, Rv=1/Seed/ArcStart & PressureCurve", MakePensRvLib()),
         ("L08 HasPaint, Layers, PerspectiveDef, ViewFrame & metadata", MakePaintLayersPerspectiveLib()),
         ("L09 extreme finite floats/doubles & large custom page", MakeExtremeNumbersLib()),
         ("L10 KeepsUnknownFields ExtensionData across all levels", MakeExtensionDataLib()),
@@ -629,7 +629,7 @@ static Library MakeEquationsLib()
 
 static Library MakePensRvLib()
 {
-    var pg = new NotePage { Id = DetGuid(70), Name = "All 17 Pens" };
+    var pg = new NotePage { Id = DetGuid(70), Name = "All 20 Pens" };
     int idx = 0;
     foreach (PenType pt in Enum.GetValues<PenType>())
     {
@@ -646,7 +646,7 @@ static Library MakePensRvLib()
             PressureCurve = idx % 5 == 0 ? new List<float> { 0f, 0.25f, 0.8f, 1f } : null,
             Points = new List<StrokePoint> { new(idx * 10f, 0f, 0.2f), new(idx * 10f + 50f, 40f, 0.9f) }
         };
-        if (pt is PenType.Pencil or PenType.Charcoal or PenType.Airbrush)
+        if (PenRenderVersion.HasPenLook(pt))
         {
             st.Rv = 1;
             st.Seed = 100000 + idx * 777;
@@ -823,8 +823,8 @@ static void RunInterleavedBenchmark(string scratch, JsonSerializerOptions opts)
                         y += (float)(rng.NextDouble() * 3.0 - 1.0);
                         pts.Add(new StrokePoint(MathF.Round(x, 2), MathF.Round(y, 2), MathF.Round(0.2f + (float)rng.NextDouble() * 0.7f, 3)));
                     }
-                    var st = new PenStroke { Id = DetGuid(idSeq), Pen = (PenType)(idSeq % 17), Points = pts };
-                    if (st.Pen is PenType.Pencil or PenType.Charcoal or PenType.Airbrush) { st.Rv = 1; st.Seed = idSeq * 31; st.ArcStart = 5.5f; }
+                    var st = new PenStroke { Id = DetGuid(idSeq), Pen = Enum.GetValues<PenType>()[idSeq % 20], Points = pts };
+                    if (PenRenderVersion.HasPenLook(st.Pen)) { st.Rv = 1; st.Seed = idSeq * 31; st.ArcStart = 5.5f; }
                     pg.Strokes.Add(st);
                 }
                 for (int t = 0; t < 6; t++)

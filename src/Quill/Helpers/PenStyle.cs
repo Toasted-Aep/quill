@@ -58,6 +58,9 @@ public static class PenStyle
             PenType.FeltTip => size * (0.95f + 0.35f * pr),
             PenType.Charcoal => size * (0.85f + 1.1f * pr),
             PenType.Airbrush => size * (1.3f + 1.1f * pr),
+            // The nib's long and short side, each averaged over every direction.
+            PenType.Marker1 or PenType.Marker2 or PenType.Marker3 when PenRenderVersion.NibOf(pen) is { } nib
+                => size * nib.WidthMul * (1f + nib.ThinRatio) * MeanNib,
             _ => size,
         };
         return Math.Max(0.6f, w);
@@ -77,6 +80,9 @@ public static class PenStyle
         PenType.Ballpoint => 240,
         PenType.Charcoal => 175,
         PenType.Airbrush => 95,
+        PenType.Marker1 => 184,
+        PenType.Marker2 => 219,
+        PenType.Marker3 => 204,
         _ => 255,
     };
 
