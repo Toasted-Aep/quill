@@ -319,9 +319,9 @@ public sealed partial class MainWindow : Window
         _audioPlayer.PlaybackEnded += () => DispatcherQueue.TryEnqueue(() =>
         {
             AudioPlayIcon.Glyph = "";   // back to the play icon
+            ResetAudioSlider();
             Surface.AudioPlayheadPosition = null;
             Surface.Refresh();
-            AudioSlider.Value = 0;
             AudioTimeText.Text = "0:00";
         });
         _audioPlayer.PositionChanged += pos => { DispatcherQueue.TryEnqueue(() => UpdateAudioPlayerPosition(pos)); };
@@ -3797,6 +3797,21 @@ public sealed partial class MainWindow : Window
         PenType.FeltTip => "M14.6 3 21 9.4 17.2 13.2 10.8 6.8 Z M15.9 4.3 19.7 8.1 19 8.8 15.2 5 Z M10.8 6.8 17.2 13.2 15.6 14.8 9.2 8.4 Z M9.2 8.4 15.6 14.8 7.3 18.1 5.9 16.7 Z M7.3 18.1 5.9 16.7 4 20 Z M12.2 10 13.6 11.4 6.9 16.5 6.3 15.9 Z",
         PenType.Charcoal => "M15.4 3.4 L20.6 8.6 L9.8 19.4 L4.4 18.8 L5.2 13.6 Z M13.4 6.8 L17.2 10.6 L15.8 12.0 L12.0 8.2 Z M3.2 21.0 a1.0 1.0 0 1 0 0.01 0 Z M7.4 21.4 a0.8 0.8 0 1 0 0.01 0 Z",
         PenType.Airbrush => "M15.8 3.2 L20.8 8.2 L13.4 15.6 L10.2 14.8 L9.2 13.8 L8.4 10.6 Z M9.2 13.8 L10.2 14.8 L6.8 17.2 Z M4.6 17.4 a0.9 0.9 0 1 0 0.01 0 Z M3.2 19.8 a1.0 1.0 0 1 0 0.01 0 Z M6.4 20.4 a0.85 0.85 0 1 0 0.01 0 Z",
+        // 75 (24-grid): the pen, or what it leaves, beside the thing that sets it apart
+        PenType.SpeedPen => "M16.4 4.4 a1.9 1.9 0 0 1 2.9 2.9 L11.8 15.4 8.4 12 Z M8.4 12 11.8 15.4 5.4 18.6 Z M2.4 6 H9.4 V7.3 H2.4 Z M4.4 9.2 H8.4 V10.5 H4.4 Z",
+        PenType.FlowPen => "M16.4 2.4 a1.9 1.9 0 0 1 2.9 2.9 L11.8 13.4 8.4 10 Z M8.4 10 11.8 13.4 5.4 16.6 Z M2.6 20.4 C6 17.4 8.4 21.4 12 19.4 C15 17.6 18 19 21.4 18 C18.4 21.6 15 20.6 12 22 C8.4 23.4 6 20 2.6 20.4 Z",
+        PenType.DipPen => "M17.6 2.6 L21.4 6.4 L15.2 12.6 L11.4 8.8 Z M10.6 9.6 L14.4 13.4 C12.6 16.8 8.8 19.4 3.2 20.8 C4.6 15.2 7.2 11.4 10.6 9.6 Z",
+        PenType.Dotted => "M3.6 18.2 a1.7 1.7 0 1 0 0.01 0 Z M9.2 18.2 a1.7 1.7 0 1 0 0.01 0 Z M14.8 18.2 a1.7 1.7 0 1 0 0.01 0 Z M20.4 18.2 a1.7 1.7 0 1 0 0.01 0 Z M16.4 2.4 a1.9 1.9 0 0 1 2.9 2.9 L11.8 13.4 8.4 10 Z M8.4 10 11.8 13.4 5.4 16 Z",
+        PenType.Dashed => "M2.2 18.8 H7 V21 H2.2 Z M9.6 18.8 H14.4 V21 H9.6 Z M17 18.8 H21.8 V21 H17 Z M16.4 2.4 a1.9 1.9 0 0 1 2.9 2.9 L11.8 13.4 8.4 10 Z M8.4 10 11.8 13.4 5.4 16 Z",
+        PenType.Pencil1 => "M15.3 4.7 a2 2 0 0 1 4 4 l-0.9 0.9 -4 -4 Z M13.6 6.4 l4 4 L10.6 17.4 6.6 13.4 Z M6.6 13.4 l4 4 L4 20 Z M13.6 19 H21 V20.6 H13.6 Z",
+        PenType.Pencil2 => "M15.3 4.7 a2 2 0 0 1 4 4 l-0.9 0.9 -4 -4 Z M13.6 6.4 l4 4 L10.6 17.4 6.6 13.4 Z M6.6 13.4 l4 4 L4 20 Z M13.6 19 H21 V20.6 H13.6 Z M15.4 16 H21 V17.6 H15.4 Z",
+        PenType.GraphiteStick => "M14.4 3 L21 9.6 L11.4 19.2 L4.8 12.6 Z M4 13.6 L10.4 20 L3.2 20.8 Z",
+        PenType.Chalk => "M14 4.6 C16.4 3.6 20.4 7.6 19.4 10 L10.6 18.8 L5.2 13.4 Z M4.4 14.4 L9.6 19.6 L8 20.6 L3.4 16 Z M14.6 19 a0.9 0.9 0 1 0 0.01 0 Z M18 17 a0.8 0.8 0 1 0 0.01 0 Z M18.6 20.2 a0.7 0.7 0 1 0 0.01 0 Z",
+        PenType.OilPastel => "M14 3.6 L20.4 10 L13 17.4 L6.6 11 Z M5.8 11.8 L12.2 18.2 C9.8 20.8 6.4 21.2 3.8 20.2 C2.8 17.6 3.2 14.2 5.8 11.8 Z",
+        PenType.DryBrush => "M16 3 L21 8 L16.4 12.6 L11.4 7.6 Z M10.6 8.4 L15.6 13.4 L12.6 21 L11 17.4 L8.8 20 L8.2 16.2 L5 17.4 L6.6 14 L3 12.4 Z",
+        PenType.Spatter => "M9 6.4 a3.4 3.4 0 1 0 0.01 0 Z M17 4 a1.7 1.7 0 1 0 0.01 0 Z M17.4 12 a2.3 2.3 0 1 0 0.01 0 Z M4 4.4 a1.1 1.1 0 1 0 0.01 0 Z M5.4 16.6 a1.5 1.5 0 1 0 0.01 0 Z M12.6 17.4 a1.2 1.2 0 1 0 0.01 0 Z M20.6 19 a0.9 0.9 0 1 0 0.01 0 Z",
+        PenType.Hatch => "M2.6 11 L11 2.6 L12.4 4 L4 12.4 Z M2.6 17 L17 2.6 L18.4 4 L4 18.4 Z M5.6 20 L20 5.6 L21.4 7 L7 21.4 Z M11.6 20 L20 11.6 L21.4 13 L13 21.4 Z",
+        PenType.Halftone => "M5 2.6 a2.4 2.4 0 1 0 0.01 0 Z M12 3.2 a1.8 1.8 0 1 0 0.01 0 Z M19 3.8 a1.2 1.2 0 1 0 0.01 0 Z M5 9.8 a2.2 2.2 0 1 0 0.01 0 Z M12 10.4 a1.6 1.6 0 1 0 0.01 0 Z M19 11 a1 1 0 1 0 0.01 0 Z M5 17 a2 2 0 1 0 0.01 0 Z M12 17.6 a1.4 1.4 0 1 0 0.01 0 Z M19 18.2 a0.8 0.8 0 1 0 0.01 0 Z",
         // Standard: kept v1 by request (16-grid)
         _ => "M3.5 12.5 L5 9 L11.5 2.5 L13.5 4.5 L7 11 Z M12.3 1.7 L14.3 3.7 L15 3 A1.4 1.4 0 0 0 13 1 Z"
     };
@@ -3828,6 +3843,34 @@ public sealed partial class MainWindow : Window
             "M9.5 3 H20.5 V6.4 H9.5 Z M11 31.5 H19 L17.4 42.5 L12.2 41.2 Z"),
         PenType.Airbrush => ("M10.5 6.5 H19.5 V28 L17.2 33.5 H12.8 L10.5 28 Z",
             "M10.5 2.8 H19.5 V6 H10.5 Z M13.4 33.5 H16.6 L15 39.5 Z M15 41.6 a1.2 1.2 0 1 0 0.01 0 Z M12.2 43.2 a0.9 0.9 0 1 0 0.01 0 Z M17.8 43.2 a0.9 0.9 0 1 0 0.01 0 Z"),
+        // 75. The row has no names on it, so each of these carries its own cue beside the common barrel.
+        PenType.SpeedPen => ("M12 7.5 H20 V30 L16 36 L12 30 Z",
+            "M12 3 H20 V6.5 H12 Z M16 43.5 L13.2 36 H18.8 Z M3 13 H10 V15 H3 Z M5.5 18.5 H10 V20.5 H5.5 Z M3 24 H10 V26 H3 Z"),
+        PenType.FlowPen => ("M10 7.5 H20 V30 L15 35 L10 30 Z",
+            "M10 3 H20 V6.5 H10 Z M15 44 C9.6 41.6 11.4 38 13.6 35 H16.4 C18.6 38 20.4 41.6 15 44 Z M10 16 C13 13.4 17 18.6 20 16 V19 C17 21.6 13 16.4 10 19 Z"),
+        PenType.DipPen => ("M12.6 2.5 H17.4 L19 24 H11 Z",
+            "M11 25.5 H19 C19.8 32 18 38 15 44.5 C12 38 10.2 32 11 25.5 Z"),
+        PenType.Dotted => ("M10 6 H20 V25 L15 31 L10 25 Z",
+            "M10 1.5 H20 V5 H10 Z M15 36.5 L12.2 31 H17.8 Z M7 40 a2 2 0 1 0 0.01 0 Z M15 40 a2 2 0 1 0 0.01 0 Z M23 40 a2 2 0 1 0 0.01 0 Z"),
+        PenType.Dashed => ("M10 6 H20 V25 L15 31 L10 25 Z",
+            "M10 1.5 H20 V5 H10 Z M15 36.5 L12.2 31 H17.8 Z M4 40.6 H12.6 V43.6 H4 Z M17.4 40.6 H26 V43.6 H17.4 Z"),
+        PenType.Pencil1 or PenType.Pencil2 => ("M11 7 H19 V31 L16.4 36 H13.6 L11 31 Z",
+            "M11 3 H19 V6.5 H11 Z M14 36.8 H16 L15.4 43.5 H14.6 Z M11 25 H19 V27.4 H11 Z"
+            + (t is PenType.Pencil2 ? " M11 20.2 H19 V22.6 H11 Z" : "")),
+        PenType.GraphiteStick => ("M9 11 H21 V32 H9 Z",
+            "M9 5.5 H21 V10 H9 Z M9 33 H21 L18.6 42.5 H9 Z"),
+        PenType.Chalk => ("M10.5 15 H19.5 V34 H10.5 Z",
+            "M12 6 H18 C19 6 19.5 6.5 19.5 7.5 V14 H10.5 V7.5 C10.5 6.5 11 6 12 6 Z M10.5 35 H19.5 V39.5 C17.4 42.4 13 43 10.5 41 Z"),
+        PenType.OilPastel => ("M10 10 H20 V31 H10 Z",
+            "M10 4.5 H20 V9 H10 Z M10 32 H20 C20 38 18.4 43 15 43 C11.6 43 10 38 10 32 Z"),
+        PenType.DryBrush => ("M12.4 3 H17.6 V20 H12.4 Z M9.6 20.6 H20.4 V27 H9.6 Z",
+            "M12.4 3 H17.6 V6.5 H12.4 Z M9.6 28 H20.4 L22 43 L19 39.6 L17.4 44 L15.2 40 L13 44 L11.4 39.6 L8 43 Z"),
+        PenType.Spatter => ("M12 4 H18 V20 H12 Z M11.3 20 H18.7 V24.6 H11.3 Z",
+            "M12 4 H18 V7.5 H12 Z M15 36 C11.8 33 11.4 29 12.6 25.4 H17.4 C18.6 29 18.2 33 15 36 Z M8 37 a2 2 0 1 0 0.01 0 Z M15.6 40 a1.8 1.8 0 1 0 0.01 0 Z M22.4 36 a1.4 1.4 0 1 0 0.01 0 Z M22 42 a0.9 0.9 0 1 0 0.01 0 Z M5.4 43 a0.9 0.9 0 1 0 0.01 0 Z"),
+        PenType.Hatch => ("M9.5 4.5 H20.5 C21.3 4.5 22 5.2 22 6 V24 H8 V6 C8 5.2 8.7 4.5 9.5 4.5 Z",
+            "M9.5 0.8 H20.5 V3.6 H9.5 Z M8 34 L16.4 25.6 H20 L8 37.6 Z M8 41 L22 27 V30.6 L9.6 43 H8 Z M13.2 43 L22 34.2 V37.8 L16.8 43 Z"),
+        PenType.Halftone => ("M9.5 4.5 H20.5 C21.3 4.5 22 5.2 22 6 V24 H8 V6 C8 5.2 8.7 4.5 9.5 4.5 Z",
+            "M9.5 0.8 H20.5 V3.6 H9.5 Z M10 26.4 a2 2 0 1 0 0.01 0 Z M15 26.4 a2 2 0 1 0 0.01 0 Z M20 26.4 a2 2 0 1 0 0.01 0 Z M10 32.6 a1.6 1.6 0 1 0 0.01 0 Z M15 32.6 a1.6 1.6 0 1 0 0.01 0 Z M20 32.6 a1.6 1.6 0 1 0 0.01 0 Z M10 38.4 a1.2 1.2 0 1 0 0.01 0 Z M15 38.4 a1.2 1.2 0 1 0 0.01 0 Z M20 38.4 a1.2 1.2 0 1 0 0.01 0 Z"),
         _ => ("M10 7.5 H20 V30 L15 36 L10 30 Z",
             "M10 3 H20 V6.5 H10 Z M15 43.5 L11.6 36 H18.4 Z")
     };
@@ -4223,8 +4266,11 @@ public sealed partial class MainWindow : Window
             string[] penNames = { "Standard pen", "Brush pen", "Fountain pen", "Highlighter", "Pencil", "Marker (chisel)", "Calligraphy",
                                   "Crayon", "Watercolour", "Monoline", "Rollerball", "Gel pen", "Ballpoint", "Felt-tip",
                                   "Oil", Loc.T("Pen.Charcoal"), Loc.T("Pen.Airbrush"),
-                                  Loc.T("Pen.Marker1"), Loc.T("Pen.Marker2"), Loc.T("Pen.Marker3") };
-            // Rows up to Airbrush are the pen's own number; the markers' numbers are not next in line (73).
+                                  Loc.T("Pen.Marker1"), Loc.T("Pen.Marker2"), Loc.T("Pen.Marker3"),
+                                  Loc.T("Pen.SpeedPen"), Loc.T("Pen.FlowPen"), Loc.T("Pen.DipPen"), Loc.T("Pen.Dotted"), Loc.T("Pen.Dashed"),
+                                  Loc.T("Pen.Pencil1"), Loc.T("Pen.Pencil2"), Loc.T("Pen.GraphiteStick"), Loc.T("Pen.Chalk"),
+                                  Loc.T("Pen.OilPastel"), Loc.T("Pen.DryBrush"), Loc.T("Pen.Spatter"), Loc.T("Pen.Hatch"), Loc.T("Pen.Halftone") };
+            // Rows up to Airbrush are the pen's own number; from Marker 1 on (73, 75) the numbers run on from 101.
             static PenType TypeOfRow(int row) => row <= (int)PenType.Airbrush
                 ? (PenType)row : PenType.Marker1 + (row - (int)PenType.Airbrush - 1);
             for (int ti = 0; ti < penNames.Length; ti++)
@@ -4237,7 +4283,7 @@ public sealed partial class MainWindow : Window
             // Clamp: a saved pen can carry a PenType ordinal this build no longer has
             // (the user's own settings hold Pen=18 against a 14-member enum), and an
             // out-of-range SelectedIndex throws straight out of a ComboBox setter.
-            typeCombo.SelectedIndex = p.Pen is PenType.Marker1 or PenType.Marker2 or PenType.Marker3
+            typeCombo.SelectedIndex = p.Pen is >= PenType.Marker1 and <= PenType.Halftone
                 ? (int)PenType.Airbrush + 1 + (p.Pen - PenType.Marker1)
                 : System.Math.Clamp((int)p.Pen, 0, (int)PenType.Airbrush);
             typeCombo.SelectionChanged += (_, _) =>
@@ -14001,8 +14047,16 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             if (_rec.Phase == TakePhase.Idle) AudioTimeText.Text = "0:00";
         }
         AudioPlayIcon.Glyph = "\uE768"; // Play icon
-        AudioSlider.Value = 0;
+        ResetAudioSlider();
         AudioSpeedBtn.Content = "1.0x";
+    }
+
+    /// <summary>The slider back to the start without its handler, which would put the playhead at 0:00 and so hide the page's ink.</summary>
+    private void ResetAudioSlider()
+    {
+        _updatingAudioSlider = true;
+        try { AudioSlider.Value = 0; }
+        finally { _updatingAudioSlider = false; }
     }
 
     private void UpdateAudioPlayerPosition(TimeSpan position)
@@ -14051,6 +14105,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _recordFrom = _audioPlayer.IsOpen ? _audioPlayer.Duration : TimeSpan.Zero;
             _audioPlayer.Pause();
             Surface.AudioPlayheadPosition = null;   // paused in the middle, the playhead would hide the ink written from now on
+            AudioPlayIcon.Glyph = "\uE768"; // Play icon
+            ResetAudioSlider();
         }
         try { await _rec.Press(_curPage); }
         catch (Exception ex) { ShowProblem($"Failed to start recording: {ex.Message}"); _rec.Refresh(); }

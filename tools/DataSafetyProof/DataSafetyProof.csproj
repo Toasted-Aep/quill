@@ -676,14 +676,14 @@
                 Find="It may be unfinished, so the page keeps the recording it already had. "
                 Replace="The page keeps the recording it already had. " />
     <MutateFile Condition="'$(Control)' == 'commitnokeep'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="if (finishFailed &amp;&amp; !string.IsNullOrWhiteSpace(previous) &amp;&amp; previous != path &amp;&amp; hasContent(previous))"
-                Replace="if (finishFailed &amp;&amp; !string.IsNullOrWhiteSpace(previous) &amp;&amp; previous != path &amp;&amp; hasContent(previous) &amp;&amp; path == null)" />
+                Find="if (finishFailed &amp;&amp; GoodRecording(page, path, hasContent) is { } good)"
+                Replace="if (finishFailed &amp;&amp; path == null &amp;&amp; GoodRecording(page, path, hasContent) is { } good)" />
     <MutateFile Condition="'$(Control)' == 'commitkeepall'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="if (finishFailed &amp;&amp; !string.IsNullOrWhiteSpace(previous)"
-                Replace="if (!string.IsNullOrWhiteSpace(previous)" />
+                Find="if (finishFailed &amp;&amp; GoodRecording(page, path, hasContent) is { } good)"
+                Replace="if (GoodRecording(page, path, hasContent) is { } good)" />
     <MutateFile Condition="'$(Control)' == 'commitkeepempty'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="&amp;&amp; previous != path &amp;&amp; hasContent(previous))"
-                Replace="&amp;&amp; previous != path)" />
+                Find="if (finishFailed &amp;&amp; GoodRecording(page, path, hasContent) is { } good)"
+                Replace="if (finishFailed &amp;&amp; GoodRecording(page, path, _ =&gt; true) is { } good)" />
     <MutateFile Condition="'$(Control)' == 'scanrecords'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="try { if (KeptOffNotice.Note(lib, page.Id, newer.Path)) result.RecordsChanged = true; } catch { }"
                 Replace="try { } catch { }" />
@@ -734,8 +734,8 @@
                 Find="public class KeptOffTake : KeepsUnknownFields"
                 Replace="public abstract class KeepsUnknownFieldsOff&#10;{&#10;    [JsonIgnore] public Dictionary&lt;string, JsonElement&gt;? ExtensionData { get; set; }&#10;    protected Dictionary&lt;string, JsonElement&gt;? CopyExtensionData() =&gt; null;&#10;}&#10;&#10;public class KeptOffTake : KeepsUnknownFieldsOff" />
     <MutateFile Condition="'$(Control)' == 'extnoclone'" Source="$(NoteSrc)" Dest="$(NoteMut)"
-                Find="        PressureCurve = PressureCurve != null ? new List&lt;float&gt;(PressureCurve) : null,&#10;        ExtensionData = CopyExtensionData()&#10;    };"
-                Replace="        PressureCurve = PressureCurve != null ? new List&lt;float&gt;(PressureCurve) : null&#10;    };" />
+                Find="        Rv = Rv, Seed = Seed, ArcStart = ArcStart,&#10;        ExtensionData = CopyExtensionData()&#10;    };"
+                Replace="        Rv = Rv, Seed = Seed, ArcStart = ArcStart&#10;    };" />
     <MutateFile Condition="'$(Control)' == 'extnoshape'" Source="$(NoteSrc)" Dest="$(NoteMut)"
                 Find="        MergeColSpan = MergeColSpan, MergeRowSpan = MergeRowSpan, HeaderRow = HeaderRow,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks,&#10;        ExtensionData = CopyExtensionData()"
                 Replace="        MergeColSpan = MergeColSpan, MergeRowSpan = MergeRowSpan, HeaderRow = HeaderRow,&#10;        Locked = Locked, LayerKey = LayerKey, CreatedTicks = CreatedTicks" />
@@ -805,8 +805,8 @@
                 Replace="        try { candidate = CombineForTest(audioDir ?? &quot;&quot;, name); } catch { return true; }" />
     <!-- round 8 (OWNER RULING 2026-11-10: ONE per-take state machine; OWNER RULING 2026-11-11: an export does not touch a recording); the four re-aimed round 5-7 controls come first -->
     <MutateFile Condition="'$(Control)' == 'preparelinked'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="if (page != null &amp;&amp; string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;"
-                Replace="if (page != null &amp;&amp; string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase) &amp;&amp; false) continue;" />
+                Find="if (page != null &amp;&amp; PageAudio.Links(page, file)) continue;"
+                Replace="if (page != null &amp;&amp; PageAudio.Links(page, file) &amp;&amp; false) continue;" />
     <MutateFile Condition="'$(Control)' == 'listfirst'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
                 Find="string.Join(&quot;\n&quot;, names.Select((n, i) =&gt; n == null ?"
                 Replace="string.Join(&quot;\n&quot;, names.Take(1).Select((n, i) =&gt; n == null ?" />
@@ -922,8 +922,8 @@
                 Find="if (e.Page != null &amp;&amp; e.Page.Id == id) return e.Page;"
                 Replace="if (e.Page != null &amp;&amp; e.Page.Id == id &amp;&amp; false) return e.Page;" />
     <MutateFile Condition="'$(Control)' == 'm8gonetold'" Source="$(SafetySrc)" Dest="$(SafetyMut)"
-                Find="if (page != null &amp;&amp; string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;"
-                Replace="if (page == null || string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;" />
+                Find="if (page != null &amp;&amp; PageAudio.Links(page, file)) continue;"
+                Replace="if (page == null || PageAudio.Links(page, file)) continue;" />
     <MutateFile Condition="'$(Control)' == 'm8applytick'" Source="$(MachineSrc)" Dest="$(MachineMut)"
                 Find="done = TakeCommit.Apply(t.Page, t.Path, t.StartTicks,"
                 Replace="done = TakeCommit.Apply(t.Page, t.Path, 0," />

@@ -64,7 +64,9 @@ public static class DialPenPreview
     /// rest show a scribble.</summary>
     public static bool IsDab(PenType t) =>
         t is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush or PenType.Oil
-          or PenType.Charcoal or PenType.Airbrush;
+          or PenType.Charcoal or PenType.Airbrush
+          or PenType.Pencil1 or PenType.Pencil2 or PenType.GraphiteStick or PenType.Chalk or PenType.OilPastel
+          or PenType.DryBrush or PenType.Spatter or PenType.Hatch or PenType.Halftone;
 
     private static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 

@@ -61,6 +61,14 @@ public static class PenStyle
             // The nib's long and short side, each averaged over every direction.
             PenType.Marker1 or PenType.Marker2 or PenType.Marker3 when PenRenderVersion.NibOf(pen) is { } nib
                 => size * nib.WidthMul * (1f + nib.ThinRatio) * MeanNib,
+            // 75: the line pens' own law; the others measured on their looks at neutral pressure
+            _ when PenRenderVersion.LineLawOf(pen) is { } law => law.Width(size, pr),
+            PenType.Pencil1 => size * 0.65f,
+            PenType.Pencil2 => size * 0.72f,
+            PenType.GraphiteStick => size * 2.1f,
+            PenType.Chalk => size * 1.35f,
+            PenType.OilPastel => size * 1.5f,
+            PenType.DryBrush => size * 1.2f,
             _ => size,
         };
         return Math.Max(0.6f, w);
@@ -83,6 +91,12 @@ public static class PenStyle
         PenType.Marker1 => 184,
         PenType.Marker2 => 219,
         PenType.Marker3 => 204,
+        PenType.Pencil1 => 170,
+        PenType.Pencil2 => 190,
+        PenType.GraphiteStick => 120,
+        PenType.Chalk => 140,
+        PenType.OilPastel => 215,
+        PenType.DryBrush => 200,
         _ => 255,
     };
 
@@ -92,12 +106,12 @@ public static class PenStyle
     /// line, so a caller can loop over it unconditionally.</summary>
     public static IReadOnlyList<(float Dx, float Dy, float WidthK, byte Alpha)> Grain(PenType pen) => pen switch
     {
-        PenType.Pencil => new[]
+        PenType.Pencil or PenType.Pencil1 or PenType.Pencil2 => new[]
         {
             (0.5f, 0.45f, 0.50f, (byte)55),
             (-0.45f, -0.4f, 0.45f, (byte)55),
         },
-        PenType.Crayon => new[]
+        PenType.Crayon or PenType.Chalk or PenType.OilPastel => new[]
         {
             (0.8f, 0.7f, 0.55f, (byte)70),
             (-0.7f, -0.6f, 0.50f, (byte)70),

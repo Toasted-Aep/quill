@@ -93,7 +93,9 @@ public static class StrokeFragmenter
             {
                 float f = (d - r) / (outer - r);
                 float taper = 0.12f + 0.88f * f * f;
-                cur.Add(new StrokePoint(p.X, p.Y, p.Pressure * taper));
+                // 75: the new pens keep pressures down to 0.03, and 0.01 or less would read as "unknown" and draw wide
+                float least = s.Pen >= PenType.SpeedPen && p.Pressure > 0.01f ? 0.011f : 0f;
+                cur.Add(new StrokePoint(p.X, p.Y, MathF.Max(least, p.Pressure * taper)));
             }
             else cur.Add(p);
         }

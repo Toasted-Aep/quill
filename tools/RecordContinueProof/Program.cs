@@ -47,7 +47,7 @@ static Library LibOf(params NotePage[] pages)
 }
 string Bytes(string name, int n) { var p = Path.Combine(audio, name); File.WriteAllBytes(p, new byte[n]); return p; }
 static string Names(NotePage p) => string.Join(" ", PageAudio.Of(p).Select(x => $"{Path.GetFileName(x.File)}@{x.StartTicks}"));
-static bool Save(Library lib) { bool ok = LibraryStore.Save(lib); LibraryStore.Flush(); return ok; }
+static bool Save(Library lib) { LibraryStore.EnableSaving(); bool ok = LibraryStore.Save(lib); LibraryStore.Flush(); return ok; }
 Library OnDisk() => JsonSerializer.Deserialize<Library>(File.ReadAllText(Path.Combine(dir, "library.json")))!;
 
 // ---- 1. the list of parts ------------------------------------------------------------------------------------------------
@@ -119,6 +119,8 @@ await Section("timeline", async () =>
     var (line, missing) = AudioTimeline.Of(parts, new[] { "1", null, "3" }, new TimeSpan?[] { TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(20) });
     Check("a part whose file is missing takes no time: the third follows the first, and one is reported missing",
           missing == 1 && line!.OffsetOf(9000 * s + 3 * s) == 63 * s && line.OffsetOf(b + 5 * s) == 60 * s, $"missing {missing}");
+    var (late, none) = AudioTimeline.Of(parts, new[] { null, "2", "3" }, new TimeSpan?[] { TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(20) });
+    Check("the FIRST file missing: the others keep their own lengths", none == 1 && late!.OffsetOf(b + 5 * s) == 5 * s && late.OffsetOf(9000 * s + 3 * s) == 33 * s);
     var (_, bad) = AudioTimeline.Of(parts, new[] { "1", "2", "3" }, new TimeSpan?[] { TimeSpan.FromSeconds(60), null, TimeSpan.FromSeconds(20) });
     Check("a part that is there but does not open counts as missing too", bad == 1);
     Check("no known start at all: no timeline", AudioTimeline.Build(new[] { (0L, (TimeSpan?)TimeSpan.FromSeconds(60)) }) == null);
@@ -318,6 +320,8 @@ await Section("sync", async () =>
     Save(lib);
     Check("a page with layers AND parts is sent with both", File.ReadAllLines(myLog).Skip(n0).ToList() is { Count: 1 } l2 && l2[0].Contains("AudioParts") && l2[0].Contains("Layer 2"));
     var plain = OnePage("plain"); plain.AudioFile = "x.m4a"; plain.AudioStartTicks = 5;
+    PageAudio.TakeFromPeer(plain, new NotePage { AudioFile = "x.m4a", AudioStartTicks = 5, AudioParts = new() { new() { File = "x.m4a", StartTicks = 5 } } });
+    Check("a list with one part in it is not kept: one recording is written the old way", plain.AudioFile == "x.m4a" && plain.AudioParts == null);
     PageAudio.TakeFromPeer(plain, new NotePage { AudioFile = "y.m4a", AudioStartTicks = 6 });
     Check("two pages that were never continued merge as before: the later word wins", plain.AudioFile == "y.m4a" && plain.AudioStartTicks == 6 && plain.AudioParts == null);
     await Task.CompletedTask;
@@ -343,15 +347,17 @@ if (!args.Contains("--no-sound")) await Section("sound", async () =>
     player.SeekTo(TimeSpan.FromSeconds(2));
     player.PlaybackRate = 1.5;
     player.Play();
-    var seen = new List<double>(); var sw = System.Diagnostics.Stopwatch.StartNew(); double last = 2, stood = 0, lastMove = 0;
-    while (sw.ElapsedMilliseconds < 4000 && player.Position.TotalSeconds < 4.2)
+    var seen = new List<double>(); var sw = System.Diagnostics.Stopwatch.StartNew(); double last = 2, stood = 0, lastMove = 0, from = 0, fromAt = 0;
+    while (sw.ElapsedMilliseconds < 5000 && player.Position.TotalSeconds < 4.8)
     {
         double p = player.Position.TotalSeconds; seen.Add(p);
+        if (from == 0 && p > 3.3) { from = p; fromAt = sw.Elapsed.TotalSeconds; }
         if (p > last + 0.001) { if (last is > 2.8 and < 3.1) stood = Math.Max(stood, sw.Elapsed.TotalSeconds - lastMove); last = p; lastMove = sw.Elapsed.TotalSeconds; }
         await Task.Delay(10);
     }
-    Check("playback runs through the join on its own and only forwards", player.IsPlaying && player.Position.TotalSeconds is > 4.1 and < 5 && seen.Zip(seen.Skip(1)).All(x => x.Second >= x.First - 0.05), $"{seen.Count} looks, at {player.Position.TotalSeconds:F2}");
-    Check("the speed chosen stays the same after the join", player.PlaybackRate == 1.5 && sw.Elapsed.TotalSeconds < 2.6, $"2.2 s of sound in {sw.Elapsed.TotalSeconds:F2} s");
+    double speed = (player.Position.TotalSeconds - from) / (sw.Elapsed.TotalSeconds - fromAt);
+    Check("playback runs through the join on its own and only forwards", player.IsPlaying && player.Position.TotalSeconds is > 4.7 and < 5.5 && seen.Zip(seen.Skip(1)).All(x => x.Second >= x.First - 0.05), $"{seen.Count} looks, at {player.Position.TotalSeconds:F2}");
+    Check("the speed chosen stays the same after the join", player.PlaybackRate == 1.5 && speed is > 1.3 and < 1.7, $"{speed:F2}");
     Console.WriteLine($"note: the pause at a join is about {stood * 1000:F0} ms");
 
     player.SeekTo(TimeSpan.FromSeconds(6));
@@ -395,6 +401,9 @@ if (!args.Contains("--no-sound")) await Section("sound", async () =>
     M4aJoiner.Join(files, joined);
     var sound = await Sound.Samples(joined);
     Check("the saved file is as long as the parts together", Math.Abs(M4aJoiner.LengthOf(joined)!.Value.TotalSeconds - total) < 0.01 && Math.Abs(sound.Length / 44100.0 - total) < 0.1, $"{sound.Length / 44100.0:F3} against {total:F3}");
+    var jb = File.ReadAllBytes(joined);
+    double Header(string box) { int at = jb.AsSpan().LastIndexOf(System.Text.Encoding.ASCII.GetBytes(box)) + 4; return System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(jb.AsSpan(at + 16)) / (double)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(jb.AsSpan(at + 12)); }
+    Check("...by every length written in it, so any player shows the right one", Math.Abs(Header("mdhd") - total) < 0.01 && Math.Abs(Header("mvhd") - total) < 0.01, $"{Header("mdhd"):F3} {Header("mvhd"):F3}");
     double p1 = Sound.Pitch(sound, 1), p2 = Sound.Pitch(sound, 3.7), p3 = Sound.Pitch(sound, 6);
     Check("...and holds their sound in order", Math.Abs(p1 - 440) < 6 && Math.Abs(p2 - 880) < 6 && Math.Abs(p3 - 1320) < 6, $"{p1} {p2} {p3} Hz");
     Check("joining wrote to no part", files.Select(Sha).SequenceEqual(shas));
