@@ -46,7 +46,23 @@ public enum PenType
     // Taking 17, 18 and 19 would have turned the owner's "My Fountain" preset (18) into a marker.
     Marker1 = 101,
     Marker2 = 102,
-    Marker3 = 103
+    Marker3 = 103,
+    // Pens after what Concepts, Krita and Adobe Fresco offer (CONCEPTS-REF 75). All of them are Quill's own
+    // drawing; nothing is taken from those apps but the idea of each pen.
+    SpeedPen = 104,        // thinner the faster it moves
+    FlowPen = 105,         // wider the faster it moves
+    DipPen = 106,          // hairline to bold with pressure, pointed ends
+    Dotted = 107,
+    Dashed = 108,
+    FinePencil = 109,      // mechanical pencil
+    GraphiteStick = 110,
+    Chalk = 111,
+    OilPastel = 112,
+    DryBrush = 113,
+    Spatter = 114,
+    Hatch = 115,
+    Halftone = 116,
+    BallpointSkip = 117    // a ballpoint that fades and skips
 }
 
 /// <summary>Pen overhaul quality safety valve (CONCEPTS-REF 63; owner decision
@@ -72,7 +88,37 @@ public static class PenRenderVersion
     public static bool HasPenLook(PenType pen) =>
         pen is PenType.Pencil or PenType.Charcoal or PenType.Airbrush
             or PenType.Crayon or PenType.Watercolor or PenType.Brush
-            or PenType.Marker1 or PenType.Marker2 or PenType.Marker3;
+            or PenType.Marker1 or PenType.Marker2 or PenType.Marker3
+            or (>= PenType.SpeedPen and <= PenType.BallpointSkip);
+
+    /// <summary>New pens drawn as clean lines and shapes, not stamps: always drawn straight onto the page, so
+    /// they are as sharp as the Standard pen at any zoom (CONCEPTS-REF 75).</summary>
+    public static bool IsLinePen(PenType pen) =>
+        pen is PenType.SpeedPen or PenType.FlowPen or PenType.DipPen or PenType.Dotted or PenType.Dashed;
+
+    /// <summary>Hatch and Halftone: a band that uncovers a pattern fixed to the page.</summary>
+    public static bool IsPatternPen(PenType pen) => pen is PenType.Hatch or PenType.Halftone;
+
+    /// <summary>How wide a line pen draws at a given pressure. One law for the page, the previews, the shapes
+    /// and the exports.</summary>
+    public readonly record struct LineLaw(float MinK, float MaxK, float Exp, float MinWidth)
+    {
+        public float Width(float size, float pressure) =>
+            Math.Max(MinWidth, size * (MinK + (MaxK - MinK) * MathF.Pow(Math.Clamp(pressure, 0f, 1f), Exp)));
+    }
+
+    public static LineLaw? LineLawOf(PenType pen) => pen switch
+    {
+        PenType.SpeedPen => new LineLaw(0.35f, 1.35f, 1f, 0.45f),
+        PenType.FlowPen => new LineLaw(0.45f, 1.70f, 1f, 0.45f),
+        PenType.DipPen => new LineLaw(0.10f, 1.90f, 1.45f, 0.35f),
+        PenType.Dotted => new LineLaw(1f, 1f, 1f, 0.8f),
+        PenType.Dashed => new LineLaw(1f, 1f, 1f, 0.6f),
+        _ => null
+    };
+
+    /// <summary>Width of a pattern pen's band, in pen sizes.</summary>
+    public const float PatternBandK = 2.6f;
 
     /// <summary>A saved stroke with <c>Rv = 0</c> never uses the new looks, whatever its pen, so old
     /// crayon, watercolor and brush strokes keep the picture they were drawn with.</summary>
@@ -190,14 +236,22 @@ public static class PenRenderVersion
             }
             return Math.Max(0.6f, widest);
         }
+        if (IsPatternPen(s.Pen)) return Math.Max(2f, s.Size * PatternBandK);
         float pMax = 0.03f;
         for (int i = 0; i < n; i++)
         {
             float p = EvaluateStampedPressure(s, s.Points[i].Pressure);
             if (p > pMax) pMax = p;
         }
+        if (LineLawOf(s.Pen) is { } law) return Math.Max(0.6f, law.Width(s.Size, pMax));
         return s.Pen switch
         {
+            PenType.FinePencil or PenType.BallpointSkip => Math.Max(0.6f, s.Size * (0.50f + 0.30f * pMax)),
+            PenType.GraphiteStick => Math.Max(1.5f, s.Size * (1.70f + 0.90f * pMax)),
+            PenType.Chalk => Math.Max(1.5f, s.Size * (1.55f + 0.75f * pMax)),
+            PenType.OilPastel => Math.Max(1.2f, s.Size * (1.00f + 1.05f * pMax)),
+            PenType.DryBrush => Math.Max(0.8f, s.Size * (0.45f + 2.05f * MathF.Pow(pMax, 1.4f))),
+            PenType.Spatter => Math.Max(2f, s.Size * (2.6f + 2.4f * pMax)),
             PenType.Pencil => Math.Max(0.6f, s.Size * (0.58f + 0.92f * pMax)),
             PenType.Charcoal => Math.Max(1.0f, s.Size * (1.15f + 1.95f * pMax)),
             PenType.Airbrush => Math.Max(1.2f, s.Size * (1.80f + 2.20f * pMax)),

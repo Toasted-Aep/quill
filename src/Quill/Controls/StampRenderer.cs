@@ -119,6 +119,20 @@ public static class StampRenderer
             float maxHt = Math.Max(mk.MinWidth * 0.35f, maxHw * mk.ThinRatio);
             pad = Math.Max(pad, MathF.Sqrt(maxHw * maxHw + maxHt * maxHt) + mk.EdgeSoftness * 2f + 6f);
         }
+        else if (resolved is LineLook ll)
+        {
+            pad = Math.Max(pad, ll.Law.Width(Math.Max(0.5f, size), 1f) * 0.5f + 4f);
+        }
+        else if (resolved is PatternLook pl)
+        {
+            pad = Math.Max(pad, pl.BandWidth(size) * 0.5f + 4f);
+        }
+        else if (resolved is SpatterLook sp)
+        {
+            float sz = Math.Max(0.5f, size);
+            float reach = Math.Max(sp.RadMin, sz * (sp.RadBase + sp.RadPress)) * (1f + sp.Stray);
+            pad = Math.Max(pad, reach + sp.DropMin + sz * (sp.DropBase + sp.DropSpan) + 6f);
+        }
         return pad;
     }
 
@@ -305,6 +319,11 @@ public static class StampRenderer
         if (resolvedLook is WatercolorLook wcLook)
         {
             return DrawWatercolorDirect(ds, rc, s, offset, pointLimit, color, layerMul, quality, wcLook);
+        }
+        if (resolvedLook is LineLook or PatternLook)
+        {
+            int parts = ShapePens.Draw(ds, rc, s, offset, pointLimit, color, layerMul, resolvedLook);
+            return (parts, parts);
         }
 
         var list = RentSpriteList();
@@ -701,6 +720,34 @@ public static class StampRenderer
         List<SpriteCmd> dest)
     {
         var rng = new StampRng(strokeSeed, stampIndex);
+        if (s.Pen >= PenType.SpeedPen)
+        {
+            // The pens of CONCEPTS-REF 75 share the older pens' recipes, so the look says which one draws.
+            switch (look)
+            {
+                case PencilLook pencil:
+                    EmitPencilStamp(pencil, s.Size, worldPos, offset, pr, ang, arc,
+                        strokeSeed, stampIndex, ref rng, rNorm, gNorm, bNorm, op, quality, dest);
+                    break;
+                case CharcoalLook charcoal:
+                    EmitCharcoalStamp(charcoal, s.Size, worldPos, offset, pr, arc,
+                        strokeSeed, stampIndex, ref rng, rNorm, gNorm, bNorm, op, quality, dest);
+                    break;
+                case CrayonLook crayon:
+                    EmitCrayonStamp(crayon, s.Size, worldPos, offset, pr, ang, arc,
+                        strokeSeed, stampIndex, ref rng, rNorm, gNorm, bNorm, op, quality, dest);
+                    break;
+                case BrushLook brush:
+                    EmitBrushStamp(brush, s.Size, worldPos, offset, pr, ang, speed, arc, step,
+                        strokeSeed, stampIndex, ref rng, rNorm, gNorm, bNorm, op, quality, dest);
+                    break;
+                case SpatterLook spatter:
+                    EmitSpatterStamp(spatter, s.Size, worldPos, offset, pr, stampIndex,
+                        ref rng, rNorm, gNorm, bNorm, op, quality, dest);
+                    break;
+            }
+            return;
+        }
         switch (s.Pen)
         {
             case PenType.Pencil:
@@ -1146,6 +1193,72 @@ public static class StampRenderer
                 dotR + 0.5f,
                 pr,
                 true));
+        }
+    }
+
+    /// <summary>
+    /// Drops thrown off a loaded brush: mostly fine ones, now and then a big one, thinning out away from the
+    /// stroke. How many land grows with pressure.
+    /// </summary>
+    private static void EmitSpatterStamp(
+        SpatterLook L,
+        float size,
+        Vector2 worldPos,
+        Vector2 offset,
+        float pr,
+        uint stampIndex,
+        ref StampRng rng,
+        float rNorm,
+        float gNorm,
+        float bNorm,
+        float op,
+        PenQualityLevel quality,
+        List<SpriteCmd> dest)
+    {
+        // Every drop is there at every quality: leaving some out would move the picture, not coarsen it. The
+        // spacing alone changes, so the count per stamp makes up for it.
+        float qMul = quality switch { PenQualityLevel.Fast => 1.32f, PenQualityLevel.High => 0.85f, _ => 1f };
+        float expected = (L.Drops + L.DropsPress * pr) * qMul;
+        int drops = (int)expected;
+        if (rng.NextFloat() < expected - drops) drops++;
+        float reach = Math.Max(L.RadMin, size * (L.RadBase + L.RadPress * pr));
+
+        for (int i = 0; i < drops; i++)
+        {
+            float th = rng.NextFloat() * MathF.Tau;
+            float d = reach * MathF.Pow(rng.NextFloat(), L.Falloff);
+            if (rng.NextFloat() < L.StrayShare) d = reach * (1f + L.Stray * rng.NextFloat());
+            float big = MathF.Pow(rng.NextFloat(), L.SizePower);
+            float r = L.DropMin + size * (L.DropBase + L.DropSpan * big);
+            float alpha = Math.Clamp((L.AlphaBase + L.AlphaSpan * rng.NextFloat()) * op, 0f, 1f);
+            float stretch = 1f + L.Stretch * rng.NextFloat();
+            var at = new Vector2(worldPos.X + MathF.Cos(th) * d + offset.X, worldPos.Y + MathF.Sin(th) * d + offset.Y);
+            Drop(ref rng, at, r, stretch, th);
+            if (r <= L.SplashFrom) continue;
+            // A big drop lands uneven: smaller ones run out of its rim.
+            int rim = 2 + (int)(rng.NextFloat() * 3f);
+            float turn = rng.NextFloat() * MathF.Tau;
+            for (int k = 0; k < rim; k++)
+            {
+                float a = turn + MathF.Tau * k / rim + (rng.NextFloat() - 0.5f) * 1.2f;
+                float small = r * (0.28f + 0.34f * rng.NextFloat());
+                float away = r * (0.72f + 0.30f * rng.NextFloat());
+                Drop(ref rng, at + new Vector2(MathF.Cos(a), MathF.Sin(a)) * away, small, 1f + L.Stretch * 2f * rng.NextFloat(), a);
+            }
+
+            void Drop(ref StampRng own, Vector2 pos, float radius, float longer, float turned)
+            {
+                float sc = Math.Max(0.012f, radius / 22f);
+                dest.Add(new SpriteCmd(
+                    pos,
+                    StampAtlas.SourceRect(StampAtlas.DotStart + (int)(own.NextUInt() & (StampAtlas.DotCount - 1))),
+                    Tint(L, rNorm, gNorm, bNorm, alpha),
+                    turned,
+                    new Vector2(sc * longer, sc),
+                    radius * longer * 1.5f + 0.5f,
+                    pr,
+                    true));
+            }
         }
     }
 

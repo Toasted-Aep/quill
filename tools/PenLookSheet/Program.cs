@@ -119,6 +119,11 @@ if (mode == "--sheet2")
     return Sheet2Builder.Run(device, args.Skip(1).ToArray());
 }
 
+if (mode == "--sheet3")
+{
+    return Sheet3Builder.Run(device, args.Skip(1).ToArray());
+}
+
 return SheetBuilder.Run(device, args, ProjectDir());
 
 static class ApplyCheck

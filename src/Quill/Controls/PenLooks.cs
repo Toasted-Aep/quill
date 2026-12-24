@@ -97,7 +97,9 @@ public sealed record PencilLook : PenLook
         SpacingFactor = 0.12f; SpacingMin = 0.5f; PadMul = 1.8f; PadAdd = 4f; PadMin = 4f;
     }
 
-    public override PenType Pen => PenType.Pencil;
+    /// <summary>Which pen this look belongs to: several pens share this record type (CONCEPTS-REF 75).</summary>
+    public PenType ForPen { get; init; } = PenType.Pencil;
+    public override PenType Pen => ForPen;
 
     // flakes per stamp and alpha compensation, per quality (Fast, Normal, High)
     public int[] Flakes { get; init; } = { 2, 3, 4 };
@@ -162,7 +164,9 @@ public sealed record CharcoalLook : PenLook
         SpacingFactor = 0.18f; SpacingMin = 0.65f; PadMul = 3.2f; PadAdd = 6f; PadMin = 6f;
     }
 
-    public override PenType Pen => PenType.Charcoal;
+    /// <summary>Which pen this look belongs to: several pens share this record type (CONCEPTS-REF 75).</summary>
+    public PenType ForPen { get; init; } = PenType.Charcoal;
+    public override PenType Pen => ForPen;
 
     // per quality (Fast, Normal, High)
     public int[] Smudges { get; init; } = { 1, 1, 3 };
@@ -283,7 +287,9 @@ public sealed record CrayonLook : PenLook
         StraightTint = true;
     }
 
-    public override PenType Pen => PenType.Crayon;
+    /// <summary>Which pen this look belongs to: several pens share this record type (CONCEPTS-REF 75).</summary>
+    public PenType ForPen { get; init; } = PenType.Crayon;
+    public override PenType Pen => ForPen;
 
     // per quality (Fast, Normal, High)
     public int[] Chunks { get; init; } = { 3, 5, 8 };
@@ -352,7 +358,9 @@ public sealed record BrushLook : PenLook
         StraightTint = true;
     }
 
-    public override PenType Pen => PenType.Brush;
+    /// <summary>Which pen this look belongs to: several pens share this record type (CONCEPTS-REF 75).</summary>
+    public PenType ForPen { get; init; } = PenType.Brush;
+    public override PenType Pen => ForPen;
 
     // per quality (Fast, Normal, High)
     public int[] Bristles { get; init; } = { 5, 8, 12 };
@@ -858,6 +866,6 @@ public static class PenLooks
         PenType.Marker1 => Marker1Default,
         PenType.Marker2 => Marker2Default,
         PenType.Marker3 => Marker3Default,
-        _ => null
+        _ => AppPenLooks.Default(pen)
     };
 }

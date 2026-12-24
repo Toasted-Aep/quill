@@ -30,6 +30,7 @@
     <Compile Include="Variants2.cs" />
     <Compile Include="SheetBuilder.cs" />
     <Compile Include="Sheet2Builder.cs" />
+    <Compile Include="Sheet3Builder.cs" />
     <Compile Include="Apply2Check.cs" />
     <Compile Include="Shim.cs" />
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
@@ -43,6 +44,9 @@
     <Compile Include="..\..\src\Quill\Controls\LegacyStrokeRenderer.cs" Link="LegacyStrokeRenderer.cs" />
     <Compile Include="..\..\src\Quill\Controls\PaperTooth.cs" Link="PaperTooth.cs" />
     <Compile Include="..\..\src\Quill\Controls\PenLooks.cs" Link="PenLooks.cs" />
+    <Compile Include="..\..\src\Quill\Controls\AppPenLooks.cs" Link="AppPenLooks.cs" />
+    <Compile Include="..\..\src\Quill\Controls\ShapePens.cs" Link="ShapePens.cs" />
+    <Compile Include="..\..\src\Quill\Models\StrokeDynamics.cs" Link="StrokeDynamics.cs" />
     <Compile Include="..\..\src\Quill\Controls\GrainField.cs" Link="GrainField.cs" />
     <Compile Include="..\..\src\Quill\Controls\StampAtlas.cs" Link="StampAtlas.cs" />
     <Compile Include="..\..\src\Quill\Controls\StampRenderer.cs" Link="StampRenderer.cs" />
