@@ -777,7 +777,8 @@ internal static class MemberPins
                     md.AppendLine().AppendLine($"### {pg.Name}");
                     md.AppendLine($"![{pg.Name}]({img})");
                     var texts = string.Join("\n\n",
-                        pg.Texts.Select(t => RtfRunParser.ToMarkdown(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
+                        PageLayers.TextsInPaintOrder(pg).Where(t => PageLayers.IsVisible(pg, t.LayerKey))   // 74.6
+                            .Select(t => RtfRunParser.ToMarkdown(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
                     if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
                 }
@@ -1492,6 +1493,9 @@ internal static class MemberPins
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
         var held = _lastCopied.Copy(_page?.Texts);   // a whole table is copied with its cells (TODO 8.47)
         if (held == null) return false;
+        LayerPaste.StackAsDrawn(_page, held.Strokes, s => s.LayerKey);   // 74.5
+        LayerPaste.StackAsDrawn(_page, held.Shapes, s => s.LayerKey);
+        LayerPaste.StackAsDrawn(_page, held.Texts, t => t.LayerKey);
         _clipStrokes = held.Strokes;
         _clipShapes = held.Shapes;
         _clipTexts = held.Texts;
@@ -1528,7 +1532,7 @@ internal static class MemberPins
         LastTextBox = null;
         if (_page == null) return;
         TableOps.HealDuplicateTextIds(_page);
-        foreach (var t in _page.Texts)
+        foreach (var t in PageLayers.TextsInPaintOrder(_page))
         {
             // §49: a text box is a XAML overlay, not a Win2D mark, so the layer
             // answer lands here instead of in a draw call. A hidden layer's box

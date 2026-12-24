@@ -2648,7 +2648,7 @@ void Exact(string label, string code, string signature, string expected)
     string? body = Member(code, signature);
     Check("D " + label, body != null && body == Squash(expected), body == null ? "member missing or not unique" : "the member's text is not the expected one");
 }
-Exact("(round 11, 59.72) CopySelection is EXACTLY this: commit, forget the last subject, refuse when nothing is selected or the GUARDED flush fails (save-flush: false, nothing copied), ONE subject (CanvasSubject.Of over the multi-selection and the active shape), kept as the last copy's subject, cloned by the subject's own Copy, the canvas clipboard filled from those clones with a fresh token - nothing else, no second reading of the selection (the review's mutant X9 is red)",
+Exact("(round 11, 59.72) CopySelection is EXACTLY this: commit, forget the last subject, refuse when nothing is selected or the GUARDED flush fails (save-flush: false, nothing copied), ONE subject (CanvasSubject.Of over the multi-selection and the active shape), kept as the last copy's subject, cloned by the subject's own Copy, those clones put in the order they are drawn across layers (74.5), the canvas clipboard filled from them with a fresh token - nothing else, no second reading of the selection (the review's mutant X9 is red)",
     ink, "public bool CopySelection()",
     @"public bool CopySelection()
     {
@@ -2659,6 +2659,9 @@ Exact("(round 11, 59.72) CopySelection is EXACTLY this: commit, forget the last 
         _lastCopied = CanvasSubject.Of(_selected, _selShapes, _selTexts, _activeShape);
         var held = _lastCopied.Copy(_page?.Texts);
         if (held == null) return false;
+        LayerPaste.StackAsDrawn(_page, held.Strokes, s => s.LayerKey);
+        LayerPaste.StackAsDrawn(_page, held.Shapes, s => s.LayerKey);
+        LayerPaste.StackAsDrawn(_page, held.Texts, t => t.LayerKey);
         _clipStrokes = held.Strokes;
         _clipShapes = held.Shapes;
         _clipTexts = held.Texts;

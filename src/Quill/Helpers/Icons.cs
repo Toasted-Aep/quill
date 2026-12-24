@@ -445,6 +445,17 @@ public static class Icons
         "M2.8 5 H15.2 V17.4 H2.8 Z M4.4 6.6 V15.8 H13.6 V6.6 Z " +
         "M18.6 2.2 L19.7 5.5 L23 6.6 L19.7 7.7 L18.6 11 L17.5 7.7 L14.2 6.6 L17.5 5.5 Z";
 
+    /// CONCEPTS-REF 74: the Layers panel's own three marks, the owner's picks (icons-final.md:
+    /// add-A, order-A, wastebin-A). All stroked. LayerAdd is authored for a 2.5 stroke, the others 2.0.
+    public const string LayerAdd = "M12 4.5 L12 19.5 M4.5 12 L19.5 12";
+
+    public const string LayerOrder =
+        "M4 6 L15 6 M4 12 L11 12 M4 18 L7 18 M19 5 V19 M16 16 L19 19 L22 16";
+
+    public const string LayerDelete =
+        "M5 6 H19 M9 6 V4 C9 3.4 9.4 3 10 3 H14 C14.6 3 15 3.4 15 4 V6 M6 6 L7.5 19.5 C7.6 20.3 8.3 21 9.1 21 " +
+        "H14.9 C15.7 21 16.4 20.3 16.5 19.5 L18 6 M10 10 L10 17 M14 10 L14 17";
+
     /// Rename: the nib pencil over its baseline.
     public const string Rename =
         "M3.4 16.6 L15.2 4.8 L19.2 8.8 L7.4 20.6 H3.4 Z " +

@@ -5,6 +5,7 @@ using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
@@ -454,6 +455,7 @@ public sealed class ChromeBars
         // freeze at the moment they were opened. Coalesced onto the dispatcher so
         // a stroke in progress does not rebuild a panel per sample.
         surface.ContentChanged += ScheduleContentRefresh;
+        surface.PageLoaded += () => { EndLayerEdits(pageGone: true); ScheduleContentRefresh(); };
         // The bars are custom-drawn and capture their colours at build time, so
         // they repaint on the PAGE's ground moving - not on ActualTheme, which is
         // only the two-state shadow of it and never fires for blue -> brown.
@@ -527,6 +529,7 @@ public sealed class ChromeBars
         _export?.Refresh();
         _measure?.Rebuild();
         // The panes capture their ink at build time too.
+        EndLayerEdits();
         foreach (var p in new[] { _layersPane, _precisionPane, _commentsPane })
         {
             p?.Repaint();
@@ -1022,12 +1025,14 @@ public sealed class ChromeBars
         //
         // §59.27: the pane now stands on a padded plate (CanvasPane), so the
         // content is narrower by the plate's padding too.
+        ScrollViewer? shown = null;
         FrameworkElement Wrapped()
         {
+            double y = shown?.VerticalOffset ?? 0;   // 74.2: a rebuild keeps the reader's place
             var body = build();
             body.Width = PanelPlacement.PaneContentWidth(width, PaneScrollGutter, CanvasPane.PlateInsetX);
             body.HorizontalAlignment = HorizontalAlignment.Left;
-            return new ScrollViewer
+            var scroller = new ScrollViewer
             {
                 MaxHeight = 460,
                 HorizontalScrollMode = ScrollMode.Disabled,
@@ -1036,6 +1041,9 @@ public sealed class ChromeBars
                 Background = new SolidColorBrush(Colors.Transparent),
                 Content = body,
             };
+            if (y > 0) scroller.Loaded += (_, _) => scroller.ChangeView(null, y, null, true);
+            shown = scroller;
+            return scroller;
         }
         var pane = new CanvasPane(_host, _layout, id, title, Wrapped, home, order, width);
         // §59.2: a pane scrolls inside itself, so it may open shorter rather than
@@ -1043,7 +1051,7 @@ public sealed class ChromeBars
         _layout.AllowShrink(id, pane.NaturalHeight, pane.FitHeight, PaneMinHeight);
         // The underline under the toggle is the only feedback the bar gives, so
         // it has to follow the pane rather than the click.
-        pane.StateChanged = () => { try { Build(); } catch { } };
+        pane.StateChanged = () => { EndLayerEdits(); try { Build(); } catch { } };
         return pane;
     }
 
@@ -1413,32 +1421,87 @@ public sealed class ChromeBars
     }
 
     // =====================================================================
-    // LAYERS — the model's own visibility and opacity, reachable at last
-    // (§49.5).
+    // LAYERS (§49.5, CONCEPTS-REF 74): choose, add, rename, reorder, delete,
+    // hide and fade, one row per layer, top layer first.
     //
-    // §18 landed the model and §49 taught the renderer to honour it, and until
-    // this method existed the result was HALF A FEATURE: the draw path read
-    // Hidden and Opacity off every layer and nothing in the app could set
-    // either. Worse, the copy that used to stand here told the user there was
-    // no layer model at all, which stopped being true at §18.
-    //
-    // SCOPE, and it is deliberately narrow: NAME, VISIBILITY, OPACITY. No
-    // reorder, no rename, no add, no delete. Deleting a layer destroys drawing
-    // by the user's own ruling (18.12 item 3) and is only safe through
-    // RemoveLayerAction on the undo stack; add, rename and reorder are the other
-    // half of that same piece of work. A control that is not here cannot lie
-    // about what it does (16.3), which is the whole reason the two dead toggles
-    // that used to sit here were a defect worth a section.
+    // What each button does is LayerEdits (Services, no UI types, run by
+    // tools/LayerRoundTrip); this is its hands. Every control holds the page
+    // its row was drawn for and hands it back with the edit, because layer
+    // keys start again on every page (74.2).
     // =====================================================================
+
+    /// <summary>The name being typed, or null. The box is only its keyboard.</summary>
+    private LayerRename? _layerRename;
+    private LayerRowDrag? _layerDrag;
+    /// <summary>The panel as last built, and the chosen row's name button in it.</summary>
+    private FrameworkElement? _layersBody;
+    private Control? _layerFocus;
+    /// <summary>A pointer is down inside the panel. A rebuild then would take away the
+    /// button under it before its click, or the slider being dragged.</summary>
+    private bool _layersPressed;
+    private bool _layersStale;
+
+    /// <summary>Rebuilds the open Layers pane, or notes that it has to be once the
+    /// hand is off it.</summary>
+    private void RefreshLayersPane()
+    {
+        if (_layersPane?.IsOpen != true) return;
+        if (_layerRename != null || _layerDrag != null || _layersPressed) { _layersStale = true; return; }
+        bool focused = HasFocusWithin(_layersBody);
+        _layersPane.RefreshIfOpen();
+        // Rebuilding throws the focused button away, and focus would land wherever
+        // XAML finds next, which can be a text field.
+        if (focused && _layerFocus is { } f) f.Loaded += (_, _) => f.Focus(FocusState.Programmatic);
+    }
+
+    private bool HasFocusWithin(FrameworkElement? root)
+    {
+        if (root == null || _host.XamlRoot == null) return false;
+        var at = FocusManager.GetFocusedElement(_host.XamlRoot) as DependencyObject;
+        for (; at != null; at = VisualTreeHelper.GetParent(at))
+            if (ReferenceEquals(at, root)) return true;
+        return false;
+    }
+
+    /// <summary>Ends whatever the hand was in the middle of: a dragged row goes back,
+    /// a name being typed is kept. Called when the pane closes, the page changes or the
+    /// colours do.</summary>
+    private void EndLayerEdits(bool pageGone = false)
+    {
+        _layerDrag?.Cancel();
+        EndLayerRename(keep: true, pageGone);
+    }
+
+    private void EndLayerRename(bool keep, bool pageGone = false)
+    {
+        if (_layerRename is not { } r) return;
+        _layerRename = null;   // first: the box's own events come back here
+        if (!keep) r.Cancel();
+        else r.Finish(pageGone ? null : action => _h.Surface().ApplyLayerAction(r.Page, action));
+        _h.PageOps().Save();
+        ScheduleContentRefresh();
+    }
+
+    /// <summary>Runs one of <see cref="LayerEdits"/>'s answers on the page the control was
+    /// drawn for. <paramref name="said"/> answers the status line, or null when the edit
+    /// did not happen.</summary>
+    private void RunLayerEdit(NotePage page, IPageAction? action, Func<string?>? said = null)
+    {
+        EndLayerRename(keep: true);
+        if (action == null) return;
+        _h.Surface().ApplyLayerAction(page, action);
+        ScheduleContentRefresh();
+        if (said?.Invoke() is { } text) _h.PageOps().Status(text);
+    }
+
     private FrameworkElement BuildLayersPanel()
     {
-        var ops = _h.PageOps();
-        var page = ops.Page();
-        // No Heading("Layers") here: CanvasPane already draws the pane's title,
-        // which doubles as its drag handle, so a heading with the same word
-        // stacks "Layers" on "Layers". Seen on screen, invisible in the code -
-        // the stub this replaced had the same duplication.
+        var page = _h.PageOps().Page();
+        // No Heading("Layers") here: CanvasPane already draws the pane's title.
         var panel = new StackPanel { Spacing = 4 };  // width: ChromeBars.MakePane (§59.12)
+        _layersBody = panel;
+        _layerFocus = null;
+        _layersPressed = _layersStale = false;
 
         if (page == null)
         {
@@ -1446,29 +1509,43 @@ public sealed class ChromeBars
             return panel;
         }
 
+        void Up(object _, PointerRoutedEventArgs __)
+        {
+            if (!ReferenceEquals(_layersBody, panel)) return;
+            _layersPressed = false;
+            if (_layersStale) ScheduleContentRefresh();
+        }
+        var up = new PointerEventHandler(Up);
+        panel.AddHandler(UIElement.PointerPressedEvent,
+            new PointerEventHandler((_, _) => { if (ReferenceEquals(_layersBody, panel)) _layersPressed = true; }), true);
+        panel.AddHandler(UIElement.PointerReleasedEvent, up, true);
+        panel.AddHandler(UIElement.PointerCanceledEvent, up, true);
+        panel.AddHandler(UIElement.PointerCaptureLostEvent, up, true);
+        panel.PointerExited += (s, e) =>
+        {
+            // A press on the bare plate is captured by nobody, so its release can happen
+            // outside and never be heard. Leaving a child for its neighbour is not leaving.
+            var at = e.GetCurrentPoint(panel).Position;
+            if (at.X < 0 || at.Y < 0 || at.X >= panel.ActualWidth || at.Y >= panel.ActualHeight) Up(s, e);
+        };
+
+        panel.Children.Add(LayerButton(Icons.LayerAdd, 2.5, Loc.T("Layers.Add"), () =>
+        {
+            var add = (AddLayerAction)LayerEdits.Add(page);
+            RunLayerEdit(page, add, () => page.Layers?.Find(l => l.Key == add.Key) is { } made
+                ? Loc.T("Layers.Added", PageLayers.DisplayName(page, made)) : null);
+        }));
+        panel.Children.Add(ChromeUi.Caption(Loc.T("Layers.Caption")));
+
         // ONE source for what is on which layer: the SAME buckets the renderer
-        // paints and PSD export will iterate (18.5). A row built from a second
-        // count of its own is how a panel eventually reports content the draw
-        // path puts somewhere else.
+        // paints (18.5). InOrder yields BOTTOM first, because that is paint order;
+        // a layers list reads the other way up.
         var buckets = PageLayers.InOrder(page).ToList();
-
-        panel.Children.Add(ChromeUi.Caption(
-            "Hiding a layer takes its ink off the page and out of reach of the selection tools. Opacity " +
-            "multiplies what is drawn — it is never written into the marks themselves, so hiding a layer, " +
-            "saving, and showing it again gives every mark back exactly as it was. Oil paint is not on a " +
-            "layer: it always sits below them, and hiding or reordering layers leaves it exactly as it was. " +
-            "Text boxes always sit above the drawing, whatever the layer order."));
-
-        // TOP LAYER FIRST. InOrder yields BOTTOM first because that is paint
-        // order; a layers list reads the other way up, which is the same
-        // direction PageLayers.Rows already walks and for the same reason.
+        int active = PageLayers.Active(page).Key;
+        var rows = new StackPanel { Spacing = LayerRowGap };
         for (int i = buckets.Count - 1; i >= 0; i--)
-            panel.Children.Add(BuildLayerRow(page, buckets[i]));
-
-        if (buckets.Count == 1)
-            panel.Children.Add(ChromeUi.Caption(
-                "This page has one layer, so hiding it hides the page. Making a second one is not built yet — " +
-                "add, rename and reorder land together."));
+            rows.Children.Add(BuildLayerRow(page, buckets[i], buckets[i].Layer.Key == active, buckets.Count > 1 ? rows : null));
+        panel.Children.Add(rows);
 
         // The page inventory used to be the Objects panel's job. Objects is now
         // the object LIBRARY (V3 L) - a place to get things from, not a report of
@@ -1479,56 +1556,109 @@ public sealed class ChromeBars
         return panel;
     }
 
-    /// <summary>One layer's row: its name, whether it is visible, and its
-    /// opacity — the three things §49.4 said the user could not reach.
+    private const double LayerRowGap = 4;
+
+    /// <summary>One layer: a handle to drag it by, its name, whether it is visible. The
+    /// layer being drawn on is marked with the accent ring every chosen chip in Quill has,
+    /// and its row is open: opacity, rename and delete.
     ///
-    /// <para><b>The name is SHOWN and never written back.</b>
-    /// <see cref="PageLayers.DisplayName"/> derives "Layer N" from position for a
-    /// layer with no name the user chose, and 18 is explicit about why nothing
-    /// may persist that: inventing one and storing it "would make a derived label
-    /// look like a decision". So this row reads it and stops. Nothing in this
-    /// file assigns to <see cref="Layer.Name"/>.</para>
+    /// <para><b>The derived name is SHOWN and never written back</b> (18): the rename box
+    /// offers it as a placeholder, not as text.</para>
     ///
-    /// <para><b>The switch says "visible" and the field is <c>Hidden</c>.</b>
-    /// Hidden is the field precisely so that false — today's behaviour — is the
-    /// zero value and costs nothing to write. A person is switching visibility,
-    /// not hiddenness, so the inversion happens HERE, in one expression, and
-    /// never on disk.</para>
-    ///
-    /// <para>Nothing in this row rebuilds the panel. The toggle repaints its own
-    /// pill and the slider carries its own thumb, so a rebuild would only be a
-    /// chance to tear down the element the user is still touching.</para></summary>
-    private FrameworkElement BuildLayerRow(NotePage page, LayerContent content)
+    /// <para>The switch and the slider update their own row and rebuild nothing.</para></summary>
+    private FrameworkElement BuildLayerRow(NotePage page, LayerContent content, bool active, StackPanel? dragIn)
     {
         var ops = _h.PageOps();
         var layer = content.Layer;
         int key = layer.Key;
         string name = PageLayers.DisplayName(page, layer);
-        int n = content.Count;
-        string what = n == 1 ? "1 object" : $"{n} objects";
 
-        var row = new StackPanel { Spacing = 0, Margin = new Thickness(0, 6, 0, 0) };
-
-        row.Children.Add(ChromeUi.ToggleRow(name, !layer.Hidden, on =>
+        var row = new Border
         {
-            var l = LayerToEdit(page, key);
-            if (l == null) return;
-            l.Hidden = !on;
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1.4),
+            Padding = new Thickness(4, 3, 8, 3),
+            Background = new SolidColorBrush(active ? ChromeUi.Wash(0x24) : Colors.Transparent),
+            BorderBrush = new SolidColorBrush(active ? ChromeUi.Accent : ChromeUi.Hairline),
+        };
+        var stack = new StackPanel();
+        row.Child = stack;
+
+        var caption = ChromeUi.Caption("");
+        caption.Margin = new Thickness(0);
+        // The pane's caption ink is held to 4.5:1 on the bare plate, not on the chosen row's wash.
+        if (active) caption.Foreground = new SolidColorBrush(ChromeUi.Ink);
+        void Say()
+        {
+            var l = PageLayers.Of(page, key);
+            var parts = new List<string> { content.Count == 1 ? Loc.T("Layers.One") : Loc.T("Layers.Many", content.Count) };
+            if (l.Opacity < 0.995f) parts.Add(Math.Round(Math.Clamp(l.Opacity, 0f, 1f) * 100) + "%");
+            if (l.Hidden) parts.Add(Loc.T("Layers.HiddenMark"));
+            if (l.Locked) parts.Add("locked");
+            caption.Text = string.Join(" · ", parts);
+        }
+        Say();
+
+        var head = new Grid { ColumnSpacing = 4 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (dragIn != null) head.Children.Add(LayerHandle(page, key, row, dragIn, active ? ChromeUi.Ink : PageTheme.PaneMuted));
+
+        FrameworkElement title;
+        if (_layerRename is { } renaming && ReferenceEquals(renaming.Page, page) && renaming.Key == key)
+            title = LayerNameBox(renaming, new Layer { Key = key }, page);
+        else
+        {
+            var words = new StackPanel();
+            var label = ChromeUi.Label(name, strong: active);
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            words.Children.Add(label);
+            words.Children.Add(caption);
+            var choose = new Button
+            {
+                Content = words,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                MinHeight = 44,
+                Padding = new Thickness(6, 2, 6, 2),
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(Colors.Transparent),
+            };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(choose, name);
+            ToolTipService.SetToolTip(choose, Loc.T("Layers.Choose.Tip", name));
+            choose.Click += (_, _) =>
+            {
+                EndLayerRename(keep: true);
+                _h.Surface().SetActiveLayer(page, key);
+                ops.Save();
+                ScheduleContentRefresh();
+            };
+            if (active) _layerFocus = choose;
+            title = choose;
+        }
+        Grid.SetColumn(title, 1);
+        head.Children.Add(title);
+
+        var shown = ChromeUi.Toggle(!layer.Hidden, on =>
+        {
+            PageWrites.SetLayerHidden(page, key, !on);
             // §49: the ink cache holds RENDERED PIXELS of settled strokes, and a
             // layer toggle changes what should be in them without touching a
-            // single stroke. Skip this and the feature works on every small page
-            // and fails on exactly the big ones it matters on.
-            _h.Surface().LayersChanged();
+            // single stroke.
+            if (ReferenceEquals(page, ops.Page())) _h.Surface().LayersChanged();
             ops.Save();
+            Say();
             ops.Status(on
                 ? name + " is showing again."
                 : name + " is hidden — its ink is off the page and cannot be selected.");
-        }, tip: name + " — " + what + ". Hiding takes this layer's ink off the page and out of reach of the " +
-                "selection tools; nothing on it is changed."));
-
-        var caption = ChromeUi.Caption(layer.Locked ? what + " · locked" : what);
-        caption.Margin = new Thickness(0, 0, 0, 2);
-        row.Children.Add(caption);
+        }, name: Loc.T("Layers.Visible", name));
+        ToolTipService.SetToolTip(shown, Loc.T("Layers.Visible", name));
+        Grid.SetColumn(shown, 2);
+        head.Children.Add(shown);
+        stack.Children.Add(head);
+        if (!active) return row;
 
         // A stock Slider, exactly as the Precision panel's two are. CanvasPane
         // pushes RequestedTheme onto the pane root for these, because a stock
@@ -1539,50 +1669,252 @@ public sealed class ChromeBars
             Minimum = 0,
             Maximum = 100,
             StepFrequency = 1,
-            Header = "Opacity",
+            Header = Loc.T("Layers.Opacity"),
             Value = Math.Round(Math.Clamp(layer.Opacity, 0f, 1f) * 100.0),
-            Margin = new Thickness(0, 0, 0, 2),
+            Margin = new Thickness(6, 2, 0, 0),
         };
-        ToolTipService.SetToolTip(opacity,
-            "A multiplier over each mark's own opacity, applied as the page is drawn. 0 is the same thing as " +
-            "hidden. Nothing here is written into a stroke.");
         // Subscribed AFTER Value is set, so BUILDING a row can never write.
         opacity.ValueChanged += (_, e) =>
         {
-            var l = LayerToEdit(page, key);
-            if (l == null) return;
-            l.Opacity = (float)(e.NewValue / 100.0);
+            PageWrites.SetLayerOpacity(page, key, (float)(e.NewValue / 100.0));
             // false: nothing appears or disappears when only the multiplier
             // moves, and a full text-layer rebuild at slider tick rate would
             // take the caret out of a box the user was typing in.
-            _h.Surface().LayersChanged(visibilityChanged: false);
+            if (ReferenceEquals(page, ops.Page())) _h.Surface().LayersChanged(visibilityChanged: false);
             ops.Save();
+            Say();
         };
         ChromeUi.PaneSlider(opacity);   // §59.44: a track that reaches 3:1 on the plate
-        row.Children.Add(opacity);
+        stack.Children.Add(opacity);
+
+        var buttons = ChromeUi.Row(6);
+        buttons.Margin = new Thickness(6, 2, 0, 4);
+        buttons.Children.Add(LayerButton(null, 0, Loc.T("Layers.Rename"), () => StartLayerRename(page, key)));
+        if (LayerEdits.CanDelete(page, key))
+            buttons.Children.Add(LayerButton(Icons.LayerDelete, 2.0, Loc.T("Layers.Delete"), () =>
+                RunLayerEdit(page, LayerEdits.Delete(page, key), () => page.Layers?.Exists(l => l.Key == key) == true
+                    ? null : Loc.T("Layers.Deleted", PageLayers.DisplayName(page, layer)))));
+        stack.Children.Add(buttons);
+        if (dragIn != null && key == PageLayers.BaseKey)
+        {
+            var stays = ChromeUi.Caption(Loc.T("Layers.BaseStays"));
+            stays.Margin = new Thickness(6, 0, 0, 4);
+            stays.Foreground = new SolidColorBrush(ChromeUi.Ink);
+            stack.Children.Add(stays);
+        }
         return row;
     }
 
-    /// <summary>Resolves a layer for WRITING, and it is deliberately NOT
-    /// <see cref="PageLayers.Of"/>.
-    ///
-    /// <para><see cref="PageLayers.All"/> synthesises a FRESH implicit base layer
-    /// on every call for a page that has never carried a Layers array. The model
-    /// says so in as many words, and says why: a shared mutable stand-in would
-    /// let a caller believe it had hidden something. So a write has to reach a
-    /// materialised list, and <see cref="PageLayers.Materialise"/> is the only
-    /// thing that ever makes a page start carrying one.</para>
-    ///
-    /// <para>Called on a WRITE and never on a read. Opening this panel on a page
-    /// that predates layers still costs that page exactly the bytes it cost
-    /// before — which is the migration-is-a-no-op promise the whole model is
-    /// built on, and it would be a poor trade to spend it on a panel someone
-    /// merely looked at.</para></summary>
-    private static Layer? LayerToEdit(NotePage page, int key)
+    /// <summary>A chip with one of the panel's marks in it.</summary>
+    private static Button LayerButton(string? mark, double weight, string label, Action onTap)
     {
-        var ls = PageLayers.Materialise(page);
-        for (int i = 0; i < ls.Count; i++) if (ls[i].Key == key) return ls[i];
-        return null;
+        var b = ChromeUi.Chip(label, false, onTap);
+        b.MinHeight = 34;
+        b.HorizontalAlignment = HorizontalAlignment.Left;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
+        if (mark == null || b.Content is not UIElement words) return b;
+        var both = ChromeUi.Row(7);
+        b.Content = both;
+        both.Children.Add(Icons.Mark(mark, ChromeUi.Ink, 16, stroked: true, thickness: weight));
+        both.Children.Add(words);
+        return b;
+    }
+
+    // ---- rename, in place (74.4) ------------------------------------------
+
+    private void StartLayerRename(NotePage page, int key)
+    {
+        EndLayerEdits();
+        if (!ReferenceEquals(page, _h.PageOps().Page())) return;
+        _layerRename = new LayerRename(page, key);
+        _layersPane?.RefreshIfOpen();
+    }
+
+    private TextBox LayerNameBox(LayerRename rename, Layer unnamed, NotePage page)
+    {
+        var box = new TextBox
+        {
+            Text = rename.Text,
+            PlaceholderText = PageLayers.DisplayName(page, unnamed),
+            FontSize = 13,
+            MaxLength = 80,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, Loc.T("Layers.NameBox"));
+        bool Mine() => ReferenceEquals(_layerRename, rename);
+        box.Loaded += (_, _) => { if (Mine()) { box.Focus(FocusState.Programmatic); box.SelectAll(); } };
+        box.TextChanged += (_, _) =>
+        {
+            if (!Mine() || rename.Text == box.Text) return;
+            rename.Type(box.Text);
+            _h.PageOps().Save();
+        };
+        box.KeyDown += (_, e) =>
+        {
+            if (!Mine() || e.Key is not (Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Escape)) return;
+            e.Handled = true;
+            EndLayerRename(keep: e.Key == Windows.System.VirtualKey.Enter);
+        };
+        box.LostFocus += (_, _) =>
+        {
+            // The box's own cut/copy/paste menu takes the focus and gives it back.
+            if (Mine() && box.ContextFlyout?.IsOpen != true && box.SelectionFlyout?.IsOpen != true)
+                EndLayerRename(keep: true);
+        };
+        return box;
+    }
+
+    // ---- reorder, by the handle (74.3) ------------------------------------
+
+    private FrameworkElement LayerHandle(NotePage page, int key, Border row, StackPanel rows, Color ink)
+    {
+        var handle = new Border
+        {
+            Width = 32,
+            MinHeight = 44,
+            Background = new SolidColorBrush(Colors.Transparent),
+            // Without this the pane's scroller takes a touch or pen drag as a scroll.
+            ManipulationMode = ManipulationModes.None,
+            Child = Icons.Mark(Icons.LayerOrder, ink, 18, stroked: true, thickness: 2.0),
+        };
+        ((FrameworkElement)handle.Child).VerticalAlignment = VerticalAlignment.Center;
+        ToolTipService.SetToolTip(handle, Loc.T("Layers.Drag.Tip"));
+
+        handle.PointerPressed += (_, e) =>
+        {
+            if (_layerDrag != null || !e.GetCurrentPoint(handle).Properties.IsLeftButtonPressed) return;
+            EndLayerRename(keep: true);
+            if (LayerRowDrag.Start(row, rows, e, () => { _layerDrag = null; if (_layersStale) ScheduleContentRefresh(); })?.Over(LayerKeys(page)) is not { } drag) return;
+            if (!handle.CapturePointer(e.Pointer)) { drag.Cancel(); return; }
+            _layerDrag = drag;
+            e.Handled = true;
+        };
+        handle.PointerMoved += (_, e) => { if (_layerDrag is { } d && d.Owns(row, e)) { d.Move(e); e.Handled = true; } };
+        handle.PointerReleased += (_, e) =>
+        {
+            if (_layerDrag is not { } d || !d.Owns(row, e)) return;
+            e.Handled = true;
+            d.Move(e);
+            int target = d.Target;
+            // The stack can have changed under the hand (an undo on the dial, a sync). The
+            // rows then describe an order that is gone, so the drop does nothing.
+            bool same = page.Layers is { } ls && ls.Count == rows.Children.Count
+                        && ls[LayerDrag.IndexOfRow(ls.Count, d.From)].Key == key && !d.Changed(LayerKeys(page));
+            d.Cancel();   // puts the rows back; the rebuild draws the new order
+            handle.ReleasePointerCapture(e.Pointer);
+            if (same) RunLayerEdit(page, LayerEdits.Move(page, key, LayerDrag.IndexOfRow(rows.Children.Count, target)));
+        };
+        void Lost(object _, PointerRoutedEventArgs e) { if (_layerDrag is { } d && d.Owns(row, e)) d.Cancel(); }
+        handle.PointerCanceled += Lost;
+        handle.PointerCaptureLost += Lost;
+        return handle;
+    }
+
+    private static int[] LayerKeys(NotePage page) => PageLayers.All(page).Select(l => l.Key).ToArray();
+
+    /// <summary>The moving picture of a reorder: the row under the hand follows it, the
+    /// others step aside, and near the pane's edge the pane scrolls. It changes nothing
+    /// on the page. <see cref="LayerDrag"/> decides where the row would land.</summary>
+    private sealed class LayerRowDrag
+    {
+        private readonly Border _row;
+        private readonly StackPanel _rows;
+        private readonly Action _ended;
+        private readonly Brush _ground;
+        private readonly double[] _tops, _heights;
+        private readonly uint _pointer;
+        private readonly TranslateTransform _follow = new();
+        private readonly ScrollViewer? _scroller;
+        private readonly double _listTop, _startY;
+        private readonly DispatcherTimer _edge = new() { Interval = TimeSpan.FromMilliseconds(16) };
+        private double _pointerY;
+        private bool _over;
+
+        public int From { get; }
+        public int Target { get; private set; }
+
+        private LayerRowDrag(Border row, StackPanel rows, PointerRoutedEventArgs e, Action ended)
+        {
+            _row = row;
+            _rows = rows;
+            _ended = ended;
+            _pointer = e.Pointer.PointerId;
+            From = Target = rows.Children.IndexOf(row);
+            var all = rows.Children.Cast<FrameworkElement>().ToList();
+            _tops = all.Select(r => (double)r.ActualOffset.Y).ToArray();
+            _heights = all.Select(r => r.ActualHeight).ToArray();
+
+            DependencyObject? up = rows;
+            while (up != null && up is not ScrollViewer) up = VisualTreeHelper.GetParent(up);
+            _scroller = up as ScrollViewer;
+            if (_scroller != null)
+                _listTop = rows.TransformToVisual(_scroller).TransformPoint(new Windows.Foundation.Point(0, 0)).Y + _scroller.VerticalOffset;
+            Read(e);
+            _startY = ListY;
+
+            foreach (var r in all)
+                if (!ReferenceEquals(r, row)) r.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(120) };
+            _ground = row.Background;
+            row.Background = new SolidColorBrush(PageTheme.PaneFill);   // the rows it passes must not show through
+            row.RenderTransform = _follow;
+            Canvas.SetZIndex(row, 1);
+            _edge.Tick += (_, _) => ScrollAtEdge();
+            _edge.Start();
+        }
+
+        public static LayerRowDrag? Start(Border row, StackPanel rows, PointerRoutedEventArgs e, Action ended) =>
+            rows.Children.Count > 1 && rows.Children.Contains(row) ? new LayerRowDrag(row, rows, e, ended) : null;
+
+        private int[]? _keys;
+        /// <summary>Whether the layers are no longer the ones the rows were drawn from.</summary>
+        public bool Changed(int[] keysNow) => _keys != null && !_keys.AsSpan().SequenceEqual(keysNow);
+        public LayerRowDrag Over(int[] keys) { _keys = keys; return this; }
+
+        public bool Owns(Border row, PointerRoutedEventArgs e) => ReferenceEquals(row, _row) && e.Pointer.PointerId == _pointer;
+
+        private void Read(PointerRoutedEventArgs e) =>
+            _pointerY = e.GetCurrentPoint(_scroller ?? (UIElement)_rows).Position.Y;
+
+        /// <summary>The pointer's height in the list itself, whatever the pane has scrolled to.</summary>
+        private double ListY => _scroller == null ? _pointerY : _pointerY + _scroller.VerticalOffset - _listTop;
+
+        public void Move(PointerRoutedEventArgs e) { Read(e); Follow(); }
+
+        private void Follow()
+        {
+            if (_over) return;
+            int last = _tops.Length - 1;
+            double dy = Math.Clamp(ListY - _startY, -_tops[From], _tops[last] + _heights[last] - _heights[From] - _tops[From]);
+            _follow.Y = dy;
+            Target = LayerDrag.TargetRow(_tops, _heights, From, dy);
+            for (int i = 0; i < _tops.Length; i++)
+                if (i != From)
+                    _rows.Children[i].Translation =
+                        new System.Numerics.Vector3(0, (float)LayerDrag.Shift(i, From, Target, _heights[From] + LayerRowGap), 0);
+        }
+
+        private void ScrollAtEdge()
+        {
+            if (_scroller == null) return;
+            const double near = 32, step = 7;
+            double by = _pointerY < near ? -step : _pointerY > _scroller.ActualHeight - near ? step : 0;
+            double to = Math.Clamp(_scroller.VerticalOffset + by, 0, _scroller.ScrollableHeight);
+            if (Math.Abs(to - _scroller.VerticalOffset) > 0.5) _scroller.ChangeView(null, to, null, true);
+            Follow();
+        }
+
+        /// <summary>Lets go: every row back where it was. Safe to call twice.</summary>
+        public void Cancel()
+        {
+            if (_over) return;
+            _over = true;
+            _edge.Stop();
+            foreach (var r in _rows.Children) { r.TranslationTransition = null; r.Translation = default; }
+            _row.RenderTransform = null;
+            _row.Background = _ground;
+            Canvas.SetZIndex(_row, 0);
+            _ended();
+        }
     }
 
     /// <summary>What is actually on this page, counted live.</summary>
@@ -1746,7 +2078,7 @@ public sealed class ChromeBars
     {
         try
         {
-            _layersPane?.RefreshIfOpen();
+            RefreshLayersPane();
             _precisionPane?.RefreshIfOpen();
             _commentsPane?.RefreshIfOpen();
         }

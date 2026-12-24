@@ -2405,6 +2405,43 @@ static List<(string Label, bool Ok, string Detail)> RunSection13(CanvasDevice de
         meanPct = sum / (double)a.Length / 255.0 * 100.0;
     }
 
+    // (a0) 74.6: a faded layer fades the whole stroke once, wherever it is drawn. Fading every stamp instead lets
+    // overlapping stamps add up again, and a 40% layer came out of the exporters at almost full strength.
+    {
+        bool fadeOk = true;
+        var log = new List<string>();
+        foreach (var pen in six.Select(x => x.Pen).Concat(new[] { PenType.Pencil, PenType.Charcoal, PenType.Airbrush }))
+        {
+            var pts = new List<StrokePoint>();
+            for (int i = 0; i <= 90; i++) pts.Add(new StrokePoint(40f + i * 2.8f, 90f + 30f * MathF.Sin(i / 10f), 0.15f + 0.8f * i / 90f));
+            var st = new PenStroke { Pen = pen, Rv = PenRenderVersion.LatestRv(pen), Seed = 74600 + (int)pen, Color = "#1E6BB8", Size = 12f, Points = pts };
+            var ink = ColorUtil.Parse(st.Color);
+            byte[] Clear(Action<CanvasDrawingSession> draw)
+            {
+                using var rt = new CanvasRenderTarget(device, 340, 180, 96f);
+                using (var ds = rt.CreateDrawingSession()) { ds.Clear(Colors.Transparent); draw(ds); }
+                return rt.GetPixelBytes();
+            }
+            int Off(byte[] full, byte[] faded)
+            {
+                int bad = 0;
+                for (int i = 0; i < full.Length; i++) if (Math.Abs(faded[i] - full[i] * 0.4f) > 3f) bad++;
+                return bad;
+            }
+            int page = Off(Clear(ds => StampRenderer.DrawDirect(ds, device, st, Vector2.Zero, pts.Count, ink, 1f, PenQualityLevel.Normal)),
+                           Clear(ds => StampRenderer.DrawDirect(ds, device, st, Vector2.Zero, pts.Count, ink, 0.4f, PenQualityLevel.Normal)));
+            int quick = Off(Clear(ds => StampRenderer.DrawDirectFastPreview(ds, device, st, Vector2.Zero, pts.Count, ink, 1f)),
+                            Clear(ds => StampRenderer.DrawDirectFastPreview(ds, device, st, Vector2.Zero, pts.Count, ink, 0.4f)));
+            var whole = StampRenderer.RenderExportImage(device, st, ink, 1f, PenQualityLevel.Normal, 1f)!.Bgra8;
+            var file = StampRenderer.RenderExportImage(device, st, ink, 0.4f, PenQualityLevel.Normal, 1f)!.Bgra8;
+            int export = 0;
+            for (int i = 3; i < whole.Length; i += 4) if (Math.Abs(file[i] - whole[i] * 0.4f) > 3f) export++;
+            if (page > 12 || quick > 12 || export > 12) fadeOk = false;
+            log.Add($"{pen}:{page}/{quick}/{export}");
+        }
+        Check("a layer at 40% shows and exports every stamped pen at 40% of its strength", fadeOk, string.Join(" ", log));
+    }
+
     // (a) direct = cache = wet, on a black and a white page: exports, page and live stroke all look alike
     {
         bool cacheOk = true, wetOk = true, exportOk = true;
