@@ -1819,13 +1819,13 @@ public sealed class ChromeBars
             actions.Children.Add(ChromeUi.Chip("Show", false, () => Centre(comment)));
             actions.Children.Add(ChromeUi.Chip(comment.Resolved ? "Reopen" : "Resolve", false, () =>
             {
-                s.ResolveComment(comment, !comment.Resolved);
+                s.ResolveComment(page, comment, !comment.Resolved);
                 ops.Save();
                 RebuildOpenPanel();
             }));
             actions.Children.Add(ChromeUi.Chip("Delete", false, () =>
             {
-                s.DeleteComment(comment);
+                s.DeleteComment(page, comment);
                 ops.Save();
                 RebuildOpenPanel();
             }));

@@ -1597,6 +1597,7 @@ internal static class MemberPins
                     if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))
                         HasUnsavedFlushChange = true;
                     model.Rtf = toStore;
+                    page.InvalidateSaveCache();   // 71.4: this page may not be the one the store has registered
                 }
             }
             catch
@@ -1944,6 +1945,7 @@ internal static class MemberPins
         _curNb = nb;
         _curSec = sec;
         _curPage = page;
+        LibraryStore.SetActivePage(page);
 
         EndContrastSession();
         Surface.LoadPage(page);

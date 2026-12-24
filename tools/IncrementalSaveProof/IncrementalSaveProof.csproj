@@ -25,6 +25,19 @@
          skip_synclog_inc_del       - SyncLog.TryDiffIncremental skips element deletion tombstones
          bad_raw_separator          - PagesListConverter omits comma separator between pages
          skip_mw_rename_inval       - MainWindow.Rename_Click omits LibraryStore.InvalidatePage(pg)
+       Review 147b (CONCEPTS-REF 71.4), late writes to a page that was left:
+         skip_late_register         - SwitchToPageInternal does not register the page before LoadPage
+         skip_flush_inval           - InkSurface.FlushTexts does not mark the page it wrote into
+         skip_comment_add_inval     - PageWrites.AddComment omits the mark
+         skip_comment_text_inval    - PageWrites.SetCommentText omits the mark
+         skip_comment_state_inval   - PageWrites.SetCommentResolved omits the mark
+         skip_comment_remove_inval  - PageWrites.RemoveComment omits the mark
+         skip_axis_inval            - PageWrites.SetAxisLabels omits the mark
+         skip_page_name_inval       - PageWrites.SetName omits the mark
+         skip_page_date_inval       - PageWrites.SetCreated omits the mark
+         comment_open_page          - the comment flyout writes to the page open now, not the pin's page
+         rename_open_page           - the title rename goes to the page open now
+         date_open_page             - the date edit goes to the page open now
   -->
 
   <PropertyGroup>
@@ -46,6 +59,9 @@
     <UndoSrc>..\..\src\Quill\Services\UndoRedo.cs</UndoSrc>
     <ModelsSrc>..\..\src\Quill\Models\NoteModels.cs</ModelsSrc>
     <MainWinSrc>..\..\src\Quill\MainWindow.xaml.cs</MainWinSrc>
+    <InkSrc>..\..\src\Quill\Controls\InkSurface.cs</InkSrc>
+    <BarsSrc>..\..\src\Quill\Controls\ChromeBars.cs</BarsSrc>
+    <WritesSrc>..\..\src\Quill\Models\PageWrites.cs</WritesSrc>
 
     <StoreMut>$(MSBuildProjectDirectory)\obj\mutant\LibraryStore.cs</StoreMut>
     <SyncMut>$(MSBuildProjectDirectory)\obj\mutant\SyncLog.cs</SyncMut>
@@ -53,13 +69,17 @@
     <SweepMut>$(MSBuildProjectDirectory)\obj\mutant\LeftoverBoxes.cs</SweepMut>
     <UndoMut>$(MSBuildProjectDirectory)\obj\mutant\UndoRedo.cs</UndoMut>
     <MainWinMut>$(MSBuildProjectDirectory)\obj\mutant\MainWindow.xaml.cs</MainWinMut>
+    <InkMut>$(MSBuildProjectDirectory)\obj\mutant\InkSurface.cs</InkMut>
+    <WritesMut>$(MSBuildProjectDirectory)\obj\mutant\PageWrites.cs</WritesMut>
 
     <StoreMutated Condition="'$(Control)' == 'skip_active_rule' Or '$(Control)' == 'skip_switch_inval' Or '$(Control)' == 'skip_inval_page' Or '$(Control)' == 'skip_inval_pages' Or '$(Control)' == 'skip_inval_all' Or '$(Control)' == 'skip_full_fallback_recover' Or '$(Control)' == 'skip_force_full_flag' Or '$(Control)' == 'skip_repair_cheap_inval' Or '$(Control)' == 'skip_restore_inval' Or '$(Control)' == 'bad_raw_separator'">true</StoreMutated>
     <SyncMutated Condition="'$(Control)' == 'skip_full_fallback_merge' Or '$(Control)' == 'skip_synclog_inc_del'">true</SyncMutated>
     <SafetyMutated Condition="'$(Control)' == 'skip_takecommit_inval' Or '$(Control)' == 'skip_adoption_inval' Or '$(Control)' == 'skip_repoint_inval'">true</SafetyMutated>
     <SweepMutated Condition="'$(Control)' == 'skip_sweep_inval'">true</SweepMutated>
     <UndoMutated Condition="'$(Control)' == 'skip_undo_inval'">true</UndoMutated>
-    <MainWinMutated Condition="'$(Control)' == 'skip_mw_rename_inval'">true</MainWinMutated>
+    <MainWinMutated Condition="'$(Control)' == 'skip_mw_rename_inval' Or '$(Control)' == 'skip_late_register' Or '$(Control)' == 'comment_open_page' Or '$(Control)' == 'rename_open_page' Or '$(Control)' == 'date_open_page'">true</MainWinMutated>
+    <InkMutated Condition="'$(Control)' == 'skip_flush_inval'">true</InkMutated>
+    <WritesMutated Condition="'$(Control)' == 'skip_comment_text_inval' Or '$(Control)' == 'skip_comment_state_inval' Or '$(Control)' == 'skip_comment_add_inval' Or '$(Control)' == 'skip_comment_remove_inval' Or '$(Control)' == 'skip_axis_inval' Or '$(Control)' == 'skip_page_name_inval' Or '$(Control)' == 'skip_page_date_inval'">true</WritesMutated>
     <DefineConstants Condition="'$(Control)' != ''">$(DefineConstants);MUTANT_CONTROL</DefineConstants>
   </PropertyGroup>
 
@@ -77,6 +97,9 @@
     <AssemblyMetadata Include="ModelsPath" Value="$(ModelsSrc)" />
     <AssemblyMetadata Include="MainWinPath" Value="$(MainWinSrc)" Condition="'$(MainWinMutated)' != 'true'" />
     <AssemblyMetadata Include="MainWinPath" Value="$(MainWinMut)" Condition="'$(MainWinMutated)' == 'true'" />
+    <AssemblyMetadata Include="InkPath" Value="$(InkSrc)" Condition="'$(InkMutated)' != 'true'" />
+    <AssemblyMetadata Include="InkPath" Value="$(InkMut)" Condition="'$(InkMutated)' == 'true'" />
+    <AssemblyMetadata Include="BarsPath" Value="$(BarsSrc)" />
 
     <Compile Include="Program.cs" />
     <Compile Include="Shim.cs" />
@@ -85,6 +108,8 @@
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
 
+    <Compile Include="$(WritesSrc)" Link="PageWrites.cs" Condition="'$(WritesMutated)' != 'true'" />
+    <Compile Include="$(WritesMut)" Link="PageWrites.cs" Condition="'$(WritesMutated)' == 'true'" />
     <Compile Include="$(StoreSrc)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' != 'true'" />
     <Compile Include="$(StoreMut)" Link="LibraryStore.cs" Condition="'$(StoreMutated)' == 'true'" />
     <Compile Include="$(SyncSrc)" Link="SyncLog.cs" Condition="'$(SyncMutated)' != 'true'" />
@@ -177,6 +202,42 @@
     <MutateFile Condition="'$(Control)' == 'skip_mw_rename_inval'" Source="$(MainWinSrc)" Dest="$(MainWinMut)"
                 Find="case NotePage pg: pg.Name = name; LibraryStore.InvalidatePage(pg); break;"
                 Replace="case NotePage pg: pg.Name = name; break;" />
+    <MutateFile Condition="'$(Control)' == 'skip_late_register'" Source="$(MainWinSrc)" Dest="$(MainWinMut)"
+                Find="LibraryStore.SetActivePage(page);"
+                Replace="_ = page;" />
+    <MutateFile Condition="'$(Control)' == 'skip_flush_inval'" Source="$(InkSrc)" Dest="$(InkMut)"
+                Find="page.InvalidateSaveCache();   // 71.4"
+                Replace="// 71.4" />
+    <MutateFile Condition="'$(Control)' == 'skip_comment_add_inval'" Source="$(WritesSrc)" Dest="$(WritesMut)"
+                Find="owner.Comments.Add(c);&#10;        owner.InvalidateSaveCache();"
+                Replace="owner.Comments.Add(c);" />
+    <MutateFile Condition="'$(Control)' == 'skip_comment_text_inval'" Source="$(WritesSrc)" Dest="$(WritesMut)"
+                Find="c.Text = text;&#10;        owner.InvalidateSaveCache();"
+                Replace="c.Text = text;" />
+    <MutateFile Condition="'$(Control)' == 'skip_comment_state_inval'" Source="$(WritesSrc)" Dest="$(WritesMut)"
+                Find="c.Resolved = resolved;&#10;        owner.InvalidateSaveCache();"
+                Replace="c.Resolved = resolved;" />
+    <MutateFile Condition="'$(Control)' == 'skip_comment_remove_inval'" Source="$(WritesSrc)" Dest="$(WritesMut)"
+                Find="owner.Comments.Remove(c);&#10;        owner.InvalidateSaveCache();"
+                Replace="owner.Comments.Remove(c);" />
+    <MutateFile Condition="'$(Control)' == 'skip_axis_inval'" Source="$(WritesSrc)" Dest="$(WritesMut)"
+                Find="axes.AxisLabelZ = z;&#10;        owner.InvalidateSaveCache();"
+                Replace="axes.AxisLabelZ = z;" />
+    <MutateFile Condition="'$(Control)' == 'skip_page_name_inval'" Source="$(WritesSrc)" Dest="$(WritesMut)"
+                Find="owner.Name = name;&#10;        owner.InvalidateSaveCache();"
+                Replace="owner.Name = name;" />
+    <MutateFile Condition="'$(Control)' == 'skip_page_date_inval'" Source="$(WritesSrc)" Dest="$(WritesMut)"
+                Find="owner.CreatedTicks = utcTicks;&#10;        owner.InvalidateSaveCache();"
+                Replace="owner.CreatedTicks = utcTicks;" />
+    <MutateFile Condition="'$(Control)' == 'comment_open_page'" Source="$(MainWinSrc)" Dest="$(MainWinMut)"
+                Find="Surface.SetCommentText(owner, c, box.Text);"
+                Replace="Surface.SetCommentText(Surface.Page!, c, box.Text);" />
+    <MutateFile Condition="'$(Control)' == 'rename_open_page'" Source="$(MainWinSrc)" Dest="$(MainWinMut)"
+                Find="PageWrites.SetName(page, name);"
+                Replace="PageWrites.SetName(_curPage!, name);" />
+    <MutateFile Condition="'$(Control)' == 'date_open_page'" Source="$(MainWinSrc)" Dest="$(MainWinMut)"
+                Find="PageWrites.SetCreated(page,"
+                Replace="PageWrites.SetCreated(_curPage!," />
   </Target>
 
 </Project>
