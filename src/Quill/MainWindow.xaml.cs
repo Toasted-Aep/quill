@@ -11307,7 +11307,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                         PageLayers.TextsInPaintOrder(pg).Where(t => PageLayers.IsVisible(pg, t.LayerKey))   // 74.6
                             .Select(t => RtfRunParser.ToMarkdown(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
-                    if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
+                    var hand = await VisibleHandwritingAsync(pg);   // 78.5
+                    if (hand.Length > 0) md.AppendLine().AppendLine("> " + hand);
                 }
                 if (aborted) break;
             }
@@ -11699,14 +11700,26 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // a writing assistant over the current page, via the provider configured
     // in Settings (Claude / OpenAI / Gemini / local OpenAI-compatible server).
     // =======================================================================
-    private string? PageContextText()
+    // 78.5: only what the page shows. Nothing on a hidden layer goes to the AI.
+    private async Task<string?> PageContextTextAsync()
     {
-        if (_curPage == null) return "";
+        if (_curPage is not { } page) return "";
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context", stopOnFail: true))) return null;
         var texts = string.Join("\n\n",
-            _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
-        var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
-        return (texts + ocr).Trim();
+            PageLayers.VisibleTexts(page).Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
+        string hand = await VisibleHandwritingAsync(page);
+        return (texts + (hand.Length == 0 ? "" : "\n\n[Handwriting]: " + hand)).Trim();
+    }
+
+    /// <summary>78.5: a page's recognised handwriting, without the ink on hidden layers. The
+    /// stored text was read from all the ink at once and does not say which word came from
+    /// where, so with ink on a hidden layer the visible ink is read again. A page whose
+    /// handwriting was never read stays that way.</summary>
+    private static async Task<string> VisibleHandwritingAsync(NotePage page)
+    {
+        if (string.IsNullOrWhiteSpace(page.OcrText)) return "";
+        if (!PageLayers.HasHiddenInk(page)) return page.OcrText.Trim();
+        return (await RecognizeStrokesAsync(PageLayers.VisibleStrokes(page).ToList()))?.Trim() ?? "";
     }
 
     private async Task<string?> RunAiAsync(string system, string user)
@@ -11960,7 +11973,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void AiSummarize_Click(object sender, RoutedEventArgs e)
     {
-        var ctx = PageContextText();
+        var ctx = await PageContextTextAsync();
         if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to summarise (handwriting needs OCR first: lasso it and convert)."); return; }
         var r = await RunAiAsync(AiSystem, "Summarise these lecture notes in a short paragraph followed by 3-6 bullet points:\n\n" + ctx);
@@ -11969,7 +11982,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void AiActions_Click(object sender, RoutedEventArgs e)
     {
-        var ctx = PageContextText();
+        var ctx = await PageContextTextAsync();
         if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to scan for action items."); return; }
         var r = await RunAiAsync(AiSystem, "List every action item, task, deadline or follow-up implied by these notes, one per line starting with '- ':\n\n" + ctx);
@@ -11978,7 +11991,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void AiTags_Click(object sender, RoutedEventArgs e)
     {
-        var ctx = PageContextText();
+        var ctx = await PageContextTextAsync();
         if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to tag."); return; }
         var r = await RunAiAsync(AiSystem, "Suggest 3-8 short topic tags for these notes, comma-separated, lowercase:\n\n" + ctx);
@@ -11989,7 +12002,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     {
         var q = await PromptAsync("Ask about this page", "");
         if (string.IsNullOrWhiteSpace(q)) return;
-        var ctx = PageContextText();
+        var ctx = await PageContextTextAsync();
         if (ctx == null) return;
         var r = await RunAiAsync(AiSystem, "Notes:\n" + ctx + "\n\nQuestion: " + q + "\nAnswer using the notes where possible.");
         if (r != null) await ShowAiResultAsync(q, r);

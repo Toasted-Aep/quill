@@ -780,7 +780,8 @@ internal static class MemberPins
                         PageLayers.TextsInPaintOrder(pg).Where(t => PageLayers.IsVisible(pg, t.LayerKey))   // 74.6
                             .Select(t => RtfRunParser.ToMarkdown(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
-                    if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
+                    var hand = await VisibleHandwritingAsync(pg);   // 78.5
+                    if (hand.Length > 0) md.AppendLine().AppendLine("> " + hand);
                 }
                 if (aborted) break;
             }
@@ -1385,15 +1386,23 @@ internal static class MemberPins
             } : null);
     }
 """),
-        new Pin("MainWindow.PageContextText", "src/Quill/MainWindow.xaml.cs", "private string? PageContextText()", """
-    private string? PageContextText()
+        new Pin("MainWindow.PageContextTextAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<string?> PageContextTextAsync()", """
+    private async Task<string?> PageContextTextAsync()
     {
-        if (_curPage == null) return "";
+        if (_curPage is not { } page) return "";
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context", stopOnFail: true))) return null;
         var texts = string.Join("\n\n",
-            _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
-        var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
-        return (texts + ocr).Trim();
+            PageLayers.VisibleTexts(page).Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
+        string hand = await VisibleHandwritingAsync(page);
+        return (texts + (hand.Length == 0 ? "" : "\n\n[Handwriting]: " + hand)).Trim();
+    }
+"""),
+        new Pin("MainWindow.VisibleHandwritingAsync", "src/Quill/MainWindow.xaml.cs", "private static async Task<string> VisibleHandwritingAsync(NotePage page)", """
+    private static async Task<string> VisibleHandwritingAsync(NotePage page)
+    {
+        if (string.IsNullOrWhiteSpace(page.OcrText)) return "";
+        if (!PageLayers.HasHiddenInk(page)) return page.OcrText.Trim();
+        return (await RecognizeStrokesAsync(PageLayers.VisibleStrokes(page).ToList()))?.Trim() ?? "";
     }
 """),
         new Pin("MainWindow.ExportPng_Click", "src/Quill/MainWindow.xaml.cs", "private async void ExportPng_Click(object sender, RoutedEventArgs e)", """
