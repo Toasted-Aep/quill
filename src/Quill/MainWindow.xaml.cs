@@ -1057,6 +1057,8 @@ public sealed partial class MainWindow : Window
             Wheel = _toolWheel,
             Bar = _penBar,
             OpenGallery = () => OpenGallery_Click(this, new RoutedEventArgs()),
+            AppMenu = BuildAppMenu,
+            PagePath = () => CrumbText.Text,
             ToggleFullscreen = () => Fullscreen_Click(this, new RoutedEventArgs()),
             RenamePage = () => _ = RenamePageFromTitleAsync(),
             OpenSettings = OpenSettingsWindow,
@@ -1091,8 +1093,16 @@ public sealed partial class MainWindow : Window
             Minimise = () => WinMin_Click(this, new RoutedEventArgs()),
             ExitFullscreen = LeaveFullscreen,
             Close = Close,
+            CloseWindow = () => WinClose_Click(this, new RoutedEventArgs()),
+            Fill = ToggleMaximise,
+            Ink = () => GalleryPanel.Visibility == Visibility.Visible || FormatBarUp
+                ? PageTheme.ShellInk(PageTheme.IsDark) : _chromeBars.Ink,
             ReduceMotion = () => _reduceMotion,
         });
+        AttachDragStrip();
+        // Under the loading veil, so the old bar goes without a fade.
+        if (RowFolded) TopBar.Visibility = Visibility.Collapsed;
+        ApplyFullscreenChrome();
         // 16.2 / 16.9: THE SELECTION PRESENTATION, made reachable.
         //
         // On CanvasArea, not RootGrid: every number this surface places itself
@@ -5885,6 +5895,7 @@ public sealed partial class MainWindow : Window
         // same Sine curve, so open and close read as one motion reversed
         FadeIn(GalleryPanel, 220, pop: false);
         SwellScale(GalleryPanel, 1.035, 1.0, 180);
+        _fsChrome?.RepaintPinned();   // over the gallery the window's buttons take its ink
         // start-screen top bar: settings takes the hamburger's spot, crumb hides
         BtnSidebar.Visibility = Visibility.Collapsed;
         BtnSettings.Visibility = Visibility.Visible;
@@ -5899,6 +5910,7 @@ public sealed partial class MainWindow : Window
         _galleryLauncher = false;
         _galleryNb = null;
         ApplyPenRowVisibility();   // back on a page: the dial comes back with it
+        _fsChrome?.RepaintPinned();
         BtnSidebar.Visibility = Visibility.Visible;
         BtnSettings.Visibility = Visibility.Collapsed;
         CrumbText.Visibility = Visibility.Visible;
@@ -9364,7 +9376,7 @@ public sealed partial class MainWindow : Window
     {
         if (_minimalButtonsDragged) return;
         _uiHidden = false;
-        FadeIn(TopBar, pop: false, slideY: -14);
+        if (!RowFolded) FadeIn(TopBar, pop: false, slideY: -14);
         FadeOut(MinimalButtons);
         FadeOut(MinimalButtonsTab);
         if (BtnSidebar.IsChecked == true) FadeIn(NotebookPanel, slideX: -18);
@@ -9675,7 +9687,11 @@ public sealed partial class MainWindow : Window
             // exactly as before, because every other surface has its own pair.
             // The alternative, giving the strip or ChromeBars an undo pair of
             // their own, invents chrome no section asks for.
-            bool fold = fs && _chromeBars?.IsVisible == true && SurfaceCarriesUndo;
+            // §76.2: AND NOT ONLY IN FULLSCREEN. A window has the same single row, with
+            // its own buttons at the end of it, so the question is no longer which
+            // presenter is up but whether the clusters are the bar (RowFolded).
+            bool fold = RowFolded;
+            ApplyTopRow(fs, fold);
 
             // 17.15 - CHROMEBARS IS THE BAR UNDER THE STRIP WHENEVER THE ROW IS
             // FOLDED, and it was the one bar getting no reservation. Measured in
@@ -10225,7 +10241,7 @@ public sealed partial class MainWindow : Window
             // anchor the flyout to whichever search entry point is on screen.
             FrameworkElement anchor =
                 GalleryPanel.Visibility == Visibility.Visible ? GallerySearchBtn :
-                NotebookPanel.Visibility == Visibility.Visible ? SearchBtn : TopBar;
+                NotebookPanel.Visibility == Visibility.Visible ? SearchBtn : SearchAnchor();
             SearchBtn.Flyout.ShowAt(anchor);
             SearchBox.Focus(FocusState.Programmatic);
             args.Handled = true;
@@ -12128,7 +12144,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             {
                 FrameworkElement anchorEl =
                     GalleryPanel.Visibility == Visibility.Visible ? GallerySearchBtn :
-                    NotebookPanel.Visibility == Visibility.Visible ? SearchBtn : TopBar;
+                    NotebookPanel.Visibility == Visibility.Visible ? SearchBtn : SearchAnchor();
                 SearchBtn.Flyout?.ShowAt(anchorEl);
                 SearchBox.Focus(FocusState.Programmatic);
             }

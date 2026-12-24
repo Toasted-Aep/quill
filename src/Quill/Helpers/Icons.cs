@@ -827,6 +827,29 @@ public static class Icons
     /// the pair reads as one control rather than as two unrelated marks.
     public const string Plus = "M5 12 H19 M12 5 V19";
 
+    // ---- the one row at the top and its menu (§76.2) ---------------------
+
+    /// <summary>The app menu: three rules. Stroked.</summary>
+    public const string AppMenu = "M1.5 5.5 H22.5 M1.5 12 H22.5 M1.5 18.5 H22.5";
+    /// <summary>The window's own middle button: one square, or two when it goes back
+    /// to a smaller window. Stroked.</summary>
+    public const string WindowFill = "M4.5 4.5 H19.5 V19.5 H4.5 Z";
+    public const string WindowRestore = "M3.5 7.5 H16.5 V20.5 H3.5 Z M7.5 7.5 V3.5 H20.5 V16.5 H16.5";
+    /// <summary>Filled twins of Plus and Close, for a menu row: a menu's PathIcon
+    /// fills its geometry and cannot stroke it.</summary>
+    public const string PlusSolid = "M10.8 4 H13.2 V10.8 H20 V13.2 H13.2 V20 H10.8 V13.2 H4 V10.8 H10.8 Z";
+    public const string CloseSolid =
+        "M5.7 4 L12 10.3 L18.3 4 L20 5.7 L13.7 12 L20 18.3 L18.3 20 L12 13.7 L5.7 20 L4 18.3 L10.3 12 L4 5.7 Z";
+    /// <summary>Hide everything: an eye with a line through it.</summary>
+    public const string Eye =
+        "F0 M12 5.2 C6.8 5.2 3 9.2 1.6 12 C3 14.8 6.8 18.8 12 18.8 C17.2 18.8 21 14.8 22.4 12 C21 9.2 17.2 5.2 12 5.2 Z " +
+        "M12 7.2 C8.1 7.2 5.2 9.9 3.9 12 C5.2 14.1 8.1 16.8 12 16.8 C15.9 16.8 18.8 14.1 20.1 12 C18.8 9.9 15.9 7.2 12 7.2 Z " +
+        "M12 8.8 A3.2 3.2 0 0 1 12 15.2 A3.2 3.2 0 0 1 12 8.8 Z";
+    /// <summary>The calculator: a case, its display and two rows of keys.</summary>
+    public const string Calculator =
+        "F0 M4 2.5 H20 V21.5 H4 Z M6.4 4.9 H17.6 V8.9 H6.4 Z M6.4 11.2 H9 V13.8 H6.4 Z M10.7 11.2 H13.3 V13.8 H10.7 Z " +
+        "M15 11.2 H17.6 V13.8 H15 Z M6.4 16 H9 V18.6 H6.4 Z M10.7 16 H13.3 V18.6 H10.7 Z M15 16 H17.6 V18.6 H15 Z";
+
     /// The Wheel interface option (Settings > Tool Setup > Interface): a ring cut
     /// into sectors by four separators, with the dial's centre dot inside it.
     /// F1 so the reversed inner circle cuts the annulus rather than filling it.

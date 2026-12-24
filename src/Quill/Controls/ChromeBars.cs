@@ -108,7 +108,11 @@ public sealed class ChromeBars
         /// <summary>Top of the wheel, 52 DIP below the title bar (§1.4).</summary>
         public const double DialRimTop = 52;
 
-        public const double TitleMaxWidth = 190;
+        public const double TitleMaxWidth = 190, TitleMinWidth = 48;
+        /// <summary>The page name's size: Concepts' own, measured.</summary>
+        public const double TitleSize = 14;
+        /// <summary>Clear page kept between the two clusters (§76.2).</summary>
+        public const double RowGap = 24;
         public const double ReadoutWidth = 52;
 
         // ---- §17.2, the corner buttons' ground ------------------------
@@ -117,33 +121,16 @@ public sealed class ChromeBars
         /// drew it as a circle; §17.18.2 makes it the SIDE of a square, and the
         /// number is unchanged so the row's spacing is too.
         ///
-        /// <para>Smaller than the target on purpose. The row's spacing is 0 and
-        /// the targets are 42 wide, so a plate drawn at the full target size
-        /// would leave adjacent plates exactly tangent and the cluster would read
-        /// as one continuous bar — which is the liquid-glass card §1.3's
-        /// measurement ruled out. At 34 there are 8 DIP of page between plates,
-        /// so each button reads as its own soft patch. THE HIT TARGET IS
-        /// UNCHANGED: 42 is measured, and only what is painted moves.</para></summary>
-        public const double GroundDiameter = 34;
+        /// <para>§76.2: the FULL target, so the plates of a cluster touch and the grid
+        /// stops once at the cluster's edge. Measured on Concepts of 24 Dec 2026: the
+        /// grid is cut out of one 42 DIP band behind the whole cluster, the name
+        /// included. It was 34, with grid showing between the buttons.</para></summary>
+        public const double GroundDiameter = 42;
 
-        /// <summary>§17.18.2: THE CORNER FRAMES ARE SQUARES NOW, AND THIS IS THE
-        /// RADIUS — <b>4 DIP</b> on a 34 DIP box, 11.8% of the side.
-        ///
-        /// <para>The section asks for the number to be stated rather than
-        /// discovered, because the recent rulings have gone both ways: §17.16a
-        /// took the bottom bar's chip to a hard 0, and §17.5's panel corner mark
-        /// is a square with exactly one rounded corner — but §17.2's own family
-        /// here still contains a stadium.</para>
-        ///
-        /// <para>4 is chosen off <see cref="ProBadge"/>, which is the nearest
-        /// thing in this file: a small free-standing plate on the page, at
-        /// <c>CornerRadius(4)</c>. The bottom bar's 0 is a FILL INSIDE a bar,
-        /// where any radius leaves wedges of the bar's own colour at the corners
-        /// — an argument that does not apply to a patch floating on the page. At
-        /// 4 the plate reads square: the corners are taken off, not rounded.</para>
-        ///
-        /// <para>One line to change if the user wants a hard 0.</para></summary>
-        public const double GroundCorner = 4;
+        /// <summary>The plates' corner. §17.18.2 made them squares with 4 DIP taken off;
+        /// §76.2 makes it 0, because the plates of a cluster touch now and a radius
+        /// would leave specks of grid between them.</summary>
+        public const double GroundCorner = 0;
 
         /// <summary>§17.2: the zoom and tilt readouts take "a rounded-end capsule
         /// sized to their text". Same height as the circles' diameter, so the two
@@ -262,6 +249,11 @@ public sealed class ChromeBars
         public PenBar? Bar { get; init; }
 
         public required Action OpenGallery { get; init; }
+        /// <summary>§76.2: the menu behind the three lines, built when it opens.</summary>
+        public required Func<MenuFlyout> AppMenu { get; init; }
+        /// <summary>Where this page lives: notebook, section, page. The row shows only
+        /// the page's name, as Concepts does; the rest is in its tooltip.</summary>
+        public required Func<string> PagePath { get; init; }
         /// <summary>15.3: the `[ ]` bracket that LEADS the fullscreen cluster is
         /// the ordinary way back out of fullscreen — the hover strip is only the
         /// shortcut. It calls the same toggle the caption button and F11 do, so
@@ -369,6 +361,11 @@ public sealed class ChromeBars
     // (Build clears the rows first) and skipped everything after it - the dial
     // inset and the top-bar hand-back included.
     private TextBlock _title = new();
+    private FrameworkElement? _titleCell;
+    private string _shownPath = "";
+    private Button? _menuButton;
+    // What the row gives up, in this order, when the window is too narrow for it.
+    private readonly List<FrameworkElement> _spare = new();
     private TextBlock _zoomText = new();
     private TextBlock _tiltText = new();
     private float _lastSyncedZoom = float.NaN;
@@ -447,6 +444,7 @@ public sealed class ChromeBars
         // The bar's own height is the dial's headroom; measure it rather than
         // hard-coding, because touch mode and a long page name both change it.
         _left.SizeChanged += (_, _) => PushInset();
+        _host.SizeChanged += (_, _) => FitRow();
 
         var surface = _h.Surface();
         surface.ViewChanged += OnViewChanged;
@@ -576,6 +574,7 @@ public sealed class ChromeBars
             double inset = Metrics.EdgeMargin - Metrics.IconPitch / 2;
             _right.Margin = new Thickness(
                 0, Metrics.RowTop, inset + _h.RightDockWidth() + StripReserve, 0);
+            FitRow();
             // The Measurement panel hangs off this cluster, so it slides with it
             // rather than being left behind under a docked settings panel.
             if (_measure != null)
@@ -596,7 +595,11 @@ public sealed class ChromeBars
         try
         {
             var page = _h.PageOps().Page();
-            _title.Text = string.IsNullOrWhiteSpace(page?.Name) ? "Untitled page" : page!.Name;
+            string name = string.IsNullOrWhiteSpace(page?.Name) ? "Untitled page" : page!.Name;
+            if (_title.Text != name) { _title.Text = name; FitRow(); }
+            string path = _h.PagePath();
+            if (_titleCell != null && path != _shownPath)
+                ToolTipService.SetToolTip(_titleCell, (_shownPath = path) + "\nClick to rename the page");
             // One formatter for the bar, the panel and the hover pill, so the
             // three can never disagree about rounding.
             float zoom = _h.Surface().ViewZoom;
@@ -631,16 +634,25 @@ public sealed class ChromeBars
         _leftRow.Children.Clear();
         _rightRow.Children.Clear();
 
-        // ---- LEFT CLUSTER: gallery | divider | page name | layers precision objects
+        _spare.Clear();
+        _shownPath = "";
+
+        // ---- LEFT CLUSTER: menu gallery | divider | page name | layers precision objects
         var left = ChromeUi.Row(0);
         left.VerticalAlignment = VerticalAlignment.Center;
+        // Concepts keeps its three lines in the title bar. Quill has no title bar
+        // (§76.2), so they lead the row. No menu triangle: the mark says it already.
+        var menuButton = _menuButton = BarButton(Icons.AppMenu, "Menu", () => { }, stroked: true);
+        menuButton.Click += (_, _) => Dress(_h.AppMenu()).ShowAt(menuButton,
+            new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft });
+        left.Children.Add(menuButton);
         left.Children.Add(BarButton(Icons.Notebook, "Notebook gallery", _h.OpenGallery));
         left.Children.Add(Divider());
 
         _title = new TextBlock
         {
-            FontSize = 13.5,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = Metrics.TitleSize,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxWidth = Metrics.TitleMaxWidth,
@@ -648,15 +660,13 @@ public sealed class ChromeBars
         };
 
         // The page title is renamable FROM THE BAR (V3 B) - the whole cell is
-        // the target, and it carries the pencil so it does not read as a label.
-        var titleCell = ChromeUi.Row(6);
+        // the target. §76.2: no pencil beside it, as in Concepts.
+        var titleCell = ChromeUi.Row(0);
         titleCell.Padding = new Thickness(0, 0, Metrics.IconPitch / 2, 0);
-        titleCell.VerticalAlignment = VerticalAlignment.Center;
+        titleCell.Height = Metrics.IconPitch;
         titleCell.Background = new SolidColorBrush(Colors.Transparent);
         titleCell.Children.Add(_title);
-        var pencil = Icons.Filled(Icons.Rename, BarInk(), 12);
-        if (pencil != null) { pencil.Opacity = 0.5; titleCell.Children.Add(pencil); }
-        ToolTipService.SetToolTip(titleCell, "Rename this page");
+        _titleCell = titleCell;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(titleCell, "Page name - tap to rename");
         titleCell.Tapped += (_, _) => _h.RenamePage();
         left.Children.Add(titleCell);
@@ -684,19 +694,21 @@ public sealed class ChromeBars
         // because it belongs to the bracket rather than to the badge.
         var right = ChromeUi.Row(0);
         right.VerticalAlignment = VerticalAlignment.Center;
-        if (_fullscreen)
-        {
-            right.Children.Add(BarButton(Icons.Fullscreen, "Leave full screen (F11)", _h.ToggleFullscreen));
-            right.Children.Add(Divider(Metrics.FsDividerGapL, Metrics.FsDividerGapR));
-        }
-        foreach (var el in BuildViewReadout()) right.Children.Add(el);
+        // §76.2: in a window too. Concepts has the bracket in its title bar there,
+        // beside the window's own buttons.
+        var bracket = BarButton(Icons.Fullscreen, _fullscreen ? "Leave full screen (F11)" : "Full screen (F11)", _h.ToggleFullscreen);
+        var rule = Divider(Metrics.FsDividerGapL, Metrics.FsDividerGapR);
+        right.Children.Add(bracket);
+        right.Children.Add(rule);
+        foreach (var el in BuildViewReadout()) { right.Children.Add(el); _spare.Insert(0, el); }
+        if (!_fullscreen) { _spare.Add(rule); _spare.Add(bracket); }
         if (_fullscreen && Metrics.ProBadgeVisible) right.Children.Add(ProBadge());
         // K.18: the AI button sits immediately to the LEFT of Import. It carries
         // the top bar's own flyout rather than a second copy of the menu.
         var ai = BarButton(Icons.Ai, "AI assistant — summarise, tag, ask, improve", () => { }, menu: true);
-        try { ai.Flyout = _h.AiMenu(); } catch { }
+        try { ai.Flyout = _h.AiMenu(); if (ai.Flyout is MenuFlyout aiMenu) Dress(aiMenu); } catch { }
         right.Children.Add(ai);
-        right.Children.Add(BarMenuButton(Icons.Import, "Import", BuildImportMenu()));
+        right.Children.Add(BarMenuButton(Icons.Import, "Import", Dress(BuildImportMenu())));
         right.Children.Add(BarButton(Icons.Export, "Export", OpenExport));
         right.Children.Add(BarButton(Icons.Settings, "Settings", _h.OpenSettings));
         // Section 5 closes the right cluster with Help, and 15.3 transcribes the
@@ -709,14 +721,89 @@ public sealed class ChromeBars
         _rightRow.Children.Add(Cluster(right));
 
         SyncReadouts();
+        FitRow();
     }
 
-    /// <summary>Bare by default. In glass mode the cluster gets the card back -
+    /// <summary>Bare by default: one band of the page's own colour behind the cluster,
+    /// where the grid stops (§76.2). In glass mode the cluster gets the card back -
     /// one switch, per <see cref="Metrics.GlassBars"/>.</summary>
-    private static FrameworkElement Cluster(UIElement content) =>
+    private FrameworkElement Cluster(UIElement content) =>
         Metrics.GlassBars
             ? ChromeUi.GlassPanel(content, Metrics.BarRadius)
-            : new Border { Child = content, Background = new SolidColorBrush(Colors.Transparent) };
+            : new Border { Child = content, Background = GroundBrush() };
+
+    /// <summary>§76.2: the two clusters share one row with the window's buttons, so a
+    /// narrow window has to give something up. The page name shortens first, then the
+    /// tilt and zoom readouts go, then the full screen bracket (F11 still works). They
+    /// come back as the window widens.</summary>
+    private void FitRow()
+    {
+        try
+        {
+            if (!_on || _host.ActualWidth <= 0) return;
+            foreach (var el in _spare) el.Visibility = Visibility.Visible;
+            _title.MaxWidth = Metrics.TitleMaxWidth;
+            double Over()
+            {
+                var any = new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity);
+                _leftRow.Measure(any);
+                _rightRow.Measure(any);
+                return _left.Margin.Left + _leftRow.DesiredSize.Width + Metrics.RowGap
+                     + _rightRow.DesiredSize.Width + _right.Margin.Right - _host.ActualWidth;
+            }
+            double over = Over();
+            if (over <= 0) return;
+            _title.MaxWidth = Math.Max(Metrics.TitleMinWidth,
+                Math.Min(Metrics.TitleMaxWidth, _title.DesiredSize.Width) - over);
+            foreach (var el in _spare)
+            {
+                if ((over = Over()) <= 0) break;
+                el.Visibility = Visibility.Collapsed;
+            }
+            // whatever a hidden control freed beyond the need goes back to the name
+            if ((over = Over()) < 0)
+                _title.MaxWidth = Math.Min(Metrics.TitleMaxWidth, _title.MaxWidth - over);
+        }
+        catch { }
+    }
+
+    /// <summary>§76.2: a menu of the row, the way Concepts draws one: a square pane in
+    /// the page's own colour with no edge, 250 DIP wide, 40 DIP to a line.</summary>
+    private MenuFlyout Dress(MenuFlyout menu)
+    {
+        var ground = PagePlate.Of(PageGround(), PagePlate.Full);
+        var pane = new Style(typeof(MenuFlyoutPresenter));
+        pane.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(PageTheme.WithAlpha(ground, 0xF5))));
+        pane.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+        pane.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(0)));
+        pane.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+        pane.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 250.0));
+        pane.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, 1000.0));
+        pane.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty,
+            BarInk().R > 127 ? ElementTheme.Dark : ElementTheme.Light));
+        menu.MenuFlyoutPresenterStyle = pane;
+        foreach (var it in menu.Items)
+        {
+            if (it is MenuFlyoutSeparator) { it.Padding = new Thickness(0); continue; }
+            it.MinHeight = 40;
+            it.Padding = new Thickness(13, 0, 14, 0);
+            it.FontSize = 14;
+        }
+        return menu;
+    }
+
+    /// <summary>Where a flyout with no button of its own can hang.</summary>
+    public FrameworkElement? MenuAnchor => _on ? _menuButton : null;
+
+    public bool LayersOpen => _layersPane?.IsOpen == true;
+    public bool PrecisionOpen => _precisionPane?.IsOpen == true;
+    public void ToggleLayers() => Layers.Toggle();
+    public void TogglePrecision() => Precision.Toggle();
+    public void ShowExport() => OpenExport();
+
+    /// <summary>The mark a control over the page may take: MainWindow's window buttons
+    /// stand in this row and follow the same page.</summary>
+    public Color Ink => BarInk();
 
     /// <summary>One status-bar glyph on its measured 42 DIP hit target, with the
     /// 40 x 2 DIP underline slot beneath it. Bare: no background, no border.</summary>

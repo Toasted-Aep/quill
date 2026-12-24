@@ -69,6 +69,12 @@ public sealed class FullscreenChrome
         /// <summary>The MIDDLE mark. 15.3: exit fullscreen, not restore-down.</summary>
         public required Action ExitFullscreen { get; init; }
         public required Action Close { get; init; }
+        /// <summary>§76.2, in a window: the ordinary close, which asks first where it
+        /// has to, and the middle button, which fills the screen or goes back.</summary>
+        public required Action CloseWindow { get; init; }
+        public required Action Fill { get; init; }
+        /// <summary>The mark for whatever the pinned buttons stand on.</summary>
+        public required Func<Color> Ink { get; init; }
         public required Func<bool> ReduceMotion { get; init; }
     }
 
@@ -129,7 +135,11 @@ public sealed class FullscreenChrome
         /// <summary>Bottom-left corner only: the strip is flush against the top
         /// and right edges of the screen and only its inner corner is free.</summary>
         public const double InnerRadius = 10;
+        /// <summary>§76.2: the pinned buttons' marks, drawn thin like Windows' own.</summary>
+        public const double PinnedGlyph = 12;
     }
+
+    private const double PinnedHalf = ChromeBars.Metrics.IconPitch / 2;
 
     /// <summary>Close goes red on hover — the one caption affordance users
     /// expect. <c>#C42B1C</c> is Windows' own close-hover red; it is introduced
@@ -215,8 +225,47 @@ public sealed class FullscreenChrome
         // it is on the ROOT, not over the canvas.
         _root.PointerExited += (_, _) => { if (_active) Hide(); };
 
+        // §76.2: in a window the same three buttons stand at the end of the row.
+        _pinned.HorizontalAlignment = HorizontalAlignment.Right;
+        _pinned.VerticalAlignment = VerticalAlignment.Top;
+        _pinned.Visibility = Visibility.Collapsed;
+        Grid.SetRowSpan(_pinned, Math.Max(1, root.RowDefinitions.Count));
+        Canvas.SetZIndex(_pinned, 150);
+        root.Children.Add(_pinned);
+
         PageTheme.Changed += Repaint;
+        PageTheme.Changed += RepaintPinned;
         Build();
+    }
+
+    private readonly StackPanel _pinned = new() { Orientation = Orientation.Horizontal, Spacing = 0 };
+    private bool _pinnedOn, _covers;
+    private double _centre;
+
+    /// <summary>§76.2: the window's own buttons, standing in the row while Quill is a
+    /// window. No strip behind them: the page reaches the corner, and the marks take
+    /// the page's ink. <paramref name="covers"/> is whether the window fills the
+    /// screen, which is what the middle mark undoes; <paramref name="centre"/> is the
+    /// middle line of the bar they end: this row's, or the text bar's above it.</summary>
+    public void SetPinned(bool on, bool covers, double centre)
+    {
+        if (_pinnedOn == on && _covers == covers && _centre == centre) return;
+        _pinnedOn = on;
+        _covers = covers;
+        _centre = centre;
+        _pinned.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        RepaintPinned();
+    }
+
+    public void RepaintPinned()
+    {
+        if (!_pinnedOn) return;
+        var ink = _h.Ink();
+        _pinned.Children.Clear();
+        _pinned.Children.Add(Mark(Icons.Minus, "Minimise", _h.Minimise, stroked: true, pin: ink));
+        _pinned.Children.Add(Mark(_covers ? Icons.WindowRestore : Icons.WindowFill,
+                                  _covers ? "Restore down" : "Maximise", _h.Fill, stroked: true, pin: ink));
+        _pinned.Children.Add(Mark(Icons.Close, "Close", _h.CloseWindow, stroked: true, close: true, pin: ink));
     }
 
     /// <summary>Fullscreen on or off. Off hides the strip at once and stops the
@@ -258,16 +307,21 @@ public sealed class FullscreenChrome
                      "FullscreenChrome.Metrics.MarkCount must match what Build() adds.");
     }
 
-    private Button Mark(string geometry, string tip, Action click, bool stroked = false, bool close = false)
+    private Button Mark(string geometry, string tip, Action click, bool stroked = false, bool close = false,
+                        Color? pin = null)
     {
-        var ink = StripInk;
+        var ink = pin ?? StripInk;
         var art = stroked
-            ? Icons.Stroked(geometry, ink, Metrics.GlyphSize, 1.5)
+            ? Icons.Stroked(geometry, ink, pin == null ? Metrics.GlyphSize : Metrics.PinnedGlyph, pin == null ? 1.5 : 1)
             : Icons.Filled(geometry, ink, Metrics.GlyphSize);
         var cell = new Grid
         {
             Width = Metrics.MarkPitch,
-            Height = Metrics.StripHeight,
+            // Pinned, a button runs from the screen's edge down to its bar's lower
+            // line with its mark on the bar's centre, so a pointer thrown at the
+            // corner still lands on Close.
+            Height = pin == null ? Metrics.StripHeight : _centre + PinnedHalf,
+            Padding = pin == null ? new Thickness(0) : new Thickness(0, _centre - PinnedHalf, 0, 0),
             // Same reason as the strip's own: a null Background is invisible to
             // the hit test, and this cell IS the target.
             Background = new SolidColorBrush(Colors.Transparent),
@@ -292,6 +346,8 @@ public sealed class FullscreenChrome
             // The one place the flag IS used is the strip as a whole, in Apply(),
             // where the propagation is exactly what is wanted.
         };
+        // Like Windows' own: pressing one leaves the text you were typing in focus.
+        if (pin != null) { b.IsTabStop = false; b.AllowFocusOnInteraction = false; }
         ToolTipService.SetToolTip(b, tip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, tip);
         b.Click += (_, _) => { HideNow(); click(); };
@@ -311,7 +367,7 @@ public sealed class FullscreenChrome
             b.PointerExited += (_, _) =>
             {
                 cell.Background = new SolidColorBrush(Colors.Transparent);
-                if (art != null) art.Stroke = new SolidColorBrush(StripInk);
+                if (art != null) art.Stroke = new SolidColorBrush(ink);
             };
         }
         return b;

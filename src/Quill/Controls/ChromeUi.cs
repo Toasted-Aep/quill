@@ -600,12 +600,9 @@ internal static class ChromeUi
     public static MenuFlyoutItem MenuItem(string text, string geometry, Action click, bool enabled = true, string? tip = null)
     {
         var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
-        try
-        {
-            var p = (Path?)Icons.Filled(geometry, Ink, 16);
-            if (p != null) item.Icon = new IconSourceElement { IconSource = new PathIconSource { Data = p.Data } };
-        }
-        catch { }
+        // §76.2: a PathIcon, as the old app menu's named items had. The IconSourceElement
+        // that stood here never showed: a menu row drew no mark at all.
+        try { item.Icon = new PathIcon { Data = Icons.Geo(geometry), Width = 24, Height = 24 }; } catch { }
         if (tip != null) ToolTipService.SetToolTip(item, tip);
         item.Click += (_, _) => click();
         return item;
