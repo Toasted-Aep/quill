@@ -618,7 +618,7 @@
                             <Ellipse x:Name="RecordDot" Width="10" Height="10" Fill="Red" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Grid>
                     </ToggleButton>
-                    <TextBlock x:Name="AudioTimeText" Text="0:00" VerticalAlignment="Center" FontSize="12" Width="40" TextAlignment="Center" Opacity="0.8"/>
+                    <TextBlock x:Name="AudioTimeText" Text="0:00" VerticalAlignment="Center" FontSize="12" MinWidth="40" TextAlignment="Center" Opacity="0.8"/>
                     
                     <AppBarSeparator/>
                     

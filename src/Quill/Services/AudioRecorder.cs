@@ -110,6 +110,17 @@ public class AudioRecorder : IDisposable
         return Path.Combine(dir, $"{pageId}-take{DateTime.Now:yyyyMMdd-HHmmss-fff}.m4a");
     }
 
+    /// <summary>CONCEPTS-REF 77: the file for a part that CONTINUES a page's recording: always the time-stamped name, never a number. Two
+    /// PCs that both go on with the same page then never make two files of one name, and it sorts after every take the page had before.</summary>
+    public static string NextPartPath(string dir, Guid pageId, DateTime now, Func<string, bool> inUse)
+    {
+        for (int i = 0; ; i++, now = now.AddMilliseconds(1))
+        {
+            var p = Path.Combine(dir, $"{pageId}-take{now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture)}.m4a");
+            if (i == 1000 || (!HasAudioContent(p) && !inUse(p))) return p;   // the start itself refuses a file that holds audio
+        }
+    }
+
     /// <summary>Starts a recording to <paramref name="filePath"/>. Round 8: the machine (TakeMachine) is the only caller and begins at most one
     /// start at a time, so this has no busy guard of its own (the round-6 and round-7 guards moved there). It throws when the start cannot
     /// happen; its platform awaits do not return to the caller's thread, so a window that is closing can still wait for it within a bound.</summary>

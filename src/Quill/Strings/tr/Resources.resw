@@ -85,6 +85,21 @@
   <data name="Status.TextFlushStopped" xml:space="preserve">
     <value>Durduruldu: bu sayfadaki bazı metinler kaydedilemedi. Ekranda hiçbir şey değiştirilmedi.</value>
   </data>
+  <data name="Status.RecordContinuing" xml:space="preserve">
+    <value>Bu sayfanın kaydına devam ediliyor…</value>
+  </data>
+  <data name="Status.RecordAdded" xml:space="preserve">
+    <value>Bu sayfanın kaydına {0} eklendi.</value>
+  </data>
+  <data name="Status.RecordPartMissing" xml:space="preserve">
+    <value>Bu kaydın bir bölümü bulunamıyor veya açılamıyor, bu yüzden atlanıyor.</value>
+  </data>
+  <data name="Status.RecordSavedParts" xml:space="preserve">
+    <value>Bölümler tek dosyada birleştirilemediği için {0} dosya olarak kaydedildi.</value>
+  </data>
+  <data name="Status.RecordSavedGap" xml:space="preserve">
+    <value>Ses kaydedildi, ancak bulunamayan bir bölüm eksik.</value>
+  </data>
   <data name="Dialog.TextFlushLeave.Title" xml:space="preserve">
     <value>Bazı metinler kaydedilemedi</value>
   </data>

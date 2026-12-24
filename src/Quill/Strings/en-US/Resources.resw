@@ -85,6 +85,21 @@
   <data name="Status.TextFlushStopped" xml:space="preserve">
     <value>Stopped: some text on this page could not be saved. Nothing on screen was changed.</value>
   </data>
+  <data name="Status.RecordContinuing" xml:space="preserve">
+    <value>Continuing this page's recording…</value>
+  </data>
+  <data name="Status.RecordAdded" xml:space="preserve">
+    <value>Added {0} to this page's recording.</value>
+  </data>
+  <data name="Status.RecordPartMissing" xml:space="preserve">
+    <value>Part of this recording can't be found or opened, so it is skipped.</value>
+  </data>
+  <data name="Status.RecordSavedParts" xml:space="preserve">
+    <value>Saved as {0} files, because the parts could not be joined into one.</value>
+  </data>
+  <data name="Status.RecordSavedGap" xml:space="preserve">
+    <value>Audio saved, without a part that can't be found.</value>
+  </data>
   <data name="Dialog.TextFlushLeave.Title" xml:space="preserve">
     <value>Some text could not be saved</value>
   </data>

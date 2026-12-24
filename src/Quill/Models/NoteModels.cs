@@ -779,6 +779,12 @@ public class NotePage : KeepsUnknownFields
     // Audio recording: relative path to m4a file and UTC ticks when recording started.
     public string? AudioFile { get; set; }
     public long AudioStartTicks { get; set; }
+    // CONCEPTS-REF 77 (owner ruling 2026-11-25): a recording that was CONTINUED is a list of parts, in the order
+    // they play. Null while there is one part or none, and null is not written, so such a page keeps the bytes and
+    // the sync hash it always had. When it is set, AudioFile and AudioStartTicks still name the FIRST part, which is
+    // what an older build plays; it keeps this list as an unknown field. Read and write it through PageAudio only.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AudioPart>? AudioParts { get; set; }
     // Comment pins (#roadmap: staged collaboration — comments ship standalone).
     public List<PageComment> Comments { get; set; } = new();
     // Raster paint lives in %LOCALAPPDATA%, keyed by page id (OILPAINT §4.1);
@@ -851,6 +857,129 @@ public class Notebook : KeepsUnknownFields
     public List<Section> Sections { get; set; } = new();
 
     public override string ToString() => Name;
+}
+
+/// <summary>One part of a page's recording (CONCEPTS-REF 77): its own file, never joined to another and never opened for
+/// writing again once it is finished, and the UTC tick it started at (0: not known).</summary>
+public class AudioPart : KeepsUnknownFields
+{
+    public string File { get; set; } = "";
+    public long StartTicks { get; set; }
+}
+
+/// <summary>CONCEPTS-REF 77 (OWNER RULING 2026-11-25: "The new recording just resumes from where the old recording ends"): the
+/// parts of a page's recording. The one reader and writer of <see cref="NotePage.AudioParts"/>.
+///
+/// <para><b>Why a list and not one joined file.</b> A press of Record never opens, copies or rewrites audio that is already
+/// there, so nothing that happens to the new part (a crash, a full disk, a lost microphone, a session end with two seconds
+/// left) can reach the parts before it; the parts may differ in sample rate; and a two-hour lecture costs nothing to
+/// continue. One joined file is only made when the user saves the audio somewhere (M4aJoiner), as a copy.</para>
+///
+/// <para>A part is told apart by its file NAME and its start tick together: a path moves with the library folder, and a name
+/// alone can come back in another folder.</para></summary>
+public static class PageAudio
+{
+    private static string NameOf(string? path)
+    {
+        try { return System.IO.Path.GetFileName(path) ?? ""; } catch { return ""; }
+    }
+
+    private static bool Same(AudioPart a, string? file, long startTicks) =>
+        a.StartTicks == startTicks && string.Equals(NameOf(a.File), NameOf(file), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The page's recording as its parts, first to last; empty when it has none. Changes nothing. What an OLDER build did
+    /// to the page is read in: a first part it re-pointed at a moved folder keeps its new path, and a take it recorded OVER the link
+    /// (an older build replaces) is one more part, so the parts it no longer named are never lost.</summary>
+    public static List<AudioPart> Of(NotePage page)
+    {
+        var parts = new List<AudioPart>();
+        foreach (var p in page.AudioParts ?? new List<AudioPart>())
+            if (p != null && !string.IsNullOrWhiteSpace(p.File)) parts.Add(p);
+        if (string.IsNullOrWhiteSpace(page.AudioFile)) return parts;
+        int at = parts.FindIndex(p => Same(p, page.AudioFile, page.AudioStartTicks));
+        if (at < 0) Insert(parts, new AudioPart { File = page.AudioFile!, StartTicks = page.AudioStartTicks });
+        else if (parts[at].File != page.AudioFile)
+            parts[at] = new AudioPart { File = page.AudioFile!, StartTicks = page.AudioStartTicks, ExtensionData = parts[at].ExtensionData };
+        return parts;
+    }
+
+    /// <summary>By start tick; a part whose tick is not known goes last.</summary>
+    private static void Insert(List<AudioPart> parts, AudioPart part)
+    {
+        int at = part.StartTicks == 0 ? -1 : parts.FindIndex(p => p.StartTicks > part.StartTicks);
+        if (at < 0) parts.Add(part); else parts.Insert(at, part);
+    }
+
+    private static void Store(NotePage page, List<AudioPart> parts)
+    {
+        page.AudioFile = parts[0].File;
+        page.AudioStartTicks = parts[0].StartTicks;
+        page.AudioParts = parts.Count > 1 ? parts : null;
+    }
+
+    /// <summary>The page's recording goes on with <paramref name="file"/>. Only the page changes, never a file.</summary>
+    public static void Append(NotePage page, string file, long startTicks)
+    {
+        var parts = Of(page);
+        parts.Add(new AudioPart { File = file, StartTicks = startTicks });
+        Store(page, parts);
+    }
+
+    /// <summary>Writes back what <see cref="Of"/> reads when an older build changed the link; true when the page changed.</summary>
+    public static bool Settle(NotePage page)
+    {
+        if (page.AudioParts == null) return false;
+        var parts = Of(page);
+        if (parts.Count == 0) { page.AudioParts = null; return true; }
+        bool same = parts.Count > 1 && parts.Count == page.AudioParts.Count && parts.SequenceEqual(page.AudioParts)
+                    && page.AudioFile == parts[0].File && page.AudioStartTicks == parts[0].StartTicks;
+        if (same) return false;
+        Store(page, parts);
+        return true;
+    }
+
+    /// <summary>A page op from another device (SyncLog). While neither side was continued this is the assignment it always was.
+    /// Otherwise the page keeps EVERY part either side knows: two devices that both went on recording, or a device with an older
+    /// build that sends no list, never make the other's part disappear from the page. The peer's own parts come through as sent.</summary>
+    public static void TakeFromPeer(NotePage page, NotePage peer)
+    {
+        if (page.AudioParts is not { Count: > 0 } && peer.AudioParts is not { Count: > 0 })
+        {
+            page.AudioFile = peer.AudioFile; page.AudioStartTicks = peer.AudioStartTicks;
+            return;
+        }
+        var mine = Of(page);
+        var parts = Of(peer);
+        foreach (var p in mine)
+            if (!parts.Any(q => Same(q, p.File, p.StartTicks))) Insert(parts, p);
+        if (parts.Count > 0) Store(page, parts);
+    }
+
+    /// <summary>Where the part can be read now: its own path, or the same file name in this library's audio folder (the folder
+    /// moved, or the part came from another PC). Null when it is in neither, or empty.</summary>
+    public static string? Find(AudioPart part, string audioDir)
+    {
+        if (HasContent(part.File)) return part.File;
+        var name = NameOf(part.File);
+        if (name.Length == 0) return null;
+        try
+        {
+            var here = System.IO.Path.Combine(audioDir, name);
+            return HasContent(here) ? here : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>True when <paramref name="file"/> is a part of the page's recording.</summary>
+    public static bool Links(NotePage page, string? file) => !string.IsNullOrWhiteSpace(file) &&
+        Of(page).Any(p => string.Equals(p.File, file, StringComparison.OrdinalIgnoreCase)
+                          || !HasContent(p.File) && string.Equals(NameOf(p.File), NameOf(file), StringComparison.OrdinalIgnoreCase));
+
+    private static bool HasContent(string? path)
+    {
+        try { return !string.IsNullOrWhiteSpace(path) && System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 0; }
+        catch { return false; }
+    }
 }
 
 /// <summary>Data-safety wave A follow-up, round 4 (OWNER RULINGS 2026-10-29): the durable record of a recording that was

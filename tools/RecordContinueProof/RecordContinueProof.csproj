@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Record on a page that already has a recording CONTINUES it (CONCEPTS-REF 77, TODO 12.20).
+       Headless, over the real sources: the page's list of parts, the take machine with a faked microphone,
+       the load, the save, the sync merge, the real player (muted) and the joiner, on sound made here.
+       Every file lives under %TEMP%; QUILL_DATA_FOLDER is set by the program itself before the store is used.
+       It never opens a microphone and never makes a sound.
+       -p:SrcRoot=<a copy of src\Quill> builds it against sources that were broken on purpose. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Quill.Tools</RootNamespace>
+    <AssemblyName>RecordContinueProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <SrcRoot Condition="'$(SrcRoot)' == ''">..\..\src\Quill</SrcRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Sound.cs" />
+    <Compile Include="$(SrcRoot)\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="$(SrcRoot)\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="$(SrcRoot)\Services\LibraryStore.cs" Link="LibraryStore.cs" />
+    <Compile Include="$(SrcRoot)\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="$(SrcRoot)\Services\DataSafety.cs" Link="DataSafety.cs" />
+    <Compile Include="$(SrcRoot)\Services\TakeMachine.cs" Link="TakeMachine.cs" />
+    <Compile Include="$(SrcRoot)\Services\AudioRecorder.cs" Link="AudioRecorder.cs" />
+    <Compile Include="$(SrcRoot)\Services\AudioPlayer.cs" Link="AudioPlayer.cs" />
+    <Compile Include="$(SrcRoot)\Services\AudioTimeline.cs" Link="AudioTimeline.cs" />
+    <Compile Include="$(SrcRoot)\Services\M4aJoiner.cs" Link="M4aJoiner.cs" />
+    <Compile Include="$(SrcRoot)\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
+    <Compile Include="$(SrcRoot)\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+  </ItemGroup>
+
+</Project>

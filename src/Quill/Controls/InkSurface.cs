@@ -42,6 +42,10 @@ public sealed class InkSurface : UserControl
     public float ViewZoom { get; private set; } = 1f;
     public TimeSpan? AudioPlayheadPosition { get; set; }
     public long? RecordingStartTicks { get; set; }
+    /// <summary>CONCEPTS-REF 77.2: the parts of the page's recording while it plays; null: one start tick, as always.</summary>
+    public Services.AudioTimeline? AudioTimeline { get; set; }
+    /// <summary>Where a stroke sits on the recording, in ticks (asked only while there is a start tick).</summary>
+    private long AudioOffsetOf(PenStroke s) => AudioTimeline?.OffsetOf(s.CreatedTicks) ?? s.CreatedTicks - RecordingStartTicks!.Value;
     public event Action? ViewChanged;
     /// <summary>Raised when the SUBJECT's bounds move while the view holds still
     /// - a selection being dragged or scaled, and the recompute after the drop.
@@ -6760,7 +6764,7 @@ public sealed class InkSurface : UserControl
             long bestDiff = long.MaxValue;
             foreach (var s in _page.Strokes)
             {
-                long offsetTicks = s.CreatedTicks - RecordingStartTicks.Value;
+                long offsetTicks = AudioOffsetOf(s);
                 if (offsetTicks >= 0 && offsetTicks <= elapsedTicks)
                 {
                     long diff = elapsedTicks - offsetTicks;
@@ -6848,7 +6852,7 @@ public sealed class InkSurface : UserControl
 
                 if (AudioPlayheadPosition != null && RecordingStartTicks != null)
                 {
-                    long strokeOffsetTicks = s.CreatedTicks - RecordingStartTicks.Value;
+                    long strokeOffsetTicks = AudioOffsetOf(s);
                     if (strokeOffsetTicks > AudioPlayheadPosition.Value.Ticks) continue;
                 }
 
@@ -6871,7 +6875,7 @@ public sealed class InkSurface : UserControl
 
                 if (AudioPlayheadPosition != null && RecordingStartTicks != null)
                 {
-                    long strokeOffsetTicks = s.CreatedTicks - RecordingStartTicks.Value;
+                    long strokeOffsetTicks = AudioOffsetOf(s);
                     if (strokeOffsetTicks > AudioPlayheadPosition.Value.Ticks) continue;
                 }
 

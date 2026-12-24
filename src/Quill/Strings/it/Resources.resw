@@ -85,6 +85,21 @@
   <data name="Status.TextFlushStopped" xml:space="preserve">
     <value>Interrotto: non è stato possibile salvare parte del testo in questa pagina. Sullo schermo non è cambiato nulla.</value>
   </data>
+  <data name="Status.RecordContinuing" xml:space="preserve">
+    <value>La registrazione di questa pagina continua…</value>
+  </data>
+  <data name="Status.RecordAdded" xml:space="preserve">
+    <value>Registrazione di questa pagina: aggiunti {0}.</value>
+  </data>
+  <data name="Status.RecordPartMissing" xml:space="preserve">
+    <value>Una parte di questa registrazione non si trova o non si apre, quindi viene saltata.</value>
+  </data>
+  <data name="Status.RecordSavedParts" xml:space="preserve">
+    <value>Salvata in {0} file, perché le parti non si potevano unire.</value>
+  </data>
+  <data name="Status.RecordSavedGap" xml:space="preserve">
+    <value>Audio salvato, senza una parte che non si trova.</value>
+  </data>
   <data name="Dialog.TextFlushLeave.Title" xml:space="preserve">
     <value>Non è stato possibile salvare parte del testo</value>
   </data>
