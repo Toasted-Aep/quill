@@ -462,14 +462,14 @@ internal static class Variants3
             case PenType.SpeedPen:
             {
                 var l = (LineLook)a;
-                return Three("Thinner when you write fast, thicker when you slow down",
+                return Three("Medium: thinner when fast, thicker when slow",
                     "Gentle: the width changes only a little", l with { Name = "B", Law = Law(0.60f, 1.15f, 1f, 0.45f) },
                     "Strong: hair-thin when fast, heavy when slow", l with { Name = "C", Law = Law(0.10f, 1.80f, 1.2f, 0.35f) });
             }
             case PenType.FlowPen:
             {
                 var l = (LineLook)a;
-                return Three("Thicker when you write fast, thinner when you slow down",
+                return Three("Medium: thicker when fast, thinner when slow",
                     "Gentle: the width changes only a little", l with { Name = "B", Law = Law(0.70f, 1.35f, 1f, 0.45f) },
                     "Strong: thin when slow, heavy when fast", l with { Name = "C", Law = Law(0.15f, 2.30f, 1.2f, 0.35f) });
             }
