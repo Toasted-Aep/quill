@@ -124,10 +124,7 @@ internal static class Program
     }
     static void StampTextColour(RichEditTextDocument d, WColor c)
     {
-        var dcf = d.GetDefaultCharacterFormat();
-        dcf.ForegroundColor = c;
-        d.SetDefaultCharacterFormat(dcf);
-        d.GetRange(0, int.MaxValue).CharacterFormat.ForegroundColor = c;
+        TextStamp.Colour(d, c);   // InkSurface.StampTextColour's own call
     }
 
     static (NotePage Page, ShapeElement Table, TextElement[,] Cells) Table(int rows, int cols)

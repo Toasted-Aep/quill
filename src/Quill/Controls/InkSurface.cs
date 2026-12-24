@@ -4868,22 +4868,13 @@ public sealed class InkSurface : UserControl
         catch { }
     }
 
-    /// <summary>25.2: writes a colour ACROSS A WHOLE LIVE BOX - the default
-    /// character format so the next character typed takes it, and every existing
-    /// character so what is already there takes it too. Both are needed: the
-    /// default alone leaves the typed words behind, and the range alone leaves
-    /// the caret carrying the old colour.</summary>
+    /// <summary>25.2: writes a colour ACROSS A WHOLE LIVE BOX - every existing
+    /// character, and in an empty box the default character format so the first
+    /// character typed takes it. 78.10: the default used to be set in a box with
+    /// words too, and that put every word back to it, bold and sizes included.</summary>
     private static void StampTextColour(RichEditBox box, Color ink)
     {
-        try
-        {
-            var dcf = box.Document.GetDefaultCharacterFormat();
-            dcf.ForegroundColor = ink;
-            box.Document.SetDefaultCharacterFormat(dcf);
-        }
-        catch { }
-        try { box.Document.GetRange(0, int.MaxValue).CharacterFormat.ForegroundColor = ink; }
-        catch { }
+        TextStamp.Colour(box.Document, ink);   // 78.10: and only the colour
         try { box.Foreground = new SolidColorBrush(ink); } catch { }
     }
 
@@ -11131,6 +11122,12 @@ public sealed class InkSurface : UserControl
         //   the very mechanism 40.5 describes and the half that must not be
         //   taken away: it is what repaints a note when its page is recoloured.
         //
+        //   78.10: OR OF A SIZE, BOLD OR ITALIC. The template also puts every word
+        //   at box.FontSize, which is the size the NEXT box will have and not this
+        //   one's, so a heading came back the size of its body and an edit then
+        //   stored it that way. Such a box takes the current ink after the words go
+        //   back, so the useful half above still happens.
+        //
         //   ONLY ON UNTOUCHED TEXT. RunColoursLost requires the CHARACTERS to
         //   be identical, so a box the user has already typed into answers
         //   false and is left alone. A restore cannot overwrite a keystroke.
@@ -11158,16 +11155,16 @@ public sealed class InkSurface : UserControl
                 if (GeometryProbe.On)
                     GeometryProbe.Write("[3.3]", $"id={t.Id} loaded#{probeLoadedCount} lost={lost} live={ProbeCtbl(live)} built={ProbeCtbl(builtFrom)}"
                         + $"{System.Environment.NewLine}      why: {RtfRunParser.RunColoursLostWhy(builtFrom, live)}");
-                if (!lost) return;
+                if (!lost && !RtfRunParser.RunFormatLost(builtFrom, live)) return;
                 restoringColours = true;
                 try
                 {
-                    if (t.TableId != null) TextTrim.LoadCellDocument(box.Document, builtFrom);
-                    else box.Document.SetText(TextSetOptions.FormatRtf, builtFrom);
                     // 25.2's order, repeated: the field still wins over the RTF, so
                     // a box that has a whole-box colour is re-stamped after the
                     // words go back in exactly as it was on the way through above.
-                    if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+                    bool ownColour = t.TextColor is { Length: > 0 };
+                    TextStamp.PutBack(box.Document, builtFrom, t.TableId != null,
+                        ownColour || !RtfRunParser.HasChosenRunColour(builtFrom) ? boxInk : null, isHeaderCell);
                 }
                 finally { restoringColours = false; }
                 if (GeometryProbe.On)

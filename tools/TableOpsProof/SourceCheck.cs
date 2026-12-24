@@ -355,7 +355,8 @@ internal static class SourceCheck
         Pin(inkSurface, "r6-flush", "public void FlushTexts(bool releasing)",
             "model.TableId != null, ref refusedLive, ref storedBeforeEdit, out string? live, out string? toStore);");
         string buildBody = MethodBodyNormalised(inkSurface, "private void BuildTextUi(TextElement t)", out _) ?? "";
-        if (CountOccurrences(buildBody, "TextTrim.LoadCellDocument(box.Document,") != 2)
+        if (CountOccurrences(buildBody, "TextTrim.LoadCellDocument(box.Document,") != 1 ||
+            CountOccurrences(buildBody, "TextStamp.PutBack(box.Document, builtFrom, t.TableId != null,") != 1)   // 78.10: the second load, on Loaded
             fails.Add("r6-build:loadCellDocument-count");
 
         return fails;
