@@ -536,7 +536,7 @@ Console.WriteLine();
 Console.WriteLine("  code-built sites:");
 {
     var (ok, why) = PinIn(bars, "private void Build()", "var ai = BarButton(Icons.Ai,", "() => { }, menu: true);", "ai.Flyout = _h.AiMenu();",
-                          "BarMenuButton(Icons.Import, \"Import\", BuildImportMenu())");
+                          "BarMenuButton(Icons.Import, \"Import\", Dress(BuildImportMenu()))");
     Check(ok, "ChromeBars: the AI button is built with menu: true and carries the flyout; Import is a BarMenuButton", why);
     var (ok2, why2) = PinIn(bars, "private Button BarMenuButton(string geometry, string tip, FlyoutBase flyout)", "BarButton(geometry, tip, () => { }, menu: true);", "b.Flyout = flyout;");
     Check(ok2, "ChromeBars.BarMenuButton builds its button with menu: true", why2);
@@ -576,7 +576,7 @@ Console.WriteLine("    ChromeUi:b (IconMenuButton: a ROUND button - CornerRadius
     int callers = csFiles.Sum(f => Count(Code(File.ReadAllText(f)), "IconMenuButton("));
     Check(callers == 1, "ChromeUi.IconMenuButton has no caller (its own definition is the one occurrence)", $"{callers} occurrences: a use needs a decision");
 }
-var expectShowAt = new SortedDictionary<string, int> { ["InkSurface.cs"] = 1, ["MainWindow.xaml.cs"] = 9, ["PenBar.cs"] = 2, ["ToolWheel.cs"] = 4 };
+var expectShowAt = new SortedDictionary<string, int> { ["ChromeBars.cs"] = 1 /* §76.2: the three lines, a menu mark by themselves */, ["InkSurface.cs"] = 1, ["MainWindow.xaml.cs"] = 9, ["PenBar.cs"] = 2, ["ToolWheel.cs"] = 4 };
 Check(showAt.Count == expectShowAt.Count && showAt.All(kv => expectShowAt.TryGetValue(kv.Key, out var e) && e == kv.Value),
       "the ShowAt calls are the reviewed ones: " + string.Join(", ", expectShowAt.Select(kv => $"{kv.Key} x{kv.Value}")),
       "found: " + string.Join(", ", showAt.Select(kv => $"{kv.Key} x{kv.Value}")));

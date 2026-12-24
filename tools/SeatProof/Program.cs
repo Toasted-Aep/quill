@@ -95,10 +95,10 @@ Assert("ThemeSource still defaults to Manual", File.ReadAllText(Path.Combine(roo
 {
     Assert("ToolWheel.R is still 98", wheelSrc, "private const double R = 98;");
     Assert("ToolWheel.RingOut is still 1.00 * R", wheelSrc, "private const double RingOut = 1.00 * R;");
-    Assert("ToolWheel.RingIn is still 0.58 * R", wheelSrc, "private const double RingIn = 0.58 * R;");
+    Assert("ToolWheel.RingIn is 0.60 * R (§76, Concepts' centre disc)", wheelSrc, "private const double RingIn = 0.60 * R;");
     Assert("ToolWheel.MarkBox is still 23", wheelSrc, "private const double MarkBox = 23;");
     AssertAbsent("ToolWheel has no seat under a mark any more (SeatSize is gone)", wheelSrc, "SeatSize");
-    Assert("ToolWheel.ArcStroke is still 2.6", wheelSrc, "private const double ArcStroke = 2.6;");
+    Assert("ToolWheel.ArcStroke is 2 (§76)", wheelSrc, "private const double ArcStroke = 2;");
     Assert("ToolWheel.MarkR is still RingIn + ArcStroke + 1.2 + MarkBox / 2", wheelSrc,
            "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;");
     Assert("ToolWheel.Segments is 10", wheelSrc, "public const int Segments = 10;");

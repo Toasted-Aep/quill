@@ -463,7 +463,7 @@ Console.WriteLine("== 3. Source pins (F3 + F4 part 2 wiring) ==");
         "SyncCenterGlyph(0, _sizeGlyph, Icons.Size,",
         "SyncCenterGlyph(1, _opacGlyph, Icons.Opacity,",
         "SyncCenterGlyph(2, _smoothGlyph, Icons.Smoothness,",
-        "PlaceHover(ring.Hover);");
+        "PlaceHover();");
     Check("pin F4.2: ToolWheel.Refresh gates action & tool segments and 3 centre glyphs via DialRefreshSignature, clears _penPreviews on quality change, and keeps PlaceHover",
           wheelSegPin.Ok, wheelSegPin.Why);
 

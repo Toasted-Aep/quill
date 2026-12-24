@@ -26,10 +26,12 @@ namespace Quill.Controls;
 /// the commands) lights up in <see cref="ToolLight"/>, a step of the page's own ink
 /// (owner ruling 2026-11-02).</para>
 ///
-/// <para><b>A pen is shown as its preview, with no outline.</b> The pen's own colour,
-/// on the page-coloured ring: white ink on a white page is therefore invisible, on
-/// purpose (the owner: it tells the user that pen would not show). No contrasting
-/// outline is ever added to a pen preview.</para>
+/// <para><b>A pen is shown as its preview, in its own exact colour.</b> A pen that
+/// all but matches the page (<see cref="EdgeBelow"/>) used to vanish on purpose; since
+/// 2026-12-25 it gets a faint edge in the page's ink (<see cref="PreviewEdge"/>), so
+/// that the slot reads as filled while the colour still reads as black or white. Every
+/// other pen has no outline. Concepts lets such a pen vanish: one switch,
+/// <see cref="EdgeOn"/>, goes back to that.</para>
 ///
 /// <para><b>The grain, and the one measure it is stated in.</b> Contrast is a
 /// property of lightness, so it is stated in L*: the grain's PEAK-TO-PEAK SPREAD is
@@ -69,20 +71,9 @@ public static class DialRing
     public const double HoverFloor = 4.5;
     public const byte HoverAlpha0 = 26;
 
-    /// <summary>The separator between two slices, and where it stood before stage 1
-    /// (the 2026-11-01 test: "about 30% as opaque as now"). The line is held to a
-    /// FLOOR, not a fixed alpha: the least alpha, from <see cref="SeparatorAlpha0"/>
-    /// up, that stands <see cref="SeparatorFloor"/> L* off the face. Both numbers are
-    /// <see cref="SeparatorShare"/> of what they were (alpha 36 and 12 L*), so on
-    /// every paper the line is about 30% as opaque as it was.</summary>
-    public const double SeparatorShare = 0.30;
-    public const byte SeparatorAlpha0 = 11;
-    public const double SeparatorFloor = 3.6;
-
-    /// <summary>The outer hairline: the ONLY thing that says where the dial ends now
-    /// that it is the page's colour and has no shadow. The page's ink at the least
-    /// alpha, from <see cref="EdgeAlpha0"/>, that stands <see cref="EdgeFloor"/> L*
-    /// off the face. Unchanged by stage 1.</summary>
+    /// <summary>The hairline round the tool-options strip under the dial: the page's
+    /// ink at the least alpha, from <see cref="EdgeAlpha0"/>, that stands
+    /// <see cref="EdgeFloor"/> L* off the face.</summary>
     public const byte EdgeAlpha0 = 92;
     public const double EdgeFloor = 22.0;
 
@@ -94,9 +85,46 @@ public static class DialRing
     /// grain.</summary>
     public const double GlyphFloor = 3.0;
 
-    /// <summary>How far the light-up of a tool with no colour of its own stands off
-    /// the face, in L*: clear, and still a light-up and not a second ground.</summary>
-    public const double ToolLightFloor = 15.0;
+    // ---------------------------------------------------------------------
+    // §76 (owner, 2026-12-24: "I want the style of quill to be exactly as concepts";
+    // 2026-12-25: "take all necessary steps to achieve a ui like concepts"). This
+    // replaces the plain page-coloured centre and the slice that lights up in place
+    // (rulings D2 and D7 of 2026-11-01). Every number is measured on Concepts 7.
+    // ---------------------------------------------------------------------
+
+    /// <summary>The centre disc: black or white ink over the page at 38/255. Concepts
+    /// paints 38 on a black page and 217 on a white one. The ring's hairlines are the
+    /// same tone.</summary>
+    public const byte HubAlpha = 38;
+
+    /// <summary>A ground this light or lighter puts a soft shade round the raised
+    /// slice: a white slice on a white page has nothing else to show its edge.</summary>
+    public const double ShadeFrom = 50.0;
+
+    /// <summary>Concepts' dial is flat, so the page's tooth is not laid over it. The
+    /// bake below is kept behind this one switch.</summary>
+    public static readonly bool GrainOn = false;
+
+    /// <summary>The colour of the centre disc, opaque: a step off the page towards
+    /// whichever of black and white contrasts more with it. On a middling page that
+    /// step can take the page's own ink under <see cref="TextFloor"/>; the disc then
+    /// steps the other way, so the ring and the centre keep one ink.</summary>
+    public static Color Hub(Color ground)
+    {
+        var back = Face(ground);
+        var toward = BestInk(back);
+        var hub = PageTheme.Over(PageTheme.WithAlpha(toward, HubAlpha), back);
+        if (PagePlate.Contrast(PageInk(ground), hub) >= TextFloor) return hub;
+        var other = PageTheme.Over(PageTheme.WithAlpha(toward == White ? Black : White, HubAlpha), back);
+        return PagePlate.Contrast(PageInk(ground), other) >= TextFloor ? other : hub;
+    }
+
+    /// <summary>Text and glyphs on the centre disc and on the slider card: the page's
+    /// ink held to <see cref="TextFloor"/> on that disc.</summary>
+    public static Color HubInk(Color ground) => PageTheme.LegibleOn(PageInk(ground), TextFloor, Hub(ground));
+
+    /// <summary>Whether the raised slice carries a soft shade on this page.</summary>
+    public static bool Shaded(Color ground) => PageTheme.Lightness(Face(ground)) >= ShadeFrom;
 
     /// <summary>Undo / redo in the ring when that action is not available: the
     /// same icon at this opacity. Literal 0.35 (it was 30% inside the disc).</summary>
@@ -428,23 +456,11 @@ public static class DialRing
     // Light-up: the selected slot
     // ---------------------------------------------------------------------
 
-    /// <summary>The light-up of a tool with NO colour of its own (eraser, lasso, text,
-    /// a command): the page's ink laid over the page in the least 5% step that stands
-    /// <see cref="ToolLightFloor"/> L* off it, opaque. On a white page a light grey
-    /// slice with a black glyph; on a black page a dark grey one with a white glyph.
-    /// Owner ruling 2026-11-02 (accepted the builder's 15 L* page-ink step).</summary>
-    public static Color ToolLight(Color ground)
-    {
-        var back = Face(ground);
-        var ink = PageInk(ground);
-        double l0 = PageTheme.Lightness(back);
-        for (int pct = 5; pct <= 100; pct += 5)
-        {
-            var c = PageTheme.Over(PageTheme.WithAlpha(ink, (byte)Math.Round(255 * pct / 100.0)), back);
-            if (Math.Abs(PageTheme.Lightness(c) - l0) >= ToolLightFloor) return Color.FromArgb(255, c.R, c.G, c.B);
-        }
-        return Color.FromArgb(255, ink.R, ink.G, ink.B);
-    }
+    /// <summary>§76: the raised slice of a tool with NO colour of its own (eraser,
+    /// lasso, text, a command) is WHITE on every page, with a black glyph, as in
+    /// Concepts. On a light page the soft shade round it shows where it ends
+    /// (<see cref="Shaded"/>). It was a 15 L* step of the page's ink.</summary>
+    public static Color ToolLight(Color ground) => White;
 
     /// <summary>What the SELECTED slice fills with: the selected pen's own colour,
     /// opaque, exactly - and for a tool with no colour (<paramref name="pen"/> null)
@@ -457,12 +473,32 @@ public static class DialRing
     /// more with the slice.</summary>
     public static Color OnLit(Color lit) => BestInk(lit);
 
-    /// <summary>A pen's preview colour. UNSELECTED: the pen's own colour, exactly,
-    /// and no outline - white ink on a white page is invisible, on purpose. SELECTED:
-    /// black or white, whichever contrasts more with the pen's colour (the slice is
-    /// that colour).</summary>
+    /// <summary>A pen's preview colour. UNSELECTED: the pen's own colour, exactly.
+    /// SELECTED: black or white, whichever contrasts more with the pen's colour (the
+    /// slice is that colour).</summary>
     public static Color PreviewInk(Color pen, bool selected) =>
         selected ? BestInk(pen) : Color.FromArgb(255, pen.R, pen.G, pen.B);
+
+    /// <summary>The faint edge round a pen that all but matches the page. Off, such a
+    /// pen vanishes, as it does in Concepts.</summary>
+    public static readonly bool EdgeOn = true;
+
+    /// <summary>A pen closer to the page than this, in L*, takes the edge. 20 keeps
+    /// every colour the eye picks out by itself, light blue and pink on white
+    /// included, without one.</summary>
+    public const double EdgeBelow = 20.0;
+
+    /// <summary>The edge's strength: the page's ink at this alpha.</summary>
+    public const byte PreviewEdgeAlpha = 150;
+
+    /// <summary>The edge of an unselected pen's preview and of its colour band, and of
+    /// the raised slice in that colour: transparent for every pen that stands off the
+    /// page by itself.</summary>
+    public static Color PreviewEdge(Color ground, Color pen)
+    {
+        double off = Math.Abs(PageTheme.Lightness(Color.FromArgb(255, pen.R, pen.G, pen.B)) - PageTheme.Lightness(Face(ground)));
+        return EdgeOn && off < EdgeBelow ? PageTheme.WithAlpha(BestInk(Face(ground)), PreviewEdgeAlpha) : Color.FromArgb(0, 0, 0, 0);
+    }
 
     /// <summary>The size feel of a pen's SILHOUETTE preview - the fallback drawn only when the pen's own
     /// engine cannot render the mark offscreen (<see cref="DialPenPreview"/> is the real preview): its mark's
@@ -510,13 +546,14 @@ public static class DialRing
     /// the centre dot of a colourless tool, PageTheme.Accent for its hover ring, the
     /// tool-options strip's OnSurface / Surface / Outline and the scrub hoop's OnSurface.
     /// They are now fields of the PAGE'S look: <see cref="ToolDot"/> is the colourless
-    /// tool's light-up step (the same colour its slice lights in, 15 L* off the face),
+    /// tool's light-up (the same white its slice is raised in),
     /// <see cref="DotHover"/> the dial's text ink, and the strip and the hoop are the
     /// face, the ink and the outer hairline, each already held to its floor.</remarks>
     public readonly record struct RingLook(Color Face, bool Grain, int PeakAlpha, Color Ink, Color GlyphInk,
                                            double PlusOpacity, Color Hover, Color Separator, Color Edge,
                                            Color ToolDot, Color DotHover, Color OptionsPlate, Color OptionsInk,
-                                           Color OptionsEdge, Color HoopInk);
+                                           Color OptionsEdge, Color HoopInk,
+                                           Color Hub, Color HubInk, Color HubHover, bool Shaded);
 
     private static readonly System.Collections.Generic.Dictionary<uint, RingLook> RingCache = new();
 
@@ -543,9 +580,13 @@ public static class DialRing
         var back = Face(ground);
         var ink = Ink(ground);
         var edge = Hairline(back, ink, EdgeAlpha0, EdgeFloor);
-        return new RingLook(back, HasGrain(ground), GrainPeakAlpha(ground), ink, GlyphInk(ground),
+        var hub = Hub(ground);
+        var hubInk = HubInk(ground);
+        // §76: the lines between the slices and round the ring are the hub's own tone.
+        return new RingLook(back, GrainOn && HasGrain(ground), GrainPeakAlpha(ground), ink, GlyphInk(ground),
                             PlusOpacity(ground), HoverOf(back, ink),
-                            Hairline(back, ink, SeparatorAlpha0, SeparatorFloor), edge,
-                            ToolLight(ground), ink, back, ink, edge, ink);
+                            hub, hub,
+                            ToolLight(ground), ink, back, ink, edge, ink,
+                            hub, hubInk, HoverOf(hub, hubInk), Shaded(ground));
     }
 }

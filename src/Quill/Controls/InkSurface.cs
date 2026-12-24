@@ -7155,9 +7155,7 @@ public sealed class InkSurface : UserControl
         float startX = MathF.Floor(tl.X / spacing) * spacing;
         float startY = MathF.Floor(tl.Y / spacing) * spacing;
 
-        var gridColor = ColorUtil.IsDark(bg)
-            ? Color.FromArgb(70, 255, 255, 255)
-            : Color.FromArgb(46, 0, 0, 0);
+        var gridColor = GridArt.AutoInk(ColorUtil.IsDark(bg), _page.Grid == GridType.Dotted);
         if (!string.IsNullOrEmpty(_page.GridColor))
         {
             // custom colour keeps the subtle automatic alpha so the grid stays unobtrusive
@@ -7257,9 +7255,14 @@ public sealed class InkSurface : UserControl
                            (br.X - tl.X) / fine * ((br.Y - tl.Y) / fine) > 25000)
                     { sp *= 2; fine *= 2; }
 
+                    // The first family is the straight one, drawn fainter (GridArt.StraightShare).
+                    var lineColor = GridArt.Fade(gridColor, GridArt.StraightShare);
                     foreach (var fam in GridLattice.Families(kind, angle, sp, portrait))
+                    {
                         foreach (var ln in GridLattice.Lines(fam, tl, br))
-                            ds.DrawLine(ln.A, ln.B, gridColor, lw);
+                            ds.DrawLine(ln.A, ln.B, lineColor, lw);
+                        lineColor = gridColor;
+                    }
                 }
                 break;
         }

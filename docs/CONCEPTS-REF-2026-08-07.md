@@ -19975,6 +19975,61 @@ A pressure of 0.01 or less reads as "unknown, 0.5" everywhere. The soft eraser t
 - **A dense page of line pens is not faster than today.** 400 letters redraw in about 23 ms with today's Pen and with the Flow Pen, 31 ms with the Speed Pen and the Dip Pen. Keeping finished outlines would bring that to about 8 ms, for the Pen as well. Not done: it changes how every line's edge looks.
 - **Not matched:** paint that stays wet and mixes on the page (Fresco's live brushes, Krita's wet brushes), and shading by tilt, because Quill does not save tilt.
 
+## 76 Quill drawn like Concepts - 2026-12-25 (branch `duet/concepts-look`, TODO 13.7)
+
+Owner, 2026-12-24: *"I want the style of quill to be exactly as concepts. What can we do about that?"* The list of differences is `ag-reports/duet-concepts-match.md` (13 pictures, six steps). Owner, 2026-12-25 00:41: *"All six, in order"* and *"take all necessary steps to achieve a ui like concepts"*.
+
+Where this section and an older one differ, this section holds. The numbers were measured on Concepts for Windows on the owner's laptop on 24 December, at 200%, in a drawing made for it. Nothing in Quill comes out of the Concepts app: the marks, brush pictures and texture are Quill's own.
+
+### 76.1 Step 1: the dial and what hangs off it
+
+| Part | Now | It was |
+|---|---|---|
+| Centre | a filled grey disc, 15% of the page's ink over the page (`DialRing.Hub`) | plain page colour (D2, 1 Nov) |
+| Pen in use | its section is 5 degrees wider and stands 2.5 DIP higher | no raised section (D7, 1 Nov) |
+| Marks | lean with their section; the letter and the numbers never stand on their heads | upright (10.2 item 6) |
+| Undo, redo | bare bent arrows, the page shows behind them | arrows on the ring |
+| Numbers | 12 DIP, with "px" on the centre's own readouts | smaller |
+| A pen in the page's own colour | a faint edge round its mark, its band and its raised section | invisible on purpose (1 Nov) |
+| Paper grain | none on the dial | grain on it (60.18) |
+| Tool in use | white or black section, like a pen's colour | a grey 15 L* lighter |
+| Size, opacity, smoothness | the slider grows out of the centre disc, in the same grey, with no box, caps caption and the marks for less and more | a white-edged card beside the dial |
+| HSL and RGB | arcs 4 DIP thick, knob in the channel's own colour, value boxes in the page's colour | thick arcs, white boxes |
+| Grid | thinner straight lines, one tone lighter; dots unchanged | stronger lines |
+
+Kept: eight slots with undo and redo in the ring (25 Nov), the recent colours and the star in the colour wheel, holding a slot for the Brushes window, dragging the dial, and all hit sizes. Every contrast floor of 60 still holds on all nine papers (`DialProof`), with two gates set to what the new greys give: 3.5 L* for a separator on pure blue, 39.0 L* for a section's depth.
+
+The faint edge is the one place where the dial leaves Concepts: there a white pen on a white page vanishes from the dial, as it did in Quill since 1 November. The owner was told on 2026-12-25 that black pens nearly disappear on a dark page and that this would be fixed first, and answered *"Put the new look in"*. Only a pen within 20 L* of the page takes the edge, its colour stays exact, and `DialRing.EdgeOn` turns it off.
+
+The slider card is cut to the disc's edge by geometry and not by a cover, so the centre stays pressable under it. It fades (130 ms in, 100 ms out) and stands still with reduced motion.
+
+`DialProof`, `SeatProof` and `PressRefreshProof` hold the new numbers.
+
+### 76.2 Step 2: one row at the top
+
+The page reaches the window's top edge and the two clusters of `ChromeBars` are the only bar, in a window and in full screen alike. The purple menu button, the second set of pen, text and lasso, and the row that held them are gone from a page.
+
+| Part | Now |
+|---|---|
+| Left | menu (three lines), gallery, page name, layers, precision, objects |
+| Right | full screen, zoom, angle, AI, import, export, settings, help, then minimise, maximise and close |
+| Buttons | 42 DIP apart, one band of page colour behind each cluster where the grid stops |
+| Page name | bold 14, no pencil; a click still renames |
+| Menus | a square pane in the page's colour, 250 DIP wide, 40 DIP to a line, marks on the left |
+
+Where Concepts and Quill have different needs:
+
+- **Concepts keeps its title bar; Quill has none.** So its menu and its window buttons joined the row. The clear stretch between the clusters, 32 DIP high like that title bar, and the 10 DIP above them are handed to Windows as caption (`MainWindow.SyncCaption`): dragging, snapping and the double click that fills the screen are its own. A pen goes through to the page: it announces itself by hovering, and the caption is withdrawn until a mouse moves again.
+- **The notebook path** is in the page name's tooltip. The notebook panel, free space, brushes, history, recording, the calculator and hiding everything are in the menu. Its "Show" lines say "Hide" while the thing is up.
+- **A narrow window** shortens the page name first, then drops the angle, the zoom and the full screen button, in that order. The rest fits down to about 680 DIP.
+- **With the text bar up** the window buttons end that bar, because it is the topmost one.
+- **The old bar stays** for the legacy pen row, which has no undo of its own, and when the floating bars are off (`MainWindow.RowFolded`).
+- **The theme colour** had the old bar as its only place (1 Nov ruling). On a page nothing shows it now; the gallery still does.
+
+Found on the way and put right: a press on the old bar's empty part did not move the window (the message it sent ends at once; measured with real mouse input), menu rows built by `ChromeUi.MenuItem` never showed their marks, and searching from the keyboard in full screen had nothing to open from.
+
+`MenuMarkProof` holds the reviewed list of menus.
+
 ## 77 Record on a page with a recording continues it - 2026-12-25 (branch `duet/record-continue`, TODO 12.22)
 
 OWNER RULING 2026-11-25: "The new recording just resumes from where the old recording ends. (continues) (adds to the end)." Before this, a second recording took the page's link and the first stayed on disk, unseen.

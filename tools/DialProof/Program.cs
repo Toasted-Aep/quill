@@ -680,59 +680,62 @@ Console.WriteLine();
 // =====================================================================
 Console.WriteLine("== 2. WHAT STANDS ON THE FACE: separators at 30%, the hover step, the outer hairline, text and glyphs - literal floors on every ground ==");
 // the gates are LITERALS: a mutant that lowers DialRing's constant must not lower the gate with it
-const double HoverGate = 4.5, SepGate = 3.5, EdgeGate = 22.0, TextGate = 4.5, GlyphGate = 3.0, ToolLightGate = 15.0;
-const double ShareLo = 0.20, ShareHi = 0.42, ShareHiExtreme = 0.55;     // the nine papers and the default page: about 30%; a saturated primary needs more alpha to stand its floor off
-Check(DialRing.HoverFloor == HoverGate && DialRing.EdgeFloor == EdgeGate && DialRing.TextFloor == TextGate && DialRing.GlyphFloor == GlyphGate
-      && DialRing.ToolLightFloor == ToolLightGate && DialRing.SeparatorFloor >= SepGate && DialRing.SeparatorFloor <= 12.0 * 0.30 + 1e-9 && DialRing.SeparatorShare == 0.30,
-      "DialRing's floors are the literals gated here: hover 4.5 L*, outer hairline 22 L*, label 4.5:1, glyph 3:1, a tool's light-up 15 L*; the separator is held to a floor (3.5 L* gated, 3.6 aimed = 30% of the old 12) and its share is 0.30");
+// §76 (2026-12-25, "exactly as concepts"): the centre disc is a step off the page, 38 on black and 217 on white as Concepts paints it; the lines between the slices and round
+// the ring are that same tone; a tool with no colour is raised in white, with a soft shade on a light page.
+const double HoverGate = 4.5, SepGate = 3.5, EdgeGate = 22.0, TextGate = 4.5, GlyphGate = 3.0, RaisedGate = 15.0, DotGate = 10.0;
+Check(DialRing.HoverFloor == HoverGate && DialRing.EdgeFloor == EdgeGate && DialRing.TextFloor == TextGate && DialRing.GlyphFloor == GlyphGate && DialRing.HubAlpha == 38,
+      "DialRing's floors are the literals gated here: hover 4.5 L*, the options strip's hairline 22 L*, label 4.5:1, glyph 3:1; the centre disc is 38/255 of black or white over the page");
+{
+    var onBlack = DialRing.Hub(Color.FromArgb(255, 0, 0, 0)); var onWhite = DialRing.Hub(Color.FromArgb(255, 255, 255, 255));
+    Check(onBlack.R == 38 && onBlack.G == 38 && onBlack.B == 38 && onWhite.R == 217 && onWhite.G == 217 && onWhite.B == 217,
+          "the centre disc is Concepts' own: 38 on a black page, 217 on a white one", $"{Hex(onBlack)} {Hex(onWhite)}");
+    double worstInk = 99; string at = "";
+    foreach (var (name, pg) in grounds)
+    {
+        var r = RingOf(pg);
+        double c = Math.Min(Ratio(r.HubInk, r.Hub), Ratio(r.HubInk, Over(PageTheme.WithAlpha(r.Hub, 0xF2), FaceOf(pg))));
+        if (c < worstInk) { worstInk = c; at = name; }
+        if (c < TextGate) Fail($"{name}: the readouts {Hex(r.HubInk)} are {c:F2}:1 on the centre disc {Hex(r.Hub)} (floor {TextGate})");
+        if (Math.Abs(L(Over(r.HubHover, r.Hub)) - L(r.Hub)) < HoverGate) Fail($"{name}: the hover wash is under {HoverGate} L* on the centre disc");
+        if (!r.Separator.Equals(r.Hub) || !r.Edge.Equals(r.Hub)) Fail($"{name}: the ring's lines are not the centre disc's tone");
+    }
+    Check(worstInk >= TextGate, $"the readouts and the slider card's words are at least {TextGate}:1 on the centre disc on every ground", $"worst {worstInk:F2}:1 at {at}");
+}
 Check(PageTheme.TextFloor == TextGate, "PageTheme.TextFloor is the literal 4.5 (the status line, links, captions and Settings words are held to it)");
-Console.WriteLine($"floors: a separator >= {SepGate} L* off the face on every ground (a FLOOR, not a fixed alpha) and its alpha {ShareLo:0.##}..{ShareHi:0.##} of what the pre-stage-1 line needed (alpha 36 up to 12 L*:");
-Console.WriteLine($"the owner: \"about 30% as opaque as now\"); hover step >= {HoverGate} L*; the outer hairline {EdgeGate} L*; a size label and a centre readout >= {TextGate}:1 and a glyph >= {GlyphGate}:1 at BOTH ends of the grain.");
+Console.WriteLine($"floors: a line of the ring >= {SepGate} L* off the face on every ground; hover step >= {HoverGate} L*; a size label >= {TextGate}:1 and a glyph >= {GlyphGate}:1 at BOTH ends of the grain.");
 Console.WriteLine();
-Console.WriteLine("| ground | separator alpha now -> new | share | separator dL* | hover step | edge dL* | text ink | label (flat / grain peak) | glyph ink | glyph (flat / peak) | + opacity | + worst |");
-Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
-double minSep = 99, minHover = 99, minEdge = 99, minLabel = 99, minGlyph = 99, minPlus = 99, minShare = 99, maxShare = 0;
-string minSepAt = "", minHoverAt = "", minEdgeAt = "", minLabelAt = "", minGlyphAt = "", minPlusAt = "", minShareAt = "", maxShareAt = "";
-int groundIx = -1;
+Console.WriteLine("| ground | centre disc and lines | dL* | hover step | text ink | label (flat / grain peak) | glyph ink | glyph (flat / peak) | + opacity | + worst |");
+Console.WriteLine("|---|---|---|---|---|---|---|---|---|---|");
+double minSep = 99, minHover = 99, minLabel = 99, minGlyph = 99, minPlus = 99;
+string minSepAt = "", minHoverAt = "", minLabelAt = "", minGlyphAt = "", minPlusAt = "";
 foreach (var (name, pg) in grounds)
 {
-    groundIx++;
-    bool isPaper = groundIx < papers.Length;
-    double shareHi = isPaper ? ShareHi : ShareHiExtreme;
     var r = RingOf(pg);
     var back = FaceOf(pg);
     var peak = DialRing.GrainAt(pg, DialRing.Ring(pg).PeakAlpha);
     double sepStep = Math.Abs(L(Over(r.Separator, back)) - L(back));
     double hoverStep = Math.Abs(L(Over(r.Hover, back)) - L(back));
-    double edgeStep = Math.Abs(L(Over(r.Edge, back)) - L(back));
     double lf = Ratio(r.Ink, back), lp = Ratio(r.Ink, peak), lw = Math.Min(lf, lp);
     var glyph = GlyphInkOf(pg);
     double gf = Ratio(glyph, back), gp = Ratio(glyph, peak), gw = Math.Min(gf, gp);
-    var nowSep = OldSeparator(back, r.Ink);
-    double share = r.Separator.A / (double)nowSep.A;
     double po = PlusOf(pg);
     var plusInk = PageTheme.WithAlpha(glyph, (byte)Math.Round(255 * po));
     double pw = Math.Min(Ratio(Over(plusInk, back), back), Ratio(Over(plusInk, peak), peak));
     if (sepStep < minSep) { minSep = sepStep; minSepAt = name; }
     if (hoverStep < minHover) { minHover = hoverStep; minHoverAt = name; }
-    if (edgeStep < minEdge) { minEdge = edgeStep; minEdgeAt = name; }
     if (lw < minLabel) { minLabel = lw; minLabelAt = name; }
     if (gw < minGlyph) { minGlyph = gw; minGlyphAt = name; }
     if (pw < minPlus) { minPlus = pw; minPlusAt = name; }
-    if (share < minShare) { minShare = share; minShareAt = name; }
-    if (share > maxShare) { maxShare = share; maxShareAt = name; }
-    bool bad = sepStep < SepGate - 0.05 || share < ShareLo || share > shareHi || hoverStep < HoverGate || edgeStep < EdgeGate - 0.05 || lw < TextGate || gw < GlyphGate - 1e-9 || pw < GlyphGate - 0.005;
+    bool bad = sepStep < SepGate - 0.05 || hoverStep < HoverGate || lw < TextGate || gw < GlyphGate - 1e-9 || pw < GlyphGate - 0.005;
     if (sepStep < SepGate - 0.05) Fail($"{name}: a separator stands only {sepStep:F2} L* off the face (floor {SepGate}) - it must stay visible on every paper");
-    if (share < ShareLo || share > shareHi) Fail($"{name}: the separator's alpha is {share * 100:0} % of the old line's ({r.Separator.A} against {nowSep.A}), not about 30 % ({ShareLo * 100:0}..{shareHi * 100:0})");
     if (hoverStep < HoverGate) Fail($"{name}: the hover wash moves a slice only {hoverStep:F2} L* (floor {HoverGate})");
-    if (edgeStep < EdgeGate - 0.05) Fail($"{name}: the outer hairline stands only {edgeStep:F2} L* off the face (floor {EdgeGate})");
     if (lw < TextGate) Fail($"{name}: text {Hex(r.Ink)} is {lw:F2}:1 on the dial (floor {TextGate}) - flat {lf:F2}, grain peak {lp:F2}");
     if (gw < GlyphGate - 1e-9) Fail($"{name}: a neutral glyph {Hex(glyph)} is {gw:F2}:1 on the dial (floor {GlyphGate}) - flat {gf:F2}, grain peak {gp:F2}");
     if (pw < GlyphGate - 0.005) Fail($"{name}: the empty cell's + is {pw:F2}:1 on the dial (floor {GlyphGate}) at {po * 100:0} % opacity");
-    Console.WriteLine($"| {name} | {nowSep.A} -> {r.Separator.A} | {share * 100:0} % | {sepStep:F1} | {hoverStep:F2} L* | {edgeStep:F1} | `{Hex(r.Ink)}` | {lf:F2} / {lp:F2}:1 | `{Hex(glyph)}` | {gf:F2} / {gp:F2}:1 | {po * 100:0} % | {pw:F2}:1 |{(bad ? "  <- FAILS" : "")}");
+    Console.WriteLine($"| {name} | `{Hex(r.Hub)}` | {sepStep:F1} | {hoverStep:F2} L* | `{Hex(r.Ink)}` | {lf:F2} / {lp:F2}:1 | `{Hex(glyph)}` | {gf:F2} / {gp:F2}:1 | {po * 100:0} % | {pw:F2}:1 |{(bad ? "  <- FAILS" : "")}");
 }
 Console.WriteLine();
-Console.WriteLine($"  weakest separator {minSep:F2} L* ({minSepAt}); share of the old line {minShare * 100:0} % ({minShareAt}) to {maxShare * 100:0} % ({maxShareAt}); weakest hover step {minHover:F2} L* ({minHoverAt}); weakest outer hairline {minEdge:F2} L* ({minEdgeAt})");
+Console.WriteLine($"  weakest line {minSep:F2} L* ({minSepAt}); weakest hover step {minHover:F2} L* ({minHoverAt})");
 Console.WriteLine($"  weakest text {minLabel:F2}:1 ({minLabelAt}); weakest neutral glyph {minGlyph:F2}:1 ({minGlyphAt}); weakest empty + {minPlus:F2}:1 ({minPlusAt})");
 {
     // Empty slot + and hover wash (fix round item 1): an empty cell is dead (live == false), so MarkOpacity
@@ -753,8 +756,8 @@ Console.WriteLine($"  weakest text {minLabel:F2}:1 ({minLabelAt}); weakest neutr
     {
         var r = RingOf(pg);
         var back = FaceOf(pg);
-        double dotL = Math.Abs(L(r.ToolDot) - L(back));
-        double hoverC = Ratio(r.DotHover, back);
+        double dotL = Math.Abs(L(r.ToolDot) - L(r.Hub));         // the dot stands on the centre disc
+        double hoverC = Ratio(r.HubInk, r.Hub);
         double optC = Ratio(r.OptionsInk, r.OptionsPlate);
         double optEdgeL = Math.Abs(L(r.OptionsEdge) - L(r.OptionsPlate));
         double hoopC = Ratio(r.HoopInk, back);
@@ -763,14 +766,14 @@ Console.WriteLine($"  weakest text {minLabel:F2}:1 ({minLabelAt}); weakest neutr
         worstOptC = Math.Min(worstOptC, optC);
         worstOptEdgeL = Math.Min(worstOptEdgeL, optEdgeL);
         worstHoopC = Math.Min(worstHoopC, hoopC);
-        if (dotL < ToolLightGate - 1e-9) Fail($"{name}: ToolDot {Hex(r.ToolDot)} is only {dotL:F2} L* off Face {Hex(back)}");
-        if (hoverC < TextGate) Fail($"{name}: DotHover {Hex(r.DotHover)} is only {hoverC:F2}:1 on Face {Hex(back)}");
+        if (dotL < DotGate - 1e-9) Fail($"{name}: ToolDot {Hex(r.ToolDot)} is only {dotL:F2} L* off the centre disc {Hex(r.Hub)}");
+        if (hoverC < TextGate) Fail($"{name}: the dot's hover ring {Hex(r.HubInk)} is only {hoverC:F2}:1 on the centre disc {Hex(r.Hub)}");
         if (optC < TextGate) Fail($"{name}: OptionsInk {Hex(r.OptionsInk)} is only {optC:F2}:1 on OptionsPlate {Hex(r.OptionsPlate)}");
         if (optEdgeL < EdgeGate - 0.05) Fail($"{name}: OptionsEdge {Hex(r.OptionsEdge)} is only {optEdgeL:F2} L* off OptionsPlate {Hex(r.OptionsPlate)}");
         if (hoopC < TextGate) Fail($"{name}: HoopInk {Hex(r.HoopInk)} is only {hoopC:F2}:1 on Face {Hex(back)}");
     }
-    Check(worstDotL >= ToolLightGate - 1e-9 && worstHoverC >= TextGate && worstOptC >= TextGate && worstOptEdgeL >= EdgeGate - 0.05 && worstHoopC >= TextGate,
-          $"every other dial colour comes from the page and clears its floor (ToolDot >= {worstDotL:F1} L*, DotHover {worstHoverC:F2}:1, Options {worstOptC:F2}:1 / edge {worstOptEdgeL:F1} L*, HoopInk {worstHoopC:F2}:1)");
+    Check(worstDotL >= DotGate - 1e-9 && worstHoverC >= TextGate && worstOptC >= TextGate && worstOptEdgeL >= EdgeGate - 0.05 && worstHoopC >= TextGate,
+          $"every other dial colour comes from the page and clears its floor (ToolDot >= {worstDotL:F1} L*, its hover ring {worstHoverC:F2}:1, Options {worstOptC:F2}:1 / edge {worstOptEdgeL:F1} L*, HoopInk {worstHoopC:F2}:1)");
 
     // THE DIAL READS NO APP THEME: test RingUncached (not cached), LightUp, and Face under dark, light, and page-matched shells!
     int diff = 0;
@@ -875,17 +878,35 @@ Console.WriteLine();
             var ink = PreviewInkOf(pen, false);
             if (!(ink.A == 255 && ink.R == pen.R && ink.G == pen.G && ink.B == pen.B)) { exactBad++; Fail($"{name}: an unselected {hex} pen is previewed in {Hex(ink)}, not its own colour"); }
         }
-    Check(exactBad == 0, "an unselected pen's preview is the pen's own colour exactly on every ground (no outline, no contrast correction)");
+    Check(exactBad == 0, "an unselected pen's preview is the pen's own colour exactly on every ground (no contrast correction)");
     var plainWhite = GroundOf(PaperKind.PlainWhite);
     var whitePen = Parse6("#FFFFFF");
     double whiteOnWhite = Wcag(PreviewInkOf(whitePen, false), plainWhite);
-    Check(whiteOnWhite < 1.2, $"white ink on a white page is INVISIBLE, on purpose ({whiteOnWhite:F2}:1: it tells the user that pen would not show)");
+    Check(whiteOnWhite < 1.2, $"white ink on a white page stays white ({whiteOnWhite:F2}:1: only its edge shows it)");
     double blackOnBlack = Wcag(PreviewInkOf(Parse6("#000000"), false), Color.FromArgb(255, 0, 0, 0));
-    Check(blackOnBlack < 1.2, $"and black ink on a black page ({blackOnBlack:F2}:1)");
+    Check(blackOnBlack < 1.2, $"and black ink on a black page stays black ({blackOnBlack:F2}:1)");
 
-    // a TOOL with no colour of its own (eraser, lasso, text, a command): the light-up is a step of the page's ink, >= 15 L* off the face; its glyph and label black or white
+    // §76 (2026-12-25): a pen that all but matches the page, and only such a pen, takes an edge that is seen: 2.5:1 off the face and off the pen
+    int edgeBad = 0, edged = 0, plain = 0; double edgeWorst = 99;
+    foreach (var (name, pg) in grounds)
+        foreach (var hex in penColours.Append("#000000").Append("#FFFFFF"))
+        {
+            var pen = Parse6(hex); var face = DialRing.Face(pg); var edge = DialRing.PreviewEdge(pg, pen);
+            bool near = Math.Abs(PageTheme.Lightness(pen) - PageTheme.Lightness(face)) < 20;
+            if (near != edge.A > 0) { edgeBad++; Fail($"{name}: {hex} {(near ? "matches the page and has no edge" : "stands off the page and has an edge")}"); continue; }
+            if (!near) { plain++; continue; }
+            edged++;
+            var seen = PageTheme.Over(edge, face);
+            edgeWorst = Math.Min(edgeWorst, Math.Min(Wcag(seen, face), Wcag(seen, pen)));
+        }
+    Check(edgeBad == 0 && edged > 0 && plain > edged, $"§76: only a pen within 20 L* of the page takes the edge ({edged} pairs do, {plain} do not)");
+    Check(edgeWorst >= 1.5, $"§76: the edge is seen against the page and against the pen on every ground (worst {edgeWorst:F2}:1)");
+    var blackEdge = PageTheme.Over(DialRing.PreviewEdge(Color.FromArgb(255, 0, 0, 0), Parse6("#000000")), Color.FromArgb(255, 0, 0, 0));
+    Check(Wcag(blackEdge, Parse6("#000000")) >= 3.0, $"§76: a black pen on the black page has an edge at 3:1 or more ({Wcag(blackEdge, Parse6("#000000")):F2}:1)");
+
+    // §76: a TOOL with no colour of its own (eraser, lasso, text, a command) is raised in WHITE; on a page too light for white to stand off it the soft shade draws its edge
     Console.WriteLine();
-    Console.WriteLine("| ground | tool light-up | off the face | glyph on it | label on it |");
+    Console.WriteLine("| ground | tool light-up | off the face | shaded | glyph and label on it |");
     Console.WriteLine("|---|---|---|---|---|");
     foreach (var (name, pg) in grounds)
     {
@@ -893,12 +914,15 @@ Console.WriteLine();
         double step = Math.Abs(L(lit) - L(FaceOf(pg)));
         var ink = DialRing.OnLit(lit);
         double on = Wcag(ink, lit);
-        bool bad = step < ToolLightGate - 1e-9 || on < TextGate || lit.A != 255;
-        if (step < ToolLightGate - 1e-9) Fail($"{name}: a colourless tool's light-up {Hex(lit)} is only {step:F2} L* off the face (floor {ToolLightGate})");
+        bool shaded = RingOf(pg).Shaded;
+        bool seen = step >= RaisedGate - 1e-9 || shaded;
+        bool bad = !seen || on < TextGate || lit.A != 255 || lit.R != 255 || lit.G != 255 || lit.B != 255;
+        if (lit.A != 255 || lit.R != 255 || lit.G != 255 || lit.B != 255) Fail($"{name}: a colourless tool is raised in {Hex(lit)}, not white");
+        if (!seen) Fail($"{name}: a colourless tool's white slice is only {step:F2} L* off the face and has no shade (floor {RaisedGate})");
         if (on < TextGate) Fail($"{name}: the glyph/label {Hex(ink)} on a colourless tool's light-up {Hex(lit)} is {on:F2}:1 (floor {TextGate})");
-        Console.WriteLine($"| {name} | `{Hex(lit)}` | {step:F1} L* | `{Hex(ink)}` {on:F2}:1 | `{Hex(ink)}` {on:F2}:1 |{(bad ? "  <- FAILS" : "")}");
+        Console.WriteLine($"| {name} | `{Hex(lit)}` | {step:F1} L* | {(shaded ? "yes" : "no")} | `{Hex(ink)}` {on:F2}:1 |{(bad ? "  <- FAILS" : "")}");
     }
-    Console.WriteLine("  (owner ruling 2026-11-02: a colourless tool lights up in this 15 L* step of the PAGE's own ink)");
+    Console.WriteLine("  (§76, 2026-12-25: white as in Concepts; it was a 15 L* step of the page's ink, owner ruling 2026-11-02)");
 }
 Console.WriteLine();
 
@@ -1126,7 +1150,7 @@ Console.WriteLine($"Undo and redo in the ring (owner ruling 2026-11-25): {segCou
         }
         double segChord = 2 * markR * Math.Sin(18.0 * Math.PI / 180.0);
         double segDepth = ringOut - ringIn;
-        Check(hitFailures == 0 && segChord >= 44.0 && segDepth >= 41.0,
+        Check(hitFailures == 0 && segChord >= 44.0 && segDepth >= 39.0,
               $"per-segment hit testing resolves all 10 segments accurately up to +/-0.01 deg of every boundary (segment chord at MarkR={segChord:F1} DIP, depth={segDepth:F1} DIP)",
               $"hitFailures={hitFailures}");
     }
@@ -1165,7 +1189,7 @@ wheelArcs = wheelArcs.Replace("PenLineCap.Flat", "PenLineCap.Round");     // ...
 #endif
 double slice = 360.0 / segCount;
 double arcCover = slice * arcSpanFrac + arcOverlap;             // the angular extent one arc paints, in degrees
-double labelR = ringIn + arcStroke + 1.2 + markBox + 1.4 + labelLine / 2;       // pinned in section 7
+double labelR = 0.925 * R;                                      // pinned in section 7
 double bandOut = ringIn + arcStroke, labelInner = labelR - labelLine / 2;
 Console.WriteLine("The colour arcs (owner ruling 2026-10-29, U2; kept by stage 1: colour bands PASSED on screen): each pen's arc fills its WHOLE slice edge to edge with FLAT caps; neighbours meet in one band.");
 Console.WriteLine($"  slice {slice:0.##} deg; one arc paints {arcCover:F2} deg (span fraction {arcSpanFrac:0.##} + {arcOverlap:0.##} deg of overlap); the band is r {ringIn:F1}..{bandOut:F1}; the size digits' line box starts at r {labelInner:F1} (clear by {labelInner - bandOut:F1} DIP).");
@@ -1174,8 +1198,9 @@ Check(arcCover >= slice - 1e-9 && arcCover <= slice + 1.0, "so one arc covers th
 Check(labelInner - bandOut >= 20.0, "the colour band stays at least 20 DIP clear of the size digits' line box (the reason the arc was ever shortened - a digit is centred on its slice's midline at r ~91, the band is at r 57..59)", $"{labelInner - bandOut:F1}");
 Check(PinIn(wheelArcs, "private void BuildWheel()", "double half = Span * ArcSpanFrac / 2 + ArcOverlapDeg / 2;", "StrokeStartLineCap = PenLineCap.Flat,", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[s] = p;").Ok
       && AbsentIn(wheelArcs, "private void BuildWheel()", "PenLineCap.Round").Ok, "the arcs have FLAT caps (square ends) and no round cap is left in BuildWheel");
-Check(PinIn(wheelArcs, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[s] = p;", "_sep[s] = l;", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[s] = p;", "_mark[s] = g;").Ok,
-      "the colour arcs are built AFTER the face, its grain, the slices and the separators and BEFORE the marks, so the band is painted over the lit slice (one stripe all the way round)");
+Check(PinIn(wheelArcs, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[s] = p;", "_sep[s] = l;", "StrokeEndLineCap = PenLineCap.Flat,", "_rimArc[s] = p;",
+            "_wheel.Children.Add(shade);", "_wheel.Children.Add(_lift);", "_mark[s] = g;", "_wheel.Children.Add(_hub);", "_wheel.Children.Add(_hoverPlate);", "_wheel.Children.Add(_dot);").Ok,
+      "§76: the order of the paint: face, slices, separators, colour arcs, the raised slice (over the arcs, its shade under it), marks, the centre disc, its hover plate, the dot");
 Check(PinIn(wheelArcs, "private void BuildWheel()", "StartPoint = Pt(edge, RingIn + ArcStroke)").Ok,
       "each separator starts OUTSIDE the band (RingIn + ArcStroke): a separator never cuts the colour band");
 Check(PinIn(wheelArcs, "public void Refresh()", "var arc = SlotColour(id);", "if (live && arc is { } c)", "_rimArc[s].Opacity = 1;", "else _rimArc[s].Opacity = 0;").Ok,
@@ -1937,7 +1962,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
 #elif NEGATIVE_SHADOW
     wheel += "_wheel.Children.Add(_shadow);";                          // the drop shadow, back
 #elif NEGATIVE_POP
-    wheel += "_pop.RenderTransform=_popScale;";                        // the popped sector, back
+    wheel += "_lift.RenderTransform=_popScale;";                        // the chosen slice grows by a scale, back
 #elif NEGATIVE_OUTLINE
     wheel = wheel.Replace("Icons.Mark(Icons.PenStroke(p.Pen),fg,size)", "Icons.Mark(Icons.PenStroke(p.Pen),fg,size,outline:fg)");     // a contrasting outline on the preview, back
 #elif NEGATIVE_T08
@@ -1945,7 +1970,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
 #elif NEGATIVE_T33
     wheel = wheel.Replace("ActivePen()is{}p?ColorUtil.Parse(p.Color)", "ActivePen()is{}p?DialRing.Ring(PageGround).ToolDot");
 #elif NEGATIVE_T34
-    wheel = wheel.Replace("Canvas.SetLeft(_face,Half-RingOut);", "Canvas.SetLeft(_face,Half-RingOut+12);");
+    wheel = wheel.Replace("Canvas.SetLeft(_hub,Half-DiscR);", "Canvas.SetLeft(_hub,Half-DiscR+12);");
 #elif NEGATIVE_T24B
     wheel = wheel.Replace("_wheel.Children.Add(_face);", "_face.Shadow=newThemeShadow();_wheel.Children.Add(_face);");
 #elif NEGATIVE_T25B
@@ -1991,12 +2016,14 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                    "var pg = PageGround;",
                    "var ring = DialRing.Ring(pg);",
                    "_face.Fill = new SolidColorBrush(ring.Face);",
-                   "_ringEdge.Stroke = new SolidColorBrush(ring.Edge);",
+                   "_face.Stroke = new SolidColorBrush(ring.Edge);",
+                   "_hub.Fill = new SolidColorBrush(ring.Hub);",
                    "_sep[s].Stroke = new SolidColorBrush(ring.Separator);",
                    "_label[s].Foreground = new SolidColorBrush(act ? DialRing.OnLit(lit) : ring.Ink);",
                    "SyncGrain(pg, ring.Grain);",
+                   "var ink = ring.HubInk;",
                    "_dot.Stroke = new SolidColorBrush(",
-                   "ring.DotHover",
+                   "ring.HubInk : dotOutline",
                    "BuildToolOptions(ring.OptionsInk, ring.OptionsEdge, ring.OptionsPlate);").Ok
              && PinIn(wheel, "private void DrawPreview(CanvasControl sender, CanvasDrawEventArgs args)", "DialRing.Ring(PageGround).HoopInk").Ok
              && PinIn(wheel, "private void ShowColourPicker()", "DialRing.Ring(PageGround).Ink").Ok
@@ -2005,14 +2032,19 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (PinIn(wheel, "public void Refresh()",
                    "bool empty = id.Length == 0;",
                    "bool hover = DialRing.HoverWash(_hoverSlot == i, act, live, empty);",
-                   "_sector[s].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);",
+                   "_sector[s].Fill = new SolidColorBrush(hover ? ring.Hover : Colors.Transparent);",
                    "markOpacity = DialRing.MarkOpacity(empty, live, ring.PlusOpacity);",
                    "_mark[s].Opacity = markOpacity;").Ok
-             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)",
+             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected, Color edge)",
                    "if (id.Length == 0)", "Icons.Mark(Icons.Plus, fg, MarkBox * 0.62, stroked: true, thickness: 2.2);").Ok, "empty slot + or hover wash regressed")),
-        ("D6 / D7 & T23: the SELECTED slice lights up in DialRing.LightUp, nothing grows/pops/scales on selection (no _popScale, no ScaleTransform in Refresh, no mark/label transform)",
+        ("§76 (replaces D7 of 2026-11-01): the CHOSEN slice is raised by SyncLift in DialRing.LightUp, 2.5 degrees wider each side and never past the ring; nothing scales or animates on selection",
             (PinIn(wheel, "public void Refresh()", "Color lit = act ? DialRing.LightUp(pg, arc) : default;",
-                   "_sector[s].Fill = new SolidColorBrush(act ? lit : hover ? ring.Hover : Colors.Transparent);", "_sector[s].Opacity = 1;").Ok
+                   "_sector[s].Fill = new SolidColorBrush(hover ? ring.Hover : Colors.Transparent);", "_sector[s].Opacity = 1;",
+                   "SyncLift(active < 0 ? -1 : DialRing.SlotSegment(active, _onRight),").Ok
+             && Count(wheel, "private const double LiftDeg = 2.5;") == 1
+             && PinIn(wheel, "private void SyncLift(int seg, Color lit, bool shaded)", "if (_liftNow == want) return;", "_lift.Data = Raised(SegmentMid(seg));", "_lift.Fill = new SolidColorBrush(lit);").Ok
+             && PinIn(wheel, "private static Geometry Raised(double mid)", "double b0 = mid - Span / 2 - LiftDeg, b1 = mid + Span / 2 + LiftDeg;", "new Size(RingOut, RingOut)").Ok
+             && AbsentIn(wheel, "private static Geometry Raised(double mid)", "PopOut").Ok
              && PinIn(wheel, "private void BuildWheel()", "Data = Sector(mid - Span / 2 + Seam, mid + Span / 2 - Seam, RingIn, RingOut),", "_sector[s] = p;").Ok
              && Count(wheel, "_popScale") == 0 && Count(wheel, "_flashScale") == 0 && Count(wheel, "PopGeometry") == 0 && Count(wheel, "Rise()") == 0
              && Count(wheel, "_flash") == 0 && Count(wheel, "private readonly Path _pop") == 0 && Count(wheel, "PopCorner") == 0
@@ -2026,11 +2058,12 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && Count(wheel, "DropShadow") == 0 && Count(wheel, "PlateFor") == 0 && Count(wheel, "PagePlate.Seat") == 0 && Count(wheel, "PagePlate.RingFill") == 0
              && Count(wheel, "Shadow") == 0 && Count(wheel, "Translation") == 0 && Count(wheel, "Vector3") == 0
              && Count(wheel, "Blur") == 0 && Count(wheel, "GaussianBlur") == 0 && Count(wheel, "RadialGradientBrush") == 0
-             && Count(wheel, "_wheel.Children.Add(") == 14 && Count(wheel, "_mark[s].Children.Add(") == 1 && Count(wheel, "_mark[s].Background") == 0
-             && Count(wheel, "newEllipse") == 0 && Count(wheel, "Ellipse") == 5 && Count(wheel, "Rectangle") == 0
+             && Count(wheel, "_wheel.Children.Add(") == 17 && Count(wheel, "_mark[s].Children.Add(") == 1 && Count(wheel, "_mark[s].Background") == 0
+             && Count(wheel, "newEllipse") == 0 && Count(wheel, "Ellipse") == 4 && Count(wheel, "Rectangle") == 0
              && AbsentIn(wheel, "private void BuildWheel()", "Background", "Shadow", "Translation", "Blur").Ok
-             && AbsentIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
-             && AbsentIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
+             && PinIn(wheel, "private void SyncLift(int seg, Color lit, bool shaded)", "p.Visibility = seg >= 0 && shaded ? Visibility.Visible : Visibility.Collapsed;").Ok
+             && AbsentIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected, Color edge)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
+             && AbsentIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot, Color edge)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
              && PinIn(wheel, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[s] = p;").Ok
              && Count(dialSrc, "Discs(") == 0 && Count(dialSrc, "DiscLook") == 0, "T24/T25: a seat, disc, plate, or shadow is back")),
         ("the WHOLE dial is keyed to the PAGE and reads no app theme: DialRing names no shell token, and ToolWheel uses no PageTheme Surface/Ground/Accent",
@@ -2043,24 +2076,40 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (PinIn(wheel, "public void Refresh()", "_dot.Fill = new SolidColorBrush(colourDead ? Colors.White : SelectionColour() ?? ActiveColour());").Ok
              && Count(wheel, "private Color ActiveColour() => _h.ToolTag() == \"Pen\" && ActivePen() is { } p ? ColorUtil.Parse(p.Color)") == 1
              && Count(wheel, ": _h.ToolTag() == \"Text\" ? _surface.TextColourNow : DialRing.Ring(PageGround).ToolDot;") == 1, "T33: centre dot loses active pen colour")),
-        ("T34: _face and _grain are centred at (Half - RingOut, Half - RingOut) at diameter RingOut * 2",
-            PinIn(wheel, "private void BuildWheel()",
-                  "_face.Width = _face.Height = RingOut * 2;",
-                  "Canvas.SetLeft(_face, Half - RingOut);", "Canvas.SetTop(_face, Half - RingOut);",
-                  "_grain.Width = _grain.Height = RingOut * 2;",
-                  "Canvas.SetLeft(_grain, Half - RingOut);", "Canvas.SetTop(_grain, Half - RingOut);")),
+        ("T34 and §76: the centre disc is centred at (Half - DiscR) at diameter DiscR * 2; the face is the eight tool slices and leaves undo and redo's place to the page, on either side",
+            (PinIn(wheel, "private void BuildWheel()",
+                  "_hub.Width = _hub.Height = DiscR * 2;",
+                  "Canvas.SetLeft(_hub, Half - DiscR);", "Canvas.SetTop(_hub, Half - DiscR);").Ok
+             && PinIn(wheel, "private void ShapeFace()", "int a = DialRing.UndoSegment(_onRight), b = DialRing.RedoSegment(_onRight);",
+                      "_face.Data = Sector(SegmentMid(last) + Span / 2, SegmentMid(first) - Span / 2, RingIn, RingOut);",
+                      "_sep[s].Visibility = s == first || s == last || s == (last + 1) % Segments").Ok
+             && PinIn(wheel, "public void Refresh()", "_onRight = DialRing.PairOnRight(DockColumn(CurrentAnchor));", "ShapeFace();", "for (int s = 0; s < Segments; s++)").Ok, "")),
+        ("§76: marks lean with their slice, numbers never upside down (nor the text tool's letter), undo and redo stay upright and stand by themselves a little further out",
+            (PinIn(wheel, "public void Refresh()", "Turn(_mark[s], 0);", "PlaceMark(s, ActionR);",
+                   "Turn(_mark[s], id == KindTool + \"Text\" ? ReadingAngle(lean) : lean);", "PlaceMark(s, MarkR);").Ok
+             && Count(wheel, "private static double ReadingAngle(double bearing) => bearing > 90 && bearing < 270 ? bearing - 180 : bearing;") == 1
+             && PinIn(wheel, "private void BuildWheel()", "RenderTransform = new RotateTransform { Angle = ReadingAngle(mid) }").Ok
+             && Count(wheel, "private const double LabelR = 0.925 * R;") == 1, "")),
+        ("§76: the slider card grows out of the centre disc and lets the disc's own presses through; it takes the disc's colour from the page",
+            (PinIn(CodeOf("src", "Quill", "Controls", "ValuePopover.cs"), "private void Shape(double w, double h, double r, bool mirrored)",
+                   "double cut = Math.Max(0, r - Lap), half = h / 2;", "Size = new Size(cut, cut), SweepDirection = back", "_plate.Data = geo;").Ok
+             && PinIn(CodeOf("src", "Quill", "Controls", "ValuePopover.cs"), "private void Paint()", "var look = DialRing.Ring(page);", "_plateFill = look.Hub;", "_ink = look.HubInk;").Ok
+             && Count(CodeOf("src", "Quill", "Controls", "ValuePopover.cs"), "_root.Background") == 0
+             && Count(wheel, "_popover.Ground = () => PageGround;") == 1, "")),
         ("Item 2 (60.19): pen previews are rendered ONCE through InkSurface.RenderStrokeTo(..., veil: false) into cached WriteableBitmaps via DialPenPreview; no silhouette-only PenStrokeMark primary path; root.Changed refreshes on DPI change; MaxStrokeWidth handles all Brush branches",
             (PinIn(wheel, "public void Refresh()", "Color fg = act ? DialRing.OnLit(lit) : ring.GlyphInk;",
-                   "if (pen != null && arc is { } penColour) fg = DialRing.PreviewInk(penColour, act);",
-                   "art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act);").Ok
-             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)",
-                   "if (PenOf(id) is { } pen) return PenPreviewMark(pen, fg, selected, slot) ?? PenStrokeMark(pen, fg, previewScale);").Ok
-             && PinIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot)",
+                   "if (pen != null && arc is { } penColour)", "fg = DialRing.PreviewInk(penColour, act);", "if (!act) rim = DialRing.PreviewEdge(pg, penColour);",
+                   "art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act, rim);",
+                   "_rimEdge[s].Opacity = live && rim.A > 0 ? 1 : 0;").Ok
+             && PinIn(wheel, "private void SyncLift(int seg, Color lit, bool shaded)", "var edge = seg < 0 || shaded ? default : DialRing.PreviewEdge(PageGround, lit);").Ok
+             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected, Color edge)",
+                   "if (PenOf(id) is { } pen) return PenPreviewMark(pen, fg, selected, slot, edge) ?? PenStrokeMark(pen, fg, previewScale);").Ok
+             && PinIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot, Color edge)",
                    "int px = PreviewPx();",
-                   "var key = DialPenPreview.KeyOf(pen, ink, selected, px);",
-                   "var bmp = _penPreviews.Get(key, () => BakePenPreview(pen, ink, selected, px));",
+                   "var key = DialPenPreview.KeyOf(pen, ink, selected, px, edge);",
+                   "var bmp = _penPreviews.Get(key, () => BakePenPreview(pen, ink, selected, px, edge));",
                    "img.Source = bmp;").Ok
-             && PinIn(wheel, "private WriteableBitmap? BakePenPreview(PenPreset pen, Color ink, bool selected, int px)",
+             && PinIn(wheel, "private WriteableBitmap? BakePenPreview(PenPreset pen, Color ink, bool selected, int px, Color edge)",
                    "var stroke = DialPenPreview.Build(pen, ink, selected, _surface.MaxStrokeWidth);",
                    "using var rt = new CanvasRenderTarget(dev, px, px, 96f);",
                    "_surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);",
@@ -2104,8 +2153,8 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                       "_ => 0,").Ok
              && PinIn(wheel, "private void PlaceAt(Point centre)", "_onRight = DialRing.PairOnRight(DockColumn(CurrentAnchor));").Ok
              && PinIn(wheel, "private (Zone Z, int Index) Aim(Point p)",
-                      "if (q < 225) return (Zone.Smooth, -1);",
-                      "return (Zone.Hub, -1);",
+                      "if (b < EndSize || b >= EndSmooth) return (Zone.Size, -1);",
+                      "return (b < EndOpacity ? Zone.Opacity : Zone.Smooth, -1);",
                       "if (r <= RingOut + 2)",
                       "var hit = DialRing.RingHit(b, _onRight);",
                       "DialRing.SegmentKind.Undo => (Zone.Undo, -1),",
@@ -2117,7 +2166,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                       "var role = DialRing.RoleOfSegment(s, _onRight);",
                       "if (role.Kind != DialRing.SegmentKind.Tool)",
                       "_sector[s].Fill = new SolidColorBrush(Colors.Transparent);",
-                      "art = Icons.Mark(Icons.UndoRound, ring.GlyphInk, MarkBox, mirror: role.Kind == DialRing.SegmentKind.Redo);",
+                      "art = Icons.Mark(Icons.UndoBent, ring.GlyphInk, MarkBox, stroked: true, mirror: role.Kind == DialRing.SegmentKind.Redo);",
                       "markOpacity = canAct ? 1 : DialRing.UnavailableOpacity;").Ok
              && Count(wheel, "if (z == Zone.Undo || z == Zone.Redo) { e.Handled = true; return; }") == 1
              && PinIn(wheel, "private void OnPressed(object sender, PointerRoutedEventArgs e)",
@@ -2131,8 +2180,8 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && AbsentIn(wheel, "private static Geometry? HoverGeometry(Zone z)", "Zone.Undo", "Zone.Redo").Ok
              && Count(wheel, "SatX") == 0 && Count(wheel, "SatY") == 0 && Count(wheel, "QuadUndo") == 0 && Count(wheel, "QuadRedo") == 0
              && Count(wheel, "_surface.UndoManager.Changed += Refresh;") == 1, "ring-segment undo/redo, right-dock mirroring, rim grip, or 10->8 slot loading failed")),
-        ("ToolWheel.BuildWheel lays the face first and the grain over it, both the dial's own size and unhittable",
-            PinIn(wheel, "private void BuildWheel()", "_face.Width = _face.Height = RingOut * 2;", "_face.IsHitTestVisible = false;", "_wheel.Children.Add(_face);",
+        ("ToolWheel.BuildWheel lays the face first and the grain over it, both unhittable (§76: the grain is off, DialRing.GrainOn, as Concepts' dial is flat)",
+            PinIn(wheel, "private void BuildWheel()", "_face.IsHitTestVisible = false;", "_wheel.Children.Add(_face);",
                   "_grain.Width = _grain.Height = RingOut * 2;", "_grain.Stretch = Stretch.Fill;", "_grain.IsHitTestVisible = false;", "_wheel.Children.Add(_grain);")),
         ("ToolWheel.SyncGrain bakes ONE bitmap for the whole dial at the display's rasterization scale, ONLY once the XamlRoot (and so the scale) is known (D2), once per colour and size, not mid-pinch, re-bakes when the root's scale changes, and shows none on a flat ground",
             PinIn(wheel, "private void SyncGrain(Color ground, bool grain)",
@@ -2211,7 +2260,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
         ("every PopOut in ToolWheel's code is a known use: the geometry constants, the pop, the initial shield, and ONLY the scaled DialReach calls for anything that is a size on screen",
             PopOutAllowlist(wheel)),
         ("ToolWheel.AnchorPoint docks at the live half-footprint", PinIn(wheel, "private Point AnchorPoint(DialAnchor a)", "PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);")),
-        ("ToolWheel.PlacePopover leans on the live scale", PinIn(wheel, "private void PlacePopover()", "_centre.X - DiscR * 0.8 * _scale - ValuePopover.W", ": _centre.X + DiscR * 0.8 * _scale;")),
+        ("ToolWheel.PlacePopover docks the card to the centre disc at the live scale", PinIn(wheel, "private void PlacePopover()", "_popover.Dock(_centre, DiscR * _scale, _mirrored, _host.ActualWidth);")),
         ("ToolWheel.OnPressed routes only FINGERS to the pinch, before it arms (a mouse or pen never pinches)",
             PinIn(wheel, "private void OnPressed(object sender, PointerRoutedEventArgs e)",
                   "bool finger = e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch;",

@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.UI;
@@ -14,23 +15,22 @@ namespace Quill.Controls;
 
 /// <summary>
 /// The value popover — CONCEPTS-REF-2026-08-07 §1.7, which closes UI-SPEC-V3 §K
-/// item 4.
+/// item 4, redrawn in §76 to look like Concepts' own.
 ///
-/// Tapping or scrubbing size / opacity / smoothness opens this. Before it there
-/// was a drag on a dial sector and NO UI AT ALL: nothing to read, nothing to aim
-/// at, and no way to hit a round number. The reference's answer is a horizontal
-/// card carrying four things, in this order top to bottom:
+/// Tapping or scrubbing size / opacity / smoothness opens it. Three rows, top to
+/// bottom:
 ///
-///   1. PRESET CHIPS  — `0%` `50%` `70%` `100%`. The active one sits in a filled
-///      rounded chip; the rest are bare muted text. One tap is the fast path.
-///   2. SLIDER        — a 2 DIP track, a tick at every preset, and a filled
-///      round knob at the current value. This is the continuous path, and it is
-///      draggable directly rather than only through the sector scrub.
-///   3. LABEL ROW     — the property name in 11 DIP letter-spaced caps, centred,
-///      with a decrement mark at the far left and an increment mark at the far
-///      right for the one-step case.
-///   4. TOOL TOOLTIP  — a small dark chip below-left naming the tool the value
-///      belongs to, so the card is never ambiguous when two pens differ.
+///   1. PRESET CHIPS  — four, in equal columns. The active one is black on a white
+///      chip; the rest are bare text. One tap is the fast path.
+///   2. SLIDER        — a thin track, thicker up to the value, a hairline tick at
+///      every preset and a small hollow knob. Draggable directly.
+///   3. LABEL ROW     — the property's name in plain caps, with the property's own
+///      mark and a minus at the left, and the mark and a plus at the right.
+///
+/// <para><b>On the dial it grows out of the centre disc.</b> The card is the disc's
+/// own colour and as tall as the disc, and its near side is cut to the disc's edge
+/// (<see cref="Dock"/>), so the two read as one shape. The cut is real: a press on
+/// the disc reaches the dial, a press anywhere on the card stays on the card.</para>
 ///
 /// It is deliberately NOT a Flyout: a Flyout is modal-ish, takes focus, and
 /// closes on the first pointer press anywhere — all three of which make it
@@ -38,32 +38,42 @@ namespace Quill.Controls;
 /// is a plain element the host parks in its own overlay, and the host decides
 /// when it goes away.
 ///
-/// Both tool surfaces use this one control: the dial docks it to the right of
-/// its inner disc (§1.7) and the pen bar opens it from a row of its attached
-/// settings popover (§2.1), so the two can never drift apart.
+/// Both tool surfaces use this one control: the dial docks it to its centre disc
+/// and the pen bar opens it from a row of its attached settings popover (§2.1), so
+/// the two can never drift apart.
 /// </summary>
 public sealed class ValuePopover
 {
-    // §1.7: "Rounded rect ~344 x 116 DIP, radius 10".
-    public const double W = 344, H = 116;
-    private const double Pad = 14;
-    private const double TrackH = 2;        // §1.7: a 2 DIP track
-    private const double KnobR = 7;         // §1.7: a filled round knob, radius 7
+    /// <summary>The free-standing card (the pen bar's), and the least height of a
+    /// docked one.</summary>
+    public const double W = 344, H = 112;
+    /// <summary>How far a docked card runs past the edge of the disc it grows from.</summary>
+    public const double Reach = 257;
+    private const double MaxH = 160;
+    private const double Corner = 2;
+    private const double NearPad = 19, FarPad = 15;   // content to the disc's edge, and to the card's far edge
+    private const double RowPitch = 27;               // between the centres of the three rows
+    private const double TrackThin = 1, TrackThick = 2.5;
+    private const double KnobR = 4.75;
     private const double TickH = 9;
+    private const double Lap = 0.75;                  // the cut runs this far inside the disc's edge, so no seam shows
+    private const byte PlateAlpha = 0xF2;             // Concepts' card lets a trace of the ring through
+    private const double InMs = 130, OutMs = 100;
 
     /// <summary>What the popover is editing. The caller owns the value; this
     /// control only reads and writes it through the delegates.</summary>
     public sealed class Spec
     {
-        /// <summary>Caption for the label row — shown in letter-spaced caps.</summary>
+        /// <summary>Caption for the label row — shown in caps.</summary>
         public required string Name { get; init; }
-        /// <summary>The tool the value belongs to, for the tooltip chip.</summary>
-        public required string ToolName { get; init; }
+        /// <summary>The property's own mark (<see cref="Icons"/>), beside the minus and the plus.</summary>
+        public required string Glyph { get; init; }
+        public bool GlyphStroked { get; init; }
         /// <summary>Current value, normalised 0..1.</summary>
         public required Func<double> Get { get; init; }
         /// <summary>Commit a normalised 0..1 value. Fires live while dragging.</summary>
         public required Action<double> Set { get; init; }
-        /// <summary>Formats a normalised value for the chips and the readout.</summary>
+        /// <summary>Formats a normalised value, with its unit, for the chips.</summary>
         public required Func<double, string> Format { get; init; }
         /// <summary>Preset stops, normalised. §1.7's reference set is
         /// 0 / 0.5 / 0.7 / 1; a size property supplies its own.</summary>
@@ -72,33 +82,46 @@ public sealed class ValuePopover
         public double Step { get; init; } = 0.05;
     }
 
-    private readonly Border _card;
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
-    private readonly Grid _sliderArea = new() { Height = 26 };
-    private readonly Rectangle _track = new() { Height = TrackH, RadiusX = 1, RadiusY = 1,
+    /// <summary>The page the card stands on, for a card that takes the dial's centre
+    /// colour. Null (the pen bar) keeps the shell's surface.</summary>
+    public Func<Color>? Ground { get; set; }
+
+    /// <summary>True when the card should appear and go at once.</summary>
+    public Func<bool>? ReduceMotion { get; set; }
+
+    private readonly Path _plate = new();
+    private readonly Grid _rows = new();
+    private readonly Grid _chips = new() { Height = 22, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _sliderArea = new() { Height = 26, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Rectangle _track = new() { Height = TrackThin,
                                                 HorizontalAlignment = HorizontalAlignment.Left,
                                                 VerticalAlignment = VerticalAlignment.Center };
+    private readonly Rectangle _filled = new() { Height = TrackThick,
+                                                 HorizontalAlignment = HorizontalAlignment.Left,
+                                                 VerticalAlignment = VerticalAlignment.Center };
     private readonly Canvas _ticks = new() { IsHitTestVisible = false };
-    private readonly Ellipse _knob = new() { Width = KnobR * 2, Height = KnobR * 2,
+    private readonly Ellipse _knob = new() { Width = KnobR * 2, Height = KnobR * 2, StrokeThickness = 1,
                                              HorizontalAlignment = HorizontalAlignment.Left,
                                              VerticalAlignment = VerticalAlignment.Center,
                                              IsHitTestVisible = false };
     private readonly TextBlock _caption = new();
-    private readonly ContentControl _minus = new(), _plus = new();
-    private readonly Border _tip;
-    private readonly TextBlock _tipText = new();
+    private readonly Border _minus = new(), _plus = new();
     private readonly Grid _root;
+    private Storyboard? _fade;
 
     private Spec? _spec;
+    private bool _open;
     private bool _dragging;
     private uint? _pointer;
+    private Color _ink, _plateFill;
 
     /// <summary>The element the host parks in its overlay. One instance, one
     /// parent, for the life of the control — WinUI allows an element exactly one
     /// parent and re-adding a live one throws.</summary>
     public FrameworkElement Element => _root;
 
-    public bool IsOpen => _root.Visibility == Visibility.Visible;
+    /// <summary>False from the moment it is told to close, while it still fades.</summary>
+    public bool IsOpen => _open;
 
     /// <summary>The property currently open, or null. The host uses this to keep
     /// its own highlight in step.</summary>
@@ -116,15 +139,15 @@ public sealed class ValuePopover
 
     public ValuePopover()
     {
-        // ---- 1. preset chips ------------------------------------------
-        _chips.HorizontalAlignment = HorizontalAlignment.Center;
+        for (int i = 0; i < 4; i++)
+            _chips.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // ---- 2. slider ------------------------------------------------
-        // A hand-built slider rather than the WinUI one: §1.7 asks for tick
-        // marks at the presets and a bare 2 DIP track, and restyling Slider to
-        // that costs more than the forty lines below.
+        // A hand-built slider rather than the WinUI one: tick marks at the presets, a
+        // hairline track and a hollow knob cost more to restyle into Slider than the
+        // forty lines below.
         _sliderArea.Background = new SolidColorBrush(Colors.Transparent);   // hit-testable
         _sliderArea.Children.Add(_track);
+        _sliderArea.Children.Add(_filled);
         _sliderArea.Children.Add(_ticks);
         _sliderArea.Children.Add(_knob);
         _sliderArea.PointerPressed += OnTrackPressed;
@@ -133,65 +156,36 @@ public sealed class ValuePopover
         _sliderArea.PointerCaptureLost += (_, _) => { _dragging = false; _pointer = null; };
         _sliderArea.SizeChanged += (_, _) => Sync();
 
-        // ---- 3. label row ---------------------------------------------
-        _caption.FontSize = 11;
-        _caption.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        _caption.CharacterSpacing = 220;     // 1/1000 em — §1.7's letter-spaced caps
+        _caption.FontSize = 11.5;
         _caption.HorizontalAlignment = HorizontalAlignment.Center;
         _caption.VerticalAlignment = VerticalAlignment.Center;
-        _minus.VerticalAlignment = VerticalAlignment.Center;
         _minus.HorizontalAlignment = HorizontalAlignment.Left;
-        _plus.VerticalAlignment = VerticalAlignment.Center;
         _plus.HorizontalAlignment = HorizontalAlignment.Right;
         Nudge(_minus, -1);
         Nudge(_plus, +1);
-        var labelRow = new Grid { Height = 20 };
+        var labelRow = new Grid { Height = 26, VerticalAlignment = VerticalAlignment.Center };
         labelRow.Children.Add(_minus);
         labelRow.Children.Add(_caption);
         labelRow.Children.Add(_plus);
 
-        var stack = new StackPanel { Spacing = 6 };
-        stack.Children.Add(_chips);
-        stack.Children.Add(_sliderArea);
-        stack.Children.Add(labelRow);
-
-        _card = new Border
-        {
-            Child = stack,
-            Width = W,
-            Height = H,
-            Padding = new Thickness(Pad, 10, Pad, 10),
-            CornerRadius = new CornerRadius(10),     // §1.7: radius 10, no border
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-        };
-
-        // ---- 4. the tool-name tooltip, below-left of the card ----------
-        _tipText.FontSize = 11;
-        _tipText.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        _tip = new Border
-        {
-            Child = _tipText,
-            Padding = new Thickness(8, 3, 8, 3),
-            CornerRadius = new CornerRadius(7),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(6, H + 6, 0, 0),
-            IsHitTestVisible = false,
-        };
+        // Three rows on one centre line, however tall the card is.
+        _chips.Margin = new Thickness(0, 0, 0, RowPitch * 2);
+        labelRow.Margin = new Thickness(0, RowPitch * 2, 0, 0);
+        _rows.Children.Add(_chips);
+        _rows.Children.Add(_sliderArea);
+        _rows.Children.Add(labelRow);
 
         _root = new Grid
         {
             Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Width = W,
-            Height = H + 34,
         };
-        _root.Children.Add(_card);
-        _root.Children.Add(_tip);
+        _root.Children.Add(_plate);
+        _root.Children.Add(_rows);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_root, "ValuePopover");
         Canvas.SetZIndex(_root, 80);
+        Shape(W, H, 0, false);
 
         PageTheme.Changed += Paint;
     }
@@ -202,34 +196,135 @@ public sealed class ValuePopover
 
     /// <summary>Show the popover for <paramref name="spec"/> at
     /// <paramref name="topLeft"/> in the host's coordinates. Re-opening on a
-    /// different property while it is up simply re-targets it.</summary>
+    /// different property while it is up simply re-targets it. A dial calls
+    /// <see cref="Dock"/> straight after.</summary>
     public void Open(Spec spec, string property, Point topLeft, double hostW, double hostH)
     {
+        bool was = _open;
         _spec = spec;
         OpenProperty = property;
+        _open = true;
+        _root.IsHitTestVisible = true;
         _root.Visibility = Visibility.Visible;
         Place(topLeft, hostW, hostH);
         Rebuild();
         Paint();
+        if (!was) Fade(true);
     }
 
     public void Close()
     {
-        if (!IsOpen) return;
-        _root.Visibility = Visibility.Collapsed;
+        if (!_open) return;
+        _open = false;
+        _root.IsHitTestVisible = false;
         _dragging = false;
         _pointer = null;
         _spec = null;
         OpenProperty = null;
+        Fade(false);
         Closed?.Invoke();
     }
 
-    /// <summary>Re-park without changing what is shown — for a host resize.</summary>
+    /// <summary>In over 130 ms and out over 100, as Concepts' card. The end state is
+    /// written first and the animation holds nothing, so a storyboard that never runs
+    /// costs only the motion.</summary>
+    private void Fade(bool show)
+    {
+        try { _fade?.Stop(); } catch { }
+        _fade = null;
+        _root.Opacity = 1;
+        if (ReduceMotion?.Invoke() == true || !_root.IsLoaded)
+        {
+            if (!show) _root.Visibility = Visibility.Collapsed;
+            return;
+        }
+        try
+        {
+            var anim = new DoubleAnimation
+            {
+                From = show ? 0 : 1,
+                To = show ? 1 : 0,
+                Duration = TimeSpan.FromMilliseconds(show ? InMs : OutMs),
+                FillBehavior = FillBehavior.Stop,
+            };
+            Storyboard.SetTarget(anim, _root);
+            Storyboard.SetTargetProperty(anim, "Opacity");
+            var sb = new Storyboard();
+            sb.Children.Add(anim);
+            sb.Completed += (_, _) => { if (!_open) _root.Visibility = Visibility.Collapsed; };
+            _fade = sb;
+            sb.Begin();
+        }
+        catch { if (!show) _root.Visibility = Visibility.Collapsed; }
+    }
+
+    /// <summary>Re-park a free-standing card without changing what is shown — for a
+    /// host resize.</summary>
     public void Place(Point topLeft, double hostW, double hostH)
     {
+        Shape(W, H, 0, false);
         double x = Math.Clamp(topLeft.X, 8, Math.Max(8, hostW - W - 8));
-        double y = Math.Clamp(topLeft.Y, 8, Math.Max(8, hostH - (H + 34) - 8));
+        double y = Math.Clamp(topLeft.Y, 8, Math.Max(8, hostH - H - 8));
         _root.Margin = new Thickness(x, y, 0, 0);
+    }
+
+    /// <summary>§76: grow the card out of a disc of <paramref name="radius"/> round
+    /// <paramref name="centre"/>, to its right, or to its left on a dial docked at the
+    /// right. It is as tall as the disc, within limits, and gives up reach rather than
+    /// leave a narrow window.</summary>
+    public void Dock(Point centre, double radius, bool mirrored, double hostW)
+    {
+        double room = (mirrored ? centre.X : hostW - centre.X) - 8;
+        double w = Math.Max(radius + 200, Math.Min(radius + Reach, room));
+        double h = Math.Clamp(radius * 2, H, MaxH);
+        Shape(w, h, radius, mirrored);
+        _root.Margin = new Thickness(mirrored ? centre.X - w : centre.X, centre.Y - h / 2, 0, 0);
+    }
+
+    private (double W, double H, double R, bool Mirrored) _shape;
+
+    /// <summary>The card's outline: a rectangle with 2 DIP corners, whose near side is
+    /// cut by the disc it grows from. The disc's centre is on that side, half way down.</summary>
+    private void Shape(double w, double h, double r, bool mirrored)
+    {
+        if (_shape == (w, h, r, mirrored)) return;
+        _shape = (w, h, r, mirrored);
+        _root.Width = w;
+        _root.Height = h;
+        double near = r > 0 ? r + NearPad : FarPad;
+        _rows.Margin = mirrored ? new Thickness(FarPad, 0, near, 0) : new Thickness(near, 0, FarPad, 0);
+
+        Point P(double x, double y) => new(mirrored ? w - x : x, y);
+        var turn = mirrored ? SweepDirection.Counterclockwise : SweepDirection.Clockwise;
+        var back = mirrored ? SweepDirection.Clockwise : SweepDirection.Counterclockwise;
+        var corner = new Size(Corner, Corner);
+        double cut = Math.Max(0, r - Lap), half = h / 2;
+        bool whole = cut <= 0;
+        // Where the disc leaves the card: at its near side when the disc is the
+        // shorter, on its top and bottom edges when it is the taller.
+        double x0 = cut > half ? Math.Sqrt(cut * cut - half * half) : 0;
+        double dy = Math.Min(cut, half);
+        var fig = new PathFigure { IsClosed = true, IsFilled = true, StartPoint = P(whole ? Corner : x0, 0) };
+        fig.Segments.Add(new LineSegment { Point = P(w - Corner, 0) });
+        fig.Segments.Add(new ArcSegment { Point = P(w, Corner), Size = corner, SweepDirection = turn });
+        fig.Segments.Add(new LineSegment { Point = P(w, h - Corner) });
+        fig.Segments.Add(new ArcSegment { Point = P(w - Corner, h), Size = corner, SweepDirection = turn });
+        if (whole)
+        {
+            fig.Segments.Add(new LineSegment { Point = P(Corner, h) });
+            fig.Segments.Add(new ArcSegment { Point = P(0, h - Corner), Size = corner, SweepDirection = turn });
+            fig.Segments.Add(new LineSegment { Point = P(0, Corner) });
+            fig.Segments.Add(new ArcSegment { Point = P(Corner, 0), Size = corner, SweepDirection = turn });
+        }
+        else
+        {
+            fig.Segments.Add(new LineSegment { Point = P(x0, h) });
+            fig.Segments.Add(new LineSegment { Point = P(x0, half + dy) });
+            fig.Segments.Add(new ArcSegment { Point = P(x0, half - dy), Size = new Size(cut, cut), SweepDirection = back });
+        }
+        var geo = new PathGeometry();
+        geo.Figures.Add(fig);
+        _plate.Data = geo;
     }
 
     /// <summary>Pull the readout back in line with the value the host holds —
@@ -238,9 +333,11 @@ public sealed class ValuePopover
     {
         if (_spec == null) return;
         double t = Math.Clamp(_spec.Get(), 0, 1);
-        double w = Math.Max(1, _sliderArea.ActualWidth);
+        double w = Math.Max(KnobR * 2 + 1, _sliderArea.ActualWidth);
+        double at = KnobR + t * (w - KnobR * 2);
         _track.Width = w;
-        _knob.Margin = new Thickness(t * (w - KnobR * 2), 0, 0, 0);
+        _filled.Width = Math.Max(0, at - KnobR);
+        _knob.Margin = new Thickness(at - KnobR, 0, 0, 0);
         BuildTicks(w);
         for (int i = 0; i < _chips.Children.Count; i++)
             if (_chips.Children[i] is Border b && b.Tag is double preset)
@@ -254,30 +351,33 @@ public sealed class ValuePopover
     {
         if (_spec == null) return;
         _caption.Text = _spec.Name.ToUpperInvariant();
-        _tipText.Text = _spec.ToolName;
 
         _chips.Children.Clear();
+        int column = 0;
         foreach (double preset in _spec.Presets)
         {
             double p = preset;
             var text = new TextBlock
             {
                 Text = _spec.Format(p),
-                FontSize = 12,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                FontSize = 11.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             var chip = new Border
             {
                 Child = text,
                 Tag = p,
-                Padding = new Thickness(10, 3, 10, 3),
-                CornerRadius = new CornerRadius(9),
+                MinWidth = 50,
+                Height = 20,
+                Padding = new Thickness(5, 0, 5, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
                 // Transparent, not null: a null background does not hit-test and
                 // the bare chips would be unclickable.
                 Background = new SolidColorBrush(Colors.Transparent),
             };
             chip.PointerPressed += (_, e) => { Commit(p); e.Handled = true; };
+            Grid.SetColumn(chip, Math.Min(column++, _chips.ColumnDefinitions.Count - 1));
             _chips.Children.Add(chip);
         }
         Sync();
@@ -292,27 +392,17 @@ public sealed class ValuePopover
         double mid = _ticks.Height / 2;
         foreach (double p in _spec.Presets)
         {
-            // Darker than the track, not lighter: a tick painted at a LOWER
-            // alpha than the 55% track it crosses is invisible by construction,
-            // which is exactly how it looked on screen.
-            var t = new Rectangle
-            {
-                Width = 2,
-                Height = TickH,
-                RadiusX = 1,
-                RadiusY = 1,
-                Fill = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnSurface, 210)),
-            };
-            Canvas.SetLeft(t, KnobR + p * (w - KnobR * 2) - 1);
+            var t = new Rectangle { Width = 1, Height = TickH, Fill = new SolidColorBrush(_ink) };
+            Canvas.SetLeft(t, KnobR + p * (w - KnobR * 2) - 0.5);
             Canvas.SetTop(t, mid - TickH / 2);
             _ticks.Children.Add(t);
         }
     }
 
-    private void Nudge(ContentControl host, int dir)
+    private void Nudge(Border host, int dir)
     {
-        host.IsTabStop = false;
         host.Background = new SolidColorBrush(Colors.Transparent);
+        host.Padding = new Thickness(dir < 0 ? 3 : 10, 0, dir < 0 ? 10 : 3, 0);
         host.PointerPressed += (_, e) =>
         {
             if (_spec == null) return;
@@ -334,7 +424,7 @@ public sealed class ValuePopover
     // ===================================================================
     private double At(Point p)
     {
-        double w = Math.Max(1, _sliderArea.ActualWidth) - KnobR * 2;
+        double w = Math.Max(1, _sliderArea.ActualWidth - KnobR * 2);
         return Math.Clamp((p.X - KnobR) / w, 0, 1);
     }
 
@@ -369,65 +459,52 @@ public sealed class ValuePopover
     }
 
     // ===================================================================
-    // Theme — every colour from PageTheme, none of them hard-coded
+    // Colour: the dial's centre disc, or the shell's surface
     // ===================================================================
+
+    /// <summary>Take the colours again: the page under the dial changed.</summary>
+    public void Repaint() => Paint();
+
     private void Paint()
     {
-        // §1.7 asks for "Surface at 78% with a blur". The BLUR is the half of
-        // that which cannot be had here: an AcrylicBrush over a Win2D swap chain
-        // samples it a frame late and smears every time the ink moves
-        // underneath. Without a blur, 78% is not translucency - it is the page's
-        // own text reading straight through the card, which is exactly how it
-        // looked on screen and made the numbers unreadable. The card is opaque
-        // until there is a blur to put behind it.
-        //
-        // Opacity is pinned on the way past for the same reason: this element is
-        // parked in whichever surface's layer is up, and a layer that fades
-        // itself in would otherwise multiply straight through the card.
-        _card.Background = new SolidColorBrush(PageTheme.Surface);
-        _card.Opacity = 1;
-        _root.Opacity = 1;
-        _card.BorderThickness = new Thickness(0);
-        _caption.Foreground = new SolidColorBrush(PageTheme.OnSurfaceMuted);
-        _track.Fill = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnSurface, 140));
-        _knob.Fill = new SolidColorBrush(PageTheme.OnSurface);
-
-        // The tooltip is DARK in the reference whatever the page is, so it reads
-        // as a system label rather than as another panel.
-        _tip.Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x1A, 0x1A, 0x1A));
-        _tipText.Foreground = new SolidColorBrush(Color.FromArgb(0xFF, 0xF2, 0xF2, 0xF2));
-
-        var mark = PageTheme.OnSurfaceMuted;
-        _minus.Content = Icons.Mark(Icons.Minus, mark, 16, stroked: true, thickness: 2);
-        _plus.Content = Icons.Mark(Icons.Plus, mark, 16, stroked: true, thickness: 2);
-
-        for (int i = 0; i < _chips.Children.Count; i++)
-            if (_chips.Children[i] is Border b && b.Tag is double preset && _spec != null)
-                PaintChip(b, Math.Abs(preset - Math.Clamp(_spec.Get(), 0, 1)) < 0.005);
+        if (_spec == null) return;
+        if (Ground?.Invoke() is { } page)
+        {
+            var look = DialRing.Ring(page);
+            _plateFill = look.Hub;
+            _ink = look.HubInk;
+        }
+        else
+        {
+            _plateFill = PageTheme.Surface;
+            _ink = PageTheme.OnSurface;
+        }
+        var ink = new SolidColorBrush(_ink);
+        _plate.Fill = new SolidColorBrush(PageTheme.WithAlpha(_plateFill, PlateAlpha));
+        _caption.Foreground = ink;
+        _track.Fill = ink;
+        _filled.Fill = ink;
+        _knob.Stroke = ink;
+        _knob.Fill = new SolidColorBrush(_plateFill);
+        _minus.Child = Mark(_spec, Icons.Minus);
+        _plus.Child = Mark(_spec, Icons.Plus);
         Sync();
     }
 
-    private static void PaintChip(Border chip, bool active)
+    private FrameworkElement Mark(Spec spec, string sign)
     {
-        // §1.7: the active chip is a filled rounded chip in a RAISED surface with
-        // OnSurface text; the others are bare OnSurfaceMuted with no fill at all.
-        //
-        // SurfaceAlt is only 4 L* from Surface - it is the right token for a
-        // heading band on the PAGE, and invisible for a chip sitting ON Surface,
-        // which is how it came out on screen. The raise is taken toward
-        // OnSurface instead, so it reads on a paper, a blue or a kraft ground
-        // alike rather than only on one of them.
-        chip.Background = new SolidColorBrush(active ? Mix(PageTheme.Surface, PageTheme.OnSurface, 0.14) : Colors.Transparent);
-        if (chip.Child is TextBlock t)
-            t.Foreground = new SolidColorBrush(active ? PageTheme.OnSurface : PageTheme.OnSurfaceMuted);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(Icons.Mark(spec.Glyph, _ink, 14, stroked: spec.GlyphStroked, thickness: 2.9));
+        var s = Icons.Mark(sign, _ink, 8, stroked: true, thickness: 3.6);
+        s.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(s);
+        return row;
     }
 
-    private static Color Mix(Color a, Color b, double t)
+    private void PaintChip(Border chip, bool active)
     {
-        t = Math.Clamp(t, 0, 1);
-        return Color.FromArgb(255,
-            (byte)Math.Round(a.R + (b.R - a.R) * t),
-            (byte)Math.Round(a.G + (b.G - a.G) * t),
-            (byte)Math.Round(a.B + (b.B - a.B) * t));
+        chip.Background = new SolidColorBrush(active ? Colors.White : Colors.Transparent);
+        if (chip.Child is TextBlock t)
+            t.Foreground = new SolidColorBrush(active ? Colors.Black : _ink);
     }
 }
