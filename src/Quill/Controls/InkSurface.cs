@@ -10872,29 +10872,21 @@ public sealed class InkSurface : UserControl
         }
     }
 
-    private static readonly System.Text.RegularExpressions.Regex UrlRx = new(
-        @"(?i)\b(?:https?://|www\.)[^\s""]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|gov|io|dev|app|co|me|de|it|tr|uk|fr|ai)(?:/[^\s]*)?\b",
-        System.Text.RegularExpressions.RegexOptions.Compiled);
-
-    // Turns bare URLs into real, Ctrl+Click-able links (#20-batch3).
-    private static bool LinkifyBox(RichEditBox box)
+    // Turns bare URLs into real, Ctrl+Click-able links (#20-batch3). 78.4: TextLinks decides
+    // which; a box nobody changed since it was reached keeps the links it was opened with.
+    private bool LinkifyBox(Guid id, RichEditBox box)
     {
-        bool linked = false;
+        bool changed = true;
         try
         {
-            box.Document.GetText(TextGetOptions.None, out string plain);
-            if (plain.Length < 4) return false;
-            foreach (System.Text.RegularExpressions.Match m in UrlRx.Matches(plain))
+            if (!_textTouched.Contains(id) && _textReached.TryGetValue(id, out string? baseline) && baseline != null)
             {
-                var range = box.Document.GetRange(m.Index, m.Index + m.Length);
-                if (!string.IsNullOrEmpty(range.Link)) continue;
-                string url = m.Value.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-                    ? m.Value : "https://" + m.Value;
-                try { range.Link = "\"" + url + "\""; linked = true; } catch { }
+                box.Document.GetText(TextGetOptions.FormatRtf, out string live);
+                changed = !string.Equals(live, baseline, StringComparison.Ordinal);
             }
         }
         catch { }
-        return linked;
+        return TextLinks.Linkify(box.Document, changed);
     }
 
     private void RaiseTextContentChanged()
@@ -11336,12 +11328,10 @@ public sealed class InkSurface : UserControl
             try
             {
                 var pt = pe.GetCurrentPoint(box).Position;
-                var linkRange = box.Document.GetRangeFromPoint(pt, Microsoft.UI.Text.PointOptions.ClientCoordinates);
-                linkRange.Expand(Microsoft.UI.Text.TextRangeUnit.Link);
-                var link = linkRange.Link;
+                var link = TextLinks.TargetAt(box.Document.GetRangeFromPoint(pt, Microsoft.UI.Text.PointOptions.ClientCoordinates));
                 if (!string.IsNullOrEmpty(link))
                 {
-                    _ = Windows.System.Launcher.LaunchUriAsync(new Uri(link.Trim('"')));
+                    _ = Windows.System.Launcher.LaunchUriAsync(new Uri(link));
                     pe.Handled = true;
                 }
             }
@@ -11477,7 +11467,7 @@ public sealed class InkSurface : UserControl
             dots.Visibility = Visibility.Collapsed;
             rotate.Visibility = Visibility.Collapsed;
             rGrip.Visibility = Visibility.Collapsed;
-            if (LinkifyBox(box)) RaiseTextContentChanged();   // bare URLs become real links on commit (#20-batch3)
+            if (LinkifyBox(t.Id, box)) RaiseTextContentChanged();   // bare URLs become real links on commit (#20-batch3)
             NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
             // release active status once focus has truly left, so the format
             // bar stops lingering (#19-batch3). Format-bar buttons don't steal

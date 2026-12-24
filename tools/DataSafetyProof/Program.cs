@@ -3587,7 +3587,7 @@ Run("pins", () =>
           inkPin.Contains("if (!selFlyoutHooked && box.SelectionFlyout != null)") &&
           inkPin.Contains("if (!ctxFlyoutHooked && box.ContextFlyout != null)") &&
           !inkPin.Contains("bool flyoutHooked = false;") &&
-          inkPin.Contains("if (LinkifyBox(box)) RaiseTextContentChanged();") &&
+          inkPin.Contains("if (LinkifyBox(t.Id, box)) RaiseTextContentChanged();") &&
           inkPin.Contains("NoteBoxChangedSinceReach(t.Id, box, t.Rtf);") &&
           inkPin.Contains("box.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(") &&
           !inkPin.Contains("case Windows.System.VirtualKey.B:"));

@@ -679,10 +679,8 @@ Check("pin F6: all 21 Format Bar and selection-format handlers + PasteTextIntoBo
       SourcePins.PinIn(mainCode, "private async Task PasteTextIntoBoxAsync(RichEditBox? target, ClipboardShape clip, bool plain, System.Numerics.Vector2? newBoxAt = null)",
           "if (madeHere && done != BoxPasteOutcome.Nothing) Surface.NotePastedNewBox(target);",
           "if (done != BoxPasteOutcome.Nothing) ScheduleSave();").Ok &&
-      SourcePins.PinIn(inkCode, "private static bool LinkifyBox(RichEditBox box)",
-          "range.Link =",
-          "linked = true;",
-          "return linked;").Ok &&
+      SourcePins.PinIn(inkCode, "private bool LinkifyBox(Guid id, RichEditBox box)",
+          "return TextLinks.Linkify(box.Document, changed);").Ok &&
       SourcePins.PinIn(inkCode, "private void BuildTextUi(TextElement t)",
           "bool selFlyoutHooked = false;",
           "bool ctxFlyoutHooked = false;",
@@ -691,7 +689,7 @@ Check("pin F6: all 21 Format Bar and selection-format handlers + PasteTextIntoBo
           "box.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(",
           "if (!ctrl || alt) return;",
           "NoteBoxChangedSinceReach(t.Id, box, t.Rtf);",
-          "if (LinkifyBox(box)) RaiseTextContentChanged();",
+          "if (LinkifyBox(t.Id, box)) RaiseTextContentChanged();",
           "NoteBoxChangedSinceReach(t.Id, box, t.Rtf);").Ok &&
       SourcePins.AbsentIn(inkCode, "private void BuildTextUi(TextElement t)", "bool flyoutHooked", "case Windows.System.VirtualKey.B:").Ok,
       missingFormatSched.Count == 0 ? "21/21 format handlers + PasteTextIntoBoxAsync + LinkifyBox/KeyDown/separate flyouts" : "missing: " + string.Join(", ", missingFormatSched));
