@@ -2307,6 +2307,12 @@ public sealed class InkSurface : UserControl
         _canvas.Invalidate();
     }
 
+    /// <summary>78.6: whether the shape under the pointer is painted above
+    /// <paramref name="table"/>, so that a press here belongs to it.</summary>
+    private bool IsUnderAnotherShape(ShapeElement table, Vector2 pos, float tol) =>
+        _page != null && HitShape(pos, tol) is { } over &&
+        TableOps.IsShapeAbove(_page, CurrentDrawPlan(_page), over, table);
+
     /// <summary>
     /// Starts a move/resize on the active shape (handle or body), on a freshly
     /// hit shape, or on the current stroke selection. Returns false if the press
@@ -2317,7 +2323,9 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return false;
         // table dividers first: grab an inner line to resize its column/row (#49)
-        if (_activeShape is { Kind: ShapeKind.Table } tab &&
+        // 78.6: but not through an object lying over the line. The corner dots are drawn over
+        // everything, so a press on one of those is still the table's.
+        if (_activeShape is { Kind: ShapeKind.Table } tab && !IsUnderAnotherShape(tab, pos, tol) &&
             HitTableDivider(tab, pos, Math.Max(tol, 6f / ViewZoom), out int dc, out int dr))
         {
             if (tab.Locked) return true;
@@ -11674,6 +11682,7 @@ public sealed class InkSurface : UserControl
         foreach (var shape in _page.Shapes)
         {
             if (shape.Kind == ShapeKind.Table && !shape.Locked && tapPlan.IsDrawn(shape.LayerKey) &&
+                !IsUnderAnotherShape(shape, pos, 10f / ViewZoom) &&
                 HitTableDivider(shape, pos, Math.Max(12f, 8f / ViewZoom), out int col, out int row))
             {
                 if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;

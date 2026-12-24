@@ -1792,7 +1792,7 @@ public static class TableOps
         UndoRedoManager undo,
         Func<bool>? flushLiveTexts = null)
     {
-        if (page == null || table == null || undo == null || selectedCells == null) return false;
+        if (page == null || table == null || table.Locked || undo == null || selectedCells == null) return false;
         if (selectedCells.Count != 1) return false;
         var cell = selectedCells[0];
         if (cell == null || cell.TableId != table.Id) return false;

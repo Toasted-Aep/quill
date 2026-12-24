@@ -12295,7 +12295,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             menu.Items.Add(new MenuFlyoutSeparator());
             AddItem("Toggle header row", () => Surface.TableToggleHeaderRow(table));
             AddItem("Merge selected cells", () => Surface.TableMergeSelectedCells(table), !table.Locked && TableOps.IsRectangularCellSelection(_curPage, table, selectedCells), lockedTip);
-            AddItem("Split cell", () => Surface.TableSplitSelectedCell(table), selectedCells.Count == 1 && (selectedCells[0].CellColSpan > 1 || selectedCells[0].CellRowSpan > 1));
+            AddItem("Split cell", () => Surface.TableSplitSelectedCell(table), !table.Locked && selectedCells.Count == 1 && (selectedCells[0].CellColSpan > 1 || selectedCells[0].CellRowSpan > 1), lockedTip);
             AddItem("Cell background…", async () =>
             {
                 var picked = await PickColorAsync("Cell background fill", Colors.White);
