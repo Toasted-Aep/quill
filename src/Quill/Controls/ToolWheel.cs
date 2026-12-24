@@ -3405,14 +3405,13 @@ public sealed class ToolWheel
         if (root == null) return 0;
         double rs = 1.0;
         try { rs = root.RasterizationScale; } catch { return 0; }
-        return _penPx = Math.Clamp((int)Math.Round(MarkBox * _scale * rs), 8, 256);
+        return _penPx = Math.Clamp((int)Math.Round(DialPenPreview.Box * _scale * rs), 8, 256);
     }
 
-    /// <summary>A pen's preview as an Image over its cached bitmap: the pen's own engine's mark (a dab for a
-    /// textured pen, a scribble for the others, DialPenPreview), in <paramref name="ink"/>. A repaint that
-    /// changes nothing is one dictionary lookup; the bitmap is drawn again only when something it shows
-    /// changed (the pen's type, size, opacity, sensitivity, pressure curve or colour, the ink, the pixel
-    /// size). Null when it cannot be drawn.</summary>
+    /// <summary>A pen's picture as an Image over its cached bitmap: the pen's own engine's mark
+    /// (DialPenPreview), in <paramref name="ink"/>. A repaint that changes nothing is one dictionary
+    /// lookup; the bitmap is drawn again only when something it shows changed (the pen's type or opacity,
+    /// the ink, the edge, the pixel size). Null when it cannot be drawn.</summary>
     private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot, Color edge)
     {
         int px = PreviewPx();
@@ -3420,7 +3419,12 @@ public sealed class ToolWheel
         var key = DialPenPreview.KeyOf(pen, ink, selected, px, edge);
         var bmp = _penPreviews.Get(key, () => BakePenPreview(pen, ink, selected, px, edge));
         if (bmp == null) return null;
-        var img = _penImage[slot] ??= new Image { Width = MarkBox, Height = MarkBox, Stretch = Stretch.Fill, IsHitTestVisible = false };
+        if (_penImage[slot] is not { } img)
+        {
+            img = _penImage[slot] = new Image { Width = DialPenPreview.Box, Height = DialPenPreview.Box, Stretch = Stretch.Fill, IsHitTestVisible = false };
+            Canvas.SetLeft(img, (MarkBox - DialPenPreview.Box) / 2);
+            Canvas.SetTop(img, (MarkBox - DialPenPreview.Box) / 2);
+        }
         img.Source = bmp;
         return img;
     }
@@ -3433,16 +3437,17 @@ public sealed class ToolWheel
     {
         try
         {
-            var stroke = DialPenPreview.Build(pen, ink, selected, _surface.MaxStrokeWidth);
+            var stroke = DialPenPreview.Build(pen, ink, _surface.MaxStrokeWidth);
             var dev = CanvasDevice.GetSharedDevice();
             using var rt = new CanvasRenderTarget(dev, px, px, 96f);
             using (var ds = rt.CreateDrawingSession())
             {
                 ds.Clear(Colors.Transparent);
-                ds.Transform = Matrix3x2.CreateScale((float)(px / MarkBox));
+                ds.Transform = Matrix3x2.CreateScale((float)(px / DialPenPreview.Box));
                 _surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);
             }
-            var bytes = edge.A > 0 ? Edged(dev, rt, px, edge) : rt.GetPixelBytes();
+            var bytes = rt.GetPixelBytes();
+            DialPenPreview.Finish(bytes, px, selected ? 1 : pen.Opacity, edge);
             var bmp = new WriteableBitmap(px, px);
             using (var st = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
                 st.Write(bytes, 0, bytes.Length);
@@ -3450,35 +3455,6 @@ public sealed class ToolWheel
             return bmp;
         }
         catch { return null; }
-    }
-
-    /// <summary>The baked mark with a hairline of <paramref name="edge"/> round it: the mark's own shape
-    /// grown by about one DIP, with the mark itself cut out of it so that a see-through pen is not
-    /// tinted, and the mark drawn back in.</summary>
-    private static byte[] Edged(CanvasDevice dev, CanvasRenderTarget mark, int px, Color edge)
-    {
-        int grow = 2 * Math.Max(1, (int)Math.Round(px / MarkBox * 0.6)) + 1;
-        using var grown = new Microsoft.Graphics.Canvas.Effects.MorphologyEffect
-        {
-            Source = mark, Mode = Microsoft.Graphics.Canvas.Effects.MorphologyEffectMode.Dilate, Width = grow, Height = grow,
-        };
-        using var tinted = new Microsoft.Graphics.Canvas.Effects.ColorMatrixEffect
-        {
-            Source = grown,
-            ColorMatrix = new Microsoft.Graphics.Canvas.Effects.Matrix5x4
-            {
-                M44 = edge.A / 255f, M51 = edge.R / 255f, M52 = edge.G / 255f, M53 = edge.B / 255f,
-            },
-        };
-        using var rt = new CanvasRenderTarget(dev, px, px, 96f);
-        using (var ds = rt.CreateDrawingSession())
-        {
-            ds.Clear(Colors.Transparent);
-            ds.DrawImage(tinted);
-            ds.DrawImage(mark, 0, 0, mark.Bounds, 1f, CanvasImageInterpolation.NearestNeighbor, CanvasComposite.DestinationOut);
-            ds.DrawImage(mark);
-        }
-        return rt.GetPixelBytes();
     }
 
     /// <summary>A pen's silhouette preview: its silhouette in <paramref name="fg"/>, scaled about

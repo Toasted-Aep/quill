@@ -488,6 +488,21 @@ public static class DialRing
     /// included, without one.</summary>
     public const double EdgeBelow = 20.0;
 
+    /// <summary>On a light page a pen whose channels differ by this much stands off by
+    /// its colour alone, however light it is: yellow needs no edge. On a dark page a
+    /// dark colour does not.</summary>
+    public const int EdgeColourful = 90;
+
+    /// <summary>Whether <paramref name="pen"/> all but matches the page.</summary>
+    public static bool Vanishes(Color ground, Color pen)
+    {
+        var solid = Color.FromArgb(255, pen.R, pen.G, pen.B);
+        double page = PageTheme.Lightness(Face(ground));
+        if (Math.Abs(PageTheme.Lightness(solid) - page) >= EdgeBelow) return false;
+        int colour = Math.Max(pen.R, Math.Max(pen.G, pen.B)) - Math.Min(pen.R, Math.Min(pen.G, pen.B));
+        return page < 50 || colour < EdgeColourful;
+    }
+
     /// <summary>The edge's strength: the page's ink at this alpha.</summary>
     public const byte PreviewEdgeAlpha = 150;
 
@@ -495,10 +510,7 @@ public static class DialRing
     /// the raised slice in that colour: transparent for every pen that stands off the
     /// page by itself.</summary>
     public static Color PreviewEdge(Color ground, Color pen)
-    {
-        double off = Math.Abs(PageTheme.Lightness(Color.FromArgb(255, pen.R, pen.G, pen.B)) - PageTheme.Lightness(Face(ground)));
-        return EdgeOn && off < EdgeBelow ? PageTheme.WithAlpha(BestInk(Face(ground)), PreviewEdgeAlpha) : Color.FromArgb(0, 0, 0, 0);
-    }
+        => EdgeOn && Vanishes(ground, pen) ? PageTheme.WithAlpha(BestInk(Face(ground)), PreviewEdgeAlpha) : Color.FromArgb(0, 0, 0, 0);
 
     /// <summary>The size feel of a pen's SILHOUETTE preview - the fallback drawn only when the pen's own
     /// engine cannot render the mark offscreen (<see cref="DialPenPreview"/> is the real preview): its mark's

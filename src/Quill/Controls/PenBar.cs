@@ -823,7 +823,7 @@ public sealed class PenBar
     {
         try
         {
-            var stroke = DialPenPreview.Build(pen, ink, full, _surface.MaxStrokeWidth);
+            var stroke = DialPenPreview.Build(pen, ink, _surface.MaxStrokeWidth);
             var dev = CanvasDevice.GetSharedDevice();
             using var rt = new CanvasRenderTarget(dev, px, px, 96f);
             using (var ds = rt.CreateDrawingSession())
@@ -833,6 +833,7 @@ public sealed class PenBar
                 _surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);
             }
             var bytes = rt.GetPixelBytes();
+            DialPenPreview.Finish(bytes, px, full ? 1 : pen.Opacity, default);
             var bmp = new WriteableBitmap(px, px);
             using (var st = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
                 st.Write(bytes, 0, bytes.Length);
