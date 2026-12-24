@@ -27,10 +27,12 @@
 
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="AppPens.cs" />
     <Compile Include="Shim.cs" />
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\PenSeeding.cs" Link="PenSeeding.cs" />
+    <Compile Include="..\..\src\Quill\Models\PenGroups.cs" Link="PenGroups.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Models\ElementClone.cs" Link="ElementClone.cs" />
     <Compile Include="..\..\src\Quill\Models\StrokeFragmenter.cs" Link="StrokeFragmenter.cs" />
@@ -39,6 +41,9 @@
     <Compile Include="..\..\src\Quill\Controls\LegacyStrokeRenderer.cs" Link="LegacyStrokeRenderer.cs" />
     <Compile Include="..\..\src\Quill\Controls\PaperTooth.cs" Link="PaperTooth.cs" />
     <Compile Include="..\..\src\Quill\Controls\PenLooks.cs" Link="PenLooks.cs" />
+    <Compile Include="..\..\src\Quill\Controls\AppPenLooks.cs" Link="AppPenLooks.cs" />
+    <Compile Include="..\..\src\Quill\Controls\ShapePens.cs" Link="ShapePens.cs" />
+    <Compile Include="..\..\src\Quill\Models\StrokeDynamics.cs" Link="StrokeDynamics.cs" />
     <Compile Include="..\..\src\Quill\Controls\GrainField.cs" Link="GrainField.cs" />
     <Compile Include="..\..\src\Quill\Controls\StampAtlas.cs" Link="StampAtlas.cs" />
     <Compile Include="..\..\src\Quill\Controls\StampRenderer.cs" Link="StampRenderer.cs" />

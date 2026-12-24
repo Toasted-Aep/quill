@@ -111,8 +111,8 @@ var allKeys = rawEntriesByLang.Values
     .Distinct(StringComparer.Ordinal)
     .ToList();
 
-Check("Union of all .resw keys is 189 keys",
-      allKeys.Count == 189,
+Check("Union of all .resw keys is 208 keys",
+      allKeys.Count == 208,
       $"allKeys.Count={allKeys.Count}");
 
 foreach (var (tag, _) in Loc.Languages)
@@ -160,17 +160,17 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 189 keys",
-      trMap.Count == 189 && itMap.Count == 189 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 208 keys",
+      trMap.Count == 208 && itMap.Count == 208 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
-Check("All 189 en-US keys are present in tr/Resources.resw (0 missing)",
-      enMap.Count == 189 && trMap.Count == 189 && missingInTr.Count == 0,
+Check("All 208 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 208 && trMap.Count == 208 && missingInTr.Count == 0,
       $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
-Check("All 189 en-US keys are present in it/Resources.resw (0 missing)",
-      enMap.Count == 189 && itMap.Count == 189 && missingInIt.Count == 0,
+Check("All 208 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 208 && itMap.Count == 208 && missingInIt.Count == 0,
       $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
 Check("tr/Resources.resw keys follow the exact same ordering as en-US",
@@ -273,9 +273,9 @@ Check("[it] 5 Italian review wording decisions (2026-11-11) are pinned exactly",
 // ---------------------------------------------------------------------------
 var expectedListHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 {
-    ["en-US"] = "b2cee36388b7022242fb408a1588d369026f9d89223705d605967f8005e47f5e",
-    ["tr"] = "ea7aa24898995bdc4da334627ebaa2e34ef5d0fd3a20a8eac8506e691386f5b2",
-    ["it"] = "16042a486d389646c8acf7169f09bcfa21b1f0af47861218e63afe36612fa025"
+    ["en-US"] = "2861b8a1cbb90ec83bbc76c47514bcc0780ccc018dc88428d9a209a436b436e6",
+    ["tr"] = "391fc0d3263bb91b08b00da981a019acab315550eed0098e301c22e0baf931b0",
+    ["it"] = "8b33a4aa636ee56bfb2cd557c061a5e111af91584439008a8fa45e5f8dd87184"
 };
 
 static Dictionary<string, string> ParseBaseline(string text) =>
@@ -321,11 +321,11 @@ foreach (var (tag, _) in Loc.Languages)
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (189), tr (189), and it (189)",
+Check("Loc._tables loaded en-US (208), tr (208), and it (208)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 189 &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 189 &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 189,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 208 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 208 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 208,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -416,7 +416,7 @@ Check("All strings across all languages have balanced braces",
 Check("All parameterized keys use contiguous 0-based placeholder indices (0..N-1)",
       nonContiguousCount == 0 && parameterizedKeys.Count == 13,
       $"nonContiguous={nonContiguousCount}, parameterizedKeys={parameterizedKeys.Count}");
-Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 189 keys",
+Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 208 keys",
       mismatchCount == 0,
       $"checked {allKeys.Count} keys across {Loc.Languages.Length} languages");
 
@@ -809,6 +809,25 @@ Pen.Airbrush=Airbrush
 Pen.Marker1=Marker 1
 Pen.Marker2=Marker 2
 Pen.Marker3=Marker 3
+Pen.SpeedPen=Speed Pen
+Pen.FlowPen=Flow Pen
+Pen.DipPen=Dip Pen
+Pen.Dotted=Dotted
+Pen.Dashed=Dashed
+Pen.Pencil1=Pencil 1
+Pen.Pencil2=Pencil 2
+Pen.GraphiteStick=Graphite Stick
+Pen.Chalk=Chalk
+Pen.OilPastel=Oil Pastel
+Pen.DryBrush=Dry Brush
+Pen.Spatter=Spatter
+Pen.Hatch=Hatch
+Pen.Halftone=Halftone
+PenGroup.Writing=Writing
+PenGroup.Markers=Markers
+PenGroup.Lines=Lines and patterns
+PenGroup.Pencils=Pencils and chalk
+PenGroup.Paint=Paint
 Settings.PenQuality.Header=Pen texture quality
 Settings.PenQuality.Desc=Fast keeps drawing smooth on busy pages; High adds finer grain.
 PenQuality.Fast=Fast
@@ -1001,6 +1020,25 @@ Pen.Airbrush=Püskürtme
 Pen.Marker1=Markör 1
 Pen.Marker2=Markör 2
 Pen.Marker3=Markör 3
+Pen.SpeedPen=Hız Kalemi
+Pen.FlowPen=Akış Kalemi
+Pen.DipPen=Divit
+Pen.Dotted=Noktalı
+Pen.Dashed=Kesikli
+Pen.Pencil1=Kurşun Kalem 1
+Pen.Pencil2=Kurşun Kalem 2
+Pen.GraphiteStick=Grafit Çubuk
+Pen.Chalk=Tebeşir
+Pen.OilPastel=Yağlı Pastel
+Pen.DryBrush=Kuru Fırça
+Pen.Spatter=Sıçratma
+Pen.Hatch=Tarama
+Pen.Halftone=Yarım Ton
+PenGroup.Writing=Yazı
+PenGroup.Markers=Markörler
+PenGroup.Lines=Çizgiler ve desenler
+PenGroup.Pencils=Kurşun kalem ve tebeşir
+PenGroup.Paint=Boya
 Settings.PenQuality.Header=Kalem doku kalitesi
 Settings.PenQuality.Desc=Hızlı, yoğun sayfalarda çizimi akıcı tutar; Yüksek daha ince doku ekler.
 PenQuality.Fast=Hızlı
@@ -1193,6 +1231,25 @@ Pen.Airbrush=Aerografo
 Pen.Marker1=Pennarello 1
 Pen.Marker2=Pennarello 2
 Pen.Marker3=Pennarello 3
+Pen.SpeedPen=Penna veloce
+Pen.FlowPen=Penna fluida
+Pen.DipPen=Pennino
+Pen.Dotted=Punteggiata
+Pen.Dashed=Tratteggiata
+Pen.Pencil1=Matita 1
+Pen.Pencil2=Matita 2
+Pen.GraphiteStick=Barretta di grafite
+Pen.Chalk=Gesso
+Pen.OilPastel=Pastello a olio
+Pen.DryBrush=Pennello asciutto
+Pen.Spatter=Schizzi
+Pen.Hatch=Tratteggio
+Pen.Halftone=Retino
+PenGroup.Writing=Scrittura
+PenGroup.Markers=Pennarelli
+PenGroup.Lines=Linee e motivi
+PenGroup.Pencils=Matite e gessi
+PenGroup.Paint=Pittura
 Settings.PenQuality.Header=Qualità trama penne
 Settings.PenQuality.Desc=Veloce mantiene il tratto fluido sulle pagine dense; Alta aggiunge una grana più fine.
 PenQuality.Fast=Veloce

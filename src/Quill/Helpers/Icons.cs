@@ -781,10 +781,13 @@ public static class Icons
     public static string PenStroke(Models.PenType pen) => pen switch
     {
         Models.PenType.Fountain or Models.PenType.Brush or Models.PenType.Watercolor
-            or Models.PenType.Airbrush => StrokeTaper,
+            or Models.PenType.Airbrush or Models.PenType.DipPen or Models.PenType.SpeedPen or Models.PenType.FlowPen
+            or Models.PenType.DryBrush => StrokeTaper,
         Models.PenType.Marker or Models.PenType.Marker1 or Models.PenType.Marker2 or Models.PenType.Marker3
             or Models.PenType.FeltTip or Models.PenType.Calligraphy or Models.PenType.Highlighter => StrokeChisel,
-        Models.PenType.Pencil or Models.PenType.Crayon or Models.PenType.Charcoal => StrokeGrain,
+        Models.PenType.Pencil or Models.PenType.Crayon or Models.PenType.Charcoal
+            or Models.PenType.Pencil1 or Models.PenType.Pencil2 or Models.PenType.GraphiteStick or Models.PenType.Chalk
+            or Models.PenType.OilPastel or Models.PenType.Spatter => StrokeGrain,
         _ => StrokeRound,
     };
     /// Close, for the bare canvas panes. Stroked, because the mark IS two lines.

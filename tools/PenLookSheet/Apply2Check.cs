@@ -178,13 +178,13 @@ internal static class Apply2Check
 
     static PenLook Look(PenType pen, string letter) => Variants2.For(pen).First(v => v.Letter == letter).Look!;
 
-    static string Numbers(PenLook look)
+    internal static string Numbers(PenLook look)
     {
         var o = JsonNode.Parse(JsonSerializer.Serialize(look, look.GetType(), Json))!.AsObject();
         o.Remove("Name"); o.Remove("Pen"); o.Remove("ForPen");
         // The sheet was drawn at Normal: the numbers for each quality are compared at Normal only, and
         // section 4 holds Fast and High to Normal's strength.
-        foreach (var k in new[] { "Chunks", "Crumbs", "ChunkComp", "CrumbComp", "Dabs", "Bristles", "BodyComp", "BristleComp" })
+        foreach (var k in new[] { "Chunks", "Crumbs", "ChunkComp", "CrumbComp", "Dabs", "Bristles", "BodyComp", "BristleComp", "Flakes", "AlphaComp" })
             if (o[k] is JsonArray { Count: 3 } arr) o[k] = arr[1]!.DeepClone();
         return string.Join(",", o.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => k.Key + "=" + (k.Value?.ToJsonString() ?? "null")));
     }
@@ -222,7 +222,7 @@ internal static class Apply2Check
         else ds.FillGeometry(geo, c);
     }
 
-    static byte[] Wet(CanvasDevice device, Color page, float zoom, PenStroke s)
+    internal static byte[] Wet(CanvasDevice device, Color page, float zoom, PenStroke s)
     {
         using var wet = new WetStampBuffer();
         using var rt = new CanvasRenderTarget(device, (int)(420 * zoom), (int)(360 * zoom), 96f);
@@ -238,7 +238,7 @@ internal static class Apply2Check
         return rt.GetPixelBytes();
     }
 
-    static byte[] Render(CanvasDevice device, Color page, float zoom, Action<CanvasDrawingSession> draw)
+    internal static byte[] Render(CanvasDevice device, Color page, float zoom, Action<CanvasDrawingSession> draw)
     {
         using var rt = new CanvasRenderTarget(device, (int)(420 * zoom), (int)(360 * zoom), 96f);
         using (var ds = rt.CreateDrawingSession())
@@ -250,7 +250,7 @@ internal static class Apply2Check
         return rt.GetPixelBytes();
     }
 
-    static void Compare(byte[] a, byte[] b, out double meanPct, out int max, out int over8, bool inkOnly = false, Color page = default)
+    internal static void Compare(byte[] a, byte[] b, out double meanPct, out int max, out int over8, bool inkOnly = false, Color page = default)
     {
         long sum = 0; int n = 0; max = 0; over8 = 0;
         for (int i = 0; i < a.Length; i += 4)
@@ -267,7 +267,7 @@ internal static class Apply2Check
             Math.Abs(p[i] - c.B) <= 2 && Math.Abs(p[i + 1] - c.G) <= 2 && Math.Abs(p[i + 2] - c.R) <= 2;
     }
 
-    static (double Ratio, double IoU) Strength(byte[] normal, byte[] other, bool dark)
+    internal static (double Ratio, double IoU) Strength(byte[] normal, byte[] other, bool dark)
     {
         double sa = 0, sb = 0; int inter = 0, union = 0;
         for (int i = 0; i < normal.Length; i += 4)
@@ -381,7 +381,7 @@ internal static class Apply2Check
         }
     }
 
-    static Color Hex(string hex)
+    internal static Color Hex(string hex)
     {
         hex = hex.TrimStart('#');
         return Color.FromArgb(255, Convert.ToByte(hex[..2], 16), Convert.ToByte(hex.Substring(2, 2), 16), Convert.ToByte(hex.Substring(4, 2), 16));
