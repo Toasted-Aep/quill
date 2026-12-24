@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Record on a page that already has a recording CONTINUES it (CONCEPTS-REF 77, TODO 12.20).
+  <!-- Record on a page that already has a recording CONTINUES it (CONCEPTS-REF 77, TODO 12.22).
        Headless, over the real sources: the page's list of parts, the take machine with a faked microphone,
        the load, the save, the sync merge, the real player (muted) and the joiner, on sound made here.
        Every file lives under %TEMP%; QUILL_DATA_FOLDER is set by the program itself before the store is used.
