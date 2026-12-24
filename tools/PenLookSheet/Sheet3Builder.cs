@@ -524,7 +524,7 @@ internal static class Variants3
             case PenType.OilPastel:
             {
                 var l = (CrayonLook)a;
-                return Three("Creamy: solid when pressed, small bare specks when light",
+                return Three("Creamy: solid when pressed, specks when light",
                     "Streaky: ridges run along the stroke", l with { Name = "B", ChunkShape = 3, ChunkScaleDiv = 15f, ChunkRBase = 0.34f, ChunkRSpan = 0.40f, ChunkYScale = 0.42f, RotFollow = 1f, RotJitter = 0.18f, CoreFillAlpha = 0.10f },
                     "Rough: broken cover, more paper", l with { Name = "C", CoreFillAlpha = 0.06f, EdgeWobble = 0.28f,
                         Grain = l.Grain! with { TexelWorld = 0.78f, Lo = new[] { 0.50f, 0.30f, 0.08f }, Hi = new[] { 0.64f, 0.44f, 0.20f }, Floor = 0.03f } });
