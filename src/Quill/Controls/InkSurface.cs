@@ -8935,6 +8935,10 @@ public sealed class InkSurface : UserControl
             if (probe.X >= l && probe.X <= l + w && probe.Y >= tp && probe.Y <= tp + h)
             {
                 ui.Box.Focus(FocusState.Pointer);
+                // 78.1: this box becomes the one the format bar edits whether or not the focus
+                // took, so it is reached HERE. Leaving that to GotFocus meant a box whose focus
+                // failed had no baseline, and FlushTexts passes over a box nothing has reached.
+                NoteTextReached(id, ui.Box);
                 ActiveTextBox = ui.Box;
                 ActiveTextChanged?.Invoke(ui.Box);
                 // caret lands at the TAP, not at position 0 (B4) — matters most
