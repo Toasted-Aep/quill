@@ -294,6 +294,17 @@ public static class StampRenderer
         bool singleBandPreview)
     {
         var resolvedLook = look != null && look.Pen == s.Pen ? look : PenLooks.Default(s.Pen);
+        if (layerMul is > 0f and < 0.999f && resolvedLook is not MarkerLook && s.Points.Count > 0)
+        {
+            // 74.6: a layer's opacity belongs to the finished stroke, as the cached bitmap is blitted with it.
+            // Handed to every stamp, the overlapping stamps would add up to almost full strength again.
+            s.GetBounds(out float lx0, out float ly0, out float lx1, out float ly1);
+            float layerPad = BakePadFor(s, resolvedLook);
+            using var faded = ds.CreateLayer(Math.Clamp(layerMul, 0f, 1f),
+                new Rect(lx0 + offset.X - layerPad, ly0 + offset.Y - layerPad,
+                         Math.Max(2f, lx1 - lx0 + layerPad * 2f), Math.Max(2f, ly1 - ly0 + layerPad * 2f)));
+            return DrawDirectInternal(ds, rc, s, offset, pointLimit, color, 1f, quality, look, singleBandPreview);
+        }
         if (resolvedLook is MarkerLook markerLook)
         {
             // The quick preview of a page being panned leaves the soft edge out: one blur per stroke is

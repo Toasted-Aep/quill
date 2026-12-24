@@ -19904,6 +19904,7 @@ Everything pasted lands on the chosen layer, a table's cells with their table (1
 - Text boxes stack among themselves in layer order (`PageLayers.TextsInPaintOrder`), as the gallery card already had them. They stay above all ink (58.2). `MoveLayerAction.TouchesText` is therefore true.
 - **Vector PDF, SVG and HTML** (TODO 8.9): `BuildVectorPageAsync` walks the `DrawPlan`. Hidden layers are left out of the file and of its bounds, layer opacity is applied to paths, pictures and text, and layer order wins across element types. A page with one layer at 100% takes the path it always took. On other pages a picture goes in among the ink with its alpha instead of under everything.
 - **PDF opacity:** each opacity gets its own graphics state (`/GA500` is 50%). Until now every path under 99% was written as the highlighter's 35%, which nothing noticed because only 100% and 35% existed.
+- **Stamped pens on a faded layer** (found when 73 and 74 were joined): the exporters and the first frame of a page handed the layer's opacity to every stamp, and overlapping stamps added up to almost full strength again. `StampRenderer.DrawDirect` now fades the finished stroke once, as the cached bitmap already did. `PenEngineProof` compares page, quick preview and export at 40%.
 - **Markdown** writes no hidden layer's text boxes.
 - **Left as they are:** the AI features and the page's recognised handwriting still read hidden layers; copying a selection as a picture ignores the opacity of a text box's layer; a page's flattened oil paint stays below all layers.
 
