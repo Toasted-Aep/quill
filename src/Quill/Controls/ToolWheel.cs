@@ -357,7 +357,7 @@ public sealed class ToolWheel
     /// <summary>Where the ring's top edge sits below the host's top edge with no
     /// inset applied. ChromeBars converts its measured bar height into a
     /// <see cref="TopInset"/> against this, rather than hard-coding the dock.</summary>
-    public static double RestingRimTop => Half + 10 - RingOut;
+    public static double RestingRimTop => Half + DialSize.DockPad - RingOut;
 
     public double TopInset
     {
@@ -370,6 +370,33 @@ public sealed class ToolWheel
         }
     }
     private double _topInset;
+
+    /// <summary>§76.4: how far below its top-left dock the dial stands while columns are
+    /// open above it. Set by the bars before every reflow; the dock itself, and what the
+    /// library says, do not change.</summary>
+    public double ColumnDrop
+    {
+        get => _drop;
+        set
+        {
+            if (_dragging || Math.Abs(_drop - value) < 0.5) return;
+            _drop = value;
+            if (_on) Place();
+        }
+    }
+    private double _drop;
+
+    /// <summary>The dial's centre, radius and lowest centre while it is docked top left and
+    /// on screen, for <see cref="PanelPlacement.DialDrop"/>; null anywhere else.</summary>
+    public (double RestY, double Rim, double LowestY)? TopLeftSeat
+    {
+        get
+        {
+            if (!_on || IsFreePlacement() || CurrentAnchor != DialAnchor.TopLeft) return null;
+            double rim = DialReach.Rim(PopOut, _scale);
+            return (AnchorPoint(DialAnchor.TopLeft).Y - _drop, rim, _host.ActualHeight - rim - PanelPlacement.DialMargin);
+        }
+    }
 
     private readonly Grid _host;
     private readonly InkSurface _surface;
@@ -948,6 +975,7 @@ public sealed class ToolWheel
         // §59.2: the arithmetic moved, unchanged, into the pure PanelPlacement so
         // tools/PlacementProof puts the dial where the app does.
         var (cx, cy) = PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);
+        if (a == DialAnchor.TopLeft) cy += _drop;
         return new Point(cx, cy);
     }
 
@@ -1018,6 +1046,8 @@ public sealed class ToolWheel
     /// (clamped inside the host's safe area).</summary>
     private void SetDialPosition(Point droppedCentre)
     {
+        // §76.4: put back where it stands under the columns, it is still docked there.
+        if (_drop > 0 && Dist(droppedCentre, AnchorPoint(DialAnchor.TopLeft)) <= DialDrag.SnapDistance) { SetAnchor(DialAnchor.TopLeft); return; }
         var (snapped, _, _, relX, relY) = DialDrag.ResolveDrop(
             droppedCentre.X, droppedCentre.Y,
             _host.ActualWidth, _host.ActualHeight,

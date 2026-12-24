@@ -379,7 +379,11 @@ internal static class Controls74
             "_layerRename = null;", "if (!keep) r.Cancel();",
             "else r.Finish(pageGone ? null : action => _h.Surface().ApplyLayerAction(r.Page, action));", "_h.PageOps().Save();");
         Pin("the panel is not rebuilt under a hand, a drag or a name", bars, "private void RefreshLayersPane()",
+            "if (_paneWindow != null) { _layersStale = true; return; }",
             "if (_layerRename != null || _layerDrag != null || _layersPressed) { _layersStale = true; return; }", "_layersPane.RefreshIfOpen();");
+        Pin("a small window of a column rebuilds what it held back when it closes", bars,
+            "private void OpenPaneWindow(FrameworkElement from, string title, Func<FrameworkElement> body)",
+            "EndLayerEdits();", "window.Closed +=", "_paneWindow = null;", "RebuildOpenPanel();");
         Pin("closing the pane ends the edit", bars,
             "private CanvasPane MakePane(string id, string title, Func<FrameworkElement> build, PanelLayout.Anchor home, int order, double width)",
             "pane.StateChanged = () => { EndLayerEdits();");
@@ -388,7 +392,7 @@ internal static class Controls74
             "_h.Surface().SetActiveLayer(page, key);", "PageWrites.SetLayerHidden(page, key, !on);",
             "PageWrites.SetLayerOpacity(page, key,", "StartLayerRename(page, key)", "RunLayerEdit(page, LayerEdits.Delete(page, key)");
         Pin("a drop does nothing when the layers changed under the hand", bars,
-            "private FrameworkElement LayerHandle(NotePage page, int key, Border row, StackPanel rows, Color ink)",
-            "!d.Changed(LayerKeys(page));", "if (same) RunLayerEdit(page, LayerEdits.Move(page, key, LayerDrag.IndexOfRow(rows.Children.Count, target)));");
+            "private void LayerHandle(NotePage page, int key, Border row, StackPanel rows, FrameworkElement handle, Action tap)",
+            "!d.Changed(LayerKeys(page));", "if (!d.Travelled) { tap(); return; }", "if (same) RunLayerEdit(page, LayerEdits.Move(page, key, LayerDrag.IndexOfRow(rows.Children.Count, target)));");
     }
 }

@@ -319,8 +319,10 @@ Console.WriteLine("== 4b. THE LIVE SIZES (D1) AND THE CHROME CLEARANCE (B2b) =="
     }
     // B2b: with the chrome bars up the top clears their cluster (it ends 52 DIP down) with 8 DIP of air; the pens scroll inside what is left
     var cb = Src("src", "Quill", "Controls", "ChromeBars.cs");
-    var dm = Regex.Match(cb, @"const double DialRimTop = ([\d.]+);");
-    Check(dm.Success && double.Parse(dm.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) == 52, "ChromeBars.Metrics.DialRimTop is the 52 DIP the cluster ends at");
+    // 76.4: the dial has a resting place of its own now (67), so the row's lower edge is its own constant
+    Check(cb.Contains("public const double IconPitch = 42;") && cb.Contains("public const double RowTop = 31 - IconPitch / 2;")
+          && cb.Contains("public const double RowBottom = RowTop + IconPitch;") && cb.Contains("_h.Bar.TopInset = Metrics.RowBottom;"),
+          "ChromeBars.Metrics.RowBottom is the 52 DIP the cluster ends at, and the pen bar starts there");
     Check(TopGapOf(true) >= 52 + 8 && TopGapOf(true) == 60 && TopGapOf(false) == 24 && PenTrayModel.BottomGap == 24, "the tray's top clears the chrome cluster (52 + 8 = 60 DIP) when it is up, 24 otherwise; the bottom keeps 24");
     foreach (var (n, touch, canvas) in new[] { (20, false, 867.0), (20, true, 855.0), (12, true, 855.0), (12, false, 867.0) })
     {

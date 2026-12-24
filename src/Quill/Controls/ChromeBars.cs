@@ -105,8 +105,11 @@ public sealed class ChromeBars
         /// <summary>Active-menu indicator: TWO SEPARATE underlines, one centred
         /// under each active toggle — never one bar spanning the group.</summary>
         public const double UnderlineW = 40, UnderlineH = 2;
-        /// <summary>Top of the wheel, 52 DIP below the title bar (§1.4).</summary>
-        public const double DialRimTop = 52;
+        /// <summary>Top of the dial's ring: Concepts' own, measured 24 Dec 2026 (§76.4).
+        /// It was 52, level with the row's lower edge.</summary>
+        public const double DialRimTop = 67;
+        /// <summary>The row's lower edge, where the pen bar starts.</summary>
+        public const double RowBottom = RowTop + IconPitch;
 
         public const double TitleMaxWidth = 190, TitleMinWidth = 48;
         /// <summary>The page name's size: Concepts' own, measured.</summary>
@@ -436,6 +439,7 @@ public sealed class ChromeBars
         // Both clusters are OBSTACLES, never movable: their positions are the
         // measured reference (31 DIP margins, 31 DIP row centre) and the whole
         // point of the panels moving is that these stay put (K.21).
+        _layout.BeforeReflow = SeatDial;
         _layout.Register("chrome-left", _left);
         _layout.Register("chrome-right", _right);
 
@@ -505,6 +509,7 @@ public sealed class ChromeBars
             _precisionPane?.Hide();
             _commentsPane?.Hide();
             _objects?.Hide();
+            SeatDial();
             OwnedKeysChanged?.Invoke(None);
             return;
         }
@@ -528,6 +533,7 @@ public sealed class ChromeBars
         _measure?.Rebuild();
         // The panes capture their ink at build time too.
         EndLayerEdits();
+        _paneWindow?.Hide();
         foreach (var p in new[] { _layersPane, _precisionPane, _commentsPane })
         {
             p?.Repaint();
@@ -616,13 +622,13 @@ public sealed class ChromeBars
     private void PushInset()
     {
         if (!_on) return;
-        // Measured: the wheel's rim starts 52 DIP below the title bar (§1.4).
+        // Measured: where Concepts' ring starts (§76.4).
         // Expressed as an inset off the wheel's own resting dock so this class
         // never hard-codes the wheel's padding.
         try { _h.Wheel.TopInset = Math.Max(0, Metrics.DialRimTop - ToolWheel.RestingRimTop); } catch { }
         // The bar docks from its own top edge rather than from a rim, so it takes
         // the measured offset directly.
-        try { if (_h.Bar != null) _h.Bar.TopInset = Metrics.DialRimTop; } catch { }
+        try { if (_h.Bar != null) _h.Bar.TopInset = Metrics.RowBottom; } catch { }
     }
 
     // =====================================================================
@@ -1081,15 +1087,16 @@ public sealed class ChromeBars
     }
 
     // =====================================================================
-    // The four bare canvas panes (V3 K.19 / K.20). Layers and Precision go
-    // BOTTOM-LEFT as the user asked; Objects and Comments join them in the same
-    // corner and the solver tiles them upwards from there.
+    // The canvas panes (V3 K.19 / K.20). §76.4: Layers and Precision are bare
+    // columns under the row, top left, as in Concepts: no plate round them, each
+    // line on its own patch of the page's colour. Comments, which Concepts does
+    // not have, keeps its plate and its corner.
     // =====================================================================
     private CanvasPane Layers => _layersPane ??= MakePane(
-        "Layers", "Layers", BuildLayersPanel, PanelLayout.Anchor.BottomLeft, order: 20, width: 320);
+        "Layers", "Layers", BuildLayersPanel, PanelLayout.Anchor.TopLeft, order: 20, width: 266).Bare(Icons.Layers);
 
     private CanvasPane Precision => _precisionPane ??= MakePane(
-        "Precision", "Precision", BuildPrecisionPanel, PanelLayout.Anchor.BottomLeft, order: 21, width: 340);
+        "Precision", "Precision", BuildPrecisionPanel, PanelLayout.Anchor.TopLeft, order: 21, width: 300).Bare(Icons.Precision);
 
     private CanvasPane Comments => _commentsPane ??= MakePane(
         "Comments", "Comments", BuildCommentsPanel, PanelLayout.Anchor.BottomLeft, order: 23, width: 320);
@@ -1150,10 +1157,29 @@ public sealed class ChromeBars
         // §59.2: a pane scrolls inside itself, so it may open shorter rather than
         // under the dial.
         _layout.AllowShrink(id, pane.NaturalHeight, pane.FitHeight, PaneMinHeight);
+        if (id == "Precision") _layout.Stack(id, "Layers");
         // The underline under the toggle is the only feedback the bar gives, so
         // it has to follow the pane rather than the click.
-        pane.StateChanged = () => { EndLayerEdits(); try { Build(); } catch { } };
+        pane.StateChanged = () => { EndLayerEdits(); _paneWindow?.Hide(); try { Build(); } catch { } };
         return pane;
+    }
+
+    /// <summary>§76.4: a dial docked top left stands under the open columns, as in
+    /// Concepts, when the window is tall enough for both. Asked before every reflow, so
+    /// it follows a column that grows, closes or is dragged away; anywhere else the dial
+    /// stays where it is and the columns keep clear of it (59.2).</summary>
+    private void SeatDial()
+    {
+        double drop = 0;
+        if (_on && _h.Wheel.TopLeftSeat is { } seat && !_layout.IsUp("notebooks"))
+        {
+            var columns = new List<double>();
+            foreach (var id in new[] { "Layers", "Precision" })
+                if (_layout.HeightAtHome(id) is { } h) columns.Add(h);
+            double top = _left.Margin.Top + _left.ActualHeight + PanelPlacement.Gap;
+            drop = PanelPlacement.DialDrop(columns, top, seat.RestY, seat.Rim, seat.LowestY);
+        }
+        _h.Wheel.ColumnDrop = drop;
     }
 
     /// <summary>Opens (or closes) the Comments pane. This is what the radial
@@ -1541,12 +1567,16 @@ public sealed class ChromeBars
     /// button under it before its click, or the slider being dragged.</summary>
     private bool _layersPressed;
     private bool _layersStale;
+    /// <summary>§76.4: the chosen layer whose opacity, rename and delete are showing.</summary>
+    private (Guid Page, int Key)? _layerOpen;
+    private readonly LayerPictures _layerPictures = new();
 
     /// <summary>Rebuilds the open Layers pane, or notes that it has to be once the
     /// hand is off it.</summary>
     private void RefreshLayersPane()
     {
         if (_layersPane?.IsOpen != true) return;
+        if (_paneWindow != null) { _layersStale = true; return; }   // its button is in here
         if (_layerRename != null || _layerDrag != null || _layersPressed) { _layersStale = true; return; }
         bool focused = HasFocusWithin(_layersBody);
         _layersPane.RefreshIfOpen();
@@ -1599,7 +1629,7 @@ public sealed class ChromeBars
     {
         var page = _h.PageOps().Page();
         // No Heading("Layers") here: CanvasPane already draws the pane's title.
-        var panel = new StackPanel { Spacing = 4 };  // width: ChromeBars.MakePane (§59.12)
+        var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };  // width: ChromeBars.MakePane (§59.12)
         _layersBody = panel;
         _layerFocus = null;
         _layersPressed = _layersStale = false;
@@ -1630,13 +1660,16 @@ public sealed class ChromeBars
             if (at.X < 0 || at.Y < 0 || at.X >= panel.ActualWidth || at.Y >= panel.ActualHeight) Up(s, e);
         };
 
-        panel.Children.Add(LayerButton(Icons.LayerAdd, 2.5, Loc.T("Layers.Add"), () =>
+        // The tooltip says what the caption under this button used to.
+        var newLayer = LayerButton(Icons.LayerAdd, 2.5, Loc.T("Layers.Add"), () =>
         {
             var add = (AddLayerAction)LayerEdits.Add(page);
             RunLayerEdit(page, add, () => page.Layers?.Find(l => l.Key == add.Key) is { } made
                 ? Loc.T("Layers.Added", PageLayers.DisplayName(page, made)) : null);
-        }));
-        panel.Children.Add(ChromeUi.Caption(Loc.T("Layers.Caption")));
+        });
+        newLayer.Margin = new Thickness(PaneIndent, 0, 0, 5);
+        ToolTipService.SetToolTip(newLayer, Loc.T("Layers.Caption"));
+        panel.Children.Add(newLayer);
 
         // ONE source for what is on which layer: the SAME buckets the renderer
         // paints (18.5). InOrder yields BOTTOM first, because that is paint order;
@@ -1647,71 +1680,78 @@ public sealed class ChromeBars
         for (int i = buckets.Count - 1; i >= 0; i--)
             rows.Children.Add(BuildLayerRow(page, buckets[i], buckets[i].Layer.Key == active, buckets.Count > 1 ? rows : null));
         panel.Children.Add(rows);
-
-        // The page inventory used to be the Objects panel's job. Objects is now
-        // the object LIBRARY (V3 L) - a place to get things from, not a report of
-        // what is already down - so the count of what is on the page lands here,
-        // in the panel about the page's own stack.
-        panel.Children.Add(ChromeUi.Rule());
-        panel.Children.Add(BuildInventory());
+        if (GridShown(page) is { } grid) panel.Children.Add(BuildGridRow(page, grid));
+        _layersPane?.SetTip(PageCounts(page));
         return panel;
     }
 
-    private const double LayerRowGap = 4;
+    /// <summary>What Concepts' columns stand in from the header by.</summary>
+    private const double PaneIndent = 11;
 
-    /// <summary>One layer: a handle to drag it by, its name, whether it is visible. The
-    /// layer being drawn on is marked with the accent ring every chosen chip in Quill has,
-    /// and its row is open: opacity, rename and delete.
+    /// <summary>None: the rows touch, so the line between two eyes is unbroken. The air
+    /// is inside them (<see cref="LayerRowAir"/>).</summary>
+    private const double LayerRowGap = 0;
+    private const double LayerRowAir = 3, LayerFaceW = 88, LayerFaceH = 55, LayerEyeW = 31;
+
+    /// <summary>One layer, as Concepts draws it: its eye, its picture, its name and its
+    /// opacity, on a patch of the page's own colour. The picture is also the handle that
+    /// moves it. The layer being drawn on stands on a card with a ring round its picture;
+    /// a tap on that one opens its opacity, rename and delete.
     ///
     /// <para><b>The derived name is SHOWN and never written back</b> (18): the rename box
     /// offers it as a placeholder, not as text.</para>
     ///
-    /// <para>The switch and the slider update their own row and rebuild nothing.</para></summary>
+    /// <para>The eye and the slider update their own row and rebuild nothing.</para></summary>
     private FrameworkElement BuildLayerRow(NotePage page, LayerContent content, bool active, StackPanel? dragIn)
     {
         var ops = _h.PageOps();
         var layer = content.Layer;
         int key = layer.Key;
         string name = PageLayers.DisplayName(page, layer);
+        bool open = active && _layerOpen == (page.Id, key);
+        var order = PageLayers.All(page);
 
-        var row = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1.4),
-            Padding = new Thickness(4, 3, 8, 3),
-            Background = new SolidColorBrush(active ? ChromeUi.Wash(0x24) : Colors.Transparent),
-            BorderBrush = new SolidColorBrush(active ? ChromeUi.Accent : ChromeUi.Hairline),
-        };
+        var row = PaneLine();
+        row.HorizontalAlignment = open ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+        row.Padding = new Thickness(6, LayerRowAir, 3, LayerRowAir);
         var stack = new StackPanel();
         row.Child = stack;
 
         var caption = ChromeUi.Caption("");
+        caption.FontSize = 13;
         caption.Margin = new Thickness(0);
-        // The pane's caption ink is held to 4.5:1 on the bare plate, not on the chosen row's wash.
-        if (active) caption.Foreground = new SolidColorBrush(ChromeUi.Ink);
+        caption.TextWrapping = TextWrapping.NoWrap;
         void Say()
         {
             var l = PageLayers.Of(page, key);
-            var parts = new List<string> { content.Count == 1 ? Loc.T("Layers.One") : Loc.T("Layers.Many", content.Count) };
-            if (l.Opacity < 0.995f) parts.Add(Math.Round(Math.Clamp(l.Opacity, 0f, 1f) * 100) + "%");
+            var parts = new List<string> { Math.Round(Math.Clamp(l.Opacity, 0f, 1f) * 100) + "%" };
             if (l.Hidden) parts.Add(Loc.T("Layers.HiddenMark"));
             if (l.Locked) parts.Add("locked");
             caption.Text = string.Join(" · ", parts);
         }
         Say();
 
-        var head = new Grid { ColumnSpacing = 4 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (dragIn != null) head.Children.Add(LayerHandle(page, key, row, dragIn, active ? ChromeUi.Ink : PageTheme.PaneMuted));
+        void Choose()
+        {
+            EndLayerRename(keep: true);
+            _layerOpen = active && !open ? (page.Id, key) : null;
+            if (!active)
+            {
+                _h.Surface().SetActiveLayer(page, key);
+                ops.Save();
+            }
+            ScheduleContentRefresh();
+        }
 
         FrameworkElement title;
         if (_layerRename is { } renaming && ReferenceEquals(renaming.Page, page) && renaming.Key == key)
+        {
             title = LayerNameBox(renaming, new Layer { Key = key }, page);
+            title.Margin = new Thickness(6, 0, 4, 0);
+        }
         else
         {
-            var words = new StackPanel();
+            var words = new StackPanel { Spacing = 1 };
             var label = ChromeUi.Label(name, strong: active);
             label.TextTrimming = TextTrimming.CharacterEllipsis;
             words.Children.Add(label);
@@ -1719,30 +1759,27 @@ public sealed class ChromeBars
             var choose = new Button
             {
                 Content = words,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-                MinHeight = 44,
-                Padding = new Thickness(6, 2, 6, 2),
-                CornerRadius = new CornerRadius(8),
+                Height = LayerFaceH,
+                Padding = new Thickness(7, 0, 12, 0),
+                CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(0),
                 Background = new SolidColorBrush(Colors.Transparent),
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(choose, name);
-            ToolTipService.SetToolTip(choose, Loc.T("Layers.Choose.Tip", name));
-            choose.Click += (_, _) =>
-            {
-                EndLayerRename(keep: true);
-                _h.Surface().SetActiveLayer(page, key);
-                ops.Save();
-                ScheduleContentRefresh();
-            };
+            ToolTipService.SetToolTip(choose, (active ? name + ": " + Loc.T("Layers.Options.Tip") : Loc.T("Layers.Choose.Tip", name))
+                + " (" + (content.Count == 1 ? Loc.T("Layers.One") : Loc.T("Layers.Many", content.Count)) + ")");
+            choose.Click += (_, _) => Choose();
             if (active) _layerFocus = choose;
             title = choose;
         }
-        Grid.SetColumn(title, 1);
-        head.Children.Add(title);
 
-        var shown = ChromeUi.Toggle(!layer.Hidden, on =>
+        var face = LayerFace(active);
+        face.Opacity = layer.Hidden ? 0.45 : 1;
+        _layerPictures.Show(face, page, key, _host.XamlRoot?.RasterizationScale ?? 1);
+
+        var line = LayerLine(face, title, active);
+        line.Children.Add(LayerEye(!layer.Hidden, on =>
         {
             PageWrites.SetLayerHidden(page, key, !on);
             // §49: the ink cache holds RENDERED PIXELS of settled strokes, and a
@@ -1751,15 +1788,16 @@ public sealed class ChromeBars
             if (ReferenceEquals(page, ops.Page())) _h.Surface().LayersChanged();
             ops.Save();
             Say();
+            face.Opacity = on ? 1 : 0.45;
             ops.Status(on
                 ? name + " is showing again."
                 : name + " is hidden — its ink is off the page and cannot be selected.");
-        }, name: Loc.T("Layers.Visible", name));
-        ToolTipService.SetToolTip(shown, Loc.T("Layers.Visible", name));
-        Grid.SetColumn(shown, 2);
-        head.Children.Add(shown);
-        stack.Children.Add(head);
-        if (!active) return row;
+        }, Loc.T("Layers.Visible", name),
+            above: order[^1].Key != key, below: order[0].Key != key || GridShown(page) != null));
+        if (dragIn != null) LayerHandle(page, key, row, dragIn, face, Choose);
+        else face.Tapped += (_, _) => Choose();
+        stack.Children.Add(line);
+        if (!open) return row;
 
         // A stock Slider, exactly as the Precision panel's two are. CanvasPane
         // pushes RequestedTheme onto the pane root for these, because a stock
@@ -1772,7 +1810,7 @@ public sealed class ChromeBars
             StepFrequency = 1,
             Header = Loc.T("Layers.Opacity"),
             Value = Math.Round(Math.Clamp(layer.Opacity, 0f, 1f) * 100.0),
-            Margin = new Thickness(6, 2, 0, 0),
+            Margin = new Thickness(LayerEyeW, 6, 8, 0),
         };
         // Subscribed AFTER Value is set, so BUILDING a row can never write.
         opacity.ValueChanged += (_, e) =>
@@ -1785,40 +1823,189 @@ public sealed class ChromeBars
             ops.Save();
             Say();
         };
-        ChromeUi.PaneSlider(opacity);   // §59.44: a track that reaches 3:1 on the plate
+        ChromeUi.PaneSlider(opacity);   // §59.44: a track that reaches 3:1 on its ground
         stack.Children.Add(opacity);
+        if (order[0].Key != key || GridShown(page) != null)
+        {
+            // the line between the eyes runs on past the open part
+            var on = new Grid();
+            row.Child = null;
+            on.Children.Add(stack);
+            on.Children.Add(new Border
+            {
+                Width = 1.5,
+                Margin = new Thickness((LayerEyeW - 1.5) / 2, LayerFaceH, 0, -LayerRowAir),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Background = new SolidColorBrush(ChromeUi.Wash(0x60)),
+            });
+            row.Child = on;
+        }
 
         var buttons = ChromeUi.Row(6);
-        buttons.Margin = new Thickness(6, 2, 0, 4);
-        buttons.Children.Add(LayerButton(null, 0, Loc.T("Layers.Rename"), () => StartLayerRename(page, key)));
+        buttons.Margin = new Thickness(LayerEyeW, 2, 0, 6);
+        buttons.Children.Add(LayerButton(null, 0, Loc.T("Layers.Rename"), () => StartLayerRename(page, key), filled: true));
         if (LayerEdits.CanDelete(page, key))
             buttons.Children.Add(LayerButton(Icons.LayerDelete, 2.0, Loc.T("Layers.Delete"), () =>
                 RunLayerEdit(page, LayerEdits.Delete(page, key), () => page.Layers?.Exists(l => l.Key == key) == true
-                    ? null : Loc.T("Layers.Deleted", PageLayers.DisplayName(page, layer)))));
+                    ? null : Loc.T("Layers.Deleted", PageLayers.DisplayName(page, layer))), filled: true));
         stack.Children.Add(buttons);
         if (dragIn != null && key == PageLayers.BaseKey)
         {
             var stays = ChromeUi.Caption(Loc.T("Layers.BaseStays"));
-            stays.Margin = new Thickness(6, 0, 0, 4);
-            stays.Foreground = new SolidColorBrush(ChromeUi.Ink);
+            stays.Margin = new Thickness(LayerEyeW, 0, 4, 4);
             stack.Children.Add(stays);
         }
         return row;
     }
 
-    /// <summary>A chip with one of the panel's marks in it.</summary>
-    private static Button LayerButton(string? mark, double weight, string label, Action onTap)
+    /// <summary>One line of a bare column: a patch of the page's own colour, so the
+    /// drawing never runs through the words and nothing else is seen of it.</summary>
+    private static Border PaneLine() => new()
     {
-        var b = ChromeUi.Chip(label, false, onTap);
-        b.MinHeight = 34;
-        b.HorizontalAlignment = HorizontalAlignment.Left;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
-        if (mark == null || b.Content is not UIElement words) return b;
-        var both = ChromeUi.Row(7);
-        b.Content = both;
-        both.Children.Add(Icons.Mark(mark, ChromeUi.Ink, 16, stroked: true, thickness: weight));
+        Background = new SolidColorBrush(ChromeUi.Ground),
+        CornerRadius = new CornerRadius(6),
+        HorizontalAlignment = HorizontalAlignment.Left,
+    };
+
+    /// <summary>A layer's picture frame.</summary>
+    private static Border LayerFace(bool active) => new()
+    {
+        Width = LayerFaceW,
+        Height = LayerFaceH,
+        CornerRadius = new CornerRadius(4),
+        BorderThickness = new Thickness(active ? 1.5 : 1),
+        BorderBrush = new SolidColorBrush(active ? ChromeUi.Muted : ChromeUi.Hairline),
+        Background = new SolidColorBrush(ChromeUi.Ground),
+    };
+
+    /// <summary>The eye's place, then the card: picture and words.</summary>
+    private static Grid LayerLine(FrameworkElement face, FrameworkElement words, bool active)
+    {
+        var card = new Grid();
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        card.CornerRadius = new CornerRadius(4);
+        if (active) card.Background = new SolidColorBrush(ChromeUi.Wash(0x1C));
+        words.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(words, 1);
+        card.Children.Add(words);
+        card.Children.Add(face);
+        // the same mark every button that opens something has
+        if (active) { var more = MenuMark.OnPlate(LayerFaceH, LayerFaceH, PageTheme.PaneMenuMark(ChromeUi.Ground, ChromeUi.Ink)); Grid.SetColumn(more, 1); card.Children.Add(more); }
+
+        var line = new Grid { Height = LayerFaceH };
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LayerEyeW) });
+        line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(card, 1);
+        line.Children.Add(card);
+        return line;
+    }
+
+    /// <summary>The eye that shows or hides a layer, and the line that runs from one eye
+    /// to the next.</summary>
+    private static FrameworkElement LayerEye(bool on, Action<bool> changed, string name, bool above, bool below)
+    {
+        var cell = new Grid { Margin = new Thickness(0, -LayerRowAir, 0, -LayerRowAir) };
+        void Link(VerticalAlignment to) => cell.Children.Add(new Border
+        {
+            Width = 1.5,
+            Height = (LayerFaceH + 2 * LayerRowAir - 20) / 2,
+            VerticalAlignment = to,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Background = new SolidColorBrush(ChromeUi.Wash(0x60)),
+        });
+        if (above) Link(VerticalAlignment.Top);
+        if (below) Link(VerticalAlignment.Bottom);
+        var eye = ChromeUi.MarkToggle(Icons.Eye, on, changed, name, LayerEyeW, LayerFaceH);
+        ToolTipService.SetToolTip(eye, name);
+        cell.Children.Add(eye);
+        return cell;
+    }
+
+    /// <summary>A button of the bare columns: a mark and a word on the page's colour, or
+    /// on a light fill for the ones that belong to an open row.</summary>
+    private static Button LayerButton(string? mark, double weight, string label, Action onTap, bool filled = false)
+    {
+        var both = ChromeUi.Row(8);
+        if (mark != null) both.Children.Add(Icons.Mark(mark, ChromeUi.Ink, 14, stroked: true, thickness: weight));
+        var words = ChromeUi.Label(label, strong: !filled);
+        words.FontSize = 14;
         both.Children.Add(words);
+        var b = new Button
+        {
+            Content = both,
+            Height = 32,
+            Padding = new Thickness(filled ? 12 : 7, 0, 12, 0),
+            CornerRadius = new CornerRadius(4),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(filled ? PageTheme.Over(ChromeUi.Wash(0x24), ChromeUi.Ground) : ChromeUi.Ground),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, label);
+        b.Click += (_, _) => onTap();
         return b;
+    }
+
+    // ---- the grid, under the layers (76.4) ----------------------------------
+
+    /// <summary>The grid each page had when it was switched off here, so the eye and the
+    /// checkbox can bring it back. For this run only.</summary>
+    private readonly Dictionary<Guid, GridType> _gridWas = new();
+
+    private GridType? GridShown(NotePage page) =>
+        page.Grid != GridType.None ? page.Grid : _gridWas.TryGetValue(page.Id, out var was) ? was : null;
+
+    private void ShowGrid(NotePage? page, bool on)
+    {
+        if (page == null || !ReferenceEquals(page, _h.PageOps().Page())) return;
+        if (on == (page.Grid != GridType.None)) return;
+        if (on) _h.PageOps().SetGrid(_gridWas.TryGetValue(page.Id, out var was) ? was : GridType.Dotted);
+        else { _gridWas[page.Id] = page.Grid; _h.PageOps().SetGrid(GridType.None); }
+        try { _host.DispatcherQueue.TryEnqueue(RebuildOpenPanel); } catch { }
+    }
+
+    private static GridKind KindOf(GridType type) =>
+        GridSpec.KindOf(new NotePage { Grid = type }) ?? GridKind.Dot;
+
+    /// <summary>The page's grid closes the list as its lowest layer, as in Concepts. Its
+    /// eye switches it off, a tap opens its window.</summary>
+    private FrameworkElement BuildGridRow(NotePage page, GridType type)
+    {
+        bool on = page.Grid != GridType.None;
+        var spec = GridSpec.FromPage(page, KindOf(type));
+        string name = GridPresets.RowLabel(spec.Kind);
+        var row = PaneLine();
+        row.Padding = new Thickness(6, LayerRowAir, 3, LayerRowAir);
+
+        var face = LayerFace(false);
+        face.Opacity = on ? 1 : 0.45;
+        if (GridArt.Strip(spec, ChromeUi.Ground, (float)LayerFaceW, (float)LayerFaceH, (float)(96 * (_host.XamlRoot?.RasterizationScale ?? 1))) is { } art)
+            face.Background = new ImageBrush { ImageSource = art, Stretch = Stretch.Fill };
+
+        var words = new StackPanel { Spacing = 1 };
+        words.Children.Add(ChromeUi.Label(name));
+        var caption = ChromeUi.Caption(Math.Round(spec.Opacity * 100) + "%" + (on ? "" : " · " + Loc.T("Layers.HiddenMark")));
+        caption.FontSize = 13;
+        caption.Margin = new Thickness(0);
+        words.Children.Add(caption);
+        var open = new Button
+        {
+            Content = words,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Height = LayerFaceH,
+            Padding = new Thickness(7, 0, 12, 0),
+            CornerRadius = new CornerRadius(4),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(open, name + " grid");
+        open.Click += (_, _) => OpenGridWindow(open);
+        face.Tapped += (_, _) => OpenGridWindow(open);
+
+        var line = LayerLine(face, open, false);
+        line.Children.Add(LayerEye(on, v => ShowGrid(page, v), name + " grid visible", above: true, below: false));
+        row.Child = line;
+        return row;
     }
 
     // ---- rename, in place (74.4) ------------------------------------------
@@ -1867,18 +2054,12 @@ public sealed class ChromeBars
 
     // ---- reorder, by the handle (74.3) ------------------------------------
 
-    private FrameworkElement LayerHandle(NotePage page, int key, Border row, StackPanel rows, Color ink)
+    /// <summary>§76.4: the layer's picture is what it is moved by. A press that does not
+    /// travel is a tap on the row.</summary>
+    private void LayerHandle(NotePage page, int key, Border row, StackPanel rows, FrameworkElement handle, Action tap)
     {
-        var handle = new Border
-        {
-            Width = 32,
-            MinHeight = 44,
-            Background = new SolidColorBrush(Colors.Transparent),
-            // Without this the pane's scroller takes a touch or pen drag as a scroll.
-            ManipulationMode = ManipulationModes.None,
-            Child = Icons.Mark(Icons.LayerOrder, ink, 18, stroked: true, thickness: 2.0),
-        };
-        ((FrameworkElement)handle.Child).VerticalAlignment = VerticalAlignment.Center;
+        // Without this the pane's scroller takes a touch or pen drag as a scroll.
+        handle.ManipulationMode = ManipulationModes.None;
         ToolTipService.SetToolTip(handle, Loc.T("Layers.Drag.Tip"));
 
         handle.PointerPressed += (_, e) =>
@@ -1903,12 +2084,12 @@ public sealed class ChromeBars
                         && ls[LayerDrag.IndexOfRow(ls.Count, d.From)].Key == key && !d.Changed(LayerKeys(page));
             d.Cancel();   // puts the rows back; the rebuild draws the new order
             handle.ReleasePointerCapture(e.Pointer);
+            if (!d.Travelled) { tap(); return; }
             if (same) RunLayerEdit(page, LayerEdits.Move(page, key, LayerDrag.IndexOfRow(rows.Children.Count, target)));
         };
         void Lost(object _, PointerRoutedEventArgs e) { if (_layerDrag is { } d && d.Owns(row, e)) d.Cancel(); }
         handle.PointerCanceled += Lost;
         handle.PointerCaptureLost += Lost;
-        return handle;
     }
 
     private static int[] LayerKeys(NotePage page) => PageLayers.All(page).Select(l => l.Key).ToArray();
@@ -1956,7 +2137,7 @@ public sealed class ChromeBars
             foreach (var r in all)
                 if (!ReferenceEquals(r, row)) r.TranslationTransition = new Vector3Transition { Duration = TimeSpan.FromMilliseconds(120) };
             _ground = row.Background;
-            row.Background = new SolidColorBrush(PageTheme.PaneFill);   // the rows it passes must not show through
+            row.Background = new SolidColorBrush(PageTheme.BareFill);   // the rows it passes must not show through
             row.RenderTransform = _follow;
             Canvas.SetZIndex(row, 1);
             _edge.Tick += (_, _) => ScrollAtEdge();
@@ -1981,9 +2162,14 @@ public sealed class ChromeBars
 
         public void Move(PointerRoutedEventArgs e) { Read(e); Follow(); }
 
+        /// <summary>Whether the hand has moved enough to mean it: under 4 DIP it was a tap.</summary>
+        public bool Travelled { get; private set; }
+
         private void Follow()
         {
             if (_over) return;
+            Travelled |= Math.Abs(ListY - _startY) >= 4;
+            if (!Travelled) return;
             int last = _tops.Length - 1;
             double dy = Math.Clamp(ListY - _startY, -_tops[From], _tops[last] + _heights[last] - _heights[From] - _tops[From]);
             _follow.Y = dy;
@@ -2018,81 +2204,174 @@ public sealed class ChromeBars
         }
     }
 
-    /// <summary>What is actually on this page, counted live.</summary>
-    private FrameworkElement BuildInventory()
+    /// <summary>What is actually on this page, counted live: the column's tooltip (it was
+    /// a list under the layers, which Concepts does not have).</summary>
+    private static string PageCounts(NotePage page)
     {
-        var page = _h.PageOps().Page();
-        var s = _h.Surface();
-        var panel = new StackPanel { Spacing = 2 };
-        panel.Children.Add(ChromeUi.Heading("On this page"));
-
-        if (page == null)
-        {
-            panel.Children.Add(ChromeUi.Caption("No page is open."));
-            return panel;
-        }
-
         int images = page.Shapes.Count(x => x.Kind == ShapeKind.Image);
         int tables = page.Shapes.Count(x => x.Kind == ShapeKind.Table);
-        int shapes = page.Shapes.Count - images - tables;
-
-        void Line(string geometry, string label, int n)
-        {
-            var row = ChromeUi.Row(8);
-            row.Padding = new Thickness(0, 5, 0, 5);
-            var mark = ChromeUi.Mark(geometry, 16);
-            if (mark != null) { mark.Opacity = n > 0 ? 0.85 : 0.35; row.Children.Add(mark); }
-            row.Children.Add(ChromeUi.Label(label));
-            var count = ChromeUi.Label(n.ToString(), strong: true);
-            count.HorizontalAlignment = HorizontalAlignment.Right;
-            var g = new Grid();
-            g.Children.Add(row);
-            g.Children.Add(count);
-            panel.Children.Add(g);
-        }
-
-        Line(Icons.Pen, "Strokes", page.Strokes.Count);
-        Line(Icons.Shape, "Shapes", shapes);
-        Line(Icons.Text, "Text boxes", page.Texts.Count);
-        Line(Icons.Objects, "Images", images);
-        Line(Icons.Grid, "Tables", tables);
-        Line(Icons.Comment, "Comments", page.Comments.Count);
-        panel.Children.Add(ChromeUi.Label(
-            s.HasSelection ? $"{s.SelectedStrokes.Count} stroke(s) selected" : "Nothing selected", strong: true));
-        return panel;
+        return $"On this page: {page.Strokes.Count} strokes, {page.Shapes.Count - images - tables} shapes, " +
+               $"{page.Texts.Count} text boxes, {images} images, {tables} tables, {page.Comments.Count} comments";
     }
 
     // =====================================================================
-    // PRECISION — built for real where the feature exists, disabled and
-    // explained where it does not
+    // PRECISION (76.4) - Concepts' five lines: a checkbox, a name, and a value that
+    // opens a small window of its own. Real where the feature exists, dimmed and
+    // explained where it does not.
     // =====================================================================
     private FrameworkElement BuildPrecisionPanel()
     {
         var ops = _h.PageOps();
-        var page = ops.Page();
-        var panel = new StackPanel { Spacing = 2 };  // width: ChromeBars.MakePane (§59.12)
+        bool page = ops.Page() != null;
+        var panel = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };  // width: ChromeBars.MakePane (§59.12)
+        _precisionSync.Clear();
 
-        // ---- Grid (real) -------------------------------------------------
-        panel.Children.Add(Row(Icons.Grid, "Grid"));
-        panel.Children.Add(ChromeUi.Caption("The page's own gridlines. Spacing and colour also live in Settings ▸ Workspace."));
-
-        var kinds = new (GridType Kind, string Label)[]
+        panel.Children.Add(PrecisionLine("Grid", () => ops.Page()?.Grid is { } g && g != GridType.None,
+            page ? on => ShowGrid(ops.Page(), on) : null,
+            "Show or hide the page's grid",
+            () => GridPresets.Title(KindOf(ops.Page() is { } p && GridShown(p) is { } g ? g : GridType.Dotted)), page ? OpenGridWindow : null));
+        panel.Children.Add(PrecisionLine("Snap", () => false, null,
+            "Not available yet: Quill does not snap strokes to the grid or to other shapes.", null, null));
+        panel.Children.Add(PrecisionLine("Measure", () => null, null,
+            "The drawing scale: how many units of the page make one inch",
+            () => $"{Math.Round(UnitsPerInch(ops.Page()))} units to an inch", page ? OpenMeasureWindow : null));
+        panel.Children.Add(PrecisionLine("Guide", () => _h.PerspectiveVps() > 0, page ? ShowGuide : null,
+            "Show or hide the perspective guide", () => PerspectiveName(GuidePoints()), page ? OpenGuideWindow : null));
+        panel.Children.Add(PrecisionLine("Recognition", () => ops.Library().ShapeRecognition, v =>
         {
-            (GridType.None, "Off"), (GridType.Dotted, "Dots"), (GridType.Square, "Graph"),
-            (GridType.Lines, "Lined"), (GridType.Isometric, "Isometric"), (GridType.Triangle, "Triangle"),
+            if (ops.Library().ShapeRecognition == v) return;
+            ops.Library().ShapeRecognition = v;
+            _h.Surface().ShapeRecognition = v;
+            ops.Save();
+        }, "Hold the pen still at the end of a stroke and Quill snaps the squiggle to a perfect shape.", null, null));
+        return panel;
+    }
+
+    /// <summary>Puts each line's box and value right without rebuilding it: a rebuild takes
+    /// the focus from the line just used, and XAML hands it to the menu button.</summary>
+    private readonly List<Action> _precisionSync = new();
+    private void SyncPrecision()
+    {
+        if (_precisionPane?.IsOpen == true) foreach (var line in _precisionSync) line();
+    }
+
+    /// <summary>The guide that is on, or the one that was.</summary>
+    private int _guideWas = 1;
+    private int GuidePoints() => _h.PerspectiveVps() is > 0 and var n ? _guideWas = n : _guideWas;
+    private void ShowGuide(bool on)
+    {
+        // setting it again would put points the user has moved back at their start
+        if (on != _h.PerspectiveVps() > 0) _h.SetPerspective(on ? _guideWas : 0);
+    }
+    private static string PerspectiveName(int points) => $"{points}-point";
+    private static double UnitsPerInch(NotePage? page) => Math.Clamp(page?.UnitsPerInch > 0 ? page.UnitsPerInch : 96, 48, 300);
+
+    /// <summary><paramref name="on"/> answers null: the line has nothing to switch, so no
+    /// box. <paramref name="changed"/> null: there is a box and it cannot be used.</summary>
+    private FrameworkElement PrecisionLine(string name, Func<bool?> on, Action<bool>? changed, string tip,
+                                           Func<string>? value, Action<FrameworkElement>? open)
+    {
+        var line = PaneLine();
+        line.Height = 32;
+        line.Margin = new Thickness(PaneIndent, 0, 0, 0);
+        var both = ChromeUi.Row(0);
+        line.Child = both;
+        var check = ChromeUi.CheckLine(name, on(), changed, tip);
+        both.Children.Add(check);
+        if (check is ToggleButton box) _precisionSync.Add(() => { if (on() is { } now && box.IsChecked != now) box.IsChecked = now; });
+        if (value == null) return line;
+
+        both.Children.Add(new Border { Width = 1, Height = 14, Background = new SolidColorBrush(ChromeUi.Muted), VerticalAlignment = VerticalAlignment.Center });
+        var words = ChromeUi.Label(value());
+        words.FontSize = 14;
+        var b = new Button
+        {
+            Content = words,
+            Height = 32,
+            Padding = new Thickness(8, 0, 12, 0),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(0),
+            IsEnabled = open != null,
+            Background = new SolidColorBrush(Colors.Transparent),
         };
-        var gridChips = ChromeUi.Row(6);
-        foreach (var (kind, label) in kinds)
-        {
-            var k = kind;
-            gridChips.Children.Add(ChromeUi.Chip(label, page?.Grid == k, () =>
-            {
-                ops.SetGrid(k);
-                RebuildOpenPanel();
-            }, page != null));
-        }
-        panel.Children.Add(ChromeUi.HScroll(gridChips));
+        void Say() { words.Text = value(); Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name + ": " + words.Text); }
+        Say();
+        _precisionSync.Add(Say);
+        ToolTipService.SetToolTip(b, tip);
+        if (open != null) b.Click += (_, _) => open(b);
+        both.Children.Add(b);
+        return line;
+    }
 
+    // ---- the small windows (76.4) -------------------------------------------
+
+    /// <summary>The window a value has opened, or null. While it is up neither column is
+    /// rebuilt: the button it hangs from is in one of them.</summary>
+    private Flyout? _paneWindow;
+
+    private void OpenPaneWindow(FrameworkElement from, string title, Func<FrameworkElement> body)
+    {
+        EndLayerEdits();
+        _paneWindow?.Hide();
+        var box = new StackPanel { Spacing = 14 };
+        using (ChromeUi.PaneInk())
+        {
+            box.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 20,
+                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                Foreground = new SolidColorBrush(ChromeUi.Ink),
+            });
+            box.Children.Add(body());
+        }
+        var window = new Flyout
+        {
+            Content = box,
+            Placement = FlyoutPlacementMode.RightEdgeAlignedTop,
+            FlyoutPresenterStyle = ChromeUi.WindowPresenter(),
+        };
+        window.Closed += (_, _) =>
+        {
+            if (!ReferenceEquals(_paneWindow, window)) return;
+            _paneWindow = null;
+            RebuildOpenPanel();
+        };
+        _paneWindow = window;
+        window.ShowAt(from);
+    }
+
+    /// <summary>Round pictures of grids with their names under them, the chosen one ringed.</summary>
+    private FrameworkElement GridPictures<T>(IEnumerable<(T Value, GridKind Kind, string Label)> of, Func<T?> chosen, Action<T> choose) where T : struct
+    {
+        const double d = 70;
+        var row = ChromeUi.Row(10);
+        var marks = new List<Action>();
+        foreach (var (value, kind, label) in of)
+        {
+            var spec = new GridSpec { Kind = kind };
+            GridPresets.Apply(spec, GridPresets.Names(kind).FirstOrDefault() ?? "Custom");
+            var art = GridArt.Thumb(spec, ChromeUi.Ground, (float)d, (float)(96 * (_host.XamlRoot?.RasterizationScale ?? 1)));
+            row.Children.Add(ChromeUi.PictureOption(art, label, value.Equals(chosen()), () =>
+            {
+                choose(value);
+                foreach (var m in marks) m();
+                SyncPrecision();
+            }, d, out var mark));
+            marks.Add(() => mark(value.Equals(chosen())));
+        }
+        return row;
+    }
+
+    private void OpenGridWindow(FrameworkElement from) => OpenPaneWindow(from, "Grid", () =>
+    {
+        var ops = _h.PageOps();
+        var page = ops.Page();
+        var box = new StackPanel { Spacing = 14 };
+        box.Children.Add(GridPictures(
+            new[] { GridType.Dotted, GridType.Lines, GridType.Square, GridType.Isometric, GridType.Triangle }
+                .Select(t => (t, KindOf(t), GridPresets.RowLabel(KindOf(t)))),
+            () => ops.Page()?.Grid, ops.SetGrid));
         var spacing = new Slider
         {
             Minimum = 16,
@@ -2101,27 +2380,19 @@ public sealed class ChromeBars
             Header = "Grid spacing",
             IsEnabled = page != null,
             Value = Math.Clamp(page?.GridSpacing ?? 32, 16, 96),
-            Margin = new Thickness(0, 4, 0, 0),
         };
         spacing.ValueChanged += (_, e) => ops.SetGridSpacing(e.NewValue);
         ChromeUi.PaneSlider(spacing);   // §59.44
-        panel.Children.Add(spacing);
+        box.Children.Add(spacing);
+        box.Children.Add(ChromeUi.Caption("Its colour, weight and angle are in Settings, under Workspace."));
+        return box;
+    });
 
-        // ---- Snap (designed, not built) ----------------------------------
-        panel.Children.Add(ChromeUi.Rule());
-        panel.Children.Add(Row(Icons.Snap, "Snap"));
-        const string snapWhy =
-            "Not available yet: snapping is designed but unbuilt. Nothing in the ink pipeline quantises a " +
-            "stroke's endpoints to the grid or to other geometry, so this switch would change nothing.";
-        panel.Children.Add(ChromeUi.ToggleRow("Snap to grid", false, _ => { }, enabled: false, tip: snapWhy));
-        panel.Children.Add(ChromeUi.ToggleRow("Snap to objects", false, _ => { }, enabled: false, tip: snapWhy));
-
-        // ---- Measure (real) ----------------------------------------------
-        panel.Children.Add(ChromeUi.Rule());
-        panel.Children.Add(Row(Icons.Measure, "Measure"));
-        panel.Children.Add(ChromeUi.Caption(
-            "Drawing scale — how many world units make one inch. This is what keeps millimetre and inch page " +
-            "presets, printing and PDF export physically exact."));
+    private void OpenMeasureWindow(FrameworkElement from) => OpenPaneWindow(from, "Measure", () =>
+    {
+        var ops = _h.PageOps();
+        var page = ops.Page();
+        var box = new StackPanel { Spacing = 10, Width = 380 };
         var upi = new Slider
         {
             Minimum = 48,
@@ -2129,48 +2400,21 @@ public sealed class ChromeBars
             StepFrequency = 6,
             Header = "Units per inch",
             IsEnabled = page != null,
-            Value = Math.Clamp(page?.UnitsPerInch > 0 ? page!.UnitsPerInch : 96, 48, 300),
+            Value = UnitsPerInch(page),
         };
-        upi.ValueChanged += (_, e) => ops.SetUnitsPerInch(e.NewValue);
+        upi.ValueChanged += (_, e) => { ops.SetUnitsPerInch(e.NewValue); SyncPrecision(); };
         ChromeUi.PaneSlider(upi);   // §59.44
-        panel.Children.Add(upi);
-        if (page != null)
-        {
-            string size = PageSizes.TryResolve(page, out double w, out double h)
-                ? $"{Math.Round(w)} x {Math.Round(h)} units"
-                : "Infinite canvas";
-            panel.Children.Add(ChromeUi.Caption("This page: " + size));
-        }
+        box.Children.Add(upi);
+        box.Children.Add(ChromeUi.Caption(
+            "The drawing scale keeps millimetre and inch pages, printing and PDF export at their true size. " +
+            "This page: " + (page != null && PageSizes.TryResolve(page, out double w, out double h)
+                ? $"{Math.Round(w)} x {Math.Round(h)} units." : "an infinite canvas.")));
+        return box;
+    });
 
-        // ---- Guides ------------------------------------------------------
-        panel.Children.Add(ChromeUi.Rule());
-        panel.Children.Add(Row(Icons.Guide, "Guides"));
-        panel.Children.Add(ChromeUi.ToggleRow("Alignment guides", false, _ => { }, enabled: false,
-            tip: "Not available yet: draggable rulers and alignment guides are designed but unbuilt."));
-        // Perspective guides DO exist, and hiding the page-settings button would
-        // otherwise make them unreachable — so they are surfaced here, live.
-        panel.Children.Add(ChromeUi.Caption("Perspective guides are built, and live here:"));
-        var vps = ChromeUi.Row(6);
-        for (int i = 0; i <= 3; i++)
-        {
-            int n = i;
-            vps.Children.Add(ChromeUi.Chip(n == 0 ? "Off" : $"{n}-point", _h.PerspectiveVps() == n,
-                () => { _h.SetPerspective(n); RebuildOpenPanel(); }, page != null));
-        }
-        panel.Children.Add(vps);
-
-        // ---- Recognition (real) ------------------------------------------
-        panel.Children.Add(ChromeUi.Rule());
-        panel.Children.Add(Row(Icons.Recognition, "Recognition"));
-        var lib = ops.Library();
-        panel.Children.Add(ChromeUi.ToggleRow("Shape recognition", lib.ShapeRecognition, v =>
-        {
-            lib.ShapeRecognition = v;
-            _h.Surface().ShapeRecognition = v;
-            ops.Save();
-        }, tip: "Hold the pen still at the end of a stroke and Quill snaps the squiggle to a perfect shape."));
-        return panel;
-    }
+    private void OpenGuideWindow(FrameworkElement from) => OpenPaneWindow(from, "Perspective guide", () => GridPictures<int>(
+        new[] { (1, GridKind.OnePoint, PerspectiveName(1)), (2, GridKind.TwoPoint, PerspectiveName(2)), (3, GridKind.ThreePoint, PerspectiveName(3)) },
+        () => _h.PerspectiveVps(), n => { if (_h.PerspectiveVps() != n) _h.SetPerspective(n); }));
 
     /// <summary>A pane's own control changed something the pane displays, so it
     /// rebuilds itself in place. It stays open — the flyout version had to close
@@ -2180,10 +2424,68 @@ public sealed class ChromeBars
         try
         {
             RefreshLayersPane();
-            _precisionPane?.RefreshIfOpen();
+            SyncPrecision();
             _commentsPane?.RefreshIfOpen();
         }
         catch { }
+    }
+
+    /// <summary>The small picture on each layer: that layer's own marks, drawn by the
+    /// gallery's renderer on a worker. A copy of the page's LISTS is handed over, never
+    /// the page, and it is thrown away after.</summary>
+    private sealed class LayerPictures
+    {
+        private readonly Dictionary<(Guid, int), (string Stamp, ImageSource? Art)> _made = new();
+
+        public void Show(Border face, NotePage page, int key, double scale)
+        {
+            int w = (int)Math.Round(LayerFaceW * scale), h = (int)Math.Round(LayerFaceH * scale);
+            var plan = DrawPlan.For(page);
+            int bucket = plan.BucketOf(key);
+            var only = new NotePage
+            {
+                Background = page.Background,
+                Paper = page.Paper,
+                Strokes = page.Strokes.Where(s => plan.BucketOf(s.LayerKey) == bucket).ToList(),
+                Shapes = page.Shapes.Where(s => plan.BucketOf(s.LayerKey) == bucket).ToList(),
+                Texts = page.Texts.Where(t => plan.BucketOf(t.LayerKey) == bucket).ToList(),
+            };
+            string stamp = $"{ThumbnailStamp.Of(only)}-{page.Paper}-{w}";
+            var at = (page.Id, key);
+            if (_made.TryGetValue(at, out var had))
+            {
+                Put(face, had.Art);   // the last one stands until the new one is drawn
+                if (had.Stamp == stamp) return;
+            }
+            var queue = face.DispatcherQueue;
+            _ = Task.Run(() =>
+            {
+                byte[]? png = null;
+                try { png = InkSurface.RenderPageThumbnail(only, w, h, cropToContent: true); } catch { }
+                queue.TryEnqueue(async () =>
+                {
+                    try
+                    {
+                        Microsoft.UI.Xaml.Media.Imaging.BitmapImage? art = null;
+                        if (png != null)
+                        {
+                            art = new();
+                            using var ms = new MemoryStream(png);
+                            await art.SetSourceAsync(ms.AsRandomAccessStream());
+                        }
+                        if (_made.Count > 200) _made.Clear();
+                        _made[at] = (stamp, art);
+                        Put(face, art);
+                    }
+                    catch { }
+                });
+            });
+        }
+
+        private static void Put(Border face, ImageSource? art)
+        {
+            if (art != null) face.Background = new ImageBrush { ImageSource = art, Stretch = Stretch.UniformToFill };
+        }
     }
 
     // =====================================================================
@@ -2284,15 +2586,5 @@ public sealed class ChromeBars
             s.Refresh();
         }
         catch { }
-    }
-
-    private static FrameworkElement Row(string geometry, string label)
-    {
-        var row = ChromeUi.Row(8);
-        row.Margin = new Thickness(0, 8, 0, 0);
-        var mark = ChromeUi.Mark(geometry, 16);
-        if (mark != null) row.Children.Add(mark);
-        row.Children.Add(ChromeUi.Heading(label));
-        return row;
     }
 }

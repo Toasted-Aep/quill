@@ -967,25 +967,34 @@ Console.WriteLine("  grounds per row: the plate over the page, over #000000 and 
     (bool Ok, string Why) Absent(string code, string member, params string[] needles) => QuillProof.SourcePins.AbsentIn(code, member, needles);
     var pins = new (string What, (bool Ok, string Why) R)[]
     {
-        ("CanvasPane.Repaint paints the plate from PaneFill, outlines with PaneRule, syncs PaneShadow, and themes the stock controls from PaneIsDark",
+        ("CanvasPane.Repaint paints the plate from PaneFill (a bare pane none, 76.4), outlines with PaneRule, syncs PaneShadow, and themes the stock controls from the scope",
             In(pane, "public void Repaint()",
-               "using var _ = ChromeUi.PaneInk();",
-               "_root.Background = new SolidColorBrush(PageTheme.PaneFill);",
+               "using var _ = _mark == null ? ChromeUi.PaneInk() : ChromeUi.BareInk();",
+               "_root.Background = _mark == null ? new SolidColorBrush(PageTheme.PaneFill) : null;",
                "_outline.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);",
                "PaneShadow.Sync(_shadow);",
-               "_root.RequestedTheme = PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light;")),
+               "_name.Background = new SolidColorBrush(ChromeUi.Ground);",
+               "_root.RequestedTheme = ChromeUi.IsDark ? ElementTheme.Dark : ElementTheme.Light;")),
+        // The ruling of 28 Sept, kept without a plate: every line of a bare column has a ground of its own.
+        ("(76.4) every line of the bare columns stands on the page's own opaque colour",
+            (In(bars, "private static Border PaneLine()", "Background = new SolidColorBrush(ChromeUi.Ground),").Item1
+             && In(bars, "private FrameworkElement BuildLayerRow(NotePage page, LayerContent content, bool active, StackPanel? dragIn)", "var row = PaneLine();").Item1
+             && In(bars, "private FrameworkElement BuildGridRow(NotePage page, GridType type)", "var row = PaneLine();").Item1
+             && In(bars, "private FrameworkElement PrecisionLine(string name, Func<bool?> on, Action<bool>? changed, string tip, Func<string>? value, Action<FrameworkElement>? open)", "var line = PaneLine();").Item1
+             && In(bars, "private static Button LayerButton(string? mark, double weight, string label, Action onTap, bool filled = false)", "ChromeUi.Ground) : ChromeUi.Ground),").Item1
+             && QuillProof.SourcePins.Count(ui, "public static Color Ground => OnBare ? PageTheme.BareFill : PageTheme.PaneFill;") == 1, "")),
         ("CanvasPane assigns its plate's Background exactly once (an ADDED clear or repaint is caught)",
             (QuillProof.SourcePins.Count(pane, "_root.Background") == 1, "")),
         ("CanvasPane.Rebuild builds the content in the pane scope",
-            In(pane, "public void Rebuild()", "using (ChromeUi.PaneInk())", "_slot.Child = _build();")),
+            In(pane, "public void Rebuild()", "using (_mark == null ? ChromeUi.PaneInk() : ChromeUi.BareInk())", "_slot.Child = _build();")),
         ("CanvasPane.Repaint and Rebuild name neither the old page scope nor PageIsDark",
             (Absent(pane, "public void Repaint()", "PageInk", "PageIsDark").Ok && Absent(pane, "public void Rebuild()", "PageInk").Ok, "")),
         ("ChromeUi's Ink / Dim / Hairline / Wash / IsDark read the pane tokens inside the pane scope",
-            (QuillProof.SourcePins.Count(ui, "public static Color Ink => OnPane ? PageTheme.PaneInk : PageTheme.OnSurface;") == 1
-             && QuillProof.SourcePins.Count(ui, "public static Color Dim => OnPane ? PageTheme.PaneCaption : PageTheme.OnSurfaceMuted;") == 1
-             && QuillProof.SourcePins.Count(ui, "public static Color Hairline => OnPane ? PageTheme.PaneRule : PageTheme.Outline;") == 1
-             && QuillProof.SourcePins.Count(ui, "public static Color Wash(byte alpha) => OnPane ? PageTheme.PaneWash(alpha) : PageTheme.WithAlpha(Ink, alpha);") == 1
-             && QuillProof.SourcePins.Count(ui, "public static bool IsDark => OnPane ? PageTheme.PaneIsDark : PageTheme.IsDark;") == 1, "")),
+            (QuillProof.SourcePins.Count(ui, "public static Color Ink => OnBare ? PageTheme.BareInk : OnPane ? PageTheme.PaneInk : PageTheme.OnSurface;") == 1
+             && QuillProof.SourcePins.Count(ui, "public static Color Dim => OnBare ? PageTheme.BareCaption : OnPane ? PageTheme.PaneCaption : PageTheme.OnSurfaceMuted;") == 1
+             && QuillProof.SourcePins.Count(ui, "public static Color Hairline => OnBare ? PageTheme.BareRule : OnPane ? PageTheme.PaneRule : PageTheme.Outline;") == 1
+             && QuillProof.SourcePins.Count(ui, ": OnPane ? PageTheme.PaneWash(alpha) : PageTheme.WithAlpha(Ink, alpha);") == 1
+             && QuillProof.SourcePins.Count(ui, "public static bool IsDark => OnBare ? PageTheme.BareIsDark : OnPane ? PageTheme.PaneIsDark : PageTheme.IsDark;") == 1, "")),
         ("BuildCommentsPanel sets no Opacity on any word (TODO 8.27)",
             Absent(bars, "private FrameworkElement BuildCommentsPanel()", ".Opacity =")),
         ("BuildLayersPanel and BuildPrecisionPanel set no Opacity on a TextBlock",
@@ -1052,6 +1061,7 @@ bool sliderFailed = false;
 double worstRail = 99, worstFill = 99;
 string worstRailAt = "", worstFillAt = "";
 int untouchedChecked = 0, untouchedWrong = 0;
+int bareChecked = 0, bareBad = 0;
 {
     var pages = papers.Select(p => (p.Name, Ground: GroundOf(p.Kind)))
                       .Append(("default page #FAF9F5", Color.FromArgb(255, 0xFA, 0xF9, 0xF5)))
@@ -1084,6 +1094,21 @@ int untouchedChecked = 0, untouchedWrong = 0;
                 }
 #endif
             }
+#if !NEGATIVE_SLIDER
+            // 76.4: the bare columns, on the page's own colour: words 4.5, marks 3, slider parts 3.05
+            foreach (var acc in accents)
+            {
+                PageTheme.Accent = HexColor(acc);
+                var bg = PageTheme.BareFill;
+                bareChecked++;
+                if (bg.A != 255 || bg.R != pg.R || bg.G != pg.G || bg.B != pg.B
+                    || Ratio(PageTheme.BareInk, bg) < 4.5 || Ratio(PageTheme.Over(PageTheme.BareCaption, bg), bg) < 4.5
+                    || Ratio(PageTheme.Over(PageTheme.BareMuted, bg), bg) < 3 || Ratio(PageTheme.BareSliderRail, bg) < SliderMin
+                    || Ratio(PageTheme.BareSliderFill, bg) < SliderMin
+                    || Ratio(PageTheme.BareInk, PageTheme.Over(PageTheme.PaneWash(PageTheme.BareInk, bg, 0x24, PageTheme.TextFloor), bg)) < 4.5)
+                { bareBad++; Console.WriteLine($"  FAIL  bare column on {name}, {sname}, accent {acc}: ink {Ratio(PageTheme.BareInk, bg):F2}"); }
+            }
+#endif
             PageTheme.Accent = HexColor("#D97757");
             bool bad = worstBoth < SliderMin;
             if (bad) sliderFailed = true;
@@ -1097,6 +1122,8 @@ Console.WriteLine($"  worst empty track: {worstRail:F3}:1 ({worstRailAt})");
 Console.WriteLine($"  worst filled track and thumb, 7 accents: {worstFill:F3}:1 ({worstFillAt})");
 #if !NEGATIVE_SLIDER
 if (untouchedWrong > 0) sliderFailed = true;
+if (bareBad > 0 || bareChecked == 0) sliderFailed = true;
+Console.WriteLine($"  76.4, the bare columns on every paper: {bareChecked - bareBad} of {bareChecked} hold their floors ({(bareBad == 0 ? "PASS" : "FAIL")})");
 Console.WriteLine($"  an accent that already clears 3:1 on the plate comes back untouched: {untouchedChecked - untouchedWrong} of {untouchedChecked} ({(untouchedWrong == 0 ? "PASS" : "FAIL")})");
 #endif
 {
@@ -1137,10 +1164,10 @@ Console.WriteLine($"  an accent that already clears 3:1 on the plate comes back 
         ("ChromeUi.PaneSlider puts the rail on the template's empty-track keys and the fill on the filled-track and thumb keys",
             In(ui, "public static Slider PaneSlider(Slider slider)",
                "\"SliderTrackFill\", \"SliderTrackFillPointerOver\", \"SliderTrackFillPressed\"",
-               "slider.Resources[key] = new SolidColorBrush(PageTheme.PaneSliderRail);",
+               "slider.Resources[key] = new SolidColorBrush(OnBare ? PageTheme.BareSliderRail : PageTheme.PaneSliderRail);",
                "\"SliderTrackValueFill\", \"SliderTrackValueFillPointerOver\", \"SliderTrackValueFillPressed\"",
                "\"SliderThumbBackground\", \"SliderThumbBackgroundPointerOver\", \"SliderThumbBackgroundPressed\"",
-               "slider.Resources[key] = new SolidColorBrush(PageTheme.PaneSliderFill);",
+               "slider.Resources[key] = new SolidColorBrush(OnBare ? PageTheme.BareSliderFill : PageTheme.PaneSliderFill);",
                "return slider;")),
         ("every Slider a pane builds goes through ChromeUi.PaneSlider: Layers' Opacity, Precision's Grid spacing and Units per inch (and there are no others in ChromeBars)",
             (Cnt(bars, "new Slider") == 3 && Cnt(bars, "ChromeUi.PaneSlider(opacity);") == 1 && Cnt(bars, "ChromeUi.PaneSlider(spacing);") == 1

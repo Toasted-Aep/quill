@@ -37,8 +37,9 @@ public static class DialSize
     public const double TouchFactor = 1.1;
 
     /// <summary>The padding <see cref="PanelPlacement.DialDockCentre"/> keeps
-    /// between the dial's footprint and the window's edge.</summary>
-    public const double DockPad = 10;
+    /// between the dial's footprint and the window's edge. Negative since §76.4: the
+    /// footprint's outer air may hang over the edge, its painted parts may not.</summary>
+    public const double DockPad = -10;
 
     /// <summary>A stored value, made safe. Absent, zero, negative, NaN or
     /// infinite means 100% (an older or hand-edited file); anything else is

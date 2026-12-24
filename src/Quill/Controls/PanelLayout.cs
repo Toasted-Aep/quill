@@ -73,6 +73,8 @@ public sealed class PanelLayout
         public Point? Pinned { get; set; }
         public double LastX, LastY;
         public bool Placed;
+        /// <summary>§76.4: the panel this one's home is under, while that one is up.</summary>
+        public string? Under { get; set; }
         /// <summary>§59.2: a panel that scrolls inside itself may be placed
         /// SHORTER than its natural height rather than under the dial. Null for
         /// a panel that cannot.</summary>
@@ -210,6 +212,33 @@ public sealed class PanelLayout
         Invalidate();
     }
 
+    /// <summary>§76.4: run at the start of every reflow, before anything is measured
+    /// against the dial: the moment to move the dial out of a column's way.</summary>
+    public Action? BeforeReflow { get; set; }
+
+    /// <summary>§76.4: makes <paramref name="id"/>'s home the place right under
+    /// <paramref name="above"/> while that one is up and at home, so two columns of one
+    /// corner stand in one line, as Layers and Precision do in Concepts.</summary>
+    public void Stack(string id, string above)
+    {
+        if (_entries.FirstOrDefault(x => x.Id == id) is { } e) e.Under = above;
+        Invalidate();
+    }
+
+    /// <summary>Whether the panel is on screen.</summary>
+    public bool IsUp(string id) => _entries.Any(e => e.Id == id && e.El is { } el && IsShown(el));
+
+    /// <summary>The height a panel wants, while it is up and still at its own corner; null
+    /// once the user has dragged it somewhere.</summary>
+    public double? HeightAtHome(string id)
+    {
+        var e = _entries.FirstOrDefault(x => x.Id == id);
+        if (e?.El is not { } el || e.Pinned != null || !IsShown(el)) return null;
+        double h = el.ActualHeight;
+        try { if (e.NaturalHeight is { } wants) h = Math.Max(h, wants()); } catch { }
+        return h;
+    }
+
     /// <summary>Re-homes a panel to where the user just dropped it, in host
     /// coordinates. From then on that is the position the solver defends.</summary>
     public void Pin(string id, Point where)
@@ -262,6 +291,7 @@ public sealed class PanelLayout
     {
         double hostW = _host.ActualWidth, hostH = _host.ActualHeight;
         if (hostW < 80 || hostH < 80) return;
+        try { BeforeReflow?.Invoke(); } catch { }
 
         // Obstacles first: they own their own placement, so everything else
         // routes around them.
@@ -277,6 +307,7 @@ public sealed class PanelLayout
         try { dial = _dial?.Invoke(); } catch { }
 
         var panels = new List<PanelPlacement.Box>();
+        var at = new Dictionary<string, PanelPlacement.Box>();
         foreach (var e in _entries.Where(x => x.Movable).OrderBy(x => x.Order))
         {
             if (e.El == null || !IsShown(e.El)) { e.Placed = false; continue; }
@@ -289,6 +320,12 @@ public sealed class PanelLayout
             if (w < 4 || h < 4) continue;
 
             var home = HomePoint(e, new Size(w, h), hostW, hostH);
+            if (e.Pinned == null && e.Under is { } above && at.TryGetValue(above, out var over)
+                && _entries.First(x => x.Id == above).Pinned == null)
+            {
+                var (hx, hy) = PanelPlacement.HomeUnder(over, w, h, hostW, hostH, dial);
+                home = new Point(hx, hy);
+            }
             var want = new PanelPlacement.Box(home.X, home.Y, w, h);
             double min = e.FitHeight != null ? Math.Min(h, e.MinHeight) : h;
             var placed = PanelPlacement.Place(want, hostW, hostH, chrome, panels, dial, min).Box;
@@ -298,6 +335,7 @@ public sealed class PanelLayout
             }
             MoveTo(e, placed.X, placed.Y);
             panels.Add(placed);
+            at[e.Id] = placed;
         }
     }
 

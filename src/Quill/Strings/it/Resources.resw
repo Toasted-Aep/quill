@@ -653,7 +653,7 @@
     <value>Alta</value>
   </data>
   <data name="Layers.Add" xml:space="preserve">
-    <value>Aggiungi livello</value>
+    <value>Nuovo livello</value>
   </data>
   <data name="Layers.Rename" xml:space="preserve">
     <value>Rinomina</value>
@@ -672,6 +672,9 @@
   </data>
   <data name="Layers.Choose.Tip" xml:space="preserve">
     <value>Disegna su {0}</value>
+  </data>
+  <data name="Layers.Options.Tip" xml:space="preserve">
+    <value>opacità, nome ed eliminazione</value>
   </data>
   <data name="Layers.NameBox" xml:space="preserve">
     <value>Nome del livello</value>

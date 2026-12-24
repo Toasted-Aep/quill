@@ -181,6 +181,36 @@ public static class PanelPlacement
         return new Result(want, Fit.Unplaced);
     }
 
+    /// <summary>§76.4: the home of a column that follows <paramref name="over"/>: right under
+    /// it, or beside it at the same height when the window or the dial leaves no room
+    /// there.</summary>
+    public static (double X, double Y) HomeUnder(Box over, double w, double h, double hostW, double hostH, Disc? dial)
+    {
+        var under = new Box(over.X, over.Bottom + Gap, w, h);
+        bool fits = under.Bottom <= hostH - EdgeMargin + 0.5 && !(dial is { } d && HitsDisc(under, d));
+        return fits ? (under.X, under.Y) : (System.Math.Max(EdgeMargin, System.Math.Min(over.Right + Gap, hostW - w - EdgeMargin)), over.Y);
+    }
+
+    /// <summary>§76.4: how far a dial docked top left goes DOWN so that it stands under
+    /// the columns that open in that corner, as Concepts' does. <paramref name="heights"/>
+    /// are the open columns from the top one, <paramref name="top"/> is where the first
+    /// starts, <paramref name="restY"/> and <paramref name="rim"/> are the dial's own
+    /// centre and radius, and <paramref name="lowestY"/> is the lowest its centre may go.
+    /// When all of them leave it no room it goes under as many as it can and the rest find
+    /// their own place beside it; 0 when even the first does not fit.</summary>
+    public static double DialDrop(IReadOnlyList<double> heights, double top, double restY, double rim, double lowestY)
+    {
+        for (int n = heights.Count; n > 0; n--)
+        {
+            double bottom = top + Gap * (n - 1);
+            for (int i = 0; i < n; i++) bottom += heights[i];
+            double y = bottom + DialMargin + rim;
+            if (y <= restY) return 0;
+            if (y <= lowestY) return y - restY;
+        }
+        return 0;
+    }
+
     /// <summary>WHERE A DIAL DOCK PUTS THE DIAL'S CENTRE - <c>ToolWheel</c>'s own
     /// arithmetic (§17.17), moved here unchanged so that the harness places the
     /// dial with the function the app places it with rather than with a copy.
@@ -190,7 +220,11 @@ public static class PanelPlacement
     public static (double X, double Y) DialDockCentre(int col, int row, double hostW, double hostH,
                                                        double half, double topInset, double bottomReserve)
     {
-        const double pad = 10;
+        // §76.4: Concepts' dial stands 16 DIP from the window's edge; Quill's now stands
+        // 25. Half carries 16 DIP of air past the raised slot, and 10 of them may hang over
+        // the edge: the raised slot itself still clears it, at 70% too. It was +10.
+        const double pad = DialSize.DockPad;
+        double least = half + System.Math.Min(0, pad);
         double left = half + pad;
         double right = hostW - half - pad;
         double top = half + pad + topInset;
@@ -200,8 +234,8 @@ public static class PanelPlacement
         // Keep the popped rim on screen whatever the window is doing. Math.Max
         // second so a window narrower or shorter than the dial still centres it
         // rather than pinning it off the far edge.
-        cx = System.Math.Max(half, System.Math.Min(cx, System.Math.Max(half, hostW - half)));
-        cy = System.Math.Max(half, System.Math.Min(cy, System.Math.Max(half, hostH - half)));
+        cx = System.Math.Max(least, System.Math.Min(cx, System.Math.Max(least, hostW - least)));
+        cy = System.Math.Max(least, System.Math.Min(cy, System.Math.Max(least, hostH - least)));
         return (cx, cy);
     }
 

@@ -66,7 +66,7 @@ var menuSrc = Src("src", "Quill", "Controls", "BottomMenu.cs");
 double R = Num(wheelSrc, @"const double R = ([\d.]+);", "ToolWheel.R");
 double popOut = Num(wheelSrc, @"const double PopOut = ([\d.]+) \* R;", "ToolWheel.PopOut") * R;
 double half = popOut + Num(wheelSrc, @"const double Half = PopOut \+ ([\d.]+);", "ToolWheel.Half");
-double restingRimTop = half + 10 - R * Num(wheelSrc, @"const double RingOut = ([\d.]+) \* R;", "ToolWheel.RingOut");
+double restingRimTop = half + DialSize.DockPad - R * Num(wheelSrc, @"const double RingOut = ([\d.]+) \* R;", "ToolWheel.RingOut");
 double topInset = Math.Max(0, Num(barsSrc, @"const double DialRimTop = ([\d.]+);", "ChromeBars.DialRimTop") - restingRimTop);
 double menuScale = Num(menuSrc, @"const double Scale = ([\d.]+);", "BottomMenu.Scale");
 double cellRise = Num(menuSrc, @"const double CellRise = ([\d.]+);", "BottomMenu.CellRise");
@@ -126,10 +126,17 @@ if (Count(Code(paneSrc), "PlateInsetX = PlatePadLeft + PlatePadRight;") != 1)
 double plateInset = plateLeft + plateRight;
 double plateV = plateTop + plateBottom;
 double paneMin = Num(barsSrc, @"const double PaneMinHeight = ([\d.]+);", "ChromeBars.PaneMinHeight");
+// 76.4: Layers and Precision are bare columns now, home top left, Precision under Layers. Their widths are read
+// from ChromeBars; Layers is taken at its tallest (a 32 DIP header over the 460 DIP body cap), Precision at its
+// five lines (32 + 8 + 5 x 32 + 4 x 8). Comments keeps its plate and its corner.
+double WidthOf(string id) => Num(barsSrc, "MakePane\\(\\s*\"" + id + "\"[^;]*?width:\\s*([\\d.]+)\\)", id + "'s width");
 var paneSpecs = new (string Id, double W, double H)[]
 {
-    ("Layers", 320, 482 + plateV), ("Precision", 340, 420 + plateV), ("Comments", 320, 300 + plateV),
+    ("Layers", WidthOf("Layers"), 492), ("Precision", WidthOf("Precision"), 232), ("Comments", WidthOf("Comments"), 300 + plateV),
 };
+// ChromeBars.SeatDial, for the first n panes: where a dial docked top left stands.
+double SeatY(double restY, double rim, double h, int n) =>
+    restY + PanelPlacement.DialDrop(paneSpecs.Take(Math.Min(n, 2)).Select(p => p.H).ToList(), 52 + PanelPlacement.Gap, restY, rim, h - rim - PanelPlacement.DialMargin);
 Console.WriteLine($"panes: plate padding {plateLeft}/{plateTop}/{plateRight}/{plateBottom} (read from CanvasPane.cs); natural heights " +
                   string.Join(", ", paneSpecs.Select(p => $"{p.Id} {p.H}")));
 Console.WriteLine();
@@ -151,7 +158,8 @@ List<(string Id, PanelPlacement.Result R, Box Want)> Reflow(double w, double h, 
     var outp = new List<(string, PanelPlacement.Result, Box)>();
     foreach (var (id, pw, ph) in paneSpecs.Take(count))
     {
-        double hx = 14, hy = Math.Max(14, h - ph - 14);         // Anchor.BottomLeft
+        double hx = 14, hy = id == "Comments" ? Math.Max(14, h - ph - 14) : 14;         // Anchor.BottomLeft / TopLeft
+        if (id == "Precision" && (pinned == null || !pinned.ContainsKey("Layers"))) (hx, hy) = PanelPlacement.HomeUnder(placed[0], pw, ph, w, h, dial);
         if (pinned != null && pinned.TryGetValue(id, out var p))
         {
             hx = Math.Clamp(p.X, 14, Math.Max(14, w - pw - 14));
@@ -220,9 +228,10 @@ foreach (var (hname, w, h) in hosts)
         foreach (var (dname, col, row) in docks)
         {
             var (cx, cy) = PanelPlacement.DialDockCentre(col, row, w, h, half * scale, topInset, bottomReserve);
-            var dial = new Disc(cx, cy, popOut * scale);
             for (int n = 1; n <= paneSpecs.Length; n++)
             {
+                var dial = new Disc(cx, col < 0 && row < 0 ? SeatY(cy, popOut * scale, h, n) : cy, popOut * scale);
+                if (dial.Cy + dial.R > h + 0.01) Fail($"{hname}, scale {scale}: the dial under {n} pane(s) runs off the window");
                 var run = Reflow(w, h, dial, n);
                 foreach (var (id, res, want) in run)
                 {
@@ -281,13 +290,12 @@ Console.WriteLine("== A2. A PANEL THE USER MOVED ==");
     if (UnderDial(moved.R.Box, dial)) Fail("a pane the user dropped under the dial was left there");
     if (moved.R.Box == moved.Want) Fail("a pane dropped under the dial did not move");
 
-    var free = Reflow(w, h, null, 1)[0];
-    Console.WriteLine($"  dial off screen: Layers home ({free.Want.X:F0},{free.Want.Y:F0}) -> ({free.R.Box.X:F0},{free.R.Box.Y:F0}) [{free.R.Fit}]");
-    if (free.R.Box != free.Want) Fail("with no dial and nothing in the way, the pane left its home corner");
+    var free = Reflow(w, h, null, 2);
+    Console.WriteLine($"  dial off screen: Layers ({free[0].R.Box.X:F0},{free[0].R.Box.Y:F0}), Precision ({free[1].R.Box.X:F0},{free[1].R.Box.Y:F0})");
+    if (free[0].R.Box.X != 14 || free[0].R.Box.Y != 62 || free[0].R.Box.H != free[0].Want.H) Fail("with no dial, Layers does not stand right under the row");
+    if (free[1].R.Box != free[1].Want) Fail("with no dial, Precision does not stand under Layers");
 
-    // The dial never moves: DialDockCentre is a function of the dock and the
-    // window only - no panel is an input to it.
-    Console.WriteLine("  the dial's centre takes no panel as input (DialDockCentre(col,row,w,h,half,inset,reserve)): it cannot be moved by a panel.");
+    // 76.4: one thing moves the dial: the columns over a dial docked top left (part E). The dock itself takes no panel.
 }
 Console.WriteLine();
 
@@ -307,7 +315,7 @@ foreach (var (hname, w, h) in hosts)
     if (hname.StartsWith("tiny")) continue;
     bool maximized = hname.Contains("maximized");
     var (cx, cy) = PanelPlacement.DialDockCentre(-1, -1, w, h, half, topInset, bottomReserve);
-    var dial = new Disc(cx, cy, popOut);
+    var dial = new Disc(cx, SeatY(cy, popOut, h, paneSpecs.Length), popOut);
     var run = Reflow(w, h, dial, paneSpecs.Length);
     var parts = new List<string>();
     for (int i = 0; i < run.Count; i++)
@@ -590,6 +598,34 @@ Console.WriteLine("== D. PANE CONTENT BESIDE THE GUTTER AND INSIDE THE PLATE, NO
 Console.WriteLine();
 
 // =====================================================================
+// Part E: 76.4, the dial under the columns that open above it
+// =====================================================================
+Console.WriteLine("== E. THE DIAL UNDER THE COLUMNS (76.4) ==");
+{
+    double w = 1440, h = 900;      // this PC maximized, one row at the top (76.2)
+    var (cx, rest) = PanelPlacement.DialDockCentre(-1, -1, w, h, half, topInset, bottomReserve);
+    double low = h - popOut - PanelPlacement.DialMargin, top = 52 + PanelPlacement.Gap;
+    void Is(bool ok, string what) { Console.WriteLine($"  {(ok ? "PASS" : "FAIL")}  {what}"); if (!ok) failed = true; }
+    double ring = half + DialSize.DockPad - restingRimTop;
+    Is(Math.Abs(rest - ring - 67) < 0.01 && Math.Abs(cx - ring - 24.6) < 0.05, $"at rest the ring starts 67 DIP down and 24.6 in (centre {cx:F1},{rest:F1})");
+    Is(PanelPlacement.DialDrop(Array.Empty<double>(), top, rest, popOut, low) == 0, "nothing open: it stays there");
+    double Layers(int n) => 32 + 8 + 37 + 61 * n;
+    foreach (var (name, hs) in new[] { ("Precision alone", new[] { 232.0 }), ("two layers and the grid", new[] { Layers(3) }), ("those and Precision", new[] { Layers(3), 232 }) })
+    {
+        double y = rest + PanelPlacement.DialDrop(hs, top, rest, popOut, low), bottom = top + hs.Sum() + PanelPlacement.Gap * (hs.Length - 1);
+        Is(y > rest && Math.Abs(y - popOut - PanelPlacement.DialMargin - bottom) < 0.01 && y <= low, $"{name}: the raised slot clears the column by {PanelPlacement.DialMargin} DIP (centre {y:F1}, column ends {bottom:F1})");
+        var dial = new Disc(cx, y, popOut); var placed = new List<Box>(); double yy = top; bool still = true;
+        foreach (double ph in hs) { var want = new Box(14, yy, 266, ph); var r = PanelPlacement.Place(want, w, h, Chrome(w), placed, dial, Math.Min(ph, paneMin)); still &= r.Box == want; placed.Add(r.Box); yy += ph + PanelPlacement.Gap; }
+        Is(still, $"{name}: and the solver leaves every column where it stands");
+    }
+    double one = PanelPlacement.DialDrop(new[] { Layers(5), 232.0 }, top, rest, popOut, low);
+    Is(Math.Abs(one - PanelPlacement.DialDrop(new[] { Layers(5) }, top, rest, popOut, low)) < 1e-9 && one > 0, "no room for both: it goes under the first, the second finds its own place");
+    Is(PanelPlacement.DialDrop(new[] { Layers(5) }, top, rest, popOut, 548.5 - popOut - 12) == 0, "a short window: it stays, and the column keeps clear of it");
+    Is(PanelPlacement.DialDrop(new[] { 40.0 }, top, 600, popOut, low) == 0, "a column that ends above it moves nothing");
+}
+Console.WriteLine();
+
+// =====================================================================
 // Part C: source pins (tools/Shared/SourcePins.cs)
 // =====================================================================
 // They catch the DELETION of a wired call and gross edits to it (removed,
@@ -651,6 +687,14 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
         ("MainWindow.AttachChrome registers the dial as a disc and reflows when it moves",
             PinIn(main, "private void AttachChrome()", "_chromeBars.Layout.RegisterDial(() => wheel.Disc);",
                   "wheel.DiscChanged += () => _chromeBars?.Layout.Invalidate();")),
+        ("(76.4) every reflow seats the dial before it reads the dial's disc",
+            PinIn(layout, "private void ReflowCore()", "try { BeforeReflow?.Invoke(); } catch { }", "try { dial = _dial?.Invoke(); } catch { }")),
+        ("(76.4) ChromeBars seats the dial under the open columns through PanelPlacement.DialDrop",
+            PinIn(bars, "private void SeatDial()", "_h.Wheel.TopLeftSeat is { } seat", "_layout.HeightAtHome(id)",
+                  "drop = PanelPlacement.DialDrop(columns, top, seat.RestY, seat.Rim, seat.LowestY);", "_h.Wheel.ColumnDrop = drop;")),
+        ("(76.4) and only while they are up and the dial is docked top left",
+            PinIn(wheel, "public (double RestY, double Rim, double LowestY)? TopLeftSeat",
+                  "if (!_on || IsFreePlacement() || CurrentAnchor != DialAnchor.TopLeft) return null;", "AnchorPoint(DialAnchor.TopLeft).Y - _drop")),
         ("MainWindow no longer registers the dial by automation id", (Count(main, "RegisterByAutomationId(\"dial\"") == 0, "")),
         ("ToolWheel.AnchorPoint docks through PanelPlacement.DialDockCentre",
             PinIn(wheel, "private Point AnchorPoint(DialAnchor a)", "PanelPlacement.DialDockCentre(col, row, w, h, Half * _scale, _topInset, BottomReserve);")),

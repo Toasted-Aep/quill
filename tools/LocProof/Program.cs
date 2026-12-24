@@ -111,8 +111,8 @@ var allKeys = rawEntriesByLang.Values
     .Distinct(StringComparer.Ordinal)
     .ToList();
 
-Check("Union of all .resw keys is 213 keys",
-      allKeys.Count == 213,
+Check("Union of all .resw keys is 214 keys",
+      allKeys.Count == 214,
       $"allKeys.Count={allKeys.Count}");
 
 foreach (var (tag, _) in Loc.Languages)
@@ -160,17 +160,17 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 213 keys",
-      trMap.Count == 213 && itMap.Count == 213 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 214 keys",
+      trMap.Count == 214 && itMap.Count == 214 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
-Check("All 213 en-US keys are present in tr/Resources.resw (0 missing)",
-      enMap.Count == 213 && trMap.Count == 213 && missingInTr.Count == 0,
+Check("All 214 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 214 && trMap.Count == 214 && missingInTr.Count == 0,
       $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
-Check("All 213 en-US keys are present in it/Resources.resw (0 missing)",
-      enMap.Count == 213 && itMap.Count == 213 && missingInIt.Count == 0,
+Check("All 214 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 214 && itMap.Count == 214 && missingInIt.Count == 0,
       $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
 Check("tr/Resources.resw keys follow the exact same ordering as en-US",
@@ -273,9 +273,9 @@ Check("[it] 5 Italian review wording decisions (2026-11-11) are pinned exactly",
 // ---------------------------------------------------------------------------
 var expectedListHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 {
-    ["en-US"] = "8419b4014bd520c76a269566a32ab2c3c0f919c1f74114162a90b9b39328853a",
-    ["tr"] = "caf88f80a4989e165190dd8009d8baf64bc50f183b1cbfbfa26421e3acc6a094",
-    ["it"] = "5760d4d32aeb201aac529de408174b8456e35a4a95dcbb897fa437048cab8657"
+    ["en-US"] = "db5e714130d9e400fe9b23aa47fd6e1689585f00f90c3548255ea532cd1a605d",
+    ["tr"] = "51ca221b48da98b0843177a7190c2fe1ccb02ba28bfbb01a3518da7fcf4b6306",
+    ["it"] = "1c494e0b83bd94fcb6849a652322a21f2dae09a55c3618aee1aeaa153bb57efd"
 };
 
 static Dictionary<string, string> ParseBaseline(string text) =>
@@ -321,11 +321,11 @@ foreach (var (tag, _) in Loc.Languages)
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (213), tr (213), and it (213)",
+Check("Loc._tables loaded en-US (214), tr (214), and it (214)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 213 &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 213 &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 213,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 214 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 214 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 214,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -416,7 +416,7 @@ Check("All strings across all languages have balanced braces",
 Check("All parameterized keys use contiguous 0-based placeholder indices (0..N-1)",
       nonContiguousCount == 0 && parameterizedKeys.Count == 15,
       $"nonContiguous={nonContiguousCount}, parameterizedKeys={parameterizedKeys.Count}");
-Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 213 keys",
+Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 214 keys",
       mismatchCount == 0,
       $"checked {allKeys.Count} keys across {Loc.Languages.Length} languages");
 

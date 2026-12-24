@@ -653,7 +653,7 @@
     <value>High</value>
   </data>
   <data name="Layers.Add" xml:space="preserve">
-    <value>Add layer</value>
+    <value>New layer</value>
   </data>
   <data name="Layers.Rename" xml:space="preserve">
     <value>Rename</value>
@@ -672,6 +672,9 @@
   </data>
   <data name="Layers.Choose.Tip" xml:space="preserve">
     <value>Draw on {0}</value>
+  </data>
+  <data name="Layers.Options.Tip" xml:space="preserve">
+    <value>opacity, rename and delete</value>
   </data>
   <data name="Layers.NameBox" xml:space="preserve">
     <value>Layer name</value>

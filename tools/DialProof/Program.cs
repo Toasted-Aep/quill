@@ -82,7 +82,7 @@ double ringOut = Num(wheelSrc, @"const double RingOut = ([\d.]+) \* R;", "ToolWh
 double popOut = Num(wheelSrc, @"const double PopOut = ([\d.]+) \* R;", "ToolWheel.PopOut") * R;
 double half = popOut + Num(wheelSrc, @"const double Half = PopOut \+ ([\d.]+);", "ToolWheel.Half");
 double footprint = half * 2;
-double restingRimTop = half + 10 - ringOut;
+double restingRimTop = half + DialSize.DockPad - ringOut;
 double topInset = Math.Max(0, Num(barsSrc, @"const double DialRimTop = ([\d.]+);", "ChromeBars.DialRimTop") - restingRimTop);
 double menuScale = Num(menuSrc, @"const double Scale = ([\d.]+);", "BottomMenu.Scale");
 double cellRise = Num(menuSrc, @"const double CellRise = ([\d.]+);", "BottomMenu.CellRise");
@@ -1954,7 +1954,7 @@ static (bool Ok, string Why) PopOutAllowlist(string code)
     int total = Count(code, "PopOut"), seen = 0;
     foreach (var (frag, uses) in known) seen += Count(code, frag) * uses;
     int rim = Count(code, "DialReach.Rim(PopOut, _scale)");
-    if (rim != 7) return (false, $"expected 7 scaled rims (Disc, PlaceAt, three colour-wheel clearances, Bounds, the probe string), found {rim}");
+    if (rim != 8) return (false, $"expected 8 scaled rims (Disc, TopLeftSeat, PlaceAt, three colour-wheel clearances, Bounds, the probe string), found {rim}");
     return seen == total ? (true, "") : (false, $"{total} PopOut occurrences in the code, {seen} accounted for - a size on screen written with a bare PopOut?");
 }
 

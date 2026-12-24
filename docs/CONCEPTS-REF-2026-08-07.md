@@ -20049,6 +20049,26 @@ Replaced: the mark no longer follows the pen's size, sensitivity or pressure cur
 
 The pen bar uses the same pictures. A picture is drawn once and kept: all 34 take 68 ms together on this laptop, the slowest 3.7 ms, and changing a pen's size now draws nothing again. `DialProof` holds the sizes, the finish and the cache.
 
+### 76.4 Step 3: Layers and Precision without boxes
+
+Measured on Concepts of 24 Dec 2026 at 200%, in DIP. Both open as bare columns at the top left, under the row, Precision under Layers, and the dial goes down to stand under them.
+
+| Part | Now |
+|---|---|
+| Header | Mark, then the name in 14 semibold, 32 tall. No plate, outline, shadow or cross: the button in the row that opened the column closes it. Dragging the header still moves the column. |
+| New layer | A plus and the words, 32 tall. The caption under it is its tooltip now. |
+| A layer | Eye, picture 88 x 55, name, opacity, one every 61. A line joins the eyes. The layer being drawn on has a card and a ringed picture. |
+| The picture | That layer's own marks, drawn by the gallery's renderer on a worker from a copy of the page's lists (`LayerPictures`). It is also the handle: under 4 DIP of travel is a tap, more moves the layer. |
+| Opacity, rename, delete | Open under the chosen layer on a second tap; the small corner triangle says so. Same edits, same endings as 74: a name being typed is kept when the column closes, rebuilds or the page changes. |
+| The grid | The lowest row, when the page has one. Its eye switches it off and back on, a tap opens its window. |
+| Precision | Five lines: a checkbox, a bold name and a value. Grid, Measure and Guide open a small window each; Recognition is the checkbox; Snap is dimmed, because Quill does not snap yet. |
+
+**The ruling of 2026-09-28 stands** ("so nothing on the page shows through"): every line has a patch of the page's own opaque colour behind it (`PaneLine`), so no drawing runs through a word. What went is the plate round them. `PageTheme.Bare*` holds the words to 4.5:1 and the marks to 3:1 on the page itself, on every paper. Comments, which Concepts does not have, keeps its plate.
+
+**The dial.** At rest its ring starts 67 DIP down, as in Concepts, and 25 from the left edge (it was 52 and 45). `PanelPlacement.DialDrop` puts a dial docked top left under the open columns, only when the window is tall enough; a dial docked anywhere else, or left free, does not move, and the columns keep clear of it (59.2). The dock in the library never changes. On this laptop's full screen Layers with the grid and two layers fits above it together with Precision; with more, Precision opens beside Layers.
+
+Replaced: the plates round Layers and Precision and their home at the bottom left (K.20), "the dial is never moved" (59.2), the list of what is on the page (it is the Layers header's tooltip now).
+
 ## 77 Record on a page with a recording continues it - 2026-12-25 (branch `duet/record-continue`, TODO 12.22)
 
 OWNER RULING 2026-11-25: "The new recording just resumes from where the old recording ends. (continues) (adds to the end)." Before this, a second recording took the page's link and the first stayed on disk, unseen.

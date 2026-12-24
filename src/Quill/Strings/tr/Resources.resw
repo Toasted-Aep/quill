@@ -653,7 +653,7 @@
     <value>Yüksek</value>
   </data>
   <data name="Layers.Add" xml:space="preserve">
-    <value>Katman ekle</value>
+    <value>Yeni katman</value>
   </data>
   <data name="Layers.Rename" xml:space="preserve">
     <value>Yeniden adlandır</value>
@@ -672,6 +672,9 @@
   </data>
   <data name="Layers.Choose.Tip" xml:space="preserve">
     <value>{0} üzerine çiz</value>
+  </data>
+  <data name="Layers.Options.Tip" xml:space="preserve">
+    <value>opaklık, ad ve silme</value>
   </data>
   <data name="Layers.NameBox" xml:space="preserve">
     <value>Katman adı</value>

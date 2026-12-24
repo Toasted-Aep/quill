@@ -77,6 +77,46 @@ public sealed class CanvasPane
 
     /// <summary>§59.27: the plate's corners.</summary>
     public const double PlateRadius = 12;
+
+    // §76.4: a bare pane's mark, or null for a pane on a plate.
+    private string? _mark;
+    private readonly Grid _header;
+    private readonly Border _name = new();
+    private string _tip = "";
+
+    /// <summary>§76.4: takes the plate away, as Concepts' Layers and Precision have none.
+    /// The title gets <paramref name="mark"/> before it and a patch of the page's own colour
+    /// behind it, the content gives each of its lines the same, and between them is the
+    /// page, which can be drawn on. The owner's ruling of 2026-09-28 stands: nothing on the
+    /// page shows through a word. The cross goes too: the button in the top row that
+    /// opened the pane closes it.</summary>
+    public CanvasPane Bare(string mark)
+    {
+        _mark = mark;
+        _root.Padding = new Thickness(0);
+        _outline.Visibility = Visibility.Collapsed;
+        _shadow.Opacity = 0;
+        _close.Visibility = Visibility.Collapsed;
+        _header.HorizontalAlignment = HorizontalAlignment.Left;
+        _header.Background = null;
+        _header.Padding = new Thickness(0);
+        _header.Children.Remove(_title);
+        _header.Children.Add(_name);
+        _name.Height = 32;
+        _name.CornerRadius = new CornerRadius(6);
+        _name.Padding = new Thickness(6, 0, 12, 0);
+        Repaint();
+        return this;
+    }
+
+    /// <summary>A line about what the pane holds, shown by its title.</summary>
+    public void SetTip(string text)
+    {
+        if (_tip == text) return;
+        _tip = text;
+        ToolTipService.SetToolTip(_header, _title.Text + " — drag to move\n" + text);
+    }
+
     /// <summary>Raised whenever the pane opens or closes, so the bar can light
     /// (or drop) the 40 x 2 DIP underline under its toggle.</summary>
     public Action? StateChanged { get; set; }
@@ -111,7 +151,7 @@ public sealed class CanvasPane
 
         // The header IS the drag handle - there is no title bar to grab, by
         // design, so the title has to be the thing you take hold of.
-        var header = new Grid
+        var header = _header = new Grid
         {
             Background = new SolidColorBrush(Colors.Transparent),
             Padding = new Thickness(0, 0, 0, 4),
@@ -213,7 +253,7 @@ public sealed class CanvasPane
         //
         // The scope wraps the CATCH's caption too: a failure message inked from
         // the shell would be the one thing in the panel nobody could read.
-        using (ChromeUi.PaneInk())
+        using (_mark == null ? ChromeUi.PaneInk() : ChromeUi.BareInk())
         {
             try { _slot.Child = _build(); }
             catch { _slot.Child = ChromeUi.Caption("This panel could not be built."); }
@@ -226,21 +266,30 @@ public sealed class CanvasPane
     /// on <see cref="PageTheme.Changed"/>).</summary>
     public void Repaint()
     {
-        using var _ = ChromeUi.PaneInk();
+        using var _ = _mark == null ? ChromeUi.PaneInk() : ChromeUi.BareInk();
         // §59.27/§63: the plate, its outline, and the light-page shadow.
-        _root.Background = new SolidColorBrush(PageTheme.PaneFill);
+        _root.Background = _mark == null ? new SolidColorBrush(PageTheme.PaneFill) : null;
         _outline.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
         PaneShadow.Place(_shadow, 0, 0, _root.ActualWidth, _root.ActualHeight);
         PaneShadow.Sync(_shadow);
         _title.Foreground = new SolidColorBrush(ChromeUi.Ink);
         var mark = Icons.Stroked(Icons.Close, PageTheme.PaneMuted, 12, 1.6);
         if (mark != null) _close.Content = mark;
+        if (_mark != null)
+        {
+            if (_name.Child is Panel was) was.Children.Clear();
+            var both = ChromeUi.Row(7);
+            both.Children.Add(Icons.Mark(_mark, ChromeUi.Ink, 17));
+            both.Children.Add(_title);
+            _name.Child = both;
+            _name.Background = new SolidColorBrush(ChromeUi.Ground);
+        }
         // The stock WinUI controls a pane hosts - the Sliders in Layers and
         // Precision - resolve their own brushes (the "Opacity" header, the
         // track) from ElementTheme, not from PageTheme, so the element theme has
         // to be told which ground they are on as well: the plate's, exactly as
         // §27 does for a floating panel with PanelIsDark.
-        _root.RequestedTheme = PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light;
+        _root.RequestedTheme = ChromeUi.IsDark ? ElementTheme.Dark : ElementTheme.Light;
     }
 
     // =====================================================================

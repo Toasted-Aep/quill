@@ -312,6 +312,23 @@ public static class PageTheme
     }
 
     // =====================================================================
+    // §76.4: THE BARE COLUMNS (Layers and Precision). No plate: each line stands
+    // on a patch of the page's own colour, so these are the pane's rules resolved
+    // against the page itself instead of a colour four steps from it.
+    // =====================================================================
+
+    /// <summary>The patch: the page's own colour, opaque.</summary>
+    public static Color BareFill => WithAlpha(PageGround, 255);
+    /// <summary><see cref="OnPage"/>, moved only as far as <see cref="TextFloor"/> asks.</summary>
+    public static Color BareInk { get; private set; }
+    public static Color BareCaption => MutedWithFloor(BareInk, BareFill, 143, TextFloor);
+    public static Color BareMuted => MutedWithFloor(BareInk, BareFill, 143, Quill.Controls.PagePlate.MarkFloor);
+    public static Color BareRule => WithAlpha(BareInk, 36);
+    public static bool BareIsDark { get; private set; }
+    public static Color BareSliderRail => Over(MutedWithFloor(BareInk, BareFill, 140, TrackTarget), BareFill);
+    public static Color BareSliderFill => LegibleOn(Accent, TrackTarget, BareFill);
+
+    // =====================================================================
     // §59.44 (round 6, screen run 29 E3): SLIDER TRACKS ON THE PANE PLATE.
     // The stock WinUI Slider in Layers (Opacity) and Precision (Grid spacing,
     // Units per inch) draws its track from the element theme: the empty part in
@@ -712,6 +729,8 @@ public static class PageTheme
         // the one shape §27 did not have a token for.
         OnPage = Quill.Controls.PagePlate.Ink(PageGround);
         PageIsDark = OnPage.R == InkOnDark.R && OnPage.G == InkOnDark.G && OnPage.B == InkOnDark.B;
+        BareInk = LegibleOn(OnPage, TextFloor, PageGround);
+        BareIsDark = Luminance(BareInk) > Luminance(PageGround);
         // 39.8: and the FILL that ink stands on where the bare-page element has
         // one. Same raise as `Surface` a dozen lines up, same source as `OnPage`
         // a line up - the pair a hollow corner circle needs, and the one shape

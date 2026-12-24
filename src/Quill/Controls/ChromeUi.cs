@@ -68,7 +68,7 @@ internal static class ChromeUi
     // rebuilds - exactly as it used to subscribe to ActualThemeChanged.
     // =====================================================================
 
-    public static bool IsDark => OnPane ? PageTheme.PaneIsDark : PageTheme.IsDark;
+    public static bool IsDark => OnBare ? PageTheme.BareIsDark : OnPane ? PageTheme.PaneIsDark : PageTheme.IsDark;
 
     // =====================================================================
     // §59.27: THE PANE SCOPE (it was 2.1's ON-PAGE scope).
@@ -100,6 +100,7 @@ internal static class ChromeUi
     // hand the rest of the panel the shell's ink again.
     // =====================================================================
     private static int _onPaneDepth;
+    private static int _onBareDepth;
 
     /// <summary>True while a pane (on its plate) is being built.</summary>
     public static bool OnPane => _onPaneDepth > 0;
@@ -110,22 +111,40 @@ internal static class ChromeUi
     /// it would re-ink the whole app.</summary>
     public static IDisposable PaneInk() => new PaneInkScope();
 
+    /// <summary>§76.4: the pane scope of a column with no plate: the same factories,
+    /// inked for the page's own colour.</summary>
+    public static IDisposable BareInk() => new PaneInkScope(bare: true);
+
+    private static bool OnBare => _onBareDepth > 0;
+
     private sealed class PaneInkScope : IDisposable
     {
-        public PaneInkScope() => _onPaneDepth++;
-        public void Dispose() { if (_onPaneDepth > 0) _onPaneDepth--; }
+        private readonly bool _bare;
+        public PaneInkScope(bool bare = false) { _bare = bare; _onPaneDepth++; if (bare) _onBareDepth++; }
+        public void Dispose()
+        {
+            if (_onPaneDepth > 0) _onPaneDepth--;
+            if (_bare && _onBareDepth > 0) _onBareDepth--;
+        }
     }
 
-    public static Color Ink => OnPane ? PageTheme.PaneInk : PageTheme.OnSurface;
+    public static Color Ink => OnBare ? PageTheme.BareInk : OnPane ? PageTheme.PaneInk : PageTheme.OnSurface;
 
-    public static Color Dim => OnPane ? PageTheme.PaneCaption : PageTheme.OnSurfaceMuted;
+    public static Color Dim => OnBare ? PageTheme.BareCaption : OnPane ? PageTheme.PaneCaption : PageTheme.OnSurfaceMuted;
 
-    public static Color Hairline => OnPane ? PageTheme.PaneRule : PageTheme.Outline;
+    public static Color Hairline => OnBare ? PageTheme.BareRule : OnPane ? PageTheme.PaneRule : PageTheme.Outline;
+
+    /// <summary>A mark that is there and not in use.</summary>
+    public static Color Muted => OnBare ? PageTheme.BareMuted : OnPane ? PageTheme.PaneMuted : PageTheme.OnSurfaceMuted;
+
+    /// <summary>What a pane's marks stand on: its plate, or the page's own colour.</summary>
+    public static Color Ground => OnBare ? PageTheme.BareFill : PageTheme.PaneFill;
 
     /// <summary>A translucent wash of the ink, for chip and swatch fills that
     /// have to sit on whatever the page happens to be. Alpha, not a mixed
     /// colour, so it works on a blue ground and a kraft one alike.</summary>
-    public static Color Wash(byte alpha) => OnPane ? PageTheme.PaneWash(alpha) : PageTheme.WithAlpha(Ink, alpha);
+    public static Color Wash(byte alpha) => OnBare ? PageTheme.PaneWash(PageTheme.BareInk, PageTheme.BareFill, alpha, PageTheme.TextFloor)
+        : OnPane ? PageTheme.PaneWash(alpha) : PageTheme.WithAlpha(Ink, alpha);
 
     public static Color Accent => PageTheme.Accent;
 
@@ -140,13 +159,13 @@ internal static class ChromeUi
     public static Slider PaneSlider(Slider slider)
     {
         foreach (var key in new[] { "SliderTrackFill", "SliderTrackFillPointerOver", "SliderTrackFillPressed" })
-            slider.Resources[key] = new SolidColorBrush(PageTheme.PaneSliderRail);
+            slider.Resources[key] = new SolidColorBrush(OnBare ? PageTheme.BareSliderRail : PageTheme.PaneSliderRail);
         foreach (var key in new[]
                  {
                      "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
                      "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed",
                  })
-            slider.Resources[key] = new SolidColorBrush(PageTheme.PaneSliderFill);
+            slider.Resources[key] = new SolidColorBrush(OnBare ? PageTheme.BareSliderFill : PageTheme.PaneSliderFill);
         return slider;
     }
 
@@ -482,6 +501,131 @@ internal static class ChromeUi
         host.Unchecked += (_, _) => { Paint(); changed(false); };
 
         return host;
+    }
+
+    /// <summary>A real ToggleButton (see <see cref="Toggle"/> for why) with nothing of its
+    /// own drawn: <paramref name="paint"/> says what it looks like in each state.</summary>
+    private static Microsoft.UI.Xaml.Controls.Primitives.ToggleButton Quiet(FrameworkElement face, bool on, bool enabled,
+                                                                             Action<bool>? changed, Action<bool> paint, string name)
+    {
+        var b = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
+        {
+            Content = face,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            IsEnabled = enabled,
+            IsChecked = on,
+        };
+        ClearToggleChrome(b);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
+        paint(on);
+        b.Checked += (_, _) => { paint(true); changed?.Invoke(true); };
+        b.Unchecked += (_, _) => { paint(false); changed?.Invoke(false); };
+        return b;
+    }
+
+    /// <summary>§76.4: a mark that is on or off, like a layer's eye. Off, it is struck
+    /// through as well as faded, so it never rests on colour alone.</summary>
+    public static FrameworkElement MarkToggle(string geometry, bool on, Action<bool> changed, string name, double width, double height)
+    {
+        var face = new Grid { Width = width, Height = height, Background = new SolidColorBrush(Colors.Transparent) };
+        var mark = Icons.Mark(geometry, Muted, 16);
+        var strike = Icons.Mark("M5 4 L19 20", Muted, 16, stroked: true, thickness: 1.8);
+        foreach (var m in new[] { mark, strike })
+        {
+            m.HorizontalAlignment = HorizontalAlignment.Center;
+            m.VerticalAlignment = VerticalAlignment.Center;
+            face.Children.Add(m);
+        }
+        return Quiet(face, on, true, changed,
+            v => { mark.Opacity = v ? 1 : 0.6; strike.Visibility = v ? Visibility.Collapsed : Visibility.Visible; }, name);
+    }
+
+    /// <summary>§76.4: Concepts' checkbox line: a small rounded square, filled when on, and a
+    /// bold name. <paramref name="on"/> null draws the name alone, in the same place;
+    /// <paramref name="changed"/> null is a box that cannot be used.</summary>
+    public static FrameworkElement CheckLine(string label, bool? on, Action<bool>? changed, string tip)
+    {
+        var ink = new SolidColorBrush(on != null && changed == null ? Muted : Ink);
+        var face = Row(7);
+        face.Height = 32;
+        face.Padding = new Thickness(8, 0, 9, 0);
+        face.Background = new SolidColorBrush(Colors.Transparent);
+        var box = new Border
+        {
+            Width = 14,
+            Height = 14,
+            CornerRadius = new CornerRadius(3.5),
+            BorderThickness = new Thickness(1.6),
+            BorderBrush = ink,
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = on == null ? 0 : 1,
+        };
+        face.Children.Add(box);
+        var words = Label(label, strong: true);
+        words.FontSize = 14;
+        words.Foreground = ink;
+        face.Children.Add(words);
+        FrameworkElement line = on is not { } state ? face
+            : Quiet(face, state, changed != null, changed, v => box.Background = v ? ink : null, label);
+        ToolTipService.SetToolTip(line, tip);
+        return line;
+    }
+
+    /// <summary>§76.4: a round picture with its name under it, ringed when chosen.
+    /// <paramref name="mark"/> moves the ring: the row it stands in is not rebuilt, because
+    /// that takes the focus away and with it the small window the row is in.</summary>
+    public static FrameworkElement PictureOption(ImageSource? art, string label, bool on, Action tap, double diameter, out Action<bool> mark)
+    {
+        var stack = new StackPanel { Spacing = 6 };
+        var disc = new Ellipse
+        {
+            Width = diameter,
+            Height = diameter,
+            Fill = art != null ? new ImageBrush { ImageSource = art, Stretch = Stretch.Fill } : new SolidColorBrush(Wash(0x1E)),
+        };
+        stack.Children.Add(disc);
+        var name = Label(label);
+        name.FontSize = 12;
+        name.HorizontalAlignment = HorizontalAlignment.Center;
+        stack.Children.Add(name);
+        Color ink = Ink, dim = Dim, line = Hairline;
+        var b = new Button
+        {
+            Content = stack,
+            Padding = new Thickness(2),
+            MinWidth = diameter + 4,
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+        };
+        mark = chosen =>
+        {
+            disc.Stroke = new SolidColorBrush(chosen ? ink : line);
+            disc.StrokeThickness = chosen ? 2 : 1;
+            name.Foreground = new SolidColorBrush(chosen ? ink : dim);
+            name.FontWeight = chosen ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, chosen ? label + ", chosen" : label);
+        };
+        mark(on);
+        b.Click += (_, _) => tap();
+        return b;
+    }
+
+    /// <summary>§76.4: the presenter of a small window a value opens: the pane's own colour,
+    /// square, no edge.</summary>
+    public static Style WindowPresenter()
+    {
+        var s = new Style { TargetType = typeof(FlyoutPresenter) };
+        s.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(PageTheme.PaneFill)));
+        s.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+        s.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(4)));
+        s.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(20, 16, 20, 20)));
+        s.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 640.0));
+        s.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, PageTheme.PaneIsDark ? ElementTheme.Dark : ElementTheme.Light));
+        return s;
     }
 
     /// <summary>Neutralises the stock <c>ToggleButton</c>'s own backgrounds and
