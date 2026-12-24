@@ -19793,6 +19793,16 @@ After F7a (§68) eliminated 99.94% of save allocations and 100% of save GC pause
 - **Existing harnesses:** `SaveCostProof`, `DataSafetyProof`, `SaveRepairProof`, `CloneRoundTrip`, `LayerRoundTrip`, `TextRotRoundTrip`, and every tools harness except `SyncSim` stay green with user-data isolation verified; `Quill.csproj` Debug and Release x64 (`--no-incremental`) build `0` warnings / `0` errors.
 - **Limits:** headless verification only (`Quill.exe` never launched; owner's real library untouched); ~51 MB of steady-state in-memory cache buffers for a 51 MB library; live UI feel awaits independent review (job 147b) and screen verification.
 
+### 71.4 Late writes: a page that is not the open one (review 147b, branch `duet/save-fast-fix`)
+
+Review 147b failed 71.1 on one question: what if words are written to a page the user has already left? The active page is always re-serialised and leaving a page marks it once, so everything typed on the open page was safe. A flyout or dialog that stays open while the page changes under it was not: the export loops turn pages with awaits between them and the window stays live. Rules since this fix:
+
+1. **The writer owns its page.** A flyout or dialog takes the page it is about when it OPENS and writes to that page, never to "the page open now". `Models/PageWrites.cs` holds these writes and each marks its page: comment text, resolve, add and delete (`MainWindow.ShowCommentFlyout`, `InkSurface`, `ChromeBars.BuildCommentsPanel`), axis labels (`EditAxisLabelsAsync`), page name and date from the title block (`RenamePageFromTitleAsync`, `EditPageDateAsync`; before this they could name or date whichever page was open when the dialog closed).
+2. **Register, then load.** `SwitchToPageInternal` calls `LibraryStore.SetActivePage(page)` before `Surface.LoadPage(page)`. `App` swallows UI exceptions, so a load that throws leaves the window running with the new page current; it has to be the registered one by then.
+3. **A text flush marks its page.** `InkSurface.FlushTexts` calls `page.InvalidateSaveCache()` where it stores the text, for the case where the surface still holds the page before.
+
+A new write that can happen after an await, in a flyout or on a timer goes through the same two steps: hold the page, mark the page. `tools/IncrementalSaveProof` runs `PageWrites.cs` itself, replays the failed load in the order the source has, adds four late-write kinds to the random run (`--seed` and `--steps` choose another run) and has 12 more controls (`skip_late_register` to `date_open_page`).
+
 ## 72 Clickable links in exports - 2026-12-23 (branch `ag/export-links`, TODO 15.1)
 
 ### 72.1 RTF parsing and scheme safety

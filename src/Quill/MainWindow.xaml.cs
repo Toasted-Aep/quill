@@ -5115,6 +5115,11 @@ public sealed partial class MainWindow : Window
         _curNb = nb;
         _curSec = sec;
         _curPage = page;
+        // CONCEPTS-REF 71.4: registered BEFORE LoadPage. If LoadPage throws, App logs it and the
+        // window carries on with this page, so what is typed here must already be saved as the
+        // active page's. (Nothing saves between here and the end of LoadPage, so the outgoing
+        // page's mark still covers what LoadPage writes to it.)
+        LibraryStore.SetActivePage(page);
 
         EndContrastSession();   // a new page is never a continuation of the last one's edit
         Surface.LoadPage(page);
@@ -5129,7 +5134,6 @@ public sealed partial class MainWindow : Window
             navChanged = true;
         }
         if (navChanged) ScheduleSave(navigationOnly: true);
-        LibraryStore.SetActivePage(page);
         // §paper-theme: the page that is now active carries its own ground and
         // the whole shell derives from it. Immediate - a page must never appear
         // for a frame wearing the previous page's chrome.
@@ -5859,7 +5863,8 @@ public sealed partial class MainWindow : Window
     private void CloseGallery_Click(object sender, RoutedEventArgs e) => CloseGallery();
 
     // Rename the labels on an x-y / x-y-z axes shape (#28-batch2).
-    private async Task EditAxisLabelsAsync(ShapeElement ax)
+    // `owner` is the page the axes are on: the page can turn while the dialog is up (71.4).
+    private async Task EditAxisLabelsAsync(NotePage owner, ShapeElement ax)
     {
         bool threeD = ax.Kind == ShapeKind.AxesXYZ;
         var bx = new TextBox { Header = "Horizontal axis", Text = ax.AxisLabelX ?? "x" };
@@ -5880,9 +5885,10 @@ public sealed partial class MainWindow : Window
             XamlRoot = RootGrid.XamlRoot
         };
         if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
-        ax.AxisLabelX = string.IsNullOrWhiteSpace(bx.Text) || bx.Text == "x" ? null : bx.Text.Trim();
-        ax.AxisLabelY = string.IsNullOrWhiteSpace(by.Text) || by.Text == "y" ? null : by.Text.Trim();
-        ax.AxisLabelZ = string.IsNullOrWhiteSpace(bz.Text) || bz.Text == "z" ? null : bz.Text.Trim();
+        PageWrites.SetAxisLabels(owner, ax,
+            string.IsNullOrWhiteSpace(bx.Text) || bx.Text == "x" ? null : bx.Text.Trim(),
+            string.IsNullOrWhiteSpace(by.Text) || by.Text == "y" ? null : by.Text.Trim(),
+            string.IsNullOrWhiteSpace(bz.Text) || bz.Text == "z" ? null : bz.Text.Trim());
         Surface.Refresh();
         ScheduleSave();
     }
@@ -8164,7 +8170,9 @@ public sealed partial class MainWindow : Window
 
     // Read / edit / resolve / delete a comment pin (#roadmap). An empty comment
     // (a mis-tap) is discarded when the flyout closes.
-    private void ShowCommentFlyout(PageComment c, Point screenPos)
+    // `owner` is the page the pin is on. Every edit below goes to it, even if an export has turned
+    // the page under the open flyout (CONCEPTS-REF 71.4).
+    private void ShowCommentFlyout(NotePage owner, PageComment c, Point screenPos)
     {
         var fly = new Flyout();
         var panel = new StackPanel { Spacing = 8, Width = 260 };
@@ -8181,14 +8189,14 @@ public sealed partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap,
             MaxHeight = 160
         };
-        box.TextChanged += (_, _) => { c.Text = box.Text; Surface.NotifyCommentEdited(); ScheduleSave(); };
+        box.TextChanged += (_, _) => { Surface.SetCommentText(owner, c, box.Text); ScheduleSave(); };
         panel.Children.Add(box);
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var resolveBtn = new Button { Content = c.Resolved ? "Reopen" : "Resolve" };
-        resolveBtn.Click += (_, _) => { Surface.ResolveComment(c, !c.Resolved); ScheduleSave(); fly.Hide(); };
+        resolveBtn.Click += (_, _) => { Surface.ResolveComment(owner, c, !c.Resolved); ScheduleSave(); fly.Hide(); };
         var delBtn = new Button { Content = "Delete" };
-        delBtn.Click += (_, _) => { Surface.DeleteComment(c); ScheduleSave(); fly.Hide(); };
+        delBtn.Click += (_, _) => { Surface.DeleteComment(owner, c); ScheduleSave(); fly.Hide(); };
         row.Children.Add(resolveBtn);
         row.Children.Add(delBtn);
         panel.Children.Add(row);
@@ -8196,7 +8204,7 @@ public sealed partial class MainWindow : Window
         fly.Content = panel;
         fly.Closed += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(c.Text)) { Surface.DeleteComment(c); ScheduleSave(); }
+            if (string.IsNullOrWhiteSpace(c.Text)) { Surface.DeleteComment(owner, c); ScheduleSave(); }
         };
         fly.ShowAt(Surface, new FlyoutShowOptions { Position = screenPos });
         box.Focus(FocusState.Programmatic);
@@ -12211,10 +12219,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
         // right-clicked an x-y / x-y-z axes shape -> rename its axis labels (#28-batch2)
         var axShape = Surface.AxesShapeAt(world);
-        if (axShape != null)
+        if (axShape != null && Surface.Page is { } axPage)
         {
             var editAx = new MenuFlyoutItem { Text = "Axis labels…" };
-            editAx.Click += async (_, _) => await EditAxisLabelsAsync(axShape);
+            editAx.Click += async (_, _) => await EditAxisLabelsAsync(axPage, axShape);
             menu.Items.Add(editAx);
         }
 
@@ -13059,12 +13067,13 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async Task RenamePageFromTitleAsync()
     {
-        if (_curPage == null) return;
-        var name = await PromptAsync("Rename page", _curPage.Name);
+        var page = _curPage;   // the page the dialog is about, whatever is open when it closes (71.4)
+        if (page == null) return;
+        var name = await PromptAsync("Rename page", page.Name);
         if (name == null) return;
-        _curPage.Name = name;
+        PageWrites.SetName(page, name);
         BuildTree();
-        if (_curNb != null && _curSec != null)
+        if (_curNb != null && _curSec != null && _curPage != null)
             CrumbText.Text = $"{_curNb.Name} ▸ {_curSec.Name} ▸ {_curPage.Name}";
         _chromeBars?.SyncReadouts();   // the floating bar carries the page name now
         Surface.Refresh();
@@ -13073,8 +13082,9 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async Task EditPageDateAsync()
     {
-        if (_curPage == null) return;
-        var local = new DateTime(_curPage.CreatedTicks, DateTimeKind.Utc).ToLocalTime();
+        var page = _curPage;   // as in RenamePageFromTitleAsync (71.4)
+        if (page == null) return;
+        var local = new DateTime(page.CreatedTicks, DateTimeKind.Utc).ToLocalTime();
         var datePick = new DatePicker { Date = new DateTimeOffset(local.Date) };
         var timePick = new TimePicker { Time = local.TimeOfDay, ClockIdentifier = "24HourClock" };
         var panel = new StackPanel { Spacing = 10 };
@@ -13091,7 +13101,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
         };
         if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
         var dt = datePick.Date.Date + timePick.Time;
-        _curPage.CreatedTicks = DateTime.SpecifyKind(dt, DateTimeKind.Local).ToUniversalTime().Ticks;
+        PageWrites.SetCreated(page, DateTime.SpecifyKind(dt, DateTimeKind.Local).ToUniversalTime().Ticks);
         Surface.Refresh();
         ScheduleSave();
     }

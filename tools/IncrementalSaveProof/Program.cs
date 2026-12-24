@@ -144,6 +144,23 @@ static bool OpsEqual(List<(string K, string Id, string Parent, string? J)> a, Li
 
 string ownLog = Path.Combine(scratch, $"oplog.{SyncLog.DeviceId}.jsonl");
 
+// --seed N / --steps N: another random run than the shipped one.
+int ArgInt(string name, int fallback)
+{
+    int i = Array.IndexOf(args, name);
+    return i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out int v) ? v : fallback;
+}
+
+// The exact source file this build compiled or pins (a control's mutated copy included), as code.
+string CompiledSource(string key)
+{
+    string rel = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().First(a => a.Key == key).Value ?? "";
+    string projDir = SourcePins.FindUp(Path.Combine("tools", "IncrementalSaveProof", "IncrementalSaveProof.csproj")) is { } p
+        ? Path.GetDirectoryName(p)!
+        : AppContext.BaseDirectory;
+    return SourcePins.Code(File.ReadAllText(Path.GetFullPath(Path.Combine(projDir, rel))));
+}
+
 void ClearOplogs()
 {
     foreach (var f in Directory.GetFiles(scratch, "oplog.*.jsonl*"))
@@ -494,14 +511,108 @@ try
     }
 
     // -----------------------------------------------------------------------
+    // 2b. Review 147b: words written to a page that is no longer the open one.
+    //     (CONCEPTS-REF 71.4) The writes are the shipping PageWrites; the two
+    //     replays take their ORDER from the shipping MainWindow / InkSurface.
+    // -----------------------------------------------------------------------
+    {
+        ClearOplogs();
+        var lib = MakeMultiPageLibrary(notebooks: 1, sectionsPerNb: 1, pagesPerSec: 4, seedOffset: 7000);
+        var pages = AllPages(lib);
+        NotePage left = pages[0], open = pages[1], other = pages[2];
+        LibraryStore.SetActivePage(left);
+        var pin = new PageComment { Id = DetGuid(7_900_001), X = 5, Y = 5 };
+        PageWrites.AddComment(left, pin);
+        var openPin = new PageComment { Id = DetGuid(7_900_002), X = 5, Y = 5, Text = "stays" };
+        PageWrites.AddComment(open, openPin);
+        var axes = new ShapeElement { Id = DetGuid(7_900_003), Kind = ShapeKind.AxesXY, W = 90, H = 90 };
+        left.Shapes.Add(axes);
+        SyncLog.Initialize(lib);
+        var oracle = SnapshotSyncEntities(lib);
+
+        int bErr = 0, sErr = 0, inc = 0, full = 0;
+        string? fail = null;
+        // One autosave: bytes = a cold full save, sync log = a full diff.
+        bool Autosave(string tag) => VerifyStepSave(lib, oracle, 0, tag, ref bErr, ref sErr, ref inc, ref full, ref fail);
+        // The page is left and the first autosave after it has run, so its bytes are cached as clean.
+        void LeaveAndAutosave()
+        {
+            LibraryStore.SetActivePage(left);
+            Autosave("while open");
+            LibraryStore.SetActivePage(open);
+            Autosave("first autosave after leaving");
+            Autosave("second autosave after leaving");
+        }
+        void LateWrite(string label, Action write, Func<bool> inModel)
+        {
+            LeaveAndAutosave();
+            fail = null;
+            write();
+            bool saved = Autosave(label);
+            bool disk = SaveAndVerifyDisk(lib, out string d);
+            DiffOracle(lib, oracle);
+            Check($"late write: {label}", inModel() && saved && disk && LibraryStore.LastSaveUsedIncremental, fail ?? d);
+        }
+
+        LateWrite("comment typed after its page was left is saved",
+            () => PageWrites.SetCommentText(left, pin, "typed while an export turned the pages"), () => pin.Text.Length > 0);
+        LateWrite("comment resolved after its page was left is saved",
+            () => PageWrites.SetCommentResolved(left, pin, true), () => pin.Resolved);
+        LateWrite("a new pin on a page that is not the registered one is saved",
+            () => PageWrites.AddComment(left, new PageComment { Id = DetGuid(7_900_004), Text = "late pin" }), () => left.Comments[^1].Text == "late pin");
+        LateWrite("comment deleted after its page was left leaves its own page, not the open one",
+            () => PageWrites.RemoveComment(left, pin), () => !left.Comments.Contains(pin) && open.Comments.Contains(openPin) && openPin.Text == "stays");
+        LateWrite("axis labels confirmed after their page was left are saved",
+            () => PageWrites.SetAxisLabels(left, axes, "time (s)", "speed (m/s)", null), () => axes.AxisLabelX == "time (s)");
+        LateWrite("page name confirmed after the page was left goes to that page and is saved",
+            () => PageWrites.SetName(left, "Named late"), () => left.Name == "Named late" && open.Name != "Named late");
+        LateWrite("page date confirmed after the page was left goes to that page and is saved",
+            () => PageWrites.SetCreated(left, 638_000_000_000_000_000), () => left.CreatedTicks == 638_000_000_000_000_000 && open.CreatedTicks != 638_000_000_000_000_000);
+
+        // Replay: SwitchToPageInternal up to a LoadPage that throws (App swallows the exception and the
+        // window carries on), then words typed on the page and one autosave.
+        string mw = CompiledSource("MainWinPath"), ink = CompiledSource("InkPath");
+        const string SwitchSig = "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)";
+        const string FlushSig = "public void FlushTexts(bool releasing)";
+        bool registersFirst = SourcePins.PinIn(mw, SwitchSig, "_curPage = page;", "LibraryStore.SetActivePage(page);", "Surface.LoadPage(page);").Ok;
+        bool flushMarks = SourcePins.PinIn(ink, FlushSig, "var page = _page;", "model.Rtf = toStore;", "page.InvalidateSaveCache();").Ok;
+        void FlushInto(NotePage page, string words)
+        {
+            page.Texts[0].Rtf = words;
+            if (flushMarks) page.InvalidateSaveCache();
+        }
+        bool ReplayFailedLoad(NotePage typedOn, string words)
+        {
+            LeaveAndAutosave();
+            fail = null;
+            if (registersFirst) LibraryStore.SetActivePage(other);
+            // Surface.LoadPage(other) throws here. One autosave (the navigation), then the typing.
+            Autosave("after the failed load");
+            FlushInto(typedOn, words);
+            bool saved = Autosave("failed load");
+            LibraryStore.SetActivePage(other);
+            return saved;
+        }
+        other.Texts.Add(new TextElement { Id = DetGuid(7_900_005), Rtf = "{\\rtf1 before}" });
+        open.Texts.Add(new TextElement { Id = DetGuid(7_900_006), Rtf = "{\\rtf1 before}" });
+        LibraryStore.InvalidatePages(new[] { other, open });
+        Check("failed page load: words typed on the page that was being opened are saved",
+              ReplayFailedLoad(other, "{\\rtf1 typed after a failed load}"), $"registersFirst={registersFirst}, flushMarks={flushMarks} {fail}");
+        Check("failed page load: words typed into the boxes still on screen from the page before are saved",
+              ReplayFailedLoad(open, "{\\rtf1 typed in the old box}"), $"registersFirst={registersFirst}, flushMarks={flushMarks} {fail}");
+        Check("failed page load: the page being opened is registered before it is loaded", registersFirst);
+        Check("late writes left no pooled buffers out", LibraryStore.SaveBytes.Outstanding == 0);
+    }
+
+    // -----------------------------------------------------------------------
     // 3. Randomised model run: 2,500 random edit sequences across ALL mutators,
     //    comparing incremental SaveBytes vs cold full bytes after EVERY save,
     //    plus SyncLog parity & periodic on-disk verification!
     // -----------------------------------------------------------------------
     {
         ClearOplogs();
-        const int TotalSteps = 2500;
-        var rng = new Random(20261223);
+        int TotalSteps = ArgInt("--steps", 2500);
+        var rng = new Random(ArgInt("--seed", 20261223));
         var lib = MakeMultiPageLibrary(notebooks: 3, sectionsPerNb: 2, pagesPerSec: 3, seedOffset: 5000);
         var active = AllPages(lib)[0];
         var perPageUndo = new Dictionary<Guid, UndoRedoManager>();
@@ -568,7 +679,7 @@ try
                 LibraryStore.SetActivePage(active);
             }
 
-            int pick = rng.Next(24);
+            int pick = rng.Next(28);
             NoteStep($"s{step}:op{pick}");
             bool didDiskSaveAlready = false;
             bool skipSaveThisStep = false; // for clean page switch (F6)
@@ -940,6 +1051,60 @@ try
                     }
                     break;
                 }
+                case 24: // Review 147b: a comment flyout still open over a page that was left
+                {
+                    CountOp("late_comment");
+                    var p = PickNonActive();
+                    if (p != null)
+                    {
+                        if (p.Comments.Count == 0 || rng.Next(4) == 0)
+                            PageWrites.AddComment(p, new PageComment { Id = DetGuid(++idCounter), Text = "" });
+                        var c = p.Comments[rng.Next(p.Comments.Count)];
+                        int what = rng.Next(6);
+                        if (what == 0) PageWrites.RemoveComment(p, c);
+                        else if (what == 1) PageWrites.SetCommentResolved(p, c, !c.Resolved);
+                        else PageWrites.SetCommentText(p, c, $"late \"words\" <{step}> \u0131\u015F\u0131k");
+                    }
+                    break;
+                }
+                case 25: // Review 147b: the axis-label dialog confirmed over another page
+                {
+                    CountOp("late_axis_labels");
+                    var p = PickNonActive();
+                    if (p != null)
+                    {
+                        var ax = p.Shapes.FirstOrDefault(s => s.Kind == ShapeKind.AxesXY);
+                        if (ax == null)
+                        {
+                            ax = new ShapeElement { Id = DetGuid(++idCounter), Kind = ShapeKind.AxesXY, W = 80, H = 80 };
+                            p.Shapes.Add(ax);
+                        }
+                        PageWrites.SetAxisLabels(p, ax, $"x{step}", rng.Next(2) == 0 ? null : "\u03B8 (rad)", null);
+                    }
+                    break;
+                }
+                case 26: // Review 147b: the page name or date dialog confirmed over another page
+                {
+                    CountOp("late_name_date");
+                    var p = PickNonActive();
+                    if (p != null)
+                    {
+                        if (rng.Next(2) == 0) PageWrites.SetName(p, $"Late {step}");
+                        else PageWrites.SetCreated(p, 638_000_000_000_000_000 + step);
+                    }
+                    break;
+                }
+                case 27: // Review 147b: a text flush into a page that is not the registered one (as InkSurface.FlushTexts)
+                {
+                    CountOp("late_text_flush");
+                    var p = PickNonActive();
+                    if (p != null && p.Texts.Count > 0)
+                    {
+                        p.Texts[rng.Next(p.Texts.Count)].Rtf = $"{{\\rtf1 late {step}}}";
+                        p.InvalidateSaveCache();
+                    }
+                    break;
+                }
             }
 
             if (!skipSaveThisStep && !didDiskSaveAlready)
@@ -972,12 +1137,7 @@ try
     //    (reading the exact compiled sources via AssemblyMetadata!).
     // -----------------------------------------------------------------------
     {
-        var meta = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .ToDictionary(a => a.Key, a => a.Value ?? "");
-        string projDir = SourcePins.FindUp(Path.Combine("tools", "IncrementalSaveProof", "IncrementalSaveProof.csproj")) is { } p
-            ? Path.GetDirectoryName(p)!
-            : AppContext.BaseDirectory;
-        string ReadCode(string key) => SourcePins.Code(File.ReadAllText(Path.GetFullPath(Path.Combine(projDir, meta[key]))));
+        string ReadCode(string key) => CompiledSource(key);
 
         string storeCode = ReadCode("StorePath");
         string syncCode = ReadCode("SyncPath");
@@ -992,7 +1152,43 @@ try
         // MainWindow.xaml.cs invalidation sites
         Pin("MainWindow.SwitchToPageInternal registers active page via LibraryStore.SetActivePage(page)",
             SourcePins.PinIn(mainWinCode, "private bool SwitchToPageInternal(Notebook nb, Section sec, NotePage page)",
-                "_curPage = page;", "if (navChanged) ScheduleSave(navigationOnly: true);", "LibraryStore.SetActivePage(page);"));
+                "_curPage = page;", "LibraryStore.SetActivePage(page);", "Surface.LoadPage(page);"));
+        // Review 147b (71.4): the late writers take their page when they open, not when they write.
+        string inkCode = ReadCode("InkPath");
+        string barsCode = ReadCode("BarsPath");
+        Pin("InkSurface.FlushTexts marks the page it wrote typed text into",
+            SourcePins.PinIn(inkCode, "public void FlushTexts(bool releasing)",
+                "var page = _page;", "model.Rtf = toStore;", "page.InvalidateSaveCache();"));
+        Pin("InkSurface hands a comment's own page to the flyout",
+            SourcePins.PinIn(inkCode, "private void OnPointerPressed(object sender, PointerRoutedEventArgs e)",
+                "PageWrites.AddComment(_page, hit);", "CommentActivated?.Invoke(_page, hit, new Point(screen.X, screen.Y));"));
+        Pin("InkSurface.SetCommentText writes to the owner",
+            SourcePins.PinIn(inkCode, "public void SetCommentText(NotePage owner, PageComment c, string text)", "PageWrites.SetCommentText(owner, c, text);", "ContentChanged?.Invoke();"));
+        Pin("InkSurface.ResolveComment writes to the owner",
+            SourcePins.PinIn(inkCode, "public void ResolveComment(NotePage owner, PageComment c, bool resolved)", "PageWrites.SetCommentResolved(owner, c, resolved);", "ContentChanged?.Invoke();"));
+        Pin("InkSurface.DeleteComment removes from the owner",
+            SourcePins.PinIn(inkCode, "public void DeleteComment(NotePage owner, PageComment c)", "PageWrites.RemoveComment(owner, c);", "ContentChanged?.Invoke();"));
+        Pin("MainWindow.ShowCommentFlyout edits the page the pin is on, on every path",
+            SourcePins.PinIn(mainWinCode, "private void ShowCommentFlyout(NotePage owner, PageComment c, Point screenPos)",
+                "Surface.SetCommentText(owner, c, box.Text); ScheduleSave();",
+                "Surface.ResolveComment(owner, c, !c.Resolved); ScheduleSave();",
+                "Surface.DeleteComment(owner, c); ScheduleSave();",
+                "if (string.IsNullOrWhiteSpace(c.Text)) { Surface.DeleteComment(owner, c); ScheduleSave(); }"));
+        Pin("ChromeBars.BuildCommentsPanel edits the page it lists",
+            SourcePins.PinIn(barsCode, "private FrameworkElement BuildCommentsPanel()",
+                "var page = ops.Page();", "s.ResolveComment(page, comment, !comment.Resolved);", "s.DeleteComment(page, comment);"));
+        Pin("MainWindow.EditAxisLabelsAsync writes to the page the axes are on",
+            SourcePins.PinIn(mainWinCode, "private async Task EditAxisLabelsAsync(NotePage owner, ShapeElement ax)",
+                "await dlg.ShowAsync()", "PageWrites.SetAxisLabels(owner, ax,", "ScheduleSave();"));
+        Pin("MainWindow takes the axes' page when the menu opens",
+            SourcePins.PinIn(mainWinCode, "private void ShowCanvasContextMenu(Point pos)",
+                "var axShape = Surface.AxesShapeAt(world);", "Surface.Page is { } axPage", "await EditAxisLabelsAsync(axPage, axShape);"));
+        Pin("MainWindow.RenamePageFromTitleAsync names the page the dialog opened on",
+            SourcePins.PinIn(mainWinCode, "private async Task RenamePageFromTitleAsync()",
+                "var page = _curPage;", "await PromptAsync(\"Rename page\", page.Name)", "PageWrites.SetName(page, name);", "ScheduleSave();"));
+        Pin("MainWindow.EditPageDateAsync dates the page the dialog opened on",
+            SourcePins.PinIn(mainWinCode, "private async Task EditPageDateAsync()",
+                "var page = _curPage;", "await dlg.ShowAsync()", "PageWrites.SetCreated(page,", "ScheduleSave();"));
         Pin("MainWindow.Rename_Click invalidates renamed non-active page",
             SourcePins.PinIn(mainWinCode, "private async void Rename_Click(object sender, RoutedEventArgs e)",
                 "case NotePage pg: pg.Name = name; LibraryStore.InvalidatePage(pg); break;"));
@@ -1149,7 +1345,15 @@ bool VerifyStepSave(
     if (File.Exists(ownLog))
     {
         long lenNow = new FileInfo(ownLog).Length;
-        if (lenNow > logPosBefore)
+        if (lenNow < logPosBefore)
+        {
+            // The log passed its 2 MB threshold and was compacted inside this save: there is no
+            // "after the old end". Compaction keeps the newest op of each entity in order, so this
+            // save's ops are the last lines (line 0 is the header).
+            var all = File.ReadAllLines(ownLog);
+            actualLines = all.Skip(Math.Max(1, all.Length - expectedOps.Count)).ToArray();
+        }
+        else if (lenNow > logPosBefore)
         {
             using var fs = new FileStream(ownLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             fs.Seek(logPosBefore, SeekOrigin.Begin);

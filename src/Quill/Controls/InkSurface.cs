@@ -293,7 +293,8 @@ public sealed class InkSurface : UserControl
     public event Action<PenStroke>? StrokeTapped;
 
     // Comment pins (#roadmap): a modal placing tool + a flash-highlight on undo.
-    public event Action<PageComment, Point>? CommentActivated;
+    // The pin's own page goes with it: the flyout can outlive the page (71.4).
+    public event Action<NotePage, PageComment, Point>? CommentActivated;
     public bool CommentMode { get; set; }
     public bool ShowResolvedComments { get; set; } = true;
     // pins stay hidden outside comment mode unless the user opts in (#A3)
@@ -1293,6 +1294,7 @@ public sealed class InkSurface : UserControl
                     if (!string.Equals(model.Rtf, toStore, StringComparison.Ordinal))
                         HasUnsavedFlushChange = true;
                     model.Rtf = toStore;
+                    page.InvalidateSaveCache();   // 71.4: this page may not be the one the store has registered
                 }
             }
             catch
@@ -1545,23 +1547,25 @@ public sealed class InkSurface : UserControl
         return null;
     }
 
-    public void ResolveComment(PageComment c, bool resolved)
+    // `owner` is the page the pin is on, taken when the flyout or panel opened. It is NOT always
+    // _page: an export can turn the page under an open flyout (CONCEPTS-REF 71.4).
+    public void ResolveComment(NotePage owner, PageComment c, bool resolved)
     {
-        c.Resolved = resolved;
+        PageWrites.SetCommentResolved(owner, c, resolved);
         ContentChanged?.Invoke();
         _canvas.Invalidate();
     }
 
-    public void DeleteComment(PageComment c)
+    public void DeleteComment(NotePage owner, PageComment c)
     {
-        if (_page == null) return;
-        _page.Comments.Remove(c);
+        PageWrites.RemoveComment(owner, c);
         ContentChanged?.Invoke();
         _canvas.Invalidate();
     }
 
-    public void NotifyCommentEdited()   // called after the flyout edits a comment's text
+    public void SetCommentText(NotePage owner, PageComment c, string text)
     {
+        PageWrites.SetCommentText(owner, c, text);
         ContentChanged?.Invoke();
         _canvas.Invalidate();
     }
@@ -1817,11 +1821,11 @@ public sealed class InkSurface : UserControl
             if (hit == null)
             {
                 hit = new PageComment { X = pos.X, Y = pos.Y };
-                _page.Comments.Add(hit);
+                PageWrites.AddComment(_page, hit);
                 ContentChanged?.Invoke();
                 _canvas.Invalidate();
             }
-            CommentActivated?.Invoke(hit, new Point(screen.X, screen.Y));
+            CommentActivated?.Invoke(_page, hit, new Point(screen.X, screen.Y));
             e.Handled = true;
             return;
         }
