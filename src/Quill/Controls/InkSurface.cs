@@ -4887,6 +4887,10 @@ public sealed class InkSurface : UserControl
         try { box.Foreground = new SolidColorBrush(ink); } catch { }
     }
 
+    /// <summary>78.2: the ink a box with no colour of its own is written in on this page.</summary>
+    private string? PageTextInkHex =>
+        _page == null ? null : ColorUtil.ToHex(PageTheme.TextInk(ColorUtil.Parse(_page.Background)));
+
     /// <summary>25.1: ONE colour onto everything in the selection that can take
     /// one - strokes and text boxes together, as a single undo step.
     ///
@@ -4916,7 +4920,7 @@ public sealed class InkSurface : UserControl
         if (strokes.Count > 0)
             parts.Add(new RestyleStrokesAction(strokes, RestyleStrokesAction.Field.Colour, 0f, hex));
         if (texts.Count > 0)
-            parts.Add(new RecolourTextsAction(texts, hex));
+            parts.Add(new RecolourTextsAction(texts, hex, PageTextInkHex));
         PushAction(parts.Count == 1 ? parts[0] : new CompositeAction(parts, "Selection colour"), _page);
 
         if (texts.Count > 0)
@@ -4993,7 +4997,7 @@ public sealed class InkSurface : UserControl
             if (t != null)
             {
                 if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return; // capture the words as they stand
-                PushAction(new RecolourTextsAction(new List<TextElement> { t }, hex), _page);
+                PushAction(new RecolourTextsAction(new List<TextElement> { t }, hex, PageTextInkHex), _page);
                 StampTextColour(box, c);
                 NoteTextTouched(t.Id);                         // §50: the stamp is an edit
                 FlushTextsGuarded();                           // and store the stamped RTF

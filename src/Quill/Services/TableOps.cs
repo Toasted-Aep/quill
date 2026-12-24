@@ -1886,22 +1886,30 @@ public static class TableOps
         return true;
     }
 
-    /// <summary>The flush that runs before Undo and before Redo: a table action
-    /// (which replaces cell models) disarms the live boxes, every other action
-    /// takes the ordinary guarded flush so in-progress typing survives the rebuild.
+    /// <summary>The flush that runs before Undo and before Redo: an action that
+    /// writes RTF into the models (a table action, a text recolour) disarms the live
+    /// boxes, every other action takes the ordinary guarded flush so in-progress
+    /// typing survives the rebuild.
     /// Returns false when the guarded flush refused so the caller stops.</summary>
     public static bool FlushBeforeUndoRedo(IPageAction? action, Func<bool> flushAndDisarm, Func<bool> flush)
         => ShouldDisarmBeforeUndoRedo(action) ? flushAndDisarm() : flush();
 
-    /// <summary>True only for table actions that mutate or replace cell models
+    /// <summary>True only for actions whose Undo or Redo writes RTF into the models:
+    /// table actions that mutate or replace cell models
     /// (<see cref="CellMergeAction"/>, <see cref="CellSplitAction"/>,
-    /// <see cref="HeaderRowAction"/>, <see cref="ClearTableCellsAction"/>, or a
-    /// <see cref="CompositeAction"/> containing one). Non-table actions (such as
-    /// <see cref="RecolourTextsAction"/> or <see cref="AddTextAction"/>) must
+    /// <see cref="HeaderRowAction"/>, <see cref="ClearTableCellsAction"/>),
+    /// <see cref="RecolourTextsAction"/>, or a <see cref="CompositeAction"/>
+    /// containing one. Every other action (such as <see cref="AddTextAction"/>) must
     /// use ordinary <c>FlushTexts()</c> so <c>RebuildTextLayer()</c> preserves
-    /// in-progress typing made after the action.</summary>
+    /// in-progress typing made after the action.
+    ///
+    /// <para>78.2: a recolour was not here, so the rebuild after its undo flushed the
+    /// still recoloured boxes over the RTF the undo had just put back, and the old
+    /// colour never returned. It could not simply be added while its Undo restored the
+    /// captured RTF whole, because that lost words typed since; it can now, because
+    /// <see cref="RecolourTextsAction.Undo"/> keeps them.</para></summary>
     public static bool ShouldDisarmBeforeUndoRedo(IPageAction? action)
-        => action is CellMergeAction or CellSplitAction or HeaderRowAction or ClearTableCellsAction
+        => action is CellMergeAction or CellSplitAction or HeaderRowAction or ClearTableCellsAction or RecolourTextsAction
            || (action is CompositeAction ca && ca.Actions.Any(ShouldDisarmBeforeUndoRedo));
 
     /// <summary>True when <paramref name="texts"/> includes at least one table

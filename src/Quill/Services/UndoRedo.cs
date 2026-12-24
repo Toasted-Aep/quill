@@ -982,17 +982,34 @@ public class RestyleStrokesAction : IPageAction
 /// here.</para>
 ///
 /// <para>TouchesText is TRUE: the live text is a XAML overlay, and only a
-/// rebuild re-reads what this changed.</para></summary>
+/// rebuild re-reads what this changed.</para>
+///
+/// <para><b>78.2: undo takes back the COLOUR, never the words.</b> Typing in a
+/// box is not on this history, so by the time this is undone the box may hold
+/// words the captured RTF does not. The captured RTF goes back only while it is
+/// still the same document but for its colours; otherwise the document stays as
+/// it is and only the colour this action wrote is taken off it
+/// (<see cref="RtfColourUndo"/>).</para></summary>
 public class RecolourTextsAction : IPageAction
 {
     private readonly List<TextElement> _texts;
     private readonly List<(string? Colour, string Rtf)> _before = new();
     private readonly string? _to;
+    private readonly string? _pageInk;
 
-    public RecolourTextsAction(List<TextElement> texts, string? to)
+    /// <param name="pageInk">The ink a box with no colour of its own is written in on
+    /// this page, for an undo that has to take the colour off newer words. Null leaves
+    /// those words with no named colour, which reads as the box's own.</param>
+    public RecolourTextsAction(List<TextElement> texts, string? to, string? pageInk = null)
     {
-        _texts = texts; _to = to;
-        foreach (var t in texts) _before.Add((t.TextColor, t.Rtf));
+        _texts = texts; _to = to; _pageInk = pageInk;
+        Capture();
+    }
+
+    private void Capture()
+    {
+        _before.Clear();
+        foreach (var t in _texts) _before.Add((t.TextColor, t.Rtf));
     }
 
     public string Description => "Text colour";
@@ -1000,6 +1017,7 @@ public class RecolourTextsAction : IPageAction
 
     public void Do(NotePage page)
     {
+        Capture();   // 78.2: a Redo starts from the words as they are now, not as they were at the first Do
         foreach (var t in _texts) t.TextColor = _to;
     }
 
@@ -1008,12 +1026,122 @@ public class RecolourTextsAction : IPageAction
         for (int i = 0; i < _texts.Count && i < _before.Count; i++)
         {
             _texts[i].TextColor = _before[i].Colour;
-            _texts[i].Rtf = _before[i].Rtf;
+            _texts[i].Rtf = RtfColourUndo.Restore(_texts[i].Rtf, _before[i].Rtf, _to, _before[i].Colour ?? _pageInk);
         }
     }
 
     public Rect? AffectedBounds(NotePage page) =>
         ActionBounds.Union(_texts.Select(t => (Rect?)ActionBounds.Of(t)).ToArray());
+}
+
+/// <summary>CONCEPTS-REF 78.2: what a box's stored RTF becomes when a whole-box
+/// recolour is undone. Plain functions over strings.
+///
+/// <para>Two answers. If the document now is the document before with nothing but
+/// colours changed, the one before goes back exactly, run colours included. If
+/// anything else differs (words typed since, a word made bold) the document stays
+/// and only the colour the recolour wrote is replaced, in its colour table. Any
+/// doubt takes the second answer: it can cost an old run colour, never a word.</para></summary>
+public static class RtfColourUndo
+{
+    public static string Restore(string? now, string? before, string? stamped, string? backTo)
+    {
+        if (string.IsNullOrEmpty(now)) return now ?? "";
+        if (!string.IsNullOrEmpty(before) && SameButForColour(now, before)) return before;
+        return ReplaceColour(now, stamped, backTo);
+    }
+
+    /// <summary>True when the two documents have the same characters and the same
+    /// formatting and differ at most in their colour tables, in which run names which
+    /// colour, and in the empty paragraphs after their last character (the text engine
+    /// adds one of those each time a document is opened and stored, section 50).</summary>
+    public static bool SameButForColour(string a, string b) =>
+        string.Equals(WithoutColour(a), WithoutColour(b), StringComparison.Ordinal);
+
+    // Control words are kept as \x01word\x02 so that text can never read as one.
+    private static string WithoutColour(string rtf)
+    {
+        var sb = new System.Text.StringBuilder(rtf.Length);
+        int i = 0, end = 0;   // end: past the last character of the text itself
+        while (i < rtf.Length)
+        {
+            char c = rtf[i];
+            if (c is '\r' or '\n' or '\0') { i++; continue; }
+            if (c == '{' && string.CompareOrdinal(rtf, i, "{\\colortbl", 0, 10) == 0)
+            {
+                int close = GroupEnd(rtf, i);
+                if (close < 0) return rtf;   // not a shape this reads: nothing is "the same"
+                i = close + 1;
+                continue;
+            }
+            if (c != '\\' || i + 1 >= rtf.Length) { sb.Append(c); i++; if (c is not '{' and not '}') end = sb.Length; continue; }
+            char n = rtf[i + 1];
+            if (n is not (>= 'a' and <= 'z') and not (>= 'A' and <= 'Z'))
+            {
+                // a control symbol; \'hh carries its two digits as the next characters
+                sb.Append('\u0001').Append(n).Append('\u0002');
+                end = sb.Length;
+                i += 2;
+                continue;
+            }
+            int s = i + 1, e = s;
+            while (e < rtf.Length && rtf[e] is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z')) e++;
+            int w = e;
+            if (e < rtf.Length && rtf[e] == '-') e++;
+            while (e < rtf.Length && rtf[e] is >= '0' and <= '9') e++;
+            if (!(w - s == 2 && rtf[s] == 'c' && rtf[s + 1] == 'f'))
+                sb.Append('\u0001').Append(rtf, s, e - s).Append('\u0002');
+            i = e < rtf.Length && rtf[e] == ' ' ? e + 1 : e;
+        }
+        return sb.ToString(0, end);
+    }
+
+    /// <summary>Every colour-table entry that is <paramref name="from"/> becomes
+    /// <paramref name="to"/> (null: the table's "no colour named"). The runs keep the
+    /// numbers they name, so nothing outside the table is touched.</summary>
+    public static string ReplaceColour(string rtf, string? from, string? to)
+    {
+        if (!TryRgb(from, out var f)) return rtf;
+        int at = rtf.IndexOf("{\\colortbl", StringComparison.Ordinal);
+        int end = at < 0 ? -1 : GroupEnd(rtf, at);
+        if (end < 0) return rtf;
+        int body = at + "{\\colortbl".Length;
+        var entries = rtf[body..end].Split(';');
+        string put = TryRgb(to, out var t) ? $"\\red{t.R}\\green{t.G}\\blue{t.B}" : "";
+        bool any = false;
+        for (int k = 0; k < entries.Length - 1; k++)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(entries[k], @"\\red(\d+)\s*\\green(\d+)\s*\\blue(\d+)");
+            if (!m.Success || m.Groups[1].Value != f.R.ToString() || m.Groups[2].Value != f.G.ToString() || m.Groups[3].Value != f.B.ToString()) continue;
+            entries[k] = entries[k][..m.Index] + put + entries[k][(m.Index + m.Length)..];
+            any = true;
+        }
+        return any ? rtf[..body] + string.Join(';', entries) + rtf[end..] : rtf;
+    }
+
+    private static int GroupEnd(string rtf, int open)
+    {
+        int depth = 0;
+        for (int i = open; i < rtf.Length; i++)
+        {
+            if (rtf[i] == '\\') { i++; continue; }
+            if (rtf[i] == '{') depth++;
+            else if (rtf[i] == '}' && --depth == 0) return i;
+        }
+        return -1;
+    }
+
+    private static bool TryRgb(string? hex, out (int R, int G, int B) rgb)
+    {
+        rgb = default;
+        if (string.IsNullOrEmpty(hex)) return false;
+        string h = hex.TrimStart('#');
+        if (h.Length == 8) h = h[2..];   // #AARRGGBB
+        if (h.Length != 6 || !int.TryParse(h, System.Globalization.NumberStyles.HexNumber,
+                                           System.Globalization.CultureInfo.InvariantCulture, out int v)) return false;
+        rgb = ((v >> 16) & 255, (v >> 8) & 255, v & 255);
+        return true;
+    }
 }
 
 /// <summary>CONCEPTS-REF 16.2's padlock. Its own inverse in the same sense the
