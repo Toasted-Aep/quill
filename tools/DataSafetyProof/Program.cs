@@ -3504,7 +3504,7 @@ Run("pins", () =>
           main.Contains("_saveTimer.Tick += (_, _) => OnSaveTimerTick();") &&
           !main.Contains("_saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };") &&
           main.Contains("_lastChangeTs = now;") &&
-          main.Contains("AutosavePolicy.QuietDelay(\n                nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs)"));
+          main.Contains("AutosavePolicy.QuietDelay(\n                    nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs)"));
     Check("pin speed2 F5: canvas pointer/wheel/manipulation handlers and ToolWheel feed AutosavePolicy.NoteInput()",
           System.Text.RegularExpressions.Regex.Matches(inkPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 6 &&
           System.Text.RegularExpressions.Regex.Matches(wheelPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 5);

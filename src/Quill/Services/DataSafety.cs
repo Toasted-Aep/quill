@@ -93,6 +93,21 @@ public static class AutosavePolicy
     public static void ClearInput() =>
         System.Threading.Volatile.Write(ref _lastInputMsPlusOne, 0L);
 
+    /// <summary>CONCEPTS-REF 78.3: one tick of the autosave timer, which the caller has
+    /// already stopped. <paramref name="wait"/> says how long the save should still wait
+    /// (zero: save now). If working that out throws, it saves now; if the save throws, the
+    /// timer is started again for <see cref="MaxDelay"/>, so there is no way out of this
+    /// that leaves the timer stopped and the work unsaved until the next edit.</summary>
+    public static void RunTick(Func<TimeSpan> wait, Action<TimeSpan> waitAgain, Action save, Action<Exception> log)
+    {
+        TimeSpan left;
+        try { left = wait(); }
+        catch (Exception ex) { left = TimeSpan.Zero; try { log(ex); } catch { } }
+        if (left > TimeSpan.Zero) { waitAgain(left); return; }
+        try { save(); }
+        catch (Exception ex) { try { log(ex); } catch { } waitAgain(MaxDelay); }
+    }
+
     /// <summary>Speed round 2, step 1 (F5; owner ruling 2026-11-30): decides at an
     /// autosave tick whether to save NOW (<see cref="TimeSpan.Zero"/>) or wait longer
     /// for a quiet moment.

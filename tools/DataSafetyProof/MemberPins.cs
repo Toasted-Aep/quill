@@ -2061,29 +2061,32 @@ internal static class MemberPins
         }
     }
 """, true),
-        new FragmentPin("MainWindow.OnSaveTimerTick (F5: autosave tick consults AutosavePolicy.QuietDelay and re-arms or calls SaveNow)", "src/Quill/MainWindow.xaml.cs", "private void OnSaveTimerTick()", """
+        new FragmentPin("MainWindow.OnSaveTimerTick (F5: autosave tick consults AutosavePolicy.QuietDelay and re-arms or calls SaveNow; 78.3: through RunTick)", "src/Quill/MainWindow.xaml.cs", "private void OnSaveTimerTick()", """
     private void OnSaveTimerTick()
     {
         _saveTimer.Stop();
-        if (_pendingSinceTs is long sinceTs)
-        {
-            long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
-            long nowMs = AutosavePolicy.TimestampToMs(nowTs);
-            long firstUnsavedMs = AutosavePolicy.TimestampToMs(sinceTs);
-            long lastChangeMs = _lastChangeTs is long changeTs && changeTs >= sinceTs
-                ? AutosavePolicy.TimestampToMs(changeTs)
-                : firstUnsavedMs;
-            long debounceMs = (long)Math.Round(Math.Clamp(_library.AutosaveSeconds, 0.5, 10) * 1000.0);
-            var wait = AutosavePolicy.QuietDelay(
-                nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);
-            if (wait > TimeSpan.Zero)
+        // 78.3: whatever throws here, the timer is never left stopped with work unsaved.
+        AutosavePolicy.RunTick(
+            () =>
+            {
+                if (_pendingSinceTs is not long sinceTs) return TimeSpan.Zero;
+                long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
+                long nowMs = AutosavePolicy.TimestampToMs(nowTs);
+                long firstUnsavedMs = AutosavePolicy.TimestampToMs(sinceTs);
+                long lastChangeMs = _lastChangeTs is long changeTs && changeTs >= sinceTs
+                    ? AutosavePolicy.TimestampToMs(changeTs)
+                    : firstUnsavedMs;
+                long debounceMs = (long)Math.Round(Math.Clamp(_library.AutosaveSeconds, 0.5, 10) * 1000.0);
+                return AutosavePolicy.QuietDelay(
+                    nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);
+            },
+            wait =>
             {
                 _saveTimer.Interval = wait;
                 _saveTimer.Start();
-                return;
-            }
-        }
-        SaveNow();
+            },
+            () => SaveNow(),
+            ex => LibraryStore.LogProblemOnce("autosave tick", $"an autosave did not run to its end, it is tried again: {ex.GetType().Name}: {ex.Message}"));
     }
 """, true),
     };

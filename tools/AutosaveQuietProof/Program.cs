@@ -253,14 +253,13 @@ Check("pin F5: _saveTimer.Tick routes through OnSaveTimerTick (no direct SaveNow
 
 var tickPin = SourcePins.PinIn(mainCode, "private void OnSaveTimerTick()",
     "_saveTimer.Stop();",
-    "if (_pendingSinceTs is long sinceTs)",
-    "AutosavePolicy.QuietDelay(nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);",
-    "if (wait > TimeSpan.Zero)",
+    "AutosavePolicy.RunTick(",
+    "if (_pendingSinceTs is not long sinceTs) return TimeSpan.Zero;",
+    "return AutosavePolicy.QuietDelay(nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);",
     "_saveTimer.Interval = wait;",
     "_saveTimer.Start();",
-    "return;",
-    "SaveNow();");
-Check("pin F5: OnSaveTimerTick asks AutosavePolicy.QuietDelay, re-arms when wait > 0, else calls SaveNow", tickPin.Ok, tickPin.Why);
+    "() => SaveNow(),");
+Check("pin F5: OnSaveTimerTick asks AutosavePolicy.QuietDelay, re-arms when wait > 0, else calls SaveNow (78.3: through RunTick)", tickPin.Ok, tickPin.Why);
 
 var schedFwdPin = mainRaw.Contains("private void ScheduleSave() => ScheduleSave(navigationOnly: false);");
 var schedPin = SourcePins.PinIn(mainCode, "private void ScheduleSave(bool navigationOnly)",
