@@ -11074,6 +11074,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void ImportPdf_Click(object sender, RoutedEventArgs e)
     {
         if (_curNb == null) { ShowStatus("Open a notebook first."); return; }
+        ContentDialog? progressDlg = null;
         try
         {
             var picker = new FileOpenPicker();
@@ -11097,7 +11098,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             panel.Children.Add(textBlock);
             panel.Children.Add(progressBar);
 
-            var progressDlg = new ContentDialog
+            progressDlg = new ContentDialog
             {
                 Title = "Importing PDF",
                 Content = panel,
@@ -11115,11 +11116,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     using var pdfPage = doc.GetPage((uint)i);
                     double w = pdfPage.Size.Width, h = pdfPage.Size.Height;
                     var path = System.IO.Path.Combine(dir, $"{Guid.NewGuid():N}.png");
-                    using (var fs = new FileStream(path, FileMode.Create, FileAccess.ReadWrite))
-                    {
-                        await pdfPage.RenderToStreamAsync(fs.AsRandomAccessStream(),
-                            new Windows.Data.Pdf.PdfPageRenderOptions { DestinationWidth = (uint)Math.Clamp(w * 2, 600, 3200) });
-                    }
+                    uint px = (uint)Math.Clamp(w * 2, 600, 3200);
+                    await PdfPageRender.RenderAsync(pdfPage, path, px);
+                    if (await PdfPageRender.IsBlankAsync(path))   // 78.9: an empty page, or a render that failed without saying so
+                        await PdfPageRender.RenderAgainAsync(file, (uint)i, path, px);
 
                     var idx = i;
                     var pagePath = path;
@@ -11152,6 +11152,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     });
                     await tcs.Task;
                 }
+                GC.KeepAlive(doc);   // 78.9: through the last page, not only to the last GetPage
             });
 
             progressDlg.Hide();
@@ -11169,6 +11170,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _textFlushNotice.ClearDepartureTokens();
             ShowProblem("Couldn't import that PDF.");
         }
+        finally { try { progressDlg?.Hide(); } catch { } }   // it has no button of its own to close it
     }
 
     // ---- image exports (#53) ----
