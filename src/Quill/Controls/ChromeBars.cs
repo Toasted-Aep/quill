@@ -2196,8 +2196,11 @@ public sealed class ChromeBars
             if (_over) return;
             _over = true;
             _edge.Stop();
-            foreach (var r in _rows.Children) { r.TranslationTransition = null; r.Translation = default; }
+            // The moved row follows the hand with a RenderTransform, and WinUI refuses to touch
+            // Translation on such an element: it threw here, so a dragged layer never landed.
             _row.RenderTransform = null;
+            foreach (var r in _rows.Children)
+                if (!ReferenceEquals(r, _row)) { r.TranslationTransition = null; r.Translation = default; }
             _row.Background = _ground;
             Canvas.SetZIndex(_row, 0);
             _ended();

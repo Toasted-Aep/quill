@@ -20058,7 +20058,7 @@ Measured on Concepts of 24 Dec 2026 at 200%, in DIP. Both open as bare columns a
 | Header | Mark, then the name in 14 semibold, 32 tall. No plate, outline, shadow or cross: the button in the row that opened the column closes it. Dragging the header still moves the column. |
 | New layer | A plus and the words, 32 tall. The caption under it is its tooltip now. |
 | A layer | Eye, picture 88 x 55, name, opacity, one every 61. A line joins the eyes. The layer being drawn on has a card and a ringed picture. |
-| The picture | That layer's own marks, drawn by the gallery's renderer on a worker from a copy of the page's lists (`LayerPictures`). It is also the handle: under 4 DIP of travel is a tap, more moves the layer. |
+| The picture | That layer's own marks, drawn by the gallery's renderer on a worker from a copy of the page's lists (`LayerPictures`). It is also the handle: under 4 DIP of travel is a tap, more moves the layer. The drag of 74.3 had never worked: letting go threw, because WinUI refuses Translation on a row that has a RenderTransform. Fixed and tried with a real mouse, both ways. |
 | Opacity, rename, delete | Open under the chosen layer on a second tap; the small corner triangle says so. Same edits, same endings as 74: a name being typed is kept when the column closes, rebuilds or the page changes. |
 | The grid | The lowest row, when the page has one. Its eye switches it off and back on, a tap opens its window. |
 | Precision | Five lines: a checkbox, a bold name and a value. Grid, Measure and Guide open a small window each; Recognition is the checkbox; Snap is dimmed, because Quill does not snap yet. |

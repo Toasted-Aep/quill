@@ -391,6 +391,11 @@ internal static class Controls74
             "private FrameworkElement BuildLayerRow(NotePage page, LayerContent content, bool active, StackPanel? dragIn)",
             "_h.Surface().SetActiveLayer(page, key);", "PageWrites.SetLayerHidden(page, key, !on);",
             "PageWrites.SetLayerOpacity(page, key,", "StartLayerRename(page, key)", "RunLayerEdit(page, LayerEdits.Delete(page, key)");
+        // Dragged with a real mouse on 25 Dec 2026: this threw "Calling TranslationTransition API is
+        // not allowed", after which the row hung where it was let go and no layer could be pressed.
+        Pin("letting go never touches Translation on the row that moved by RenderTransform", bars,
+            "public void Cancel()", "_row.RenderTransform = null;", "foreach (var r in _rows.Children)",
+            "if (!ReferenceEquals(r, _row)) { r.TranslationTransition = null; r.Translation = default; }", "_ended();");
         Pin("a drop does nothing when the layers changed under the hand", bars,
             "private void LayerHandle(NotePage page, int key, Border row, StackPanel rows, FrameworkElement handle, Action tap)",
             "!d.Changed(LayerKeys(page));", "if (!d.Travelled) { tap(); return; }", "if (same) RunLayerEdit(page, LayerEdits.Move(page, key, LayerDrag.IndexOfRow(rows.Children.Count, target)));");
