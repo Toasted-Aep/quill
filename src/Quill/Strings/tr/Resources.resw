@@ -565,6 +565,63 @@
   <data name="Pen.Marker3" xml:space="preserve">
     <value>Markör 3</value>
   </data>
+  <data name="Pen.SpeedPen" xml:space="preserve">
+    <value>Hız Kalemi</value>
+  </data>
+  <data name="Pen.FlowPen" xml:space="preserve">
+    <value>Akış Kalemi</value>
+  </data>
+  <data name="Pen.DipPen" xml:space="preserve">
+    <value>Divit</value>
+  </data>
+  <data name="Pen.Dotted" xml:space="preserve">
+    <value>Noktalı</value>
+  </data>
+  <data name="Pen.Dashed" xml:space="preserve">
+    <value>Kesikli</value>
+  </data>
+  <data name="Pen.Pencil1" xml:space="preserve">
+    <value>Kurşun Kalem 1</value>
+  </data>
+  <data name="Pen.Pencil2" xml:space="preserve">
+    <value>Kurşun Kalem 2</value>
+  </data>
+  <data name="Pen.GraphiteStick" xml:space="preserve">
+    <value>Grafit Çubuk</value>
+  </data>
+  <data name="Pen.Chalk" xml:space="preserve">
+    <value>Tebeşir</value>
+  </data>
+  <data name="Pen.OilPastel" xml:space="preserve">
+    <value>Yağlı Pastel</value>
+  </data>
+  <data name="Pen.DryBrush" xml:space="preserve">
+    <value>Kuru Fırça</value>
+  </data>
+  <data name="Pen.Spatter" xml:space="preserve">
+    <value>Sıçratma</value>
+  </data>
+  <data name="Pen.Hatch" xml:space="preserve">
+    <value>Tarama</value>
+  </data>
+  <data name="Pen.Halftone" xml:space="preserve">
+    <value>Yarım Ton</value>
+  </data>
+  <data name="PenGroup.Writing" xml:space="preserve">
+    <value>Yazı</value>
+  </data>
+  <data name="PenGroup.Markers" xml:space="preserve">
+    <value>Markörler</value>
+  </data>
+  <data name="PenGroup.Lines" xml:space="preserve">
+    <value>Çizgiler ve desenler</value>
+  </data>
+  <data name="PenGroup.Pencils" xml:space="preserve">
+    <value>Kurşun kalem ve tebeşir</value>
+  </data>
+  <data name="PenGroup.Paint" xml:space="preserve">
+    <value>Boya</value>
+  </data>
   <data name="Settings.PenQuality.Header" xml:space="preserve">
     <value>Kalem doku kalitesi</value>
   </data>

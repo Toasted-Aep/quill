@@ -565,6 +565,63 @@
   <data name="Pen.Marker3" xml:space="preserve">
     <value>Marker 3</value>
   </data>
+  <data name="Pen.SpeedPen" xml:space="preserve">
+    <value>Speed Pen</value>
+  </data>
+  <data name="Pen.FlowPen" xml:space="preserve">
+    <value>Flow Pen</value>
+  </data>
+  <data name="Pen.DipPen" xml:space="preserve">
+    <value>Dip Pen</value>
+  </data>
+  <data name="Pen.Dotted" xml:space="preserve">
+    <value>Dotted</value>
+  </data>
+  <data name="Pen.Dashed" xml:space="preserve">
+    <value>Dashed</value>
+  </data>
+  <data name="Pen.Pencil1" xml:space="preserve">
+    <value>Pencil 1</value>
+  </data>
+  <data name="Pen.Pencil2" xml:space="preserve">
+    <value>Pencil 2</value>
+  </data>
+  <data name="Pen.GraphiteStick" xml:space="preserve">
+    <value>Graphite Stick</value>
+  </data>
+  <data name="Pen.Chalk" xml:space="preserve">
+    <value>Chalk</value>
+  </data>
+  <data name="Pen.OilPastel" xml:space="preserve">
+    <value>Oil Pastel</value>
+  </data>
+  <data name="Pen.DryBrush" xml:space="preserve">
+    <value>Dry Brush</value>
+  </data>
+  <data name="Pen.Spatter" xml:space="preserve">
+    <value>Spatter</value>
+  </data>
+  <data name="Pen.Hatch" xml:space="preserve">
+    <value>Hatch</value>
+  </data>
+  <data name="Pen.Halftone" xml:space="preserve">
+    <value>Halftone</value>
+  </data>
+  <data name="PenGroup.Writing" xml:space="preserve">
+    <value>Writing</value>
+  </data>
+  <data name="PenGroup.Markers" xml:space="preserve">
+    <value>Markers</value>
+  </data>
+  <data name="PenGroup.Lines" xml:space="preserve">
+    <value>Lines and patterns</value>
+  </data>
+  <data name="PenGroup.Pencils" xml:space="preserve">
+    <value>Pencils and chalk</value>
+  </data>
+  <data name="PenGroup.Paint" xml:space="preserve">
+    <value>Paint</value>
+  </data>
   <data name="Settings.PenQuality.Header" xml:space="preserve">
     <value>Pen texture quality</value>
   </data>

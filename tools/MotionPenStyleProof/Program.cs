@@ -177,8 +177,8 @@ Check("Motion.Step reaches 1.0 in 12 frames (16ms, OpenMs=190) and 0.0 in 9 fram
 // 2. PenStyle: Width, Alpha, Grain, FlatCaps, GrainUnderneath across every PenType
 // ===========================================================================
 var allPens = Enum.GetValues<PenType>();
-Check("PenType enum has 20 defined pen types",
-      allPens.Length == 20,
+Check("PenType enum has 34 defined pen types",
+      allPens.Length == 34,
       $"count={allPens.Length}: {string.Join(", ", allPens)}");
 
 float[] testSizes = { 0.5f, 1f, 2f, 4f, 8f, 16f, 32f, 64f, 100f };
@@ -189,8 +189,9 @@ foreach (var pen in allPens)
     float wNeg = PenStyle.Width(pen, -5f);
     float wZero = PenStyle.Width(pen, 0f);
     float wTiny = PenStyle.Width(pen, 0.01f);
-    Check($"PenStyle.Width({pen}, <= 0.01) clamps to floor 0.6f",
-          wNeg == 0.6f && wZero == 0.6f && wTiny == 0.6f,
+    float floor = pen == PenType.Dotted ? 0.8f : 0.6f;   // a dot has only its width to be seen by
+    Check($"PenStyle.Width({pen}, <= 0.01) clamps to floor {floor}f",
+          wNeg == floor && wZero == floor && wTiny == floor,
           $"w(-5)={wNeg}, w(0)={wZero}, w(0.01)={wTiny}");
 
     // 2b. Range and monotonicity across positive sizes
@@ -254,6 +255,21 @@ const float pr = 0.5f;
     (PenType.Marker1,     10f * 1.65f * 1.22f * meanNib,                     184, 0, false, false),
     (PenType.Marker2,     10f * 1.35f * 1.72f * meanNib, 219, 0, false, false),
     (PenType.Marker3,     10f * 1.65f * 1.30f * meanNib, 204, 0, false, false),
+    // the line pens at half pressure on their own law, the others on what their looks lay down (CONCEPTS-REF 75)
+    (PenType.SpeedPen,    10f * (0.10f + 1.70f * MathF.Pow(pr, 1.2f)),  255, 0, false, false),
+    (PenType.FlowPen,     10f * (0.45f + 1.25f * pr),                   255, 0, false, false),
+    (PenType.DipPen,      10f * (0.10f + 1.80f * MathF.Pow(pr, 1.45f)), 255, 0, false, false),
+    (PenType.Dotted,      10f,                                          255, 0, false, false),
+    (PenType.Dashed,      10f,                                          255, 0, false, false),
+    (PenType.Pencil1,     6.5f,                                         170, 2, false, false),
+    (PenType.Pencil2,     7.2f,                                         190, 2, false, false),
+    (PenType.GraphiteStick, 21f,                                        120, 0, false, false),
+    (PenType.Chalk,       13.5f,                                        140, 3, false, false),
+    (PenType.OilPastel,   15f,                                          215, 3, false, false),
+    (PenType.DryBrush,    12f,                                          200, 0, false, false),
+    (PenType.Spatter,     10f,                                          255, 0, false, false),
+    (PenType.Hatch,       10f,                                          255, 0, false, false),
+    (PenType.Halftone,    10f,                                          255, 0, false, false),
 };
 
 foreach (var spec in expectedSpecs)

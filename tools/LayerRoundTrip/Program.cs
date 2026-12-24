@@ -1629,7 +1629,7 @@ if (oplogs.Length == 1)
         "if (GestureRules.PenPressLandsOnLayer(Pen, RulerMode) && !CanCreateOnActiveLayer()) "
         + "{ ResetGesture(); try { _canvas.ReleasePointerCaptures(); } catch { } e.Handled = true; return; }",
         "if (PenRepairBridge && !RulerMode",
-        "_wet = new List<StrokePoint> { new(pos.X, pos.Y, props.Pressure) };");
+        "_wet = new List<StrokePoint> { new(pos.X, pos.Y, _shaper.Begin(Pen, pos.X, pos.Y, props.Pressure, pp.Timestamp)) };");
     // W3
     Pin("W3 - the pen LIFT asks the R1 gate again before a vector stroke is committed",
         inkSrc, "private void CommitGesture(GestureEnd end)",

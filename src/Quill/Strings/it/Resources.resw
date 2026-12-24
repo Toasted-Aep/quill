@@ -565,6 +565,63 @@
   <data name="Pen.Marker3" xml:space="preserve">
     <value>Pennarello 3</value>
   </data>
+  <data name="Pen.SpeedPen" xml:space="preserve">
+    <value>Penna veloce</value>
+  </data>
+  <data name="Pen.FlowPen" xml:space="preserve">
+    <value>Penna fluida</value>
+  </data>
+  <data name="Pen.DipPen" xml:space="preserve">
+    <value>Pennino</value>
+  </data>
+  <data name="Pen.Dotted" xml:space="preserve">
+    <value>Punteggiata</value>
+  </data>
+  <data name="Pen.Dashed" xml:space="preserve">
+    <value>Tratteggiata</value>
+  </data>
+  <data name="Pen.Pencil1" xml:space="preserve">
+    <value>Matita 1</value>
+  </data>
+  <data name="Pen.Pencil2" xml:space="preserve">
+    <value>Matita 2</value>
+  </data>
+  <data name="Pen.GraphiteStick" xml:space="preserve">
+    <value>Barretta di grafite</value>
+  </data>
+  <data name="Pen.Chalk" xml:space="preserve">
+    <value>Gesso</value>
+  </data>
+  <data name="Pen.OilPastel" xml:space="preserve">
+    <value>Pastello a olio</value>
+  </data>
+  <data name="Pen.DryBrush" xml:space="preserve">
+    <value>Pennello asciutto</value>
+  </data>
+  <data name="Pen.Spatter" xml:space="preserve">
+    <value>Schizzi</value>
+  </data>
+  <data name="Pen.Hatch" xml:space="preserve">
+    <value>Tratteggio</value>
+  </data>
+  <data name="Pen.Halftone" xml:space="preserve">
+    <value>Retino</value>
+  </data>
+  <data name="PenGroup.Writing" xml:space="preserve">
+    <value>Scrittura</value>
+  </data>
+  <data name="PenGroup.Markers" xml:space="preserve">
+    <value>Pennarelli</value>
+  </data>
+  <data name="PenGroup.Lines" xml:space="preserve">
+    <value>Linee e motivi</value>
+  </data>
+  <data name="PenGroup.Pencils" xml:space="preserve">
+    <value>Matite e gessi</value>
+  </data>
+  <data name="PenGroup.Paint" xml:space="preserve">
+    <value>Pittura</value>
+  </data>
   <data name="Settings.PenQuality.Header" xml:space="preserve">
     <value>Qualità trama penne</value>
   </data>

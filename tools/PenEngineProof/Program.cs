@@ -423,8 +423,8 @@ try
                            PenRenderVersion.LatestRv(PenType.Airbrush) == 1;
         foreach (var pt in legacyVectorPens)
         {
-            // Crayon, Watercolor and Brush draw new strokes with the owner's picks since 2026-12-24 (CONCEPTS-REF 73)
-            bool picked = pt is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush;
+            // Crayon, Watercolor, Brush and Ballpoint draw new strokes with the owner's picks since 2026-12-24 (CONCEPTS-REF 73, 75)
+            bool picked = pt is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush or PenType.Ballpoint;
             if (PenRenderVersion.LatestRv(pt) != (picked ? 1 : 0))
                 expectedRvs = false;
         }
@@ -848,12 +848,14 @@ try
     // 8. Step 3: Charcoal & Airbrush (PenType ordinals, Presets, Renders, Previews, Budgets)
     // =======================================================================
     {
-        Check("PenType ordinals: Charcoal=15 and Airbrush=16 follow Oil=14, Marker 1 to 3 are 101 to 103, and 17 to 100 stay free (a very early build saved pens there)",
+        Check("PenType ordinals: Charcoal=15 and Airbrush=16 follow Oil=14, Marker 1 to 3 are 101 to 103, the pens of 75 are 104 to 117, and 17 to 100 stay free (a very early build saved pens there)",
               (int)PenType.Standard == 0 && (int)PenType.FeltTip == 13 &&
               (int)PenType.Oil == 14 && (int)PenType.Charcoal == 15 && (int)PenType.Airbrush == 16 &&
               (int)PenType.Marker1 == 101 && (int)PenType.Marker2 == 102 && (int)PenType.Marker3 == 103 &&
               !Enum.GetValues<PenType>().Any(p => (int)p is >= 17 and <= 100) &&
-              Enum.GetValues<PenType>().Length == 20);
+              string.Join(",", Enum.GetValues<PenType>().Where(p => (int)p > 103).Select(p => $"{p}={(int)p}")) ==
+              "SpeedPen=104,FlowPen=105,DipPen=106,Dotted=107,Dashed=108,Pencil1=109,Pencil2=110,GraphiteStick=111,Chalk=112,OilPastel=113,DryBrush=114,Spatter=115,Hatch=116,Halftone=117" &&
+              Enum.GetValues<PenType>().Length == 34);
 
         var seededLib = new Library();
         PenSeeding.Seed(seededLib);
@@ -1109,7 +1111,7 @@ try
             "var (rv, seed, arcStart) = PenRenderVersion.ResolveStrokeStampMeta(Pen, _resumedStroke, _wetSeed);",
             "PushAction(new AddStrokeAction(stroke), _page);",
             "try { _wetStamp.Reset(); } catch { }",
-            "if (PenRenderVersion.UsesStampEngine(stroke))",
+            "if (PenRenderVersion.UsesStampEngine(stroke) && !DrawnAsShapes(stroke))",
             "try",
             "_strokeCache.WarmBake(_canvas, stroke,");
 
@@ -2020,6 +2022,10 @@ try
         // 13. The six picked looks as the app draws them (defaults only, no look handed in)
         foreach (var (lbl13, ok13, det13) in RunSection13(device))
             Check(lbl13, ok13, det13);
+
+        // 14. The pens after Concepts, Krita and Fresco (CONCEPTS-REF 75)
+        foreach (var (lbl14, ok14, det14) in AppPens.Run(device, inkCode))
+            Check(lbl14, ok14, det14);
     }
 }
 finally
@@ -2410,7 +2416,7 @@ static List<(string Label, bool Ok, string Detail)> RunSection13(CanvasDevice de
     {
         bool fadeOk = true;
         var log = new List<string>();
-        foreach (var pen in six.Select(x => x.Pen).Concat(new[] { PenType.Pencil, PenType.Charcoal, PenType.Airbrush }))
+        foreach (var pen in Enum.GetValues<PenType>().Where(PenRenderVersion.HasPenLook))
         {
             var pts = new List<StrokePoint>();
             for (int i = 0; i <= 90; i++) pts.Add(new StrokePoint(40f + i * 2.8f, 90f + 30f * MathF.Sin(i / 10f), 0.15f + 0.8f * i / 90f));
@@ -2526,7 +2532,7 @@ static List<(string Label, bool Ok, string Detail)> RunSection13(CanvasDevice de
     // (c) what was already on the page stays as it was drawn
     {
         bool ok = true;
-        foreach (var pen in new[] { PenType.Crayon, PenType.Watercolor, PenType.Brush, PenType.Marker })
+        foreach (var pen in new[] { PenType.Crayon, PenType.Watercolor, PenType.Brush, PenType.Marker, PenType.Ballpoint })
         {
             var old = JsonSerializer.Deserialize<PenStroke>("{\"Pen\":" + (int)pen + ",\"Color\":\"#1E6BB8\",\"Size\":9,\"Points\":[{\"X\":20,\"Y\":30,\"Pressure\":0.3},{\"X\":80,\"Y\":50,\"Pressure\":0.8},{\"X\":140,\"Y\":24,\"Pressure\":0.5}]}")!;
             var again = JsonSerializer.Deserialize<PenStroke>(JsonSerializer.Serialize(old))!;
@@ -2546,7 +2552,7 @@ static List<(string Label, bool Ok, string Detail)> RunSection13(CanvasDevice de
             }
             ok &= Shot(true).AsSpan().SequenceEqual(Shot(false));
         }
-        Check("Old crayon, watercolor, brush and marker strokes (no Rv in the file) are byte-for-byte the picture they were, before and after a save", ok);
+        Check("Old crayon, watercolor, brush, marker and ballpoint strokes (no Rv in the file) are byte-for-byte the picture they were, before and after a save", ok);
     }
 
     // (d) the pens in a file: an older build keeps them and draws them, and a very early build's pens stay unknown

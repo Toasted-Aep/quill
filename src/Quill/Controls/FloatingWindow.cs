@@ -137,6 +137,7 @@ public sealed class FloatingWindow
     private readonly Border _tabRow;
     private readonly StackPanel _tabStrip;
     private readonly ScrollViewer _scroller;
+    private readonly Border _pinned;           // what a tab keeps in place above its scrolling part
     private readonly Grid _gripLayer;
     private readonly List<Path> _gripMarks = new();
     private readonly TextBlock _title;
@@ -229,6 +230,55 @@ public sealed class FloatingWindow
     public Action? InfoRequested { get; set; }
     /// <summary>Raised after the window is closed.</summary>
     public Action? Closed { get; set; }
+    /// <summary>Raised after the window took another size.</summary>
+    public Action? Resized { get; set; }
+
+    /// <summary>A tab whose top part stays in place while the rest scrolls under it. Only a carrier: the window
+    /// puts the two parts where they belong and never shows this element itself.</summary>
+    public sealed class PinnedTab : Grid
+    {
+        public required FrameworkElement Head { get; init; }
+        public required FrameworkElement Body { get; init; }
+    }
+
+    /// <summary>Height a tab has to itself: the window less its header and its tab row.</summary>
+    public double ContentRoom
+    {
+        get
+        {
+            double h = double.IsNaN(_panel.Height) ? _wantH : _panel.Height;
+            double tabs = _tabRow.Visibility == Visibility.Visible ? Math.Max(_tabRow.ActualHeight, 32) : 0;
+            return Math.Max(0, h - 2 * PanelBorder - HeaderH - tabs);
+        }
+    }
+
+    /// <summary>Scrolls just far enough to show <paramref name="el"/>, without movement; does nothing when it is
+    /// in view from the top. For a list that opens on the entry in use.</summary>
+    public void OpenAt(FrameworkElement el)
+    {
+        bool Go()
+        {
+            try
+            {
+                if (_scroller.Content is not UIElement body || el.ActualHeight <= 0 || _scroller.ViewportHeight <= 0) return false;
+                double top = el.TransformToVisual(body).TransformPoint(new Point(0, 0)).Y, room = _scroller.ViewportHeight;
+                if (top + el.ActualHeight + 12 > room)
+                    _scroller.ChangeView(null, Math.Max(0, top - (room - el.ActualHeight) / 2), null, true);
+                return true;
+            }
+            catch { return false; }
+        }
+        try { _scroller.UpdateLayout(); } catch { }
+        Go();
+        // As in ShowTab: asked before the first layout, a scroll is quietly cut to zero, so it is asked again after.
+        int tries = 0;
+        void Again(object? s, object e)
+        {
+            if (++tries < 6 && !Go()) return;
+            _scroller.LayoutUpdated -= Again;
+        }
+        _scroller.LayoutUpdated += Again;
+    }
 
     public bool IsOpen => _popup?.IsOpen == true;
 
@@ -311,6 +361,7 @@ public sealed class FloatingWindow
 
         var shell = new Grid();
         shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderH) });
+        shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _panel.Child = shell;
@@ -419,12 +470,15 @@ public sealed class FloatingWindow
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Padding = new Thickness(14, 10, 10, 14),
         };
-        Grid.SetRow(_scroller, 2);
+        _pinned = new Border();
+        Grid.SetRow(_pinned, 2);
+        shell.Children.Add(_pinned);
+        Grid.SetRow(_scroller, 3);
         shell.Children.Add(_scroller);
 
         // ---- resize grips, drawn over everything
         _gripLayer = new Grid { Opacity = 0 };
-        Grid.SetRowSpan(_gripLayer, 3);
+        Grid.SetRowSpan(_gripLayer, 4);
         shell.Children.Add(_gripLayer);
         BuildGrips();
         _panel.PointerEntered += (_, _) => FadeGrips(1);
@@ -443,7 +497,7 @@ public sealed class FloatingWindow
         };
         _popup.Opened += (_, _) => SyncShadow();
         _popup.Closed += (_, _) => SyncShadow();
-        _panel.SizeChanged += (_, _) => SyncShadow();
+        _panel.SizeChanged += (_, _) => { SyncShadow(); Resized?.Invoke(); };
         try { _panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncShadow()); } catch { }
         try { _panel.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (_, _) => _shadow.Opacity = _panel.Opacity); } catch { }
 
@@ -706,7 +760,8 @@ public sealed class FloatingWindow
             }
             _built[index] = content;
         }
-        _scroller.Content = content;
+        _pinned.Child = content is PinnedTab { Head: var head } ? head : null;
+        _scroller.Content = content is PinnedTab { Body: var body } ? body : content;
         ContentRevision++;
 
         double target = scrollTo ?? 0;

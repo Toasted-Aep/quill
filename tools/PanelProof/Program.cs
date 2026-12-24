@@ -1415,7 +1415,7 @@ void Check17(bool ok, string what, string? detail = null)
                "_popup = new Popup { Child = _panel, ShouldConstrainToRootBounds = false, };",
                "_popup.Opened += (_, _) => SyncShadow();",
                "_popup.Closed += (_, _) => SyncShadow();",
-               "_panel.SizeChanged += (_, _) => SyncShadow();",
+               "_panel.SizeChanged += (_, _) => { SyncShadow(); Resized?.Invoke(); };",
                "_panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncShadow());").Ok
             && In(fw, "private void ApplyGeometry()",
                   "_panel.Width = w; _panel.Height = h; _popup.HorizontalOffset = org.X + left; _popup.VerticalOffset = org.Y + top; SyncShadow();").Ok

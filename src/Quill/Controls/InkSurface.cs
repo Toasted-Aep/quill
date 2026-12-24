@@ -382,6 +382,10 @@ public sealed class InkSurface : UserControl
     // draws deliberately wobbly shapes needs one too.
     public bool ShapeRecognition { get; set; } = true;
     private PenStroke? _lastCommitted;
+    // 75: pens whose width follows the speed of the hand, or that end in a point
+    private readonly StrokeDynamics.Shaper _shaper = new();
+    private List<float>? _lastCommittedHand;
+    private PenStroke? _rulerLive;
     private long _lastCommitMs;
     private Vector2 _lastCommitEnd;
     private Vector2 _wetStart, _wetEnd;
@@ -554,6 +558,7 @@ public sealed class InkSurface : UserControl
                 _strokeCache.Clear();
                 _wetStamp.Dispose();
                 GrainField.Invalidate(_lastDevice);
+                ShapePens.Invalidate(_lastDevice);
                 _inkCacheDirty = true;
                 try { _inkCache?.Dispose(); } catch { }
                 _inkCache = null;
@@ -2145,14 +2150,18 @@ public sealed class InkSurface : UserControl
                     RemoveStroke(resume);
                     _wetSeed = resume.Seed != 0 ? resume.Seed : StampRenderer.NextSeed();
                     _wetStamp.Reset();
-                    _wet = new List<StrokePoint>(resume.Points) { new(pos.X, pos.Y, props.Pressure) };
+                    var hand = _lastCommittedHand is { } h && h.Count == resume.Points.Count
+                        ? h : resume.Points.ConvertAll(p => p.Pressure);
+                    _wet = new List<StrokePoint>(resume.Points)
+                        { new(pos.X, pos.Y, _shaper.Begin(Pen, pos.X, pos.Y, props.Pressure, pp.Timestamp, hand)) };
                     _lastCommitted = null;
                 }
                 else
                 {
                     _wetSeed = StampRenderer.NextSeed();
                     _wetStamp.Reset();
-                    _wet = new List<StrokePoint> { new(pos.X, pos.Y, props.Pressure) };
+                    _wet = new List<StrokePoint>
+                        { new(pos.X, pos.Y, _shaper.Begin(Pen, pos.X, pos.Y, props.Pressure, pp.Timestamp)) };
                 }
                 _wetStart = pos;
                 _wetEnd = pos;
@@ -2693,7 +2702,8 @@ public sealed class InkSurface : UserControl
                         var last = _wet![^1];
                         float minGap = 0.7f / ViewZoom;
                         if (Math.Abs(v.X - last.X) + Math.Abs(v.Y - last.Y) < minGap) continue;
-                        _wet.Add(new StrokePoint(v.X, v.Y, ip.Properties.Pressure));
+                        _wet.Add(new StrokePoint(v.X, v.Y,
+                            _shaper.Next(v.X, v.Y, ip.Properties.Pressure, ip.Timestamp, ViewZoom)));
                         // dabs are walked per intermediate point, so the carry
                         // spans pointer events exactly as it spans segments
                         if (OilGestureActive) ExtendOilStroke(v, ip.Properties.Pressure);
@@ -2703,8 +2713,10 @@ public sealed class InkSurface : UserControl
                     // viewport — dense pages stop re-drawing per pen move.
                     if (_wet != null && _wet.Count > wetBefore)
                     {
+                        // 75: a pen with pointed ends also changes points already drawn
+                        int changedFrom = Math.Min(wetBefore, _shaper.Shape(_wet, PenSize));
                         float mnX = float.MaxValue, mnY = float.MaxValue, mxX = float.MinValue, mxY = float.MinValue;
-                        for (int i = Math.Max(0, wetBefore - 1); i < _wet.Count; i++)
+                        for (int i = Math.Max(0, changedFrom - 1); i < _wet.Count; i++)
                         {
                             mnX = Math.Min(mnX, _wet[i].X); mxX = Math.Max(mxX, _wet[i].X);
                             mnY = Math.Min(mnY, _wet[i].Y); mxY = Math.Max(mxY, _wet[i].Y);
@@ -3053,7 +3065,9 @@ public sealed class InkSurface : UserControl
                 // §58.11 R1, asked again at the lift (see the shape branch). A
                 // refused RESUMED stroke gives the previous one back as it was.
                 if (!CanCreateOnActiveLayer()) { RestoreResumedStroke(); break; }
+                if (!RulerMode && _wet != null) _shaper.Unshape(_wet);
                 var pts = RulerMode ? BuildRulerPoints(_wetStart, _wetEnd) : FinalizeStroke(_wet ?? new List<StrokePoint>());
+                var hand = RulerMode ? null : _shaper.Finish(pts, PenSize);
                 if (pts.Count >= 1)
                 {
                     // Pen repair (#2-batch2): a tiny stroke that lands where the
@@ -3092,10 +3106,11 @@ public sealed class InkSurface : UserControl
                         PushAction(new AddStrokeAction(stroke), _page);
                         changed = true;
                         _lastCommitted = stroke;
+                        _lastCommittedHand = hand;
                         _lastCommitMs = Environment.TickCount64;
                         _lastCommitEnd = new Vector2(pts[^1].X, pts[^1].Y);
                         try { _wetStamp.Reset(); } catch { }
-                        if (PenRenderVersion.UsesStampEngine(stroke))
+                        if (PenRenderVersion.UsesStampEngine(stroke) && !DrawnAsShapes(stroke))
                         {
                             try
                             {
@@ -3495,6 +3510,7 @@ public sealed class InkSurface : UserControl
             var p = start + dir * (len * i / n);
             pts.Add(new StrokePoint(p.X, p.Y, 0.5f));
         }
+        if (StrokeDynamics.HasPointedEnds(Pen)) StrokeDynamics.ApplyPoints(pts, pts.ConvertAll(p => p.Pressure), PenSize);
         return pts;
     }
 
@@ -6318,9 +6334,12 @@ public sealed class InkSurface : UserControl
         Exception? first = null;
         _inCanvasDraw = !ExportChromeless;
         if (_inCanvasDraw)
+        {
+            _strokeCache.DisplayScale = _wetStamp.DisplayScale = _canvas.Dpi / 96f;
             _strokeCache.BeginFrame(
                 IsViewMoving ? StrokeBitmapCache.PanBakeBudgetMs : StrokeBitmapCache.DefaultBakeBudgetMs,
                 IsViewMoving ? StrokeBitmapCache.PanMaxBakesPerFrame : StrokeBitmapCache.DefaultMaxBakesPerFrame);
+        }
         try
         {
             foreach (var region in args.InvalidatedRegions)
@@ -6919,7 +6938,9 @@ public sealed class InkSurface : UserControl
             // gesture, not the page - it carries no LayerKey, so a lookup would
             // judge it against the BASE layer and hide the ink under the nib the
             // moment the base layer happened to be hidden.
+            _rulerLive = RulerMode ? temp : null;
             DrawStroke(ds, sender, temp, Vector2.Zero, null, veil: false, layerMul: 1f);
+            _rulerLive = null;
         }
 
         var accent = Accent;   // follows the app accent (#6-batch3)
@@ -7543,7 +7564,9 @@ public sealed class InkSurface : UserControl
         var color = Veil(ColorUtil.Parse(s.Color), !veil);
         if (PenRenderVersion.UsesStampEngine(s))
         {
-            if (_inCanvasDraw && pointLimit == null)
+            // 75: lines and patterns are drawn as they are, sharp at any zoom. So is a line still being pulled along
+            // the ruler: it is a new stroke every frame, and keeping a picture of each would push the page's own out.
+            if (_inCanvasDraw && pointLimit == null && !DrawnAsShapes(s) && !ReferenceEquals(s, _rulerLive))
             {
                 if (!RulerMode && _wet != null && ReferenceEquals(s.Points, _wet) && offset == Vector2.Zero)
                     _wetStamp.DrawIncremental(ds, rc, s, color, _penQualityLevel, ViewZoom);
@@ -7558,6 +7581,9 @@ public sealed class InkSurface : UserControl
         }
         LegacyStrokeRenderer.Draw(ds, rc, s, offset, n, color, lm, _roundStyle, _flatStyle);
     }
+
+    private static bool DrawnAsShapes(PenStroke s) =>
+        PenRenderVersion.IsLinePen(s.Pen) || PenRenderVersion.IsPatternPen(s.Pen);
 
 
     // =======================================================================
@@ -8377,17 +8403,27 @@ public sealed class InkSurface : UserControl
             // has no stored colour to scale.
             color.A = (byte)Math.Clamp(color.A * lm, 0, 255);
         }
+        // 75: Dotted and Dashed break the outline up; every other pen draws it whole, as before
+        var broken = inked ? ShapePens.OutlineStyle(s.Pen) : null;
         switch (s.Kind)
         {
             case ShapeKind.Line:
-                ds.DrawLine((float)s.X, (float)s.Y, (float)(s.X + s.W), (float)(s.Y + s.H), color, w, _roundStyle);
+                ds.DrawLine((float)s.X, (float)s.Y, (float)(s.X + s.W), (float)(s.Y + s.H), color, w, broken ?? _roundStyle);
                 break;
             case ShapeKind.Arrow:
                 DrawArrow(ds, new Vector2((float)s.X, (float)s.Y),
-                          new Vector2((float)(s.X + s.W), (float)(s.Y + s.H)), color, w);
+                          new Vector2((float)(s.X + s.W), (float)(s.Y + s.H)), color, w, broken);
+                break;
+            case ShapeKind.Rect when broken != null:
+                ds.DrawRectangle(new Rect(s.X, s.Y, Math.Max(1, s.W), Math.Max(1, s.H)), color, w, broken);
                 break;
             case ShapeKind.Rect:
                 ds.DrawRectangle(new Rect(s.X, s.Y, Math.Max(1, s.W), Math.Max(1, s.H)), color, w);
+                break;
+            case ShapeKind.Ellipse when broken != null:
+                ds.DrawEllipse(
+                    new Vector2((float)(s.X + s.W / 2), (float)(s.Y + s.H / 2)),
+                    (float)Math.Max(1, s.W) / 2, (float)Math.Max(1, s.H) / 2, color, w, broken);
                 break;
             case ShapeKind.Ellipse:
                 ds.DrawEllipse(
@@ -8402,7 +8438,7 @@ public sealed class InkSurface : UserControl
             case ShapeKind.Star:
             case ShapeKind.Parallelogram:
             case ShapeKind.Trapezoid:
-                DrawPolygon(ds, PolygonVertices(s), color, w);
+                DrawPolygon(ds, PolygonVertices(s), color, w, broken);
                 break;
             case ShapeKind.Image:
             {
@@ -8553,16 +8589,23 @@ public sealed class InkSurface : UserControl
         if (rot || settling) ds.Transform = prevT;   // settle pulse also bends the transform
     }
 
-    private void DrawPolygon(CanvasDrawingSession ds, Vector2[] v, Color color, float w)
+    private void DrawPolygon(CanvasDrawingSession ds, Vector2[] v, Color color, float w, CanvasStrokeStyle? broken = null)
     {
         if (v.Length < 2) return;
+        if (broken != null)
+        {
+            // one outline, so that the dashes run round the corners
+            using var outline = CanvasGeometry.CreatePolygon(ds, v);
+            ds.DrawGeometry(outline, color, w, broken);
+            return;
+        }
         for (int i = 0; i < v.Length; i++)
             ds.DrawLine(v[i], v[(i + 1) % v.Length], color, w, _roundStyle);
     }
 
-    private void DrawArrow(CanvasDrawingSession ds, Vector2 a, Vector2 b, Color color, float w)
+    private void DrawArrow(CanvasDrawingSession ds, Vector2 a, Vector2 b, Color color, float w, CanvasStrokeStyle? broken = null)
     {
-        ds.DrawLine(a, b, color, w, _roundStyle);
+        ds.DrawLine(a, b, color, w, broken ?? _roundStyle);
         var dir = b - a;
         float len = dir.Length();
         if (len < 1) return;
@@ -8789,6 +8832,7 @@ public sealed class InkSurface : UserControl
             _strokeCache.Clear();
             _wetStamp.Dispose();
             GrainField.Invalidate(_lastDevice);
+            ShapePens.Invalidate(_lastDevice);
             foreach (var bmp in _bitmaps.Values)
             {
                 try { bmp?.Dispose(); } catch { }
@@ -10543,6 +10587,12 @@ public sealed class InkSurface : UserControl
                 if (s.Points.Count == 0 || plan.BucketOf(s.LayerKey) != step.Bucket) continue;
                 if (PenRenderVersion.UsesStampEngine(s))
                 {
+                    // 75: line pens stay lines in the file. A see-through one has to fade as a whole, which only a picture can.
+                    if (PenLooks.Default(s.Pen) is LineLook line && (s.Opacity ?? 1f) * lm >= 0.999f)
+                    {
+                        paths.AddRange(ShapePens.ExportPaths(s, line, 1f));
+                        continue;
+                    }
                     if (StampRenderer.RenderExportImage(_canvas, s, ColorUtil.Parse(s.Color), lm, _penQualityLevel) is { } inkImg)
                         inkImages.Add(inkImg with { InsertBeforePath = paths.Count });
                     continue;
@@ -10658,7 +10708,7 @@ public sealed class InkSurface : UserControl
 
     private void FlattenShape(ShapeElement s, List<PdfVectorPath> paths, float alpha)
     {
-        void Add(List<(float X, float Y)> pts, bool closed)
+        void Add(List<(float X, float Y)> pts, bool closed, bool breakUp = true)
         {
             if (Math.Abs(s.Rotation) > 0.01)
             {
@@ -10669,13 +10719,20 @@ public sealed class InkSurface : UserControl
                     pts[i] = (rp.X, rp.Y);
                 }
             }
+            if (breakUp && s.Kind != ShapeKind.Table && ShapePens.OutlineStyle(s.Pen) != null)
+            {
+                float width = PenStyle.Width(s.Pen, Math.Max(1f, s.Size));
+                foreach (var piece in ShapePens.BreakOutline(pts, closed, s.Pen, width))
+                    paths.Add(new PdfVectorPath(piece, s.Color, width, false, alpha));
+                return;
+            }
             paths.Add(new PdfVectorPath(pts, s.Color, Math.Max(1f, s.Size), closed, alpha));
         }
-        void AddLine(double x0, double y0, double x1, double y1)
-            => Add(new List<(float X, float Y)> { ((float)x0, (float)y0), ((float)x1, (float)y1) }, false);
+        void AddLine(double x0, double y0, double x1, double y1, bool breakUp = false)
+            => Add(new List<(float X, float Y)> { ((float)x0, (float)y0), ((float)x1, (float)y1) }, false, breakUp);
         void AddArrow(Vector2 a, Vector2 b)
         {
-            AddLine(a.X, a.Y, b.X, b.Y);
+            AddLine(a.X, a.Y, b.X, b.Y, s.Kind == ShapeKind.Arrow);
             var dir = b - a;
             float len = dir.Length();
             if (len < 1) return;
@@ -10691,7 +10748,7 @@ public sealed class InkSurface : UserControl
         switch (s.Kind)
         {
             case ShapeKind.Line:
-                AddLine(s.X, s.Y, s.X + s.W, s.Y + s.H);
+                AddLine(s.X, s.Y, s.X + s.W, s.Y + s.H, true);
                 break;
             case ShapeKind.Arrow:
                 AddArrow(new Vector2((float)s.X, (float)s.Y), new Vector2((float)(s.X + s.W), (float)(s.Y + s.H)));
