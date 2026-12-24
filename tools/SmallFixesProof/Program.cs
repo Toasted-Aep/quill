@@ -48,6 +48,7 @@ internal static class Program
         Set("_serializeError", null);
         Set("_lastOwnWriteUtc", DateTime.MinValue);
         Set("_lastConflictCopyUtc", DateTime.MinValue);
+        if (typeof(LibraryStore).GetField("_lastConflict", NS) != null) Set("_lastConflict", null);   // since 78.8
         typeof(LibraryStore).GetProperty("ConflictWarning")!.GetSetMethod(true)!.Invoke(null, new object?[] { null });
         if (!LibraryStore.FilePath.StartsWith(_root, StringComparison.OrdinalIgnoreCase) || !LibraryStore.IsIsolated)
         {
@@ -193,6 +194,87 @@ internal static class Program
         ReadBack(LibPath(d), out var now);
         Check("[2] their version that lands while mine is being written is kept too",
               started && now == "MINE EDITED" && kept.Length == 1 && Sha(kept[0]) == theirs, $"started {started}, now {now}, {kept.Length} kept");
+
+        // My window saved an edit, somebody else's version without it takes its place, and my
+        // window closes with nothing newer. The edit is in no other file they can see.
+        d = Case("foreign-after-mine");
+        Restart(d); LibraryStore.EnableSaving(); SaveAndWait(Made("MINE"));
+        lib = Open(d); lib.Notebooks[0].Name = "MINE EDITED"; SaveAndWait(lib);
+        File.WriteAllText(LibPath(d), JsonSerializer.Serialize(Made("THEIRS, WITHOUT MY EDIT")));
+        theirs = Sha(LibPath(d));
+        SaveAndWait(lib);
+        kept = Conflicts(d); ReadBack(LibPath(d), out now);
+        Check("[2] theirs over an edit this window saved: closing with nothing newer still brings the edit back, and keeps theirs",
+              now == "MINE EDITED" && kept.Length == 1 && Sha(kept[0]) == theirs && LibraryStore.ConflictWarning != null, $"now {now}, {kept.Length} kept");
+
+        // ...and theirs changes again at once. Only one copy is made in five minutes, so mine
+        // goes beside it; the first save after that puts mine back and keeps theirs.
+        File.WriteAllText(LibPath(d), JsonSerializer.Serialize(Made("THEIRS, A MINUTE LATER")));
+        string second = Sha(LibPath(d));
+        SaveAndWait(lib);
+        string beside = "(none)"; if (File.Exists(LibraryStore.PendingPath)) ReadBack(LibraryStore.PendingPath, out beside);
+        Check("[2] ...their next version straight after is not written over either: mine is parked beside it, with a warning",
+              Sha(LibPath(d)) == second && beside == "MINE EDITED" && LibraryStore.WriteError != null && Conflicts(d).Length == 1, "beside it: " + beside);
+        Set("_lastConflictCopyUtc", DateTime.UtcNow.AddMinutes(-6));
+        Thread.Sleep(1100);   // the copies are named by the second
+        SaveAndWait(lib);
+        kept = Conflicts(d); ReadBack(LibPath(d), out now);
+        Check("[2] ...and five minutes on, mine is in and both of theirs are kept",
+              now == "MINE EDITED" && kept.Select(Sha).ToHashSet().SetEquals(new[] { theirs, second }) && LibraryStore.WriteError == null && !File.Exists(LibraryStore.PendingPath), $"now {now}, {kept.Length} kept");
+
+        foreach (bool wrote in new[] { false, true })
+        {
+            d = Case("foreign-cut-" + wrote);
+            Restart(d); LibraryStore.EnableSaving(); SaveAndWait(Made("MINE"));
+            lib = Open(d);
+            if (wrote) { lib.Notebooks[0].Name = "MINE EDITED"; SaveAndWait(lib); }
+            var full = File.ReadAllBytes(LibPath(d));
+            File.WriteAllBytes(LibPath(d), full[..(full.Length / 2)]);
+            string cut = Sha(LibPath(d));
+            SaveAndWait(lib);
+            kept = Conflicts(d);
+            Check($"[2] a library.json that something cut short is made whole at close ({(wrote ? "after a save" : "only read")})",
+                  File.ReadAllBytes(LibPath(d)).AsSpan().SequenceEqual(full) && kept.Length == 1 && Sha(kept[0]) == cut, kept.Length + " kept");
+        }
+
+        // blocked at the swap: four tries, one copy of theirs, mine is parked
+        d = Case("foreign-blocked");
+        Restart(d); LibraryStore.EnableSaving(); SaveAndWait(Made("MINE"));
+        lib = Open(d);
+        File.WriteAllText(LibPath(d), JsonSerializer.Serialize(Made("THEIRS, HELD OPEN")));
+        theirs = Sha(LibPath(d));
+        lib.Notebooks[0].Name = "MINE EDITED";
+        using (new FileStream(LibPath(d), FileMode.Open, FileAccess.Read, FileShare.Read)) SaveAndWait(lib);
+        kept = Conflicts(d);
+        Check("[2] theirs, held open: one copy of it for all the tries, and mine is parked", kept.Length == 1 && Sha(kept[0]) == theirs && Sha(LibPath(d)) == theirs && LibraryStore.WriteError != null && File.Exists(LibraryStore.PendingPath), kept.Length + " kept");
+
+        // held open only for a moment: the next try goes through on the copy already made
+        d = Case("foreign-moment");
+        Restart(d); LibraryStore.EnableSaving(); SaveAndWait(Made("MINE"));
+        lib = Open(d);
+        File.WriteAllText(LibPath(d), JsonSerializer.Serialize(Made("THEIRS, HELD A MOMENT")));
+        theirs = Sha(LibPath(d));
+        lib.Notebooks[0].Name = "MINE EDITED";
+        using (new FileStream(LibPath(d), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            LibraryStore.Save(lib);
+            for (int i = 0; i < 400 && Conflicts(d).Length == 0; i++) Thread.Sleep(5);
+            Thread.Sleep(60);
+        }
+        LibraryStore.Flush();
+        kept = Conflicts(d); ReadBack(LibPath(d), out now);
+        Check("[2] theirs, held open for a moment: mine goes in on the next try, with one copy of theirs", now == "MINE EDITED" && kept.Length == 1 && Sha(kept[0]) == theirs && LibraryStore.WriteError == null, $"now {now}, {kept.Length} kept");
+
+        // theirs cannot be kept aside (every name it could take is a folder): it is not written over
+        d = Case("foreign-no-copy");
+        Restart(d); LibraryStore.EnableSaving(); SaveAndWait(Made("MINE"));
+        lib = Open(d);
+        File.WriteAllText(LibPath(d), JsonSerializer.Serialize(Made("THEIRS, NO ROOM FOR A COPY")));
+        theirs = Sha(LibPath(d));
+        for (int s = -1; s < 30; s++) Directory.CreateDirectory(Path.Combine(d, $"library.conflict-{DateTime.Now.AddSeconds(s):yyyyMMdd-HHmmss}.json"));
+        lib.Notebooks[0].Name = "MINE EDITED"; SaveAndWait(lib);
+        string parkedAs = "(none)"; if (File.Exists(LibraryStore.PendingPath)) ReadBack(LibraryStore.PendingPath, out parkedAs);
+        Check("[2] theirs, when no copy of it can be made, stays where it is and mine goes beside it", Sha(LibPath(d)) == theirs && parkedAs == "MINE EDITED" && LibraryStore.WriteError != null, parkedAs);
 
         d = Case("foreign-touch");
         Restart(d); LibraryStore.EnableSaving(); SaveAndWait(Made("MINE"));

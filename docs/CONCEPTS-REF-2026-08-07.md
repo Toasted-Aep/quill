@@ -20133,10 +20133,12 @@ The row asked for the leftover `library.json.tmp` to be deleted. It does not sta
 
 ### 78.8 Saves with nothing new, and other writers (TODO 12.21, audit finding 9)
 
-- **Nothing new, nothing written.** A save whose bytes are what `library.json` was read as, or was last written as, is skipped, unless the last save failed or the file has gone. Decided on the bytes (SHA-256), so no edit can be missed by a flag nobody set. Closing an unchanged Quill no longer rewrites 54 MB, and no longer puts its old copy over a version another machine saved meanwhile.
-- **Somebody else's version** is looked for right before the swap instead of before the write, and an older date or another size counts too: a sync client keeps the other machine's date. A new date over the same bytes does not.
+- **Nothing new, nothing written.** A save whose bytes are what `library.json` was read as, or was last written as, is skipped, unless the last save failed or the file has gone. Decided on the bytes (SHA-256), so no edit can be missed by a flag nobody set. Closing an unchanged Quill no longer rewrites 54 MB.
+- **...except when somebody else's version stands there** (`LandedStillStands`). It is left alone only if this window never wrote anything and theirs reads as a library. If this window did save something, its work may be in no other file, so the save goes on: ours goes back in and theirs is kept. The same makes a `library.json` whole that something cut short. (Found by the second look at this branch: the first version skipped here too, and a saved edit could stay lost after closing.)
+- **Somebody else's version** is looked for right before the swap instead of before the write, and an older date or another size counts too: a sync client keeps the other machine's date. A new date over the same bytes does not. The baseline for that is read off our own file before the swap, not off `library.json` after it.
+- **Theirs is never written over without a copy.** One copy in five minutes, as before, so two windows cannot fill the disk; a further version inside that time used to be written over. Now, then or when the copy cannot be made, ours is parked as `library.pending.json` with the usual warning and theirs stays. The first save after the five minutes sorts it out, or the next start asks.
 - **`settings.json`** is merged field by field (`SettingsMerge`): what another machine changed in the file and this one did not stays. The storage folder and the import flag are always this machine's.
-- **Not done: rotating the kept versions.** They are kept once in five minutes and never removed. A cap would delete copies of notes, so it is the owner's to decide.
+- **Not done: rotating the kept versions.** At most one is made in five minutes, and none is ever removed. A cap would delete copies of notes, so it is the owner's to decide.
 
 ### 78.9 PDF import
 
@@ -20152,7 +20154,7 @@ Measured on the real `RichEditBox` (`tools/TextReopenProof`, in a window off the
 
 ### 78.11 Verification and limits
 
-- `tools/SmallFixesProof` (new, 66 checks): against `3897ed4` 28 fail. `tools/TableOpsEngineProof` E12: 13 fail there. `tools/TextReopenProof` (new, 17 checks): without the put-back 9 fail, with the old stamp 1.
+- `tools/SmallFixesProof` (new, 74 checks): against `3897ed4` 36 fail. `tools/TableOpsEngineProof` E12: 13 fail there. `tools/TextReopenProof` (new, 17 checks): without the put-back 9 fail, with the old stamp 1.
 - By reading and pins only: the tap on a box whose focus fails (78.1), a press on an object over a table's line (78.6), and which page questions call `PageContextTextAsync` (78.5).
 - Not tried by hand in the running app. Two machines were simulated by files on one.
 - Settings' finger taps (TODO 8.18) are not touched: see that row.
