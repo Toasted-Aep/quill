@@ -2320,6 +2320,12 @@ public sealed class InkSurface : UserControl
         _canvas.Invalidate();
     }
 
+    /// <summary>78.6: whether the shape under the pointer is painted above
+    /// <paramref name="table"/>, so that a press here belongs to it.</summary>
+    private bool IsUnderAnotherShape(ShapeElement table, Vector2 pos, float tol) =>
+        _page != null && HitShape(pos, tol) is { } over &&
+        TableOps.IsShapeAbove(_page, CurrentDrawPlan(_page), over, table);
+
     /// <summary>
     /// Starts a move/resize on the active shape (handle or body), on a freshly
     /// hit shape, or on the current stroke selection. Returns false if the press
@@ -2330,7 +2336,9 @@ public sealed class InkSurface : UserControl
     {
         if (_page == null) return false;
         // table dividers first: grab an inner line to resize its column/row (#49)
-        if (_activeShape is { Kind: ShapeKind.Table } tab &&
+        // 78.6: but not through an object lying over the line. The corner dots are drawn over
+        // everything, so a press on one of those is still the table's.
+        if (_activeShape is { Kind: ShapeKind.Table } tab && !IsUnderAnotherShape(tab, pos, tol) &&
             HitTableDivider(tab, pos, Math.Max(tol, 6f / ViewZoom), out int dc, out int dr))
         {
             if (tab.Locked) return true;
@@ -4888,24 +4896,19 @@ public sealed class InkSurface : UserControl
         catch { }
     }
 
-    /// <summary>25.2: writes a colour ACROSS A WHOLE LIVE BOX - the default
-    /// character format so the next character typed takes it, and every existing
-    /// character so what is already there takes it too. Both are needed: the
-    /// default alone leaves the typed words behind, and the range alone leaves
-    /// the caret carrying the old colour.</summary>
+    /// <summary>25.2: writes a colour ACROSS A WHOLE LIVE BOX - every existing
+    /// character, and in an empty box the default character format so the first
+    /// character typed takes it. 78.10: the default used to be set in a box with
+    /// words too, and that put every word back to it, bold and sizes included.</summary>
     private static void StampTextColour(RichEditBox box, Color ink)
     {
-        try
-        {
-            var dcf = box.Document.GetDefaultCharacterFormat();
-            dcf.ForegroundColor = ink;
-            box.Document.SetDefaultCharacterFormat(dcf);
-        }
-        catch { }
-        try { box.Document.GetRange(0, int.MaxValue).CharacterFormat.ForegroundColor = ink; }
-        catch { }
+        TextStamp.Colour(box.Document, ink);   // 78.10: and only the colour
         try { box.Foreground = new SolidColorBrush(ink); } catch { }
     }
+
+    /// <summary>78.2: the ink a box with no colour of its own is written in on this page.</summary>
+    private string? PageTextInkHex =>
+        _page == null ? null : ColorUtil.ToHex(PageTheme.TextInk(ColorUtil.Parse(_page.Background)));
 
     /// <summary>25.1: ONE colour onto everything in the selection that can take
     /// one - strokes and text boxes together, as a single undo step.
@@ -4936,7 +4939,7 @@ public sealed class InkSurface : UserControl
         if (strokes.Count > 0)
             parts.Add(new RestyleStrokesAction(strokes, RestyleStrokesAction.Field.Colour, 0f, hex));
         if (texts.Count > 0)
-            parts.Add(new RecolourTextsAction(texts, hex));
+            parts.Add(new RecolourTextsAction(texts, hex, PageTextInkHex));
         PushAction(parts.Count == 1 ? parts[0] : new CompositeAction(parts, "Selection colour"), _page);
 
         if (texts.Count > 0)
@@ -5013,7 +5016,7 @@ public sealed class InkSurface : UserControl
             if (t != null)
             {
                 if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return; // capture the words as they stand
-                PushAction(new RecolourTextsAction(new List<TextElement> { t }, hex), _page);
+                PushAction(new RecolourTextsAction(new List<TextElement> { t }, hex, PageTextInkHex), _page);
                 StampTextColour(box, c);
                 NoteTextTouched(t.Id);                         // §50: the stamp is an edit
                 FlushTextsGuarded();                           // and store the stamped RTF
@@ -8991,6 +8994,10 @@ public sealed class InkSurface : UserControl
             if (probe.X >= l && probe.X <= l + w && probe.Y >= tp && probe.Y <= tp + h)
             {
                 ui.Box.Focus(FocusState.Pointer);
+                // 78.1: this box becomes the one the format bar edits whether or not the focus
+                // took, so it is reached HERE. Leaving that to GotFocus meant a box whose focus
+                // failed had no baseline, and FlushTexts passes over a box nothing has reached.
+                NoteTextReached(id, ui.Box);
                 ActiveTextBox = ui.Box;
                 ActiveTextChanged?.Invoke(ui.Box);
                 // caret lands at the TAP, not at position 0 (B4) — matters most
@@ -10936,29 +10943,21 @@ public sealed class InkSurface : UserControl
         }
     }
 
-    private static readonly System.Text.RegularExpressions.Regex UrlRx = new(
-        @"(?i)\b(?:https?://|www\.)[^\s""]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|edu|gov|io|dev|app|co|me|de|it|tr|uk|fr|ai)(?:/[^\s]*)?\b",
-        System.Text.RegularExpressions.RegexOptions.Compiled);
-
-    // Turns bare URLs into real, Ctrl+Click-able links (#20-batch3).
-    private static bool LinkifyBox(RichEditBox box)
+    // Turns bare URLs into real, Ctrl+Click-able links (#20-batch3). 78.4: TextLinks decides
+    // which; a box nobody changed since it was reached keeps the links it was opened with.
+    private bool LinkifyBox(Guid id, RichEditBox box)
     {
-        bool linked = false;
+        bool changed = true;
         try
         {
-            box.Document.GetText(TextGetOptions.None, out string plain);
-            if (plain.Length < 4) return false;
-            foreach (System.Text.RegularExpressions.Match m in UrlRx.Matches(plain))
+            if (!_textTouched.Contains(id) && _textReached.TryGetValue(id, out string? baseline) && baseline != null)
             {
-                var range = box.Document.GetRange(m.Index, m.Index + m.Length);
-                if (!string.IsNullOrEmpty(range.Link)) continue;
-                string url = m.Value.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-                    ? m.Value : "https://" + m.Value;
-                try { range.Link = "\"" + url + "\""; linked = true; } catch { }
+                box.Document.GetText(TextGetOptions.FormatRtf, out string live);
+                changed = !string.Equals(live, baseline, StringComparison.Ordinal);
             }
         }
         catch { }
-        return linked;
+        return TextLinks.Linkify(box.Document, changed);
     }
 
     private void RaiseTextContentChanged()
@@ -11199,6 +11198,12 @@ public sealed class InkSurface : UserControl
         //   the very mechanism 40.5 describes and the half that must not be
         //   taken away: it is what repaints a note when its page is recoloured.
         //
+        //   78.10: OR OF A SIZE, BOLD OR ITALIC. The template also puts every word
+        //   at box.FontSize, which is the size the NEXT box will have and not this
+        //   one's, so a heading came back the size of its body and an edit then
+        //   stored it that way. Such a box takes the current ink after the words go
+        //   back, so the useful half above still happens.
+        //
         //   ONLY ON UNTOUCHED TEXT. RunColoursLost requires the CHARACTERS to
         //   be identical, so a box the user has already typed into answers
         //   false and is left alone. A restore cannot overwrite a keystroke.
@@ -11226,16 +11231,16 @@ public sealed class InkSurface : UserControl
                 if (GeometryProbe.On)
                     GeometryProbe.Write("[3.3]", $"id={t.Id} loaded#{probeLoadedCount} lost={lost} live={ProbeCtbl(live)} built={ProbeCtbl(builtFrom)}"
                         + $"{System.Environment.NewLine}      why: {RtfRunParser.RunColoursLostWhy(builtFrom, live)}");
-                if (!lost) return;
+                if (!lost && !RtfRunParser.RunFormatLost(builtFrom, live)) return;
                 restoringColours = true;
                 try
                 {
-                    if (t.TableId != null) TextTrim.LoadCellDocument(box.Document, builtFrom);
-                    else box.Document.SetText(TextSetOptions.FormatRtf, builtFrom);
                     // 25.2's order, repeated: the field still wins over the RTF, so
                     // a box that has a whole-box colour is re-stamped after the
                     // words go back in exactly as it was on the way through above.
-                    if (t.TextColor is { Length: > 0 }) StampTextColour(box, boxInk);
+                    bool ownColour = t.TextColor is { Length: > 0 };
+                    TextStamp.PutBack(box.Document, builtFrom, t.TableId != null,
+                        ownColour || !RtfRunParser.HasChosenRunColour(builtFrom) ? boxInk : null, isHeaderCell);
                 }
                 finally { restoringColours = false; }
                 if (GeometryProbe.On)
@@ -11400,12 +11405,10 @@ public sealed class InkSurface : UserControl
             try
             {
                 var pt = pe.GetCurrentPoint(box).Position;
-                var linkRange = box.Document.GetRangeFromPoint(pt, Microsoft.UI.Text.PointOptions.ClientCoordinates);
-                linkRange.Expand(Microsoft.UI.Text.TextRangeUnit.Link);
-                var link = linkRange.Link;
+                var link = TextLinks.TargetAt(box.Document.GetRangeFromPoint(pt, Microsoft.UI.Text.PointOptions.ClientCoordinates));
                 if (!string.IsNullOrEmpty(link))
                 {
-                    _ = Windows.System.Launcher.LaunchUriAsync(new Uri(link.Trim('"')));
+                    _ = Windows.System.Launcher.LaunchUriAsync(new Uri(link));
                     pe.Handled = true;
                 }
             }
@@ -11541,7 +11544,7 @@ public sealed class InkSurface : UserControl
             dots.Visibility = Visibility.Collapsed;
             rotate.Visibility = Visibility.Collapsed;
             rGrip.Visibility = Visibility.Collapsed;
-            if (LinkifyBox(box)) RaiseTextContentChanged();   // bare URLs become real links on commit (#20-batch3)
+            if (LinkifyBox(t.Id, box)) RaiseTextContentChanged();   // bare URLs become real links on commit (#20-batch3)
             NoteBoxChangedSinceReach(t.Id, box, t.Rtf);
             // release active status once focus has truly left, so the format
             // bar stops lingering (#19-batch3). Format-bar buttons don't steal
@@ -11743,6 +11746,7 @@ public sealed class InkSurface : UserControl
         foreach (var shape in _page.Shapes)
         {
             if (shape.Kind == ShapeKind.Table && !shape.Locked && tapPlan.IsDrawn(shape.LayerKey) &&
+                !IsUnderAnotherShape(shape, pos, 10f / ViewZoom) &&
                 HitTableDivider(shape, pos, Math.Max(12f, 8f / ViewZoom), out int col, out int row))
             {
                 if (!TextFlushSafety.ShouldProceed(TextFlushOp.InPageRebuildOrSnapshot, FlushTextsGuarded(stopOnFail: true))) return;

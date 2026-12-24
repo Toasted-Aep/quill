@@ -48,5 +48,6 @@
     <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
     <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
     <Compile Include="..\..\src\Quill\Services\TextTrim.cs" Link="TextTrim.cs" />
+    <Compile Include="..\..\src\Quill\Services\TextStamp.cs" Link="TextStamp.cs" />
   </ItemGroup>
 </Project>

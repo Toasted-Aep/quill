@@ -723,6 +723,43 @@ public static class RtfRunParser
         return false;
     }
 
+    /// <summary>CONCEPTS-REF 78.10: true when <paramref name="live"/> is
+    /// <paramref name="stored"/> with a SIZE changed, or a bold or an italic gone: the same
+    /// characters in the same order, as for <see cref="RunColoursLost"/> and for the same
+    /// reason. Bold or italic that is new does not count (a header cell's bold comes from the
+    /// control), and neither does a size where the stored copy names none.</summary>
+    public static bool RunFormatLost(string? stored, string? live)
+    {
+        if (string.IsNullOrEmpty(stored) || string.IsNullOrEmpty(live)) return false;
+        var want = FormatPerChar(stored);
+        var have = FormatPerChar(live);
+        if (want.Count != have.Count) return false;
+        for (int i = 0; i < want.Count; i++)
+            if (want[i].Ch != have[i].Ch) return false;
+        for (int i = 0; i < want.Count; i++)
+        {
+            var (w, h) = (want[i], have[i]);
+            if (w.Ch == '\n') continue;
+            if ((w.Bold && !h.Bold) || (w.Italic && !h.Italic)) return true;
+            if (!float.IsNaN(w.Size) && w.Size != (float.IsNaN(h.Size) ? 12f : h.Size)) return true;   // RTF's own size when none is named
+        }
+        return false;
+    }
+
+    private static List<(char Ch, float Size, bool Bold, bool Italic)> FormatPerChar(string rtf)
+    {
+        var all = new List<(char Ch, float Size, bool Bold, bool Italic)>();
+        var lines = Parse(rtf, float.NaN, "");
+        for (int li = 0; li < lines.Count; li++)
+        {
+            if (li > 0) all.Add(('\n', 0, false, false));
+            foreach (var run in lines[li])
+                foreach (char ch in run.Text) all.Add((ch, run.Size, run.Bold, run.Italic));
+        }
+        while (all.Count > 0 && all[^1].Ch is '\n' or '\r' or '\0') all.RemoveAt(all.Count - 1);
+        return all;
+    }
+
     /// <summary>§46.2 PROBE ONLY: which of <see cref="RunColoursLost"/>'s
     /// refusals a given pair took. Same order, same tests, no side effects — it
     /// exists because "returned false" is not a diagnosis, and every call site

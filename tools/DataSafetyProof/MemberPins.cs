@@ -800,7 +800,8 @@ internal static class MemberPins
                         PageLayers.TextsInPaintOrder(pg).Where(t => PageLayers.IsVisible(pg, t.LayerKey))   // 74.6
                             .Select(t => RtfRunParser.ToMarkdown(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
-                    if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
+                    var hand = await VisibleHandwritingAsync(pg);   // 78.5
+                    if (hand.Length > 0) md.AppendLine().AppendLine("> " + hand);
                 }
                 if (aborted) break;
             }
@@ -1405,15 +1406,23 @@ internal static class MemberPins
             } : null);
     }
 """),
-        new Pin("MainWindow.PageContextText", "src/Quill/MainWindow.xaml.cs", "private string? PageContextText()", """
-    private string? PageContextText()
+        new Pin("MainWindow.PageContextTextAsync", "src/Quill/MainWindow.xaml.cs", "private async Task<string?> PageContextTextAsync()", """
+    private async Task<string?> PageContextTextAsync()
     {
-        if (_curPage == null) return "";
+        if (_curPage is not { } page) return "";
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context", stopOnFail: true))) return null;
         var texts = string.Join("\n\n",
-            _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
-        var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
-        return (texts + ocr).Trim();
+            PageLayers.VisibleTexts(page).Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
+        string hand = await VisibleHandwritingAsync(page);
+        return (texts + (hand.Length == 0 ? "" : "\n\n[Handwriting]: " + hand)).Trim();
+    }
+"""),
+        new Pin("MainWindow.VisibleHandwritingAsync", "src/Quill/MainWindow.xaml.cs", "private static async Task<string> VisibleHandwritingAsync(NotePage page)", """
+    private static async Task<string> VisibleHandwritingAsync(NotePage page)
+    {
+        if (string.IsNullOrWhiteSpace(page.OcrText)) return "";
+        if (!PageLayers.HasHiddenInk(page)) return page.OcrText.Trim();
+        return (await RecognizeStrokesAsync(PageLayers.VisibleStrokes(page).ToList()))?.Trim() ?? "";
     }
 """),
         new Pin("MainWindow.ExportPng_Click", "src/Quill/MainWindow.xaml.cs", "private async void ExportPng_Click(object sender, RoutedEventArgs e)", """
@@ -2081,29 +2090,32 @@ internal static class MemberPins
         }
     }
 """, true),
-        new FragmentPin("MainWindow.OnSaveTimerTick (F5: autosave tick consults AutosavePolicy.QuietDelay and re-arms or calls SaveNow)", "src/Quill/MainWindow.xaml.cs", "private void OnSaveTimerTick()", """
+        new FragmentPin("MainWindow.OnSaveTimerTick (F5: autosave tick consults AutosavePolicy.QuietDelay and re-arms or calls SaveNow; 78.3: through RunTick)", "src/Quill/MainWindow.xaml.cs", "private void OnSaveTimerTick()", """
     private void OnSaveTimerTick()
     {
         _saveTimer.Stop();
-        if (_pendingSinceTs is long sinceTs)
-        {
-            long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
-            long nowMs = AutosavePolicy.TimestampToMs(nowTs);
-            long firstUnsavedMs = AutosavePolicy.TimestampToMs(sinceTs);
-            long lastChangeMs = _lastChangeTs is long changeTs && changeTs >= sinceTs
-                ? AutosavePolicy.TimestampToMs(changeTs)
-                : firstUnsavedMs;
-            long debounceMs = (long)Math.Round(Math.Clamp(_library.AutosaveSeconds, 0.5, 10) * 1000.0);
-            var wait = AutosavePolicy.QuietDelay(
-                nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);
-            if (wait > TimeSpan.Zero)
+        // 78.3: whatever throws here, the timer is never left stopped with work unsaved.
+        AutosavePolicy.RunTick(
+            () =>
+            {
+                if (_pendingSinceTs is not long sinceTs) return TimeSpan.Zero;
+                long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
+                long nowMs = AutosavePolicy.TimestampToMs(nowTs);
+                long firstUnsavedMs = AutosavePolicy.TimestampToMs(sinceTs);
+                long lastChangeMs = _lastChangeTs is long changeTs && changeTs >= sinceTs
+                    ? AutosavePolicy.TimestampToMs(changeTs)
+                    : firstUnsavedMs;
+                long debounceMs = (long)Math.Round(Math.Clamp(_library.AutosaveSeconds, 0.5, 10) * 1000.0);
+                return AutosavePolicy.QuietDelay(
+                    nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);
+            },
+            wait =>
             {
                 _saveTimer.Interval = wait;
                 _saveTimer.Start();
-                return;
-            }
-        }
-        SaveNow();
+            },
+            () => SaveNow(),
+            ex => LibraryStore.LogProblemOnce("autosave tick", $"an autosave did not run to its end, it is tried again: {ex.GetType().Name}: {ex.Message}"));
     }
 """, true),
     };

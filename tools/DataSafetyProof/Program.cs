@@ -805,6 +805,7 @@ Run("f10 in flight", () =>
     void Handler(bool on) => Raise(events, on);
     LibraryStore.WriteInFlightChanged += Handler;
     Check("f10: idle, nothing is in flight", !LibraryStore.WriteInFlight);
+    lib.Notebooks[0].Name = "A, edited";   // 78.8: with nothing new there is nothing to write
     using (var hold = Hold(libPath))
     {
         LibraryStore.Save(lib);
@@ -988,6 +989,7 @@ Run("f10 block-reason marshalling", () =>
         LibraryStore.WriteInFlightChanged += handler;
         const string Reason = "Quill is saving your notes.";
         Check("f10 marshal (real window): idle, Windows holds no reason", Quill.Tools.TestWindow.Reason(win) == null);
+        lib.Notebooks[0].Name = "edited";   // 78.8: with nothing new there is nothing to write
         using (var hold = Hold(libPath))
         {
             LibraryStore.Save(lib);              // UI thread: the 'write started' signal runs inline
@@ -3507,7 +3509,7 @@ Run("pins", () =>
           main.Contains("_saveTimer.Tick += (_, _) => OnSaveTimerTick();") &&
           !main.Contains("_saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };") &&
           main.Contains("_lastChangeTs = now;") &&
-          main.Contains("AutosavePolicy.QuietDelay(\n                nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs)"));
+          main.Contains("AutosavePolicy.QuietDelay(\n                    nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs)"));
     Check("pin speed2 F5: canvas pointer/wheel/manipulation handlers and ToolWheel feed AutosavePolicy.NoteInput()",
           System.Text.RegularExpressions.Regex.Matches(inkPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 6 &&
           System.Text.RegularExpressions.Regex.Matches(wheelPin, @"\bAutosavePolicy\.NoteInput\(\);").Count == 5);
@@ -3590,7 +3592,7 @@ Run("pins", () =>
           inkPin.Contains("if (!selFlyoutHooked && box.SelectionFlyout != null)") &&
           inkPin.Contains("if (!ctxFlyoutHooked && box.ContextFlyout != null)") &&
           !inkPin.Contains("bool flyoutHooked = false;") &&
-          inkPin.Contains("if (LinkifyBox(box)) RaiseTextContentChanged();") &&
+          inkPin.Contains("if (LinkifyBox(t.Id, box)) RaiseTextContentChanged();") &&
           inkPin.Contains("NoteBoxChangedSinceReach(t.Id, box, t.Rtf);") &&
           inkPin.Contains("box.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(") &&
           !inkPin.Contains("case Windows.System.VirtualKey.B:"));

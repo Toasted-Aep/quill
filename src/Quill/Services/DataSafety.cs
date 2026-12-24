@@ -93,6 +93,21 @@ public static class AutosavePolicy
     public static void ClearInput() =>
         System.Threading.Volatile.Write(ref _lastInputMsPlusOne, 0L);
 
+    /// <summary>CONCEPTS-REF 78.3: one tick of the autosave timer, which the caller has
+    /// already stopped. <paramref name="wait"/> says how long the save should still wait
+    /// (zero: save now). If working that out throws, it saves now; if the save throws, the
+    /// timer is started again for <see cref="MaxDelay"/>, so there is no way out of this
+    /// that leaves the timer stopped and the work unsaved until the next edit.</summary>
+    public static void RunTick(Func<TimeSpan> wait, Action<TimeSpan> waitAgain, Action save, Action<Exception> log)
+    {
+        TimeSpan left;
+        try { left = wait(); }
+        catch (Exception ex) { left = TimeSpan.Zero; try { log(ex); } catch { } }
+        if (left > TimeSpan.Zero) { waitAgain(left); return; }
+        try { save(); }
+        catch (Exception ex) { try { log(ex); } catch { } waitAgain(MaxDelay); }
+    }
+
     /// <summary>Speed round 2, step 1 (F5; owner ruling 2026-11-30): decides at an
     /// autosave tick whether to save NOW (<see cref="TimeSpan.Zero"/>) or wait longer
     /// for a quiet moment.
@@ -703,6 +718,90 @@ public static class ParkedCopy
         try { lib = File.GetLastWriteTimeUtc(libraryPath); }
         catch { return new ParkedCopyState(ParkedCopyKind.Newer, pending, null); }
         return new ParkedCopyState(pending > lib ? ParkedCopyKind.Newer : ParkedCopyKind.Older, pending, lib);
+    }
+}
+
+/// <summary>CONCEPTS-REF 78.8 (audit finding 9, settings.json): a save of settings.json used
+/// to put this process's copy of every setting back, so a setting changed on another machine
+/// that shares the folder was undone by whichever Quill saved last. This keeps, field by
+/// field, what somebody else changed in the file and this process did not.
+///
+/// <para>Only what is WRITTEN is merged: the running window keeps the settings it has, and the
+/// other machine's appear at the next start. The storage folder and the import flag are always
+/// this process's own: they say where ITS notes are.</para></summary>
+public sealed class SettingsMerge
+{
+    private static readonly string[] Nested = { "Settings", "Ui" };
+    private static readonly string[] OursAlways = { "DataFolder", "ImportedLegacy" };
+
+    private Dictionary<string, string>? _disk, _ours;                 // as they stood when last read or written
+    private readonly Dictionary<string, string> _theirs = new();      // taken from the file and still standing
+
+    public void Forget() { _disk = _ours = null; _theirs.Clear(); }
+
+    /// <summary>settings.json was read: its text, and what this process would write for it.</summary>
+    public void Saw(string disk, string ours)
+    {
+        _theirs.Clear();
+        _disk = Flatten(disk);
+        _ours = Flatten(ours);
+    }
+
+    /// <summary>What to write, given what this process has and what the file holds now
+    /// (null when it cannot be read). With nothing to keep it is <paramref name="ours"/>,
+    /// the same string.</summary>
+    public string Merge(string ours, string? disk, System.Text.Json.JsonSerializerOptions opts)
+    {
+        var mine = Flatten(ours);
+        if (mine == null) return ours;
+        var there = disk == null ? null : Flatten(disk);
+        if (_disk != null && _ours != null)
+        {
+            foreach (var k in _theirs.Keys.ToList())
+                if (!Same(mine, _ours, k)) _theirs.Remove(k);          // changed here since: ours again
+            if (there != null)
+                foreach (var (k, v) in there)
+                    if (!OursAlways.Contains(k) && !Same(there, _disk, k) && Same(mine, _ours, k))
+                        _theirs[k] = v;
+        }
+        string write = _theirs.Count == 0 ? ours : Apply(ours, opts);
+        _disk = Flatten(write);
+        _ours = mine;
+        return write;
+    }
+
+    private string Apply(string ours, System.Text.Json.JsonSerializerOptions opts)
+    {
+        try
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(ours)!.AsObject();
+            foreach (var (k, v) in _theirs)
+            {
+                int cut = k.IndexOf('/');
+                var into = cut < 0 ? root : root[k[..cut]] as System.Text.Json.Nodes.JsonObject;
+                if (into != null) into[k[(cut + 1)..]] = System.Text.Json.Nodes.JsonNode.Parse(v);
+            }
+            return root.ToJsonString(opts);
+        }
+        catch { return ours; }
+    }
+
+    private static bool Same(Dictionary<string, string> a, Dictionary<string, string> b, string key) =>
+        a.TryGetValue(key, out var x) == b.TryGetValue(key, out var y) && string.Equals(x, y, StringComparison.Ordinal);
+
+    private static Dictionary<string, string>? Flatten(string json)
+    {
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(json) is not System.Text.Json.Nodes.JsonObject root) return null;
+            var flat = new Dictionary<string, string>();
+            foreach (var (k, v) in root)
+                if (v is System.Text.Json.Nodes.JsonObject o && Nested.Contains(k))
+                    foreach (var (k2, v2) in o) flat[k + "/" + k2] = v2?.ToJsonString() ?? "null";
+                else flat[k] = v?.ToJsonString() ?? "null";
+            return flat;
+        }
+        catch { return null; }
     }
 }
 

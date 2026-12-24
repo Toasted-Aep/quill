@@ -124,10 +124,7 @@ internal static class Program
     }
     static void StampTextColour(RichEditTextDocument d, WColor c)
     {
-        var dcf = d.GetDefaultCharacterFormat();
-        dcf.ForegroundColor = c;
-        d.SetDefaultCharacterFormat(dcf);
-        d.GetRange(0, int.MaxValue).CharacterFormat.ForegroundColor = c;
+        TextStamp.Colour(d, c);   // InkSurface.StampTextColour's own call
     }
 
     static (NotePage Page, ShapeElement Table, TextElement[,] Cells) Table(int rows, int cols)
@@ -388,6 +385,15 @@ internal static class Program
             Rebuild();
             foreach (var t in texts) _touched.Add(t.Id);
         }
+        // InkSurface.SetTextColour: the box under the caret, recoloured where it stands
+        public void RecolourOpenBox(TextElement t, string hex)
+        {
+            FlushTexts();
+            UndoManager.Push(new RecolourTextsAction(new List<TextElement> { t }, hex), Page);
+            StampTextColour(Ui[t.Id], Quill.Helpers.ColorUtil.Parse(hex));
+            _touched.Add(t.Id);
+            FlushTexts();
+        }
         public List<TextElement> GetSelectedTableCells(ShapeElement table)
         {
             TextElement? activeText = null;
@@ -457,6 +463,7 @@ internal static class Program
             E9_CellBlankLine();
             E10_RowHeightAndRefit();
             E11_TableDeleteRulings();
+            E12_UndoRecolour();
 
 
         }
@@ -990,6 +997,114 @@ internal static class Program
             Check("[E3d] legacy pre-fix row-0 cell with baked \\b is left as saved when HeaderRow=false",
                 runs.Count == 1 && runs[0].Bold && runs[0].Text == "Name");
         }
+    }
+
+    // ---------------- E12 (CONCEPTS-REF 78.2) ----------------
+    static void E12_UndoRecolour()
+    {
+        Console.WriteLine("=== E12. Undoing a text colour ===");
+        const string Red = "#C81E1E", Green = "#2F9E44";
+        static string Colours(TextElement t) => string.Join(" ", RtfRunParser.Parse(t.Rtf, 16f, "").SelectMany(l => l).Select(r => $"{r.Text}:{r.Colour ?? "-"}"));
+        static bool Names(TextElement t, string hex) => RtfRunParser.RunColours(t.Rtf).Any(c => string.Equals(c, hex, StringComparison.OrdinalIgnoreCase));
+        (Surface S, TextElement Box) Page(bool ownColours, string? field = null)
+        {
+            var d = Typed("Hello there");
+            if (ownColours) d.GetRange(6, 11).CharacterFormat.ForegroundColor = Quill.Helpers.ColorUtil.Parse(Green);
+            var box = new TextElement { X = 10, Y = 10, Width = 200, Rtf = Rtf(d), TextColor = field };
+            var page = new NotePage { Name = "c" };
+            page.Texts.Add(box);
+            page.Texts.Add(new TextElement { X = 10, Y = 90, Width = 200, Rtf = Rtf(Typed("bystander")) });
+            var s = new Surface(page);
+            s.Rebuild();
+            return (s, box);
+        }
+        foreach (bool inPlace in new[] { false, true })
+        {
+            string how = inPlace ? "the open box" : "a selected box";
+            void Recolour(Surface s, TextElement b) { if (inPlace) { s.Reach(b); s.RecolourOpenBox(b, Red); } else s.Recolour(new List<TextElement> { b }, Red); }
+
+            var (s1, b1) = Page(ownColours: true);
+            string before = b1.Rtf;
+            Recolour(s1, b1);
+            s1.FlushTexts();
+            bool wasRed = Names(b1, Red) && !Names(b1, Green);
+            s1.Undo();
+            string shown = Rtf(s1.Ui[b1.Id]);
+            s1.Rebuild(); s1.Rebuild();
+            Check($"[E12a] {how}: red, then Undo: the words' own colours are back, on screen and stored, and stay back",
+                wasRed && b1.TextColor == null && b1.Rtf == before && !shown.Contains("red200"), $"was red {wasRed}; {Colours(b1)}");
+            s1.Redo(); s1.FlushTexts();
+            bool redAgain = b1.TextColor == Red && Rtf(s1.Ui[b1.Id]).Contains("red200");
+            s1.Undo();
+            Check($"[E12b] {how}: Redo makes it red, Undo takes it back once more", redAgain && b1.TextColor == null && b1.Rtf == before);
+
+            var (s2, b2) = Page(ownColours: false);
+            Recolour(s2, b2);
+            s2.Type(b2, " again");
+            s2.Undo();
+            Check($"[E12c] {how}: words typed after the colour stay, and lose only the colour",
+                ModelPlain(b2) == "Hello there again" && b2.TextColor == null && !Names(b2, Red), Esc(ModelPlain(b2)) + " " + Colours(b2));
+
+            var (s3, b3) = Page(ownColours: false);
+            Recolour(s3, b3);
+            s3.Reach(b3);
+            s3.Ui[b3.Id].GetRange(0, 5).CharacterFormat.Bold = FormatEffect.On;
+            s3.Undo();
+            Check($"[E12d] {how}: a word made bold after the colour stays bold",
+                RtfRunParser.Parse(b3.Rtf, 16f, "").SelectMany(l => l).Any(r => r.Bold && r.Text.StartsWith("Hello")) && !Names(b3, Red), Colours(b3));
+
+            var (s4, b4) = Page(ownColours: false, field: Green);
+            Recolour(s4, b4);
+            s4.Undo(); s4.Rebuild();
+            Check($"[E12e] {how}: a box that was green all over is green again", b4.TextColor == Green && !Names(b4, Red), (b4.TextColor ?? "null") + " " + Colours(b4));
+
+            var (s8, b8) = Page(ownColours: true);
+            Recolour(s8, b8);
+            s8.Undo();
+            s8.Type(b8, " later");
+            s8.FlushTexts();
+            s8.Redo();
+            s8.Undo();
+            Check($"[E12j] {how}: ...and the words' own colours come back with them",
+                ModelPlain(b8) == "Hello there later" && Names(b8, Green) && !Names(b8, Red), Colours(b8));
+
+            var (s5, b5) = Page(ownColours: false);
+            Recolour(s5, b5);
+            s5.Undo();
+            s5.Type(b5, " later");
+            s5.Redo();
+            s5.Undo();
+            Check($"[E12f] {how}: words typed between Undo and Redo are still there after the next Undo",
+                ModelPlain(b5) == "Hello there later" && !Names(b5, Red), Esc(ModelPlain(b5)));
+        }
+        var (s6, b6) = Page(ownColours: false);
+        s6.Reach(s6.Page.Texts[1]); TypeAtEnd(s6.Ui[s6.Page.Texts[1].Id], " typed in");
+        s6.Recolour(new List<TextElement> { b6 }, Red);
+        s6.Type(s6.Page.Texts[1], " twice");
+        s6.Undo();
+        Check("[E12g] words being typed in another box when the colour is undone are kept", ModelPlain(s6.Page.Texts[1]) == "bystander typed in twice", Esc(ModelPlain(s6.Page.Texts[1])));
+        // several paragraphs, one bold, one ending in a blank line, colours of their own in two of them
+        var dm = Typed("One\rTwo words\r\rFour\r");
+        dm.GetRange(4, 7).CharacterFormat.ForegroundColor = Quill.Helpers.ColorUtil.Parse(Green);
+        dm.GetRange(8, 13).CharacterFormat.Bold = FormatEffect.On;
+        dm.GetRange(15, 19).CharacterFormat.ForegroundColor = Quill.Helpers.ColorUtil.Parse("#1971C2");
+        var bm = new TextElement { X = 10, Y = 10, Width = 200, Rtf = Rtf(dm) };
+        var pm = new NotePage { Name = "m" }; pm.Texts.Add(bm);
+        var sm = new Surface(pm); sm.Rebuild();
+        string bmBefore = bm.Rtf;
+        sm.Recolour(new List<TextElement> { bm }, Red); sm.FlushTexts();
+        bool redM = Names(bm, Red) && !Names(bm, Green);
+        sm.Undo(); sm.Rebuild();
+        Check("[E12i] several paragraphs with colours of their own come back exactly", redM && bm.Rtf == bmBefore, Colours(bm));
+        // the first colour of two: each Undo takes back one
+        var (s7, b7) = Page(ownColours: true);
+        string b7Before = b7.Rtf;
+        s7.Recolour(new List<TextElement> { b7 }, Red);
+        s7.Recolour(new List<TextElement> { b7 }, "#1971C2");
+        s7.Undo();
+        bool red7 = b7.TextColor == Red;
+        s7.Undo();
+        Check("[E12h] two colours, two Undos: red, then the words' own colours", red7 && b7.TextColor == null && b7.Rtf == b7Before, Colours(b7));
     }
 
     // ---------------- E4 ----------------

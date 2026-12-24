@@ -242,6 +242,21 @@ public static class PageLayers
     /// base layer, 18.7).</summary>
     public static bool IsVisible(NotePage page, int layerKey) => IsVisible(Of(page, layerKey));
 
+    // ---- what is read off a page (78.5) ------------------------------------
+    // The words and the ink handed to something outside the page: an AI request, a file.
+    // A hidden layer is not part of what the user is showing, so it is not part of these.
+
+    public static IEnumerable<TextElement> VisibleTexts(NotePage page) =>
+        page.Texts.Where(t => IsVisible(page, t.LayerKey));
+
+    public static IEnumerable<PenStroke> VisibleStrokes(NotePage page) =>
+        page.Strokes.Where(s => IsVisible(page, s.LayerKey));
+
+    /// <summary>True when some of the page's ink is on a layer that is not drawn, so
+    /// <see cref="NotePage.OcrText"/>, which is read from all of it, may hold hidden words.</summary>
+    public static bool HasHiddenInk(NotePage page) =>
+        page.Strokes.Any(s => !IsVisible(page, s.LayerKey));
+
     /// <summary>SELECTION SCOPING (18.9 seam 3). False when the layer draws
     /// nothing (<see cref="IsVisible(Layer)"/>: hidden OR 0%) or is locked.
     /// Locked is a SEPARATE fact - a locked layer is drawn and cannot be

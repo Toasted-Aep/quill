@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- CONCEPTS-REF 78: the small fixes. Links the shipped LibraryStore, SyncLog, DataSafety,
+       TextLinks, PdfPageRender, UndoRedo, TableOps and LayerModels, and drives them on made-up
+       notes in a folder of its own under %TEMP%, on the text engine Quill ships
+       (WinUIEdit.dll, in a message-only window) and on Windows' own PDF renderer.
+
+       -p:BaseCode=true builds it against a checkout from before section 78 (the new members
+       are left out), to see each fault happen. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SmallFixesProof</RootNamespace>
+    <AssemblyName>SmallFixesProof</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <NoWarn>CS0436</NoWarn>
+    <DefineConstants Condition="'$(BaseCode)' == 'true'">$(DefineConstants);BASE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260529003" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="..\TableOpsProof\Shim.cs" Link="Shim.cs" />
+    <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />
+    <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
+    <Compile Include="..\..\src\Quill\Models\CanvasSubject.cs" Link="CanvasSubject.cs" />
+    <Compile Include="..\..\src\Quill\Models\CutTarget.cs" Link="CutTarget.cs" />
+    <Compile Include="..\..\src\Quill\Models\StrokeFragmenter.cs" Link="StrokeFragmenter.cs" />
+    <Compile Include="..\..\src\Quill\Services\LibraryStore.cs" Link="LibraryStore.cs" />
+    <Compile Include="..\..\src\Quill\Services\SyncLog.cs" Link="SyncLog.cs" />
+    <Compile Include="..\..\src\Quill\Services\DataSafety.cs" Link="DataSafety.cs" />
+    <Compile Include="..\..\src\Quill\Services\UndoRedo.cs" Link="UndoRedo.cs" />
+    <Compile Include="..\..\src\Quill\Services\TableOps.cs" Link="TableOps.cs" />
+    <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />
+    <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
+    <Compile Include="..\..\src\Quill\Helpers\Util.cs" Link="Util.cs" />
+    <Compile Include="..\..\src\Quill\Services\PdfExporter.cs" Link="PdfExporter.cs" />
+    <Compile Include="..\..\src\Quill\Services\HtmlSvgExporter.cs" Link="HtmlSvgExporter.cs" />
+    <Compile Include="..\..\src\Quill\Services\FontSubsetter.cs" Link="FontSubsetter.cs" />
+    <Compile Include="..\..\src\Quill\Services\RtfRunParser.cs" Link="RtfRunParser.cs" />
+    <Compile Include="..\..\src\Quill\Services\RtfPlainText.cs" Link="RtfPlainText.cs" />
+    <Compile Include="..\..\src\Quill\Services\TextFlushPolicy.cs" Link="TextFlushPolicy.cs" />
+    <Compile Include="..\..\src\Quill\Services\TextTrim.cs" Link="TextTrim.cs" />
+    <Compile Include="..\..\src\Quill\Services\TextStamp.cs" Link="TextStamp.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BaseCode)' != 'true'">
+    <Compile Include="..\..\src\Quill\Services\TextLinks.cs" Link="TextLinks.cs" />
+    <Compile Include="..\..\src\Quill\Services\PdfPageRender.cs" Link="PdfPageRender.cs" />
+  </ItemGroup>
+</Project>

@@ -20112,3 +20112,69 @@ OWNER RULING 2026-11-25: "The new recording just resumes from where the old reco
 - A crash while recording leaves the unfinished piece on disk with the one-time notice. The earlier parts keep playing. An unfinished .m4a has no index, so it does not play.
 - Takes that an earlier build replaced are not brought back into the recording. They stay where they are.
 - Two PCs that each make the FIRST recording of the same page before they sync still end with one of them on the page, as before. The other file stays.
+
+## 78 Small open bugs: saving, links, text colour and sizes, tables, hidden layers, PDF import - 2026-12-25 (branch `duet/small-fixes`, TODO 8.14 to 8.17, 8.48, 12.21)
+
+Owner's words, 24 Dec: "what more things are there to do now? I want you to start doing them on the side where nothing will collide." Each fault below was made to happen in a test on the code before it (`3897ed4`), then fixed. Library and settings files keep their format: the owner's library (a copy) comes back byte for byte from this build and from `3897ed4`, in either order.
+
+### 78.1 A tapped box is reached at the tap (TODO 8.14)
+
+`FocusTextAt` makes the tapped box the one the format bar edits whether or not `Focus()` worked. It now also calls `NoteTextReached` there. Before, a box whose focus failed had no baseline, so §50's rule passed over it and an edit made through the format bar was never stored.
+
+### 78.2 Undoing a text colour (TODO 8.15)
+
+- `ShouldDisarmBeforeUndoRedo` includes `RecolourTextsAction`, so the rebuild after the undo no longer writes the still coloured boxes over the RTF the undo put back.
+- That alone would lose words typed after the colour, which is why R21 had left it out. So the undo decides per box (`RtfColourUndo`): if the box is still the same document but for its colours, the captured RTF goes back exactly; otherwise the newer document stays and only the colour the action wrote is replaced in its colour table. Any doubt keeps the words.
+- The same rule covers Redo. Before, words typed between an Undo and a Redo were gone after the next Undo. **That was lost work, and it happened.**
+
+### 78.3 The autosave tick
+
+`OnSaveTimerTick` stopped its timer first and had no `try`. `AutosavePolicy.RunTick` now wraps it: if working out the wait throws, it saves now; if the save throws, the timer starts again for 10 seconds.
+
+### 78.4 Links (TODO 8.17)
+
+Measured on `WinUIEdit.dll`: a link whose words are its own address reads back, after a store and an open, as `LinkType.ClientLink` with an empty `Link`, and the next store leaves the address out.
+
+- `TextLinks.Linkify` writes nothing when the box is as it was when it was reached and every address in it is already some kind of link. When the box changed, such links are made again, or the exports would lose them.
+- Addresses are linked last to first. Making a link puts its hidden address into the text, so in reading order only the first of several became a link per visit.
+- Ctrl+click on a link that lost its address opens its words (`TextLinks.TargetAt`). It did nothing before.
+
+### 78.5 Hidden layers and the AI
+
+The four page questions (summary, quiz and the other two) sent the words and the recognised handwriting of hidden layers too. `PageContextTextAsync` now takes `PageLayers.VisibleTexts`, and `VisibleHandwritingAsync` reads the visible ink again when some ink is hidden, because the stored handwriting does not say which word came from which layer. The Markdown export's handwriting line uses it as well. Search in Quill still finds words on hidden layers: nothing leaves the machine there.
+
+### 78.6 Tables
+
+`TableOps.SplitCell` and its menu item respect the padlock, like the other cell commands. A press or a double tap on an object that lies over a selected table's line goes to the object. The corner and turn handles still win, because they are drawn on top of everything.
+
+### 78.7 A finished save that was never swapped in (TODO 8.16)
+
+The row asked for the leftover `library.json.tmp` to be deleted. It does not stay: the next save writes over it. That is the fault: if Quill or the computer stops after the `.tmp` is complete and before the swap, it is the whole of the latest work, and it was written over unseen. At load, a `.tmp` that reads as a library and differs from `library.json` now becomes `library.pending.json`, and the question §54 asks for a parked copy asks about it. One that was cut short is left for the next save to reuse, one in use is left alone, and an earlier parked copy is set aside first.
+
+### 78.8 Saves with nothing new, and other writers (TODO 12.21, audit finding 9)
+
+- **Nothing new, nothing written.** A save whose bytes are what `library.json` was read as, or was last written as, is skipped, unless the last save failed or the file has gone. Decided on the bytes (SHA-256), so no edit can be missed by a flag nobody set. Closing an unchanged Quill no longer rewrites 54 MB.
+- **...except when somebody else's version stands there** (`LandedStillStands`). It is left alone only if this window never wrote anything and theirs reads as a library. If this window did save something, its work may be in no other file, so the save goes on: ours goes back in and theirs is kept. The same makes a `library.json` whole that something cut short. (Found by the second look at this branch: the first version skipped here too, and a saved edit could stay lost after closing.)
+- **Somebody else's version** is looked for right before the swap instead of before the write, and an older date or another size counts too: a sync client keeps the other machine's date. A new date over the same bytes does not. The baseline for that is read off our own file before the swap, not off `library.json` after it.
+- **Theirs is never written over without a copy.** One copy in five minutes, as before, so two windows cannot fill the disk; a further version inside that time used to be written over. Now, then or when the copy cannot be made, ours is parked as `library.pending.json` with the usual warning and theirs stays. The first save after the five minutes sorts it out, or the next start asks.
+- **`settings.json`** is merged field by field (`SettingsMerge`): what another machine changed in the file and this one did not stays. The storage folder and the import flag are always this machine's.
+- **Not done: rotating the kept versions.** At most one is made in five minutes, and none is ever removed. A cap would delete copies of notes, so it is the owner's to decide.
+
+### 78.9 PDF import
+
+The document is held until the last page is drawn, a picture that comes out all one colour is drawn once more from a freshly opened document (`PdfPageRender`), and the progress window closes when an import fails.
+
+### 78.10 Text sizes, bold and italics (TODO 8.48, found while fixing 78.2)
+
+Measured on the real `RichEditBox` (`tools/TextReopenProof`, in a window off the screen):
+
+- When a box loads, its template puts every word at `box.FontSize`, which is the size set for NEW boxes. A 28 point title came back at 12, and the next edit stored it so. §43.1 already put the document back when a chosen run colour was lost; it now also does when a size changed or a bold or italic went (`RtfRunParser.RunFormatLost`). A box without colours of its own then takes the page's ink, so a note still follows its page.
+- `StampTextColour` set the default character format in a box with words, which can put every word back to that default. `TextStamp.Colour` sets it only in an empty box.
+- **What the owner will see:** 31 of the 108 text boxes in their library are stored at 30 points and were shown at the size for new boxes (12). They show at 30 again, as they were written and as they were always exported.
+
+### 78.11 Verification and limits
+
+- `tools/SmallFixesProof` (new, 74 checks): against `3897ed4` 36 fail. `tools/TableOpsEngineProof` E12: 13 fail there. `tools/TextReopenProof` (new, 17 checks): without the put-back 9 fail, with the old stamp 1.
+- By reading and pins only: the tap on a box whose focus fails (78.1), a press on an object over a table's line (78.6), and which page questions call `PageContextTextAsync` (78.5).
+- Not tried by hand in the running app. Two machines were simulated by files on one.
+- Settings' finger taps (TODO 8.18) are not touched: see that row.

@@ -671,8 +671,8 @@ internal static class Program
         int healed = TableOps.HealDuplicateTextIds(page);
         bool distinctAfterHeal = healed == 1 && dupCell.Id != c00.Id && page.Texts.Select(t => t.Id).Distinct().Count() == page.Texts.Count;
 
-        Check("[5b] TableOps wiring helpers enforce disarm-only-on-table-actions, table-scoped selection resolution, focus _selTexts clearing, row/col selection, and duplicate ID healing",
-            disarmHeader && !disarmColor &&
+        Check("[5b] TableOps wiring helpers enforce disarm on table actions and (78.2) text recolours, table-scoped selection resolution, focus _selTexts clearing, row/col selection, and duplicate ID healing",
+            disarmHeader && disarmColor && !TableOps.ShouldDisarmBeforeUndoRedo(new AddTextAction(freeText)) &&
             selFromSelTexts.Count == 1 && selFromSelTexts[0] == c00 &&
             selFromActiveBox.Count == 1 && selFromActiveBox[0] == c01 &&
             selFromOtherActive.Count == 0 &&
@@ -1092,8 +1092,8 @@ internal static class Program
             TableOps.FlushBeforeUndoRedo(new HeaderRowAction(t, false, true), () => { logU.Add("disarm"); return true; }, () => { logU.Add("flush"); return true; });
             TableOps.FlushBeforeUndoRedo(recolour, () => { logU.Add("disarm"); return true; }, () => { logU.Add("flush"); return true; });
             TableOps.FlushBeforeUndoRedo(null, () => { logU.Add("disarm"); return true; }, () => { logU.Add("flush"); return true; });
-            Check("[7l] FlushBeforeUndoRedo: merge, split and header actions disarm; recolour and no action take the ordinary flush (R21)",
-                string.Join(",", logU) == "disarm,disarm,disarm,flush,flush", string.Join(",", logU));
+            Check("[7l] FlushBeforeUndoRedo: merge, split, header and recolour actions disarm (78.2: a recolour keeps later words itself); no action takes the ordinary flush",
+                string.Join(",", logU) == "disarm,disarm,disarm,disarm,flush", string.Join(",", logU));
         }
 
         // ---------------- 7m-7n: \deffN, \~ \_ \- (P6) and trailing blank lines (P9) ----------------

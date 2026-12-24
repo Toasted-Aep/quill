@@ -2481,25 +2481,28 @@ public sealed partial class MainWindow : Window
     private void OnSaveTimerTick()
     {
         _saveTimer.Stop();
-        if (_pendingSinceTs is long sinceTs)
-        {
-            long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
-            long nowMs = AutosavePolicy.TimestampToMs(nowTs);
-            long firstUnsavedMs = AutosavePolicy.TimestampToMs(sinceTs);
-            long lastChangeMs = _lastChangeTs is long changeTs && changeTs >= sinceTs
-                ? AutosavePolicy.TimestampToMs(changeTs)
-                : firstUnsavedMs;
-            long debounceMs = (long)Math.Round(Math.Clamp(_library.AutosaveSeconds, 0.5, 10) * 1000.0);
-            var wait = AutosavePolicy.QuietDelay(
-                nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);
-            if (wait > TimeSpan.Zero)
+        // 78.3: whatever throws here, the timer is never left stopped with work unsaved.
+        AutosavePolicy.RunTick(
+            () =>
+            {
+                if (_pendingSinceTs is not long sinceTs) return TimeSpan.Zero;
+                long nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
+                long nowMs = AutosavePolicy.TimestampToMs(nowTs);
+                long firstUnsavedMs = AutosavePolicy.TimestampToMs(sinceTs);
+                long lastChangeMs = _lastChangeTs is long changeTs && changeTs >= sinceTs
+                    ? AutosavePolicy.TimestampToMs(changeTs)
+                    : firstUnsavedMs;
+                long debounceMs = (long)Math.Round(Math.Clamp(_library.AutosaveSeconds, 0.5, 10) * 1000.0);
+                return AutosavePolicy.QuietDelay(
+                    nowMs, AutosavePolicy.LastInputMs, firstUnsavedMs, debounceMs, lastChangeMs);
+            },
+            wait =>
             {
                 _saveTimer.Interval = wait;
                 _saveTimer.Start();
-                return;
-            }
-        }
-        SaveNow();
+            },
+            () => SaveNow(),
+            ex => LibraryStore.LogProblemOnce("autosave tick", $"an autosave did not run to its end, it is tried again: {ex.GetType().Name}: {ex.Message}"));
     }
 
     // ---- Windows logoff / shutdown (finding 10, orchestrator default 1) -------
@@ -11133,6 +11136,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     private async void ImportPdf_Click(object sender, RoutedEventArgs e)
     {
         if (_curNb == null) { ShowStatus("Open a notebook first."); return; }
+        ContentDialog? progressDlg = null;
         try
         {
             var picker = new FileOpenPicker();
@@ -11156,7 +11160,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             panel.Children.Add(textBlock);
             panel.Children.Add(progressBar);
 
-            var progressDlg = new ContentDialog
+            progressDlg = new ContentDialog
             {
                 Title = "Importing PDF",
                 Content = panel,
@@ -11174,11 +11178,10 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     using var pdfPage = doc.GetPage((uint)i);
                     double w = pdfPage.Size.Width, h = pdfPage.Size.Height;
                     var path = System.IO.Path.Combine(dir, $"{Guid.NewGuid():N}.png");
-                    using (var fs = new FileStream(path, FileMode.Create, FileAccess.ReadWrite))
-                    {
-                        await pdfPage.RenderToStreamAsync(fs.AsRandomAccessStream(),
-                            new Windows.Data.Pdf.PdfPageRenderOptions { DestinationWidth = (uint)Math.Clamp(w * 2, 600, 3200) });
-                    }
+                    uint px = (uint)Math.Clamp(w * 2, 600, 3200);
+                    await PdfPageRender.RenderAsync(pdfPage, path, px);
+                    if (await PdfPageRender.IsBlankAsync(path))   // 78.9: an empty page, or a render that failed without saying so
+                        await PdfPageRender.RenderAgainAsync(file, (uint)i, path, px);
 
                     var idx = i;
                     var pagePath = path;
@@ -11211,6 +11214,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                     });
                     await tcs.Task;
                 }
+                GC.KeepAlive(doc);   // 78.9: through the last page, not only to the last GetPage
             });
 
             progressDlg.Hide();
@@ -11228,6 +11232,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             _textFlushNotice.ClearDepartureTokens();
             ShowProblem("Couldn't import that PDF.");
         }
+        finally { try { progressDlg?.Hide(); } catch { } }   // it has no button of its own to close it
     }
 
     // ---- image exports (#53) ----
@@ -11366,7 +11371,8 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
                         PageLayers.TextsInPaintOrder(pg).Where(t => PageLayers.IsVisible(pg, t.LayerKey))   // 74.6
                             .Select(t => RtfRunParser.ToMarkdown(t.Rtf)).Where(t => !string.IsNullOrWhiteSpace(t)));
                     if (!string.IsNullOrWhiteSpace(texts)) md.AppendLine().AppendLine(texts.Trim());
-                    if (!string.IsNullOrWhiteSpace(pg.OcrText)) md.AppendLine().AppendLine("> " + pg.OcrText.Trim());
+                    var hand = await VisibleHandwritingAsync(pg);   // 78.5
+                    if (hand.Length > 0) md.AppendLine().AppendLine("> " + hand);
                 }
                 if (aborted) break;
             }
@@ -11758,14 +11764,26 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     // a writing assistant over the current page, via the provider configured
     // in Settings (Claude / OpenAI / Gemini / local OpenAI-compatible server).
     // =======================================================================
-    private string? PageContextText()
+    // 78.5: only what the page shows. Nothing on a hidden layer goes to the AI.
+    private async Task<string?> PageContextTextAsync()
     {
-        if (_curPage == null) return "";
+        if (_curPage is not { } page) return "";
         if (!TextFlushSafety.ShouldProceed(TextFlushOp.ExportOrAiSwitch, TryFlushSurfaceTexts("AI page context", stopOnFail: true))) return null;
         var texts = string.Join("\n\n",
-            _curPage.Texts.Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
-        var ocr = string.IsNullOrWhiteSpace(_curPage.OcrText) ? "" : "\n\n[Handwriting]: " + _curPage.OcrText.Trim();
-        return (texts + ocr).Trim();
+            PageLayers.VisibleTexts(page).Select(t => RtfToText(t.Rtf)).Where(s => !string.IsNullOrWhiteSpace(s)));
+        string hand = await VisibleHandwritingAsync(page);
+        return (texts + (hand.Length == 0 ? "" : "\n\n[Handwriting]: " + hand)).Trim();
+    }
+
+    /// <summary>78.5: a page's recognised handwriting, without the ink on hidden layers. The
+    /// stored text was read from all the ink at once and does not say which word came from
+    /// where, so with ink on a hidden layer the visible ink is read again. A page whose
+    /// handwriting was never read stays that way.</summary>
+    private static async Task<string> VisibleHandwritingAsync(NotePage page)
+    {
+        if (string.IsNullOrWhiteSpace(page.OcrText)) return "";
+        if (!PageLayers.HasHiddenInk(page)) return page.OcrText.Trim();
+        return (await RecognizeStrokesAsync(PageLayers.VisibleStrokes(page).ToList()))?.Trim() ?? "";
     }
 
     private async Task<string?> RunAiAsync(string system, string user)
@@ -12019,7 +12037,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void AiSummarize_Click(object sender, RoutedEventArgs e)
     {
-        var ctx = PageContextText();
+        var ctx = await PageContextTextAsync();
         if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to summarise (handwriting needs OCR first: lasso it and convert)."); return; }
         var r = await RunAiAsync(AiSystem, "Summarise these lecture notes in a short paragraph followed by 3-6 bullet points:\n\n" + ctx);
@@ -12028,7 +12046,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void AiActions_Click(object sender, RoutedEventArgs e)
     {
-        var ctx = PageContextText();
+        var ctx = await PageContextTextAsync();
         if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to scan for action items."); return; }
         var r = await RunAiAsync(AiSystem, "List every action item, task, deadline or follow-up implied by these notes, one per line starting with '- ':\n\n" + ctx);
@@ -12037,7 +12055,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
 
     private async void AiTags_Click(object sender, RoutedEventArgs e)
     {
-        var ctx = PageContextText();
+        var ctx = await PageContextTextAsync();
         if (ctx == null) return;
         if (ctx.Length == 0) { ShowStatus("This page has no text to tag."); return; }
         var r = await RunAiAsync(AiSystem, "Suggest 3-8 short topic tags for these notes, comma-separated, lowercase:\n\n" + ctx);
@@ -12048,7 +12066,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
     {
         var q = await PromptAsync("Ask about this page", "");
         if (string.IsNullOrWhiteSpace(q)) return;
-        var ctx = PageContextText();
+        var ctx = await PageContextTextAsync();
         if (ctx == null) return;
         var r = await RunAiAsync(AiSystem, "Notes:\n" + ctx + "\n\nQuestion: " + q + "\nAnswer using the notes where possible.");
         if (r != null) await ShowAiResultAsync(q, r);
@@ -12354,7 +12372,7 @@ function getFormulaRect(){const r=out.getBoundingClientRect();return JSON.string
             menu.Items.Add(new MenuFlyoutSeparator());
             AddItem("Toggle header row", () => Surface.TableToggleHeaderRow(table));
             AddItem("Merge selected cells", () => Surface.TableMergeSelectedCells(table), !table.Locked && TableOps.IsRectangularCellSelection(_curPage, table, selectedCells), lockedTip);
-            AddItem("Split cell", () => Surface.TableSplitSelectedCell(table), selectedCells.Count == 1 && (selectedCells[0].CellColSpan > 1 || selectedCells[0].CellRowSpan > 1));
+            AddItem("Split cell", () => Surface.TableSplitSelectedCell(table), !table.Locked && selectedCells.Count == 1 && (selectedCells[0].CellColSpan > 1 || selectedCells[0].CellRowSpan > 1), lockedTip);
             AddItem("Cell background…", async () =>
             {
                 var picked = await PickColorAsync("Cell background fill", Colors.White);

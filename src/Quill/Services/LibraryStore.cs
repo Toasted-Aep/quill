@@ -146,7 +146,13 @@ public static class LibraryStore
                 try
                 {
                     var s = JsonSerializer.Deserialize<AppSettings>(text);
-                    if (s != null) { _settings = s; SettingsFromBackup = p != SettingsPath; break; }
+                    if (s != null)
+                    {
+                        _settings = s;
+                        SettingsFromBackup = p != SettingsPath;
+                        if (!SettingsFromBackup) _settingsMerge.Saw(text, JsonSerializer.Serialize(s, Opts));
+                        break;
+                    }
                 }
                 catch { /* does not parse: try the backup, then decide below */ }
             }
@@ -186,6 +192,9 @@ public static class LibraryStore
 
     private static readonly object _settingsLock = new();
 
+    // 78.8: what another program wrote into settings.json since this one read it.
+    private static readonly SettingsMerge _settingsMerge = new();
+
     /// <summary>Persists the anchor settings. This used to be a plain
     /// File.WriteAllText — the ONE remaining write in the app that opened a file
     /// the app cannot do without for truncation, with no flush, no backup and no
@@ -200,6 +209,9 @@ public static class LibraryStore
             string json;
             try { json = JsonSerializer.Serialize(Settings, Opts); }
             catch (Exception ex) { LogProblem($"settings.json could not be serialised, not written: {ex.Message}"); return; }
+            string? onDisk = null;
+            try { if (File.Exists(SettingsPath)) onDisk = File.ReadAllText(SettingsPath); } catch { }
+            json = _settingsMerge.Merge(json, onDisk, Opts);
             try { Directory.CreateDirectory(AnchorDir); } catch { }
             Exception? lastEx = null;
             for (int attempt = 0; attempt < 3; attempt++)
@@ -295,6 +307,7 @@ public static class LibraryStore
     {
         _pending = null;
         _settings = null;
+        _settingsMerge.Forget();
         SettingsUnreadable = false;
         SettingsReadError = false;
         SettingsFromBackup = false;
@@ -554,14 +567,36 @@ public static class LibraryStore
             }
         }
         string Stamp(DateTime? u) => u == null || u.Value == DateTime.MinValue ? "unknown time" : u.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-        return "The last time Quill saved, another program had your library open, so it could not update\n" +
-               $"{FilePath}\nand saved your work as\n{PendingPath}\ninstead.\n\n" +
+        return "The last time Quill saved, it could not finish updating\n" +
+               $"{FilePath}\n(another program had it open, or Quill or the computer stopped just then). Your work was saved as\n{PendingPath}\ninstead.\n\n" +
                $"That saved copy is newer ({Stamp(state.PendingWrittenUtc)}) than library.json " +
                $"({(state.LibraryWrittenUtc == null ? "not found" : Stamp(state.LibraryWrittenUtc))}). " +
                "Quill has not changed either file.\n\n" +
                "Use the newer copy: it becomes library.json, and the file it replaces is kept beside it.\n" +
                (state.LibraryWrittenUtc == null ? "" :
                 "Keep library.json: Quill opens library.json as it is. The newer copy is left where it is, and is not deleted.");
+    }
+
+    /// <summary>CONCEPTS-REF 78.7. A save writes library.json.tmp, then swaps it in. If Quill
+    /// is stopped between the two, the .tmp is the whole of the user's latest work, and the
+    /// next save used to write over it without anyone having seen it. A .tmp that reads as a
+    /// library is that case: it becomes a parked copy, which the load already asks about.
+    /// One that was cut short reads as nothing and is left where it is; the next save reuses
+    /// its name, so it does not stay.</summary>
+    private static void KeepFinishedButUnpromotedSave()
+    {
+        try
+        {
+            var tmp = FilePath + ".tmp";
+            if (!File.Exists(tmp)) return;
+            var found = Read(tmp, preserveCorrupt: false, noteRepairs: false, hash: true);
+            if (found.Kind != ReadKind.Ok) return;   // cut short, or somebody is writing it right now
+            if (File.Exists(FilePath) && new FileInfo(FilePath).Length == new FileInfo(tmp).Length &&
+                found.Sha != null && found.Sha.AsSpan().SequenceEqual(ShaOfFile(FilePath))) return;   // it holds nothing library.json does not
+            if (File.Exists(PendingPath)) SetAsideEarlierParkedCopy();
+            File.Move(tmp, PendingPath);   // never over a file; keeps the time it was written
+        }
+        catch { }
     }
 
     private static string UnreadableParkedCopyText(string? why)
@@ -709,6 +744,7 @@ public static class LibraryStore
             // read, copied or created in the folder.
             var folderStop = CheckConfiguredFolder();
             if (folderStop != null) return FailLoad(LoadIssueKind.FolderNotFound, folderStop);
+            KeepFinishedButUnpromotedSave();
             var parkedStop = CheckParkedCopy();
             if (parkedStop != null) return FailLoad(LoadIssueKind.ParkedCopyNewer, parkedStop);
 
@@ -718,13 +754,7 @@ public static class LibraryStore
             // Arm the foreign-write guard with the state we are ACTUALLY reading,
             // so the very first save of the session is checked against it too
             // (#52 — two instances used to overwrite each other's notes silently).
-            try
-            {
-                _lastOwnWriteUtc = File.Exists(FilePath)
-                    ? File.GetLastWriteTimeUtc(FilePath)
-                    : DateTime.MinValue;
-            }
-            catch { _lastOwnWriteUtc = DateTime.MinValue; }
+            ArmForeignWriteGuard();
 
             var notices = new List<string>();
             if (SettingsFromBackup)
@@ -740,7 +770,8 @@ public static class LibraryStore
             // cannot be READ is not a bad file, and answering it with the older
             // backup is how the newer library gets replaced by the older one.
             bool primaryExists = File.Exists(FilePath);
-            var primary = Read(FilePath, preserveCorrupt: true);
+            var primary = Read(FilePath, preserveCorrupt: true, hash: true);
+            _landed = primary.Sha is { } sha ? (FilePath, sha, false) : null;   // 78.8
             SafetyCopyPath = primary.SafetyCopy;
             if (primary.Kind == ReadKind.IoError)
                 return FailLoad(LoadIssueKind.ReadError, ReadErrorText(FilePath, primary.Error, afterPrimaryFailed: false));
@@ -911,8 +942,8 @@ public static class LibraryStore
             // Re-arm the foreign-write guard against the NEW path. It was holding
             // the old folder's timestamp, which says nothing about this file, so
             // the next save would compare across two unrelated libraries.
-            try { _lastOwnWriteUtc = File.Exists(dest) ? File.GetLastWriteTimeUtc(dest) : DateTime.MinValue; }
-            catch { _lastOwnWriteUtc = DateTime.MinValue; }
+            ArmForeignWriteGuard();
+            _landed = null;   // what this file holds is not what this window last wrote
             Save(current); // writes the library (and a snapshot) into the new folder
         }
         catch { }
@@ -966,7 +997,7 @@ public static class LibraryStore
     }
 
     private enum ReadKind { Ok, Missing, Unparsable, IoError }
-    private readonly record struct ReadOutcome(ReadKind Kind, Library? Library, string? Error, string? SafetyCopy = null);
+    private readonly record struct ReadOutcome(ReadKind Kind, Library? Library, string? Error, string? SafetyCopy = null, byte[]? Sha = null);
 
     /// <summary>Reads one library file and says WHY it did not produce a library
     /// (finding 17): <see cref="ReadKind.Missing"/> (no such file),
@@ -974,7 +1005,7 @@ public static class LibraryStore
     /// JSON, or a stub such as "{}") or <see cref="ReadKind.IoError"/> (the bytes
     /// could not be read at all). The old TryRead returned null for all three and
     /// the caller answered every null with the older backup.</summary>
-    private static ReadOutcome Read(string path, bool preserveCorrupt, bool noteRepairs = true)
+    private static ReadOutcome Read(string path, bool preserveCorrupt, bool noteRepairs = true, bool hash = false)
     {
         string text;
         try
@@ -995,7 +1026,8 @@ public static class LibraryStore
             // so it can neither draw wrongly nor stop the first save.
             var loadRepairs = RepairCheap(lib);   // (a different name from Save's local on purpose: SaveRepairProof's `silent` control matches Save's line by its text)
             if (noteRepairs) NoteRepairs(loadRepairs, "on load");
-            if (lib.Notebooks.Count > 0) return new ReadOutcome(ReadKind.Ok, lib, null);
+            byte[]? sha = hash ? ShaOfUtf8(text) : null;
+            if (lib.Notebooks.Count > 0) return new ReadOutcome(ReadKind.Ok, lib, null, Sha: sha);
             // Zero notebooks is AMBIGUOUS: either the user really deleted the
             // last one, or the file is a stub ("{}", "null", a truncated write)
             // that merely deserialises to defaults. Treating both as a failure
@@ -1004,7 +1036,7 @@ public static class LibraryStore
             // array is a deliberate empty library; anything else still falls
             // through to the backups so a stub can never mask real notes.
             return HasNotebooksArray(text)
-                ? new ReadOutcome(ReadKind.Ok, lib, null)
+                ? new ReadOutcome(ReadKind.Ok, lib, null, Sha: sha)
                 : new ReadOutcome(ReadKind.Unparsable, null, "no Notebooks array");
         }
         catch (Exception ex)
@@ -1082,6 +1114,55 @@ public static class LibraryStore
     // Last time WE wrote library.json — used to notice external changes (sync
     // clients, other machines) before overwriting them (#52).
     private static DateTime _lastOwnWriteUtc = DateTime.MinValue;
+    private static long _lastOwnLength = -1;
+
+    /// <summary>78.8: takes library.json as it is on disk now for this window's own.</summary>
+    private static void ArmForeignWriteGuard()
+    {
+        try
+        {
+            var f = new FileInfo(FilePath);
+            _lastOwnWriteUtc = f.Exists ? f.LastWriteTimeUtc : DateTime.MinValue;
+            _lastOwnLength = f.Exists ? f.Length : -1;
+        }
+        catch { _lastOwnWriteUtc = DateTime.MinValue; _lastOwnLength = -1; }
+    }
+
+    // 78.8: the content this window read from, or last put into, library.json, as a hash.
+    // A save that would write exactly that again has nothing new in it. ByUs: this window
+    // wrote it, so it may hold work that is in no other file.
+    private static (string Path, byte[] Sha, bool ByUs)? _landed;
+
+    private static bool IsLanded(byte[] sha) =>
+        _landed is { } l && string.Equals(l.Path, FilePath, StringComparison.OrdinalIgnoreCase) && l.Sha.AsSpan().SequenceEqual(sha);
+
+    private static byte[] ShaOf(SaveBytes json)
+    {
+        using var h = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (var part in json.AsReadOnlySequence()) h.AppendData(part.Span);
+        return h.GetHashAndReset();
+    }
+
+    private static byte[] ShaOfFile(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+        return System.Security.Cryptography.SHA256.HashData(fs);
+    }
+
+    private static byte[] ShaOfUtf8(string text)
+    {
+        using var h = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        var enc = System.Text.Encoding.UTF8.GetEncoder();
+        var buf = new byte[System.Text.Encoding.UTF8.GetMaxByteCount(16 * 1024)];
+        for (int i = 0; i < text.Length;)
+        {
+            int n = Math.Min(16 * 1024, text.Length - i);
+            int got = enc.GetBytes(text.AsSpan(i, n), buf, flush: i + n == text.Length);
+            h.AppendData(buf, 0, got);
+            i += n;
+        }
+        return h.GetHashAndReset();
+    }
     private static readonly object _writeLock = new();
 
     private static Task _lastWrite = Task.CompletedTask;
@@ -2259,51 +2340,102 @@ public static class LibraryStore
     public static string? ConflictWarning { get; private set; }
 
     // Conflict copies are 70 MB each; two instances ping-ponging once produced
-    // twenty of them. One archive per 5 minutes is enough to preserve the other
-    // writer's work without filling the disk.
+    // twenty of them. One archive per 5 minutes, then. 78.8: a further version of
+    // theirs inside those 5 minutes used to be written over; now ours is parked
+    // beside it instead (one file, whatever its number), so neither is lost.
     private static DateTime _lastConflictCopyUtc = DateTime.MinValue;
+
+    /// <summary>How many saves were not written because library.json already holds exactly
+    /// what they would have written (diagnostic; the harness reads it).</summary>
+    public static int UnchangedWrites { get; private set; }
+
+    /// <summary>78.8: library.json is not what this window read or last wrote. Asked right
+    /// before the swap, because writing a large library takes long enough for a sync client
+    /// to get in between. A size or a date that differs EITHER way counts: a sync client
+    /// keeps the other machine's date, which can be the older one. A date that moved over
+    /// the same bytes does not. Without the bytes to compare, two seconds of difference
+    /// are taken for the same file, as they always were.</summary>
+    private static bool ForeignVersionOnDisk()
+    {
+        if (_lastOwnWriteUtc == DateTime.MinValue) return false;
+        var f = new FileInfo(FilePath);
+        if (!f.Exists) return false;
+        var moved = (f.LastWriteTimeUtc - _lastOwnWriteUtc).Duration();
+        if (_lastOwnLength >= 0 && f.Length != _lastOwnLength) return true;
+        if (moved == TimeSpan.Zero) return false;
+        return _landed == null ? moved > TimeSpan.FromSeconds(2) : !IsLanded(ShaOfFile(FilePath));
+    }
+
+    /// <summary>78.8: a save with nothing new in it may be left out. Yes while library.json is
+    /// the file this window read or wrote. When somebody else's version has taken its place,
+    /// only if this window never wrote anything (then theirs loses nothing of ours) and theirs
+    /// reads as a library. Otherwise the save goes on: it puts this window's work back, and
+    /// <see cref="KeepForeignVersion"/> keeps theirs.</summary>
+    private static bool LandedStillStands()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return false;
+            if (!ForeignVersionOnDisk()) return true;
+            return _landed is { ByUs: false } && Read(FilePath, preserveCorrupt: false, noteRepairs: false).Kind == ReadKind.Ok;
+        }
+        catch { return false; }
+    }
+
+    // The last version of somebody else's this session kept, so that the retries of one save
+    // do not copy it again.
+    private static (string Path, byte[] Sha)? _lastConflict;
+
+    // Conflict guard: if another writer (sync client, second machine, second instance)
+    // touched library.json since our last save, preserve their version before overwriting
+    // it (#52). The baseline is armed by Load: it used to stay DateTime.MinValue until our
+    // FIRST write, so the first save of a session, exactly the one that clobbers whatever
+    // the other instance wrote while we were loading, skipped the check entirely.
+    //
+    // 78.8: THROWS when theirs is not kept, because the copy cannot be made or it is too
+    // soon for another: the caller then parks our save instead of writing over theirs.
+    private static void KeepForeignVersion()
+    {
+        if (!ForeignVersionOnDisk()) return;
+        byte[] theirs = ShaOfFile(FilePath);
+        if (_lastConflict is { } last && last.Sha.AsSpan().SequenceEqual(theirs) && File.Exists(last.Path)) return;
+        if ((DateTime.UtcNow - _lastConflictCopyUtc).Duration() <= TimeSpan.FromMinutes(5))
+            throw new IOException("Another Quill, or a sync client, changed it again within five minutes. Theirs was left as it is.");
+        var archive = Path.Combine(Dir, $"library.conflict-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+        File.Copy(FilePath, archive);
+        _lastConflictCopyUtc = DateTime.UtcNow;
+        _lastConflict = (archive, theirs);
+        ConflictWarning =
+            "Another Quill instance (or a sync client) changed\n" +
+            $"{FilePath}\nwhile this window had it open. Their version was archived as\n" +
+            $"{Path.GetFileName(archive)}\nbefore this window's copy was written. " +
+            "Close the other instance — Quill cannot merge whole-library writes.";
+    }
 
     private static void WriteAll(SaveBytes json)
     {
         lock (_writeLock)
         {
-            // Conflict guard: if another writer (sync client, second machine,
-            // second instance) touched library.json since our last save,
-            // preserve their version before overwriting it (#52).
-            //
-            // The baseline is armed by Load (see _lastOwnWriteUtc there): it used
-            // to stay DateTime.MinValue until our FIRST write, so the first save
-            // of a session — exactly the one that clobbers whatever the other
-            // instance wrote while we were loading — skipped the check entirely.
-            try
+            // 78.8: nothing new since library.json was read or last written, so nothing is
+            // written: not 50 MB on every close, and not over a version another machine put
+            // there while this one only looked. Decided on the bytes themselves, so no edit can be missed by
+            // forgetting to say that something changed.
+            byte[] sha = ShaOf(json);
+            if (_writeError == null && !_parkedThisSession && IsLanded(sha) && LandedStillStands())
             {
-                if (_lastOwnWriteUtc != DateTime.MinValue && File.Exists(FilePath) &&
-                    File.GetLastWriteTimeUtc(FilePath) > _lastOwnWriteUtc.AddSeconds(2))
-                {
-                    if (DateTime.UtcNow - _lastConflictCopyUtc > TimeSpan.FromMinutes(5))
-                    {
-                        var archive = Path.Combine(Dir, $"library.conflict-{DateTime.Now:yyyyMMdd-HHmmss}.json");
-                        File.Copy(FilePath, archive, true);
-                        _lastConflictCopyUtc = DateTime.UtcNow;
-                        ConflictWarning =
-                            "Another Quill instance (or a sync client) changed\n" +
-                            $"{FilePath}\nwhile this window had it open. Their version was archived as\n" +
-                            $"{Path.GetFileName(archive)}\nbefore this window's copy was written. " +
-                            "Close the other instance — Quill cannot merge whole-library writes.";
-                    }
-                }
+                UnchangedWrites++;
+                TrySnapshot(json);
+                return;
             }
-            catch { }
             WriteCore(json);
-            // Only re-arm the baseline when the write actually landed: after a
+            // The baseline was re-armed by WriteCore, and only if the write landed: after a
             // failed write the file on disk is still the foreign one, and
             // adopting its timestamp would silence the guard next time round.
             // The FILE outcome (_writeError), not the combined WriteError: a failed
             // serialise on the UI thread says nothing about this write, and reading it
             // here would skip the baseline and raise a false "another program
             // changed the file" warning on the next good save.
-            if (_writeError == null)
-                try { _lastOwnWriteUtc = File.GetLastWriteTimeUtc(FilePath); } catch { }
+            if (_writeError == null) _landed = (FilePath, sha, true);
         }
     }
 
@@ -2406,7 +2538,13 @@ public static class LibraryStore
             {
                 try
                 {
+                    KeepForeignVersion();
+                    // 78.8: from OUR file and before the swap. Read off library.json afterwards,
+                    // a version that somebody put there in between would pass for ours.
+                    var mine = new FileInfo(tmp);
+                    var (when, size) = (mine.LastWriteTimeUtc, mine.Length);
                     PromoteTemp(tmp, FilePath);
+                    (_lastOwnWriteUtc, _lastOwnLength) = (when, size);
                     WriteError = null;
                     // The live library is current again, so a parked copy THIS SESSION
                     // made is obsolete. One parked by an EARLIER session is not ours to
