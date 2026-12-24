@@ -157,18 +157,19 @@ public static class DialPenPreview
     /// <summary>EVERY input of a drawn preview. Two previews with the same key are the same picture;
     /// anything the pen's edit can change is in it.</summary>
     public readonly record struct Key(PenType Pen, int SizeBits, int OpacityBits, int SensBits, int CurveHash,
-                                      uint InkArgb, int Px, bool Full, int Rv = 0);
+                                      uint InkArgb, int Px, bool Full, int Rv = 0, uint EdgeArgb = 0);
 
-    public static Key KeyOf(PenPreset pen, Color ink, bool full, int px)
+    public static Key KeyOf(PenPreset pen, Color ink, bool full, int px, Color edge = default)
     {
         int curve = 17;
         if (pen.PressureResponse != null)
             foreach (var f in pen.PressureResponse.ToLegacyPoints()) curve = curve * 31 + BitConverter.SingleToInt32Bits(f);
         else if (pen.PressureCurve != null)
             foreach (var f in pen.PressureCurve) curve = curve * 31 + BitConverter.SingleToInt32Bits(f);
-        uint argb = ((uint)ink.A << 24) | ((uint)ink.R << 16) | ((uint)ink.G << 8) | ink.B;
+        static uint Argb(Color c) => ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+        uint argb = Argb(ink);
         return new Key(pen.Pen, BitConverter.SingleToInt32Bits(pen.Size), BitConverter.SingleToInt32Bits(full ? 1f : pen.Opacity),
-                       BitConverter.SingleToInt32Bits(pen.Sens), curve, argb, px, full, PenRenderVersion.LatestRv(pen.Pen));
+                       BitConverter.SingleToInt32Bits(pen.Sens), curve, argb, px, full, PenRenderVersion.LatestRv(pen.Pen), Argb(edge));
     }
 
     /// <summary>The baked bitmaps, one per <see cref="Key"/>, the oldest dropped past

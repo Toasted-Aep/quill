@@ -404,6 +404,7 @@ public sealed class ToolWheel
     private readonly Path _lift = new();
     private readonly Path[] _liftShade = new Path[3];
     private (int Seg, uint Argb, bool Shaded)? _liftNow;
+    private Color _liftEdge;
     private readonly Ellipse _hub = new();
     private bool? _faceOnRight;
     private readonly Canvas[] _mark = new Canvas[Segments];
@@ -414,6 +415,7 @@ public sealed class ToolWheel
     // 11.20 item 10: it is a PATH now, not a rectangle - see HoverGeometry.
     private readonly Path _hoverPlate = new();
     private readonly Path[] _rimArc = new Path[Segments];
+    private readonly Path[] _rimEdge = new Path[Segments];
     private readonly Ellipse _dot = new();
     private readonly Canvas _sizeGlyph = new(), _smoothGlyph = new(), _opacGlyph = new();
     private readonly TextBlock _sizeText = new(), _smoothText = new(), _opacText = new();
@@ -1495,6 +1497,7 @@ public sealed class ToolWheel
                 _label[s].Text = "";
                 _label[s].Opacity = 0;
                 _rimArc[s].Opacity = 0;
+                _rimEdge[s].Opacity = 0;
             }
             else
             {
@@ -1534,8 +1537,13 @@ public sealed class ToolWheel
 
                 // ---- §60.18 (D1, D2, D6): WHAT STANDS ON THE FACE ----------------------
                 Color fg = act ? DialRing.OnLit(lit) : ring.GlyphInk;
-                if (pen != null && arc is { } penColour) fg = DialRing.PreviewInk(penColour, act);
-                art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act);
+                Color rim = default;
+                if (pen != null && arc is { } penColour)
+                {
+                    fg = DialRing.PreviewInk(penColour, act);
+                    if (!act) rim = DialRing.PreviewEdge(pg, penColour);
+                }
+                art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act, rim);
                 // §76: a mark leans with its slice, as in Concepts. Letters are the one
                 // mark that must never be upside down, so the text tool leans as the
                 // numbers do.
@@ -1557,6 +1565,8 @@ public sealed class ToolWheel
                     _rimArc[s].Opacity = 1;
                 }
                 else _rimArc[s].Opacity = 0;
+                _rimEdge[s].Stroke = new SolidColorBrush(rim);
+                _rimEdge[s].Opacity = live && rim.A > 0 ? 1 : 0;
             }
 
             if (art != null && art.Parent is Panel oldHost && !ReferenceEquals(oldHost, _mark[s]))
@@ -1738,6 +1748,9 @@ public sealed class ToolWheel
     /// its soft shade; they are plain strokes, so they cost no effect layer.</summary>
     private void SyncLift(int seg, Color lit, bool shaded)
     {
+        // a dark pen raised on a dark page: the same faint edge as its mark takes
+        var edge = seg < 0 || shaded ? default : DialRing.PreviewEdge(PageGround, lit);
+        if (_liftEdge != edge) _lift.Stroke = new SolidColorBrush(_liftEdge = edge);
         var want = (seg, DialRefreshSignature.PackArgb(lit.A, lit.R, lit.G, lit.B), shaded);
         if (_liftNow == want) return;
         bool moved = _liftNow?.Seg != seg;
@@ -1934,11 +1947,20 @@ public sealed class ToolWheel
         }
 
         // 60.15 (U2): the colour bands, over the slices and under the marks. The whole
-        // slice, edge to edge, FLAT caps, a hair of overlap each side.
+        // slice, edge to edge, FLAT caps, a hair of overlap each side. Under each, the
+        // hairline that shows only for a pen that all but matches the page.
         for (int s = 0; s < Segments; s++)
         {
             double mid = SegmentMid(s);
             double half = Span * ArcSpanFrac / 2 + ArcOverlapDeg / 2;
+            _rimEdge[s] = new Path
+            {
+                Data = Arc(mid - Span / 2, mid + Span / 2, ArcR + ArcStroke / 2 + 0.5),
+                StrokeThickness = 1,
+                Opacity = 0,
+                IsHitTestVisible = false
+            };
+            _wheel.Children.Add(_rimEdge[s]);
             var p = new Path
             {
                 Data = Arc(mid - half, mid + half, ArcR),
@@ -3355,16 +3377,17 @@ public sealed class ToolWheel
 
     /// <summary>§1.3's mark for a slot. A pen is its PREVIEW (§60.18, D1; 60.19): the mark
     /// that pen makes, drawn by that pen's own brush engine (<see cref="PenPreviewMark"/>) in
-    /// <paramref name="fg"/>, the pen's own colour, with no outline and no seat under it. The
+    /// <paramref name="fg"/>, the pen's own colour, with no seat under it, and with a faint
+    /// <paramref name="edge"/> only when that colour all but matches the page. The
     /// hand-authored silhouette (<see cref="PenStrokeMark"/>, <paramref name="previewScale"/> of the
     /// mark box) is only the fallback for a pen that cannot be rendered offscreen.</summary>
-    private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)
+    private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected, Color edge)
     {
         // 11.2 item 11's unassigned cell.
         if (id.Length == 0)
             return Icons.Mark(Icons.Plus, fg, MarkBox * 0.62, stroked: true, thickness: 2.2);
         // 60.19: the pen's REAL mark, drawn by its own engine; the silhouette stands in only where it cannot be.
-        if (PenOf(id) is { } pen) return PenPreviewMark(pen, fg, selected, slot) ?? PenStrokeMark(pen, fg, previewScale);
+        if (PenOf(id) is { } pen) return PenPreviewMark(pen, fg, selected, slot, edge) ?? PenStrokeMark(pen, fg, previewScale);
         if (id.StartsWith(KindTool, StringComparison.Ordinal))
             return Icons.Mark(Icons.Tool(id[KindTool.Length..]), fg, MarkBox);
         if (id.StartsWith(KindCmd, StringComparison.Ordinal)) return CmdArt(id[KindCmd.Length..], fg, MarkBox);
@@ -3390,12 +3413,12 @@ public sealed class ToolWheel
     /// changes nothing is one dictionary lookup; the bitmap is drawn again only when something it shows
     /// changed (the pen's type, size, opacity, sensitivity, pressure curve or colour, the ink, the pixel
     /// size). Null when it cannot be drawn.</summary>
-    private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot)
+    private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot, Color edge)
     {
         int px = PreviewPx();
         if (px <= 0) return null;
-        var key = DialPenPreview.KeyOf(pen, ink, selected, px);
-        var bmp = _penPreviews.Get(key, () => BakePenPreview(pen, ink, selected, px));
+        var key = DialPenPreview.KeyOf(pen, ink, selected, px, edge);
+        var bmp = _penPreviews.Get(key, () => BakePenPreview(pen, ink, selected, px, edge));
         if (bmp == null) return null;
         var img = _penImage[slot] ??= new Image { Width = MarkBox, Height = MarkBox, Stretch = Stretch.Fill, IsHitTestVisible = false };
         img.Source = bmp;
@@ -3406,7 +3429,7 @@ public sealed class ToolWheel
     /// into an offscreen target <paramref name="px"/> square, and keeps the pixels in a WriteableBitmap - a
     /// bitmap with no device behind it, so a lost device cannot blank the dial. Never called from a paint
     /// path except on a cache miss. The page's fade is switched off (veil: false): it is not page content.</summary>
-    private WriteableBitmap? BakePenPreview(PenPreset pen, Color ink, bool selected, int px)
+    private WriteableBitmap? BakePenPreview(PenPreset pen, Color ink, bool selected, int px, Color edge)
     {
         try
         {
@@ -3419,7 +3442,7 @@ public sealed class ToolWheel
                 ds.Transform = Matrix3x2.CreateScale((float)(px / MarkBox));
                 _surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);
             }
-            var bytes = rt.GetPixelBytes();
+            var bytes = edge.A > 0 ? Edged(dev, rt, px, edge) : rt.GetPixelBytes();
             var bmp = new WriteableBitmap(px, px);
             using (var st = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
                 st.Write(bytes, 0, bytes.Length);
@@ -3427,6 +3450,35 @@ public sealed class ToolWheel
             return bmp;
         }
         catch { return null; }
+    }
+
+    /// <summary>The baked mark with a hairline of <paramref name="edge"/> round it: the mark's own shape
+    /// grown by about one DIP, with the mark itself cut out of it so that a see-through pen is not
+    /// tinted, and the mark drawn back in.</summary>
+    private static byte[] Edged(CanvasDevice dev, CanvasRenderTarget mark, int px, Color edge)
+    {
+        int grow = 2 * Math.Max(1, (int)Math.Round(px / MarkBox * 0.6)) + 1;
+        using var grown = new Microsoft.Graphics.Canvas.Effects.MorphologyEffect
+        {
+            Source = mark, Mode = Microsoft.Graphics.Canvas.Effects.MorphologyEffectMode.Dilate, Width = grow, Height = grow,
+        };
+        using var tinted = new Microsoft.Graphics.Canvas.Effects.ColorMatrixEffect
+        {
+            Source = grown,
+            ColorMatrix = new Microsoft.Graphics.Canvas.Effects.Matrix5x4
+            {
+                M44 = edge.A / 255f, M51 = edge.R / 255f, M52 = edge.G / 255f, M53 = edge.B / 255f,
+            },
+        };
+        using var rt = new CanvasRenderTarget(dev, px, px, 96f);
+        using (var ds = rt.CreateDrawingSession())
+        {
+            ds.Clear(Colors.Transparent);
+            ds.DrawImage(tinted);
+            ds.DrawImage(mark, 0, 0, mark.Bounds, 1f, CanvasImageInterpolation.NearestNeighbor, CanvasComposite.DestinationOut);
+            ds.DrawImage(mark);
+        }
+        return rt.GetPixelBytes();
     }
 
     /// <summary>A pen's silhouette preview: its silhouette in <paramref name="fg"/>, scaled about

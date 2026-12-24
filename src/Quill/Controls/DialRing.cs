@@ -26,10 +26,12 @@ namespace Quill.Controls;
 /// the commands) lights up in <see cref="ToolLight"/>, a step of the page's own ink
 /// (owner ruling 2026-11-02).</para>
 ///
-/// <para><b>A pen is shown as its preview, with no outline.</b> The pen's own colour,
-/// on the page-coloured ring: white ink on a white page is therefore invisible, on
-/// purpose (the owner: it tells the user that pen would not show). No contrasting
-/// outline is ever added to a pen preview.</para>
+/// <para><b>A pen is shown as its preview, in its own exact colour.</b> A pen that
+/// all but matches the page (<see cref="EdgeBelow"/>) used to vanish on purpose; since
+/// 2026-12-25 it gets a faint edge in the page's ink (<see cref="PreviewEdge"/>), so
+/// that the slot reads as filled while the colour still reads as black or white. Every
+/// other pen has no outline. Concepts lets such a pen vanish: one switch,
+/// <see cref="EdgeOn"/>, goes back to that.</para>
 ///
 /// <para><b>The grain, and the one measure it is stated in.</b> Contrast is a
 /// property of lightness, so it is stated in L*: the grain's PEAK-TO-PEAK SPREAD is
@@ -471,12 +473,32 @@ public static class DialRing
     /// more with the slice.</summary>
     public static Color OnLit(Color lit) => BestInk(lit);
 
-    /// <summary>A pen's preview colour. UNSELECTED: the pen's own colour, exactly,
-    /// and no outline - white ink on a white page is invisible, on purpose. SELECTED:
-    /// black or white, whichever contrasts more with the pen's colour (the slice is
-    /// that colour).</summary>
+    /// <summary>A pen's preview colour. UNSELECTED: the pen's own colour, exactly.
+    /// SELECTED: black or white, whichever contrasts more with the pen's colour (the
+    /// slice is that colour).</summary>
     public static Color PreviewInk(Color pen, bool selected) =>
         selected ? BestInk(pen) : Color.FromArgb(255, pen.R, pen.G, pen.B);
+
+    /// <summary>The faint edge round a pen that all but matches the page. Off, such a
+    /// pen vanishes, as it does in Concepts.</summary>
+    public static readonly bool EdgeOn = true;
+
+    /// <summary>A pen closer to the page than this, in L*, takes the edge. 20 keeps
+    /// every colour the eye picks out by itself, light blue and pink on white
+    /// included, without one.</summary>
+    public const double EdgeBelow = 20.0;
+
+    /// <summary>The edge's strength: the page's ink at this alpha.</summary>
+    public const byte PreviewEdgeAlpha = 150;
+
+    /// <summary>The edge of an unselected pen's preview and of its colour band, and of
+    /// the raised slice in that colour: transparent for every pen that stands off the
+    /// page by itself.</summary>
+    public static Color PreviewEdge(Color ground, Color pen)
+    {
+        double off = Math.Abs(PageTheme.Lightness(Color.FromArgb(255, pen.R, pen.G, pen.B)) - PageTheme.Lightness(Face(ground)));
+        return EdgeOn && off < EdgeBelow ? PageTheme.WithAlpha(BestInk(Face(ground)), PreviewEdgeAlpha) : Color.FromArgb(0, 0, 0, 0);
+    }
 
     /// <summary>The size feel of a pen's SILHOUETTE preview - the fallback drawn only when the pen's own
     /// engine cannot render the mark offscreen (<see cref="DialPenPreview"/> is the real preview): its mark's

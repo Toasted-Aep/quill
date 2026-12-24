@@ -19990,6 +19990,7 @@ Where this section and an older one differ, this section holds. The numbers were
 | Marks | lean with their section; the letter and the numbers never stand on their heads | upright (10.2 item 6) |
 | Undo, redo | bare bent arrows, the page shows behind them | arrows on the ring |
 | Numbers | 12 DIP, with "px" on the centre's own readouts | smaller |
+| A pen in the page's own colour | a faint edge round its mark, its band and its raised section | invisible on purpose (1 Nov) |
 | Paper grain | none on the dial | grain on it (60.18) |
 | Tool in use | white or black section, like a pen's colour | a grey 15 L* lighter |
 | Size, opacity, smoothness | the slider grows out of the centre disc, in the same grey, with no box, caps caption and the marks for less and more | a white-edged card beside the dial |
@@ -19997,6 +19998,8 @@ Where this section and an older one differ, this section holds. The numbers were
 | Grid | thinner straight lines, one tone lighter; dots unchanged | stronger lines |
 
 Kept: eight slots with undo and redo in the ring (25 Nov), the recent colours and the star in the colour wheel, holding a slot for the Brushes window, dragging the dial, and all hit sizes. Every contrast floor of 60 still holds on all nine papers (`DialProof`), with two gates set to what the new greys give: 3.5 L* for a separator on pure blue, 39.0 L* for a section's depth.
+
+The faint edge is the one place where the dial leaves Concepts: there a white pen on a white page vanishes from the dial, as it did in Quill since 1 November. The owner was told on 2026-12-25 that black pens nearly disappear on a dark page and that this would be fixed first, and answered *"Put the new look in"*. Only a pen within 20 L* of the page takes the edge, its colour stays exact, and `DialRing.EdgeOn` turns it off.
 
 The slider card is cut to the disc's edge by geometry and not by a cover, so the centre stays pressable under it. It fades (130 ms in, 100 ms out) and stands still with reduced motion.
 

@@ -878,13 +878,31 @@ Console.WriteLine();
             var ink = PreviewInkOf(pen, false);
             if (!(ink.A == 255 && ink.R == pen.R && ink.G == pen.G && ink.B == pen.B)) { exactBad++; Fail($"{name}: an unselected {hex} pen is previewed in {Hex(ink)}, not its own colour"); }
         }
-    Check(exactBad == 0, "an unselected pen's preview is the pen's own colour exactly on every ground (no outline, no contrast correction)");
+    Check(exactBad == 0, "an unselected pen's preview is the pen's own colour exactly on every ground (no contrast correction)");
     var plainWhite = GroundOf(PaperKind.PlainWhite);
     var whitePen = Parse6("#FFFFFF");
     double whiteOnWhite = Wcag(PreviewInkOf(whitePen, false), plainWhite);
-    Check(whiteOnWhite < 1.2, $"white ink on a white page is INVISIBLE, on purpose ({whiteOnWhite:F2}:1: it tells the user that pen would not show)");
+    Check(whiteOnWhite < 1.2, $"white ink on a white page stays white ({whiteOnWhite:F2}:1: only its edge shows it)");
     double blackOnBlack = Wcag(PreviewInkOf(Parse6("#000000"), false), Color.FromArgb(255, 0, 0, 0));
-    Check(blackOnBlack < 1.2, $"and black ink on a black page ({blackOnBlack:F2}:1)");
+    Check(blackOnBlack < 1.2, $"and black ink on a black page stays black ({blackOnBlack:F2}:1)");
+
+    // §76 (2026-12-25): a pen that all but matches the page, and only such a pen, takes an edge that is seen: 2.5:1 off the face and off the pen
+    int edgeBad = 0, edged = 0, plain = 0; double edgeWorst = 99;
+    foreach (var (name, pg) in grounds)
+        foreach (var hex in penColours.Append("#000000").Append("#FFFFFF"))
+        {
+            var pen = Parse6(hex); var face = DialRing.Face(pg); var edge = DialRing.PreviewEdge(pg, pen);
+            bool near = Math.Abs(PageTheme.Lightness(pen) - PageTheme.Lightness(face)) < 20;
+            if (near != edge.A > 0) { edgeBad++; Fail($"{name}: {hex} {(near ? "matches the page and has no edge" : "stands off the page and has an edge")}"); continue; }
+            if (!near) { plain++; continue; }
+            edged++;
+            var seen = PageTheme.Over(edge, face);
+            edgeWorst = Math.Min(edgeWorst, Math.Min(Wcag(seen, face), Wcag(seen, pen)));
+        }
+    Check(edgeBad == 0 && edged > 0 && plain > edged, $"§76: only a pen within 20 L* of the page takes the edge ({edged} pairs do, {plain} do not)");
+    Check(edgeWorst >= 1.5, $"§76: the edge is seen against the page and against the pen on every ground (worst {edgeWorst:F2}:1)");
+    var blackEdge = PageTheme.Over(DialRing.PreviewEdge(Color.FromArgb(255, 0, 0, 0), Parse6("#000000")), Color.FromArgb(255, 0, 0, 0));
+    Check(Wcag(blackEdge, Parse6("#000000")) >= 3.0, $"§76: a black pen on the black page has an edge at 3:1 or more ({Wcag(blackEdge, Parse6("#000000")):F2}:1)");
 
     // §76: a TOOL with no colour of its own (eraser, lasso, text, a command) is raised in WHITE; on a page too light for white to stand off it the soft shade draws its edge
     Console.WriteLine();
@@ -2017,7 +2035,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                    "_sector[s].Fill = new SolidColorBrush(hover ? ring.Hover : Colors.Transparent);",
                    "markOpacity = DialRing.MarkOpacity(empty, live, ring.PlusOpacity);",
                    "_mark[s].Opacity = markOpacity;").Ok
-             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)",
+             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected, Color edge)",
                    "if (id.Length == 0)", "Icons.Mark(Icons.Plus, fg, MarkBox * 0.62, stroked: true, thickness: 2.2);").Ok, "empty slot + or hover wash regressed")),
         ("§76 (replaces D7 of 2026-11-01): the CHOSEN slice is raised by SyncLift in DialRing.LightUp, 2.5 degrees wider each side and never past the ring; nothing scales or animates on selection",
             (PinIn(wheel, "public void Refresh()", "Color lit = act ? DialRing.LightUp(pg, arc) : default;",
@@ -2040,12 +2058,12 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && Count(wheel, "DropShadow") == 0 && Count(wheel, "PlateFor") == 0 && Count(wheel, "PagePlate.Seat") == 0 && Count(wheel, "PagePlate.RingFill") == 0
              && Count(wheel, "Shadow") == 0 && Count(wheel, "Translation") == 0 && Count(wheel, "Vector3") == 0
              && Count(wheel, "Blur") == 0 && Count(wheel, "GaussianBlur") == 0 && Count(wheel, "RadialGradientBrush") == 0
-             && Count(wheel, "_wheel.Children.Add(") == 16 && Count(wheel, "_mark[s].Children.Add(") == 1 && Count(wheel, "_mark[s].Background") == 0
+             && Count(wheel, "_wheel.Children.Add(") == 17 && Count(wheel, "_mark[s].Children.Add(") == 1 && Count(wheel, "_mark[s].Background") == 0
              && Count(wheel, "newEllipse") == 0 && Count(wheel, "Ellipse") == 4 && Count(wheel, "Rectangle") == 0
              && AbsentIn(wheel, "private void BuildWheel()", "Background", "Shadow", "Translation", "Blur").Ok
              && PinIn(wheel, "private void SyncLift(int seg, Color lit, bool shaded)", "p.Visibility = seg >= 0 && shaded ? Visibility.Visible : Visibility.Collapsed;").Ok
-             && AbsentIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
-             && AbsentIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
+             && AbsentIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected, Color edge)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
+             && AbsentIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot, Color edge)", "Ellipse", "Rectangle", "Border", "Grid", "Background", "Children.Add").Ok
              && PinIn(wheel, "private void BuildWheel()", "_wheel.Children.Add(_face);", "_wheel.Children.Add(_grain);", "_sector[s] = p;").Ok
              && Count(dialSrc, "Discs(") == 0 && Count(dialSrc, "DiscLook") == 0, "T24/T25: a seat, disc, plate, or shadow is back")),
         ("the WHOLE dial is keyed to the PAGE and reads no app theme: DialRing names no shell token, and ToolWheel uses no PageTheme Surface/Ground/Accent",
@@ -2080,16 +2098,18 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && Count(wheel, "_popover.Ground = () => PageGround;") == 1, "")),
         ("Item 2 (60.19): pen previews are rendered ONCE through InkSurface.RenderStrokeTo(..., veil: false) into cached WriteableBitmaps via DialPenPreview; no silhouette-only PenStrokeMark primary path; root.Changed refreshes on DPI change; MaxStrokeWidth handles all Brush branches",
             (PinIn(wheel, "public void Refresh()", "Color fg = act ? DialRing.OnLit(lit) : ring.GlyphInk;",
-                   "if (pen != null && arc is { } penColour) fg = DialRing.PreviewInk(penColour, act);",
-                   "art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act);").Ok
-             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected)",
-                   "if (PenOf(id) is { } pen) return PenPreviewMark(pen, fg, selected, slot) ?? PenStrokeMark(pen, fg, previewScale);").Ok
-             && PinIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot)",
+                   "if (pen != null && arc is { } penColour)", "fg = DialRing.PreviewInk(penColour, act);", "if (!act) rim = DialRing.PreviewEdge(pg, penColour);",
+                   "art = SlotArt(id, fg, pen != null ? DialRing.PreviewScale(pen.Size) : 1, i, act, rim);",
+                   "_rimEdge[s].Opacity = live && rim.A > 0 ? 1 : 0;").Ok
+             && PinIn(wheel, "private void SyncLift(int seg, Color lit, bool shaded)", "var edge = seg < 0 || shaded ? default : DialRing.PreviewEdge(PageGround, lit);").Ok
+             && PinIn(wheel, "private FrameworkElement? SlotArt(string id, Color fg, double previewScale, int slot, bool selected, Color edge)",
+                   "if (PenOf(id) is { } pen) return PenPreviewMark(pen, fg, selected, slot, edge) ?? PenStrokeMark(pen, fg, previewScale);").Ok
+             && PinIn(wheel, "private FrameworkElement? PenPreviewMark(PenPreset pen, Color ink, bool selected, int slot, Color edge)",
                    "int px = PreviewPx();",
-                   "var key = DialPenPreview.KeyOf(pen, ink, selected, px);",
-                   "var bmp = _penPreviews.Get(key, () => BakePenPreview(pen, ink, selected, px));",
+                   "var key = DialPenPreview.KeyOf(pen, ink, selected, px, edge);",
+                   "var bmp = _penPreviews.Get(key, () => BakePenPreview(pen, ink, selected, px, edge));",
                    "img.Source = bmp;").Ok
-             && PinIn(wheel, "private WriteableBitmap? BakePenPreview(PenPreset pen, Color ink, bool selected, int px)",
+             && PinIn(wheel, "private WriteableBitmap? BakePenPreview(PenPreset pen, Color ink, bool selected, int px, Color edge)",
                    "var stroke = DialPenPreview.Build(pen, ink, selected, _surface.MaxStrokeWidth);",
                    "using var rt = new CanvasRenderTarget(dev, px, px, 96f);",
                    "_surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);",
