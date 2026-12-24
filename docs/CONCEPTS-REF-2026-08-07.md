@@ -19918,3 +19918,59 @@ Everything pasted lands on the chosen layer, a table's cells with their table (1
 - **Limits:** the same session wrote and checked this. Nobody has dragged a row with a real pen, finger or mouse: the landing arithmetic is proved, the feel, the edge scrolling and the touch keyboard are not. Reordering has no keyboard route. The status lines and "Layer N" are English only. On a faded layer an ordinary pen stroke with widely spaced points shows darker beads where its pieces overlap; that is how a see-through stroke of that pen already draws, not new here.
 - **Undoing the very first Add** leaves this device's page with no layer list, and a peer that had already synced it keeps an empty extra layer.
 - **Merging with `duet/pens2-looks`:** if that branch adds strings too, `LocProof`'s counts and hashes have to be made again.
+
+## 75 Pens after Concepts, Krita and Fresco, and the Brushes window in groups - 2026-12-24 (branch `duet/app-pens`, TODO 13.6)
+
+Owner, 2026-12-24: *"I want you to do a detailed research and understand both concepts' and adobe kreta's pen selection and port them to quill"*, and on which of Krita and Adobe Fresco: *"Both"*. The picks: *"speed pen c, flow pen a, dip pen a, dotted a, dashed a, pencil a and b (named pencil 1 and 2), graphite stick c, chalk b, oil pastel b, dry brush a, spatter a, hatch a, halftone a, ballpoint b"*. On the window: *"Yes, use groups"*.
+
+The study is `ag-reports/duet-app-pens-study.md`, the picture sheet `ag-reports/pen-variants-3`. Nothing in Quill is copied from the three apps: no file, number, texture or icon. The numbers were set by eye in Quill's own engine.
+
+### 75.1 The pens
+
+| Number | Pen | What it does |
+|---|---|---|
+| 104 | Speed Pen | wide when slow, thin when fast |
+| 105 | Flow Pen | wide when fast, thin when slow |
+| 106 | Dip Pen | hairline to bold by pressure, both ends run to a point |
+| 107, 108 | Dotted, Dashed | dots and dashes placed by the distance along the stroke |
+| 109, 110 | Pencil 1, Pencil 2 | thin pencils, pale and dark, beside the soft Pencil |
+| 111 | Graphite Stick | broad and grainy |
+| 112, 113 | Chalk, Oil Pastel | dusty and broken, dense with bare specks |
+| 114, 115 | Dry Brush, Spatter | separate hairs, drops of very different sizes |
+| 116, 117 | Hatch, Halftone | the stroke uncovers a pattern that belongs to the page |
+
+New Ballpoint strokes (`Rv = 1`) go pale and skip at light pressure. Ballpoint strokes already in a file keep the clean line they had.
+
+- The looks are records in `AppPenLooks`. The line pens' widths live once, in `PenRenderVersion.LineLawOf`.
+- The numbers follow 73.2: 17 to 100 stay free for good.
+- No new pen is put into anyone's pen row. They wait in the Brushes window and in the pen editor's type list.
+
+### 75.2 Speed and pointed ends are saved as pressure
+
+`StrokeDynamics.Shaper` works out the speed (Speed Pen, Flow Pen) and the points (Dip Pen) while the pen is down and writes the result into each point's `Pressure`. So the file format is unchanged, and the eraser, copies, exports and older builds need to know nothing. Speed is measured on the screen, so zoom does not change it. The hand's own pressures are kept until the next stroke, for a stroke that is picked up again.
+
+A pressure of 0.01 or less reads as "unknown, 0.5" everywhere. The soft eraser therefore leaves these pens at 0.011 or more: a line rubbed thin must not turn wide.
+
+### 75.3 Two ways of drawing
+
+- **Lines and patterns** (Speed, Flow, Dip, Dotted, Dashed, Hatch, Halftone) are drawn as shapes every time, sharp at any zoom, by `ShapePens`. They are never kept as pictures. A see-through one is drawn solid and faded as a whole, so it does not darken where it crosses itself. In PDF, SVG and HTML the line pens are vector lines; the patterns are pictures.
+- **The rest** are stamped and kept as pictures like the pens of 63 and 73. Ballpoint and Pencil 1 and 2 are thin enough to look out of focus at the page's own size on a sharp screen, so they are made at the screen's size (`StrokeBitmapCache.IsFine`, `DisplayScale`), live and saved alike. A very long line of them falls back to the plain size, so that a few cannot fill the cache.
+- Fast and High quality were set to Normal's strength for the new pens. Normal is the sheet's.
+- A shape drawn with Dotted or Dashed has a dotted or dashed outline, on the page and in files.
+
+### 75.4 The Brushes window in groups
+
+- Five groups in place of one strip: Writing, Markers, Lines and patterns, Pencils and chalk, Paint (`PenGroups`). 33 pens; Oil keeps its own place. Cells keep one width and fill as many columns as the window has.
+- The preview strip stays in place while the brushes scroll under it. It is 4's 205 DIP wherever there is room, and gives way down to 72 in a low window.
+- Opened, the window shows the pen in use, scrolled into view. Re-aiming an open window keeps the scroll position (11.25 item 3).
+- Aimed at a slot (11.24), the banner stays under the strip, and Tools come first, because after five groups they would be far down. In a window too low for it the banner scrolls with the rest.
+- A broad pen taken up for the first time starts at a size that shows what it is (`PenGroups.FirstSize`). A line pen keeps the size in use.
+- The names of the new pens and of the groups are in English, Turkish and Italian. The names of most older pens in that window are still English only.
+
+### 75.5 Verification and limits
+
+- `PenLookSheet --apply3-check` holds the app's pens to the sheet in numbers and pixels, live to saved, Fast and High to Normal, preview width to drawn width, and files to the page. `--timings` adds frame times.
+- `PenEngineProof` section 14: page = export route = live stroke, strength in files, see-through crossings, erasing dots and dashes, older build, groups, budgets. Its 40% layer check covers every stamped, line and pattern pen.
+- In a scratch copy of the app, window off the screen, made-up notes: one page with all 33 pens is the same picture after a page turn, and to the last channel after closing and opening again. The build of 2026-12-24 (`3897ed4`) opens it, shows the new pens as plain lines and saves it, and this build then shows the same picture again. Every cell of the Brushes window chooses its pen; the pen in use is in view at 432 x 690 and at 320 x 260.
+- **A dense page of line pens is not faster than today.** 400 letters redraw in about 23 ms with today's Pen and with the Flow Pen, 31 ms with the Speed Pen and the Dip Pen. Keeping finished outlines would bring that to about 8 ms, for the Pen as well. Not done: it changes how every line's edge looks.
+- **Not matched:** paint that stays wet and mixes on the page (Fresco's live brushes, Krita's wet brushes), and shading by tilt, because Quill does not save tilt.
