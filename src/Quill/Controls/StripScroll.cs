@@ -200,6 +200,8 @@ internal static class StripScroll
             VerticalAlignment = VerticalAlignment.Top,
             IsEnabled = enabled,
         };
+        // bare when it is switched off too: the stock button puts a grey plate behind the circle then
+        b.Resources["ButtonBackgroundDisabled"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, name);
         b.Click += (_, _) => { try { click(); } catch { } };
         return b;

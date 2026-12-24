@@ -156,7 +156,7 @@ internal static class SourceCheck
         if (owNorm.Contains("FontIcon", StringComparison.Ordinal))
             fails.Add("objects:fonticon-disallowed");
 
-        string? tileBody = MethodBodyNormalised(objectsWindow, "private FrameworkElement ObjectTile(Obj o, Color band)", out string? tileErr);
+        string? tileBody = MethodBodyNormalised(objectsWindow, "private FrameworkElement ObjectTile(Obj o)", out string? tileErr);
         if (tileBody == null)
         {
             fails.Add("objectTile:" + (tileErr ?? "not-found"));
@@ -245,7 +245,7 @@ internal static class SourceCheck
         if (CountOccurrences(owNorm, "public required Action InsertEquation { get; init; }") != 1)
             fails.Add("objects:host-insertEquation-missing");
 
-        string? tileBody = MethodBodyNormalised(objectsWindow, "private FrameworkElement ObjectTile(Obj o, Color band)", out string? tileErr);
+        string? tileBody = MethodBodyNormalised(objectsWindow, "private FrameworkElement ObjectTile(Obj o)", out string? tileErr);
         if (tileBody == null)
         {
             fails.Add("objectTile:" + (tileErr ?? "not-found"));

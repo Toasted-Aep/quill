@@ -23,14 +23,14 @@ namespace Quill.Controls;
 /// <para>It is deliberately CONTENT-AGNOSTIC — the settings surface is only its
 /// first tenant, and a tool / pen-library panel is expected to be the next. A
 /// host supplies tabs as <c>(label, builder)</c> pairs and the window owns the
-/// chrome: the drag bar, the close and info buttons, the category divider row and
+/// chrome: the drag bar, the close and info buttons, the words of the tabs and
 /// the resize grips.</para>
 ///
 /// <para><b>Chrome layout</b> (as specified):
 /// close button UPPER-LEFT, info/help button UPPER-RIGHT, a short drag bar
-/// centred at the TOP MIDDLE, and directly below them the category divider row
-/// carrying the tabs. Eight iPadOS-style resize indicators sit on the corners and
-/// edge midpoints; they fade in when the pointer is over the window.</para>
+/// centred at the TOP MIDDLE, and between the two buttons the words of the tabs
+/// (76.5: one header, as in Concepts). Eight iPadOS-style resize indicators sit on the
+/// corners and edge midpoints; they fade in when the pointer is over the window.</para>
 ///
 /// <para>Every icon is authored vector geometry — never a glyph font, never an
 /// emoji.</para>
@@ -43,11 +43,11 @@ public sealed class FloatingWindow
     /// strip) can clip itself to the same curve rather than guessing it.</summary>
     internal const double TopRadius = 16;
     private const double Radius = TopRadius;
-    private const double HeaderH = 40;
+    private const double HeaderH = 44;   // 76.5: Concepts' header, with the words in it
     private const double MinW = 320, MinH = 260;
     /// <summary>The plate's own border. Named because §14.3's corner geometry is
     /// measured from the panel's INNER edge, which is this far in.</summary>
-    private const double PanelBorder = 1.5;
+    private const double PanelBorder = 1;
     /// <summary>The header's inset. Named for the same reason: the corner targets
     /// undo it for themselves and must undo exactly it.</summary>
     private const double HeadPadX = 8, HeadPadY = 6;
@@ -88,7 +88,7 @@ public sealed class FloatingWindow
     private static readonly double CornerSide = HeaderH;
 
     /// <summary>§11.6 item 42: "must leave a margin at the page edge".</summary>
-    private const double EdgeGap = 14;
+    private const double EdgeGap = 20;   // 76.5: Concepts' margin
 
     /// <summary>§11.6 item 42: the band the top bar's two clusters occupy — the
     /// gallery / page name / Layers / Precision / Objects group on the left and
@@ -134,13 +134,14 @@ public sealed class FloatingWindow
     private readonly Canvas _shadowHost;       // zero-size non-hit-testable host in _host
     private readonly Image _shadow;            // 9-slice cached drop shadow, light pages only
     private readonly Border _panel;            // the window itself
-    private readonly Border _tabRow;
     private readonly StackPanel _tabStrip;
     private readonly ScrollViewer _scroller;
     private readonly Border _pinned;           // what a tab keeps in place above its scrolling part
     private readonly Grid _gripLayer;
     private readonly List<Path> _gripMarks = new();
-    private readonly TextBlock _title;
+    private readonly Border _foot;             // what a tab keeps under its scrolling part
+    private readonly List<(TextBlock Word, Border Rule)> _tabMarks = new();
+    private string _title = "";
     private Border? _dragPill;
     /// <summary>The two corner marks' hosts, kept so <see cref="PaintPanel"/> can
     /// re-ink them on a page change — see <see cref="PaintCornerMark"/>.</summary>
@@ -237,18 +238,19 @@ public sealed class FloatingWindow
     /// puts the two parts where they belong and never shows this element itself.</summary>
     public sealed class PinnedTab : Grid
     {
-        public required FrameworkElement Head { get; init; }
+        public FrameworkElement? Head { get; init; }
         public required FrameworkElement Body { get; init; }
+        /// <summary>76.5: what stays at the bottom, like Export's button.</summary>
+        public FrameworkElement? Foot { get; init; }
     }
 
-    /// <summary>Height a tab has to itself: the window less its header and its tab row.</summary>
+    /// <summary>Height a tab has to itself: the window less its header and what stays at the bottom.</summary>
     public double ContentRoom
     {
         get
         {
             double h = double.IsNaN(_panel.Height) ? _wantH : _panel.Height;
-            double tabs = _tabRow.Visibility == Visibility.Visible ? Math.Max(_tabRow.ActualHeight, 32) : 0;
-            return Math.Max(0, h - 2 * PanelBorder - HeaderH - tabs);
+            return Math.Max(0, h - 2 * PanelBorder - HeaderH - _foot.ActualHeight);
         }
     }
 
@@ -280,7 +282,10 @@ public sealed class FloatingWindow
         _scroller.LayoutUpdated += Again;
     }
 
-    public bool IsOpen => _popup?.IsOpen == true;
+    public bool IsOpen => _popup?.IsOpen == true && !_closing;
+
+    /// <summary>True for the moment a closed window takes to fade out. It counts as closed.</summary>
+    private bool _closing;
 
     /// <summary>Bumped every time the active tab's content is rebuilt. A tenant
     /// whose own Refresh may or may not have already triggered a rebuild (setting
@@ -308,7 +313,7 @@ public sealed class FloatingWindow
     {
         get
         {
-            if (!IsOpen || _panel.Visibility != Visibility.Visible) return null;
+            if (_popup?.IsOpen != true || _panel.Visibility != Visibility.Visible) return null;
             var org = HostOrigin;
             return new Windows.Foundation.Rect(_popup.HorizontalOffset - org.X, _popup.VerticalOffset - org.Y,
                                                _panel.Width, _panel.Height);
@@ -317,9 +322,17 @@ public sealed class FloatingWindow
 
     public string Title
     {
-        get => _title.Text;
-        set => _title.Text = value;
+        get => _title;
+        set
+        {
+            _title = value;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_panel, value);
+        }
     }
+
+    /// <summary>76.5: a window that reaches the bottom of the page, whatever the page's height
+    /// (S2, 1 Nov), until a hand gives it another size.</summary>
+    public bool Tall { get; set; }
 
     public static FloatingWindow Attach(Panel host, double width = 432, double height = 620)
         => new(host, width, height);
@@ -362,12 +375,34 @@ public sealed class FloatingWindow
         var shell = new Grid();
         shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderH) });
         shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _panel.Child = shell;
 
         // ---- header: close (upper-left), drag bar (top middle), info (upper-right)
         var header = new Grid { Padding = new Thickness(HeadPadX, HeadPadY, HeadPadX, 0) };
+
+        // 76.5: the words stand in the header now, so the header's own ground moves the window and
+        // the bar at the top lies over them: a press on a word is that word, anywhere else a move.
+        void Moves(FrameworkElement el)
+        {
+            el.ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY;
+            el.ManipulationDelta += (_, e) => MoveBy(e.Delta.Translation.X, e.Delta.Translation.Y);
+        }
+        var ground = new Grid
+        {
+            Margin = new Thickness(-HeadPadX, -HeadPadY, -HeadPadX, 0),
+            Background = new SolidColorBrush(Colors.Transparent),
+        };
+        Moves(ground);
+        header.Children.Add(ground);
+        _tabStrip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(46 - HeadPadX, -HeadPadY, 46 - HeadPadX, 0),
+        };
+        header.Children.Add(_tabStrip);
 
         // 17.5. Each target is a square filling ITS OWN WHOLE CORNER of the panel
         // - panel inner edge to the header's inner boundary - with one corner
@@ -398,8 +433,8 @@ public sealed class FloatingWindow
         // finger does not have to hit a 5px target.
         var grab = new Grid
         {
-            Width = 132,
-            Height = HeaderH - 4,
+            Width = 100,
+            Height = 14,
             HorizontalAlignment = HorizontalAlignment.Center,
             // Flush to the TOP of the panel, not the middle of the header. The
             // negative top margin cancels the header's 6 DIP inset for this
@@ -411,56 +446,21 @@ public sealed class FloatingWindow
         ToolTipService.SetToolTip(grab, "Drag to move");
         var bar = new Border
         {
-            Width = 52,
+            Width = 60,
             Height = 5,
             CornerRadius = new CornerRadius(2.5),
             HorizontalAlignment = HorizontalAlignment.Center,
-            // sits just inside the top edge; the grab area around it stays tall
-            // so a pen or finger still has a real target
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 7, 0, 0),
+            Margin = new Thickness(0, 4, 0, 0),
             // §63: PaneMuted. Repainted by PaintPanel a few lines below, and
             // initialised to the same pane token for the first frame.
             Background = new SolidColorBrush(PageTheme.PaneMuted),
         };
         _dragPill = bar;
         grab.Children.Add(bar);
-        grab.ManipulationMode = ManipulationModes.TranslateX | ManipulationModes.TranslateY;
-        grab.ManipulationDelta += (_, e) => MoveBy(e.Delta.Translation.X, e.Delta.Translation.Y);
+        Moves(grab);
         header.Children.Add(grab);
-
-        // Section 4 item 1 puts the window's NAME beside the close button, at the
-        // weight of a real title rather than the 12.5 DIP 55%-opacity watermark
-        // this was. Painted from PageTheme, not from an opacity on whatever the
-        // inherited foreground happens to be.
-        _title = new TextBlock
-        {
-            FontSize = 17,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(40, 0, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            IsHitTestVisible = false,
-        };
-        header.Children.Add(_title);
         shell.Children.Add(header);
-
-        // ---- category divider row (the tabs)
-        _tabRow = new Border
-        {
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(14, 2, 14, 0),
-        };
-        // section 3 wants the tabs CENTRED, which a left-aligned strip is not.
-        _tabStrip = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 22,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        _tabRow.Child = _tabStrip;
-        Grid.SetRow(_tabRow, 1);
-        shell.Children.Add(_tabRow);
 
         // ---- content
         _scroller = new ScrollViewer
@@ -471,10 +471,13 @@ public sealed class FloatingWindow
             Padding = new Thickness(14, 10, 10, 14),
         };
         _pinned = new Border();
-        Grid.SetRow(_pinned, 2);
+        Grid.SetRow(_pinned, 1);
         shell.Children.Add(_pinned);
-        Grid.SetRow(_scroller, 3);
+        Grid.SetRow(_scroller, 2);
         shell.Children.Add(_scroller);
+        _foot = new Border();
+        Grid.SetRow(_foot, 3);
+        shell.Children.Add(_foot);
 
         // ---- resize grips, drawn over everything
         _gripLayer = new Grid { Opacity = 0 };
@@ -533,14 +536,17 @@ public sealed class FloatingWindow
         SyncShadow();
         if (_dragPill != null)
             _dragPill.Background = new SolidColorBrush(PageTheme.PaneMuted);
-        _title.Foreground = new SolidColorBrush(PageTheme.PaneInk);
+        foreach (var (word, rule) in _tabMarks)
+        {
+            word.Foreground = new SolidColorBrush(PageTheme.PaneInk);
+            rule.Background = new SolidColorBrush(PageTheme.PaneInk);
+        }
         // The corner marks are re-inked HERE and not only at construction. They
         // used to take their colour from a one-shot theme-dictionary fetch, so a
         // page change repainted the ground, the title and the tab rule and left
         // these two marks inked for the page before it.
         PaintCornerMark(_closeMark, Icons.Close, stroked: true);
         PaintCornerMark(_infoMark, Icons.Info, stroked: false);
-        _tabRow.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
         foreach (var g in _gripMarks) g.Stroke = GripBrush();
         try { _panel.RequestedTheme = PanelTheme; } catch { }
     }
@@ -680,19 +686,13 @@ public sealed class FloatingWindow
         set => _scroller.Padding = value;
     }
 
-    /// <summary>§3: the tabs are "centred, 17 DIP semibold; the active tab carries
-    /// a 2 DIP OnSurface underline". What shipped was 14 DIP, left-aligned, with
-    /// a BrandOrange rule — neither the size nor the colour, and because this is
-    /// SHARED chrome the same miss was on Settings, Export and Objects at once.
-    /// The underline is now the ink colour of whatever page is up.</summary>
+    /// <summary>76.5, S2 (1 Nov): the words are in the header, where the title was, and the title
+    /// is gone. Concepts' numbers: 14 DIP semibold, 16 either side, the one in use on a 2 DIP rule
+    /// the width of its button. A window with one page shows its one word there.</summary>
     private void BuildTabStrip()
     {
-        // One tab is not a choice: the row would be a lone label repeating the
-        // header's own title, which is what the Brushes panel (§4) would show.
-        _tabRow.Visibility = _tabs.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         _tabStrip.Children.Clear();
-        if (_tabs.Count < 2) return;
-
+        _tabMarks.Clear();
         for (int i = 0; i < _tabs.Count; i++)
         {
             int idx = i;
@@ -700,24 +700,24 @@ public sealed class FloatingWindow
             var label = new TextBlock
             {
                 Text = _tabs[i].Label,
-                FontSize = 17,
-                Margin = new Thickness(0, 0, 0, 7),
+                FontSize = 14,
+                Margin = new Thickness(16, 3, 16, 0),
+                VerticalAlignment = VerticalAlignment.Center,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                // §63: the tab strip is inside _tabRow, which stands on PaneFill.
-                Foreground = new SolidColorBrush(on ? PageTheme.PaneInk : PageTheme.PaneCaption),
+                Foreground = new SolidColorBrush(PageTheme.PaneInk),
             };
             var underline = new Border
             {
                 Height = 2,
-                CornerRadius = new CornerRadius(1),
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Background = new SolidColorBrush(PageTheme.PaneInk),
                 Visibility = on ? Visibility.Visible : Visibility.Collapsed,
             };
 
-            var art = new Grid();
+            var art = new Grid { Height = HeaderH };
             art.Children.Add(label);
             art.Children.Add(underline);
+            _tabMarks.Add((label, underline));
 
             // A BUTTON, not a bare Grid with a Tapped handler. The tab strip is
             // the only way to switch a floating window's page, and as a Grid it
@@ -729,14 +729,14 @@ public sealed class FloatingWindow
                 Content = art,
                 Background = new SolidColorBrush(Colors.Transparent),
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(2, 0, 2, 0),
+                Padding = new Thickness(0),
                 MinWidth = 0,
                 MinHeight = 0,
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = new CornerRadius(0),
             };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(cell, _tabs[i].Label);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(cell, "Tab_" + _tabs[i].Label);
-            cell.Click += (_, _) => ShowTab(idx);
+            cell.Click += (_, _) => { if (_active != idx) ShowTab(idx); };
             _tabStrip.Children.Add(cell);
         }
     }
@@ -761,6 +761,7 @@ public sealed class FloatingWindow
             _built[index] = content;
         }
         _pinned.Child = content is PinnedTab { Head: var head } ? head : null;
+        _foot.Child = content is PinnedTab { Foot: var foot } ? foot : null;
         _scroller.Content = content is PinnedTab { Body: var body } ? body : content;
         ContentRevision++;
 
@@ -806,39 +807,61 @@ public sealed class FloatingWindow
         // dragged comes back at the distance they dragged it to (§15.4e).
         ApplyGeometry();
         if (_scroller.Content == null) ShowTab(_active);
+        _closing = false;
+        _panel.IsHitTestVisible = true;
         _popup.IsOpen = true;
         SyncShadow();
         // The window is made visible OUTRIGHT and only then animated: a fade that
         // starts from Opacity 0 and whose storyboard silently fails to run leaves
         // an invisible window, which is indistinguishable from a broken feature.
+        Fade(0.35, 1, 160, () => { });
+    }
+
+    /// <summary>Fades the window and its shadow, then runs <paramref name="after"/>, also when the
+    /// fade could not run. Both are left at full strength, ready for the next time.</summary>
+    private void Fade(double from, double to, int ms, Action after)
+    {
+        void End() { _anim = null; _panel.Opacity = 1; _shadow.Opacity = 1; after(); }
+        try { _anim?.Stop(); } catch { }
         _panel.Opacity = 1;
         _shadow.Opacity = 1;
         try
         {
-            var fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
-            {
-                From = 0.35,
-                To = 1,
-                Duration = new Duration(TimeSpan.FromMilliseconds(160)),
-            };
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, _panel);
-            Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
             // held in a field: an unrooted storyboard can be collected mid-run
-            _anim = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
-            _anim.Children.Add(fade);
-            _anim.Completed += (_, _) => { _panel.Opacity = 1; _shadow.Opacity = _panel.Opacity; };
-            _anim.Begin();
+            var run = _anim = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+            foreach (var el in new UIElement[] { _panel, _shadow })
+            {
+                var fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation
+                {
+                    From = from,
+                    To = to,
+                    Duration = new Duration(TimeSpan.FromMilliseconds(ms)),
+                };
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, el);
+                Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
+                run.Children.Add(fade);
+            }
+            run.Completed += (_, _) => { if (ReferenceEquals(_anim, run)) End(); };
+            run.Begin();
         }
-        catch { _panel.Opacity = 1; _shadow.Opacity = 1; }
+        catch { End(); }
     }
 
     private Microsoft.UI.Xaml.Media.Animation.Storyboard? _anim;
 
+    /// <summary>Closed at once for everything that asks, and off the screen after a short fade
+    /// (S1, 1 Nov). The popup itself goes last, and Show can take it back before that.</summary>
     public void Hide()
     {
         if (!IsOpen) return;
-        _popup.IsOpen = false;
-        SyncShadow();
+        _closing = true;
+        _panel.IsHitTestVisible = false;
+        Fade(1, 0, 120, () =>
+        {
+            _popup.IsOpen = false;
+            _closing = false;
+            SyncShadow();
+        });
         Closed?.Invoke();
     }
 
@@ -897,7 +920,7 @@ public sealed class FloatingWindow
         // the reserved band (EdgeGap, TopBand) an untouched panel sits in, which
         // is a margin rather than a proportion and so stays absolute.
         (w, h) = ConstrainSize(_fracW is { } fw ? fw * hostW : _wantW,
-                               _fracH is { } fh ? fh * hostH : _wantH);
+                               _fracH is { } fh ? fh * hostH : Tall ? hostH : _wantH);
         double side = _fracSide is { } fs ? fs * hostW : EdgeGap;
         left = OpenOn == Side.Left ? side : hostW - w - side;
         top = _fracTop is { } ft ? ft * hostH : TopBand;

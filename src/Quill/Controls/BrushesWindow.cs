@@ -63,22 +63,25 @@ namespace Quill.Controls;
 public sealed class BrushesWindow
 {
     // ---- §4 geometry -----------------------------------------------------
-    private const double PreviewH = 205;   // §4 item 2: "~205 DIP tall"
+    // 76.5: every number here is Concepts' own, read from its window on 25 Dec 2026.
+    private const double PreviewH = 180;
     private const double PreviewMinH = 72; // 75: in a very low window the strip gives way to the brushes
-    private const double CheckSq = 8;      // §8's transparency checkerboard
+    private const double CheckSq = 10;     // §8's transparency checkerboard
     private const double BandH = 30;       // §4 items 3 and 6: the 30 DIP bands
     private const double CellMark = 40;    // §4 item 4: "silhouette ~40 DIP"
-    private const double CellW = 74;
-    private const double CellGap = 10;
-    private const double Pad = 18;         // the panel's own gutter; the strip is full-bleed
+    private const double Ring = 60;        // the circle round the brush in use
+    private const double CellW = 88;       // a brush every 100
+    private const double CellGap = 12;
+    private const double Pad = 20;         // the panel's own gutter; the strip is full-bleed
+    private const double CellPad = Pad - (CellW - Ring) / 2;   // so that the first circle stands on the gutter
 
     // §4's type, all of it through T() so §10.5 item 22's developer scale
     // reaches this panel as well as Settings.
-    private const double BandSize = 30;    // "My Brushes" / "Subscribed"
-    private const double GroupSize = 16;   // "Writing" / "Tools"
-    private const double CellNameSize = 13;
-    private const double PackNameSize = 17;
-    private const double PackDescSize = 14;
+    private const double BandSize = PanelFonts.Head;    // "My Brushes" / "Subscribed"
+    private const double GroupSize = PanelFonts.Text;   // "Writing" / "Tools"
+    private const double CellNameSize = PanelFonts.Small;
+    private const double PackNameSize = PanelFonts.Text;
+    private const double PackDescSize = PanelFonts.Text;
 
     /// <summary>Everything the panel needs from MainWindow. Deliberately the same
     /// shape as <see cref="PenBar.Host"/> and <see cref="ToolWheel.Host"/> so the
@@ -220,8 +223,9 @@ public sealed class BrushesWindow
         _surface = surface;
         _hostPanel = host;
 
-        _win = FloatingWindow.Attach(host, 432, 690);
+        _win = FloatingWindow.Attach(host, 444, 690);
         _win.Title = "Brushes";
+        _win.Tall = true;
         _win.OpenOn = FloatingWindow.Side.Right;
         // §4 is full-bleed: the preview strip spans the window and the two bands
         // run edge to edge, so the window's own gutter has to come off and each
@@ -431,9 +435,6 @@ public sealed class BrushesWindow
         {
             Height = _previewH,
             Child = _preview,
-            // A Border with a radius clips its child, which keeps the sample off
-            // the window's own rounded top corners.
-            CornerRadius = new CornerRadius(FloatingWindow.TopRadius, FloatingWindow.TopRadius, 0, 0),
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_previewHost, "Brush preview");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(_previewHost, "BrushPreview");
@@ -479,7 +480,7 @@ public sealed class BrushesWindow
         foreach (var g in PenGroups.All)
         {
             root.Children.Add(Group(Loc.T(g.Key)));
-            var grid = new CellGrid { Margin = new Thickness(Pad, 0, Pad, 0) };
+            var grid = new CellGrid { Margin = new Thickness(CellPad, 0, CellPad, 0) };
             foreach (var t in g.Pens) grid.Children.Add(BrushCell(t));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(grid, g.Key);
             root.Children.Add(grid);
@@ -487,7 +488,6 @@ public sealed class BrushesWindow
         if (_target == null) AddTools();
 
         root.Children.Add(Spacer(14));
-        root.Children.Add(Hairline());
 
         // 6. Subscribed
         root.Children.Add(Band("Subscribed"));
@@ -524,7 +524,7 @@ public sealed class BrushesWindow
         {
             double w = double.IsFinite(room.Width) ? room.Width : CellW * 4 + CellGap * 3;
             _cols = Math.Max(1, (int)((w + CellGap) / (CellW + CellGap)));
-            _cell = Math.Max(1, (w - CellGap * (_cols - 1)) / _cols);
+            _cell = CellW;   // every 100, so that a brush stands over the tool below it
             _row = 0;
             foreach (var c in Children)
             {
@@ -613,6 +613,7 @@ public sealed class BrushesWindow
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 3, 10, 4),
+            HorizontalAlignment = HorizontalAlignment.Right,   // in a head it stood on the words
         };
         b.Click += (_, _) => run();
         ToolTipService.SetToolTip(b, tip);
@@ -635,7 +636,7 @@ public sealed class BrushesWindow
     {
         try
         {
-            float w = (float)Math.Max(64, _previewHost.ActualWidth > 1 ? _previewHost.ActualWidth : 432);
+            float w = (float)Math.Max(64, _previewHost.ActualWidth > 1 ? _previewHost.ActualWidth : 442);
             float hgt = (float)_previewH;
             var dev = CanvasDevice.GetSharedDevice();
             float dpi = MarkDpi();
@@ -656,19 +657,20 @@ public sealed class BrushesWindow
         }
     }
 
-    /// <summary>§4's transparency checkerboard, in two steps off the panel's own
-    /// fill so it reads on a near-white plate and on a near-black one alike —
-    /// a fixed pair of greys would vanish into one of the two.</summary>
+    /// <summary>76.5: the board is white and light grey on every page, as Concepts has it, and the
+    /// sample on it is <see cref="SampleInk"/>: the strip shows the brush, not the pen's colour.</summary>
     private static void DrawCheckerboard(CanvasDrawingSession ds, float w, float h)
     {
-        var a = Mix(PanelFill, Ink, 0.05);
-        var b = Mix(PanelFill, Ink, 0.13);
+        var a = Colors.White;
+        var b = Color.FromArgb(255, 0xE2, 0xE2, 0xE2);
         ds.Clear(a);
         for (int row = 0; row * CheckSq < h; row++)
             for (int col = row % 2; col * CheckSq < w; col += 2)
                 ds.FillRectangle((float)(col * CheckSq), (float)(row * CheckSq),
                                  (float)CheckSq, (float)CheckSq, b);
     }
+
+    private const string SampleInk = "#16181A";
 
     /// <summary>The sample: one sweep across the strip with a pressure swell.
     ///
@@ -704,7 +706,7 @@ public sealed class BrushesWindow
             var st = new PenStroke
             {
                 Pen = pen.Pen,
-                Color = pen.Color,
+                Color = SampleInk,
                 Size = size,
                 Sens = pen.Sens,
                 Opacity = pen.Opacity >= 0.999f ? (float?)null : pen.Opacity,
@@ -712,15 +714,16 @@ public sealed class BrushesWindow
                 Rv = rv,
                 Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
             };
-            // An S-sweep: two gentle lobes, which is enough for a chisel nib to
-            // show its angle and for a tapering nib to show both ends of its taper.
+            // 76.5: a hand's line, not a wave: quick turns first and one long arch after them, which
+            // shows a nib's angle, its taper at both ends and what it does on a straight.
             float cy = h / 2;
-            const int N = 160;
+            const int N = 220;
             for (int i = 0; i <= N; i++)
             {
                 float t = i / (float)N;
                 float x = pad + t * (w - pad * 2);
-                float y = cy + (float)Math.Sin(t * Math.PI * 2) * amp;
+                double u = 1 - Math.Pow(1 - t, 2.1);
+                float y = cy - (float)Math.Sin(u * Math.PI * 5) * amp * (0.62f + 0.38f * t);
                 // 0.06 at both ends, full in the middle: a taper the eye can read.
                 float p = 0.06f + 0.94f * (float)Math.Sin(t * Math.PI);
                 st.Points.Add(new StrokePoint(x, y, p));
@@ -820,7 +823,7 @@ public sealed class BrushesWindow
         // holds" — the live tool is beside the point and testing ToolTag here
         // would light the wrong cell.
         bool on = _target != null ? pen?.Pen == type : _h.ToolTag() == "Pen" && pen?.Pen == type;
-        var mark = MarkFor(type, on ? Ink : PageTheme.WithAlpha(Ink, 0xC8));
+        var mark = MarkFor(type, Ink);
         var cell = Cell(mark, NameOf(type), on, () => ChooseBrush(type), fill: true);
         if (pen?.Pen == type) _currentCell = cell;
         ToolTipService.SetToolTip(cell, _target is { } t
@@ -1025,8 +1028,7 @@ public sealed class BrushesWindow
         // one id and the panel is not told which of the seven it is.
         bool on = _target == null && _h.ToolTag() == t.Tag &&
                   (t.Style == null || lib.LastEraserStyle == t.Style.Value);
-        var mark = Icons.Mark(t.Glyph, on ? Ink : PageTheme.WithAlpha(Ink, 0xC8),
-                              CellMark, stroked: t.Stroked, thickness: 1.9);
+        var mark = Icons.Mark(t.Glyph, Ink, 30, stroked: t.Stroked, thickness: 1.9);
         var cell = Cell(mark, t.Label, on, () =>
         {
             if (_target is { PickTool: { } put } tgt)
@@ -1092,9 +1094,9 @@ public sealed class BrushesWindow
         {
             Text = p.Desc,
             FontSize = T(PackDescSize),
-            Foreground = B(Muted),
+            Foreground = B(PageTheme.PaneCaption),
             TextWrapping = TextWrapping.Wrap,
-            LineHeight = T(PackDescSize) * 1.4,
+            LineHeight = T(PackDescSize) * 1.35,
             Margin = new Thickness(0, 3, 12, 0),
         });
         row.Children.Add(text);
@@ -1129,13 +1131,11 @@ public sealed class BrushesWindow
         return (id == null ? null : lib.Pens.FirstOrDefault(p => p.Id == id)) ?? lib.Pens.FirstOrDefault();
     }
 
-    /// <summary>§4 items 3 and 6: a 30 DIP bold band on SurfaceAlt. SurfaceAlt
-    /// carries the PAGE's hue, which is right here — the band is the one place §4
-    /// asks for a tinted plate rather than the panel's neutral fill.</summary>
+    /// <summary>76.5: a bold word on the panel itself. Concepts has no band behind it on a dark
+    /// page or a light one.</summary>
     private FrameworkElement Band(string title) => new Border
     {
-        Background = B(BandFill),
-        Padding = new Thickness(Pad, 10, Pad, 10),
+        Padding = new Thickness(Pad, 20, Pad, 4),
         MinHeight = BandH,
         Child = new TextBlock
         {
@@ -1153,48 +1153,40 @@ public sealed class BrushesWindow
         FontSize = T(GroupSize),
         FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
         Foreground = B(Ink),
-        Margin = new Thickness(Pad, 18, Pad, 8),
+        Margin = new Thickness(Pad, 16, Pad, 16),
     };
 
     private static StackPanel Strip() => new()
     {
         Orientation = Orientation.Horizontal,
         Spacing = CellGap,
-        Padding = new Thickness(Pad, 0, Pad, 0),
+        Padding = new Thickness(CellPad, 0, CellPad, 0),
     };
 
     private static FrameworkElement Inset(UIElement content) => new Border { Child = content };
 
-    /// <summary>One cell: the silhouette over its name. §4 gives no selected
-    /// state for a cell, so it takes the pen row's (§2): a 2 DIP OnSurface rule
-    /// under the mark, which reads without tinting the mark itself.</summary>
-    /// <param name="fill">True in the grid, which gives every cell its width; a strip's cells are all 74 DIP.</param>
+    /// <summary>One cell: the mark over its name, and a circle round the mark of the one in use (76.5).</summary>
+    /// <param name="fill">True in the grid, which gives every cell its width; a strip's cells are all 88 DIP.</param>
     private FrameworkElement Cell(FrameworkElement mark, string name, bool selected, Action tap, bool fill = false)
     {
         mark.HorizontalAlignment = HorizontalAlignment.Center;
+        mark.VerticalAlignment = VerticalAlignment.Center;
+        var disc = new Grid { Width = Ring, Height = Ring, HorizontalAlignment = HorizontalAlignment.Center };
+        if (selected) disc.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Stroke = B(Ink), StrokeThickness = 2 });
+        disc.Children.Add(mark);
 
         var stack = new StackPanel
         {
             Width = fill ? double.NaN : CellW,
             Background = B(Colors.Transparent),
         };
-        stack.Children.Add(mark);
-        stack.Children.Add(new Border
-        {
-            Height = 2,
-            Width = CellW - 16,
-            CornerRadius = new CornerRadius(1),
-            // The rule occupies its height either way, so selecting a cell does
-            // not shuffle every name in the row down by 2 DIP.
-            Background = B(selected ? Ink : Colors.Transparent),
-            Margin = new Thickness(0, 6, 0, 5),
-        });
+        stack.Children.Add(disc);
         stack.Children.Add(new TextBlock
         {
             Text = name,
             FontSize = T(CellNameSize),
-            FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-            Foreground = B(selected ? Ink : Muted),
+            Margin = new Thickness(0, 8, 0, 6),
+            Foreground = B(Ink),
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             HorizontalAlignment = HorizontalAlignment.Center,

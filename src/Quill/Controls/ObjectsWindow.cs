@@ -118,8 +118,12 @@ public sealed class ObjectsWindow
             }),
     };
 
-    private const double Tile = 62;
-    private const double Band = 86;
+    // 76.5: Concepts' numbers: a drawing 64 across every 100, on a band 110 high.
+    private const double Tile = 100;
+    private const double Art = 64;
+    private const double Band = 110;
+    private const double Pad = 20;
+    private static double T(double size) => PanelFonts.Size("Objects", size);
 
     private readonly Host _h;
     private readonly FloatingWindow _win;
@@ -130,22 +134,24 @@ public sealed class ObjectsWindow
     private ObjectsWindow(Panel host, Host h)
     {
         _h = h;
-        _win = FloatingWindow.Attach(host, 430, 620);
+        _win = FloatingWindow.Attach(host, 375, 620);
         _win.Title = "Objects";
+        _win.Tall = true;
+        _win.ContentPadding = new Thickness(0, 0, 0, 14);
         _win.OpenOn = FloatingWindow.Side.Left;
-        // §11.6 item 40: this panel's type is uniform and has no reference
-        // scale of its own to preserve, so the window scales its finished tree.
-        _win.FontPage = "Objects";
         _win.InfoRequested = () => _h.Status(
-            "Tap an object to drop it on the page. Star a pack to float it to the top; the check hides or shows it.");
-        _win.SetTabs(new (string, Func<FrameworkElement>)[]
-        {
-            ("Favorites", () => BuildLibrary(favouritesOnly: true)),
-            ("My Packs", () => BuildLibrary(favouritesOnly: false)),
-            ("Object Market", BuildMarket),
-            ("Pexels", BuildPexels),
-        });
+            "Tap an object to drop it on the page. Star a pack to add it to Favorites; the check folds it away. The packs are built in: you cannot make your own yet.");
+        _win.SetTabs(new (string, Func<FrameworkElement>)[] { ("Objects", BuildLibrary) });
     }
+
+    // =====================================================================
+    // 76.5: one list instead of four tabs. Its parts fold, as Concepts' do,
+    // and the words at the top show one part alone.
+    // =====================================================================
+    private static readonly string[] Parts = { "Favorites", "My Packs", "Object Market", "Pexels" };
+    private readonly HashSet<string> _open = new() { "Favorites", "My Packs" };
+    private string? _only;
+    private StackPanel _list = new();
 
     public bool IsOpen => _win.IsOpen;
     /// <summary>Its rectangle in canvas coordinates, for the panel solver.</summary>
@@ -159,47 +165,119 @@ public sealed class ObjectsWindow
     // =====================================================================
     // The library view
     // =====================================================================
-    private FrameworkElement BuildLibrary(bool favouritesOnly)
+    private FrameworkElement BuildLibrary()
     {
-        var lib = _h.Library();
-        var root = new StackPanel { Spacing = 0 };
-
+        var root = new StackPanel();
+        root.Children.Add(PartWords());
         root.Children.Add(SearchField());
-
-        var shown = Packs
-            .Where(p => !favouritesOnly || lib.FavoriteObjectPacks.Contains(p.Id))
-            .OrderByDescending(p => lib.FavoriteObjectPacks.Contains(p.Id))
-            .ToList();
-
-        if (shown.Count == 0)
-        {
-            root.Children.Add(Empty(
-                "No favourite packs yet",
-                "Tap the star beside a pack in My Packs and it will appear here, at the top of the library."));
-            return root;
-        }
-
-        bool anyHit = false;
-        foreach (var pack in shown)
-        {
-            var items = Match(pack);
-            if (items.Count == 0 && _query.Length > 0) continue;
-            anyHit = true;
-            root.Children.Add(PackRow(pack, items));
-        }
-
-        if (!anyHit)
-            root.Children.Add(Empty("Nothing matched",
-                $"No pack or object matches “{_query}”."));
-
-        if (!favouritesOnly)
-            root.Children.Add(ChromeUi.Caption(
-                "These are Quill's built-in packs. Making your own packs — grouping strokes you have drawn and " +
-                "saving them as reusable objects — needs the object model Quill does not have yet, so there is no " +
-                "New Pack button here rather than one that cannot finish."));
-
+        _list = new StackPanel();
+        root.Children.Add(_list);
+        FillList();
         return root;
     }
+
+    /// <summary>The list alone: a search types into a box that stays where it is, so it keeps the keyboard.</summary>
+    private void FillList()
+    {
+        using var scope = ChromeUi.PaneInk();
+        _list.Children.Clear();
+        if (_query.Length > 0)
+        {
+            var hits = Packs.Select(p => (Pack: p, Items: Match(p))).Where(x => x.Items.Count > 0).ToList();
+            foreach (var (pack, items) in hits) _list.Children.Add(PackRow(pack, items, always: true));
+            if (hits.Count == 0) _list.Children.Add(Empty($"Nothing matches “{_query}”."));
+            return;
+        }
+        foreach (var part in Parts)
+        {
+            if (_only != null && _only != part) continue;
+            bool open = _only != null || _open.Contains(part);
+            _list.Children.Add(PartHead(part, open));
+            if (open) FillPart(part);
+        }
+    }
+
+    private void FillPart(string part)
+    {
+        var lib = _h.Library();
+        switch (part)
+        {
+            case "Favorites":
+                var fav = Packs.Where(p => lib.FavoriteObjectPacks.Contains(p.Id)).ToList();
+                foreach (var p in fav) _list.Children.Add(PackRow(p, p.Items.ToList()));
+                if (fav.Count == 0) _list.Children.Add(Empty("Tap the star beside a pack and it appears here."));
+                break;
+            case "My Packs":
+                foreach (var p in Packs) _list.Children.Add(PackRow(p, p.Items.ToList()));
+                break;
+            case "Object Market":
+                _list.Children.Add(Empty("Quill has no market: there are no packs to buy or download."));
+                break;
+            default:
+                _list.Children.Add(Empty("Quill cannot search Pexels: it never goes online for pictures. Import places a picture you already have."));
+                break;
+        }
+    }
+
+    /// <summary>One part's heading, 24 DIP bold, with the arrow that folds it.</summary>
+    private FrameworkElement PartHead(string part, bool open)
+    {
+        var row = new Grid { Height = 48, Padding = new Thickness(Pad, 0, Pad, 0) };
+        row.Children.Add(new TextBlock
+        {
+            Text = part,
+            FontSize = T(PanelFonts.Head),
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = new SolidColorBrush(ChromeUi.Ink),
+        });
+        var arrow = Icons.Mark(open ? Icons.ChevronDown : ChevronRight, ChromeUi.Ink, 22, stroked: true, thickness: 2);
+        arrow.HorizontalAlignment = HorizontalAlignment.Right;
+        arrow.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(arrow);
+        var b = StripScroll.Bare(row, part + (open ? ", open" : ", folded"), () =>
+        {
+            if (_only != null) _only = null;
+            else if (!_open.Remove(part)) _open.Add(part);
+            Refresh();
+        });
+        b.HorizontalAlignment = HorizontalAlignment.Stretch;
+        b.CornerRadius = new CornerRadius(0);
+        b.Margin = new Thickness(0, 4, 0, 0);
+        return b;
+    }
+
+    /// <summary>The words above the search: one part alone, and all of them again with a second press.</summary>
+    private FrameworkElement PartWords()
+    {
+        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Padding = new Thickness(Pad, 0, Pad, 0) };
+        foreach (var part in Parts)
+        {
+            string p = part;
+            bool on = _only == p;
+            var t = new TextBlock
+            {
+                Text = p,
+                FontSize = T(PanelFonts.Text),
+                Foreground = new SolidColorBrush(on ? ChromeUi.Ink : ChromeUi.Dim),
+                FontWeight = on ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            };
+            var b = StripScroll.Bare(new Border
+            {
+                Child = t,
+                Padding = new Thickness(8, 7, 8, 8),
+                CornerRadius = new CornerRadius(4),
+                Background = new SolidColorBrush(ChromeUi.Wash(on ? (byte)0x30 : (byte)0x1A)),
+            }, on ? p + ", shown alone" : p, () => { _only = on ? null : p; Refresh(); });
+            b.CornerRadius = new CornerRadius(4);
+            strip.Children.Add(b);
+        }
+        var row = StripScroll.Horizontal(strip);
+        row.Margin = new Thickness(0, 16, 0, 10);
+        return row;
+    }
+
+    private const string ChevronRight = "M9 5.5 L15.5 12 L9 18.5";
 
     private List<Obj> Match(Pack p)
     {
@@ -214,39 +292,42 @@ public sealed class ObjectsWindow
     {
         var box = new TextBox
         {
-            PlaceholderText = "Search packs and objects…",
+            PlaceholderText = "Search",
             Text = _query,
-            Margin = new Thickness(0, 2, 0, 10),
+            FontSize = T(PanelFonts.Text),
+            CornerRadius = new CornerRadius(3),
+            Margin = new Thickness(Pad, 0, Pad, 4),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        box.TextChanged += (_, _) => { _query = box.Text.Trim(); Refresh(); };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "Search packs and objects");
+        box.TextChanged += (_, _) =>
+        {
+            if (_query == box.Text.Trim()) return;
+            _query = box.Text.Trim();
+            FillList();
+        };
         return box;
     }
 
     /// <summary>One CATEGORY: the title with its star and check on the right,
     /// then the objects on a tinted band beneath it.</summary>
-    private FrameworkElement PackRow(Pack pack, List<Obj> items)
+    /// <param name="always">A search shows what it found, also from a pack that is folded away.</param>
+    private FrameworkElement PackRow(Pack pack, List<Obj> items, bool always = false)
     {
         var lib = _h.Library();
         bool fav = lib.FavoriteObjectPacks.Contains(pack.Id);
-        bool shown = !lib.HiddenObjectPacks.Contains(pack.Id);
+        bool shown = always || !lib.HiddenObjectPacks.Contains(pack.Id);
 
-        var head = new Grid { Padding = new Thickness(0, 4, 0, 4) };
-        var title = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Left };
-        title.Children.Add(new TextBlock
+        var head = new Grid { Height = 40, Background = new SolidColorBrush(Colors.Transparent) };
+        head.Children.Add(new TextBlock
         {
             Text = pack.Name,
-            FontSize = 14.5,
+            FontSize = T(PanelFonts.Text),
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
             Foreground = new SolidColorBrush(ChromeUi.Ink),
         });
-        title.Children.Add(new TextBlock
-        {
-            Text = pack.Items.Length == 1 ? "1 object" : $"{pack.Items.Length} objects",
-            FontSize = 11,
-            Foreground = new SolidColorBrush(ChromeUi.Dim),
-        });
-        head.Children.Add(title);
+        ToolTipService.SetToolTip(head, pack.Desc);
 
         var marks = ChromeUi.Row(2);
         marks.HorizontalAlignment = HorizontalAlignment.Right;
@@ -260,8 +341,8 @@ public sealed class ObjectsWindow
                 _h.Save();
                 Refresh();
             }));
-        marks.Children.Add(MarkButton(CheckGeometry, shown,
-            shown ? "Installed and shown — tap to collapse this pack" : "Hidden — tap to show it again",
+        if (!always) marks.Children.Add(MarkButton(CheckGeometry, shown,
+            shown ? "Shown: tap to fold this pack away" : "Folded away: tap to show it",
             () =>
             {
                 if (shown) lib.HiddenObjectPacks.Add(pack.Id);
@@ -271,17 +352,16 @@ public sealed class ObjectsWindow
             }));
         head.Children.Add(marks);
 
-        var box = new StackPanel { Spacing = 0, Margin = new Thickness(0, 2, 0, 10) };
+        var box = new StackPanel { Margin = new Thickness(Pad, 0, Pad, shown ? 12 : 0) };
         box.Children.Add(head);
-        box.Children.Add(ChromeUi.Caption(pack.Desc));
 
         if (!shown) return box;
 
         // The tinted band the strip sits on: a hair of contrast against the
         // window's own plate, never a card.
         var band = BandFor(_h.ActivePen?.Invoke());
-        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Padding = new Thickness(6, 6, 6, 6) };
-        foreach (var o in items) strip.Children.Add(ObjectTile(o, band));
+        var strip = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var o in items) strip.Children.Add(ObjectTile(o));
 
         // §10.5 item 24 — "the Objects library glitches when scrolled sideways".
         // Two causes, both in this one construction: a bare ScrollViewer nested
@@ -290,7 +370,7 @@ public sealed class ObjectsWindow
         // not clip the scroller inside it so tiles bled over the rounded corners.
         var scroller = StripScroll.Horizontal(strip);
         scroller.Height = Band;
-        scroller.CornerRadius = new CornerRadius(10);
+        scroller.CornerRadius = new CornerRadius(3);
 
         // 11.20 item 16 follow-on. The tiles are drawn in the PEN's colour now,
         // so the band they sit on cannot be a fixed wash any more: a near-black
@@ -306,10 +386,9 @@ public sealed class ObjectsWindow
         // its exact colour. Section 4 does the same job with a checkerboard.
         box.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(band),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(ChromeUi.Hairline),
+            CornerRadius = new CornerRadius(3),
+            // 76.5: no outline. A band of the panel's own colour gets a breath of the ink instead.
+            Background = new SolidColorBrush(band.Equals(PageTheme.PaneFill) ? PageTheme.Over(PageTheme.PaneWash(0x10), band) : band),
             Child = scroller,
         });
         return box;
@@ -343,35 +422,27 @@ public sealed class ObjectsWindow
         return (hi + 0.05) / (lo + 0.05);
     }
 
-    /// <summary>One object: its own geometry drawn at tile size, its name under
-    /// it, and a tap that places it.</summary>
-    private FrameworkElement ObjectTile(Obj o, Color band)
+    /// <summary>One object: its own geometry drawn at tile size, and a tap that places it. Its name
+    /// is what the pointer and a screen reader get: Concepts writes none under the drawing (76.5).</summary>
+    private FrameworkElement ObjectTile(Obj o)
     {
         var art = Preview(o, _h.ActivePen?.Invoke());
-        var cell = new Grid
+        var stack = new Grid
         {
             Width = Tile,
-            Height = Tile - 12,
+            Height = Band,
             Background = new SolidColorBrush(Colors.Transparent),
         };
-        if (art != null) cell.Children.Add(art);
-
-        var stack = new StackPanel
-        {
-            Width = Tile,
-            Background = new SolidColorBrush(Colors.Transparent),
-        };
-        stack.Children.Add(cell);
-        var tileInk = PageTheme.LegibleOn(PagePlate.PanelInk(band), PageTheme.TextFloor, band);
-        stack.Children.Add(new TextBlock
-        {
-            Text = o.Name,
-            FontSize = 9.5,
-            TextAlignment = TextAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = new SolidColorBrush(tileInk),
-        });
-        ToolTipService.SetToolTip(stack, "Place a " + o.Name.ToLowerInvariant() + " on the page");
+        if (art != null)
+            stack.Children.Add(new Viewbox
+            {
+                Width = Art,
+                Height = Art,
+                Child = new Grid { Width = 40, Height = 40, Children = { art } },
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        ToolTipService.SetToolTip(stack, o.Name);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(stack, o.Name);
         // Slop-guarded, not Tapped: a slow sideways drag over the band used to
         // end in a Tapped on whichever tile the pointer came to rest on, so
@@ -398,46 +469,12 @@ public sealed class ObjectsWindow
         return stack;
     }
 
-    // =====================================================================
-    // The two surfaces with nothing behind them. Built, and honest.
-    // =====================================================================
-    private FrameworkElement BuildMarket()
+    private static FrameworkElement Empty(string words)
     {
-        var root = new StackPanel { Spacing = 0 };
-        root.Children.Add(SearchField());
-        root.Children.Add(Empty(
-            "The Object Market is not available",
-            "Concepts sells object packs here. Quill has no pack format, no store account and no purchase path, " +
-            "so there is nothing to list — and a grid of greyed-out packs you could never buy would be a " +
-            "storefront that does not exist. The tab is here because the library's shape is fixed by the design."));
-        return root;
-    }
-
-    private FrameworkElement BuildPexels()
-    {
-        var root = new StackPanel { Spacing = 0 };
-        root.Children.Add(SearchField());
-        root.Children.Add(Empty(
-            "Pexels search is not available",
-            "This tab searches Pexels' stock photography in Concepts. Quill makes no network calls at all — it has " +
-            "no HTTP client, no API key and no image-licensing path — so this searches nothing. Use Import ▸ From " +
-            "file to place a picture you already have."));
-        return root;
-    }
-
-    private static FrameworkElement Empty(string title, string body)
-    {
-        var box = new StackPanel { Spacing = 4, Margin = new Thickness(0, 24, 0, 0) };
-        box.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontSize = 14,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(ChromeUi.Ink),
-        });
-        box.Children.Add(ChromeUi.Caption(body));
-        return box;
+        var t = ChromeUi.Caption(words);
+        t.FontSize = T(PanelFonts.Text);
+        t.Margin = new Thickness(Pad, 2, Pad, 14);
+        return t;
     }
 
     // =====================================================================
@@ -445,16 +482,15 @@ public sealed class ObjectsWindow
     // =====================================================================
     private const string StarGeometry =
         "M12 2.4 L14.9 9.1 L22.1 9.7 L16.6 14.4 L18.3 21.5 L12 17.7 L5.7 21.5 L7.4 14.4 L1.9 9.7 L9.1 9.1 Z";
-    private const string CheckGeometry =
-        "M12 1.8 A10.2 10.2 0 1 1 11.99 1.8 Z M17.1 8.1 L15.6 6.7 L10.4 12.6 L8.2 10.4 L6.8 11.9 L10.5 15.6 Z";
+    private const string CheckGeometry = "M4 12.8 L9.6 18.2 L20.4 6.2";
 
-    /// <summary>A star or a check, filled when the state is on and a thin
-    /// outline when it is off, so the row reads at a glance.</summary>
+    /// <summary>A star, filled when the pack is a favourite, or a check, bright when the pack is
+    /// shown; a thin mark when not, so the row reads at a glance.</summary>
     private static Button MarkButton(string geometry, bool on, string tip, Action click)
     {
-        var art = on
-            ? Icons.Filled(geometry, ChromeUi.Accent, 17)
-            : Icons.Stroked(geometry, PageTheme.PaneMuted, 17, 1.3);
+        var art = !on ? Icons.Stroked(geometry, PageTheme.PaneMuted, 17, 1.3)
+            : geometry == CheckGeometry ? Icons.Stroked(geometry, ChromeUi.Ink, 17, 2.2)
+            : Icons.Filled(geometry, ChromeUi.Ink, 17);
         var b = new Button
         {
             Content = art,
@@ -630,7 +666,7 @@ public sealed class ObjectsWindow
 
         // The pen's real shape weight, brought into the tile's 40 DIP box.
         double w = PenStyle.Width(pen.Pen, Math.Max(1f, pen.Size)) / 2.6;
-        w = Math.Clamp(w, 1.0, 7.0);
+        w = Math.Clamp(w, 1.0, 7.0) * 40 / Art;   // the tile is shown larger than the 40 DIP box (76.5)
 
         return (new SolidColorBrush(c), w, PenStyle.FlatCaps(pen.Pen));
     }

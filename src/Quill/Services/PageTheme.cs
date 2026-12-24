@@ -284,7 +284,11 @@ public static class PageTheme
     /// <summary>§59.27/§63: a link on a pane - <see cref="Accent"/> held to
     /// <see cref="TextFloor"/> on <see cref="PaneFill"/> at rest and under
     /// pointer-over hover.</summary>
-    public static Color PaneLink => LegibleOn(Accent, TextFloor, PaneFill, HoverOver(PaneFill, PaneInk));
+    public static Color PaneLink => LegibleOn(LinkBlue, TextFloor, PaneFill, HoverOver(PaneFill, PaneInk));
+
+    /// <summary>76.5: links are Concepts' light blue, held to the same floor. The accent was the
+    /// owner's 39,0,255, which on a black page had to be bent far before it could be read.</summary>
+    public static readonly Color LinkBlue = Color.FromArgb(255, 0x38, 0x9C, 0xCE);
 
     /// <summary>§59.27/§63: thin outline and hairlines on a pane - keeps a
     /// visible edge even when an OLED black pane sits on an OLED black page.</summary>

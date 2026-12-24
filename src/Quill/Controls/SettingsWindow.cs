@@ -165,38 +165,37 @@ public sealed class SettingsWindow
     // =======================================================================
     // Geometry, straight off CONCEPTS-REF-2026-08-07 §3 / §9
     // =======================================================================
-    private const double SwatchD = 69;    // background + grid circles (§3.1)
+    // 76.5: circles, spacing and type are Concepts' own, read from its window on 25 Dec 2026:
+    // 70 DIP circles every 82, and 24, 14 and 12 DIP type at the panel's own scale.
+    private const double SwatchD = 70;    // background + grid circles (§3.1)
     private const double PresetD = 86;    // §12.2's preset circles
     private const double PreviewH = 300;  // §12.1's live preview strip
     private const double BackH = 46;      // §12.1's Back pill
     private const double TitleSize = 34;  // §12.1 item 4's page heading
-    private const double UnitD = 80;      // unit + Wheel|Bar circles (§3.1, §9.8)
+    private const double UnitD = SwatchD; // unit + Wheel|Bar circles (§3.1, §9.8)
     // 3.1: circles "28 DIP apart". The caption's Width is d + 2*CapPad but its
     // margin is -CapPad either side, so the two cancel and a cell measures
     // exactly d wide - which makes the strip's Spacing the gap itself, with
     // no bleed to subtract. It was 22, which measured 22.
-    private const double CellGap = 28;
+    private const double CellGap = 12;
     private const double CapPad = 6;      // caption bleed either side of a circle
 
     // §3.1's type scale. Every one of these goes through T() before it reaches a
     // TextBlock: §10.5 item 22 says the panel's font is too big, and what §3.1
     // actually pins is the RATIO between a heading, a sub-heading and a caption —
     // so one factor moves the whole scale and the reference's proportions survive.
-    private const double HeadSize = 30;   // collapsible section heading (§3.1)
-    private const double SubHeadSize = 17;
-    private const double CaptionSize = 15;
-    private const double SwatchCapSize = 13;
-    private const double SubTabSize = 18;
-    private const double BodySize = 15;   // labels, toggle rows, links, fields
+    private const double HeadSize = PanelFonts.Head;   // collapsible section heading (§3.1)
+    private const double SubHeadSize = PanelFonts.Text;
+    private const double CaptionSize = PanelFonts.Text;
+    private const double SwatchCapSize = PanelFonts.Small;
+    private const double SubTabSize = 18.8;
+    private const double BodySize = PanelFonts.Text;   // labels, toggle rows, links, fields
 
     /// <summary>Which page's type scale is in force. Set by the tab builders, so
     /// the developer override in §10.5 item 22 can be per page.</summary>
     private string _page = "Workspace";
 
     private double T(double dip) => Math.Round(dip * PanelFonts.ScaleFor(_h.Library(), _page), 1);
-
-    private const double TogW = 53, TogH = 35, TogKnob = 27;   // §3.2
-    private static readonly Color ToggleOnColor = Color.FromArgb(0xFF, 0x78, 0xA1, 0x9C);
 
     // ---- theme shorthands. Never a hardcoded grey. ------------------------
     //
@@ -355,16 +354,13 @@ public sealed class SettingsWindow
     /// the text column's left/right inset is a multiple of this, so the heading,
     /// the caption, the slider and the value box cannot drift apart - they all
     /// move together or none of them does.</summary>
-    private const double MarginScale = 0.7;
+    /// <para>76.5: 20 DIP, Concepts' own, all of it in the tab body: the scroller has none at
+    /// the sides, so the strips reach the panel's edge by themselves.</para>
+    private static readonly Thickness ContentInset = new(0, 0, 0, 14);
 
-    /// <summary>The window scroller's own inset. Vertical is untouched: §13.3
-    /// asks for the PAGE margins, which is the left and the right.</summary>
-    private static readonly Thickness ContentInset = new(14 * MarginScale, 10, 10 * MarginScale, 14);
-
-    /// <summary>The tab body's own left/right padding, inside the scroller's.
-    /// The two together are the whole distance from the panel's edge to the text,
-    /// which is what §13.3's strips have to reach back across.</summary>
-    private const double BodyPadX = 20 * MarginScale;
+    /// <summary>The tab body's own left/right padding: the whole distance from the panel's
+    /// edge to the text, which is what §13.3's strips have to reach back across.</summary>
+    private const double BodyPadX = 20;
 
     public static SettingsWindow Attach(Panel host, Host h) => new(host, h);
 
@@ -372,10 +368,10 @@ public sealed class SettingsWindow
     {
         _h = h;
         _root = host;
-        // Wide enough for the legacy panel the Interaction tab still hosts (it
-        // builds itself at 480 DIP), and tall like the reference.
-        _win = FloatingWindow.Attach(host, 516, 724);
+        // 76.5: Concepts' width, down to the bottom of the page (S2, 1 Nov).
+        _win = FloatingWindow.Attach(host, 375, 724);
         _win.Title = "Settings";
+        _win.Tall = true;
         // §13.3's margin. Applied HERE and not only on the way out of the grid
         // editor page, which is the only place it used to be set - so the panel
         // ran on FloatingWindow's own default for its whole life and the
@@ -384,16 +380,11 @@ public sealed class SettingsWindow
         _win.InfoRequested = () => _h.Status(
             "Workspace is the page: its paper, its grid, its artboard and the units everything is measured in. Interaction is the keyboard, the pen and what a finger does.");
         _win.Closed = () => DockChanged?.Invoke();
-        // §11.11: four tabs, decided by the user. Workspace is judged correct as
-        // built; Interaction was "messy" and is split three ways — what a finger
-        // and a mouse do stays here, multi-touch gestures get their own tab, and
-        // everything about the pen gets a third.
+        // S2 (1 Nov): two tabs. What was on Gestures and Stylus is part of Interaction again.
         _win.SetTabs(new (string, Func<FrameworkElement>)[]
         {
             ("Workspace", BuildWorkspace),
             ("Interaction", BuildInteraction),
-            ("Gestures", BuildGestureTab),
-            ("Stylus", BuildStylus),
         });
 
         // The two things that can repaint this panel from outside it. The ground
@@ -612,35 +603,75 @@ public sealed class SettingsWindow
     {
         var box = new StackPanel();
 
-        box.Children.Add(SubHead("Background"));
+        var ground = new Grid();
+        ground.Children.Add(SubHead("Background"));
+        // Concepts' link beside the heading, while the page is on its custom colour
+        if (PaperTextures.CustomApplied(_h.Library(), _h.Page()))
+        {
+            HyperlinkButton edit = null!;
+            edit = HeadLink("Edit Color", () => EditCustomColor(edit));
+            ground.Children.Add(edit);
+        }
+        box.Children.Add(ground);
         box.Children.Add(Caption("Standard paper or custom background color?"));
         box.Children.Add(BuildPaperRow());
 
         // ---- Grid Type, with the Edit Grid link on the same line ----------
-        var head = new Grid { Margin = new Thickness(0, 22, 0, 0) };
+        var head = new Grid { Margin = new Thickness(0, 26, 0, 0) };
         head.Children.Add(SubHead("Grid Type"));
-        var editGrid = new HyperlinkButton
-        {
-            Content = new TextBlock { Text = "Edit Grid", FontSize = T(BodySize), Foreground = B(Accent) },
-            Padding = new Thickness(0),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        head.Children.Add(editGrid);
-        box.Children.Add(head);
-        box.Children.Add(Caption("You can quickly toggle the grid in the Precision or Layers menus."));
-        box.Children.Add(BuildGridRow());
-
         // §12.1: Edit Grid opens the EDITOR PAGE for whichever grid the page is
         // on. It used to reveal an inline block of three sliders; §12 replaces
         // that entirely, so there is nothing left here to toggle.
-        editGrid.Click += (_, _) =>
+        head.Children.Add(HeadLink("Edit Grid", () =>
         {
             if (GridSpec.KindOf(_h.Page()) is GridKind k) OpenGridPage(k);
             else _h.Status("Pick a grid first — there is nothing to edit on a page with no grid.");
-        };
-
+        }));
+        box.Children.Add(head);
+        box.Children.Add(Caption("You can quickly toggle the grid in the Precision or Layers menus."));
+        box.Children.Add(BuildGridRow());
         return box;
+    }
+
+    /// <summary>A light blue link at the right end of a sub-heading's line.</summary>
+    private HyperlinkButton HeadLink(string text, Action tap)
+    {
+        var link = new HyperlinkButton
+        {
+            Content = new TextBlock { Text = text, FontSize = T(BodySize), Foreground = B(PageTheme.PaneLink) },
+            Padding = new Thickness(4, 2, 4, 2),
+            Margin = new Thickness(0, 8, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        link.Click += (_, _) => tap();
+        return link;
+    }
+
+    /// <summary>The page's own colour in the wheel, from the swatch's second press or its link.</summary>
+    private void EditCustomColor(FrameworkElement anchor)
+    {
+        var lib = _h.Library();
+        // Guarded because the host resolves the anchor with
+        // TransformToVisual(RootGrid) and THIS cell lives in a Popup, which
+        // is a sibling of RootGrid rather than a descendant. The transform
+        // does resolve through the shared XamlRoot, but an unparented or
+        // not-yet-arranged anchor throws - and an exception out of a Tapped
+        // handler is not caught by anything above it, so it would take the
+        // window down rather than just failing to open a picker.
+        try
+        {
+            _h.PickColor(anchor, PaperTextures.CustomSeed(lib, _h.Page()), c =>
+            {
+                PaperTextures.RememberCustom(lib, c);
+                GroundAction(() =>
+                {
+                    _h.SetPaper(null, ColorUtil.ToHex(c));
+                    _h.Save();
+                });
+            });
+        }
+        catch { _h.StatusProblem("The colour picker could not be opened here."); }
     }
 
     /// <summary>§14.2: <b>Custom Color goes FIRST</b>, then the nine reference
@@ -721,28 +752,8 @@ public sealed class SettingsWindow
                 return;
             }
             // SECOND press (or a colour never set): edit it.
-            //
-            // Guarded because the host resolves the anchor with
-            // TransformToVisual(RootGrid) and THIS cell lives in a Popup, which
-            // is a sibling of RootGrid rather than a descendant. The transform
-            // does resolve through the shared XamlRoot, but an unparented or
-            // not-yet-arranged anchor throws - and an exception out of a Tapped
-            // handler is not caught by anything above it, so it would take the
-            // window down rather than just failing to open a picker.
-            try
-            {
-                _h.PickColor(cell, PaperTextures.CustomSeed(lib, page), c =>
-                {
-                    PaperTextures.RememberCustom(lib, c);
-                    GroundAction(() =>
-                    {
-                        _h.SetPaper(null, ColorUtil.ToHex(c));
-                        _h.Save();
-                    });
-                });
-            }
-            catch { _h.StatusProblem("The colour picker could not be opened here."); }
-        }, fill: stored is { } sc ? B(sc) : null);
+            EditCustomColor(cell);
+        }, fill: stored is { } sc ? B(sc) : B(Colors.Transparent));
 
         ToolTipService.SetToolTip(cell, stored == null
             ? "Pick a custom page colour."
@@ -1444,8 +1455,8 @@ public sealed class SettingsWindow
             CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
             TextAlignment = TextAlignment.Right,
-            Padding = new Thickness(12, 0, 12, 0),
-            VerticalContentAlignment = VerticalAlignment.Center,
+            // a TextBox ignores VerticalContentAlignment, so the padding centres the figure
+            Padding = new Thickness(12, Math.Max(0, (34 - T(BodySize) * 1.33) / 2), 12, 0),
             HorizontalAlignment = HorizontalAlignment.Right,
         };
         var fill = B(FieldFill);
@@ -1863,7 +1874,7 @@ public sealed class SettingsWindow
         var readout = Caption(resolved && !infinite
             ? $"{FormatMeasure(FromWorld(rw, unit, upi), unit)}  ×  {FormatMeasure(FromWorld(rh, unit, upi), unit)}"
             : "Infinite canvas — no page boundary.");
-        readout.Margin = new Thickness(0, 8, 0, 0);
+        readout.Margin = new Thickness(0, 8, 0, 10);
         box.Children.Add(readout);
 
         void Commit()
@@ -1930,10 +1941,10 @@ public sealed class SettingsWindow
 
     private TextBox DimBox(double? value) => new()
     {
-        Width = 100,
+        Width = 90,
         Height = 36,
         FontSize = T(BodySize),
-        CornerRadius = new CornerRadius(10),
+        CornerRadius = new CornerRadius(3),
         TextAlignment = TextAlignment.Center,
         VerticalContentAlignment = VerticalAlignment.Center,
         Text = value is double v ? (Math.Abs(v - Math.Round(v)) < 0.05 ? Math.Round(v).ToString("0") : v.ToString("0.##")) : "∞",
@@ -2010,7 +2021,7 @@ public sealed class SettingsWindow
         box.Children.Add(Caption("Any units displayed or entered on canvas will be converted to this system."));
 
         // ---- Digital | Metric | Imperial sub-tabs -------------------------
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24, Margin = new Thickness(0, 6, 0, 4) };
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 20, Margin = new Thickness(4, 2, 0, 12) };
         var unitHost = new Border();          // rebuilt in place, so the tab does not scroll away
         string active = ActiveSystem();
 
@@ -2022,13 +2033,13 @@ public sealed class SettingsWindow
             {
                 Text = sys,
                 FontSize = T(SubTabSize),
-                FontWeight = on ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = B(on ? Ink : OffInk),
-                Margin = new Thickness(0, 0, 0, 5),
+                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                Foreground = B(Ink),
+                Margin = new Thickness(4, 0, 4, 5),
             };
             var rule = new Border
             {
-                Height = 2,
+                Height = 3,
                 Background = B(Ink),
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Visibility = on ? Visibility.Visible : Visibility.Collapsed,
@@ -2265,6 +2276,7 @@ public sealed class SettingsWindow
             var reset = (Button)Chip("Reset to 100%", false, () => slider.Value = 100);
             reset.IsEnabled = dialActive;
             reset.HorizontalAlignment = HorizontalAlignment.Left;
+            reset.Background = B(PanelAlt);   // a button, not a word in a row of them
             reset.Margin = new Thickness(0, 6, 0, 0);
             box.Children.Add(reset);
         }
@@ -2621,8 +2633,8 @@ public sealed class SettingsWindow
     {
         var link = new HyperlinkButton
         {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 22, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(-6, 22, 0, 0),
             Padding = new Thickness(6, 4, 6, 4),
         };
         var text = new TextBlock
@@ -2663,10 +2675,15 @@ public sealed class SettingsWindow
         // §59.3: a warning about a one-way door is read, not skimmed, so it is
         // held to the TEXT floor (4.5:1) rather than to OnPanelMuted's 3.63:1.
         caption.Foreground = B(PageTheme.PaneCaption);
-        caption.TextAlignment = TextAlignment.Center;
-        caption.HorizontalAlignment = HorizontalAlignment.Center;
 
-        var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        // Concepts' one line across the whole window, over the link
+        var col = new StackPanel
+        {
+            BorderBrush = B(Line),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Margin = new Thickness(-BodyPadX, 20, -BodyPadX, 0),
+            Padding = new Thickness(BodyPadX, 0, BodyPadX, 0),
+        };
         col.Children.Add(link);
         col.Children.Add(caption);
         return col;
@@ -2732,11 +2749,20 @@ public sealed class SettingsWindow
     private FrameworkElement BuildInteraction()
     {
         _page = "Interaction";
+        // S2 (1 Nov): one tab for all of it, in Concepts' order: what a finger does, then the
+        // pen, then the keyboard and the mouse, which Concepts does not have here.
         var stack = new StackPanel();
-        stack.Children.Add(Section("Keyboard & Mouse", true, BuildKeyboard));
         stack.Children.Add(Section("Touch Input", true, BuildTouch));
+        stack.Children.Add(Section("Tap & Hold", false, BuildTapHold));
+        stack.Children.Add(Section("Draw & Hold", true, BuildDrawHold));
+        stack.Children.Add(Section("Multi-finger taps", false, BuildGestures));
+        stack.Children.Add(Section("Stylus", true, BuildStylusPrefs));
+        stack.Children.Add(Section("Pressure Response", false, BuildPressure));
+        stack.Children.Add(Section("Eraser Action", false, BuildEraserAction));
+        stack.Children.Add(Section("Side Button", false, BuildSideButton));
+        stack.Children.Add(Section("Keyboard & Mouse", true, BuildKeyboard));
         // Quill's own settings — storage, language, AI, accent, key rebinds — have
-        // no home among §11.11's four headings, so they stay at the foot of this
+        // no home among those headings, so they stay at the foot of this
         // tab where the "Edit shortcuts" link already points at them.
         stack.Children.Add(Section("All Quill Settings", false, BuildLegacy));
         return Body(stack);
@@ -2745,20 +2771,6 @@ public sealed class SettingsWindow
     // =======================================================================
     // GESTURES  (§11.11)
     // =======================================================================
-    /// <summary>§11.11 gives this tab "Tap &amp; Hold, Draw &amp; Hold, and the
-    /// Two / Three / Four Finger Tap rows". Everything Quill can actually
-    /// dispatch is live; everything it cannot is shown, switched off, and says
-    /// why — the same rule the rest of this panel applies, and the reason there
-    /// is no invented default anywhere in here.</summary>
-    private FrameworkElement BuildGestureTab()
-    {
-        _page = "Gestures";
-        var stack = new StackPanel();
-        stack.Children.Add(Section("Draw & Hold", true, BuildDrawHold));
-        stack.Children.Add(Section("Tap & Hold", false, BuildTapHold));
-        stack.Children.Add(Section("Multi-finger taps", true, BuildGestures));
-        return Body(stack);
-    }
 
     /// <summary>Draw &amp; Hold. Shape recognition is REAL — hold still at the end
     /// of a stroke and InkSurface snaps it to a clean shape — so this is a live
@@ -2823,17 +2835,6 @@ public sealed class SettingsWindow
     // =======================================================================
     // STYLUS  (§11.11)
     // =======================================================================
-    private FrameworkElement BuildStylus()
-    {
-        _page = "Stylus";
-        var stack = new StackPanel();
-        stack.Children.Add(Section("Pressure Response", true, BuildPressure));
-        stack.Children.Add(Section("Preferences", true, BuildStylusPrefs));
-        stack.Children.Add(Section("Eraser Action", true, BuildEraserAction));
-        stack.Children.Add(Section("Side Button", false, BuildSideButton));
-        return Body(stack);
-    }
-
     /// <summary>§11.6 item 37's "Pressure Response as a two-handle range slider
     /// (0% - 100%)". The two handles ARE Quill's own model: PressureCurve2 pins
     /// its control points at input 0 and input 100 and lets only their OUTPUTS
@@ -2917,7 +2918,7 @@ public sealed class SettingsWindow
         box.Children.Add(ToggleRow("Enable tilt", false, _ => { }, enabled: false,
             tip: "Quill does not read pen tilt from Windows yet, so there is nothing for this to switch."));
         box.Children.Add(ToggleRow("Enable tap & hold", false, _ => { }, enabled: false,
-            tip: "Needs the press-and-hold router the Gestures tab describes."));
+            tip: "Needs the press-and-hold router that Tap & Hold describes."));
         box.Children.Add(ToggleRow("Enable artboard drag", false, _ => { }, enabled: false,
             tip: "The artboard is a reference frame for exports today; it cannot be dragged."));
         box.Children.Add(ToggleRow("Enable hover brush previews", false, _ => { }, enabled: false,
@@ -2944,7 +2945,7 @@ public sealed class SettingsWindow
                 lib.PenQuality = stored;
                 _h.SetPenQuality?.Invoke(stored);
                 _h.Save();
-                Touch("Preferences");
+                Touch("Stylus");
             }, inner: DiscText(badge, 18)));
         }
         box.Children.Add(HRow(qStrip, "penquality"));
@@ -3049,7 +3050,7 @@ public sealed class SettingsWindow
 
         var edit = new HyperlinkButton
         {
-            Content = new TextBlock { Text = "Edit shortcuts", FontSize = T(BodySize), Foreground = B(Accent) },
+            Content = new TextBlock { Text = "Edit shortcuts", FontSize = T(BodySize), Foreground = B(PageTheme.PaneLink) },
             Padding = new Thickness(0),
             Margin = new Thickness(0, 10, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -3324,8 +3325,21 @@ public sealed class SettingsWindow
         // vocabulary: the same type scale, the same Ink and OnSurfaceMuted, the
         // same field radius and the same margins as every section above it.
         try { Adopt(panel); } catch { }
-        panel.Width = double.NaN;      // MainWindow builds it at a fixed 480
-        panel.HorizontalAlignment = HorizontalAlignment.Stretch;
+        // 76.5: MainWindow hands its block over at a fixed 480, which is wider than this window: the
+        // words wrap to the width there is, and a row of buttons slides sideways when it does not
+        // fit instead of losing its last button behind the edge.
+        foreach (var block in panel.Children.OfType<StackPanel>())
+        {
+            block.Width = double.NaN;
+            for (int i = 0; i < block.Children.Count; i++)
+            {
+                if (block.Children[i] is not StackPanel { Orientation: Orientation.Horizontal } row) continue;
+                foreach (var field in row.Children.OfType<PasswordBox>())
+                    if (field.Width > 220) field.Width = 220;   // the API key: its Save button stands beside it
+                block.Children.RemoveAt(i);
+                block.Children.Insert(i, StripScroll.Horizontal(row, verticalWheelMovesStrip: false));
+            }
+        }
         return panel;
     }
 
@@ -3443,17 +3457,19 @@ public sealed class SettingsWindow
         bool open = _open.TryGetValue(title, out bool o) ? o : defaultOpen;
         _open[title] = open;
 
+        // 76.5: down when the section is open, to the right when it is folded, as Concepts has it
+        static double Turn(bool shown) => shown ? 0 : -90;
         var chevron = Icons.Mark(Icons.ChevronDown, Ink, 22, stroked: true, thickness: 2);
         chevron.HorizontalAlignment = HorizontalAlignment.Right;
         chevron.VerticalAlignment = VerticalAlignment.Center;
         chevron.RenderTransformOrigin = new Point(0.5, 0.5);
-        chevron.RenderTransform = new RotateTransform { Angle = open ? 180 : 0 };
+        chevron.RenderTransform = new RotateTransform { Angle = Turn(open) };
 
         var head = new Grid
         {
             Background = B(Colors.Transparent),
             // §10.5 item 23: bigger margins around section titles.
-            Padding = new Thickness(0, 24, 0, 14),
+            Padding = new Thickness(0, 20, 0, 10),
         };
         head.Children.Add(new TextBlock
         {
@@ -3478,7 +3494,7 @@ public sealed class SettingsWindow
             _open[title] = now;
             if (now && !sec.Filled) Fill(sec);
             body.Visibility = now ? Visibility.Visible : Visibility.Collapsed;
-            if (chevron.RenderTransform is RotateTransform rt) rt.Angle = now ? 180 : 0;
+            if (chevron.RenderTransform is RotateTransform rt) rt.Angle = Turn(now);
         }
         sec.SetOpen = SetOpen;
 
@@ -3493,7 +3509,6 @@ public sealed class SettingsWindow
         var section = new StackPanel();
         section.Children.Add(head);
         section.Children.Add(body);
-        section.Children.Add(new Border { Height = 1, Background = B(Line) });
         return section;
     }
 
@@ -3516,8 +3531,8 @@ public sealed class SettingsWindow
         FontSize = T(CaptionSize),
         Foreground = B(CaptionInk),
         TextWrapping = TextWrapping.Wrap,
-        LineHeight = T(CaptionSize) * 1.4,
-        Margin = new Thickness(0, 6, 0, 16),
+        LineHeight = T(CaptionSize) * 1.35,
+        Margin = new Thickness(0, 6, 0, 10),
     };
 
     private TextBlock Label(string t) => new()
@@ -3694,7 +3709,7 @@ public sealed class SettingsWindow
         {
             Width = d,
             Height = d,
-            Fill = fill ?? B(Colors.Transparent),
+            Fill = fill ?? B(PageTheme.Over(PageTheme.PaneWash(0x1A), PanelFill)),   // 76.5: Concepts' wash
             Stroke = B(selected ? Ink : Line),
             StrokeThickness = selected ? 2 : 1,
         };
@@ -3708,7 +3723,7 @@ public sealed class SettingsWindow
             Text = caption,
             FontSize = T(SwatchCapSize),
             Width = d + CapPad * 2,
-            Margin = new Thickness(-CapPad, 8, -CapPad, 0),
+            Margin = new Thickness(0, 6, 0, 0),
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             Foreground = B(selected ? Ink : OffInk),
@@ -3742,7 +3757,11 @@ public sealed class SettingsWindow
         // by a sideways drag: the strip's ScrollViewer takes the pointer capture
         // when it starts scrolling and the Button raises no Click — which is what
         // used to change the paper while the reader was only scrolling the row.
-        return StripScroll.Bare(cell, caption, tap, enabled);
+        // It is as wide as the caption and bleeds by the difference: a button clips
+        // its content at its rounded corners, which cut "Abbreviated" at both ends.
+        var button = StripScroll.Bare(cell, caption, tap, enabled);
+        button.Margin = new Thickness(-CapPad, 0, -CapPad, 0);
+        return button;
     }
 
     /// <summary>Text drawn INSIDE a circle — the unit abbreviations and the
@@ -3767,112 +3786,31 @@ public sealed class SettingsWindow
             Content = new TextBlock
             {
                 Text = label,
-                FontSize = T(14),
-                Foreground = B(Ink),
-                FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                FontSize = T(BodySize),
+                Foreground = B(selected ? Ink : OffInk),
             },
-            Padding = new Thickness(14, 6, 14, 6),
-            CornerRadius = new CornerRadius(11),
-            BorderThickness = new Thickness(1),
-            BorderBrush = B(selected ? Ink : Line),
+            // 76.5: a word, on a plate when it is the one in use
+            Padding = new Thickness(8, 7, 8, 8),
+            CornerRadius = new CornerRadius(3),
+            BorderThickness = new Thickness(0),
             Background = B(selected ? PanelAlt : Colors.Transparent),
         };
         b.Click += (_, _) => tap();
         return b;
     }
 
-    // =======================================================================
-    // The toggle switch (§3.2): 53 x 35, #78a19c when on, 120 ms ease
-    //
-    // NOT ChromeUi.Toggle. This window authors its own pill at its own size
-    // (53x35 vs ChromeUi's 44x24) with its own eased animation, so it carries
-    // the identical no-automation-peer defect §57 fixed on ChromeUi.Toggle - a
-    // bare Grid with a Tapped handler, no IToggleProvider, nothing for UIA to
-    // read or call - but is NOT touched by that fix, because it is not the same
-    // code. See docs/CONCEPTS-REF-2026-08-07.md §57 for why the two were found
-    // to be separate rather than shared, and for what a matching fix here would
-    // look like.
-    // =======================================================================
-    private FrameworkElement Toggle(bool on, Action<bool> changed, bool enabled = true)
+    /// <summary>76.5: the shared switch, at Concepts' size. Settings drew its own until 25 Dec 2026,
+    /// which a keyboard and a screen reader could not reach (57).</summary>
+    private static FrameworkElement Toggle(string label, bool on, Action<bool> changed, bool enabled)
     {
-        bool state = on;
-        double inset = (TogH - TogKnob) / 2;
-        double travel = TogW - TogKnob - inset * 2;
-
-        var track = new Border
-        {
-            Width = TogW,
-            Height = TogH,
-            CornerRadius = new CornerRadius(TogH / 2),
-        };
-        var knob = new Border
-        {
-            Width = TogKnob,
-            Height = TogKnob,
-            CornerRadius = new CornerRadius(TogKnob / 2),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(inset, 0, 0, 0),
-            Background = B(Colors.White),
-            BorderThickness = new Thickness(1),
-            BorderBrush = B(Color.FromArgb(0x2E, 0, 0, 0)),
-        };
-        var slide = new TranslateTransform();
-        knob.RenderTransform = slide;
-
-        // Held on the closure so the storyboard cannot be collected mid-run.
-        Storyboard? run = null;
-
-        void Paint(bool animate)
-        {
-            // Brush-level writes only: WinUI caches mutations to a live brush.
-            track.Background = B(state
-                ? (enabled ? ToggleOnColor : PageTheme.WithAlpha(ToggleOnColor, 0x66))
-                : PageTheme.WithAlpha(Muted, 115));      // OnSurfaceMuted at 45%
-            double to = state ? travel : 0;
-            if (!animate) { slide.X = to; return; }
-            try
-            {
-                var a = new DoubleAnimation
-                {
-                    To = to,
-                    Duration = new Duration(TimeSpan.FromMilliseconds(120)),
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
-                };
-                Storyboard.SetTarget(a, slide);
-                Storyboard.SetTargetProperty(a, "X");
-                run = new Storyboard();
-                run.Children.Add(a);
-                run.Completed += (_, _) => slide.X = to;
-                run.Begin();
-            }
-            catch { slide.X = to; }
-        }
-        Paint(false);
-
-        var host = new Grid
-        {
-            Width = TogW,
-            Height = TogH,
-            Background = B(Colors.Transparent),
-            Opacity = enabled ? 1 : 0.45,
-        };
-        host.Children.Add(track);
-        host.Children.Add(knob);
-        if (enabled)
-            host.Tapped += (_, _) =>
-            {
-                state = !state;
-                Paint(true);
-                try { changed(state); } catch { }
-            };
-        return host;
+        using var scope = ChromeUi.PaneInk();
+        return ChromeUi.Toggle(on, v => { try { changed(v); } catch { } }, enabled, name: label);
     }
 
     private FrameworkElement ToggleRow(string label, bool on, Action<bool> changed,
                                        bool enabled = true, string? tip = null)
     {
-        var row = new Grid { Padding = new Thickness(0, 8, 0, 8), Background = B(Colors.Transparent) };
+        var row = new Grid { Padding = new Thickness(0, 5, 0, 5), Background = B(Colors.Transparent) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -3880,13 +3818,13 @@ public sealed class SettingsWindow
         {
             Text = label,
             FontSize = T(BodySize),
-            Foreground = B(enabled ? Ink : Muted),
+            Foreground = B(enabled ? CaptionInk : Muted),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 14, 0),
         });
 
-        var t = Toggle(on, changed, enabled);
+        var t = Toggle(label, on, changed, enabled);
         t.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(t, 1);
         row.Children.Add(t);

@@ -130,24 +130,29 @@ public sealed class ExportWindow
     // themselves are re-created by BuildRoot(), because a WinUI element may have
     // exactly one parent and the window rebuilds its tab content on a theme
     // change - re-adding the same instance to a fresh root throws.
-    private StackPanel _formatRow = ChromeUi.Row(0);
+    private StackPanel _formatRow = ChromeUi.Row(Gap);
     private TextBlock _formatDesc = ChromeUi.Caption("");
-    private StackPanel _regionRow = ChromeUi.Row(6);
-    private StackPanel _optionRows = new() { Spacing = 0 };
-    private StackPanel _scaleRow = ChromeUi.Row(6);
-    private TextBlock _sizeText = ChromeUi.Label("", strong: true);
+    private StackPanel _regionRow = ChromeUi.Row(Gap);
+    private StackPanel _optionRows = new();
+    private StackPanel _scaleRow = ChromeUi.Row(0);
+    private TextBlock _sizeText = ChromeUi.Label("");
     private TextBlock _note = ChromeUi.Caption("");
     private Grid _actionHost = new();
+
+    // 76.5: Concepts' numbers. The window's own margin, the space between two circles, and the
+    // type, which is authored at scale here because Sync builds the rows again after every press.
+    private const double Pad = 20, Gap = 12;
+    private static double T(double size) => PanelFonts.Size("Export", size);
 
     public static ExportWindow Attach(Panel host, Host h) => new(host, h);
 
     private ExportWindow(Panel host, Host h)
     {
         _h = h;
-        _win = FloatingWindow.Attach(host, 512, 660);
+        _win = FloatingWindow.Attach(host, 375, 660);
         _win.Title = "Export";
-        // §11.6 item 40 — the developer font size reaches every panel.
-        _win.FontPage = "Export";
+        _win.Tall = true;
+        _win.ContentPadding = new Thickness(0, 0, 0, 14);
         _win.InfoRequested = () => _h.Status(
             "Pick a format, then the area to export and what to include. Anything Quill cannot write yet is switched off and says why.");
         _win.SetTabs(new (string, Func<FrameworkElement>)[] { ("Export", BuildRoot) });
@@ -166,54 +171,96 @@ public sealed class ExportWindow
     // =====================================================================
     private FrameworkElement BuildRoot()
     {
-        _formatRow = ChromeUi.Row(0);
-        _formatDesc = ChromeUi.Caption("");
-        _regionRow = ChromeUi.Row(6);
-        _optionRows = new StackPanel { Spacing = 0 };
-        _scaleRow = ChromeUi.Row(6);
-        _sizeText = ChromeUi.Label("", strong: true);
-        _note = ChromeUi.Caption("");
-        _actionHost = new Grid();
+        _formatRow = Strip();
+        _formatDesc = Words("");
+        _regionRow = Strip();
+        _optionRows = new StackPanel { Margin = new Thickness(Pad, 2, Pad, 0) };
+        _scaleRow = ChromeUi.Row(0);
+        _sizeText = Words("");
+        _note = Words("");
+        _actionHost = new Grid { Margin = new Thickness(Pad, 12, Pad, 22) };
 
-        var root = new StackPanel { Spacing = 2 };
+        var root = new StackPanel();
 
-        root.Children.Add(ChromeUi.Heading("Format"));
+        root.Children.Add(Head("Format", 22));
         root.Children.Add(ChromeUi.HScroll(_formatRow));
+        _formatDesc.Margin = new Thickness(Pad, 14, Pad, 0);
         root.Children.Add(_formatDesc);
 
-        root.Children.Add(ChromeUi.Rule());
-        root.Children.Add(ChromeUi.Heading("Region"));
-        root.Children.Add(ChromeUi.Caption("Select the area you'd like to export"));
+        root.Children.Add(Head("Region", 24));
+        root.Children.Add(Words("Select the area you'd like to export."));
         root.Children.Add(ChromeUi.HScroll(_regionRow));
 
-        root.Children.Add(ChromeUi.Rule());
-        root.Children.Add(ChromeUi.Heading("Options"));
-        root.Children.Add(ChromeUi.Caption("Select anything you'd like to include in the file"));
+        root.Children.Add(Head("Options", 26));
+        root.Children.Add(Words("Select anything you'd like to include in the file."));
         root.Children.Add(_optionRows);
 
-        root.Children.Add(ChromeUi.Rule());
-        root.Children.Add(ChromeUi.Heading("Details"));
-
-        var sizeRow = new Grid { Margin = new Thickness(0, 4, 0, 2) };
-        sizeRow.Children.Add(ChromeUi.Label("Output Size"));
-        _sizeText.HorizontalAlignment = HorizontalAlignment.Right;
-        sizeRow.Children.Add(_sizeText);
-        root.Children.Add(sizeRow);
-
-        var scaleWrap = new Grid { Margin = new Thickness(0, 6, 0, 2) };
-        scaleWrap.Children.Add(ChromeUi.Label("Scale"));
-        _scaleRow.HorizontalAlignment = HorizontalAlignment.Right;
-        scaleWrap.Children.Add(_scaleRow);
-        root.Children.Add(scaleWrap);
-
+        root.Children.Add(Head("Details", 20));
+        root.Children.Add(Fact("Output Size:", _sizeText));
+        root.Children.Add(Fact("Scale:", _scaleRow));
         root.Children.Add(_note);
 
-        _actionHost.Margin = new Thickness(0, 14, 0, 4);
-        root.Children.Add(_actionHost);
-
         Sync();
-        return root;
+        // the button stays in the corner whatever the rest does (76.5)
+        return new FloatingWindow.PinnedTab { Body = root, Foot = _actionHost };
     }
+
+    private static StackPanel Strip() =>
+        new() { Orientation = Orientation.Horizontal, Spacing = Gap, Padding = new Thickness(Pad, 0, Pad, 0) };
+
+    private static TextBlock Head(string text, double above)
+    {
+        var t = ChromeUi.Heading(text);
+        t.FontSize = T(PanelFonts.Text);
+        t.Margin = new Thickness(Pad, above, Pad, 8);
+        return t;
+    }
+
+    private static TextBlock Words(string text)
+    {
+        var t = ChromeUi.Caption(text);
+        t.FontSize = T(PanelFonts.Text);
+        t.Margin = new Thickness(Pad, 0, Pad, 10);
+        return t;
+    }
+
+    /// <summary>One line of Details: its name in italics, then the fact, as Concepts writes it.</summary>
+    private static FrameworkElement Fact(string name, FrameworkElement fact)
+    {
+        var tag = Words(name);
+        tag.FontStyle = Windows.UI.Text.FontStyle.Italic;
+        tag.Margin = fact.Margin = new Thickness(0);
+        tag.VerticalAlignment = fact.VerticalAlignment = VerticalAlignment.Center;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, MinHeight = 30, Margin = new Thickness(Pad, 0, Pad, 0) };
+        row.Children.Add(tag);
+        row.Children.Add(fact);
+        return row;
+    }
+
+    /// <summary>One scale as a word, the one in use underlined.</summary>
+    private Button ScaleWord(int scale, bool enabled, string? why)
+    {
+        bool on = _scale == scale;
+        var t = Words($"{scale * 100}%");
+        t.Margin = new Thickness(0);
+        if (on) { t.TextDecorations = Windows.UI.Text.TextDecorations.Underline; t.Foreground = new SolidColorBrush(ChromeUi.Ink); }
+        if (!enabled) t.Opacity = 0.5;
+        var b = StripScroll.Bare(t, on ? $"{scale * 100}%, chosen" : $"{scale * 100}%", () => { if (enabled) { _scale = scale; Sync(); } });
+        b.Padding = new Thickness(8, 5, 8, 5);
+        ToolTipService.SetToolTip(b, why ?? $"{scale * 100}%");
+        return b;
+    }
+
+    // The areas' pictures, on the 24 grid: Quill's own drawings (76.5).
+    private static string RegionMark(Region r) => r switch
+    {
+        Region.Screenshot => "M3.5 5.5 H20.5 V16.5 H3.5 Z M8.5 19.5 H15.5",
+        Region.Selection => "M4 8 V5 H7.5 M10.5 5 H13.5 M16.5 5 H20 V8 M20 10.5 V13.5 M20 16 V19 H16.5 M13.5 19 H10.5 M7.5 19 H4 V16 M4 13.5 V10.5",
+        Region.Drawing => "M4 5 H20 V19 H4 Z M7.2 14.6 C8.6 9 10.4 8.6 11.2 11.6 S13.8 15.6 16.8 9.4",
+        Region.CurrentSection => "M8.5 4 H19.5 V17 H8.5 Z M5 7 V20 H16",
+        Region.CurrentNotebook => "M6 4 H18.5 V20 H6 Z M9.3 4 V20 M12.4 8.4 H15.6",
+        _ => "M6 4 H14.2 L18 7.8 V20 H6 Z M14.2 4 V7.8 H18",
+    };
 
     // =====================================================================
     // State -> UI. Every chip that the chosen format cannot honour is
@@ -230,8 +277,10 @@ public sealed class ExportWindow
         {
             var f = d;
             bool enabled = f.Disabled == null;
+            var face = ChromeUi.Label(f.Label, strong: true);
+            face.FontSize = T(PanelFonts.Text);
             _formatRow.Children.Add(ChromeUi.CircleOption(
-                f.Label, f.Sub, _fmt == f.Id, enabled,
+                face, f.Label + " " + f.Sub, f.Sub, T(PanelFonts.Small), _fmt == f.Id, enabled,
                 enabled ? f.Desc : f.Desc + "  —  " + f.Disabled,
                 () => { _fmt = f.Id; ClampRegion(); Sync(); }));
         }
@@ -242,7 +291,9 @@ public sealed class ExportWindow
         foreach (var (r, label, tip, on) in RegionOptions())
         {
             var rr = r;
-            _regionRow.Children.Add(ChromeUi.Chip(label, _region == rr, () => { _region = rr; Sync(); }, on, tip));
+            _regionRow.Children.Add(ChromeUi.CircleOption(
+                Icons.Mark(RegionMark(rr), ChromeUi.Ink, 32, stroked: true, thickness: 1.1), label, label, T(PanelFonts.Small),
+                _region == rr, on, tip ?? label, () => { _region = rr; Sync(); }));
         }
 
         // ---- options ------------------------------------------------------
@@ -251,23 +302,23 @@ public sealed class ExportWindow
         var (gridOn, gridWhy) = GridOption(def);
         _optionRows.Children.Add(ChromeUi.ToggleRow("Include Background",
             bgOn && _includeBg || !bgOn && ForcedBackground(def),
-            v => { _includeBg = v; Sync(); }, bgOn, bgWhy));
+            v => _includeBg = v, bgOn, bgWhy, T(PanelFonts.Text)));
         _optionRows.Children.Add(ChromeUi.ToggleRow("Include Grid",
-            gridOn && _includeGrid, v => { _includeGrid = v; Sync(); }, gridOn, gridWhy));
+            gridOn && _includeGrid, v => _includeGrid = v, gridOn, gridWhy, T(PanelFonts.Text)));
 
         // ---- details ------------------------------------------------------
         _scaleRow.Children.Clear();
         bool scalable = def.Kind == Kind.Raster;
         foreach (int s in new[] { 1, 2, 4 })
         {
-            int ss = s;
-            _scaleRow.Children.Add(ChromeUi.Chip($"{s * 100}%", _scale == ss, () => { _scale = ss; Sync(); },
-                scalable, scalable ? null : "Scale applies to the pixel formats. " + def.Label + " is not rendered to pixels."));
+            _scaleRow.Children.Add(ScaleWord(s, scalable,
+                scalable ? null : "Scale applies to the pixel formats. " + def.Label + " is not rendered to pixels."));
         }
 
         var size = OutputSize(def);
-        _sizeText.Text = size == null ? "—" : $"{size.Value.W} x {size.Value.H} px  @ 96 ppi";
+        _sizeText.Text = size == null ? "—" : $"{size.Value.W} x {size.Value.H}px @96ppi";
         _note.Text = DetailNote(def);
+        _note.Margin = new Thickness(Pad, _note.Text.Length > 0 ? 8 : 0, Pad, 0);
 
         // ---- action -------------------------------------------------------
         _actionHost.Children.Clear();

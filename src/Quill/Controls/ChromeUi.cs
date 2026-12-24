@@ -36,6 +36,8 @@ internal static class ChromeUi
 
     /// <summary>The toggle-slider "on" colour, named by the spec.</summary>
     public static readonly Color ToggleOn = Color.FromArgb(0xFF, 0x78, 0xA1, 0x9C);
+    /// <summary>76.5: the same colour as Concepts draws it on a dark page.</summary>
+    public static readonly Color ToggleOnDark = Color.FromArgb(0xFF, 0x49, 0x6C, 0x6E);
     /// <summary>The primary action colour, named by the spec.</summary>
     public static readonly Color Primary = Color.FromArgb(0xFF, 0x32, 0x82, 0xAA);
 
@@ -282,60 +284,43 @@ internal static class ChromeUi
         return b;
     }
 
-    /// <summary>One circular format button with its sub-label, as the export
-    /// pane's Format row draws them. The selected one is BOLD inside a ring.</summary>
-    public static FrameworkElement CircleOption(string label, string sub, bool selected, bool enabled,
-                                                string tip, Action onTap, double diameter = 46)
+    /// <summary>76.5: one round option of a window's row, at Concepts' size: 70 DIP on a wash, its
+    /// name under it, a ring of the ink when chosen. <paramref name="face"/> stands inside it, and
+    /// <paramref name="label"/> is what a screen reader says. A Button, so it takes the keyboard
+    /// and a sideways drag of the row never presses it.</summary>
+    public static Button CircleOption(FrameworkElement face, string label, string sub, double subSize, bool selected, bool enabled,
+                                      string tip, Action onTap)
     {
-        var ring = new Ellipse
+        const double d = 70;
+        face.HorizontalAlignment = HorizontalAlignment.Center;
+        face.VerticalAlignment = VerticalAlignment.Center;
+        var disc = new Grid { Width = d, Height = d, HorizontalAlignment = HorizontalAlignment.Center };
+        disc.Children.Add(new Ellipse
         {
-            Width = diameter,
-            Height = diameter,
-            Fill = new SolidColorBrush(Wash(enabled ? (byte)0x1E : (byte)0x0E)),
-            Stroke = new SolidColorBrush(selected ? Accent : Hairline),
-            StrokeThickness = selected ? 2.4 : 1,
-        };
-
-        var caption = new TextBlock
-        {
-            Text = label,
-            FontSize = 11.5,
-            TextAlignment = TextAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            FontWeight = selected ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(enabled ? Ink : Dim),
-        };
-
-        var disc = new Grid { Width = diameter, Height = diameter, HorizontalAlignment = HorizontalAlignment.Center };
-        disc.Children.Add(ring);
-        disc.Children.Add(caption);
-
-        var subText = new TextBlock
+            Fill = new SolidColorBrush(Wash(0x1A)),
+            Stroke = new SolidColorBrush(selected ? Ink : Hairline),
+            StrokeThickness = selected ? 2 : 1,
+        });
+        disc.Children.Add(face);
+        const double bleed = 6;   // the name may be wider than the circle, into half the gap on each side
+        var stack = new StackPanel { Width = d + 2 * bleed, Opacity = enabled ? 1 : 0.35 };
+        stack.Children.Add(disc);
+        stack.Children.Add(new TextBlock
         {
             Text = sub,
-            FontSize = 9.5,
-            Opacity = OnPane ? 1 : (enabled ? 0.66 : 0.34),
+            FontSize = subSize,
             TextAlignment = TextAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 4, 0, 0),
-            Foreground = new SolidColorBrush(OnPane ? Dim : Ink),
-        };
-
-        var stack = new StackPanel
-        {
-            Width = diameter + 18,
-            Padding = new Thickness(2, 4, 2, 4),
-            Background = new SolidColorBrush(Colors.Transparent),
-            Opacity = enabled ? 1 : 0.55,
-        };
-        stack.Children.Add(disc);
-        stack.Children.Add(subText);
-        ToolTipService.SetToolTip(stack, tip);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(stack, label + " " + sub);
-        if (enabled) stack.Tapped += (_, _) => onTap();
-        return stack;
+            Margin = new Thickness(0, 6, 0, 0),
+            FontWeight = selected ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal,
+            Foreground = new SolidColorBrush(selected ? Ink : Dim),
+        });
+        // the tip hangs on what stays enabled, or an option that cannot be used could not say why
+        var b = StripScroll.Bare(stack, selected ? label + ", chosen" : label, () => { if (enabled) onTap(); });
+        b.Margin = new Thickness(-bleed, 0, -bleed, 0);
+        ToolTipService.SetToolTip(b, tip);
+        if (!enabled) b.IsTabStop = false;
+        return b;
     }
 
     // =====================================================================
@@ -347,16 +332,18 @@ internal static class ChromeUi
     /// its colour, and restyling ToggleSwitch's template for one hex is a far
     /// bigger surface than drawing the pill.</summary>
     public static FrameworkElement ToggleRow(string label, bool on, Action<bool> changed,
-                                             bool enabled = true, string? tip = null)
+                                             bool enabled = true, string? tip = null, double size = 13)
     {
         var grid = new Grid { Padding = new Thickness(0, 5, 0, 5), Background = new SolidColorBrush(Colors.Transparent) };
         grid.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 13,
+            FontSize = size,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Foreground = new SolidColorBrush(enabled ? Ink : Dim),
+            Margin = new Thickness(0, 0, 54, 0),
+            Foreground = new SolidColorBrush(enabled ? Dim : Muted),
         });
 
         // The label rides onto the toggle itself, not only onto this row's Grid.
@@ -426,14 +413,16 @@ internal static class ChromeUi
     /// uses one.</para></summary>
     public static FrameworkElement Toggle(bool on, Action<bool> changed, bool enabled = true, string? name = null)
     {
-        const double w = 44, h = 24, knob = 18;
+        const double w = 40, h = 28, knob = 23;   // 76.5: Concepts' switch
+        const double inset = (h - knob) / 2;
+        // taken now: the switch is painted again later, outside the scope it was built in
+        Color lit = IsDark ? ToggleOnDark : ToggleOn, off = Over(Muted, Ground, 0x8C);
 
         var track = new Border
         {
             Width = w,
             Height = h,
             CornerRadius = new CornerRadius(h / 2),
-            BorderThickness = new Thickness(1),
             IsHitTestVisible = false,
         };
         var dot = new Border
@@ -443,10 +432,8 @@ internal static class ChromeUi
             CornerRadius = new CornerRadius(knob / 2),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(3, 0, 0, 0),
+            Margin = new Thickness(inset, 0, 0, 0),
             Background = new SolidColorBrush(Colors.White),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0x00, 0x00, 0x00)),
-            BorderThickness = new Thickness(1),
             IsHitTestVisible = false,
         };
         var slide = new TranslateTransform();
@@ -479,17 +466,16 @@ internal static class ChromeUi
         ClearToggleChrome(host);
         if (name != null) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(host, name);
 
+        bool moved = false;
         void Paint()
         {
             // brush-level writes only
             bool state = host.IsChecked == true;
-            track.Background = new SolidColorBrush(state
-                ? (enabled ? ToggleOn : Color.FromArgb(0x66, ToggleOn.R, ToggleOn.G, ToggleOn.B))
-                : Wash(0x2E));
-            track.BorderBrush = new SolidColorBrush(state ? ToggleOn : Hairline);
-            slide.X = state ? w - knob - 6 : 0;
+            track.Background = new SolidColorBrush(state ? lit : off);
+            Slide(slide, state ? w - knob - 2 * inset : 0, moved);
         }
         Paint();
+        moved = true;
 
         // Checked/Unchecked fire from the one place IsChecked actually changes -
         // ToggleButton.OnToggle - so this runs once whether a pointer, a Space
@@ -501,6 +487,30 @@ internal static class ChromeUi
         host.Unchecked += (_, _) => { Paint(); changed(false); };
 
         return host;
+    }
+
+    private static Color Over(Color mark, Color ground, byte alpha) => PageTheme.Over(PageTheme.WithAlpha(mark, alpha), ground);
+
+    /// <summary>The knob's way across: 120 ms, or at once when the switch is first drawn.</summary>
+    private static void Slide(TranslateTransform t, double to, bool animate)
+    {
+        if (!animate) { t.X = to; return; }
+        try
+        {
+            var a = new DoubleAnimation
+            {
+                To = to,
+                Duration = new Duration(TimeSpan.FromMilliseconds(120)),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+            };
+            Storyboard.SetTarget(a, t);
+            Storyboard.SetTargetProperty(a, "X");
+            var run = new Storyboard();
+            run.Children.Add(a);
+            run.Completed += (_, _) => { run.Stop(); t.X = to; };
+            run.Begin();
+        }
+        catch { t.X = to; }
     }
 
     /// <summary>A real ToggleButton (see <see cref="Toggle"/> for why) with nothing of its
@@ -695,7 +705,8 @@ internal static class ChromeUi
     /// settings rows, the brush strips and the Objects bands (§10.5 items 24-25).</summary>
     public static ScrollViewer HScroll(UIElement content) => StripScroll.Horizontal(content);
 
-    /// <summary>The blue primary action button the spec pins to #3282aa.</summary>
+    /// <summary>The blue primary action button the spec pins to #3282aa. 76.5: small, in the corner.
+    /// Concepts' own blue is lighter (#389cce), but white words on it reach only 3.1:1.</summary>
     public static Button PrimaryButton(string label, Action click)
     {
         var b = new Button
@@ -707,10 +718,11 @@ internal static class ChromeUi
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = new SolidColorBrush(Colors.White),
             },
-            Height = 40,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 35,
+            MinWidth = 110,
+            HorizontalAlignment = HorizontalAlignment.Right,
             HorizontalContentAlignment = HorizontalAlignment.Center,
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(3),
             BorderThickness = new Thickness(0),
             Background = new SolidColorBrush(Primary),
         };

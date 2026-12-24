@@ -2259,10 +2259,10 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
              && PinIn(settings, "private void Adopt(DependencyObject? node)", "t.Foreground = B(caption ? CaptionInk : Ink);").Ok
              && Count(settings, "Foreground = B(Muted)") == 0 && PinIn(settings, "private TextBlock FieldTag(string t) => new()", "Foreground = B(OffInk),").Ok,
              "a caption or field tag is Muted again")),
-        ("OWNER RULING 2026-10-19: OffInk is PaneCaption, and every off state in Settings (sub-tab, surface icons, eraser/mouse/finger cells, circle labels) is `on ? Ink : OffInk`; PaneMuted is left on the disabled things only (a disabled label, the disabled tap-and-hold marks, the toggle's off track)",
+        ("OWNER RULING 2026-10-19: OffInk is PaneCaption, and every off state in Settings (sub-tab, surface icons, eraser/mouse/finger cells, circle labels) is `on ? Ink : OffInk`; PaneMuted is left on the disabled things only (a disabled label, the disabled tap-and-hold marks); the switch is ChromeUi's own (76.5)",
             (PinIn(settings, "private static Color OffInk", "=> PageTheme.PaneCaption;").Ok
-             && Count(settings, "? Ink : OffInk") == 8 && Count(settings, "? Ink : Muted") == 1
-             && Count(settings, "Icons.Mark(glyph, Muted, 30") == 1 && Count(settings, "PageTheme.WithAlpha(Muted, 115)") == 1
+             && Count(settings, "? Ink : OffInk") == 8 && Count(settings, "enabled ? CaptionInk : Muted") == 1
+             && Count(settings, "Icons.Mark(glyph, Muted, 30") == 1 && Count(settings, "ChromeUi.Toggle(") == 1 && Count(settings, "WithAlpha(Muted") == 0
              && PinIn(settings, "private static Color Muted", "=> PageTheme.PaneMuted;").Ok,
              "an off state went back to Muted, or a disabled one to OffInk")),
         ("MarkR is the expression the harness measures with", (Count(wheel, "private const double MarkR = RingIn + ArcStroke + 1.2 + MarkBox / 2;") == 1, "")),

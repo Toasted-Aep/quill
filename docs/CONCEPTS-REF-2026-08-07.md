@@ -20069,6 +20069,29 @@ Measured on Concepts of 24 Dec 2026 at 200%, in DIP. Both open as bare columns a
 
 Replaced: the plates round Layers and Precision and their home at the bottom left (K.20), "the dial is never moved" (59.2), the list of what is on the page (it is the Layers header's tooltip now).
 
+### 76.5 Step 4: Settings, Brushes, Export and Objects
+
+Measured on Concepts of 24 Dec 2026 at 200%, in DIP, and S1 and S2 of 1 Nov, which were approved and not built.
+
+| Part | Now |
+|---|---|
+| Header, all five windows | 44 tall. The words of the tabs stand in it, 14 semibold, the one in use on a 2 rule as wide as its button. No title, no second row, no line under it. Any empty part of the header moves the window. |
+| Size | 375 wide, Brushes 444, down to the bottom of the page until a hand gives another size. Margin 20. |
+| Closing | Fades out in 120 ms (S1). A window counts as closed from the first moment: `FloatingWindow.IsOpen`. |
+| Type | 24 bold headings, 14 for words, 12 under a circle (`PanelFonts.Head`, `Text`, `Small`, at the 85% default). The developer's scale still moves all of it. |
+| Circles | 70 across, one every 82, on a wash of the ink; the chosen one has a 2 ring of the ink. |
+| Sections | Arrow down when open, to the right when folded. No lines between them, one across the window over Restore Default Settings. |
+| Links | Light blue, #389cce, held to 4.5:1 (`PageTheme.LinkBlue`). It was the accent, which on a black page nobody could read. |
+| Switches | 40 x 28, one control for every window. Settings' own had no automation peer (57), so a keyboard could not reach it; it is gone. |
+| Settings | Two tabs (S2). Touch, taps, drawing and holding, the pen, the eraser and the keyboard are sections of Interaction. "Edit Color" beside Background while the page is on its custom colour. |
+| Export | Regions are circles with a picture each, Quill's own drawings. Scale is three words, the one in use underlined. The button is small, in the corner, and stays there while the rest scrolls. |
+| Objects | One list with parts that fold, instead of four tabs; the words above the search show one part alone. The search no longer loses the keyboard after each letter. An object's name is its tooltip. |
+| Brushes | The strip is white and light grey on every page and the sample is near black: it shows the brush, not the colour. The brush in use has a circle round it. |
+
+**Not copied, on purpose.** The windows open under the top row, not over it: 11.6 item 42, and in Quill that row holds the window's own buttons. The Colors tab, the brush groups, every region and `.quill` stay. The Export button keeps #3282aa, because white on Concepts' lighter blue reaches only 3.1:1. The empty Object Market and Pexels parts stay, folded, with one line each.
+
+Replaced: the four Settings tabs (11.11), the title in the header (section 4 item 1), centred tabs at 17 (section 3), 360 wide (2 Nov), the 53 x 35 switch (3.2), unfilled circles (9.9), the bands behind My Brushes and Subscribed, the strip in the pen's own colour (11.24).
+
 ## 77 Record on a page with a recording continues it - 2026-12-25 (branch `duet/record-continue`, TODO 12.22)
 
 OWNER RULING 2026-11-25: "The new recording just resumes from where the old recording ends. (continues) (adds to the end)." Before this, a second recording took the page's link and the first stayed on disk, unseen.

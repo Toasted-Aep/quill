@@ -27,6 +27,13 @@ public static class PanelFonts
     /// caption at 12.8.</summary>
     public const double Default = 0.85;
 
+    /// <summary>76.5: the three sizes the windows use, before the scale. At <see cref="Default"/>
+    /// they come to Concepts' own: 24 for a heading, 14 for words, 12 under a circle.</summary>
+    public const double Head = 28.2, Text = 16.5, Small = 14.1;
+
+    /// <summary>One of those on one page, ready for a TextBlock.</summary>
+    public static double Size(string page, double size) => Math.Round(size * Scale(page), 1);
+
     /// <summary>Below this a caption stops being readable and above it the panel
     /// is back where the user complained about it; the developer control clamps
     /// to the same window so a typo cannot make the panel unusable.</summary>
@@ -45,7 +52,7 @@ public static class PanelFonts
     /// scales the finished tree.</para></summary>
     public static readonly string[] Pages =
     {
-        "Workspace", "Interaction", "Gestures", "Stylus", "Brushes", "Objects", "Export",
+        "Workspace", "Interaction", "Brushes", "Objects", "Export",
     };
 
     /// <summary>Where the live library comes from, so a surface that has no host

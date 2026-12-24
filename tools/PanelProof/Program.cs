@@ -1427,8 +1427,9 @@ void Check17(bool ok, string what, string? detail = null)
                "_panel.Background = new SolidColorBrush(PageTheme.PaneFill);",
                "_panel.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);",
                "SyncShadow();",
-               "_title.Foreground = new SolidColorBrush(PageTheme.PaneInk);",
-               "_tabRow.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);").Ok
+               "foreach (var (word, rule) in _tabMarks)",
+               "word.Foreground = new SolidColorBrush(PageTheme.PaneInk);",
+               "rule.Background = new SolidColorBrush(PageTheme.PaneInk);").Ok
             && Absent(fw, "private void PaintPanel()", "PageTheme.Panel", "PageTheme.OnPanel", "PageTheme.PanelOutline", "PaneShadow.Sync").Ok
             && Cnt(fw, "GlassEdgeBrush") == 0,
             "FloatingWindow.PaintPanel paints PaneFill, PaneRule outline, SyncShadow, and PaneInk (no Panel or GlassEdgeBrush left)");
@@ -1451,7 +1452,14 @@ void Check17(bool ok, string what, string? detail = null)
                   "_shadow.Visibility = Visibility.Collapsed;",
                   "PaneShadow.Place(_shadow, b.X, b.Y, b.Width, b.Height);",
                   "PaneShadow.Sync(_shadow);").Ok
-            && In(fw, "public void Hide()", "_popup.IsOpen = false;", "SyncShadow();").Ok
+            && In(fw, "public void Hide()", "_closing = true;", "_panel.IsHitTestVisible = false;", "Fade(1, 0, 120, () =>",
+                  "_popup.IsOpen = false;", "_closing = false;", "SyncShadow();", "Closed?.Invoke();").Ok
+            // the fade cannot leave a window open or see-through: End runs on completion and on failure
+            && In(fw, "private void Fade(double from, double to, int ms, Action after)",
+                  "void End() { _anim = null; _panel.Opacity = 1; _shadow.Opacity = 1; after(); }",
+                  "if (ReferenceEquals(_anim, run)) End();", "catch { End(); }").Ok
+            && Cnt(fw, "public bool IsOpen => _popup?.IsOpen == true && !_closing;") == 1
+            && In(fw, "public void Show()", "_closing = false;", "_panel.IsHitTestVisible = true;", "_popup.IsOpen = true;").Ok
             && Cnt(fw, "_popupRoot") == 0 && Cnt(fw, "ShadowBleed") == 0,
             "FloatingWindow popup Child is _panel itself (exact panel size, zero bleed margin), and _shadow lives in _host as a non-hit-testable Canvas child synced from Bounds");
 

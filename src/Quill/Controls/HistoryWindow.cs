@@ -63,7 +63,8 @@ public sealed class HistoryWindow
     private HistoryWindow(Panel host, Host h)
     {
         _h = h;
-        _win = FloatingWindow.Attach(host, 330, 460);
+        _win = FloatingWindow.Attach(host, 375, 460);
+        _win.ContentPadding = new Thickness(20, 10, 20, 14);
         _win.Title = "History";
         // §10.1 item 3 / §11.5 item 34: "docked to the RIGHT of the screen".
         _win.OpenOn = FloatingWindow.Side.Right;
