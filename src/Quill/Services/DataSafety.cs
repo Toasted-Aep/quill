@@ -599,7 +599,8 @@ public static class RecordingShutdown
 public enum TakeCommitKind { NoTake, Discarded, Committed, KeptOff }
 
 /// <param name="HadRecording">The page already named a recording before this take.</param>
-public readonly record struct TakeCommitResult(TakeCommitKind Kind, bool Replaced, string? Previous, bool HadRecording);
+/// <param name="Continued">The take was added to the end of the recording the page already had (CONCEPTS-REF 77).</param>
+public readonly record struct TakeCommitResult(TakeCommitKind Kind, bool Continued, string? Previous, bool HadRecording);
 
 /// <summary>Points a page at a take only once it is on disk with content in it (moved here from
 /// <c>MainWindow.CommitRecordedTake</c> so the shutdown path can be driven by the harness). A take that captured nothing is
@@ -612,7 +613,11 @@ public readonly record struct TakeCommitResult(TakeCommitKind Kind, bool Replace
 /// KEEPS that recording (file and tick unchanged) and the result is <see cref="TakeCommitKind.KeptOff"/>: nothing is linked,
 /// nothing is deleted, and the caller records the take (<see cref="KeptOffNotice.Keep"/>) so the next launch says it is there.
 /// This is the Stop and the page-switch half of a rule that <see cref="RecordingShutdown"/> already applied at a close and a
-/// session end. A page with no recording still gets the take; a take whose finish succeeded still replaces.</para></summary>
+/// session end. A page with no recording still gets the take.</para>
+///
+/// <para><b>OWNER RULING 2026-11-25 (CONCEPTS-REF 77): a new take CONTINUES the page's recording.</b> A take whose finish succeeded used
+/// to replace the link; it is now added after the parts the page has, whose files, order and ticks do not change. That holds
+/// when the earlier file cannot be found just now too: its place in the recording is kept for when it comes back.</para></summary>
 public static class TakeCommit
 {
     /// <summary>The crash.log line for a take kept off a page at an ordinary Stop or a page switch (the shutdown paths write theirs
@@ -636,14 +641,23 @@ public static class TakeCommit
         var previous = page.AudioFile;
         // OWNER RULING 2026-10-29: a take whose finish failed never replaces a good recording (cannot tell: hasContent errs towards
         // "occupied", so the old link is kept)
-        if (finishFailed && !string.IsNullOrWhiteSpace(previous) && previous != path && hasContent(previous))
-            return new TakeCommitResult(TakeCommitKind.KeptOff, false, previous, true);
-        bool replaced = !string.IsNullOrEmpty(previous) && previous != path;
-        page.AudioFile = path;
-        page.AudioStartTicks = startTicks;
+        if (finishFailed && GoodRecording(page, path, hasContent) is { } good)
+            return new TakeCommitResult(TakeCommitKind.KeptOff, false, good, true);
+        bool continued = PageAudio.Of(page).Any(p => p.File != path);
+        if (continued) PageAudio.Append(page, path, startTicks);
+        else
+        {
+            page.AudioFile = path;
+            page.AudioStartTicks = startTicks;
+        }
         page.InvalidateSaveCache();
-        return new TakeCommitResult(TakeCommitKind.Committed, replaced, previous, had);
+        return new TakeCommitResult(TakeCommitKind.Committed, continued, previous, had);
     }
+
+    /// <summary>The first part of the page's recording that is not <paramref name="path"/> and holds audio, or null: whether the page has
+    /// a good recording that an unfinished take must be kept off (the machine's shutdown path asks the same question).</summary>
+    public static string? GoodRecording(NotePage page, string path, Func<string, bool> hasContent) =>
+        PageAudio.Of(page).Select(p => p.File).FirstOrDefault(f => f != path && hasContent(f));
 }
 
 /// <summary>Finding 8: a save that <c>File.Replace</c> could not land is PARKED
@@ -829,6 +843,8 @@ public static class AudioTakeAdoption
                 foreach (var page in sec?.Pages ?? new List<NotePage>())
                 {
                     if (page == null) continue;
+                    // CONCEPTS-REF 77: an older build recorded over the link of a recording that had been continued
+                    if (PageAudio.Settle(page)) { page.InvalidateSaveCache(); result.RecordsChanged = true; }
                     var named = page.AudioFile;
                     if (string.IsNullOrWhiteSpace(named))
                     {
@@ -870,14 +886,22 @@ public static class AudioTakeAdoption
                         }
                         page.AudioFile = sameName;     // AudioStartTicks is deliberately NOT touched
                         page.InvalidateSaveCache();
+                        PageAudio.Settle(page);        // the list of parts, if any, follows the new path of its first part
                         result.Repointed.Add(new AdoptedTake(page.Id, page.Name, sameName));
                         named = sameName;
                     }
 
-                    // rule 2 (and after rule 3): report a NEWER unattached take, never attach it
-                    if (best.TryGetValue(page.Id, out var newer) &&
-                        TryParseTake(System.IO.Path.GetFileName(named), out var curId, out var curOrder) &&
-                        curId == page.Id && newer.Order.CompareTo(curOrder) > 0)
+                    // rule 2 (and after rule 3): report a NEWER unattached take, never attach it. CONCEPTS-REF 77: newer than every
+                    // part of the page's recording, not only than the first, which is the one AudioFile names.
+                    TakeOrder curOrder = default;
+                    bool ownTake = false;
+                    foreach (var part in PageAudio.Of(page))
+                        if (TryParseTake(System.IO.Path.GetFileName(part.File), out var curId, out var o) && curId == page.Id)
+                        {
+                            if (!ownTake || o.CompareTo(curOrder) > 0) curOrder = o;
+                            ownTake = true;
+                        }
+                    if (best.TryGetValue(page.Id, out var newer) && ownTake && newer.Order.CompareTo(curOrder) > 0)
                     {
                         result.Unattached.Add(new AdoptedTake(page.Id, page.Name, newer.Path));
                         // round 4: noted ONCE in the library (a take already recorded, announced or not, is left as it is)
@@ -1140,7 +1164,7 @@ public static class KeptOffNotice
             var page = FindPage(lib, t.PageId);
             bool trashedPage = false;
             if (page == null) { page = FindPageInTrash(trashed, t.PageId); trashedPage = page != null; }
-            if (page != null && string.Equals(page.AudioFile, file, StringComparison.OrdinalIgnoreCase)) continue;
+            if (page != null && PageAudio.Links(page, file)) continue;
             entries.Add(t); names.Add(page?.Name); inTrash.Add(trashedPage); files.Add(NameOf(file));
         }
         if (entries.Count == 0) return null;

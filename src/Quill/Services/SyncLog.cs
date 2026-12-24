@@ -290,8 +290,17 @@ public static class SyncLog
     // ActiveLayer is deliberately NOT here. It is per-user UI state - which
     // layer this person is drawing on - and syncing it would make one machine's
     // layer selection jump under the other's hand.
+    //
+    // CONCEPTS-REF 77.3: the parts of a continued recording go out the same way,
+    // and only for a page that has them.
     private static ReadOnlySpan<byte> PageMetaUtf8(NotePage p) =>
-        p.Layers is { Count: > 0 }
+        p.AudioParts is { Count: > 0 }
+            ? p.Layers is { Count: > 0 }
+                ? SerializeEntityUtf8(new
+                  { p.Id, p.Name, p.CreatedTicks, p.Background, p.Grid, p.GridSpacing, p.PenRowVisible, p.Width, p.Height, p.AudioFile, p.AudioStartTicks, p.AudioParts, p.Layers })
+                : SerializeEntityUtf8(new
+                  { p.Id, p.Name, p.CreatedTicks, p.Background, p.Grid, p.GridSpacing, p.PenRowVisible, p.Width, p.Height, p.AudioFile, p.AudioStartTicks, p.AudioParts })
+        : p.Layers is { Count: > 0 }
             ? SerializeEntityUtf8(new
               { p.Id, p.Name, p.CreatedTicks, p.Background, p.Grid, p.GridSpacing, p.PenRowVisible, p.Width, p.Height, p.AudioFile, p.AudioStartTicks, p.Layers })
             : SerializeEntityUtf8(new
@@ -1058,7 +1067,7 @@ public static class SyncLog
                 pg.Name = meta.Name; pg.Background = meta.Background; pg.Grid = meta.Grid;
                 pg.GridSpacing = meta.GridSpacing; pg.PenRowVisible = meta.PenRowVisible;
                 pg.Width = meta.Width; pg.Height = meta.Height;
-                pg.AudioFile = meta.AudioFile; pg.AudioStartTicks = meta.AudioStartTicks;
+                PageAudio.TakeFromPeer(pg, meta);   // CONCEPTS-REF 77.3
                 // CONCEPTS-REF 18.10: adopt a layer list, never CLEAR one. An op
                 // from a peer that predates layers carries no Layers at all, and
                 // copying that absence over would delete the local list while the

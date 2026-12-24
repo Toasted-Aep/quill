@@ -18158,7 +18158,7 @@ for any of this.** Everything below that says "proved" means: run headless again
 by `tools/DataSafetyProof` (158 checks; *269 after the fix round, 329 after round 3, 417 after the follow-up, 479 after the fix round of the follow-up, 514 after round 3 of the follow-up, 602 after round 4, 660 after round 5, 696 after round 6, 814 after rounds 7 and 8, **867 after round 9***) on files under `%TEMP%`. Every WIRING claim (the timer, the
 window message, the veil's buttons, the recorder stop) is held by source pins, and **pins catch
 deletion, gross edits and some added calls; they do not prove the wiring. The SCREEN RUN (62.8) is the
-wiring gate.**
+wiring gate.** **Changed since by §77 (2026-12-25): a take whose finish SUCCEEDED no longer replaces the page's recording, it continues it. Wherever this section says such a take replaces the link, read "is added after it".**
 
 *Round 2 (the fix round, 2026-10-19). The independent review of round 1 (Opus, "holds-with-caveats") found one
 major and six minors. All seven were re-verified and are fixed or answered here. This section is corrected in
@@ -19054,7 +19054,7 @@ These are NEW design choices the wave needed and did not make. Each has a safe i
 
 *23. **Rounds 7 and 8, NEW; parked: a stop that never returns during a live session (audit F11, F12).** The machine takes the platform stop off the UI thread (audit F12 is fixed: a `MediaCapture.Dispose` that blocks no longer freezes the window), and a close or a session end is bounded (4 s and 2 s). A stop whose `StopAsync`, `FinishAsync` or release NEVER returns in a live session leaves the take `Stopping`: the button is up, a Record press says the take is still being finished, and a page switch or an export neither hurt nor help; the way out is the close, whose bound decides the take from its file. A watchdog that decides the take from its file after N seconds and lets the user record again is a new design choice (what N; what the user sees; a second capture while the first is still being released). Interim: none. The headless table drives the hung step through the close (`CloseHung`).*
 
-*24. **Rounds 7 and 8, NEW; parked: playback while a take is live (second audit F6, second half).** The page's existing recording can be played (Play, the slider) while a new take records on the same page, and the microphone then records the speakers. It was always so and is not changed. The ink tick can no longer be overwritten by the player's late continuation (the one Render), and that continuation no longer writes the timer while a take is live. **Corrected in round 9 (the round 8 review):** that is true only for the late continuation. While the OLD recording actually plays during a take, the player's own position update (`UpdateAudioPlayerPosition`, every 100 ms) and its end of playback still write the timer text, so the timer then shows the playback position and not the take's length; and a playhead left set by an earlier playback can hide, on the canvas only, ink written later in the take than that position (the review's reading; display only, nothing is lost). Round 9 changed none of this: it is the same parked choice. Whether Play should be disabled while a take is Starting, Recording or Stopping is a design choice.*
+*24. **Rounds 7 and 8, NEW; parked: playback while a take is live (second audit F6, second half).** The page's existing recording can be played (Play, the slider) while a new take records on the same page, and the microphone then records the speakers. It was always so and is not changed. The ink tick can no longer be overwritten by the player's late continuation (the one Render), and that continuation no longer writes the timer while a take is live. **Corrected in round 9 (the round 8 review):** that is true only for the late continuation. While the OLD recording actually plays during a take, the player's own position update (`UpdateAudioPlayerPosition`, every 100 ms) and its end of playback still write the timer text, so the timer then shows the playback position and not the take's length; and a playhead left set by an earlier playback can hide, on the canvas only, ink written later in the take than that position (the review's reading; display only, nothing is lost). Round 9 changed none of this: it is the same parked choice. Whether Play should be disabled while a take is Starting, Recording or Stopping is a design choice.* **Answered on 2026-12-25 by §77.2: Play, the slider and a tap on ink do nothing while a page records.**
 
 *25. **Rounds 7 and 8, NEW; classification asked of the owner: `ExportFromGallery`.** The gallery's export buttons first navigate to the chosen scope (`SwitchToPage` to its first page) and then drive the export: that is a visible navigation, the user ends on the exported page, and it is classified as a USER page switch **when that navigation goes to another page** (a recording on another page is stopped, as by any click). **Round 9 (review R1):** when the page the gallery's export navigates to IS the page the take is on (the recording page itself, or a section or notebook whose first page it is), nobody leaves the page and the recording goes on, through the export too. The three export loops themselves (62.20, B4) are programmatic. **STILL PARKED (the round 8 review's R2):** OWNER RULING 2026-11-11 says an export keeps the recording running; for the gallery's export of ANOTHER page that is not what happens today, and making it so needs the owner, because the user would then have to end back on the page that records instead of on the exported page, which is a different behaviour from today. Not decided.*
 
@@ -20029,3 +20029,47 @@ Where Concepts and Quill have different needs:
 Found on the way and put right: a press on the old bar's empty part did not move the window (the message it sent ends at once; measured with real mouse input), menu rows built by `ChromeUi.MenuItem` never showed their marks, and searching from the keyboard in full screen had nothing to open from.
 
 `MenuMarkProof` holds the reviewed list of menus.
+
+## 77 Record on a page with a recording continues it - 2026-12-25 (branch `duet/record-continue`, TODO 12.22)
+
+OWNER RULING 2026-11-25: "The new recording just resumes from where the old recording ends. (continues) (adds to the end)." Before this, a second recording took the page's link and the first stayed on disk, unseen.
+
+### 77.1 A list of parts, not one joined file
+
+- Each press of Record makes its own file. `NotePage.AudioParts` lists the parts in playing order; `AudioFile` and `AudioStartTicks` still name the FIRST part. `PageAudio` is the only reader and writer of the list.
+- **Why.** The first recording is never opened for writing, copied or rewritten. So a crash, a full disk, a lost microphone or a session end with two seconds left cannot reach it. Parts may have different sample rates (another microphone). Continuing a two-hour lecture costs nothing. A joined file would need twice the disk space at the moment of Stop, and Quill would have to finish that write before it could close.
+- A page with one recording has no list. The property is not written when null, so such a page keeps its bytes and its sync hash.
+- A part is told apart by file name AND start tick: a path moves with the library folder.
+- A continuing part always gets the time-stamped name (`NextPartPath`), so two PCs never make two files of one name.
+- The rule of 62 stands: a take whose finish failed or timed out is not added to a page that has a good recording. It stays on disk and the next launch says so once. "Good recording" now asks about every part, not only the first.
+- A take of no length is still discarded, a page switch still ends the take on its own page.
+
+### 77.2 Playing it, and the ink
+
+- `AudioPlayer` plays the parts one after the other; Position, Duration and SeekTo speak of the whole. There is a pause of about 0.2 s at a join (measured 180 to 190 ms), because the player opens the next file there.
+- `AudioTimeline` places the ink. Ink of a part sits at its own moment in that part. Ink made BETWEEN two parts appears at the join. With one part the arithmetic is the old one (created minus start).
+- A part that is missing or cut off is passed over, takes no time, and Play says so. Its place in the list is kept for when the file comes back. `PageAudio.Find` also looks for the file's name in this library's audio folder, for a moved folder and for a part made on another PC.
+- While a page records, the clock goes on from the end of the earlier recording. Play, the slider, speed, save and a tap on ink do nothing then: this answers 62's parked item 24 (the speakers would go into the microphone, and the playhead could hide new ink).
+- From one hour the clock shows hours. It used to start again at 0:00.
+
+### 77.3 Sync and older builds
+
+- The page op carries the list only when there is one, so nothing changes on the wire for every other page.
+- A merge keeps every part either side knows, by start tick (`PageAudio.TakeFromPeer`). Two PCs that both continue the same page end with both parts, in order of time. A peer with an older build, which sends no list, cannot remove parts.
+- Sync carries the page, not the sound files, as before. A part whose file is not here is a missing part.
+- An older build plays the first part and keeps the list as an unknown field through its own save. If it records over the link, the next load puts that take in the list as one more part (`Settle`). Seen once with the build of 2026-12-24 (`3897ed4`): it also says, once and wrongly, that a newer recording was kept off the page. Nothing is lost by it.
+
+### 77.4 Save audio
+
+- One part: a copy of the file, as before.
+- Several parts: `M4aJoiner` makes ONE new .m4a. It copies the encoded sound without encoding it again, writes a new index, reads the file back and checks it. It only reads the parts. Two hours took 0.2 to 0.6 s.
+- Parts with different settings, or one that is cut off, cannot share a file. They are saved one by one with numbered names, over nothing that is already there, and the status line says so.
+
+### 77.5 Verification and limits
+
+- `tools/RecordContinueProof` (made-up sound, muted): the model, the machine, saving, sync both ways, adoption, the player and the joiner. The breaks made on purpose are listed in `ag-reports/duet-record-continue.md`.
+- The real window in a scratch library, off the screen, with a stand-in for the microphone: record, play, continue, play through the join, tap on ink of the second part, switch page while recording, a missing part.
+- **Not tried:** a real microphone, a real change of microphone, a disk that is really full.
+- A crash while recording leaves the unfinished piece on disk with the one-time notice. The earlier parts keep playing. An unfinished .m4a has no index, so it does not play.
+- Takes that an earlier build replaced are not brought back into the recording. They stay where they are.
+- Two PCs that each make the FIRST recording of the same page before they sync still end with one of them on the page, as before. The other file stays.

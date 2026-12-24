@@ -222,6 +222,9 @@ void WriteSettings(string anchor, string? dataFolder) =>
     File.WriteAllText(Path.Combine(anchor, "settings.json"),
         JsonSerializer.Serialize(new Dictionary<string, object?> { ["DataFolder"] = dataFolder, ["ImportedLegacy"] = true }));
 
+/// <summary>CONCEPTS-REF 77: the part a page's recording ends with (the page's one recording when it was never continued).</summary>
+static (string File, long Ticks) LastPart(NotePage p) { var last = PageAudio.Of(p)[^1]; return (last.File, last.StartTicks); }
+
 Library Lib(string marker, params NotePage[] pages)
 {
     var lib = new Library();
@@ -2598,12 +2601,12 @@ Run("follow-up item 1 (fix round): TakeCommit points a page at a take that has a
     var fresh = new NotePage { Name = "fresh" };
     var r1 = TakeCommit.Apply(fresh, full, 639281198587426310, HasC, Del, atSessionEnd: false);
     Check("take commit: a take with audio on a page with no recording is committed with the tick it was recorded with",
-          r1.Kind == TakeCommitKind.Committed && !r1.Replaced && !r1.HadRecording && fresh.AudioFile == full && fresh.AudioStartTicks == 639281198587426310);
+          r1.Kind == TakeCommitKind.Committed && !r1.Continued && !r1.HadRecording && fresh.AudioFile == full && fresh.AudioStartTicks == 639281198587426310);
 
     var had = new NotePage { Name = "had", AudioFile = old, AudioStartTicks = 777 };
     var r2 = TakeCommit.Apply(had, full, 888, HasC, Del, atSessionEnd: false);
-    Check("take commit: a second take replaces the page's link, reports the previous file, and deletes nothing",
-          r2.Kind == TakeCommitKind.Committed && r2.Replaced && r2.Previous == old && had.AudioFile == full && had.AudioStartTicks == 888 && File.Exists(old) && File.Exists(full));
+    Check("take commit: a second take CONTINUES the page's recording (OWNER RULING 2026-11-25, 77): it is added after the first, whose link and tick stay, and nothing is deleted",
+          r2.Kind == TakeCommitKind.Committed && r2.Continued && r2.Previous == old && had.AudioFile == old && had.AudioStartTicks == 777 && LastPart(had) == (full, 888) && had.AudioParts!.Count == 2 && File.Exists(old) && File.Exists(full));
 
     var keeps = new NotePage { Name = "keeps", AudioFile = old, AudioStartTicks = 777 };
     var r3 = TakeCommit.Apply(keeps, empty, 999, HasC, Del, atSessionEnd: false);
@@ -2932,20 +2935,20 @@ Run("follow-up item 1 (fix round): WM_ENDSESSION / close during a recording - th
           kg2.verdict.Action == ShutdownTakeAction.Leave && kg2p.AudioFile == kg2.earlier && kg2p.AudioStartTicks == 777 && File.Exists(kg2.take)
           && kg2.notes.Count == 1 && kg2.notes[0] == KeepLine(kgCause, Path.GetFileName(kg2.take), Path.GetFileName(kg2.earlier!)), Said(kg2.notes));
 
-    // a take whose finish SUCCEEDED still replaces the old link, whatever the release did
+    // a take whose finish SUCCEEDED is added to the recording (77; it used to replace the old link), whatever the release did
     var kr1 = Scenario("replace-clean", Step.Ok, Step.Ok, Step.Ok, 71575, prior: true);
     var kr1p = kr1.disk.Notebooks[0].Sections[0].Pages[0];
-    Check("finish-ok-replaces: a clean stop on a page with a recording replaces the link with the new take and its tick; the old file stays whole on disk; no line",
-          kr1.verdict.Action == ShutdownTakeAction.Commit && kr1p.AudioFile == kr1.take && kr1p.AudioStartTicks == kr1.ticks && kr1.ticks != 0 && new FileInfo(kr1.earlier!).Length == 2222 && kr1.notes.Count == 0, Said(kr1.notes));
+    Check("finish-ok-continues: a clean stop on a page with a recording adds the new take with its tick after it; the old file stays whole on disk; no line",
+          kr1.verdict.Action == ShutdownTakeAction.Commit && kr1p.AudioFile == kr1.earlier && LastPart(kr1p) == (kr1.take, kr1.ticks) && kr1.ticks != 0 && new FileInfo(kr1.earlier!).Length == 2222 && kr1.notes.Count == 0, Said(kr1.notes));
     var kr2 = Scenario("replace-release-throws", Step.Ok, Step.Ok, Step.Throw, 71575, prior: true);
     var kr2p = kr2.disk.Notebooks[0].Sections[0].Pages[0];
-    Check("finish-ok-replaces: a RELEASE that throws after a finished file still replaces the link (the finish succeeded), with its tick, and the old file is kept",
-          kr2.verdict.Action == ShutdownTakeAction.Commit && kr2p.AudioFile == kr2.take && kr2p.AudioStartTicks == kr2.ticks && File.Exists(kr2.earlier!)
+    Check("finish-ok-continues: a RELEASE that throws after a finished file still adds the take (the finish succeeded), with its tick, and the old file is kept",
+          kr2.verdict.Action == ShutdownTakeAction.Commit && kr2p.AudioFile == kr2.earlier && LastPart(kr2p) == (kr2.take, kr2.ticks) && File.Exists(kr2.earlier!)
           && kr2.notes.Count == 1 && kr2.notes[0] == $"audio: the recording stopped at shutdown, but releasing the capture: InvalidOperationException: {Dead}; {Path.GetFileName(kr2.take)} holds audio, so the take is committed to its page", Said(kr2.notes));
     var kr3 = Scenario("replace-release-hangs", Step.Ok, Step.Ok, Step.Hang, 71575, timeoutMs: 300, prior: true);
     var kr3p = kr3.disk.Notebooks[0].Sections[0].Pages[0];
-    Check("finish-ok-replaces: a RELEASE that never returns after a finished file still replaces the link, with its tick, within the bound",
-          kr3.verdict.Action == ShutdownTakeAction.Commit && kr3p.AudioFile == kr3.take && kr3p.AudioStartTicks == kr3.ticks && kr3.ms < 5000
+    Check("finish-ok-continues: a RELEASE that never returns after a finished file still adds the take, with its tick, within the bound",
+          kr3.verdict.Action == ShutdownTakeAction.Commit && kr3p.AudioFile == kr3.earlier && LastPart(kr3p) == (kr3.take, kr3.ticks) && kr3.ms < 5000
           && kr3.notes.Count == 1 && kr3.notes[0] == $"audio: the recording did not stop within 300 ms at shutdown (finishing the file was done, but releasing the capture did not return); {Path.GetFileName(kr3.take)} holds audio, so the take is committed to its page", Said(kr3.notes));
 
     // a page with NO recording still gets the take (these two are the unchanged rule, restated against the narrowed one)
@@ -3139,11 +3142,11 @@ Run("round 4 item 3 (review major 2, K50): keep-the-good-recording applies at an
         Check($"{path} (K50): a StopAsync that throws (300 bytes already in the take) is kept off too", b.r.Kind == TakeCommitKind.KeptOff && b.pg.AudioFile == b.earlier && b.pg.AudioStartTicks == 777 && File.Exists(b.take) && b.lib.KeptOffTakes?.Count == 1);
 
         var c = Go(Step.Ok, Step.Ok, Step.Ok, 71575, prior: true);
-        Check($"{path}: a take whose finish SUCCEEDED still replaces the link (with its real tick); the old file stays whole; no record",
-              c.r.Kind == TakeCommitKind.Committed && c.r.Replaced && c.pg.AudioFile == c.take && c.pg.AudioStartTicks == c.ticks && c.ticks != 0 && new FileInfo(c.earlier).Length == 2222 && c.lib.KeptOffTakes == null);
+        Check($"{path}: a take whose finish SUCCEEDED is added to the recording (with its real tick); the old file stays whole; no record",
+              c.r.Kind == TakeCommitKind.Committed && c.r.Continued && c.pg.AudioFile == c.earlier && LastPart(c.pg) == (c.take, c.ticks) && c.ticks != 0 && new FileInfo(c.earlier).Length == 2222 && c.lib.KeptOffTakes == null);
 
         var d = Go(Step.Ok, Step.Ok, Step.Throw, 71575, prior: true);
-        Check($"{path}: a RELEASE that throws after a finished file still replaces the link (the finish succeeded)", d.r.Kind == TakeCommitKind.Committed && d.pg.AudioFile == d.take && d.lib.KeptOffTakes == null);
+        Check($"{path}: a RELEASE that throws after a finished file still adds the take (the finish succeeded)", d.r.Kind == TakeCommitKind.Committed && d.pg.AudioFile == d.earlier && LastPart(d.pg).File == d.take && d.lib.KeptOffTakes == null);
 
         var e = Go(Step.Ok, Step.Throw, Step.Ok, 10, prior: false);
         Check($"{path}: a failed finish on a page with NO recording still gets the take, with its real tick, and no record",
@@ -3155,18 +3158,18 @@ Run("round 4 item 3 (review major 2, K50): keep-the-good-recording applies at an
 
         var g = Go(Step.Ok, Step.Throw, Step.Ok, 10, prior: true, priorBytes: 0);
         Check($"{path}: a page whose old recording file is EMPTY has no good recording to keep: the take is committed",
-              g.r.Kind == TakeCommitKind.Committed && g.pg.AudioFile == g.take && g.lib.KeptOffTakes == null);
+              g.r.Kind == TakeCommitKind.Committed && LastPart(g.pg).File == g.take && g.lib.KeptOffTakes == null);
 
         var h = Go(Step.Ok, Step.Throw, Step.Ok, 10, prior: true, priorDangling: true);
         Check($"{path}: a page whose old link points at a file that is not there has no good recording to keep: the take is committed",
-              h.r.Kind == TakeCommitKind.Committed && h.pg.AudioFile == h.take && h.lib.KeptOffTakes == null);
+              h.r.Kind == TakeCommitKind.Committed && LastPart(h.pg).File == h.take && h.lib.KeptOffTakes == null);
     }
     // the default call shape (finishFailed omitted) never keeps a take off: the parameter is what decides
     var fresh = new NotePage { Name = "default" };
     string dOld = Path.Combine(data, "dold.m4a"), dNew = Path.Combine(data, "dnew.m4a");
     File.WriteAllBytes(dOld, new byte[100]); File.WriteAllBytes(dNew, new byte[100]); fresh.AudioFile = dOld;
-    Check("TakeCommit.Apply without finishFailed replaces the link as before (the old call shape is unchanged)",
-          TakeCommit.Apply(fresh, dNew, 5, real, Del, atSessionEnd: false).Kind == TakeCommitKind.Committed && fresh.AudioFile == dNew);
+    Check("TakeCommit.Apply without finishFailed adds the take (the old call shape is unchanged)",
+          TakeCommit.Apply(fresh, dNew, 5, real, Del, atSessionEnd: false).Kind == TakeCommitKind.Committed && fresh.AudioFile == dOld && LastPart(fresh) == (dNew, 5));
 });
 
 Run("round 4 items 1 and 2: the notice rests on the durable record, is shown ONCE (persisted, written only when true), and an untouched library is byte-identical", () =>
@@ -3431,10 +3434,10 @@ Run("fix round item 3: every commit path decides with the REAL AudioRecorder.Has
                     if (v.Action == ShutdownTakeAction.Commit) TakeCommit.Apply(pg, take, ticks, real, Del, atSessionEnd: true);
                 };
                 if (path == "SessionEnd") SessionEnd.Finish(commit, () => false, () => { }, () => { }); else commit();
-                committed = pg.AudioFile == take;
+                committed = LastPart(pg).File == take;
             }
             bool wantCommit = size >= 1;
-            bool pageOk = wantCommit ? pg.AudioFile == take && pg.AudioStartTicks == ticks && ticks != 0 : pg.AudioFile == earlier && pg.AudioStartTicks == 777;
+            bool pageOk = pg.AudioFile == earlier && pg.AudioStartTicks == 777 && (wantCommit ? LastPart(pg) == (take, ticks) && ticks != 0 : pg.AudioParts == null);
             bool fileOk = size < 0 ? !File.Exists(take)
                         : size == 0 ? (path is "Stop" or "PageSwitch" ? !File.Exists(take) : File.Exists(take) && new FileInfo(take).Length == 0)
                         : File.Exists(take) && new FileInfo(take).Length == size;
@@ -3682,7 +3685,7 @@ Run("pins", () =>
           Count(main, "() => LibraryStore.Trash.Items.ToList());") == 1 && Count(main, "ShowLoadNoticesAsync(") == 2 /* 1 call + the declaration */ && Count(main, "TakeCommitKind") == 0);
     Check("pin round 4: the decision code calls the record writer exactly where the rulings put it (RecordingShutdown.Judge once, before the take is forgotten; TakeCommit.Apply keeps a KeptOff take off only for a failed finish onto a page with a good recording; the scan notes once; Load prunes once)",
           Count(safety, "if (keptOff != null) Safe(keptOff);") == 1 &&
-          Count(safety, "if (finishFailed && !string.IsNullOrWhiteSpace(previous) && previous != path && hasContent(previous))") == 1 &&
+          Count(safety, "if (finishFailed && GoodRecording(page, path, hasContent) is { } good)") == 1 &&
           Count(safety, "KeptOffNotice.Note(lib, page.Id, newer.Path)") == 1 && Count(safety, "KeptOffNotice.Prune(lib, audioDir)") == 1 &&
           Count(safety, "MarkShown(lib, plan);") == 1 && Count(safety, "foreach (var t in plan.Entries) t.Announced = true;") == 1 &&
           Count(safety, "if (t == null || t.Announced) continue;") == 1 && Count(safety, "list.RemoveAll(t => IsGone(t, audioDir));") == 1 &&
@@ -3691,7 +3694,7 @@ Run("pins", () =>
           Count(safety, "public Func<string, bool> HasContent { get; init; } = AudioRecorder.HasAudioContent;") == 1 && Count(main, "HasContent") == 0 &&
           Count(safety, "takeHasContent: () => _host.HasContent(t.Path),") == 1);
     Check("pin round 3 (re-aimed in round 8; owner ruling 2026-10-25, item 1 and K38): the machine's shutdown hands RecordingShutdown.Run the page's existing recording, the recorder's own MarkStoppedAtShutdown and the forget of a left take, each exactly once, and nothing in the window marks the recorder stopped; the decision calls each exactly once",
-          Count(safety, "pageRecording: () => t.Page.AudioFile is { } earlier && !string.IsNullOrWhiteSpace(earlier) && earlier != t.Path && _host.HasContent(earlier)") == 1 &&
+          Count(safety, "pageRecording: () => TakeCommit.GoodRecording(t.Page, t.Path, _host.HasContent) is { } earlier ? System.IO.Path.GetFileName(earlier) : null,") == 1 &&
           Count(safety, "markRecorderStopped: () => _device.MarkStoppedAtShutdown(),") == 1 && Count(safety, "forgetTake: () => { lock (_lock) DecideLeftLocked(t); },") == 1 &&
           Count(main, "MarkStoppedAtShutdown(") == 0 && Count(safety, "MarkStoppedAtShutdown(") == 1 &&
           Count(safety, "Safe(markRecorderStopped);") == 1 && Count(safety, "if (verdict.Action == ShutdownTakeAction.Leave) Safe(forgetTake);") == 1 &&
@@ -3752,7 +3755,8 @@ Run("pins", () =>
           Count(audioRec, "throw new TakeFileOccupiedException();") == 2 && Count(audioRec, "A recording already exists at this path. Record to a new file instead.") == 1 &&
           audioRec.IndexOf("await _mediaCapture.InitializeAsync(settings)", StringComparison.Ordinal) < audioRec.IndexOf("        if (HasAudioContent(filePath))\n        {\n            try { Cleanup(); } catch { }", StringComparison.Ordinal) &&
           audioRec.IndexOf("        if (HasAudioContent(filePath))\n        {\n            try { Cleanup(); } catch { }", StringComparison.Ordinal) < audioRec.IndexOf("var file = await StorageFile.GetFileFromPathAsync(filePath)", StringComparison.Ordinal) &&
-          Count(main, "return Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);") == 1 && Count(main, "NextTakePath(") == 1 && Count(main, "PathFor = (page, inUse) =>") == 1);
+          Count(main, ": Quill.Services.AudioRecorder.NextTakePath(dir, page.Id, inUse);") == 1 && Count(main, "NextTakePath(") == 1 && Count(main, "PathFor = (page, inUse) =>") == 1 &&
+          Count(main, "return PageAudio.Of(page).Count > 0\n                    ? Quill.Services.AudioRecorder.NextPartPath(dir, page.Id, DateTime.Now, inUse)") == 1 && Count(main, "NextPartPath(") == 1 /* 77: a part that continues */);
     // ROUND 10 (the round 9 review MINOR 1, 8, 13; OWNER RULING 2026-11-19, locked notebooks "ask everywhere"). The unlock question is the window's own UI and
     // cannot run headless: this is a STRUCTURE check (text), the owner's screen run is the wiring gate. Every delete asks BEFORE its confirmation and so BEFORE
     // the road stops a recording; every "Move to..." out of a notebook asks before it offers the destinations; the prompt is the one the app already has.
@@ -3793,7 +3797,7 @@ Run("pins", () =>
     // ROUND 7 (review major K75, OWNER RULING 2026-11-10, review minors m2 and m4). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
     Check("pin round 8 (OWNER RULING 2026-11-10 stop wins; audit F2, F3): a stop requested while the take is starting is remembered and the take stops the moment it has started (a start that has ended with a stop requested begins the platform stop before it says anything or renders 'recording'), and a shutdown waits for the start and stops it",
           Count(safety, "if (t.StopRequested) { BeginPlatformStopLocked(t); return; }   // STOP WINS: the second it caught is settled like any short recording") == 1 &&
-          safety.IndexOf("if (t.StopRequested) { BeginPlatformStopLocked(t); return; }", StringComparison.Ordinal) < safety.IndexOf("? \"Recording a new take", StringComparison.Ordinal) &&
+          safety.IndexOf("if (t.StopRequested) { BeginPlatformStopLocked(t); return; }", StringComparison.Ordinal) < safety.IndexOf("? _host.Word(TakeWords.Continuing)", StringComparison.Ordinal) &&
           Count(safety, "ended = t.DeviceStart!.Wait(Math.Max(0, timeoutMs));") == 1 && Count(safety, "if (!ended) return AbandonStart(t);") == 1);
     Check("pin round 8 (one start at a time; second audit F11; audit F9, F13): the machine begins a take only when it is Idle, no stop is requested and no export holds a scope (a Record press says so otherwise), two takes never share a file, a failed start never touches a file that held audio before it began, and the recorder starts a take only through the machine (no busy flag of its own)",
           Count(safety, "var t = new RecordingTake(page, path, 0) { OccupiedBefore = SafeHasContent(path) };") == 1 && Count(machine, "_current = t;") == 1 && Count(machine, "_current = null;") == 2 &&
@@ -3805,7 +3809,8 @@ Run("pins", () =>
           Count(audioRec, "if (!ReferenceEquals(System.Threading.Volatile.Read(ref _liveGeneration), generation)) return;") == 1 && Count(safety, "_device.DeviceLost += OnDeviceLost;") == 1 &&
           Count(safety, "public Func<Func<Task<PlatformStopResult>>, Task<PlatformStopResult>> RunOffUi { get; init; } = f => Task.Run(f);") == 1);
     Check("pin round 8 (audit F8 and the second audit's F6): the player's open takes a number and an older open that finds a newer one (or a Close) throws instead of touching the player; the page-switch tail carries an epoch and checks it after every await; an open that was overtaken ends the tail",
-          Count(audioPlayer, "int epoch = ++_openEpoch;") == 1 && Count(audioPlayer, "if (epoch != _openEpoch || !ReferenceEquals(_mediaPlayer, player)) throw new OperationCanceledException();") == 1 &&
+          Count(audioPlayer, "int epoch = ++_openEpoch;") == 2 /* one file; several parts (77.2) */ && Count(audioPlayer, "if (epoch != _openEpoch || !ReferenceEquals(_mediaPlayer, player)) throw new OperationCanceledException();") == 1 &&
+          Count(audioPlayer, "if (epoch != _openEpoch) throw new OperationCanceledException();") == 1 &&
           Count(main, "int epoch = ++_audioSyncEpoch;") == 1 && Count(main, "if (epoch != _audioSyncEpoch) return;") == 3 && Count(main, "catch (OperationCanceledException) { return; }") == 1 &&
           Count(main, "if (_rec.VisitLeavesTake(_curPage)) return;") == 1 && Count(main, "_rec.ProgrammaticVisit") == 0);
     Check("pin round 7 (review minor m2; PIN-ONLY, the owner's screen step 4 / 20(n) gates the ordering; round 8, second audit F12: the session end too): a dialog that ShowAsync ended because the window CLOSED, or because the Windows session ended, is not dismissed - TryShowNoticeDialogAsync answers !_windowClosing after ShowAsync, and _windowClosing is set first thing in the Closed handler (before the recording commit and the save) and first thing in the session-end case (before SessionEnd.Finish)",
@@ -3831,7 +3836,7 @@ Run("pins", () =>
           Count(safety, "catch (FileNotFoundException) { return FileState.Missing; }") == 1 && Count(safety, "catch (DirectoryNotFoundException) { return FileState.Missing; }") == 1 && Count(safety, "catch { return FileState.Unknown; }") == 1 &&
           Count(safety, "if (Exists(t.File)) return t.File;") == 1 && !safety.Contains("catch { return true; }   // cannot tell"));
     Check("pin round 5 (item 4): every class serialised into library.json (and trash.json) keeps unknown fields through the one base class; StrokePoint and CanvasPoint are deliberately not among them",
-          Count(models, "[JsonExtensionData]") == 1 && Count(models, "public Dictionary<string, JsonElement>? ExtensionData { get; set; }") == 1 && Count(models, " : KeepsUnknownFields") == 18 &&
+          Count(models, "[JsonExtensionData]") == 1 && Count(models, "public Dictionary<string, JsonElement>? ExtensionData { get; set; }") == 1 && Count(models, " : KeepsUnknownFields") == 19 /* + AudioPart (77) */ &&
           Count(layerModels, "public class Layer : Quill.Models.KeepsUnknownFields") == 1 && Count(models, "ExtensionData = CopyExtensionData()") == 3 &&
           Count(models, "public class StrokePoint\n") == 1 && Count(models, "public struct CanvasPoint") == 1);
 
@@ -4020,7 +4025,7 @@ Run("pins", () =>
           main.Contains("AudioTakeAdoption.Announce(rec, said => ShowProblem(said));") && main.Contains("foreach (var r in rec.Repointed)") && main.Contains("foreach (var l in rec.LeftAlone)") &&
           store.Contains("if (RecoveredTakes.ChangedModel) PendingImportSave = true;"));
     Check("pin f11: an adopted take is not given a made-up ink-sync tick",
-          main.Contains("_playbackTicks = _curPage.AudioStartTicks != 0 ? _curPage.AudioStartTicks : null;"));
+          main.Contains("_playbackTicks = _audioTimeline?.FirstStartTicks;") && Src("src", "Quill", "Services", "AudioTimeline.cs").Contains("if (start != 0) line._spans.Add("));
 
     // finding 12
     Check("pin f12: Load checks the folder before it reads, migrates or creates anything",

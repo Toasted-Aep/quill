@@ -53,8 +53,8 @@ internal static partial class MachineChecks
         var free = r2.FreeAfter(150);
         r2.M.StopForShutdown(StopReason.SessionEnd, 4000);
         free.Wait(); r2.WaitWorkers();
-        check("F1 (close as the second entry): the close waits for the first stop's finish, the take is judged by THAT finish (it succeeded), so it replaces the page's recording and nothing is kept off",
-              t2.Outcome == TakeOutcome.Committed && r2.PageA.AudioFile == t2.Path && r2.KeptOff.Count == 0 && Volatile.Read(ref r2.StopCalls) == 1 && Volatile.Read(ref r2.ReleaseCalls) == 1 && t2.Applications == 1,
+        check("F1 (close as the second entry): the close waits for the first stop's finish, the take is judged by THAT finish (it succeeded), so it is added to the page's recording and nothing is kept off",
+              t2.Outcome == TakeOutcome.Committed && PageAudio.Of(r2.PageA)[^1].File == t2.Path && r2.PageA.AudioParts!.Count == 2 && r2.KeptOff.Count == 0 && Volatile.Read(ref r2.StopCalls) == 1 && Volatile.Read(ref r2.ReleaseCalls) == 1 && t2.Applications == 1,
               $"{t2.Outcome}, stops {r2.StopCalls}, releases {r2.ReleaseCalls}");
 
         // (c) two takes never share a file: the file of a take that is still stopping is not offered again
