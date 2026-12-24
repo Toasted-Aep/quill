@@ -205,17 +205,13 @@ public static class PageLayers
     /// with nowhere to draw.</summary>
     public static Layer Active(NotePage page) => Of(page, page.ActiveLayer);
 
-    /// <summary>Name for display; "" derives "Layer N" from position, counting
-    /// from the bottom. English by design - see 18.12 item 5.</summary>
-    public static string DisplayName(NotePage page, Layer layer)
-    {
-        if (!string.IsNullOrWhiteSpace(layer.Name)) return layer.Name;
-        var all = All(page);
-        for (int i = 0; i < all.Count; i++)
-            if (ReferenceEquals(all[i], layer) || all[i].Key == layer.Key)
-                return "Layer " + (i + 1);
-        return "Layer 1";
-    }
+    /// <summary>Name for display; "" derives "Layer N" from the layer's KEY, so the first
+    /// layer is Layer 1 and the next one made is Layer 2, wherever they stand in the stack.
+    /// It counted positions until 74.1, and a layer nobody had named then swapped names with
+    /// its neighbour when it was dragged past it, as if nothing had moved. English by design -
+    /// see 18.12 item 5.</summary>
+    public static string DisplayName(NotePage page, Layer layer) =>
+        !string.IsNullOrWhiteSpace(layer.Name) ? layer.Name : "Layer " + (layer.Key + 1);
 
     // ---- the render-time answers (18.8) ----------------------------------
 
@@ -325,6 +321,18 @@ public static class PageLayers
 
         for (int i = 0; i < n; i++)
             yield return new LayerContent(all[i], shapes[i], strokes[i], texts[i]);
+    }
+
+    /// <summary>CONCEPTS-REF 74.6: the page's text boxes in the order they stack, bottom
+    /// layer first and in list order within a layer. Text sits above all ink (58.2), but one
+    /// text box can cover another, and there the layer decides, as it already does in the
+    /// gallery card. With one layer this IS the page's list, so nothing is allocated or
+    /// moved.</summary>
+    public static IReadOnlyList<TextElement> TextsInPaintOrder(NotePage page)
+    {
+        if (page.Layers is not { Count: > 1 }) return page.Texts;
+        var bucket = new LayerBuckets(All(page));
+        return page.Texts.OrderBy(t => bucket.Of(t.LayerKey)).ToList();
     }
 
     /// <summary>THE OBJECTS LIBRARY's rows (18.9 seam 4): one row per object,

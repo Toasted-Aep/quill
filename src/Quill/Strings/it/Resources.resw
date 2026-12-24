@@ -571,4 +571,49 @@
   <data name="PenQuality.High" xml:space="preserve">
     <value>Alta</value>
   </data>
+  <data name="Layers.Add" xml:space="preserve">
+    <value>Aggiungi livello</value>
+  </data>
+  <data name="Layers.Rename" xml:space="preserve">
+    <value>Rinomina</value>
+  </data>
+  <data name="Layers.Delete" xml:space="preserve">
+    <value>Elimina</value>
+  </data>
+  <data name="Layers.Caption" xml:space="preserve">
+    <value>I nuovi segni vanno sul livello evidenziato. La pittura a olio resta sempre sotto i livelli e le caselle di testo sempre sopra il disegno.</value>
+  </data>
+  <data name="Layers.BaseStays" xml:space="preserve">
+    <value>Il primo livello non si può eliminare.</value>
+  </data>
+  <data name="Layers.Drag.Tip" xml:space="preserve">
+    <value>Trascina per cambiare l'ordine dei livelli</value>
+  </data>
+  <data name="Layers.Choose.Tip" xml:space="preserve">
+    <value>Disegna su {0}</value>
+  </data>
+  <data name="Layers.NameBox" xml:space="preserve">
+    <value>Nome del livello</value>
+  </data>
+  <data name="Layers.Opacity" xml:space="preserve">
+    <value>Opacità</value>
+  </data>
+  <data name="Layers.Visible" xml:space="preserve">
+    <value>{0} visibile</value>
+  </data>
+  <data name="Layers.HiddenMark" xml:space="preserve">
+    <value>nascosto</value>
+  </data>
+  <data name="Layers.One" xml:space="preserve">
+    <value>1 oggetto</value>
+  </data>
+  <data name="Layers.Many" xml:space="preserve">
+    <value>{0} oggetti</value>
+  </data>
+  <data name="Layers.Added" xml:space="preserve">
+    <value>{0} aggiunto. I nuovi segni vanno qui.</value>
+  </data>
+  <data name="Layers.Deleted" xml:space="preserve">
+    <value>{0} eliminato con tutto il contenuto. Annulla lo ripristina.</value>
+  </data>
 </root>

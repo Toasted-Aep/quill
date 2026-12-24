@@ -592,6 +592,17 @@ public static class StampRenderer
         return new PdfVectorImage(wx, wy, ww, wh, pxW, pxH, premul);
     }
 
+    /// <summary>74.6: turns premultiplied canvas pixels into the straight-alpha ones the vector
+    /// exporters expect of an ink image, at a layer's opacity.</summary>
+    public static byte[] StraightAlpha(byte[] premultiplied, float layerMul)
+    {
+        UnpremultiplyInPlace(premultiplied);
+        if (layerMul < 1f)
+            for (int i = 3; i < premultiplied.Length; i += 4)
+                premultiplied[i] = (byte)MathF.Round(premultiplied[i] * Math.Clamp(layerMul, 0f, 1f));
+        return premultiplied;
+    }
+
     private static void UnpremultiplyInPlace(byte[] bgra)
     {
         for (int i = 0; i + 3 < bgra.Length; i += 4)

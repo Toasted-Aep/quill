@@ -54,4 +54,42 @@ internal static class PageWrites
         owner.CreatedTicks = utcTicks;
         owner.InvalidateSaveCache();
     }
+
+    // CONCEPTS-REF 74.4: the Layers panel's direct writes. The panel can still show the page the
+    // user has just left, for the moment before it is rebuilt.
+
+    public static void SetLayerName(NotePage owner, int key, string name)
+    {
+        if (LayerToEdit(owner, key) is not { } l) return;
+        l.Name = name;
+        owner.InvalidateSaveCache();
+    }
+
+    public static void SetLayerHidden(NotePage owner, int key, bool hidden)
+    {
+        if (LayerToEdit(owner, key) is not { } l) return;
+        l.Hidden = hidden;
+        owner.InvalidateSaveCache();
+    }
+
+    public static void SetLayerOpacity(NotePage owner, int key, float opacity)
+    {
+        if (LayerToEdit(owner, key) is not { } l) return;
+        l.Opacity = opacity;
+        owner.InvalidateSaveCache();
+    }
+
+    public static void SetActiveLayer(NotePage owner, int key)
+    {
+        PageLayers.SetActive(owner, key);
+        owner.InvalidateSaveCache();
+    }
+
+    /// <summary>Resolves a layer for WRITING, and it is deliberately NOT <see cref="PageLayers.Of"/>:
+    /// for a page that has never carried a Layers array, <see cref="PageLayers.All"/> hands out a
+    /// FRESH stand-in on every call, so a write to it lands nowhere. Only
+    /// <see cref="PageLayers.Materialise"/> gives a page a real list. An unknown key writes to no
+    /// layer, rather than to the base one a read would fall back to.</summary>
+    private static Layer? LayerToEdit(NotePage page, int key) =>
+        PageLayers.Materialise(page).Find(l => l.Key == key);
 }

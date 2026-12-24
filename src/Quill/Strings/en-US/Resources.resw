@@ -571,4 +571,49 @@
   <data name="PenQuality.High" xml:space="preserve">
     <value>High</value>
   </data>
+  <data name="Layers.Add" xml:space="preserve">
+    <value>Add layer</value>
+  </data>
+  <data name="Layers.Rename" xml:space="preserve">
+    <value>Rename</value>
+  </data>
+  <data name="Layers.Delete" xml:space="preserve">
+    <value>Delete</value>
+  </data>
+  <data name="Layers.Caption" xml:space="preserve">
+    <value>New marks go on the highlighted layer. Oil paint always sits below the layers, and text boxes always sit above the drawing.</value>
+  </data>
+  <data name="Layers.BaseStays" xml:space="preserve">
+    <value>The first layer can't be deleted.</value>
+  </data>
+  <data name="Layers.Drag.Tip" xml:space="preserve">
+    <value>Drag to change the layer order</value>
+  </data>
+  <data name="Layers.Choose.Tip" xml:space="preserve">
+    <value>Draw on {0}</value>
+  </data>
+  <data name="Layers.NameBox" xml:space="preserve">
+    <value>Layer name</value>
+  </data>
+  <data name="Layers.Opacity" xml:space="preserve">
+    <value>Opacity</value>
+  </data>
+  <data name="Layers.Visible" xml:space="preserve">
+    <value>{0} visible</value>
+  </data>
+  <data name="Layers.HiddenMark" xml:space="preserve">
+    <value>hidden</value>
+  </data>
+  <data name="Layers.One" xml:space="preserve">
+    <value>1 object</value>
+  </data>
+  <data name="Layers.Many" xml:space="preserve">
+    <value>{0} objects</value>
+  </data>
+  <data name="Layers.Added" xml:space="preserve">
+    <value>{0} added. New marks go on it.</value>
+  </data>
+  <data name="Layers.Deleted" xml:space="preserve">
+    <value>{0} deleted with everything on it. Undo brings it back.</value>
+  </data>
 </root>

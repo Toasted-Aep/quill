@@ -571,4 +571,49 @@
   <data name="PenQuality.High" xml:space="preserve">
     <value>Yüksek</value>
   </data>
+  <data name="Layers.Add" xml:space="preserve">
+    <value>Katman ekle</value>
+  </data>
+  <data name="Layers.Rename" xml:space="preserve">
+    <value>Yeniden adlandır</value>
+  </data>
+  <data name="Layers.Delete" xml:space="preserve">
+    <value>Sil</value>
+  </data>
+  <data name="Layers.Caption" xml:space="preserve">
+    <value>Yeni çizimler vurgulanan katmana eklenir. Yağlı boya her zaman katmanların altında, metin kutuları her zaman çizimin üstünde durur.</value>
+  </data>
+  <data name="Layers.BaseStays" xml:space="preserve">
+    <value>İlk katman silinemez.</value>
+  </data>
+  <data name="Layers.Drag.Tip" xml:space="preserve">
+    <value>Katman sırasını değiştirmek için sürükleyin</value>
+  </data>
+  <data name="Layers.Choose.Tip" xml:space="preserve">
+    <value>{0} üzerine çiz</value>
+  </data>
+  <data name="Layers.NameBox" xml:space="preserve">
+    <value>Katman adı</value>
+  </data>
+  <data name="Layers.Opacity" xml:space="preserve">
+    <value>Opaklık</value>
+  </data>
+  <data name="Layers.Visible" xml:space="preserve">
+    <value>{0} görünür</value>
+  </data>
+  <data name="Layers.HiddenMark" xml:space="preserve">
+    <value>gizli</value>
+  </data>
+  <data name="Layers.One" xml:space="preserve">
+    <value>1 nesne</value>
+  </data>
+  <data name="Layers.Many" xml:space="preserve">
+    <value>{0} nesne</value>
+  </data>
+  <data name="Layers.Added" xml:space="preserve">
+    <value>{0} eklendi. Yeni çizimler buraya eklenir.</value>
+  </data>
+  <data name="Layers.Deleted" xml:space="preserve">
+    <value>{0}, üzerindeki her şeyle birlikte silindi. Geri al ile geri gelir.</value>
+  </data>
 </root>

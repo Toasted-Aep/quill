@@ -1027,7 +1027,8 @@ try
           page2Content.Contains("0.35 w\n", StringComparison.Ordinal),
           "found '0.35 w'");
 
-    // Close mutant m23: Translucency threshold p.Alpha < 0.99f triggers /GHl gs (path with Alpha = 0.985f)
+    // Close mutant m23: Translucency threshold p.Alpha < 0.99f triggers a graphics state (path with Alpha = 0.985f).
+    // Its own since 74.6: until then every opacity but 1 was written as the highlighter's 0.35.
     var transSoloPage = new PdfVectorPage(
         200, 200, 0, 0, "#FFFFFF",
         new List<PdfVectorPath> { new(new List<(float, float)> { (10f, 10f), (50f, 50f) }, "#000000", 1f, false, 0.985f) },
@@ -1046,9 +1047,9 @@ try
         string dec = Encoding.Latin1.GetString(outMs.ToArray());
         if (dec.Contains("m\n") || dec.Contains("S\n")) { transSoloContent = dec; break; }
     }
-    Check("PdfExporter.CreateVector applies translucency /GHl gs for alpha = 0.985f (< 0.99f) (closes m23)",
-          transSoloContent.Contains("/GHl gs\n", StringComparison.Ordinal),
-          "found '/GHl gs'");
+    Check("PdfExporter.CreateVector applies translucency /GA985 gs for alpha = 0.985f (< 0.99f) (closes m23)",
+          transSoloContent.Contains("/GA985 gs\n", StringComparison.Ordinal),
+          "found '/GA985 gs'");
 
     // Dots: PdfVectorDot emitted as smooth round dot (4 cubic Bézier 'c' curves and 'f'), not square 're f'
     Check("PdfExporter.CreateVector emits PdfVectorDot as a smooth round dot (4 cubic Bézier 'c' curves and 'f'), not square 're f'",
@@ -2943,6 +2944,52 @@ try
     // ===========================================================================
     // 11. Clickable Links in PDF, SVG, and HTML Exports
     // ===========================================================================
+    await SafeStepAsync("74.6: a layer's opacity reaches the PDF and the SVG", async () =>
+    {
+        // two bars of ink and two lines of text; "a" is each one's opacity
+        PdfVectorPage Page(float a, float hl = 0.35f) => new(240, 200, 0, 0, "#FFFFFF",
+            new List<PdfVectorPath>
+            {
+                new(new() { (20, 20), (200, 20) }, "#000000", 12, false, a),
+                new(new() { (20, 50), (200, 50) }, "#000000", 12, false, 1f),
+                new(new() { (20, 80), (200, 80) }, "#000000", 12, false, hl),
+            },
+            new List<PdfVectorDot>(), new List<PdfVectorImage>(),
+            new List<PdfVectorText>
+            {
+                new(20f, 130f, 30f, "#000000", "HHHH", "Segoe UI", Alpha: a),
+                new(20f, 175f, 30f, "#000000", "HHHH", "Segoe UI"),
+            });
+        // The darkest pixel of a band of the page, 0 (black) to 255.
+        static int Darkest((int Width, int Height, int MaxX, int Ink, byte[] Bgra) px, double top, double bottom)
+        {
+            int best = 255;
+            for (int y = (int)(px.Height * top / 200); y < (int)(px.Height * bottom / 200); y++)
+                for (int x = 0; x < px.Width; x++) best = Math.Min(best, px.Bgra[(y * px.Width + x) * 4 + 1]);
+            return best;
+        }
+        byte[] full = PdfExporter.CreateVector(new[] { Page(1f) }), half = PdfExporter.CreateVector(new[] { Page(0.5f, 0.35f * 0.5f) });
+        string fullText = Encoding.Latin1.GetString(full), halfText = Encoding.Latin1.GetString(half);
+        Check("a page at 100% writes the resources it always wrote and no other graphics state",
+              fullText.Contains("/ExtGState << /GHl 3 0 R >> /Font") && !fullText.Contains("/GA"));
+        Check("a faded page declares each opacity it uses once",
+              Regex.Matches(halfText, "/GA500 << /Type /ExtGState /CA 0.5 /ca 0.5 >>").Count == 1
+              && Regex.Matches(halfText, "/GA175 << /Type /ExtGState /CA 0.175 /ca 0.175 >>").Count == 1);
+        var f = await RenderPdfPagePixelsAsync(full, "fade-full.pdf");
+        var h = await RenderPdfPagePixelsAsync(half, "fade-half.pdf");
+        int[] F = { Darkest(f, 12, 28), Darkest(f, 42, 58), Darkest(f, 72, 88), Darkest(f, 100, 135), Darkest(f, 145, 180) };
+        int[] H = { Darkest(h, 12, 28), Darkest(h, 42, 58), Darkest(h, 72, 88), Darkest(h, 100, 135), Darkest(h, 145, 180) };
+        bool Near(int got, int want) => Math.Abs(got - want) <= 6;
+        Check("rendered: the faded ink, highlighter and text are fainter, and what follows each is not",
+              Near(F[0], 0) && Near(F[1], 0) && Near(F[2], 166) && F[3] < 40 && F[4] < 40
+              && Near(H[0], 128) && Near(H[1], 0) && Near(H[2], 210) && H[3] is > 120 and < 150 && H[4] == F[4],
+              $"full=[{string.Join(",", F)}] half=[{string.Join(",", H)}]");
+        string svgFull = HtmlSvgExporter.PageToSvg(Page(1f)), svgHalf = HtmlSvgExporter.PageToSvg(Page(0.5f));
+        Check("the SVG fades the one text box and the one bar, and a 100% page has no opacity on its text",
+              Regex.Matches(svgHalf, "<text [^>]* opacity=\"0.5\"").Count == 1 && !Regex.IsMatch(svgFull, "<text [^>]* opacity=")
+              && Regex.Matches(svgHalf, "stroke-opacity=\"0.5\"").Count == 1 && !svgFull.Contains("stroke-opacity=\"0.5\""));
+    });
+
     await SafeStepAsync("Clickable links: PDF annotations, rotation QuadPoints, SVG/HTML anchors, and scheme safety", async () =>
     {
         static bool TryReadPdfLiteralString(string s, int openParenIndex, out string rawInside, out string unescaped, out int closeParenIndex, out bool allAscii7)

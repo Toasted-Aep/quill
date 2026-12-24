@@ -130,8 +130,9 @@ public static class HtmlSvgExporter
             // the lines turn together instead of each pivoting on itself.
             sb.Append("<text x=\"").Append(X(t.X)).Append("\" y=\"").Append(Y(t.Y))
               .Append("\" fill=\"").Append(Esc(t.Color)).Append('"')
-              .Append(Turn(t.Angle, t.CentreX, t.CentreY))
-              .Append(" xml:space=\"preserve\">");
+              .Append(Turn(t.Angle, t.CentreX, t.CentreY));
+            if (t.Alpha < 0.99f) sb.Append(" opacity=\"").Append(N(t.Alpha)).Append('"');   // 74.6: its layer's
+            sb.Append(" xml:space=\"preserve\">");
             int ri = 0;
             while (ri < runs.Count)
             {

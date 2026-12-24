@@ -111,8 +111,8 @@ var allKeys = rawEntriesByLang.Values
     .Distinct(StringComparer.Ordinal)
     .ToList();
 
-Check("Union of all .resw keys is 171 keys",
-      allKeys.Count == 171,
+Check("Union of all .resw keys is 186 keys",
+      allKeys.Count == 186,
       $"allKeys.Count={allKeys.Count}");
 
 foreach (var (tag, _) in Loc.Languages)
@@ -160,17 +160,17 @@ Check("Every key in it/Resources.resw exists in en-US/Resources.resw (0 orphan k
 
 var trOnlyVsIt = trMap.Keys.Except(itMap.Keys, StringComparer.Ordinal).ToList();
 var itOnlyVsTr = itMap.Keys.Except(trMap.Keys, StringComparer.Ordinal).ToList();
-Check("tr/Resources.resw and it/Resources.resw contain the exact same 171 keys",
-      trMap.Count == 171 && itMap.Count == 171 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
+Check("tr/Resources.resw and it/Resources.resw contain the exact same 186 keys",
+      trMap.Count == 186 && itMap.Count == 186 && trOnlyVsIt.Count == 0 && itOnlyVsTr.Count == 0,
       $"tr={trMap.Count}, it={itMap.Count}, trOnly={trOnlyVsIt.Count}, itOnly={itOnlyVsTr.Count}");
 
 var missingInTr = enMap.Keys.Where(k => !trMap.ContainsKey(k)).ToList();
 var missingInIt = enMap.Keys.Where(k => !itMap.ContainsKey(k)).ToList();
-Check("All 171 en-US keys are present in tr/Resources.resw (0 missing)",
-      enMap.Count == 171 && trMap.Count == 171 && missingInTr.Count == 0,
+Check("All 186 en-US keys are present in tr/Resources.resw (0 missing)",
+      enMap.Count == 186 && trMap.Count == 186 && missingInTr.Count == 0,
       $"en-US={enMap.Count}, tr={trMap.Count}, missing={missingInTr.Count}");
-Check("All 171 en-US keys are present in it/Resources.resw (0 missing)",
-      enMap.Count == 171 && itMap.Count == 171 && missingInIt.Count == 0,
+Check("All 186 en-US keys are present in it/Resources.resw (0 missing)",
+      enMap.Count == 186 && itMap.Count == 186 && missingInIt.Count == 0,
       $"en-US={enMap.Count}, it={itMap.Count}, missing={missingInIt.Count}");
 
 Check("tr/Resources.resw keys follow the exact same ordering as en-US",
@@ -273,9 +273,9 @@ Check("[it] 5 Italian review wording decisions (2026-11-11) are pinned exactly",
 // ---------------------------------------------------------------------------
 var expectedListHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
 {
-    ["en-US"] = "7b39f3a45737684eb7cf8174c08c1ce96b34af83f304bda771ddf218545ae758",
-    ["tr"] = "acaa0a6937c28f5f0ded81d04700cc31a6d3c0d682dfd43428109f82a5076759",
-    ["it"] = "f2e09daece76463f0dd56defec70b1ebf5c86d62afce7458b7e69d36cd3565b0"
+    ["en-US"] = "b90e5996b3f26948db3a9612cbf0ff713e279b6f875455e948773304f14af818",
+    ["tr"] = "54a0ea96a84670e534c19583bdb3d95160c15c3a0ff3555d7033218b3c4f8c8f",
+    ["it"] = "0c6950ab8bfeee850c07503a6ded81857d97f878ddaf753048d5d5b44d3305bd"
 };
 
 static Dictionary<string, string> ParseBaseline(string text) =>
@@ -321,11 +321,11 @@ foreach (var (tag, _) in Loc.Languages)
 // Verify that Loc's internal _tables dictionary loaded the exact same key counts
 var tablesField = typeof(Loc).GetField("_tables", BindingFlags.NonPublic | BindingFlags.Static);
 var internalTables = tablesField?.GetValue(null) as Dictionary<string, Dictionary<string, string>>;
-Check("Loc._tables loaded en-US (171), tr (171), and it (171)",
+Check("Loc._tables loaded en-US (186), tr (186), and it (186)",
       internalTables != null &&
-      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 171 &&
-      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 171 &&
-      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 171,
+      internalTables.TryGetValue("en-US", out var tEn) && tEn.Count == 186 &&
+      internalTables.TryGetValue("tr", out var tTr) && tTr.Count == 186 &&
+      internalTables.TryGetValue("it", out var tIt) && tIt.Count == 186,
       internalTables != null
           ? $"en-US={internalTables["en-US"].Count}, tr={internalTables["tr"].Count}, it={internalTables["it"].Count}"
           : "_tables not found");
@@ -414,9 +414,9 @@ Check("All strings across all languages have balanced braces",
       malformedBraceCount == 0,
       $"malformedBraceCount={malformedBraceCount}");
 Check("All parameterized keys use contiguous 0-based placeholder indices (0..N-1)",
-      nonContiguousCount == 0 && parameterizedKeys.Count == 8,
+      nonContiguousCount == 0 && parameterizedKeys.Count == 13,
       $"nonContiguous={nonContiguousCount}, parameterizedKeys={parameterizedKeys.Count}");
-Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 171 keys",
+Check("Format placeholders ({0}, {1}, ...) match between en-US, tr, and it for all 186 keys",
       mismatchCount == 0,
       $"checked {allKeys.Count} keys across {Loc.Languages.Length} languages");
 
@@ -811,6 +811,21 @@ Settings.PenQuality.Desc=Fast keeps drawing smooth on busy pages; High adds fine
 PenQuality.Fast=Fast
 PenQuality.Normal=Normal
 PenQuality.High=High
+Layers.Add=Add layer
+Layers.Rename=Rename
+Layers.Delete=Delete
+Layers.Caption=New marks go on the highlighted layer. Oil paint always sits below the layers, and text boxes always sit above the drawing.
+Layers.BaseStays=The first layer can't be deleted.
+Layers.Drag.Tip=Drag to change the layer order
+Layers.Choose.Tip=Draw on {0}
+Layers.NameBox=Layer name
+Layers.Opacity=Opacity
+Layers.Visible={0} visible
+Layers.HiddenMark=hidden
+Layers.One=1 object
+Layers.Many={0} objects
+Layers.Added={0} added. New marks go on it.
+Layers.Deleted={0} deleted with everything on it. Undo brings it back.
 """;
 
     private const string BaselineTr = """
@@ -985,6 +1000,21 @@ Settings.PenQuality.Desc=Hızlı, yoğun sayfalarda çizimi akıcı tutar; Yüks
 PenQuality.Fast=Hızlı
 PenQuality.Normal=Dengeli
 PenQuality.High=Yüksek
+Layers.Add=Katman ekle
+Layers.Rename=Yeniden adlandır
+Layers.Delete=Sil
+Layers.Caption=Yeni çizimler vurgulanan katmana eklenir. Yağlı boya her zaman katmanların altında, metin kutuları her zaman çizimin üstünde durur.
+Layers.BaseStays=İlk katman silinemez.
+Layers.Drag.Tip=Katman sırasını değiştirmek için sürükleyin
+Layers.Choose.Tip={0} üzerine çiz
+Layers.NameBox=Katman adı
+Layers.Opacity=Opaklık
+Layers.Visible={0} görünür
+Layers.HiddenMark=gizli
+Layers.One=1 nesne
+Layers.Many={0} nesne
+Layers.Added={0} eklendi. Yeni çizimler buraya eklenir.
+Layers.Deleted={0}, üzerindeki her şeyle birlikte silindi. Geri al ile geri gelir.
 """;
 
     private const string BaselineIt = """
@@ -1159,5 +1189,20 @@ Settings.PenQuality.Desc=Veloce mantiene il tratto fluido sulle pagine dense; Al
 PenQuality.Fast=Veloce
 PenQuality.Normal=Normale
 PenQuality.High=Alta
+Layers.Add=Aggiungi livello
+Layers.Rename=Rinomina
+Layers.Delete=Elimina
+Layers.Caption=I nuovi segni vanno sul livello evidenziato. La pittura a olio resta sempre sotto i livelli e le caselle di testo sempre sopra il disegno.
+Layers.BaseStays=Il primo livello non si può eliminare.
+Layers.Drag.Tip=Trascina per cambiare l'ordine dei livelli
+Layers.Choose.Tip=Disegna su {0}
+Layers.NameBox=Nome del livello
+Layers.Opacity=Opacità
+Layers.Visible={0} visibile
+Layers.HiddenMark=nascosto
+Layers.One=1 oggetto
+Layers.Many={0} oggetti
+Layers.Added={0} aggiunto. I nuovi segni vanno qui.
+Layers.Deleted={0} eliminato con tutto il contenuto. Annulla lo ripristina.
 """;
 }

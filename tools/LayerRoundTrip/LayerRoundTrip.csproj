@@ -30,6 +30,12 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Shim.cs" />
+    <!-- 74: what the Layers panel's buttons do, its drag arithmetic, a name being
+         typed and where a paste lands, all kept out of the WinUI files. -->
+    <Compile Include="Controls74.cs" />
+    <Compile Include="..\..\src\Quill\Services\LayerEdits.cs" Link="LayerEdits.cs" />
+    <Compile Include="..\..\src\Quill\Models\PageWrites.cs" Link="PageWrites.cs" />
+    <Compile Include="..\..\src\Quill\Models\CanvasSubject.cs" Link="CanvasSubject.cs" />
     <Compile Include="..\..\src\Quill\Models\NoteModels.cs" Link="NoteModels.cs" />
     <Compile Include="..\..\src\Quill\Models\LayerModels.cs" Link="LayerModels.cs" />
     <Compile Include="..\..\src\Quill\Services\LibraryStore.cs" Link="LibraryStore.cs" />
