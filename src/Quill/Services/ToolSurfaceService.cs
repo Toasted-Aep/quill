@@ -79,9 +79,9 @@ public static class ToolSurfaceService
     /// <summary>WHICH IMPLEMENTATION <see cref="ToolSurface.Bar"/> MEANS
     /// (CONCEPTS-REF-2026-08-07 §17.17).
     ///
-    /// <para>True - the default, and what §10.3 item 10 ruled - means Bar is the
-    /// ORIGINAL horizontal pen row in <c>MainWindow.xaml</c> (<c>PenRow</c>).
-    /// False means Bar is the section 2 vertical palette,
+    /// <para>True means Bar is the ORIGINAL horizontal pen row in
+    /// <c>MainWindow.xaml</c> (<c>PenRow</c>). False - the default since §76.6, which
+    /// replaced §10.3 item 10 - means Bar is the Concepts bar,
     /// <c>Controls/PenBar.cs</c>.</para>
     ///
     /// <para><b>Deliberately not a third enum value.</b> §17.17: "a third enum
@@ -91,11 +91,9 @@ public static class ToolSurfaceService
     /// their own <c>Wanted</c> - which is the same construction that stops the
     /// two SURFACES from ever both being on screen.</para>
     ///
-    /// <para>The persisted field is <c>Library.ConceptsBarPalette</c>, whose
-    /// sense is the inverse of this one. It is stored that way round because it
-    /// already exists and already has that meaning in shipped libraries, and
-    /// renaming a settings field to make a new property read nicer is how a
-    /// user's saved choice silently reverts to a default.</para></summary>
+    /// <para>The persisted field is <c>Library.OldPenRow</c>. Its older inverse,
+    /// <c>Library.ConceptsBarPalette</c>, is written beside it for earlier
+    /// builds.</para></summary>
     public static bool LegacyBar
     {
         get
@@ -132,9 +130,7 @@ public static class ToolSurfaceService
     /// this call still lands on the persisted choice.
     ///
     /// <para><paramref name="load"/> and <paramref name="save"/> both speak in
-    /// terms of LEGACY, not of the stored field's inverted sense - the inversion
-    /// lives at the one call site in MainWindow, so nothing else has to remember
-    /// which way round <c>ConceptsBarPalette</c> reads.</para></summary>
+    /// terms of LEGACY.</para></summary>
     public static void ConfigureBarStyle(Func<bool> load, Action<bool> save)
     {
         _loadLegacy = load;

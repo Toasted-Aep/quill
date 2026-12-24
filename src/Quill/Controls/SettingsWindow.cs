@@ -2346,14 +2346,10 @@ public sealed class SettingsWindow
             "Old pen row",
             ToolSurfaceService.LegacyBar,
             v => { ToolSurfaceService.SetLegacyBar(v); _h.Save(); },
-            tip: "Bar shows Quill's original horizontal pen strip instead of the vertical " +
-                 "Concepts palette. It predates the Concepts conversion, so it has no tool " +
-                 "greying, no eyedropper, ruler, Mix, pan, rotate or mouse cells, no undo or " +
-                 "redo of its own, and right-click on a cell edits the pen rather than " +
-                 "reassigning the cell."));
+            tip: "Bar shows Quill's original horizontal pen strip, with every pen in it, instead " +
+                 "of the bar with your eight tools."));
         box.Children.Add(Caption(
-            "Applies to the Bar palette only. With the dial chosen this changes nothing until " +
-            "you switch to Bar."));
+            "Applies to the Bar palette only. The bar and the wheel hold the same eight tools."));
         return box;
     }
 

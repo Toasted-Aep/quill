@@ -20092,6 +20092,29 @@ Measured on Concepts of 24 Dec 2026 at 200%, in DIP, and S1 and S2 of 1 Nov, whi
 
 Replaced: the four Settings tabs (11.11), the title in the header (section 4 item 1), centred tabs at 17 (section 3), 360 wide (2 Nov), the 53 x 35 switch (3.2), unfilled circles (9.9), the bands behind My Brushes and Subscribed, the strip in the pen's own colour (11.24).
 
+### 76.6 Step 5: the pen bar
+
+Measured on Concepts of 24 Dec 2026 at 200%, in DIP, with P1 to P5 of 1 Nov (P2 as corrected on 2 Nov).
+
+| Part | Now |
+|---|---|
+| Row | 51 wide, eight cells of 50 (P3), 11 from the edge, right under the top row, in the page's own colour with square corners (P5). The dial's own eight slots: put a tool in one and it is in the other. A low window scrolls the cells. |
+| Cell | The dial's pen picture with its middle 17 down, the size at 11 semibold with its middle 41 down. A tool stands alone in the middle, an empty slot is a plus. |
+| In use | A shade off the page, and a rule 2 wide in the pen's colour down the outer edge, as tall as the cell, so it would touch the next one's (P4). Only that one shows. |
+| Attached column | 44 wide, touches the row on its page side, from the middle of the first cell to the middle of the fifth (P2). The dial's centre disc in a column: same marks, same grey, same values. |
+| Value card | 12 beside the column, level with its top. The row it belongs to is darker. A second tap, or a press anywhere else, puts it away. |
+| Undo, redo | Under the row and under the column. Not there at all when there is nothing to undo or redo (P3). |
+| Hold or right-click a cell | The Brushes window for that slot, as on the dial, while the pointer is still down. It opened the colour picker; the colour is the dot in the column. |
+| Layers, Precision | Under the row while it stands at the left, as in Concepts, and beside each other when there is no room below. |
+
+`Library.OldPenRow` replaces `ConceptsBarPalette` as the switch: "Bar" is this bar unless Settings asks for the old row. The old field was false in every library because that was its default.
+
+Replaced: the bar as a list of every pen (2.1, 11.22 item 4), the rounded 86 DIP cells and the rule between mark and size (section 2, 9.1), Bar meaning the old row (10.3 item 10).
+
+### 76.7 Step 5: the owner's icons
+
+The set of 2 Nov (`icons-final.md`, size-B2, text Aa-3) is in `Helpers/Icons.cs`, each under the name of its drawing. Most were drawn with a pen of a given width. `PathIcon` can only fill, so the file holds the outline of those strokes, made from the approved drawings by WPF's own widening and not by hand. Undo on the dial and in the bar, smoothness, and the layer list's three marks are still strokes. Search, order, add, page settings, the AI spark and the notebook replaced a font's glyph or an old copy in `MainWindow.xaml`. Kept as they were, as approved: lasso, select, help, duplicate. Not in the set and unchanged: precision, objects, import.
+
 ## 77 Record on a page with a recording continues it - 2026-12-25 (branch `duet/record-continue`, TODO 12.22)
 
 OWNER RULING 2026-11-25: "The new recording just resumes from where the old recording ends. (continues) (adds to the end)." Before this, a second recording took the page's link and the first stayed on disk, unseen.

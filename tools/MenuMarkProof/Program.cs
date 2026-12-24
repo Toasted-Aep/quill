@@ -576,12 +576,12 @@ Console.WriteLine("    ChromeUi:b (IconMenuButton: a ROUND button - CornerRadius
     int callers = csFiles.Sum(f => Count(Code(File.ReadAllText(f)), "IconMenuButton("));
     Check(callers == 1, "ChromeUi.IconMenuButton has no caller (its own definition is the one occurrence)", $"{callers} occurrences: a use needs a decision");
 }
-var expectShowAt = new SortedDictionary<string, int> { ["ChromeBars.cs"] = 2 /* §76.2: the three lines, a menu mark by themselves; §76.4: a Precision value or the grid's row, words and not a square */, ["InkSurface.cs"] = 1, ["MainWindow.xaml.cs"] = 9, ["PenBar.cs"] = 2, ["ToolWheel.cs"] = 4 };
+var expectShowAt = new SortedDictionary<string, int> { ["ChromeBars.cs"] = 2 /* §76.2: the three lines, a menu mark by themselves; §76.4: a Precision value or the grid's row, words and not a square */, ["InkSurface.cs"] = 1, ["MainWindow.xaml.cs"] = 9, ["PenBar.cs"] = 1, ["ToolWheel.cs"] = 5 };
 Check(showAt.Count == expectShowAt.Count && showAt.All(kv => expectShowAt.TryGetValue(kv.Key, out var e) && e == kv.Value),
       "the ShowAt calls are the reviewed ones: " + string.Join(", ", expectShowAt.Select(kv => $"{kv.Key} x{kv.Value}")),
       "found: " + string.Join(", ", showAt.Select(kv => $"{kv.Key} x{kv.Value}")));
-Console.WriteLine("    reviewed: InkSurface x1 the canvas right-click menu; PenBar x2 the colour pickers (right-click / pen settings); ToolWheel x4 the ROUND dial's");
-Console.WriteLine("    own flyouts; MainWindow x9: the notebook tree and canvas right-click menus, the comment and ruler flyouts, the gallery search (GallerySearchBtn,");
+Console.WriteLine("    reviewed: InkSurface x1 the canvas right-click menu; PenBar x1 the colour picker of the pen settings; ToolWheel x5 the ROUND dial's");
+Console.WriteLine("    own flyouts, and the same ones beside a cell of the pen bar (§76.6); MainWindow x9: the notebook tree and canvas right-click menus, the comment and ruler flyouts, the gallery search (GallerySearchBtn,");
 Console.WriteLine("    marked) and Ctrl+F opening SearchBtn's flyout, GallerySaveBtn and CalcConstBtn (text buttons, excluded). ContextFlyouts (pens, the eraser chip,");
 Console.WriteLine("    cards, pages) open on right-click, not on click: no triangle.");
 Console.WriteLine();

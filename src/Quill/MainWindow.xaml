@@ -258,8 +258,7 @@
                          doesn't destroy the text selection the AI is about to use (#9-batch3) -->
                     <Button x:Name="BtnAi" AllowFocusOnInteraction="False"
                             ToolTipService.ToolTip="AI assistant — summarise, tag, ask, improve (configure in Settings)">
-                        <!-- original four-point spark silhouette -->
-                        <PathIcon Data="M8 1 L9.6 6.4 L15 8 L9.6 9.6 L8 15 L6.4 9.6 L1 8 L6.4 6.4 Z M13 1.5 L13.6 3.4 L15.5 4 L13.6 4.6 L13 6.5 L12.4 4.6 L10.5 4 L12.4 3.4 Z"/>
+                        <Viewbox Width="20" Height="20"><PathIcon x:Name="IconAi" Width="24" Height="24"/></Viewbox>
                         <Button.Flyout>
                             <MenuFlyout>
                                 <MenuFlyoutItem Text="Chat with AI…" Click="AiChat_Click" AllowFocusOnInteraction="False"/>
@@ -314,7 +313,7 @@
                     <AppBarSeparator/>
 
                     <Button x:Name="PageSettingsBtn" ToolTipService.ToolTip="Page background and grid">
-                        <FontIcon Glyph="&#xE790;" FontSize="14"/>
+                        <Viewbox Width="18" Height="18"><PathIcon x:Name="IconPageSettings" Width="24" Height="24"/></Viewbox>
                         <Button.Flyout>
                             <Flyout>
                                 <StackPanel Width="280" Spacing="10">
@@ -660,7 +659,7 @@
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="2">
                             <Button x:Name="SearchBtn" Padding="4,2" Background="Transparent" BorderThickness="0"
                                     ToolTipService.ToolTip="Search all notes — text and handwriting (Ctrl+F)">
-                                <FontIcon Glyph="&#xE721;" FontSize="11"/>
+                                <Viewbox Width="14" Height="14"><PathIcon x:Name="IconSearch" Width="24" Height="24"/></Viewbox>
                                 <Button.Flyout>
                                     <Flyout>
                                         <StackPanel Width="340" Spacing="8">
@@ -674,7 +673,7 @@
                             </Button>
                             <Button x:Name="OrderBtn" Padding="4,2" Background="Transparent" BorderThickness="0"
                                     ToolTipService.ToolTip="Order notebooks, sections or pages by date">
-                                <FontIcon Glyph="&#xE8CB;" FontSize="11"/>
+                                <Viewbox Width="14" Height="14"><PathIcon x:Name="IconOrder" Width="24" Height="24"/></Viewbox>
                                 <Button.Flyout>
                                     <MenuFlyout>
                                         <MenuFlyoutSubItem Text="Pages">
@@ -703,7 +702,7 @@
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4" Margin="0,0,0,6">
                         <Button x:Name="AddMenuBtn" Padding="10,4" Style="{StaticResource AccentButtonStyle}"
                                 ToolTipService.ToolTip="Add a page, section or notebook">
-                            <FontIcon Glyph="&#xE710;" FontSize="12"/>
+                            <Viewbox Width="14" Height="14"><PathIcon x:Name="IconAddMenu" Width="24" Height="24"/></Viewbox>
                             <Button.Flyout>
                                 <MenuFlyout>
                                     <MenuFlyoutItem Text="New page" Click="AddPage_Click">
@@ -776,7 +775,7 @@
                         <Button x:Name="BtnAddPreset" Click="AddPreset_Click" Padding="6,4"
                                 HorizontalAlignment="Center" VerticalAlignment="Center"
                                 ToolTipService.ToolTip="Save the current pen as a new pen (right-click any pen to edit it)">
-                            <FontIcon Glyph="&#xE710;" FontSize="12"/>
+                            <Viewbox Width="14" Height="14"><PathIcon x:Name="IconAddPreset" Width="24" Height="24"/></Viewbox>
                         </Button>
 
                         <!-- CONCEPTS-REF 11.4 item 29: the ruler LEFT this bar and became a
@@ -971,8 +970,7 @@
                         Width="42" Height="42" CornerRadius="21"
                         Background="{ThemeResource CardBrushFloat}" BorderBrush="{StaticResource GlowBrush}" BorderThickness="2.25"
                         ToolTipService.ToolTip="Notebooks">
-                    <!-- approved v2 notebook silhouette (spine + rule lines) -->
-                    <PathIcon Data="M4.5 2.2 H17 C19 2.2 20.6 3.8 20.6 5.8 V18.2 C20.6 20.2 19 21.8 17 21.8 H4.5 Z M7 2.2 H8.2 V21.8 H7 Z M10.4 7.2 H17.6 V8.7 H10.4 Z M10.4 11.2 H17.6 V12.7 H10.4 Z"/>
+                    <Viewbox Width="22" Height="22"><PathIcon x:Name="IconFloatNotebook" Width="24" Height="24"/></Viewbox>
                 </Button>
                 <Button x:Name="BtnFloatPen" Click="FloatPen_Click"
                         Width="42" Height="42" CornerRadius="21"
@@ -1125,7 +1123,7 @@
                             </Button>
                             <Button x:Name="GallerySearchBtn" Click="GallerySearch_Click"
                                     ToolTipService.ToolTip="Search all notes — text and handwriting (Ctrl+F)">
-                                <FontIcon Glyph="&#xE721;" FontSize="14"/>
+                                <Viewbox Width="18" Height="18"><PathIcon x:Name="IconGallerySearch" Width="24" Height="24"/></Viewbox>
                             </Button>
                             <Button x:Name="GallerySaveBtn" Click="GallerySave_Click" Content="Save…" Visibility="Collapsed"
                                     ToolTipService.ToolTip="Export this notebook, one section, or one page as PDF"/>

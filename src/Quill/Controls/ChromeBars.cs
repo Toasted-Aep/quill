@@ -440,6 +440,12 @@ public sealed class ChromeBars
         // measured reference (31 DIP margins, 31 DIP row centre) and the whole
         // point of the panels moving is that these stay put (K.21).
         _layout.BeforeReflow = SeatDial;
+        if (h.Bar is { } bar)
+        {
+            _layout.RegisterRect("penbar", () => bar.Bounds);
+            _layout.TopLeftFloor = () => bar.Bounds is { } b && !bar.OnRight ? b.Bottom + PanelPlacement.Gap : null;
+            bar.BoundsChanged += _layout.Invalidate;
+        }
         _layout.Register("chrome-left", _left);
         _layout.Register("chrome-right", _right);
 

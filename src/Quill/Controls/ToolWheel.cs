@@ -2248,6 +2248,7 @@ public sealed class ToolWheel
         lib.WheelSlots[i] = id;
         _h.Save();
         Refresh();
+        SlotsEdited?.Invoke();
     }
 
     private PenPreset? PenOf(string id)
@@ -2697,9 +2698,9 @@ public sealed class ToolWheel
         {
             case "Undo": _surface.Undo(); break;
             case "Redo": _surface.Redo(); break;
-            case "MouseMode": ShowMouseModes(); break;
+            case "MouseMode": ShowMouseModes(slot); break;
             case var c when Extra(c) is { } x:
-                if (x.Flyout != null) { try { if (x.Flyout() is { } xf) ShowOnDial(xf); } catch { } }
+                if (x.Flyout != null) { try { if (x.Flyout() is { } xf) ShowOnDial(xf, slot); } catch { } }
                 else x.Run?.Invoke();
                 break;
         }
@@ -2905,7 +2906,7 @@ public sealed class ToolWheel
     /// are Concepts' brush units; Quill's pen size is in DIP, so the label is the
     /// size itself - the typography, the rotation and the placement are what the
     /// spec is actually describing.</summary>
-    private static string SizeLabel(double size) =>
+    internal static string SizeLabel(double size) =>
         size >= 1000 ? $"{size / 1000:0.#}K" : size.ToString("0.#");
 
     // ===================================================================
@@ -3188,7 +3189,7 @@ public sealed class ToolWheel
         return new() { Position = new Point(x, y), Placement = FlyoutPlacementMode.Bottom };
     }
 
-    private void ShowMouseModes()
+    private void ShowMouseModes(int slot)
     {
         var menu = new MenuFlyout();
         foreach (var mode in new[] { "Auto", "Grab", "Select", "Move" })
@@ -3198,7 +3199,7 @@ public sealed class ToolWheel
             item.Click += (_, _) => _h.SetMouseMode(m);
             menu.Items.Add(item);
         }
-        ShowOnDial(menu);
+        ShowOnDial(menu, slot);
     }
 
     /// <summary>Opens a flyout on the dial. A <see cref="Flyout"/> centres itself on
@@ -3211,8 +3212,9 @@ public sealed class ToolWheel
     /// assignment list already is; its top edge stays on the dial's centre. The
     /// move is undone when the menu closes, because the Shape menu's presenter is
     /// the same one the top bar's button opens.</summary>
-    private void ShowOnDial(FlyoutBase fly)
+    private void ShowOnDial(FlyoutBase fly, int slot)
     {
+        if (ShowBeside(fly, slot)) return;
         if (fly is MenuFlyout menu)
         {
             void Opened(object? s, object e)
@@ -3225,6 +3227,15 @@ public sealed class ToolWheel
             return;
         }
         fly.ShowAt(_shield, ShieldAt());
+    }
+
+    /// <summary>76.6: with the bar up there is no dial to open on, so a menu opens beside the
+    /// slot's cell.</summary>
+    private bool ShowBeside(FlyoutBase fly, int slot)
+    {
+        if (_on || SlotStand?.Invoke(slot) is not { } cell) return false;
+        fly.ShowAt(cell, new FlyoutShowOptions { Placement = FlyoutPlacementMode.RightEdgeAlignedTop });
+        return true;
     }
 
     private void CentreMenu(MenuFlyout menu)
@@ -3270,6 +3281,26 @@ public sealed class ToolWheel
     /// SLOT rather than the live tool while it is aimed at one.</summary>
     public PenPreset? SlotPen(int slot) =>
         slot >= 0 && slot < Slots ? PenOf(ResolveSlots()[slot]) : null;
+
+    // ---- the pen bar shows these same eight slots (76.6) -----------------------
+    /// <summary>What is in the slots now.</summary>
+    public string[] SlotIds() => ResolveSlots();
+    public bool SlotActive(string id) => IsActive(id);
+    public bool SlotLive(string id) => Available(id);
+    /// <summary>A slot's name, for its tooltip.</summary>
+    public string SlotName(string id) =>
+        id.Length == 0 ? Loc.T("Wheel.Assign.Empty")
+        : PenOf(id) is { } pen ? pen.Name
+        : id.StartsWith(KindTool, StringComparison.Ordinal) ? Loc.T("Wheel.Tool." + id[KindTool.Length..])
+        : CmdLabel(id[KindCmd.Length..]);
+    /// <summary>Use a slot from the bar, exactly as a tap on the dial does.</summary>
+    public void UseSlot(int slot) => Commit(slot);
+    /// <summary>Choose what is in a slot from the bar.</summary>
+    public void ChooseSlot(int slot) => PickForSlot(slot);
+    /// <summary>Raised when what is in a slot changed.</summary>
+    public event Action? SlotsEdited;
+    /// <summary>While the bar is up a slot's menus open beside its cell there.</summary>
+    public Func<int, FrameworkElement?>? SlotStand { get; set; }
 
     /// <summary>Put a pen in a slot (11.24 item 1's targeted assignment).</summary>
     public void SetSlotPen(int slot, PenPreset pen)
@@ -3326,6 +3357,7 @@ public sealed class ToolWheel
         // The sector's mark in the wheel's UNSCALED canvas, turned into the
         // shield's coordinates at the live scale (DialReach.ShieldPoint): the
         // flyout opens on the sector the user pressed at 70% and 160% alike.
+        if (ShowBeside(fly, slot)) return;
         var at = Pt(SlotMid(slot), MarkR);
         var (ax, ay) = DialReach.ShieldPoint(PopOut, Half, _scale, at.X, at.Y);
         fly.ShowAt(_shield, new FlyoutShowOptions

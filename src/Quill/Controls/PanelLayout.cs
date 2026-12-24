@@ -368,6 +368,10 @@ public sealed class PanelLayout
 
     private static Size SizeOf(FrameworkElement el) => new(el.ActualWidth, el.ActualHeight);
 
+    /// <summary>76.6: where the top left corner starts today, for the panels that live there: under
+    /// the pen bar while it stands in that corner, as in Concepts. Null for the corner itself.</summary>
+    public Func<double?>? TopLeftFloor { get; set; }
+
     private Point HomePoint(Entry e, Size size, double hostW, double hostH)
     {
         if (e.Pinned is { } p)
@@ -379,7 +383,7 @@ public sealed class PanelLayout
             Anchor.BottomLeft => new Point(EdgeMargin, Math.Max(EdgeMargin, hostH - size.Height - EdgeMargin)),
             Anchor.BottomRight => new Point(Math.Max(EdgeMargin, hostW - size.Width - EdgeMargin),
                                             Math.Max(EdgeMargin, hostH - size.Height - EdgeMargin)),
-            _ => new Point(EdgeMargin, EdgeMargin),
+            _ => new Point(EdgeMargin, Math.Max(EdgeMargin, TopLeftFloor?.Invoke() ?? 0)),
         };
     }
 

@@ -17,84 +17,86 @@ using Windows.UI;
 namespace Quill.Controls;
 
 /// <summary>
-/// The pen row — CONCEPTS-REF-2026-08-07 §2, the "Bar" palette. The alternative
+/// The pen row — CONCEPTS-REF-2026-08-07 §2 and §76.6, the "Bar" palette. The alternative
 /// tool surface to the radial dial, chosen in Settings ▸ Tool Setup ▸ Interface
 /// and switched by <see cref="ToolSurfaceService"/>.
 ///
 /// ── WHAT IT IS ───────────────────────────────────────────────────────────
-/// A VERTICAL rounded panel, radius 16, ~86 DIP wide, one ~86 DIP cell per
-/// tool. Each cell is the tool's stroke silhouette (~34 DIP) with its size
-/// label beneath. The reference marks the active cell in a way that is easy to
-/// get wrong and worth stating plainly: it is a FULL-CELL-WIDTH 2 DIP RULE IN
-/// OnSurface, DRAWN BETWEEN THE SILHOUETTE AND THE LABEL. No fill, no tint, no
-/// selection halo. A tool with no size shows the silhouette alone.
+/// A column of EIGHT cells, 51 DIP wide and 50 each, square-cornered, in the
+/// page's own colour: the same eight slots the dial has (P3, 1 Nov: "only 8 tools
+/// or pens"), so what is put in one is in the other. Each cell is the mark the pen
+/// makes with its size beneath; a tool with no size stands alone in the middle.
+/// The cell in use is a shade off the page, with a rule in the pen's colour down
+/// its outer edge, as tall as the cell (P4).
 ///
-/// Undo floats BELOW the panel, outside it, with the same bare treatment as the
-/// dial's satellites (§1.6) — it is not a cell and has no background.
+/// Undo and redo stand BELOW the column, outside it, and are not there at all when
+/// there is nothing to undo or redo (P3).
 ///
-/// ── §2.1 THE ATTACHED SETTINGS POPOVER ───────────────────────────────────
-/// A second, narrower panel docked to the right of the FIRST cell, one step
-/// darker than the bar, stacking size / opacity / smoothness / colour. It uses
-/// the same glyphs as the dial's inner disc and the same
-/// <see cref="ValuePopover"/>, so the two surfaces cannot drift: change a
-/// number in one and the other reads it back identically.
+/// ── THE ATTACHED SETTINGS COLUMN ─────────────────────────────────────────
+/// Size, opacity, smoothness and colour, in a column that touches the row on its
+/// page side (P2, corrected 2 Nov): from the middle of the first cell to the
+/// middle of the fifth. It has the same marks and the same colours as the dial's
+/// centre disc and opens the same <see cref="ValuePopover"/>, so the two surfaces
+/// cannot drift: change a number in one and the other reads it back identically.
 ///
-/// ── WHY A NEW CONTROL ────────────────────────────────────────────────────
+/// ── WHY A CONTROL OF ITS OWN ─────────────────────────────────────────────
 /// The old pen row was a horizontal Border in MainWindow.xaml with its own
 /// colour button, its own collapse chip and its own dock logic. §2 describes a
 /// different object in a different orientation with a different selection cue
 /// and an attached panel the old one never had, so this is a rebuild rather
-/// than a restyle. It is code-built for the same reason the dial is: the cells
-/// are data-driven from the library's pens, and there is no XAML that can be
-/// authored once for a list whose length the user controls.
+/// than a restyle.
 /// </summary>
 public sealed class PenBar
 {
-    // §2: "Width ~86 DIP", "One cell per tool, ~86 DIP tall".
-    // 9.1 re-measured these off the dark-theme capture: the section 2 figures
-    // were about 1.5x life size.
-    private const double BarW = 56;
-    private const double CellH = 62;
-    private const double MarkBox = 27;          // §2 "the stroke silhouette (~34 DIP)"
-    private const double LabelSize = 10;        // §2 "the size label in 13 DIP beneath"
-    private const double RuleH = 2;             // §2 the active cell's rule
-    private const double Radius = 12;
-    /// <summary>How far the ACTIVE cell's fill is carried from Surface toward
-    /// OnSurface on a dark ground - 9.1's "filled, lighter cell". Named because
-    /// TWO places need it and they must not drift: the fill itself, and the
-    /// contrast test that decides whether the mark on that fill keeps the pen's
-    /// own colour. See <see cref="SeatFor"/>.</summary>
-    private const double ActiveFill = 0.16;
+    // 76.6: measured on Concepts of 24 Dec 2026 at 200%, in DIP.
+    private const double BarW = 51;
+    private const double CellH = 50;
+    private const double MarkMid = 17;          // the middle of a mark, from the top of its cell
+    private const double LabelMid = 41;         // the middle of its size
+    private const double LabelSize = 11;
+    private const double MarkBox = 24;          // a tool's icon
+    private const double RuleW = 2;             // P4: the rule of the cell in use
+    private const double Corner = 4;            // P5: all but square
+    private const double EdgeX = 11;            // from the edge of the window
+    private const byte ActiveFill = 23;         // the cell in use: the ink over the page, out of 255
 
-    // §2.1 the attached settings popover.
-    private const double SetW = 62;
-    private const double SetRadius = 10;
-    private const double SetGlyph = 17;   // see ToolWheel.SetBox: marks are no longer stretched
-    private const double DotSize = 22;          // §2.1 "the colour dot (filled, ~34 DIP)"
+    // The attached column: four rows of a cell's height.
+    private const double SetW = 44;
+    private const double SetGlyph = 17;
+    private const double SetGlyphMid = 14.5, SetValueMid = 35;
+    private const double DotSize = 20;
+    private const double CardGap = 12;          // from the column to the value card
 
-    private const double SatSize = 22;          // undo, same treatment as §1.6
+    private const double SatSize = 24;          // undo and redo
+    private const double SatMid = 17;           // their middle, from the foot of the row
     private const int TapMs = 450;
     private const double TapSlop = 8;
 
     private enum Prop { Size = 0, Opacity = 1, Smooth = 2 }
 
-    /// <summary>Everything the bar needs from MainWindow. Deliberately the same
-    /// shape as <see cref="ToolWheel.Host"/> so MainWindow builds one object and
-    /// hands it to whichever surface is up.</summary>
+    /// <summary>Everything the bar needs from MainWindow, and from the dial, whose
+    /// slots it shows.</summary>
     public sealed class Host
     {
         public required Func<Library> Library { get; init; }
         public required Func<Guid?> ActivePreset { get; init; }
         public required Func<string> ToolTag { get; init; }
         public required Action<PenPreset> ApplyPreset { get; init; }
-        public required Action<string> SelectTool { get; init; }
         public required Func<bool> ReduceMotion { get; init; }
         public required Action Save { get; init; }
+        /// <summary>The dial's eight slots, and what it knows of each.</summary>
+        public required Func<string[]> Slots { get; init; }
+        public required Func<string, bool> IsActive { get; init; }
+        public required Func<string, bool> IsLive { get; init; }
+        public required Func<string, string> NameOf { get; init; }
+        /// <summary>Use a slot, and choose what is in it.</summary>
+        public required Action<int> Press { get; init; }
+        public required Action<int> Assign { get; init; }
     }
 
     /// <summary>Commands that occupy a cell alongside the pens and the tool
     /// kinds. Reference 9.7 makes dictation and recording selectable tools, and
-    /// they have to be reachable from BOTH surfaces - so the bar renders the same
+    /// they have to be reachable from BOTH surfaces - so the bar draws them from the same
     /// list the dial does rather than declaring a second one.</summary>
     public IReadOnlyList<ToolWheel.ExtraCommand> ExtraCommands
     {
@@ -114,16 +116,6 @@ public sealed class PenBar
     /// <summary>The COPIC wheel, wired exactly as the dial's is.</summary>
     public Action<Point, Color, Action<Color>, Action?>? ColourPickerHook { get; set; }
 
-    /// <summary>Reference 11.22 item 4: right-clicking a pen cell opens the
-    /// Brushes library aimed at THAT pen, so a brush can be chosen for it. The
-    /// bar is a LIST rather than a ring of slots, so its "slot" is the preset
-    /// itself and the library retypes it in place.
-    ///
-    /// <para>Returning false falls back to the press-hold behaviour - the pen's
-    /// own colour - which is also what press-and-hold still does, so the colour
-    /// route the bar has always had is not taken away by this.</para></summary>
-    public Func<PenPreset, bool>? BrushPickerHook { get; set; }
-
     /// <summary>The top-bar element keys the bar has taken over, so a tool that
     /// lives here is not also offered on the bar above.</summary>
     public event Action<IReadOnlySet<string>>? OwnedKeysChanged;
@@ -134,10 +126,7 @@ public sealed class PenBar
 
     private readonly Grid _layer;
     private readonly StackPanel _cells = new();
-    // The bar is a LIST of the user's own pens plus the tool cells, so its
-    // natural height is however many pens they have - twelve of them is 1032 DIP
-    // and runs off the bottom of any window, taking undo with it. The cells
-    // scroll inside a panel capped to the viewport instead.
+    // Eight cells are 400 DIP; in a window too low for them they scroll.
     private readonly ScrollViewer _scroll = new()
     {
         VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
@@ -151,21 +140,14 @@ public sealed class PenBar
     // the pair; only undo was here.
     private readonly Canvas _undoArt = new(), _redoArt = new();
     private readonly Border _undoHit, _redoHit;
-    private readonly StackPanel _satellites = new()
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = 2,
-        HorizontalAlignment = HorizontalAlignment.Left,
-        VerticalAlignment = VerticalAlignment.Top,
-    };
     private readonly ValuePopover _popover = new();
     private readonly DialPenPreview.Cache<WriteableBitmap> _penPreviewCache = new();
     private PenQualityLevel _lastPenQuality = PenQualityLevel.Normal;
 
     private bool _on;
-    private double _scale = 1;
     private HashSet<string> _taken = new(StringComparer.Ordinal);
-    private readonly List<string> _ids = new();
+    private string[] _ids = Array.Empty<string>();
+    private Color _paintedPage;                 // the page the card was last painted for
 
     private bool _want;
     private readonly HashSet<string> _blocks = new(StringComparer.Ordinal);
@@ -205,8 +187,8 @@ public sealed class PenBar
         {
             Child = _scroll,
             Width = BarW,
-            CornerRadius = new CornerRadius(Radius),   // §2 radius 16
-            BorderThickness = new Thickness(1),        // §2 hairline Outline
+            CornerRadius = new CornerRadius(Corner),
+            BorderThickness = new Thickness(1),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
         };
@@ -217,7 +199,6 @@ public sealed class PenBar
         {
             Child = _setRows,
             Width = SetW,
-            CornerRadius = new CornerRadius(SetRadius),
             BorderThickness = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
@@ -227,15 +208,16 @@ public sealed class PenBar
         // §2: undo floats BELOW the panel, outside it — a bare mark, no cell.
         _undoHit = Satellite(_undoArt, () => _surface.Undo());
         _redoHit = Satellite(_redoArt, () => _surface.Redo());
-        _satellites.Children.Add(_undoHit);
-        _satellites.Children.Add(_redoHit);
 
         _layer = new Grid { Visibility = Visibility.Collapsed };
         Canvas.SetZIndex(_layer, 60);
         _layer.Children.Add(_bar);
         _layer.Children.Add(_settings);
-        _layer.Children.Add(_satellites);
+        _layer.Children.Add(_undoHit);
+        _layer.Children.Add(_redoHit);
         _popover.ValueChanged += Refresh;
+        _popover.Closed += Refresh;
+        _popover.Ground = () => Page;
         _layer.Children.Add(_popover.Element);
         _hostGrid.Children.Add(_layer);
 
@@ -246,9 +228,29 @@ public sealed class PenBar
         // 16.3: the pen row greys with the dial, so it listens to the same state.
         SelectionState.Changed += Refresh;
 
-        _hostGrid.Loaded += (_, _) => Place();
-        if (_hostGrid.IsLoaded) Place();
+        _hostGrid.Loaded += (_, _) => { HookRootPress(); Place(); };
+        if (_hostGrid.IsLoaded) { HookRootPress(); Place(); }
     }
+
+    /// <summary>A press anywhere outside the value card and the row it belongs to closes the
+    /// card, as on the dial (11.22 item 3).</summary>
+    private void HookRootPress()
+    {
+        if (_hostGrid.XamlRoot?.Content is not UIElement root || ReferenceEquals(root, _rootHooked)) return;
+        _rootHooked = root;
+        root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!_popover.IsOpen) return;
+            bool Inside(FrameworkElement el)
+            {
+                var p = e.GetCurrentPoint(el).Position;
+                return p.X >= 0 && p.Y >= 0 && p.X <= el.ActualWidth && p.Y <= el.ActualHeight;
+            }
+            try { if (Inside((FrameworkElement)_popover.Element) || Inside(_settings)) return; } catch { }
+            _popover.Close();       // deliberately not Handled
+        }), true);
+    }
+    private UIElement? _rootHooked;
 
     /// <summary>One bare satellite - no cell, no background, same treatment as
     /// the dial's (1.6). Pointer events rather than a Button so a press cannot
@@ -262,6 +264,8 @@ public sealed class PenBar
             Child = art,
             Background = new SolidColorBrush(Colors.Transparent),
             Padding = new Thickness(4),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
         };
         hit.PointerPressed += (_, e) => e.Handled = true;
         hit.PointerReleased += (_, e) => { e.Handled = true; if (_on) { run(); Refresh(); } };
@@ -312,6 +316,7 @@ public sealed class PenBar
         _taken = new HashSet<string>(StringComparer.Ordinal);
         OwnedKeysChanged?.Invoke(_taken);
         _layer.Visibility = Visibility.Collapsed;
+        Announce();
     }
 
     /// <summary>The same last line of defence the dial has: every painting entry
@@ -354,48 +359,67 @@ public sealed class PenBar
         if (!Enforce()) return;
         double w = _hostGrid.ActualWidth, h = _hostGrid.ActualHeight;
         if (w <= 0 || h <= 0) return;
-        _scale = _h.Library().TouchMode ? 1.1 : 1.0;
 
-        bool right = string.Equals(_h.Library().PenDock, "Right", StringComparison.OrdinalIgnoreCase);
-        const double pad = 14;
-        double top = pad + _topInset;
-        // Room for undo below the panel, and never taller than what is left.
-        double room = Math.Max(CellH, h - top - pad - (SatSize + 20));
-        _cells.Measure(new Size(BarW, double.PositiveInfinity));
-        double barH = Math.Clamp(_cells.DesiredSize.Height, CellH, room);
+        bool right = OnRight;
+        double top = _topInset + EdgeX;
+        // Room for undo below the row, and never taller than what is left.
+        double room = Math.Max(CellH, h - top - EdgeX - SatMid * 2);
+        double barH = Math.Min(CellH * ToolWheel.Slots + 2, room);
         _bar.Height = barH;
 
-        double x = right ? Math.Max(pad, w - BarW - pad) : pad;
-        double y = Math.Clamp(top + (h - top - barH) / 2, top, Math.Max(top, h - barH - pad - (SatSize + 20)));
-        _bar.Margin = new Thickness(x, y, 0, 0);
+        double x = right ? Math.Max(EdgeX, w - BarW - EdgeX) : EdgeX;
+        _bar.Margin = new Thickness(x, top, 0, 0);
 
-        // §2.1: docked to the RIGHT of the first cell. On a right-hand dock that
-        // would run off the window, so it goes to the left instead.
-        double sx = right ? x - SetW - 8 : x + BarW + 8;
-        _settings.Margin = new Thickness(Math.Clamp(sx, 4, Math.Max(4, w - SetW - 4)), y, 0, 0);
+        // P2: it touches the row, on the side of the page, from the middle of the first
+        // cell to the middle of the fifth.
+        double sx = right ? x - SetW : x + BarW;
+        _settings.Margin = new Thickness(sx, top + CellH / 2, 0, 0);
+        _settings.Height = Math.Min(CellH * 4, Math.Max(CellH, barH - CellH / 2));
+        _settings.CornerRadius = right ? new CornerRadius(Corner, 0, 0, Corner) : new CornerRadius(0, Corner, Corner, 0);
 
-        // Undo and redo, below the panel and outside it, centred as a pair on
-        // the bar's own axis.
-        double pairW = (SatSize + 8) * 2 + 2;
-        _satellites.Margin = new Thickness(x + (BarW - pairW) / 2, y + barH + 6, 0, 0);
+        // Undo under the row, redo beside it under the column.
+        double y = top + barH + SatMid - SatSize / 2 - 4;
+        double under = x + BarW / 2, beside = sx + SetW / 2;
+        _undoHit.Margin = new Thickness((right ? beside : under) - SatSize / 2 - 4, y, 0, 0);
+        _redoHit.Margin = new Thickness((right ? under : beside) - SatSize / 2 - 4, y, 0, 0);
 
         PlacePopover();
+        Announce();
     }
 
-    /// <summary>The value popover opens beside the settings panel, clear of both
-    /// panels, so it never covers the row it is describing.</summary>
+    /// <summary>Raised when the row has come, gone, moved or changed its height.</summary>
+    public event Action? BoundsChanged;
+    private Rect? _announced;
+    private void Announce()
+    {
+        var now = Bounds;
+        if (now == _announced) return;
+        _announced = now;
+        BoundsChanged?.Invoke();
+    }
+
+    public bool OnRight => string.Equals(_h.Library().PenDock, "Right", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The value card opens beside the attached column, level with its top, clear
+    /// of both, so it never covers the row it is describing.</summary>
     private void PlacePopover()
     {
         if (!_popover.IsOpen) return;
-        bool right = string.Equals(_h.Library().PenDock, "Right", StringComparison.OrdinalIgnoreCase);
-        double bx = _bar.Margin.Left, by = _bar.Margin.Top;
-        double x = right ? bx - SetW - 12 - ValuePopover.W : bx + BarW + SetW + 16;
-        _popover.Place(new Point(x, by + 8), _hostGrid.ActualWidth, _hostGrid.ActualHeight);
+        double sx = _settings.Margin.Left;
+        double x = OnRight ? sx - CardGap - ValuePopover.W : sx + SetW + CardGap;
+        _popover.Place(new Point(x, _settings.Margin.Top), _hostGrid.ActualWidth, _hostGrid.ActualHeight);
     }
 
     // ===================================================================
     // Paint
     // ===================================================================
+    /// <summary>The page the row stands on. Its colours come from there and from nothing in the
+    /// shell, as the dial's do (60.18).</summary>
+    private Color Page
+    {
+        get { try { return PagePlate.Ground(_surface.Page); } catch { return PageTheme.PageGround; } }
+    }
+
     public void Refresh()
     {
         if (!Enforce()) return;
@@ -406,32 +430,24 @@ public sealed class PenBar
             _lastPenQuality = penQuality;
             _penPreviewCache.Clear();
         }
-        _scale = lib.TouchMode ? 1.1 : 1.0;
 
-        var onSurface = PageTheme.OnSurface;
-        var muted = PageTheme.OnSurfaceMuted;
+        var look = DialRing.Ring(Page);
+        _bar.Background = new SolidColorBrush(look.Face);
+        _bar.BorderBrush = new SolidColorBrush(look.Edge);
+        _settings.Background = new SolidColorBrush(look.Hub);
 
-        _bar.Background = new SolidColorBrush(PageTheme.Surface);
-        _bar.BorderBrush = new SolidColorBrush(PageTheme.Outline);
-        // §2.1: "shaded one step darker than the bar" - which is exactly what
-        // SurfaceAlt is for, and it stays right on a blue or a kraft page where
-        // a hard-coded darker grey would not.
-        _settings.Background = new SolidColorBrush(PageTheme.SurfaceAlt);
-
-        // ---- the cells -------------------------------------------------
-        _ids.Clear();
-        _ids.AddRange(ResolveTools());
+        // ---- the eight cells -------------------------------------------
+        _ids = _h.Slots();
         _cells.Children.Clear();
         var taken = new HashSet<string>(StringComparer.Ordinal);
-        for (int i = 0; i < _ids.Count; i++)
+        for (int i = 0; i < _ids.Length; i++)
         {
-            string id = _ids[i];
-            _cells.Children.Add(BuildCell(id, IsActive(id), onSurface, muted));
-            if (TopBarKey(id) is { } key) taken.Add(key);
+            _cells.Children.Add(BuildCell(i, _ids[i], _h.IsActive(_ids[i]), look));
+            if (TopBarKey(_ids[i]) is { } key) taken.Add(key);
         }
         if (!taken.SetEquals(_taken)) { _taken = taken; OwnedKeysChanged?.Invoke(_taken); }
 
-        // ---- §2.1 the attached settings popover ------------------------
+        // ---- the attached column ---------------------------------------
         var ap = ToolPen();
         bool eraser = _h.ToolTag() == "Eraser";
         _setRows.Children.Clear();
@@ -450,8 +466,7 @@ public sealed class PenBar
         void SetRow(Prop p, string glyph, bool stroked, Func<string> live)
         {
             bool en = Enabled(p);
-            _setRows.Children.Add(SettingRow(p, glyph, stroked, en ? live() : "",
-                                             en, onSurface, muted));
+            _setRows.Children.Add(SettingRow(p, glyph, stroked, en ? live() : "", en, look));
         }
         SetRow(Prop.Size, Icons.Size, false, () => SubjectRead(Prop.Size)
             ?? (eraser ? (lib.EraserSize <= 0 ? Loc.T("Wheel.Auto") : $"{lib.EraserSize:0} px") : $"{ap!.Size:0.#} px"));
@@ -459,153 +474,127 @@ public sealed class PenBar
                () => SubjectRead(Prop.Opacity) ?? $"{ap!.Opacity * 100:0}%");
         SetRow(Prop.Smooth, Icons.Smoothness, true,
                () => SubjectRead(Prop.Smooth) ?? $"{ap!.Stabiliser * 100:0}%");
-        _setRows.Children.Add(ColourRow());
+        _setRows.Children.Add(ColourRow(look));
 
         // ---- undo and redo ---------------------------------------------
-        PaintSatellite(_undoArt, false, _surface.UndoManager.CanUndo, onSurface);
-        PaintSatellite(_redoArt, true, _surface.UndoManager.CanRedo, onSurface);
+        PaintSatellite(_undoHit, _undoArt, false, _surface.UndoManager.CanUndo, look.GlyphInk);
+        PaintSatellite(_redoHit, _redoArt, true, _surface.UndoManager.CanRedo, look.GlyphInk);
 
+        if (_paintedPage != look.Face) { _paintedPage = look.Face; _popover.Repaint(); }
         _popover.Sync();
         Place();
     }
 
-    private static void PaintSatellite(Canvas host, bool mirror, bool live, Color fg)
+    /// <summary>P3, 1 Nov: undo or redo is completely invisible when there is nothing to undo or redo.</summary>
+    private static void PaintSatellite(Border hit, Canvas host, bool mirror, bool live, Color ink)
     {
         host.Children.Clear();
-        // Available at full strength, unavailable at 30% - never hidden, so the
-        // pair keeps its place (1.6).
-        host.Children.Add(Icons.Mark(Icons.UndoRound,
-            live ? fg : PageTheme.WithAlpha(fg, 77), SatSize, mirror: mirror));
+        hit.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+        if (live) host.Children.Add(Icons.Mark(Icons.UndoBent, ink, SatSize, stroked: true, mirror: mirror));
     }
 
-    /// <summary>One cell: silhouette, the active rule, then the size label.
-    /// §2's selection cue in full — the rule is between the two, full cell
-    /// width, 2 DIP, OnSurface, and the cell has no fill of its own at all.</summary>
-    private FrameworkElement BuildCell(string id, bool active, Color onSurface, Color muted)
+    /// <summary>One cell: the mark, its size beneath, and when it is the one in use a shade
+    /// off the page with the pen's colour down the outer edge.</summary>
+    private FrameworkElement BuildCell(int slot, string id, bool active, DialRing.RingLook look)
     {
         var pen = PenOf(id);
-        // 9.1: the reference marks the active cell TWO different ways, and which
-        // one it uses depends on the ground. On a light page it is the section 2
-        // rule - full cell width, 2 DIP, OnSurface, between the silhouette and
-        // the label, with no fill anywhere. On a dark page the dark capture shows
-        // a FILLED, LIGHTER CELL with a short accent rule down its leading edge
-        // instead: a hairline rule on a near-black panel has almost nothing to
-        // separate itself from, so the fill does the work there. Both are
-        // supported and the ground picks.
-        bool filled = active && PageTheme.IsDark;
-        bool ruled = active && !PageTheme.IsDark;
+        bool empty = id.Length == 0, live = _h.IsLive(id);
+        var seat = active ? PageTheme.Over(PageTheme.WithAlpha(look.Ink, ActiveFill), look.Face) : look.Face;
+        const double inner = BarW - 2;
 
-        var stack = new StackPanel { Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
-
-        var art = Art(id, pen, onSurface, SeatFor(filled));
-        if (art != null)
+        var body = new Canvas { Width = inner, Height = CellH };
+        void Put(FrameworkElement? el, double size, double mid)
         {
-            art.HorizontalAlignment = HorizontalAlignment.Center;
-            art.Margin = new Thickness(0, 0, 0, 4);
-            stack.Children.Add(art);
+            if (el == null) return;
+            Canvas.SetLeft(el, (inner - size) / 2);
+            Canvas.SetTop(el, mid - size / 2);
+            body.Children.Add(el);
         }
 
-        // The rule occupies its height whether or not it is drawn, so selecting a
-        // tool does not shuffle every cell below it by 2 DIP.
-        stack.Children.Add(new Rectangle
-        {
-            Height = RuleH,
-            Width = BarW - 10,
-            Fill = new SolidColorBrush(ruled ? onSurface : Colors.Transparent),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 3),
-        });
-
-        // Section 2: "Tools without a size show the silhouette alone."
         if (pen != null)
-            stack.Children.Add(new TextBlock
+        {
+            Put(PenMark(pen, seat), DialPenPreview.Box, MarkMid);
+            var size = new TextBlock
             {
-                Text = pen.Size.ToString("0.#"),
+                Text = ToolWheel.SizeLabel(pen.Size),
+                Width = inner,
+                TextAlignment = TextAlignment.Center,
                 FontSize = LabelSize,
-                FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = new SolidColorBrush(active ? onSurface : muted),
-                HorizontalAlignment = HorizontalAlignment.Center,
-            });
+                LineHeight = 16,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(look.Ink),
+            };
+            Canvas.SetTop(size, LabelMid - 8);
+            body.Children.Add(size);
+        }
+        else if (empty)
+            Put(Icons.Mark(Icons.Plus, look.GlyphInk, MarkBox * 0.62, stroked: true, thickness: 2.2), MarkBox * 0.62, CellH / 2);
+        else if (Extra(id) is { } cmd)
+            Put(Icons.Mark(cmd.Icon, look.GlyphInk, MarkBox, stroked: cmd.Stroked, thickness: 2), MarkBox, CellH / 2);
+        else if (id.StartsWith("tool:", StringComparison.Ordinal))
+            Put(Icons.Mark(Icons.Tool(id[5..]), look.GlyphInk, MarkBox), MarkBox, CellH / 2);
+        else
+            Put(Icons.Mark(Icons.Mouse, look.GlyphInk, MarkBox), MarkBox, CellH / 2);
+        body.Opacity = DialRing.MarkOpacity(empty, live, look.PlusOpacity);
 
-        var body = new Grid { Height = CellH };
-        body.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(Radius - 4),
-            Margin = new Thickness(3, 2, 3, 2),
-            Background = new SolidColorBrush(filled ? SeatFor(true) : Colors.Transparent),
-        });
-        body.Children.Add(stack);
-        if (filled)
-            body.Children.Add(new Rectangle
+        var stack = new Grid { Height = CellH, Background = new SolidColorBrush(seat) };   // hit-testable
+        stack.Children.Add(body);
+        // P4: only the pen in use shows its colour, from the cell above to the cell below.
+        if (active && pen != null)
+            stack.Children.Add(new Rectangle
             {
-                Width = 3,
-                Height = CellH * 0.46,
-                RadiusX = 1.5,
-                RadiusY = 1.5,
-                Fill = new SolidColorBrush(PageTheme.Accent),
-                HorizontalAlignment = HorizontalAlignment.Left,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(3, 0, 0, 0),
+                Width = RuleW,
+                Fill = new SolidColorBrush(InkOf(pen)),
+                HorizontalAlignment = OnRight ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             });
-
-        var cell = new Border
-        {
-            Child = body,
-            Height = CellH,
-            Background = new SolidColorBrush(Colors.Transparent),   // hit-testable
-            IsTapEnabled = true,
-        };
-        Tap(cell, () => Commit(id), () => ShowAssign(cell, id), () => PickBrushFor(cell, id));
-        return cell;
+        ToolTipService.SetToolTip(stack, _h.NameOf(id));
+        Tap(stack, () => Commit(slot), () => _h.Assign(slot), () => _h.Assign(slot));
+        return stack;
     }
 
-    private static Color Mix(Color a, Color b, double t)
-    {
-        t = Math.Clamp(t, 0, 1);
-        return Color.FromArgb(255,
-            (byte)Math.Round(a.R + (b.R - a.R) * t),
-            (byte)Math.Round(a.G + (b.G - a.G) * t),
-            (byte)Math.Round(a.B + (b.B - a.B) * t));
-    }
-
-    /// <summary>§2.1 row: the dial's own glyph, its value, and a tap that opens
-    /// the §1.7 popover — the same control the dial opens.</summary>
+    /// <summary>One row of the attached column: the dial's own mark and value, and a tap that
+    /// opens the same card the dial opens. The row whose card is open is a shade darker.</summary>
     private FrameworkElement SettingRow(Prop p, string glyph, bool stroked, string value,
-                                        bool enabled, Color onSurface, Color muted)
+                                        bool enabled, DialRing.RingLook look)
     {
-        var col = enabled ? onSurface : muted;
-        var stack = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
-        // A stroked mark scales its pen with the box, so the wave needs a heavier
-        // authored weight now that the box is 17 rather than 24.
-        var mark = Icons.Mark(glyph, col, SetGlyph, stroked: stroked, thickness: 2.7);
-        mark.HorizontalAlignment = HorizontalAlignment.Center;
-        stack.Children.Add(mark);
-        // 17.14: "centre the glyph in its button". An EMPTY TextBlock is not
-        // nothing - it still takes a full 9 DIP line and the stack's 2 DIP of
-        // spacing, and the mark would sit that much high in a row it is supposed
-        // to be centred in. No value, no line.
+        var body = new Canvas { Width = SetW, Height = CellH };
+        var mark = Icons.Mark(glyph, look.HubInk, SetGlyph, stroked: stroked, thickness: 2.4);
+        Canvas.SetLeft(mark, (SetW - SetGlyph) / 2);
+        // 17.14: "centre the glyph in its button" when there is no value under it.
+        Canvas.SetTop(mark, (value.Length > 0 ? SetGlyphMid : CellH / 2) - SetGlyph / 2);
+        body.Children.Add(mark);
         if (value.Length > 0)
-            stack.Children.Add(new TextBlock
+        {
+            var text = new TextBlock
             {
                 Text = value,
-                FontSize = 9,
+                Width = SetW,
+                TextAlignment = TextAlignment.Center,
+                FontSize = LabelSize,
+                LineHeight = 16,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(col),
-                HorizontalAlignment = HorizontalAlignment.Center,
-            });
-        var row = new Border
+                Foreground = new SolidColorBrush(look.HubInk),
+            };
+            Canvas.SetTop(text, SetValueMid - 8);
+            body.Children.Add(text);
+        }
+        body.Opacity = enabled ? 1 : 0.35;
+        bool open = enabled && _popover.IsOpen && _popover.OpenProperty == p.ToString();
+        var row = new Grid { Height = CellH, Background = new SolidColorBrush(open ? look.HubHover : Colors.Transparent) };
+        row.Children.Add(body);
+        ToolTipService.SetToolTip(row, Loc.T(p switch
         {
-            Child = stack,
-            Padding = new Thickness(4, 6, 4, 6),
-            Background = new SolidColorBrush(Colors.Transparent),
-            IsTapEnabled = true,
-            Opacity = enabled ? 1 : 0.55,
-        };
+            Prop.Size => "Wheel.Set.Size",
+            Prop.Opacity => "Wheel.Set.Opacity",
+            _ => "Wheel.Set.Smoothness",
+        }));
         if (enabled) Tap(row, () => OpenPopover(p), null);
         return row;
     }
 
-    private FrameworkElement ColourRow()
+    private FrameworkElement ColourRow(DialRing.RingLook look)
     {
         // 16.3, the pen row's half: WHITE and unusable when the subject cannot be
         // recoloured. Not muted, not dimmed - white is the one fill that cannot
@@ -615,21 +604,18 @@ public sealed class PenBar
         var fill = dead ? Colors.White
                  : sel is { Any: true, CanRecolour: true, Ink: { } c } ? c
                  : ActiveColour();
+        bool lost = DialRing.Vanishes(look.Hub, fill);
         var dot = new Ellipse
         {
             Width = DotSize, Height = DotSize,
             Fill = new SolidColorBrush(fill),
-            Stroke = new SolidColorBrush(PageTheme.Outline),
-            StrokeThickness = 2,
+            Stroke = new SolidColorBrush(PageTheme.WithAlpha(look.HubInk, 90)),
+            StrokeThickness = lost ? 1 : 0,
             HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        var row = new Border
-        {
-            Child = dot,
-            Padding = new Thickness(4, 6, 4, 8),
-            Background = new SolidColorBrush(Colors.Transparent),
-            IsTapEnabled = true,
-        };
+        var row = new Grid { Height = CellH, Background = new SolidColorBrush(Colors.Transparent) };
+        row.Children.Add(dot);
         // Not merely dimmed: the tap is never wired at all, so there is no path
         // by which the picker opens on a subject that cannot take a colour.
         if (!dead) Tap(row, ShowColourPicker, null);
@@ -641,18 +627,33 @@ public sealed class PenBar
     /// bar — the same reason the dial routes everything through its shield.</summary>
     private static void Tap(UIElement el, Action tap, Action? hold, Action? rightTap = null)
     {
-        long down = 0;
         Point at = default;
         bool armed = false;
+        // Press and hold answers while the pointer is still down, as it does on the dial.
+        var wait = hold == null ? null : new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(TapMs) };
+        if (wait != null) wait.Tick += (_, _) =>
+        {
+            wait.Stop();
+            if (!armed) return;
+            armed = false;
+            hold!();
+        };
+        el.PointerMoved += (s, e) =>
+        {
+            if (!armed || wait == null) return;
+            var p = e.GetCurrentPoint((UIElement)s).Position;
+            if (Math.Abs(p.X - at.X) + Math.Abs(p.Y - at.Y) > TapSlop) wait.Stop();
+        };
         // Set when THIS gesture has already run the secondary action, so the
         // RightTapped below cannot run it a second time for the same press.
         bool secondaryFired = false;
         el.PointerPressed += (s, e) =>
         {
             var pt = e.GetCurrentPoint((UIElement)s);
-            down = Environment.TickCount64;
             at = pt.Position;
             armed = true;
+            wait?.Stop();
+            wait?.Start();
             e.Handled = true;
 
             // 11.25: THE RIGHT BUTTON IS READ OFF THE PRESS, not left to
@@ -665,6 +666,7 @@ public sealed class PenBar
             if (pt.Properties.IsRightButtonPressed && rightTap != null)
             {
                 armed = false;
+                wait?.Stop();
                 secondaryFired = true;
                 rightTap();
             }
@@ -672,6 +674,7 @@ public sealed class PenBar
         el.PointerReleased += (s, e) =>
         {
             e.Handled = true;
+            wait?.Stop();
             bool fired = secondaryFired;
             secondaryFired = false;
             if (fired) return;
@@ -680,14 +683,13 @@ public sealed class PenBar
             var p = e.GetCurrentPoint((UIElement)s).Position;
             double dx = p.X - at.X, dy = p.Y - at.Y;
             if (Math.Sqrt(dx * dx + dy * dy) > TapSlop) return;
-            if (hold != null && Environment.TickCount64 - down >= TapMs) { hold(); return; }
             tap();
         };
-        el.PointerCanceled += (_, _) => armed = false;
-        el.PointerCaptureLost += (_, _) => armed = false;
-        // 11.22 item 4 splits the two gestures that used to share one handler:
-        // right-click goes to the Brushes library, press-and-hold keeps what it
-        // always did. A cell that passes no rightTap behaves exactly as before.
+        el.PointerCanceled += (_, _) => { armed = false; wait?.Stop(); };
+        el.PointerCaptureLost += (_, _) => { armed = false; wait?.Stop(); };
+        el.PointerExited += (_, _) => wait?.Stop();
+        // Holding a cell and right-clicking it both open the Brushes library aimed at that
+        // slot, as on the dial (1 Nov: holding a slot opens the tools panel).
         //
         // This path survives for the input that DOES deliver RightTapped - a pen
         // barrel button, a touch press-and-hold - which the PointerPressed read
@@ -706,38 +708,11 @@ public sealed class PenBar
     // Contents
     // ===================================================================
 
-    /// <summary>The bar's tools: every pen in the library, then the three
-    /// tool-kind cells the reference shows without a size (eraser, selection,
-    /// text). The dial's eight-slot assignment does not apply — the bar is a
-    /// LIST and scrolls with the library rather than being a fixed ring.</summary>
-    private IEnumerable<string> ResolveTools()
-    {
-        foreach (var p in _h.Library().Pens) yield return "pen:" + p.Id;
-        yield return "tool:Eraser";
-        yield return "tool:Select";
-        yield return "tool:Text";
-        // 11.4 items 28 and 29, and 10.8. The ruler in particular LEAVES the bar
-        // it used to sit on as a switch and arrives here as a tool, so it is
-        // picked and dropped the same way every other instrument is.
-        yield return "tool:Eyedropper";
-        yield return "tool:Ruler";
-        yield return "tool:Mix";
-        foreach (var x in _extras) yield return "cmd:" + x.Id;
-    }
-
     private PenPreset? PenOf(string id)
     {
         if (!id.StartsWith("pen:", StringComparison.Ordinal)) return null;
         return Guid.TryParse(id.AsSpan(4), out var g)
             ? _h.Library().Pens.FirstOrDefault(x => x.Id == g) : null;
-    }
-
-    private bool IsActive(string id)
-    {
-        if (PenOf(id) is { } pen) return _h.ToolTag() == "Pen" && _h.ActivePreset() == pen.Id;
-        if (Extra(id) is { } cmd) return cmd.IsActive?.Invoke() ?? false;
-        if (id.StartsWith("tool:", StringComparison.Ordinal)) return _h.ToolTag() == id[5..];
-        return false;
     }
 
     private string? TopBarKey(string id)
@@ -757,69 +732,32 @@ public sealed class PenBar
         };
     }
 
-    /// <summary>What a cell's mark is actually standing on.
-    ///
-    /// <para>Almost always the bar's own fill: a cell has no background of its
-    /// own. The exception is 9.1's active cell on a DARK ground, which is filled
-    /// <see cref="ActiveFill"/> of the way from Surface to OnSurface because a
-    /// hairline rule has nothing to separate itself from there.</para>
-    ///
-    /// <para>This exists because <see cref="Art"/> used to measure every mark
-    /// against <c>PageTheme.Surface</c> flat, including the one mark that is not
-    /// on it - section 0's fault in the form where the neighbouring surface is
-    /// the one every OTHER cell does sit on. The filled cell has no token of its
-    /// own on the light side, because it is not filled there at all, and that is
-    /// exactly the shape of hole the contract warns about.</para></summary>
-    private static Color SeatFor(bool filled) =>
-        filled ? Mix(PageTheme.Surface, PageTheme.OnSurface, ActiveFill) : PageTheme.Surface;
+    private static Color InkOf(PenPreset pen)
+    {
+        try { var c = ColorUtil.Parse(pen.Color); c.A = 255; return c; }
+        catch { return Colors.Gray; }
+    }
 
-    private FrameworkElement? Art(string id, PenPreset? pen, Color fg, Color seat)
+    /// <summary>The mark the pen makes, in its own colour, with the dial's faint edge when that
+    /// colour all but matches what it stands on (60.18). The hand-drawn silhouette stands in for a
+    /// pen that cannot be drawn offscreen.</summary>
+    private FrameworkElement? PenMark(PenPreset pen, Color seat)
     {
         try
         {
-            if (pen != null)
-            {
-                // The same stroke silhouette the dial draws, in the pen's own
-                // colour, falling back only when the contrast genuinely collapses
-                // against THE CELL'S OWN SEAT - which is the bar's Surface fill
-                // for every cell but the filled one.
-                //
-                // Measured (scratchpad/seat_mismatch.py): tested against Surface
-                // flat, the filled cell let an ink through with as little as 11%
-                // of the 0.14 separation this very line demands - on OLED black a
-                // #505050 pen cleared the test against Surface at 1.73:1 and then
-                // sat on its actual seat at 1.07:1. Darkprint measured 1.16:1, a
-                // pinned dark ground 1.10:1. Passing the seat in closes the hole
-                // rather than widening the threshold, so no mark that reads today
-                // stops reading.
-                var ink = ColorUtil.Parse(pen.Color);
-                bool contrastFallback = Math.Abs(Lum(ink) - Lum(seat)) < 0.14;
-                var paint = contrastFallback ? fg : ink;
-                double rs = _hostGrid.XamlRoot?.RasterizationScale ?? 1.0;
-                int px = Math.Clamp((int)Math.Round(MarkBox * rs), 16, 128);
-                var key = DialPenPreview.KeyOf(pen, paint, contrastFallback, px);
-                var bmp = _penPreviewCache.Get(key, () => BakePenMark(pen, paint, contrastFallback, px));
-                if (bmp != null)
-                {
-                    return new Image
-                    {
-                        Width = MarkBox,
-                        Height = MarkBox,
-                        Source = bmp,
-                        Stretch = Stretch.Uniform,
-                    };
-                }
-                paint.A = (byte)Math.Clamp(255 * Math.Clamp(pen.Opacity, 0.2f, 1f), 60, 255);
-                return Icons.Mark(Icons.PenStroke(pen.Pen), paint, MarkBox);
-            }
-            if (Extra(id) is { } cmd)
-                return Icons.Mark(cmd.Icon, fg, MarkBox, stroked: cmd.Stroked, thickness: 2.2);
-            return Icons.Mark(Icons.Tool(id[5..]), fg, MarkBox);
+            var ink = InkOf(pen);
+            var edge = DialRing.PreviewEdge(seat, ink);
+            double rs = _hostGrid.XamlRoot?.RasterizationScale ?? 1.0;
+            int px = Math.Clamp((int)Math.Round(DialPenPreview.Box * rs), 16, 128);
+            var bmp = _penPreviewCache.Get(DialPenPreview.KeyOf(pen, ink, false, px, edge), () => BakePenMark(pen, ink, px, edge));
+            if (bmp != null)
+                return new Image { Width = DialPenPreview.Box, Height = DialPenPreview.Box, Source = bmp, Stretch = Stretch.Fill };
+            return Icons.Mark(Icons.PenStroke(pen.Pen), ink, DialPenPreview.Box);
         }
         catch { return null; }
     }
 
-    private WriteableBitmap? BakePenMark(PenPreset pen, Color ink, bool full, int px)
+    private WriteableBitmap? BakePenMark(PenPreset pen, Color ink, int px, Color edge)
     {
         try
         {
@@ -833,7 +771,7 @@ public sealed class PenBar
                 _surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);
             }
             var bytes = rt.GetPixelBytes();
-            DialPenPreview.Finish(bytes, px, full ? 1 : pen.Opacity, default);
+            DialPenPreview.Finish(bytes, px, pen.Opacity, edge);
             var bmp = new WriteableBitmap(px, px);
             using (var st = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
                 st.Write(bytes, 0, bytes.Length);
@@ -843,58 +781,18 @@ public sealed class PenBar
         catch { return null; }
     }
 
-    private static double Lum(Color c) => (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
-
-    private void Commit(string id)
+    /// <summary>Use a slot. A value card belongs to the tool that was live when it opened, so it
+    /// closes rather than point at another.</summary>
+    private void Commit(int slot)
     {
-        if (PenOf(id) is { } pen) { _h.ApplyPreset(pen); return; }
-        if (Extra(id) is { } cmd)
-        {
-            if (cmd.IsAvailable?.Invoke() == false) return;
-            cmd.Run?.Invoke();
-            Refresh();
-            return;
-        }
-        if (id.StartsWith("tool:", StringComparison.Ordinal)) _h.SelectTool(id[5..]);
+        _popover.Close();
+        _h.Press(slot);
+        Refresh();
     }
 
-    /// <summary>Press-hold or right-click a pen cell to edit the pen it holds —
-    /// the bar's equivalent of the dial's slot-assignment flyout. A LIST cannot
-    /// be re-ordered by assignment, so this offers the pen's own colour instead,
-    /// which is what the reference's long-press does.</summary>
-    /// <summary>11.22 item 4: the Brushes library, aimed at this cell's pen.
-    /// Falls back to the colour picker when the host has no library, so a
-    /// right-click is never a dead gesture.</summary>
-    private void PickBrushFor(FrameworkElement at, string id)
-    {
-        if (PenOf(id) is { } pen)
-        {
-            bool taken = false;
-            try { taken = BrushPickerHook?.Invoke(pen) == true; } catch { taken = false; }
-            if (taken) return;
-        }
-        ShowAssign(at, id);
-    }
-
-    private void ShowAssign(FrameworkElement at, string id)
-    {
-        if (PenOf(id) is not { } pen) return;
-        var start = ColorUtil.Parse(pen.Color);
-        void ApplyColour(Color c)
-        {
-            pen.Color = ColorUtil.ToHex(c);
-            _h.ApplyPreset(pen);
-            _h.Save();
-        }
-        if (ColourPickerHook != null)
-        {
-            ColourPickerHook(RootPointOf(at), start, ApplyColour, Refresh);
-            return;
-        }
-        var picker = new ColorPicker { Color = start, IsAlphaEnabled = false, Width = 288 };
-        picker.ColorChanged += (_, e) => ApplyColour(e.NewColor);
-        new Flyout { Content = picker }.ShowAt(at);
-    }
+    /// <summary>The cell of a slot, for a menu to open beside.</summary>
+    public FrameworkElement? Cell(int slot) =>
+        _on && slot >= 0 && slot < _cells.Children.Count ? _cells.Children[slot] as FrameworkElement : null;
 
     // ===================================================================
     // The three properties - identical maths to the dial's, so the two
@@ -1040,8 +938,9 @@ public sealed class PenBar
             Prop.Opacity => Percent(Loc.T("Wheel.Set.Opacity"), Prop.Opacity),
             _ => Percent(Loc.T("Wheel.Set.Smoothness"), Prop.Smooth),
         };
+        if (_popover.IsOpen && _popover.OpenProperty == p.ToString()) { _popover.Close(); return; }   // a second tap puts it away
         _popover.Open(spec, p.ToString(), new Point(0, 0), _hostGrid.ActualWidth, _hostGrid.ActualHeight);
-        PlacePopover();
+        Refresh();
 
         ValuePopover.Spec Percent(string name, Prop pr) => new()
         {
@@ -1117,16 +1016,16 @@ public sealed class PenBar
     }
 
     /// <summary>The bar's bounds in host coordinates, for the shared panel
-    /// overlap solver — panel and settings together, since they move as one.</summary>
-    public Rect Bounds
+    /// overlap solver — row, attached column and undo together, since they move as one. Null
+    /// while it is not up.</summary>
+    public Rect? Bounds
     {
         get
         {
-            if (!_on) return new Rect(0, 0, 0, 0);
+            if (!_on || double.IsNaN(_bar.Height)) return null;
             double x = Math.Min(_bar.Margin.Left, _settings.Margin.Left);
             double r = Math.Max(_bar.Margin.Left + BarW, _settings.Margin.Left + SetW);
-            double h = Math.Max(_bar.ActualHeight, _settings.ActualHeight);
-            return new Rect(x, _bar.Margin.Top, r - x, h);
+            return new Rect(x, _bar.Margin.Top, r - x, _bar.Height + SatMid * 2);
         }
     }
 }

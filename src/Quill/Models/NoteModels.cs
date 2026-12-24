@@ -1160,7 +1160,12 @@ public class Library : KeepsUnknownFields
     // Services.ToolSurfaceService.LegacyBar - which is the INVERSE of this
     // field. The field keeps its name and its sense so that a library.json
     // written by any earlier build still means what it meant.
+    //
+    // 76.6: Bar is the Concepts bar now, unless the old row is asked for. "false" above was
+    // every library's default and nobody's choice, so the choice has a field of its own; the
+    // one above is still written for older builds and no longer read.
     public bool ConceptsBarPalette { get; set; }
+    public bool OldPenRow { get; set; }
     // 17.17: which of eight docks the radial dial sits at - the four corners and
     // the midpoint of each side. Persisted like the surface choice itself.
     //

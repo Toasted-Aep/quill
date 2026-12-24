@@ -2238,15 +2238,18 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
             (PinIn(wheel, "public Point DotRootPoint()", "var p = t.TransformPoint(_centre);", "if (_dot.IsLoaded && _dot.ActualWidth > 0)",
                    "_dot.TransformToVisual(", "TransformPoint(new Point(_dot.ActualWidth / 2, _dot.ActualHeight / 2));",
                    "DialReach.DotAnchor(p.X, p.Y, q.X, q.Y);", "p = new Point(ax, ay);").Ok, "")),
-        ("every ShowAt on the dial is a reviewed one: three open at ShieldAt() (ShowOnDial's menu and non-menu, the colour-picker fallback), one at the sector's mark",
-            (Count(wheel, ".ShowAt(") == 4 && Count(wheel, ".ShowAt(_shield, ShieldAt())") == 3 && Count(wheel, "fly.ShowAt(_shield, new FlyoutShowOptions") == 1, "")),
+        ("every ShowAt on the dial is a reviewed one: three open at ShieldAt() (ShowOnDial's menu and non-menu, the colour-picker fallback), one at the sector's mark, one beside a cell of the pen bar (76.6)",
+            (Count(wheel, ".ShowAt(") == 5 && Count(wheel, "fly.ShowAt(cell, new FlyoutShowOptions") == 1 && Count(wheel, ".ShowAt(_shield, ShieldAt())") == 3 && Count(wheel, "fly.ShowAt(_shield, new FlyoutShowOptions") == 1, "")),
         ("ToolWheel.ShowMouseModes and the extra-command flyouts (Shape) open through ShowOnDial, which has a MenuFlyout measured once open and centred on the dial by DialReach.MenuShift, and undoes the move on close (A7)",
-            (PinIn(wheel, "private void ShowMouseModes()", "ShowOnDial(menu);").Ok
-             && PinIn(wheel, "private void ShowOnDial(FlyoutBase fly)", "if (fly is MenuFlyout menu)", "menu.Opened += Opened;", "menu.ShowAt(_shield, ShieldAt());", "return;", "fly.ShowAt(_shield, ShieldAt());").Ok
+            (PinIn(wheel, "private void ShowMouseModes(int slot)", "ShowOnDial(menu, slot);").Ok
+             && PinIn(wheel, "private void ShowOnDial(FlyoutBase fly, int slot)", "if (ShowBeside(fly, slot)) return;", "if (fly is MenuFlyout menu)", "menu.Opened += Opened;", "menu.ShowAt(_shield, ShieldAt());", "return;", "fly.ShowAt(_shield, ShieldAt());").Ok
              && PinIn(wheel, "private void CentreMenu(MenuFlyout menu)", "while (n != null && n is not MenuFlyoutPresenter)", "TransformToVisual(root)",
                       "DialReach.MenuShift(left, p.ActualWidth, DotRootPoint().X,", "p.RenderTransform = new TranslateTransform { X = was + dx };", "menu.Closed += Closed;").Ok
              && PinIn(wheel, "private void CentreMenu(MenuFlyout menu)", "p.RenderTransform = null;").Ok
-             && Count(wheel, "ShowOnDial(xf)") == 1, "a menu is opened without being centred")),
+             && Count(wheel, "ShowOnDial(xf, slot)") == 1, "a menu is opened without being centred")),
+        ("76.6: a menu opens beside the pen bar's cell only while the dial is down, and every change of a slot is announced to the bar",
+            (PinIn(wheel, "private bool ShowBeside(FlyoutBase fly, int slot)", "if (_on || SlotStand?.Invoke(slot) is not { } cell) return false;").Ok
+             && PinIn(wheel, "private void AssignSlot(int i, string id)", "lib.WheelSlots[i] = id;", "_h.Save();", "SlotsEdited?.Invoke();").Ok, "")),
         ("ToolWheel.PlaceAt sizes and centres the scrub preview's box from the live scale (default 9), and DrawPreview draws in that box",
             (PinIn(wheel, "private void PlaceAt(Point centre)", "double box = PreviewSide; _preview.Width = _preview.Height = box; _preview.Margin = new Thickness(cx - box / 2, cy - box / 2, 0, 0);").Ok
              && PinIn(wheel, "private double PreviewSide", "=> DialReach.PreviewBox(PreviewBox, _scale);").Ok

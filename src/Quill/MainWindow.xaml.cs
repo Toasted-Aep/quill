@@ -877,19 +877,25 @@ public sealed partial class MainWindow : Window
         // Dictation's mark on the writing bar, from the same source as the dial's
         // Dictate command so the two can never drift.
         try { IconDictate.Data = Icons.Geo(Icons.Microphone); } catch { }
+        // 76.7: the rest of the owner's set, on the buttons that had a font's glyph or a copy.
+        foreach (var (icon, mark) in new (PathIcon, string)[]
+                 {
+                     (IconAi, Icons.Ai), (IconPageSettings, Icons.PageSettings), (IconSearch, Icons.Zoom), (IconOrder, Icons.Order),
+                     (IconAddMenu, Icons.Add), (IconAddPreset, Icons.Add), (IconFloatNotebook, Icons.Notebook), (IconGallerySearch, Icons.Zoom),
+                 })
+            try { icon.Data = Icons.Geo(mark); } catch { }
         // Which tool palette is on screen. Configured BEFORE either surface is
         // attached, so the first Apply() on each already knows the answer and
         // neither one flashes up before being told it is not the current one.
         ToolSurfaceService.Configure(
             () => _library.ToolSurface,
             v => { _library.ToolSurface = v; ScheduleSave(); });
-        // 17.17: and WHICH pen row "Bar" means. The stored field is the inverse -
-        // ConceptsBarPalette is what shipped libraries already carry - and this
-        // is the only place in the app that knows that, so nothing downstream has
-        // to remember which way round it reads.
+        // 17.17: and WHICH pen row "Bar" means. 76.6: the Concepts bar, unless the old
+        // row is asked for in Settings. Older builds read the inverse from
+        // ConceptsBarPalette, so that is written too.
         ToolSurfaceService.ConfigureBarStyle(
-            () => !_library.ConceptsBarPalette,
-            v => { _library.ConceptsBarPalette = !v; ScheduleSave(); });
+            () => _library.OldPenRow,
+            v => { _library.OldPenRow = v; _library.ConceptsBarPalette = !v; ScheduleSave(); });
         // Both Concepts surfaces watch the service themselves; the legacy row
         // cannot, so the window recomputes all three from one place.
         // 16.8 item 4, "the switch is live": the top bar's undo/redo pair now
@@ -951,10 +957,18 @@ public sealed partial class MainWindow : Window
             ActivePreset = () => _activePresetId,
             ToolTag = () => _toolTag,
             ApplyPreset = ApplyPreset,
-            SelectTool = SelectTool,
             ReduceMotion = () => _reduceMotion,
             Save = ScheduleSave,
+            // 76.6: the row holds the dial's own eight slots (P3).
+            Slots = _toolWheel.SlotIds,
+            IsActive = _toolWheel.SlotActive,
+            IsLive = _toolWheel.SlotLive,
+            NameOf = _toolWheel.SlotName,
+            Press = _toolWheel.UseSlot,
+            Assign = _toolWheel.ChooseSlot,
         });
+        _toolWheel.SlotsEdited += _penBar.Refresh;
+        _toolWheel.SlotStand = _penBar.Cell;
         ToolUiChanged += _penBar.Refresh;
         // V3 K.9: with the dial off, the ring is centred in the VIEWPORT rather
         // than on the bar. The bar is docked against an edge, and a ring mounted
@@ -971,9 +985,6 @@ public sealed partial class MainWindow : Window
         foreach (var veto in new FrameworkElement[] { GalleryPanel, NotebookPanel })
             veto.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => _penBar?.Apply());
         _penBar.OwnedKeysChanged += t => { _dialTools = new HashSet<string>(t, StringComparer.Ordinal); ApplyToolbarVisibility(); };
-        // 11.22 item 4 on the other surface. The bar is a LIST, so its slot is
-        // the preset itself and a chosen brush retypes that pen in place.
-        _penBar.BrushPickerHook = BrushPickerForPen;
         // The rest of the top bar's marking commands become assignable slots.
         // What moved and what deliberately did not is argued in DialCommands.cs.
         // Wrapped: startup is the ONE place an exception costs the whole app -
@@ -1222,7 +1233,6 @@ public sealed partial class MainWindow : Window
             _chromeBars.Layout.RegisterDial(() => wheel.Disc);
             wheel.DiscChanged += () => _chromeBars?.Layout.Invalidate();
         }
-        _chromeBars.Layout.RegisterByAutomationId("penbar", CanvasArea, "PenBar");
         // Section 9.3 asks for the floating bars and any open pane to be pushed
         // aside while the COPIC wheel is up. The wheel reports itself as an
         // obstacle over the whole canvas and the existing solver does the rest.
@@ -7034,7 +7044,7 @@ public sealed partial class MainWindow : Window
         var dial = _toolWheel;
         win.ShowFor(new BrushesWindow.Target
         {
-            Label = $"dial slot {slot + 1}",
+            Label = ToolSurfaceService.Current == ToolSurface.Bar ? $"slot {slot + 1}" : $"dial slot {slot + 1}",
             Current = () => dial.SlotPen(slot),
             Pick = (_, preset) => { dial.SetSlotPen(slot, preset); SyncPenStrip(); },
             PickTool = (tag, style) =>
@@ -7044,30 +7054,6 @@ public sealed partial class MainWindow : Window
             },
             Clear = () => dial.ClearSlot(slot),
             More = () => dial.ShowSlotMenu(slot),
-        });
-        return true;
-    }
-
-    /// <summary>11.22 item 4 on the pen row. The bar is a LIST of pens, not a
-    /// ring of slots, so "the slot" is the preset in that cell: choosing a brush
-    /// RETYPES it and keeps its colour, size and pressure curve, which is what
-    /// makes the row a library of the user's own pens rather than a set of
-    /// fourteen fixed engines. No Tools row is offered, because a cell in a pen
-    /// list cannot hold Slice.</summary>
-    private bool BrushPickerForPen(PenPreset pen)
-    {
-        var win = EnsureBrushesWindow();
-        if (win == null) return false;
-        win.ShowFor(new BrushesWindow.Target
-        {
-            Label = string.IsNullOrWhiteSpace(pen.Name) ? "this pen" : $"\u201c{pen.Name}\u201d",
-            Current = () => pen,
-            Pick = (type, _) =>
-            {
-                pen.Pen = type;
-                ApplyPreset(pen);
-                ScheduleSave();
-            },
         });
         return true;
     }
