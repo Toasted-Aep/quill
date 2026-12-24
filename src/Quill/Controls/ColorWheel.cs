@@ -596,7 +596,7 @@ public sealed class ColorWheel : UserControl
     // Half the thickness of a channel arc, and the knob's radius - "slightly
     // wider than the arc" (item 6), so the knob reads as riding ON the track
     // rather than as a bead threaded through it.
-    private float _arcW, _arcKnob;
+    private float _arcW, _arcKnob, _arcSeat;
     // How far clockwise the whole arc ladder is rolled off _base. _base points
     // at the middle of the window, so on a corner-docked dial an arc centred on
     // it swings its anticlockwise end - and the value box hung outside that end
@@ -927,19 +927,14 @@ public sealed class ColorWheel : UserControl
     /// <summary>11.20 item 9: "the value boxes must be typeable - a real text
     /// field, not a readout."
     ///
-    /// <para>Styled to the box 11.15 item 6 describes and 11.16 measured - a
-    /// white rounded rect, a hairline border, dark centred text - which means
+    /// <para>Styled to the drawn box (<see cref="BoxLook"/>), which means
     /// overriding the TextBox template's own brushes rather than only the
     /// control's properties: the default template repaints background, border
     /// and foreground from theme resources on hover and on focus, so setting
-    /// Background alone leaves a box that changes colour when it is used. The
-    /// white is deliberate and settled: these sit ON a saturated arc, not on
-    /// paper, so they take their contrast from the arc.</para></summary>
+    /// Background alone leaves a box that changes colour when it is
+    /// used.</para></summary>
     private void BuildFields()
     {
-        var ground = new SolidColorBrush(Color.FromArgb(245, 253, 253, 252));
-        var edge = new SolidColorBrush(Color.FromArgb(70, 22, 23, 26));
-        var ink = new SolidColorBrush(Color.FromArgb(255, 24, 24, 26));
         for (int i = 0; i < 3; i++)
         {
             int idx = i;
@@ -952,21 +947,9 @@ public sealed class ColorWheel : UserControl
                 Padding = new Thickness(0),
                 MinWidth = 0,
                 MinHeight = 0,
-                Background = ground,
-                Foreground = ink,
-                BorderBrush = edge,
                 IsSpellCheckEnabled = false,
                 Visibility = Visibility.Collapsed,
             };
-            foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver",
-                                        "TextControlBackgroundFocused", "TextControlBackgroundDisabled" })
-                tb.Resources[key] = ground;
-            foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver",
-                                        "TextControlBorderBrushFocused", "TextControlBorderBrushDisabled" })
-                tb.Resources[key] = edge;
-            foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver",
-                                        "TextControlForegroundFocused" })
-                tb.Resources[key] = ink;
             // The focused template thickens the bottom edge into an accent
             // underline. 11.16's box has one hairline all the way round.
             tb.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(1);
@@ -987,6 +970,36 @@ public sealed class ColorWheel : UserControl
             };
             _field[i] = tb;
             _fields.Children.Add(tb);
+        }
+        DressFields();
+    }
+
+    private (Color Ground, Color Edge, Color Ink)? _boxNow;
+
+    /// <summary>The fields in the page's colours. Fresh brushes each time: a text box
+    /// does not repaint its words when a brush it already holds changes colour.</summary>
+    private void DressFields()
+    {
+        var look = BoxLook();
+        if (_boxNow == look) return;
+        _boxNow = look;
+        foreach (var tb in _field)
+        {
+            var ground = new SolidColorBrush(look.Ground);
+            var edge = new SolidColorBrush(look.Edge);
+            var ink = new SolidColorBrush(look.Ink);
+            foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver",
+                                        "TextControlBackgroundFocused", "TextControlBackgroundDisabled" })
+                tb.Resources[key] = ground;
+            foreach (var key in new[] { "TextControlBorderBrush", "TextControlBorderBrushPointerOver",
+                                        "TextControlBorderBrushFocused", "TextControlBorderBrushDisabled" })
+                tb.Resources[key] = edge;
+            foreach (var key in new[] { "TextControlForeground", "TextControlForegroundPointerOver",
+                                        "TextControlForegroundFocused" })
+                tb.Resources[key] = ink;
+            tb.Background = ground;
+            tb.BorderBrush = edge;
+            tb.Foreground = ink;
         }
     }
 
@@ -1016,6 +1029,7 @@ public sealed class ColorWheel : UserControl
     /// loop with the pass that invoked it.
     private void SyncFields()
     {
+        DressFields();
         for (int i = 0; i < 3; i++)
         {
             var tb = _field[i];
@@ -1028,8 +1042,8 @@ public sealed class ColorWheel : UserControl
             if (Math.Abs(tb.Width - w) > 0.01) tb.Width = w;
             if (Math.Abs(tb.Height - h) > 0.01) tb.Height = h;
             if (Math.Abs(tb.FontSize - _bubbleFmt.FontSize) > 0.01) tb.FontSize = _bubbleFmt.FontSize;
-            if (Math.Abs(tb.CornerRadius.TopLeft - h * 0.28) > 0.01)
-                tb.CornerRadius = new CornerRadius(h * 0.28);
+            if (Math.Abs(tb.CornerRadius.TopLeft - h * BoxCorner) > 0.01)
+                tb.CornerRadius = new CornerRadius(h * BoxCorner);
             var p = FieldCentre(i);
             double left = p.X - w * 0.5, top = p.Y - h * 0.5;
             if (Math.Abs(Canvas.GetLeft(tb) - left) > 0.01) Canvas.SetLeft(tb, left);
@@ -1287,9 +1301,13 @@ public sealed class ColorWheel : UserControl
         // the ultrawide's bottom corners and 0.7% of one gap at its top ones.
         FitLadder(w, h, bot, top);
         float lu = _ui * Elem;
-        _arcW = 9f * lu * _ladderEl;
-        _arcKnob = _arcW + 4.5f * lu * _ladderEl;
-        float pitch = _arcW * 2f + 72f * lu * _ladderGap;
+        // §76: the line is as thin as Concepts draws it (6 DIP across, a knob of 5.8)
+        // but it keeps the ROOM the thick one had, _arcSeat, so the fit above, the
+        // boxes' places and a finger's reach (OnPressed) are what they were.
+        _arcSeat = 9f * lu * _ladderEl;
+        _arcW = 3.9f * lu * _ladderEl;
+        _arcKnob = 7.4f * lu * _ladderEl;
+        float pitch = _arcSeat * 2f + 72f * lu * _ladderGap;
         float arc0 = _r1In + 40f * lu * _ladderGap;
         // 11.15 item 3 / 11.20 item 4 set the bubble's size; 17.20's element
         // scale is the only thing that moves it off that, and it moves the
@@ -1384,7 +1402,7 @@ public sealed class ColorWheel : UserControl
                     $"label={_labelFmt.FontSize:F2} bubble={_bubbleFmt.FontSize:F2} " +
                     $"arcs={_arcCount} arcR={_arcR[0]:F1},{_arcR[1]:F1} arcW={_arcW:F2} " +
                     $"ladEl={_ladderEl:F4} ladGap={_ladderGap:F4} " +
-                    $"knob={_arcKnob:F2} box={BoxW:F2}x{BoxH:F2} fieldR={(_arcR[1] + _arcW + 11f * _ui * Elem * _ladderGap + BoxH * 0.5f):F2} " +
+                    $"knob={_arcKnob:F2} box={BoxW:F2}x{BoxH:F2} fieldR={(_arcR[1] + _arcSeat + 11f * _ui * Elem * _ladderGap + BoxH * 0.5f):F2} " +
                     $"drop={44f * _ui * Elem:F1} puck={20f * _ui * Elem:F1} " +
                     $"surface={SurfaceScale:F2} elem={Elem:F3} codeInkTop={_codeInkTop:F2}");
             }
@@ -2028,7 +2046,7 @@ public sealed class ColorWheel : UserControl
             for (int k = 0; k <= steps; k++)
             {
                 float t = k / (float)steps;
-                ds.FillCircle(At(r, a0 + (a1 - a0) * t), _arcW + 1.4f, Fade(track, a));
+                ds.FillCircle(At(r, a0 + (a1 - a0) * t), _arcW + 0.6f, Fade(track, a));
             }
             for (int k = 0; k <= steps; k++)
             {
@@ -2039,12 +2057,11 @@ public sealed class ColorWheel : UserControl
             float v = ChannelValue(i);
             float va = a0 + (a1 - a0) * v;
             var knob = At(r, va);
-            // The knob carries the CURRENT COLOUR, not the channel's colour at
-            // this position - item 6 is explicit, and it is also what makes the
-            // three knobs agree with each other and with the puck.
-            ds.FillCircle(knob, _arcKnob, Fade(_color, a));
-            ds.DrawCircle(knob, _arcKnob, Fade(Color.FromArgb(255, 255, 255, 255), a), 2.6f);
-            ds.DrawCircle(knob, _arcKnob, Fade(Color.FromArgb(70, 0, 0, 0), a), 0.9f);
+            // §76: the knob is a bead of the line itself, in the line's colour at
+            // that place, with a thin dark edge. (It carried the current colour in a
+            // white ring; Concepts' does not.)
+            ds.FillCircle(knob, _arcKnob, Fade(ChannelColor(i, v), a));
+            ds.DrawCircle(knob, _arcKnob, Fade(Color.FromArgb(150, 0, 0, 0), a), 1.1f);
 
             // "A value box beside the knob, OUTSIDE the arc" - so radially out,
             // past the knob, at the knob's own bearing. Inside is where it used
@@ -2060,15 +2077,19 @@ public sealed class ColorWheel : UserControl
         ds.Transform = Matrix3x2.Identity;
     }
 
-    // 11.15 item 6: "a white rounded rect with a hairline border and dark
-    // text". Left white rather than themed on purpose - it is a readout badge
-    // on the reference, the one piece of this control the doc gives an explicit
-    // colour to, and it sits ON a saturated gradient arc rather than on the
-    // page, so it takes its contrast from the arc and not from the paper.
+    // §76: the box is the PAGE's own colour with a hairline and the page's ink, as in
+    // Concepts: near-black on a black page, white on a white one. (11.15 item 6 had it
+    // white on every page.)
+    private const float BoxCorner = 0.17f;
+    private static (Color Ground, Color Edge, Color Ink) BoxLook()
+    {
+        var look = DialRing.Ring(Services.PageTheme.PageGround);
+        return (look.Face, look.Hub, look.Ink);
+    }
     /// 17.20: the box is an ELEMENT - it carries a number the user reads and a
     /// field they type into - so it takes the element scale, not the gap scale,
     /// and at every dock with room to spare that scale is exactly 1.
-    private float BoxW => 62f * _ui * Elem * _ladderEl;
+    private float BoxW => 48f * _ui * Elem * _ladderEl;
     private float BoxH => 30f * _ui * Elem * _ladderEl;
 
     /// The centre of one channel's value box, in this control's coordinates:
@@ -2078,16 +2099,17 @@ public sealed class ColorWheel : UserControl
         float r = _arcR[_chArc[i]];
         float va = _chA0[i] + (_chA1[i] - _chA0[i]) * ChannelValue(i);
         // The 11 is air between the arc and the box, so it goes with the gaps.
-        return At(r + _arcW + 11f * _ui * Elem * _ladderGap + BoxH * 0.5f, va);
+        return At(r + _arcSeat + 11f * _ui * Elem * _ladderGap + BoxH * 0.5f, va);
     }
 
     private void ValueBox(CanvasDrawingSession ds, Vector2 p, string text, float a)
     {
         var rect = new Rect(p.X - BoxW * 0.5, p.Y - BoxH * 0.5, BoxW, BoxH);
-        float rad = BoxH * 0.28f;
-        ds.FillRoundedRectangle(rect, rad, rad, Fade(Color.FromArgb(245, 253, 253, 252), a));
-        ds.DrawRoundedRectangle(rect, rad, rad, Fade(Color.FromArgb(70, 22, 23, 26), a), 1f);
-        ds.DrawText(text, rect, Fade(Color.FromArgb(255, 24, 24, 26), a), _bubbleFmt);
+        float rad = BoxH * BoxCorner;
+        var (ground, edge, ink) = BoxLook();
+        ds.FillRoundedRectangle(rect, rad, rad, Fade(ground, a));
+        ds.DrawRoundedRectangle(rect, rad, rad, Fade(edge, a), 1f);
+        ds.DrawText(text, rect, Fade(ink, a), _bubbleFmt);
     }
 
     private void DrawRecents(CanvasDrawingSession ds, float a)
@@ -2151,15 +2173,10 @@ public sealed class ColorWheel : UserControl
             var rect = new Rect(p.X - sz.X * 0.5, p.Y - sz.Y * 0.5, sz.X, sz.Y);
             if (on)
             {
-                // Themed rather than the capture's literal #ECEAE4: 11.19 took
-                // the dark scrim this was authored against away, so a fixed
-                // light chip would vanish into a light page. Surface is the
-                // section 0 derivation of "a neutral plate over this paper",
-                // and it keeps the capture's RELATION - filled ground, ink at
-                // full contrast - on every page the theme can produce.
-                ds.FillRoundedRectangle(rect, 6, 6, Fade(Services.PageTheme.WithAlpha(
-                    Services.PageTheme.Surface, 242), a));
-                ds.DrawText(names[i], rect, Fade(Services.PageTheme.OnSurface, a), _labelFmt);
+                // §76: the chip is the dial's own centre colour, as in Concepts.
+                var look = DialRing.Ring(Services.PageTheme.PageGround);
+                ds.FillRoundedRectangle(rect, 4, 4, Fade(look.Hub, a));
+                ds.DrawText(names[i], rect, Fade(look.HubInk, a), _labelFmt);
             }
             else
             {
@@ -2398,7 +2415,7 @@ public sealed class ColorWheel : UserControl
                 // angular gate is what separates them and it is the channel's
                 // own segment, not a span shared across the face. The radial
                 // gate is the arc's thickness plus a thumb's worth.
-                if (Math.Abs(r - _arcR[_chArc[i]]) >= _arcW + 13f) continue;
+                if (Math.Abs(r - _arcR[_chArc[i]]) >= _arcSeat + 13f) continue;
                 float t = SegT(i, a);
                 if (t < -0.05f || t > 1.05f) continue;
                 _dragArc = i;

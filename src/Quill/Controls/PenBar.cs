@@ -1027,10 +1027,10 @@ public sealed class PenBar
             Prop.Size => new ValuePopover.Spec
             {
                 Name = Loc.T("Wheel.Set.Size"),
-                ToolName = ToolName(),
+                Glyph = Icons.Size,
                 Get = () => Value(Prop.Size),
                 Set = t => ApplySetting(Prop.Size, t),
-                Format = t => eraser ? $"{t * 80:0}" : $"{1 + t * 23:0.#}",
+                Format = t => eraser ? $"{t * 80:0} px" : $"{1 + t * 23:0.#} px",
                 Presets = eraser
                     ? new[] { 0.10, 0.25, 0.50, 1.00 }
                     : new[] { Norm01(1, 1, 24), Norm01(3, 1, 24), Norm01(8, 1, 24), Norm01(16, 1, 24) },
@@ -1045,19 +1045,14 @@ public sealed class PenBar
         ValuePopover.Spec Percent(string name, Prop pr) => new()
         {
             Name = name,
-            ToolName = ToolName(),
+            Glyph = pr == Prop.Opacity ? Icons.Opacity : Icons.Smoothness,
+            GlyphStroked = pr == Prop.Smooth,
             Get = () => Value(pr),
             Set = t => ApplySetting(pr, t),
             Format = t => $"{t * 100:0}%",
             Presets = new[] { 0.0, 0.5, 0.7, 1.0 },
             Step = 0.05,
         };
-    }
-
-    private string ToolName()
-    {
-        if (_h.ToolTag() == "Pen" && ActivePen() is { } p && !string.IsNullOrWhiteSpace(p.Name)) return p.Name;
-        return Loc.T("Wheel.Tool." + _h.ToolTag());
     }
 
     private void ShowColourPicker()

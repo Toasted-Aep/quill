@@ -69,6 +69,12 @@ public static class Icons
         "M8.6 3.6 L1.8 9.6 L8.6 15.6 V11.4 H13.8 A4.2 4.2 0 1 1 13.8 19.8 H8.6 V22.4 H13.8 " +
         "A6.8 6.8 0 1 0 13.8 8.8 H8.6 Z";
 
+    /// <summary>§76: undo on the dial, the drawing the owner approved on 2 Nov
+    /// (undo-A): a head and a shaft that bends back under itself. A STROKE on the 24
+    /// grid, 2 wide with round ends. Redo is its mirror.</summary>
+    public const string UndoBent =
+        "M9 13.5 L4.5 9 L9 4.5 M5.5 9 H14 C17.3 9 20 11.7 20 15 C20 18.3 17.3 21 14 21 H10";
+
     /// <summary>Undo, redesigned - reference 11.2 item 14, head re-authored
     /// for 16.6.
     ///

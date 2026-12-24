@@ -40,8 +40,7 @@ internal static class GridArt
     public static Color InkFor(GridSpec s, Color ground)
     {
         bool dark = ColorUtil.IsDark(ground);
-        Color ink = dark ? Color.FromArgb(70, 255, 255, 255)
-                         : Color.FromArgb(46, 0, 0, 0);
+        Color ink = AutoInk(dark, s.Kind == GridKind.Dot);
 
         if (s.IsPerspective) ink = Cool(ink, dark);
 
@@ -56,6 +55,19 @@ internal static class GridArt
         double o = Math.Clamp(s.Opacity, 0, 1);
         return Color.FromArgb((byte)Math.Round(ink.A * o), ink.R, ink.G, ink.B);
     }
+
+    /// <summary>The automatic grid ink, and the ONE place it is written:
+    /// <c>InkSurface.DrawGrid</c> asks for it too. §76: lines as soft as Concepts
+    /// draws them, 41 on a black page and a pale blue-grey (224, 228, 231) on a white
+    /// one (they were 74 and 205). Dots keep the ink they had: a dot is a far smaller
+    /// mark than a line and would be lost at the line's strength.</summary>
+    public static Color AutoInk(bool dark, bool dots) =>
+        dots ? (dark ? Color.FromArgb(70, 255, 255, 255) : Color.FromArgb(46, 0, 0, 0))
+             : (dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(46, 83, 105, 122));
+
+    /// <summary>§76: an isometric or triangle grid's straight lines are half as strong
+    /// as its two diagonal families, as in Concepts.</summary>
+    public const double StraightShare = 0.5;
 
     /// <summary>The cool bias of §12.5. Applied to the CONTRAST ink rather than
     /// to a named slate, so a brown page's guides stay a cool brown and a blue
@@ -192,6 +204,8 @@ internal static class GridArt
 
                     var tl = Vector2.Zero;
                     var br = new Vector2(w, h);
+                    // The first family is the straight one (GridLattice.Families).
+                    var lineInk = Fade(ink, StraightShare);
                     foreach (var fam in GridLattice.Families(s.Kind, s.Angle, step, portrait))
                     {
                         // An 86 DIP thumbnail can be handed a family finer than
@@ -199,7 +213,8 @@ internal static class GridArt
                         // way, and the loop is what has to be protected.
                         var f = fam.Perp < 1.5f ? fam with { Perp = 1.5f } : fam;
                         foreach (var ln in GridLattice.Lines(f, tl, br))
-                            ds.DrawLine(ln.A, ln.B, ink, lw);
+                            ds.DrawLine(ln.A, ln.B, lineInk, lw);
+                        lineInk = ink;
                     }
                 }
                 break;
