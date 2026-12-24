@@ -6,170 +6,202 @@ using Windows.UI;
 namespace Quill.Controls;
 
 /// <summary>
-/// DIAL REVAMP, STAGE 1 FIX ROUND (CONCEPTS-REF 60.19; owner answer 2026-11-02, "Real
-/// mark, drawn by the pen"; his template 2026-11-03, concepts-charcoal-dial.png): THE
-/// PEN PREVIEWS - the pure half, with no WinUI and no Win2D in it, so that
-/// <c>tools/DialProof</c> can link this file and measure the very strokes and the very
+/// THE PEN PICTURES of the dial and the pen bar - the pure half, with no WinUI and no Win2D in
+/// it, so that <c>tools/DialProof</c> can link this file and measure the very strokes, pixels and
 /// cache <see cref="ToolWheel"/> uses.
 ///
-/// <para><b>What a slot shows.</b> Each pen's slot shows a short mark RENDERED BY THAT
-/// PEN'S OWN BRUSH ENGINE (<c>InkSurface.RenderStrokeTo</c>, the call the Brushes window
-/// makes for its previews): its <see cref="PenType"/>, size, opacity, pressure response
-/// and colour go into a synthetic <see cref="PenStroke"/> and the engine draws it, so the
-/// previews follow the pen overhaul (TODO Wave 13) by themselves and nothing here is a
-/// drawing of a pen. A TEXTURED pen (<see cref="IsDab"/>) shows one DAB - a short loop the
-/// brush's own grain fills into a blob - and every other pen a short SCRIBBLE, the shapes of
-/// the owner's template. This file only decides the stroke; it never draws.</para>
+/// <para><b>What a slot shows</b> (CONCEPTS-REF 76.3; owner 2026-12-25: "fix the pen previews in
+/// the dial, make them look like concepts' (I want the pen pattern/style visible)"). Each pen has
+/// ONE mark, always the same size, rendered by the pen's own engine
+/// (<c>InkSurface.RenderStrokeTo</c>): a patch rubbed in for the textured pens, so that their
+/// grain, edge, spatter or pattern is seen, a scribble for the pens that write, a curve for the
+/// ones whose nib or dashes show along it, a broad pass for the markers. The marks are Quill's own
+/// gestures in Quill's own ink; nothing is drawn by hand and nothing comes from Concepts.</para>
 ///
-/// <para><b>Size.</b> The mark is size-proportional: its width follows the width the engine
-/// would really lay down for that pen (asked of the engine through the
-/// <c>maxWidth</c> delegate - <c>InkSurface.MaxStrokeWidth</c>, which is the engine's own
-/// SegmentWidth), through <see cref="Soft"/>: the same as the engine's width while that is small,
-/// leaning smoothly toward a cap (the largest pen still fits the 23 DIP mark box with a margin) and
-/// never above it, so two sizes are always two different sizes (a hard cap would draw every pen
-/// from 5 up as the same blob) - and never under <see cref="MinWidth"/> (the smallest pen is still
-/// seen). The stroke is scaled as a whole, never clipped.</para>
+/// <para><b>What it no longer shows.</b> Until then the mark followed the pen's size, so a fine
+/// textured pen was a speck (60.19). The size is the number beside the mark. Sensitivity and the
+/// pressure curve are left out as well: the mark says which pen it is, not how it is set.</para>
 ///
-/// <para><b>Colour.</b> An unselected pen is drawn in its exact colour (white ink on a white
-/// page is invisible, on purpose; no outline). The SELECTED pen's slice is that colour, so
-/// its mark is the same stroke recoloured to black or white (<c>DialRing.PreviewInk</c>) at
-/// full opacity: the engines only ever change the alpha of a stroke's colour, so the rendered
-/// shape and texture stay the pen's own.</para>
+/// <para><b>Colour.</b> An unselected pen is drawn in its exact colour. The SELECTED pen's slice is
+/// that colour, so its mark is the same stroke in black or white
+/// (<c>DialRing.PreviewInk</c>).</para>
 ///
-/// <para><b>Cache.</b> <see cref="Cache{T}"/> keeps one baked bitmap per <see cref="Key"/>
-/// (every input of the drawing, including the pixel size, so a different DPI or dial size is a
-/// different key). An edit to the pen changes the key, so a stale bitmap can never be returned;
-/// a repaint that changes nothing is a dictionary lookup and draws nothing.</para>
+/// <para><b>Finish.</b> A pen that lays thin ink (a watercolour, a highlighter) is lifted towards
+/// full strength so that it is seen at this size, by <see cref="MaxGain"/> at most, and the pen's
+/// own opacity then fades it, never under <see cref="MinOpacity"/>. A pen that all but matches the
+/// page gets its faint edge here (<c>DialRing.PreviewEdge</c>).</para>
+///
+/// <para><b>Cache.</b> <see cref="Cache{T}"/> keeps one baked bitmap per <see cref="Key"/>. A
+/// repaint that changes nothing is a dictionary lookup and draws nothing.</para>
 /// </summary>
 public static class DialPenPreview
 {
-    /// <summary>The mark box, in DIP. Pinned equal to <c>ToolWheel.MarkBox</c> by DialProof.</summary>
-    public const double Box = 23;
+    /// <summary>The picture's side, in DIP: from the ring's colour band to the digits, as in Concepts.</summary>
+    public const double Box = 26;
 
-    /// <summary>The thinnest a mark is ever drawn, in DIP: a 1 px pen is still a visible line.</summary>
-    public const double MinWidth = 1.2;
+    public enum Gesture { Patch, Dab, Scribble, Curve, Sweep, Pass }
 
-    /// <summary>The widest a DAB is drawn, in DIP. A dab is a loop whose blob is about 1.36 times
-    /// the drawn width, so a capped dab is 20.4 DIP across in the 23 DIP box.</summary>
-    public const double DabCap = 15.0;
+    /// <summary>One pen's mark: the gesture and how wide the engine lays it down, in DIP.</summary>
+    public readonly record struct Mark(Gesture Gesture, double Width);
 
-    /// <summary>The widest a SCRIBBLE is drawn, in DIP. The scribble's own extent shrinks as it
-    /// widens (see <see cref="Build"/>), so the widest one still lies inside the box.</summary>
-    public const double ScribbleCap = 12.0;
-
-    /// <summary>Pens that show a dab: the textured ones. The owner's 2026-11-05 ruling names the
-    /// textured pens (Charcoal, Pencil, Crayon, Chalk, Watercolor, Airbrush, Brush) against the line
-    /// pens (Monoline, Highlighter, Standard stay crisp lines); of today's fifteen types the textured
-    /// ones are Pencil, Crayon, Watercolor and Brush, and Oil, whose real mark is a paint blob. The
-    /// rest show a scribble.</summary>
-    public static bool IsDab(PenType t) =>
-        t is PenType.Pencil or PenType.Crayon or PenType.Watercolor or PenType.Brush or PenType.Oil
-          or PenType.Charcoal or PenType.Airbrush
-          or PenType.Pencil1 or PenType.Pencil2 or PenType.GraphiteStick or PenType.Chalk or PenType.OilPastel
-          or PenType.DryBrush or PenType.Spatter or PenType.Hatch or PenType.Halftone;
+    public static Mark MarkOf(PenType t) => t switch
+    {
+        PenType.Standard => new(Gesture.Scribble, 2.6),
+        PenType.Monoline => new(Gesture.Curve, 2.4),
+        PenType.Rollerball => new(Gesture.Scribble, 1.9),
+        PenType.Gel => new(Gesture.Scribble, 3.2),
+        PenType.Ballpoint => new(Gesture.Scribble, 2.1),
+        PenType.FeltTip => new(Gesture.Scribble, 3.8),
+        PenType.Fountain => new(Gesture.Curve, 3.8),
+        PenType.Calligraphy => new(Gesture.Curve, 5.0),
+        PenType.SpeedPen => new(Gesture.Sweep, 4.0),
+        PenType.FlowPen => new(Gesture.Sweep, 6.0),
+        PenType.DipPen => new(Gesture.Scribble, 3.4),
+        PenType.Dotted => new(Gesture.Curve, 2.6),
+        PenType.Dashed => new(Gesture.Curve, 2.2),
+        PenType.Marker => new(Gesture.Sweep, 7.0),
+        PenType.Highlighter => new(Gesture.Pass, 10.0),
+        PenType.Marker1 => new(Gesture.Pass, 9.0),
+        PenType.Marker2 => new(Gesture.Sweep, 9.0),
+        PenType.Marker3 => new(Gesture.Pass, 8.0),
+        PenType.Brush => new(Gesture.Pass, 8.0),
+        PenType.DryBrush => new(Gesture.Pass, 12.0),
+        PenType.Airbrush => new(Gesture.Dab, 15.0),
+        _ => new(Gesture.Patch, 8.0),
+    };
 
     private static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
-    /// <summary>The width a mark is drawn at for an engine width of <paramref name="w"/>: <c>w</c> itself while it
-    /// is small, bending smoothly to <paramref name="cap"/> (<c>cap (1 - e^(-w / cap))</c>, strictly increasing,
-    /// never above the cap) and held at <see cref="MinWidth"/> at the bottom.</summary>
-    public static double Soft(double w, double cap) => Math.Max(MinWidth, cap * (1 - Math.Exp(-Math.Max(0, w) / cap)));
-
-    /// <summary>The synthetic stroke for <paramref name="pen"/> drawn in <paramref name="ink"/>:
-    /// the pen's PenType, size, sensitivity, pressure response and (unless <paramref name="full"/>)
-    /// opacity, laid out as a dab or a scribble in the <see cref="Box"/> and sized from the width
-    /// <paramref name="maxWidth"/> says the engine will lay down.</summary>
-    /// <param name="full">True for the selected slot's recoloured mark: drawn at full opacity so the
-    /// black-or-white ink holds its 4.5:1 against the pen-coloured slice.</param>
-    public static PenStroke Build(PenPreset pen, Color ink, bool full, Func<PenStroke, float> maxWidth)
+    /// <summary>The synthetic stroke of <paramref name="pen"/> in <paramref name="ink"/>, laid out in the
+    /// <see cref="Box"/>. <paramref name="maxWidth"/> is the engine's own answer to how wide it draws.</summary>
+    public static PenStroke Build(PenPreset pen, Color ink, Func<PenStroke, float> maxWidth)
     {
-        bool dab = IsDab(pen.Pen);
-        double cap = dab ? DabCap : ScribbleCap;
-        float size = Math.Max(0.1f, pen.Size);
-
-        PenStroke Lay(float sz, double width)
+        var (gesture, width) = MarkOf(pen.Pen);
+        int rv = PenRenderVersion.LatestRv(pen.Pen);
+        PenStroke Lay(float size)
         {
-            int rv = PenRenderVersion.LatestRv(pen.Pen);
             var s = new PenStroke
             {
-                Pen = pen.Pen,
-                Color = Hex(ink),
-                Size = sz,
-                Sens = pen.Sens,
-                Opacity = full || pen.Opacity >= 0.999f ? (float?)null : pen.Opacity,
-                PressureCurve = pen.PressureResponse?.ToLegacyPoints()
-                                ?? (pen.PressureCurve != null ? new List<float>(pen.PressureCurve) : null),
-                Rv = rv,
-                Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
+                Pen = pen.Pen, Color = Hex(ink), Size = size, Sens = 1f,
+                Rv = rv, Seed = rv > 0 ? PenRenderVersion.PreviewSeed : 0,
             };
-            double c = Box / 2;
-            if (dab)
-            {
-                // A short closed loop: the pen's own width fills it into one blob. The radius is a fraction
-                // of the width, so no hole opens in the middle at any size.
-                double rho = Math.Max(0.4, 0.18 * width);
-                const int N = 16;
-                for (int i = 0; i <= N; i++)
-                {
-                    double th = i / (double)N * Math.PI * 2;
-                    s.Points.Add(new StrokePoint((float)(c + rho * Math.Cos(th)), (float)(c + rho * Math.Sin(th)), 0.75f));
-                }
-            }
-            else
-            {
-                // A short scribble, lower left to upper right with one and a half waves, pressure swelling in the
-                // middle: enough for a chisel nib to show its angle and a tapering one both its ends. It shortens
-                // and flattens as the pen widens, so the widest one still fits.
-                double a = Math.Clamp(8.0 - width * 0.35, 3.0, 8.0);
-                double b = Math.Clamp(2.6 - width * 0.10, 0.8, 2.6);
-                const int N = 40;
-                for (int i = 0; i <= N; i++)
-                {
-                    double t = i / (double)N;
-                    double along = (t * 2 - 1) * a;
-                    double wave = b * Math.Sin(t * Math.PI * 3);
-                    double x = c + along + wave * 0.7071, y = c - along + wave * 0.7071;
-                    float p = 0.2f + 0.8f * (float)Math.Sin(t * Math.PI);
-                    s.Points.Add(new StrokePoint((float)x, (float)y, p));
-                }
-            }
+            Trace(gesture, width, (x, y, p) => s.Points.Add(new StrokePoint((float)x, (float)y, (float)p)));
             return s;
         }
-
-        // Pass 1: ask the engine how wide this pen draws at its own size on a probe laid out at a middling width.
-        var probe = Lay(size, Math.Min(cap, 4.0));
-        double w0 = Math.Max(0.01, maxWidth(probe));
-        double target = Soft(w0, cap);
-        size *= (float)(target / w0);
-
-        // Pass 2: lay the real stroke out at the width just decided and measure THAT (a nib pen takes its width
-        // from direction, and the layout moved); one correction settles it on the target.
-        var stroke = Lay(size, target);
-        double w1 = Math.Max(0.01, maxWidth(stroke));
-        if (Math.Abs(w1 - target) > 0.03 * target)
+        float size = (float)width;
+        var stroke = Lay(size);
+        // A nib takes its width from direction and pressure, so ask the engine and correct.
+        for (int i = 0; i < 3; i++)
         {
-            size *= (float)(target / w1);
-            stroke = Lay(size, target);
+            float w = Math.Max(0.01f, maxWidth(stroke));
+            if (Math.Abs(w - width) <= 0.02 * width) break;
+            size *= (float)(width / w);
+            stroke = Lay(size);
         }
         return stroke;
     }
 
-    /// <summary>EVERY input of a drawn preview. Two previews with the same key are the same picture;
-    /// anything the pen's edit can change is in it.</summary>
-    public readonly record struct Key(PenType Pen, int SizeBits, int OpacityBits, int SensBits, int CurveHash,
-                                      uint InkArgb, int Px, bool Full, int Rv = 0, uint EdgeArgb = 0);
+    /// <summary>The path of a gesture for a pen <paramref name="w"/> wide: it keeps the ink inside the box.</summary>
+    private static void Trace(Gesture g, double w, Action<double, double, double> to)
+    {
+        double c = Box / 2;
+        switch (g)
+        {
+            case Gesture.Patch:         // rubbed round twice, the second time closing the middle
+                for (int i = 0; i <= 40; i++)
+                {
+                    double t = i / 40.0, a = t * Math.PI * 4, k = t < 0.5 ? 1 : 1 - (t - 0.5) * 1.6;
+                    to(c + (10.5 - w / 2) * k * Math.Cos(a), c + (12 - w / 2) * k * Math.Sin(a), 0.8);
+                }
+                break;
+            case Gesture.Dab:           // one touch: a loop so small that its middle fills
+                for (int i = 0; i <= 16; i++)
+                {
+                    double a = i / 16.0 * Math.PI * 2;
+                    to(c + 0.18 * w * Math.Cos(a), c + 0.22 * w * Math.Sin(a), 0.8);
+                }
+                break;
+            case Gesture.Scribble:      // two waves, the second lower, pressing in the middle
+                for (int i = 0; i <= 60; i++)
+                {
+                    double t = i / 60.0, h = 10.5 - w / 2, x = 11 - w / 2;
+                    to(c - x + 2 * x * t + 1.4 * Math.Sin(t * Math.PI * 5),
+                       c - h * 0.35 * (t * 2 - 1) - h * 0.75 * Math.Sin(t * Math.PI * 4 - 0.5) * (1 - 0.35 * t),
+                       0.2 + 0.8 * Math.Sin(Math.PI * Math.Pow(t, 0.8)));
+                }
+                break;
+            case Gesture.Curve:         // an S: a nib shows its thick and thin, dots and dashes their row
+                for (int i = 0; i <= 60; i++)
+                {
+                    double t = i / 60.0;
+                    to(c - (9 - w / 2) * Math.Sin((t * 2 - 1) * Math.PI * 0.95), c + (11.5 - w / 2) * (1 - 2 * t), 0.8);
+                }
+                break;
+            case Gesture.Sweep:         // one swing with a swell, for a pen that changes its width
+                for (int i = 0; i <= 60; i++)
+                {
+                    double t = i / 60.0, r = 11 - w / 2;
+                    to(c + r * (2 * t - 1), c + r - 2 * r * (t + 0.2 * Math.Sin(t * Math.PI * 2)), Math.Sin(Math.PI * Math.Min(1, 0.12 + t * 0.8)));
+                }
+                break;
+            default:                    // one broad pass, lower left to upper right
+                for (int i = 0; i <= 30; i++)
+                {
+                    double t = i / 30.0, r = 11.5 - w / 2;
+                    to(c + r * 0.75 * (2 * t - 1), c + r * (1 - 2 * t), 0.8);
+                }
+                break;
+        }
+    }
 
+    /// <summary>The most a mark's ink is lifted, and the least a pen's own opacity fades it to.</summary>
+    public const double MaxGain = 1.8, MinOpacity = 0.4;
+
+    /// <summary>Finishes a drawn mark in place: <paramref name="bgra"/> is premultiplied,
+    /// <paramref name="px"/> square. Thin ink is lifted, the pen's opacity fades it, and
+    /// <paramref name="edge"/>, when it is not transparent, is drawn round the mark's own shape.</summary>
+    public static void Finish(byte[] bgra, int px, double opacity, Color edge)
+    {
+        int top = 0;
+        for (int i = 3; i < bgra.Length; i += 4) top = Math.Max(top, bgra[i]);
+        if (top == 0) return;
+        double k = Math.Min(MaxGain, 255.0 / top) * Math.Clamp(opacity, MinOpacity, 1);
+        if (Math.Abs(k - 1) > 0.004)
+            for (int i = 0; i < bgra.Length; i++) bgra[i] = (byte)Math.Min(255, Math.Round(bgra[i] * k));
+        if (edge.A == 0) return;
+
+        int reach = Math.Max(1, (int)Math.Round(px / Box * 0.6));
+        var shape = new byte[px * px];
+        for (int i = 0; i < shape.Length; i++) shape[i] = bgra[i * 4 + 3];
+        for (int y = 0; y < px; y++)
+            for (int x = 0; x < px; x++)
+            {
+                int near = 0, at = (y * px + x) * 4;
+                for (int dy = -reach; dy <= reach; dy++)
+                    for (int dx = -reach; dx <= reach; dx++)
+                    {
+                        int xx = x + dx, yy = y + dy;
+                        if (xx < 0 || yy < 0 || xx >= px || yy >= px || dx * dx + dy * dy > reach * reach + 1) continue;
+                        near = Math.Max(near, shape[yy * px + xx]);
+                    }
+                double a = edge.A / 255.0 * near / 255.0 * (1 - shape[y * px + x] / 255.0);
+                if (a <= 0) continue;
+                bgra[at] = (byte)Math.Min(255, bgra[at] + edge.B * a);
+                bgra[at + 1] = (byte)Math.Min(255, bgra[at + 1] + edge.G * a);
+                bgra[at + 2] = (byte)Math.Min(255, bgra[at + 2] + edge.R * a);
+                bgra[at + 3] = (byte)Math.Min(255, bgra[at + 3] + 255 * a);
+            }
+    }
+
+    /// <summary>EVERY input of a drawn picture. Two with the same key are the same picture.</summary>
+    public readonly record struct Key(PenType Pen, int OpacityBits, uint InkArgb, int Px, int Rv, uint EdgeArgb);
+
+    /// <param name="full">True for the selected slot's mark, which stands at full strength.</param>
     public static Key KeyOf(PenPreset pen, Color ink, bool full, int px, Color edge = default)
     {
-        int curve = 17;
-        if (pen.PressureResponse != null)
-            foreach (var f in pen.PressureResponse.ToLegacyPoints()) curve = curve * 31 + BitConverter.SingleToInt32Bits(f);
-        else if (pen.PressureCurve != null)
-            foreach (var f in pen.PressureCurve) curve = curve * 31 + BitConverter.SingleToInt32Bits(f);
         static uint Argb(Color c) => ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
-        uint argb = Argb(ink);
-        return new Key(pen.Pen, BitConverter.SingleToInt32Bits(pen.Size), BitConverter.SingleToInt32Bits(full ? 1f : pen.Opacity),
-                       BitConverter.SingleToInt32Bits(pen.Sens), curve, argb, px, full, PenRenderVersion.LatestRv(pen.Pen), Argb(edge));
+        return new Key(pen.Pen, BitConverter.SingleToInt32Bits(full ? 1f : pen.Opacity), Argb(ink), px,
+                       PenRenderVersion.LatestRv(pen.Pen), Argb(edge));
     }
 
     /// <summary>The baked bitmaps, one per <see cref="Key"/>, the oldest dropped past

@@ -987,9 +987,9 @@ try
         }
 
         // TODO 13.2 Preview engine check: DialPenPreview builds real dab strokes (Rv=1, PreviewSeed) for Pencil, Charcoal, and Airbrush
-        var pPencil = DialPenPreview.Build(new PenPreset { Pen = PenType.Pencil, Size = 6f, Sens = 1f }, Color.FromArgb(255, 30, 30, 30), false, PenRenderVersion.MaxStampWidth);
-        var pChar = DialPenPreview.Build(new PenPreset { Pen = PenType.Charcoal, Size = 8f, Sens = 1f }, Color.FromArgb(255, 30, 30, 30), false, PenRenderVersion.MaxStampWidth);
-        var pAir = DialPenPreview.Build(new PenPreset { Pen = PenType.Airbrush, Size = 14f, Sens = 1f }, Color.FromArgb(255, 59, 110, 165), false, PenRenderVersion.MaxStampWidth);
+        var pPencil = DialPenPreview.Build(new PenPreset { Pen = PenType.Pencil, Size = 6f, Sens = 1f }, Color.FromArgb(255, 30, 30, 30), PenRenderVersion.MaxStampWidth);
+        var pChar = DialPenPreview.Build(new PenPreset { Pen = PenType.Charcoal, Size = 8f, Sens = 1f }, Color.FromArgb(255, 30, 30, 30), PenRenderVersion.MaxStampWidth);
+        var pAir = DialPenPreview.Build(new PenPreset { Pen = PenType.Airbrush, Size = 14f, Sens = 1f }, Color.FromArgb(255, 59, 110, 165), PenRenderVersion.MaxStampWidth);
 
         byte[] RenderPreviewDab(PenStroke dab)
         {

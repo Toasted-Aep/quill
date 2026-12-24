@@ -19999,7 +19999,7 @@ Where this section and an older one differ, this section holds. The numbers were
 
 Kept: eight slots with undo and redo in the ring (25 Nov), the recent colours and the star in the colour wheel, holding a slot for the Brushes window, dragging the dial, and all hit sizes. Every contrast floor of 60 still holds on all nine papers (`DialProof`), with two gates set to what the new greys give: 3.5 L* for a separator on pure blue, 39.0 L* for a section's depth.
 
-The faint edge is the one place where the dial leaves Concepts: there a white pen on a white page vanishes from the dial, as it did in Quill since 1 November. The owner was told on 2026-12-25 that black pens nearly disappear on a dark page and that this would be fixed first, and answered *"Put the new look in"*. Only a pen within 20 L* of the page takes the edge, its colour stays exact, and `DialRing.EdgeOn` turns it off.
+The faint edge is the one place where the dial leaves Concepts: there a white pen on a white page vanishes from the dial, as it did in Quill since 1 November. The owner was told on 2026-12-25 that black pens nearly disappear on a dark page and that this would be fixed first, and answered *"Put the new look in"*. Only a pen within 20 L* of the page takes the edge (on a light page not a colourful one, such as yellow), its colour stays exact, and `DialRing.EdgeOn` turns it off.
 
 The slider card is cut to the disc's edge by geometry and not by a cover, so the centre stays pressable under it. It fades (130 ms in, 100 ms out) and stands still with reduced motion.
 
@@ -20029,6 +20029,25 @@ Where Concepts and Quill have different needs:
 Found on the way and put right: a press on the old bar's empty part did not move the window (the message it sent ends at once; measured with real mouse input), menu rows built by `ChromeUi.MenuItem` never showed their marks, and searching from the keyboard in full screen had nothing to open from.
 
 `MenuMarkProof` holds the reviewed list of menus.
+
+### 76.3 The pen pictures
+
+Owner, 2026-12-25 01:25: *"next fix the pen previews in the dial, make them look like concepts' (I want the pen pattern/style visible)"*.
+
+Concepts shows each brush by one mark, always the same size, about 24 DIP across, from the colour band to the digits. Quill now does the same with its own marks: `DialPenPreview.MarkOf` gives each of the 34 pens a gesture and a width, and the pen's own engine draws it.
+
+| Gesture | Pens |
+|---|---|
+| A patch rubbed in, 21 x 24 DIP | Pencil, Pencil 1 and 2, Crayon, Watercolor, Oil, Charcoal, Graphite Stick, Chalk, Oil Pastel, Spatter, Hatch, Halftone |
+| One touch | Airbrush |
+| A scribble | Standard, Rollerball, Gel, Ballpoint, Felt Tip, Dip Pen |
+| An S curve | Fountain, Calligraphy, Monoline, Dotted, Dashed |
+| A swing with a swell | Speed Pen, Flow Pen, Marker, Marker 2 |
+| One broad pass | Highlighter, Marker 1 and 3, Brush, Dry Brush |
+
+Replaced: the mark no longer follows the pen's size, sensitivity or pressure curve (60.19). A fine textured pen used to be a speck, and the size stands beside the mark as a number. The pen's opacity still fades the mark, to no less than 40%, and a pen that lays thin ink is lifted by 1.8 at most, so a watercolour is seen at this size. The chosen pen's mark is black or white, as before.
+
+The pen bar uses the same pictures. A picture is drawn once and kept: all 34 take 68 ms together on this laptop, the slowest 3.7 ms, and changing a pen's size now draws nothing again. `DialProof` holds the sizes, the finish and the cache.
 
 ## 77 Record on a page with a recording continues it - 2026-12-25 (branch `duet/record-continue`, TODO 12.22)
 

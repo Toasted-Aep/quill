@@ -408,13 +408,13 @@ static PenStroke BuildPreviewOf(PenPreset pen, Color ink, bool selected)
 #if NEGATIVE_PENDISTINCT
     pen = new PenPreset { Name = pen.Name, Pen = PenType.Monoline, Color = pen.Color, Size = pen.Size, Opacity = pen.Opacity, Sens = pen.Sens, PressureResponse = pen.PressureResponse };
 #elif NEGATIVE_PENSIZE
-    pen = new PenPreset { Name = pen.Name, Pen = pen.Pen, Color = pen.Color, Size = 4f, Opacity = pen.Opacity, Sens = pen.Sens, PressureResponse = pen.PressureResponse };
+    var small = DialPenPreview.Build(pen, ink, MaxStrokeWidthForProof);
+    foreach (var q in small.Points) { q.X = 13 + (q.X - 13) * 0.4f; q.Y = 13 + (q.Y - 13) * 0.4f; }
+    small.Size *= 0.4f; return small;                           // a speck again
 #elif NEGATIVE_PENCOLOUR
     ink = Color.FromArgb(255, 0, 0, 0);
-#elif NEGATIVE_FULLOPACITY
-    return DialPenPreview.Build(pen, ink, false, MaxStrokeWidthForProof);
 #endif
-    return DialPenPreview.Build(pen, ink, selected, MaxStrokeWidthForProof);
+    return DialPenPreview.Build(pen, ink, MaxStrokeWidthForProof);
 }
 
 static DialPenPreview.Key KeyOfPreview(PenPreset pen, Color ink, bool selected, int px)
@@ -892,13 +892,16 @@ Console.WriteLine();
         foreach (var hex in penColours.Append("#000000").Append("#FFFFFF"))
         {
             var pen = Parse6(hex); var face = DialRing.Face(pg); var edge = DialRing.PreviewEdge(pg, pen);
-            bool near = Math.Abs(PageTheme.Lightness(pen) - PageTheme.Lightness(face)) < 20;
+            bool near = Math.Abs(PageTheme.Lightness(pen) - PageTheme.Lightness(face)) < 20
+                        && (PageTheme.Lightness(face) < 50 || Math.Max(pen.R, Math.Max(pen.G, pen.B)) - Math.Min(pen.R, Math.Min(pen.G, pen.B)) < 90);
             if (near != edge.A > 0) { edgeBad++; Fail($"{name}: {hex} {(near ? "matches the page and has no edge" : "stands off the page and has an edge")}"); continue; }
             if (!near) { plain++; continue; }
             edged++;
             var seen = PageTheme.Over(edge, face);
             edgeWorst = Math.Min(edgeWorst, Math.Min(Wcag(seen, face), Wcag(seen, pen)));
         }
+    var yellow = DialRing.PreviewEdge(Color.FromArgb(255, 255, 255, 255), Parse6("#F2C14E"));
+    Check(yellow.A == 0 && DialRing.PreviewEdge(Color.FromArgb(255, 0, 0, 0), Parse6("#000080")).A > 0, "§76: yellow on white needs no edge, navy on black does");
     Check(edgeBad == 0 && edged > 0 && plain > edged, $"§76: only a pen within 20 L* of the page takes the edge ({edged} pairs do, {plain} do not)");
     Check(edgeWorst >= 1.5, $"§76: the edge is seen against the page and against the pen on every ground (worst {edgeWorst:F2}:1)");
     var blackEdge = PageTheme.Over(DialRing.PreviewEdge(Color.FromArgb(255, 0, 0, 0), Parse6("#000000")), Color.FromArgb(255, 0, 0, 0));
@@ -947,7 +950,7 @@ Console.WriteLine("  Real pen previews (DialPenPreview -> InkSurface.RenderStrok
 {
     var sampleInk = Color.FromArgb(255, 0x1F, 0x4F, 0xD8);
     var allTypes = Enum.GetValues<PenType>();
-    // Gate 1: every PenType builds a real stroke (5 textured dabs, 10 scribbles), and two PenTypes at the same size & colour differ.
+    // Gate 1: every PenType builds a real stroke of its own, and two PenTypes at the same size & colour differ.
     static string StrokeSig(PenStroke s)
     {
         float w = MaxStrokeWidthForProof(s);
@@ -963,40 +966,48 @@ Console.WriteLine("  Real pen previews (DialPenPreview -> InkSurface.RenderStrok
     var stC = BuildPreviewOf(pairC, sampleInk, false);
     var stD = BuildPreviewOf(pairD, sampleInk, false);
     bool diffScribbles = stA.Points.Count != stB.Points.Count || Math.Abs(MaxStrokeWidthForProof(stA) - MaxStrokeWidthForProof(stB)) > 0.05f || stA.Pen != stB.Pen;
-    bool diffDabs = Math.Abs(MaxStrokeWidthForProof(stC) - MaxStrokeWidthForProof(stD)) > 0.2f && DialPenPreview.IsDab(stC.Pen) && DialPenPreview.IsDab(stD.Pen);
+    bool diffDabs = DialPenPreview.MarkOf(stC.Pen).Gesture == DialPenPreview.Gesture.Patch && DialPenPreview.MarkOf(stD.Pen).Gesture == DialPenPreview.Gesture.Patch;
     var sigs = new HashSet<string>(StringComparer.Ordinal);
-    int dabCount = 0, scribbleCount = 0;
+    int patches = 0;
     foreach (var pt in allTypes)
     {
         var p = new PenPreset { Name = pt.ToString(), Pen = pt, Color = "#1F4FD8", Size = 8f, Opacity = 1f, Sens = 1f, PressureResponse = new PressureCurve2() };
         var st = BuildPreviewOf(p, sampleInk, false);
         sigs.Add(StrokeSig(st));
-        if (DialPenPreview.IsDab(st.Pen) && st.Points.Count == 17) dabCount++;
-        else if (!DialPenPreview.IsDab(st.Pen) && st.Points.Count == 41) scribbleCount++;
+        if (DialPenPreview.MarkOf(st.Pen).Gesture is DialPenPreview.Gesture.Patch or DialPenPreview.Gesture.Dab) patches++;
     }
-    Check(diffScribbles && diffDabs && sigs.Count == allTypes.Length && dabCount == 16 && scribbleCount == allTypes.Length - 16,
-          $"two PenTypes differ at the same size & colour across all {allTypes.Length} PenTypes ({dabCount} textured dabs, {scribbleCount} scribbles, {sigs.Count} distinct strokes)");
+    Check(diffScribbles && diffDabs && sigs.Count == allTypes.Length && patches >= 12,
+          $"two PenTypes differ at the same size & colour across all {allTypes.Length} PenTypes ({patches} rubbed patches, {sigs.Count} distinct strokes)");
 
-    // Gate 2: size changes preview monotonically (Soft cap above 15/12 DIP, never crushes distinct big pens, fits cleanly in Box=23).
-    bool sizeMono = true, sizeInBox = true;
-    foreach (var pt in new[] { PenType.Brush, PenType.Monoline, PenType.Watercolor })
+    // Gate 2 (§76.3): every pen's mark fills the 26 DIP picture whatever the pen's size, and stays inside it.
+    double spanLeast = 99, overBox = 0; bool sameAtAnySize = true;
+    foreach (var pt in allTypes)
     {
-        float prevW = 0f;
-        foreach (float sz in new[] { 1f, 2f, 3.5f, 8f, 16f, 24f, 36f, 50f })
+        PenStroke? first = null;
+        foreach (float sz in new[] { 0.5f, 3.5f, 50f })
         {
-            var p = new PenPreset { Pen = pt, Color = "#1F4FD8", Size = sz, Opacity = 1f, Sens = 1f, PressureResponse = new PressureCurve2() };
-            var st = BuildPreviewOf(p, sampleInk, false);
-            float w = MaxStrokeWidthForProof(st);
-            if (w <= prevW + 1e-4f) sizeMono = false;
-            prevW = w;
-            foreach (var q in st.Points)
-                if (q.X - w / 2 < -0.05 || q.X + w / 2 > DialPenPreview.Box + 0.05 || q.Y - w / 2 < -0.05 || q.Y + w / 2 > DialPenPreview.Box + 0.05)
-                    sizeInBox = false;
+            var st = BuildPreviewOf(new PenPreset { Pen = pt, Color = "#1F4FD8", Size = sz, Opacity = 1f, Sens = 0.3f, PressureResponse = new PressureCurve2() }, sampleInk, false);
+            first ??= st;
+            if (Math.Abs(first.Size - st.Size) > 1e-4f || first.Points.Count != st.Points.Count) sameAtAnySize = false;
+            double hw = DialPenPreview.MarkOf(pt).Width / 2;
+            double x0 = st.Points.Min(q => q.X) - hw, x1 = st.Points.Max(q => q.X) + hw, y0 = st.Points.Min(q => q.Y) - hw, y1 = st.Points.Max(q => q.Y) + hw;
+            spanLeast = Math.Min(spanLeast, Math.Max(x1 - x0, y1 - y0));
+            overBox = Math.Max(overBox, Math.Max(Math.Max(-x0, -y0), Math.Max(x1, y1) - DialPenPreview.Box));
         }
     }
-    Check(sizeMono && sizeInBox && DialPenPreview.Soft(16, 12) < DialPenPreview.Soft(32, 12) && DialPenPreview.Soft(100, 15) <= 15.0
-          && DialPenPreview.Soft(0, 12) >= 1.2 && DialPenPreview.Soft(0.1, 15) >= 1.2,
-          "a pen's size changes its built stroke monotonically (1..50 DIP, Soft cap without ceiling crush, MinWidth >= 1.2) and fits cleanly inside the 23 DIP mark box");
+    Check(sameAtAnySize && spanLeast >= 18 && overBox <= 0.6,
+          $"§76.3: every pen's mark is the same at 0.5, 3.5 and 50 px, at least 18 of the picture's 26 DIP across (least {spanLeast:F1}) and inside it (worst {overBox:F2} DIP over)");
+
+    // Gate 2b (§76.3): the finish lifts thin ink by 1.8 at most, keeps the hue, fades by the pen's opacity but never away, and edges only when asked.
+    byte[] Blob(byte a) { var b = new byte[20 * 20 * 4]; for (int y = 6; y < 14; y++) for (int x = 6; x < 14; x++) { int i = (y * 20 + x) * 4; b[i] = (byte)(a / 2); b[i + 1] = (byte)(a / 4); b[i + 2] = a; b[i + 3] = a; } return b; }
+    int Mid = (10 * 20 + 10) * 4, Rim = (5 * 20 + 10) * 4;
+    var thin = Blob(90); DialPenPreview.Finish(thin, 20, 1, default);
+    var solid = Blob(255); DialPenPreview.Finish(solid, 20, 1, default);
+    var faded = Blob(255); DialPenPreview.Finish(faded, 20, 0.05, default);
+    var rimmed = Blob(255); DialPenPreview.Finish(rimmed, 20, 1, Color.FromArgb(150, 255, 255, 255));
+    Check(thin[Mid + 3] == 162 && thin[Mid + 2] == 162 && thin[Mid] == 81 && solid.AsSpan().SequenceEqual(Blob(255)) && faded[Mid + 3] == 102
+          && rimmed[Rim + 3] == 150 && rimmed[Rim] == 150 && rimmed[Mid + 1] == 63 && thin[Rim + 3] == 0 && rimmed[3] == 0,
+          $"§76.3: the finish lifts thin ink (90 to {thin[Mid + 3]}), leaves full ink alone, fades to no less than 40% ({faded[Mid + 3]}), and draws the edge outside the mark only");
 
     // Gate 3: colour exact on unselected, white-on-white invisible, black/white when selected (and full opacity even for translucent pens).
     var whiteInk = Color.FromArgb(255, 255, 255, 255);
@@ -1005,28 +1016,25 @@ Console.WriteLine("  Real pen previews (DialPenPreview -> InkSurface.RenderStrok
     var semiPen = new PenPreset { Name = "Semi", Pen = PenType.Highlighter, Color = "#1F4FD8", Size = 8f, Opacity = 0.4f, Sens = 1f, PressureResponse = new PressureCurve2() };
     var unselSemi = BuildPreviewOf(semiPen, sampleInk, false);
     var selSemi = BuildPreviewOf(semiPen, DialRing.PreviewInk(sampleInk, true), true);
-    Check(markBox == DialPenPreview.Box && unsel.Color == "#FFFFFF" && Wcag(whiteInk, GroundOf(PaperKind.PlainWhite)) < 1.2
+    Check(DialPenPreview.Box == 26 && markR - DialPenPreview.Box / 2 >= ringIn && markR + DialPenPreview.Box / 2 <= ringOut - 10 && unsel.Color == "#FFFFFF" && Wcag(whiteInk, GroundOf(PaperKind.PlainWhite)) < 1.2
           && (sel.Opacity == null || sel.Opacity == 1f) && (sel.Color == "#000000" || sel.Color == "#FFFFFF")
-          && unselSemi.Opacity is float uo && Math.Abs(uo - 0.4f) < 1e-4f
-          && (selSemi.Opacity == null || selSemi.Opacity == 1f),
-          "pen preview matches MarkBox (23 DIP), carries the exact ink hex unselected (white-on-white invisible), and opaque Black/White when selected (even for translucent pens)");
+          && unselSemi.Color == "#1F4FD8" && (selSemi.Opacity == null || selSemi.Opacity == 1f),
+          "the 26 DIP picture lies between the colour band and the digits, carries the exact ink hex unselected, and black or white when selected (even for translucent pens)");
 
-    // Gate 4: cache invalidates on every pen edit (Type, Size, Color, Opacity, Sens, PressureResponse, Ink, Selected, Px).
+    // Gate 4: cache invalidates on every edit that shows (Type, Opacity, Ink, Selected, Px, Edge) and on none that does not (Size, Sens, PressureResponse).
     var basePen = new PenPreset { Name = "P1", Pen = PenType.Fountain, Color = "#1F4FD8", Size = 5f, Opacity = 0.8f, Sens = 0.9f, PressureResponse = new PressureCurve2() };
     var k0 = KeyOfPreview(basePen, sampleInk, false, 46);
     var editedVariants = new[]
     {
         KeyOfPreview(new PenPreset { Pen = PenType.Calligraphy, Color = "#1F4FD8", Size = 5f, Opacity = 0.8f, Sens = 0.9f, PressureResponse = new PressureCurve2() }, sampleInk, false, 46),
-        KeyOfPreview(new PenPreset { Pen = PenType.Fountain, Color = "#1F4FD8", Size = 6f, Opacity = 0.8f, Sens = 0.9f, PressureResponse = new PressureCurve2() }, sampleInk, false, 46),
         KeyOfPreview(new PenPreset { Pen = PenType.Fountain, Color = "#1F4FD8", Size = 5f, Opacity = 0.5f, Sens = 0.9f, PressureResponse = new PressureCurve2() }, sampleInk, false, 46),
-        KeyOfPreview(new PenPreset { Pen = PenType.Fountain, Color = "#1F4FD8", Size = 5f, Opacity = 0.8f, Sens = 0.4f, PressureResponse = new PressureCurve2() }, sampleInk, false, 46),
-        KeyOfPreview(new PenPreset { Pen = PenType.Fountain, Color = "#1F4FD8", Size = 5f, Opacity = 0.8f, Sens = 0.9f, PressureResponse = new PressureCurve2 { Bend = 0.6f } }, sampleInk, false, 46),
+        DialPenPreview.KeyOf(basePen, sampleInk, false, 46, Color.FromArgb(150, 255, 255, 255)),
         KeyOfPreview(basePen, Color.FromArgb(255, 0xDC, 0x14, 0x3C), false, 46),
         KeyOfPreview(basePen, sampleInk, true, 46),
         KeyOfPreview(basePen, sampleInk, false, 92),
     };
     bool keysAllMiss = editedVariants.All(k => !k.Equals(k0))
-        && !KeyOfPreview(pairA, sampleInk, true, 46).Equals(KeyOfPreview(pairA, sampleInk, false, 46));
+        && KeyOfPreview(new PenPreset { Pen = PenType.Fountain, Color = "#1F4FD8", Size = 9f, Opacity = 0.8f, Sens = 0.2f, PressureResponse = new PressureCurve2 { Bend = 0.6f } }, sampleInk, false, 46).Equals(k0);
 
     // Gate 5: zero per-frame UI-thread render (100 frames -> 1 bake total; edit -> 1 more bake).
     var cache = new DialPenPreview.Cache<object>();
@@ -1036,7 +1044,7 @@ Console.WriteLine("  Real pen previews (DialPenPreview -> InkSurface.RenderStrok
     int bakesAfter100 = bakes;
     CacheGetOf(cache, editedVariants[1], BakeStub);
     Check(keysAllMiss && bakesAfter100 == 1 && bakes == 2,
-          $"cache hits across 100 frames ({bakesAfter100} bake) and invalidates on every pen edit ({editedVariants.Length}/8 distinct keys, {bakes} total bakes after edit)");
+          $"cache hits across 100 frames ({bakesAfter100} bake) and invalidates on every pen edit ({editedVariants.Length} distinct keys, a size change draws nothing again, {bakes} total bakes after edit)");
 }
 Console.WriteLine();
 
@@ -1982,7 +1990,7 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
 #elif NEGATIVE_DOCKCOL
     wheel = wheel.Replace("DialAnchor.TopRightorDialAnchor.RightCentreorDialAnchor.BottomRight=>1,", "DialAnchor.TopRightorDialAnchor.RightCentreorDialAnchor.BottomRight=>0,");
 #elif NEGATIVE_PREVIEWPX
-    wheel = wheel.Replace("return_penPx=Math.Clamp((int)Math.Round(MarkBox*_scale*rs),8,256);", "return_penPx=0;");
+    wheel = wheel.Replace("return_penPx=Math.Clamp((int)Math.Round(DialPenPreview.Box*_scale*rs),8,256);", "return_penPx=0;");
 #endif
     var settings = CodeOf("src", "Quill", "Controls", "SettingsWindow.cs");
     var main = CodeOf("src", "Quill", "MainWindow.xaml.cs");
@@ -2110,16 +2118,17 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                    "var bmp = _penPreviews.Get(key, () => BakePenPreview(pen, ink, selected, px, edge));",
                    "img.Source = bmp;").Ok
              && PinIn(wheel, "private WriteableBitmap? BakePenPreview(PenPreset pen, Color ink, bool selected, int px, Color edge)",
-                   "var stroke = DialPenPreview.Build(pen, ink, selected, _surface.MaxStrokeWidth);",
+                   "var stroke = DialPenPreview.Build(pen, ink, _surface.MaxStrokeWidth);",
                    "using var rt = new CanvasRenderTarget(dev, px, px, 96f);",
                    "_surface.RenderStrokeTo(ds, rt, stroke, default, veil: false);",
+                   "DialPenPreview.Finish(bytes, px, selected ? 1 : pen.Opacity, edge);",
                    "new WriteableBitmap(px, px)").Ok
              && PinIn(wheel, "private int PreviewPx()",
                       "if (_pinchUser != null && _penPx > 0) return _penPx;",
                       "var root = _host.XamlRoot;",
                       "if (root == null) return 0;",
                       "rs = root.RasterizationScale;",
-                      "return _penPx = Math.Clamp((int)Math.Round(MarkBox * _scale * rs), 8, 256);").Ok
+                      "return _penPx = Math.Clamp((int)Math.Round(DialPenPreview.Box * _scale * rs), 8, 256);").Ok
              && PinIn(wheel, "private void SyncGrain(Color ground, bool grain)", "if (PreviewPx() != wasPx) Refresh();").Ok
              && PinIn(inkSrc, "public void RenderStrokeTo(CanvasDrawingSession ds, ICanvasResourceCreator rc, PenStroke s, Vector2 offset = default, bool veil = true)",
                       "DrawStroke(ds, rc, s, offset, null, veil: veil, layerMul: 1f);").Ok
