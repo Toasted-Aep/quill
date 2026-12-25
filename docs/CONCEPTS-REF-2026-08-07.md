@@ -20322,3 +20322,53 @@ With everything selected on the full page: pan 41 to 110, zoom out 40 to 105, dr
 - Pictures of every pen, before and after, at 60, 100 and 170 % on black and white paper: the line pens differ in one pixel of 700,000, greyed ink around a selection in none, the stamped pens are sharper, Dry Brush and Spatter most of all.
 - Not measured: Concepts itself (opening it can open a drawing of the owner's, which is off limits), the wait after a button press (the other half of TODO 9.1), and a real pen: strokes were sent by a program.
 - Zooming far out on a page full of crayon or pencil still drops to 81 to 85 a second, with single stops of up to 0.12 s.
+
+## 81 Floating windows of glass - 2026-12-25 (branch `duet/glass-panels`, TODO 13.8)
+
+Owner, 25 Dec: *"next: github update and glass panels"*, and on Preview, his other app: *"do not take it directly from there just have a glance at it if it will be of help to you"*. His choices of 25 October hold (RULINGS): the five floating windows only (Settings, Brushes, Export, History, Objects); a light tint of the paper, 0.20 to 0.25; a plain, thin, still edge; a still, subtle light at the upper left; honour Windows' transparency switch.
+
+This replaces, for those five windows, "Panes get a solid panel colour" (59.27, 28 September) and section 63's opaque plate. Their size, layout, words and circles are section 76.5's, unchanged. Comments, the small windows a value opens, menus, the pen bar, the dial and the bare columns are not glass.
+
+### 81.1 What is seen through the window
+
+Windows makes it while it puts the screen together (`GlassBrush`, `Helpers/LiquidGlass.cs`), and nothing in Quill runs for it per frame:
+
+1. The page behind the window is softened.
+2. It is drawn towards the window's own colour, `PaneFill`: 45 % of the ink's light and dark comes through and 78 % of its colour, so a black line is a soft grey shape and a red one stays red. Blank paper comes out as exactly `PaneFill`, so an empty page looks as it did.
+3. It is stopped at `PageTheme.GlassLimit`: 20 L* darker than the window on light paper, 24 lighter on dark paper, and less where the words need it. On Blueprint and Brown Paper dark words leave almost no room, so dark ink hardly shows there and light ink does.
+
+**The words are read over anything.** The limit is the worst ground there is, and the inks are held to their floors on it as well as on the plain pane: words, captions and words on a wash 4.5:1, links 4.5:1 on the pane and 3:1 over solid ink. Captions are a little stronger than on the solid window for that. `tools/PanelProof` section 17f goes through 169,128 pairs of page and ink.
+
+### 81.2 The edge
+
+One picture, made once for each kind of page and each screen scale and stretched between its corners (`GlassEdge`, `GlassRim`): a thin light line where the rim faces the upper left, a weaker one at the lower right, a breath of shade inside the rim. The 1 DIP `PaneRule` outline stays round it. Nothing moves and the Glow engine does not reach it. The shadow on light pages is hollow now, or it would show through.
+
+**The July version never bent anything.** `9c376f9` asked Windows for a displacement effect, which its composition engine refuses ("Unsupported effect type"), and fell back to a plain acrylic without a word. Bending the page at the rim another way (a live copy of the page in rings) was tried and dropped: jagged, half as sharp as the page, and one more picture of the page to make for every frame.
+
+### 81.3 When there is no glass
+
+With Windows' "Transparency effects" off, in a contrast theme and while the energy saver is on, the windows are the solid ones of section 63, colour for colour (`GlassPolicy`), and they change over while open. If the effect cannot be made, XAML paints the same solid colour.
+
+### 81.4 The windows live inside Quill's own window
+
+A popup with `ShouldConstrainToRootBounds = false` is a window of its own to Windows, and there is no page behind it to look through to. The five are inside Quill's window now. Nothing is cut off: they could not leave the page before either (11.6 item 42).
+
+### 81.5 Found on the way
+
+Settings, Export and Objects, opened again after the page had changed while they were closed, still wore the last page's ink: near-black words on a black page. `FloatingWindow.Show` builds the part in view again when the page has changed.
+
+### 81.6 Measured, checked, and limits
+
+Frames a second on the screen, Release, plugged in, a page of 2,000 strokes moving left and right under the open window for five seconds. Today's build is `60a1ff3`, measured the same way right after.
+
+| | No window | Settings open | Brushes open | Settings again |
+|---|---|---|---|---|
+| Today's build | 119 to 120 | 120 | 120 | 120 |
+| Glass | 119 to 120 | 120 | 119 | 120 |
+
+95 of 100 frames came within 9.0 ms in every case. Quill's own graphics work did not grow; Windows' own part went from 8 to between 12 and 18 % while the page moved.
+
+- Opening and closing Settings, Brushes and History again and again (60 times) and turning the page under Settings (30 times): memory settles at 1.3 to 1.6 GB and does not grow; today's build settles at 1.5 GB in the same run.
+- `PanelProof` section 17f (five new checks): the colours with the glass off are today's, the floors of 81.1, the edge's pixels, the hollow shadow, and that nothing in `LiquidGlass.cs` runs on a timer or an animation.
+- Looked at in a scratch copy with made-up notes: the five windows over busy ink on Plain White, black, Blueprint and Brown Paper; a page changed while the window was closed; solid and back while open; moved; another size; half faded.
+- Not checked: Windows' own switches turned off and on (they are the owner's settings; the code path was driven by hand instead), a real pen or finger on the windows, a second screen with another scale.

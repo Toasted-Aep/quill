@@ -1424,7 +1424,8 @@ void Check17(bool ok, string what, string? detail = null)
     var tw = CodeOf(Path.Combine("src", "Quill", "Controls", "ToolWheel.cs"));
 
     Check17(In(fw, "private void PaintPanel()",
-               "_panel.Background = new SolidColorBrush(PageTheme.PaneFill);",
+               "if (PageTheme.Glass) _glass.Follow();",
+               "_panel.Background = PageTheme.Glass ? _glass : new SolidColorBrush(PageTheme.PaneFill);",
                "_panel.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);",
                "SyncShadow();",
                "foreach (var (word, rule) in _tabMarks)",
@@ -1432,18 +1433,18 @@ void Check17(bool ok, string what, string? detail = null)
                "rule.Background = new SolidColorBrush(PageTheme.PaneInk);").Ok
             && Absent(fw, "private void PaintPanel()", "PageTheme.Panel", "PageTheme.OnPanel", "PageTheme.PanelOutline", "PaneShadow.Sync").Ok
             && Cnt(fw, "GlassEdgeBrush") == 0,
-            "FloatingWindow.PaintPanel paints PaneFill, PaneRule outline, SyncShadow, and PaneInk (no Panel or GlassEdgeBrush left)");
+            "FloatingWindow.PaintPanel paints glass or PaneFill (§81), PaneRule outline, SyncShadow, and PaneInk (no Panel or GlassEdgeBrush left)");
 
     Check17(In(fw, "private FloatingWindow(Panel host, double width, double height)",
                "_panel = new Border { Width = width, Height = height, MinWidth = MinW, MinHeight = MinH, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(Radius), BorderThickness = new Thickness(PanelBorder), };",
-               "_shadow = PaneShadow.Create((int)Radius);",
+               "_shadow = PaneShadow.Create((int)Radius, hollow: true);",
                "_shadowHost = PaneShadow.CreateHost(_shadow);",
                "Canvas.SetZIndex(_shadowHost, ShadowZIndex);",
                "_host.Children.Add(_shadowHost);",
-               "_popup = new Popup { Child = _panel, ShouldConstrainToRootBounds = false, };",
+               "_popup = new Popup { Child = _panel, ShouldConstrainToRootBounds = true, };",
                "_popup.Opened += (_, _) => SyncShadow();",
                "_popup.Closed += (_, _) => SyncShadow();",
-               "_panel.SizeChanged += (_, _) => { SyncShadow(); Resized?.Invoke(); };",
+               "_panel.SizeChanged += (_, _) => { SyncShadow(); PlaceRim(); Resized?.Invoke(); };",
                "_panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncShadow());").Ok
             && In(fw, "private void ApplyGeometry()",
                   "_panel.Width = w; _panel.Height = h; _popup.HorizontalOffset = org.X + left; _popup.VerticalOffset = org.Y + top; SyncShadow();").Ok
@@ -1471,7 +1472,7 @@ void Check17(bool ok, string what, string? detail = null)
 
     Check17(In(ps, "public static Canvas CreateHost(Image shadow)",
                "Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Children = { shadow },").Ok
-            && In(ps, "public static Image Create(int cornerRadius)",
+            && In(ps, "public static Image Create(int cornerRadius, bool hollow = false)",
                   "Width = 0, Height = 0, NineGrid = new Thickness(slice), Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed,").Ok
             && In(ps, "public static void Sync(Image shadow)",
                   "if (!PageTheme.PaneHasShadow || shadow.Width <= 0 || shadow.Height <= 0)",
@@ -1499,6 +1500,79 @@ void Check17(bool ok, string what, string? detail = null)
             && Cnt(gp, "new SolidColorBrush(PageTheme.Panel)") == 2
             && Cnt(tw, "Shadow") == 0 && Cnt(tw, "PaneShadow") == 0,
             "the selection's two rows (BottomMenu, SelectionChrome) stand on the page's own colour (76.8), GridPointEditor stays on PageTheme.Panel and ToolWheel keeps zero shadow");
+
+    // 17f. §81: glass. The page is seen through the window, and everything written on it is still read.
+    {
+        var refInk = PageTheme.PaneInk; var refCap = PageTheme.PaneCaption; var refLink = PageTheme.PaneLink; var refWash = PageTheme.PaneWash(0x24);
+        PageTheme.SetGlass(true); PageTheme.SetGlass(false);
+        Check17(PageTheme.PaneInk.Equals(refInk) && PageTheme.PaneCaption.Equals(refCap) && PageTheme.PaneLink.Equals(refLink) && PageTheme.PaneWash(0x24).Equals(refWash)
+                && PageTheme.GlassLimit.Equals(PageTheme.PaneFill) && PageTheme.PanePlate.Equals(PageTheme.PaneFill) && PageTheme.PaneBand(refWash).Equals(Over(refWash, PageTheme.PaneFill)),
+                "§81: with the glass off every colour of a pane is what it was");
+
+        int seen = 0, bad = 0, blankOff = 0; string firstBad = "";
+        double gInk = 99, gCap = 99, gLink = 99, gWash = 99;
+        var steps = new byte[] { 0, 32, 64, 96, 128, 160, 192, 224, 255 };
+        void Page(string name, Color pg)
+        {
+            PageTheme.SetGrounds(shellDark, pg);
+            Color ink = PageTheme.PaneInk, cap = PageTheme.PaneCaption, link = PageTheme.PaneLink, wash = PageTheme.PaneWash(0x24);
+            var blank = PageTheme.ThroughGlass(pg); var pane = PageTheme.PaneFill;
+            if (Math.Abs(blank.R - pane.R) > 1 || Math.Abs(blank.G - pane.G) > 1 || Math.Abs(blank.B - pane.B) > 1) { blankOff++; if (firstBad == "") firstBad = $"{name}: blank paper {Hex(blank)}, pane {Hex(pane)}"; }
+            double pInk = 99, pCap = 99, pLink = 99; Color dark = pane, light = pane;
+            foreach (var r in steps) foreach (var g in steps) foreach (var b in steps)
+            {
+                seen++;
+                var on = PageTheme.ThroughGlass(Color.FromArgb(255, r, g, b));
+                double i = Ratio(ink, on), c = Ratio(Over(cap, on), on), l = Ratio(link, on), w = Ratio(ink, Over(wash, on));
+                pInk = Math.Min(pInk, i); pCap = Math.Min(pCap, c); pLink = Math.Min(pLink, l);
+                gInk = Math.Min(gInk, i); gCap = Math.Min(gCap, c); gLink = Math.Min(gLink, l); gWash = Math.Min(gWash, w);
+                if (L(on) < L(dark)) dark = on; if (L(on) > L(light)) light = on;
+                if (i < LitTextFloor - 0.02 || c < LitTextFloor - 0.02 || w < LitTextFloor - 0.02 || l < LitMarkFloor - 0.02)
+                { if (bad++ == 0) firstBad = $"{name}: behind #{r:X2}{g:X2}{b:X2} seen {Hex(on)} ink {i:F2} caption {c:F2} link {l:F2} washed {w:F2}"; }
+            }
+            if (name.Length > 0) Console.WriteLine($"| {name} | `{Hex(pane)}` | `{Hex(PageTheme.GlassLimit)}` | `{Hex(dark)}` to `{Hex(light)}` | {pInk:F2}:1 | {pCap:F2}:1 | {pLink:F2}:1 |");
+        }
+        PageTheme.SetGlass(true);
+        Console.WriteLine();
+        Console.WriteLine("| page | pane | furthest the glass goes | seen over any ink | words, worst | captions, worst | links, worst |");
+        Console.WriteLine("|---|---|---|---|---|---|---|");
+        foreach (var (name, pg) in namedPages) Page(name, pg);
+        for (int r = 0; r < 256; r += 51) for (int g = 0; g < 256; g += 51) for (int b = 0; b < 256; b += 51) Page("", Color.FromArgb(255, (byte)r, (byte)g, (byte)b));
+        PageTheme.SetGlass(false);
+        Console.WriteLine();
+        Check17(bad == 0 && blankOff == 0, $"§81: over {seen:N0} pairs of page and ink behind the glass the words keep {LitTextFloor}:1, links {LitMarkFloor}:1, and blank paper looks like the pane (worst words {gInk:F2}, captions {gCap:F2}, washed {gWash:F2}, links {gLink:F2})", firstBad);
+
+        bool rimOk = true; string rimWhy = "";
+        foreach (var on in Enum.GetValues<GlassEdge.Ground>())
+            foreach (double dpi in new[] { 1.0, 1.25, 1.5, 2.0, 2.5 })
+            {
+                var (p, side) = GlassEdge.Bake(dpi, on);
+                int A(int x, int y) => p[(y * side + x) * 4 + 3]; int W(int x, int y) => p[(y * side + x) * 4];
+                int mid = side / 2, near = (int)(dpi * .5), far = side - 1 - near, corner = Enumerable.Range(0, side / 2).Max(k => Math.Max(W(k, k), W(k + 1, k)));
+                bool still = true;   // the stretched part is the same all along
+                for (int k = 0; k < side; k++) if (A(mid - 1, k) != A(mid + 1, k) || A(k, mid - 1) != A(k, mid + 1)) still = false;
+                bool whole = true; for (int k = 0; k < p.Length; k += 4) if (p[k] > p[k + 3]) whole = false;
+                bool ok = A(0, 0) == 0 && A(side - 1, side - 1) == 0 && A(mid, mid) == 0 && still && whole
+                          && W(mid, near) > W(mid, far) && W(near, mid) > W(far, mid) && corner >= .8 * W(mid, near) && side == GlassEdge.SlicePixels(dpi) * 2 + 4;
+                if (!ok) { rimOk = false; rimWhy = $"{on} at {dpi}: top {W(mid, near)} bottom {W(mid, far)} left {W(near, mid)} right {W(far, mid)} corner {corner} middle {A(mid, mid)} still {still} whole {whole}"; }
+            }
+        Check17(rimOk, "§81: the light on the edge is brightest at the upper left, nothing in the middle and outside, the same along each side", rimWhy);
+
+        var (full, fs, _) = PagePlate.BakePaneShadow(16); var cut = (byte[])full.Clone(); GlassEdge.Hollow(cut, fs, PagePlate.PaneShadowBleed, 16);
+        int mid2 = fs / 2, edge = PagePlate.PaneShadowBleed; int At(byte[] b, int x, int y) => b[(y * fs + x) * 4 + 3];
+        Check17(At(cut, mid2, mid2) == 0 && At(cut, mid2, edge + 3) == 0 && At(full, mid2, mid2) > 20
+                && Enumerable.Range(0, edge).All(y => At(cut, mid2, y) == At(full, mid2, y) && At(cut, mid2, fs - 1 - y) == At(full, mid2, fs - 1 - y)),
+                "§81: the shadow under a glass window is hollow, and unchanged outside it");
+
+        var lg = CodeOf(Path.Combine("src", "Quill", "Helpers", "LiquidGlass.cs"));
+        Check17(Cnt(lg, "Timer") == 0 && Cnt(lg, "Rendering") == 0 && Cnt(lg, "Storyboard") == 0 && Cnt(lg, "Animation") == 0
+                && Cnt(fw, "GlassPolicy.Start();") == 1
+                && In(lg, "private static bool Wanted()", "AdvancedEffectsEnabled: false", "return false;", "HighContrast: true", "return false;", "EnergySaverStatus.On", "return false;", "return true;").Ok
+                && In(lg, "private void Build()", "CreateBackdropBrush()", "PageTheme.GlassLimit", "catch", "CompositionBrush = null;").Ok
+                && In(fw, "private void PlaceRim()", "if (!PageTheme.Glass) { _rim.Visibility = Visibility.Collapsed; return; }").Ok
+                && In(fw, "public void Show()", "if (_scroller.Content == null || !_built.ContainsKey(_active)) ShowTab(_active);").Ok,
+                "§81: nothing on the glass moves, it gives way to Windows' own switches, and a window opened after a page turn is built in the new page's ink");
+    }
 
     Console.WriteLine($"  section 17 checks: {sec17Passed}/{sec17Checks} passed");
 }

@@ -45,6 +45,7 @@
   <ItemGroup>
     <Compile Include="..\..\src\Quill\Services\PageTheme.cs" Link="PageTheme.cs" />
     <Compile Include="..\..\src\Quill\Controls\PagePlate.cs" Link="PagePlate.cs" />
+    <Compile Include="..\..\src\Quill\Controls\GlassEdge.cs" Link="GlassEdge.cs" />
     <Compile Include="..\..\src\Quill\Controls\PaperGrain.cs" Link="PaperGrain.cs" />
     <!-- §59.11: section 14's source pins (comments stripped, anchored to a member). -->
     <Compile Include="..\Shared\SourcePins.cs" Link="SourcePins.cs" />

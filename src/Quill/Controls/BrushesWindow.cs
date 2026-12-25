@@ -211,8 +211,8 @@ public sealed class BrushesWindow
     private static Color Ink => PageTheme.PaneInk;
     private static Color Muted => PageTheme.PaneMuted;
     private static Color Line => PageTheme.PaneRule;
-    private static Color PanelFill => PageTheme.PaneFill;
-    private static Color BandFill => PageTheme.Over(PageTheme.PaneWash(0x14), PanelFill);
+    private static Color PanelFill => PageTheme.PanePlate;   // §81: nothing on glass
+    private static Color BandFill => PageTheme.PaneBand(PageTheme.PaneWash(0x14));
     private static SolidColorBrush B(Color c) => new(c);
 
     public static BrushesWindow Attach(Panel host, InkSurface surface, Host h) => new(host, surface, h);

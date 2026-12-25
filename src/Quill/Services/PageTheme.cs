@@ -256,7 +256,8 @@ public static class PageTheme
     public static Color PaneGround { get; private set; }
 
     /// <summary>§59.27/§63: a pane's opaque plate (<see cref="PaneGround"/> at
-    /// alpha 255), so nothing drawn on the page shows through it.</summary>
+    /// alpha 255), so nothing drawn on the page shows through it. The five floating
+    /// windows are glass drawn towards it instead (§81).</summary>
     public static Color PaneFill => WithAlpha(PaneGround, 255);
 
     /// <summary>§63: whether floating panels and canvas panes cast a slight
@@ -273,7 +274,14 @@ public static class PageTheme
     /// <summary>§59.27/§63: a pane's caption and off-state text -
     /// <see cref="PaneInk"/> muted from alpha 143 and walked only as far as
     /// <see cref="TextFloor"/> requires on <see cref="PaneFill"/>.</summary>
-    public static Color PaneCaption => MutedWithFloor(PaneInk, PaneFill, 143, TextFloor);
+    public static Color PaneCaption
+    {
+        get
+        {
+            Color a = MutedWithFloor(PaneInk, PaneFill, 143, TextFloor), b = MutedWithFloor(PaneInk, GlassLimit, 143, TextFloor);
+            return a.A >= b.A ? a : b;   // §81: read on the plate and on the darkest or lightest glass
+        }
+    }
 
     /// <summary>§63: secondary mark / disabled-adjacent muted ink on a pane -
     /// <see cref="PaneInk"/> from alpha 143 held to
@@ -284,7 +292,15 @@ public static class PageTheme
     /// <summary>§59.27/§63: a link on a pane - <see cref="Accent"/> held to
     /// <see cref="TextFloor"/> on <see cref="PaneFill"/> at rest and under
     /// pointer-over hover.</summary>
-    public static Color PaneLink => LegibleOn(LinkBlue, TextFloor, PaneFill, HoverOver(PaneFill, PaneInk));
+    public static Color PaneLink
+    {
+        get
+        {
+            var link = LegibleOn(LinkBlue, TextFloor, PaneFill, HoverOver(PaneFill, PaneInk));
+            // §81: over solid black behind the glass a link keeps 3:1; the words around it keep 4.5
+            return Glass ? LegibleOn(link, Quill.Controls.PagePlate.MarkFloor, GlassLimit) : link;
+        }
+    }
 
     /// <summary>76.5: links are Concepts' light blue, held to the same floor. The accent was the
     /// owner's 39,0,255, which on a black page had to be bent far before it could be read.</summary>
@@ -302,7 +318,11 @@ public static class PageTheme
     /// <paramref name="maxAlpha"/> on <see cref="PaneFill"/>, stepped down on
     /// mid-tone plates only as far as needed to keep <see cref="PaneInk"/> at
     /// <see cref="TextFloor"/> over the washed chip or band.</summary>
-    public static Color PaneWash(byte maxAlpha) => PaneWash(PaneInk, PaneFill, maxAlpha, TextFloor);
+    public static Color PaneWash(byte maxAlpha)
+    {
+        var w = PaneWash(PaneInk, PaneFill, maxAlpha, TextFloor);
+        return Glass ? PaneWash(PaneInk, GlassLimit, w.A, TextFloor) : w;
+    }
 
     /// <inheritdoc cref="PaneWash(byte)"/>
     public static Color PaneWash(Color ink, Color ground, byte maxAlpha, double floor)
@@ -313,6 +333,94 @@ public static class PageTheme
             if (Contrast(ink, Over(w, ground)) >= floor) return w;
         }
         return WithAlpha(ink, 0);
+    }
+
+    // =====================================================================
+    // §81: GLASS. A floating window is see-through: the page behind it, softened,
+    // is drawn towards PaneFill and stopped at GlassLimit. Blank paper behind the
+    // glass comes out as exactly PaneFill, so every rule above still holds there,
+    // and GlassLimit is the furthest any ink can take it, so the words are held
+    // to their floor on that too. Off (Windows' transparency effects, a contrast
+    // theme, the energy saver: Helpers.GlassPolicy) every value is what it was.
+    // =====================================================================
+
+    /// <summary>§81: whether the floating windows are glass now.</summary>
+    public static bool Glass { get; private set; }
+
+    /// <summary>§81: how much of the ink's light and dark comes through.</summary>
+    public const double GlassClear = 0.45;
+    /// <summary>§81: how much of its colour does. The rest, 0.22, is the light tint of the paper
+    /// the owner chose (2026-10-25: 0.20 to 0.25).</summary>
+    public const double GlassHue = 0.78;
+    /// <summary>§81: how far from <see cref="PaneFill"/> the glass may go, in L*, on a light and on
+    /// a dark window; less where the words need it.</summary>
+    public const double GlassReachLight = 20, GlassReachDark = 24;
+
+    /// <summary>§81: the furthest from <see cref="PaneFill"/> the glass can look, channel by channel:
+    /// never darker than this under dark words, never lighter under light ones. Without glass it is
+    /// <see cref="PaneFill"/>.</summary>
+    public static Color GlassLimit { get; private set; }
+
+    /// <summary>§81: three rows (red, green, blue out) of red, green, blue in and a constant.</summary>
+    public static float[] GlassLook { get; private set; } = new float[12];
+
+    /// <summary>§81: what stands behind a tenant's own rows: nothing on glass, the plate without it.</summary>
+    public static Color PanePlate => Glass ? WithAlpha(PaneFill, 0) : PaneFill;
+
+    /// <summary>§81: a wash as a fill: the wash itself on glass, laid on the plate without it.</summary>
+    public static Color PaneBand(Color wash) => Glass ? wash : Over(wash, PaneFill);
+
+    /// <summary>§81: turns the glass on or off and repaints. Returns whether anything changed.</summary>
+    public static bool SetGlass(bool on)
+    {
+        if (Glass == on) return false;
+        Glass = on;
+        Apply(Ground);
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>§81: what <paramref name="behind"/> looks like through the glass, by the same steps
+    /// the screen's effect takes.</summary>
+    public static Color ThroughGlass(Color behind)
+    {
+        var m = GlassLook;
+        byte Row(int r, byte limit)
+        {
+            double v = m[r] * behind.R + m[r + 1] * behind.G + m[r + 2] * behind.B + m[r + 3] * 255;
+            byte b = (byte)Math.Clamp(Math.Round(v), 0, 255);
+            return PaneIsDark ? Math.Min(b, limit) : Math.Max(b, limit);
+        }
+        return Color.FromArgb(255, Row(0, GlassLimit.R), Row(4, GlassLimit.G), Row(8, GlassLimit.B));
+    }
+
+    private static void ApplyGlass()
+    {
+        GlassLimit = PaneFill;
+        if (!Glass) return;
+        double l0 = Lightness(PaneFill), lo = 0, hi = PaneIsDark ? GlassReachDark : GlassReachLight;
+        Color At(double reach) => WithLightness(PaneFill, Math.Clamp(l0 + (PaneIsDark ? reach : -reach), 0, 100));
+        bool Reads(Color c) => Contrast(PaneInk, c) >= TextFloor && Contrast(PaneInk, HoverOver(c, PaneInk)) >= TextFloor;
+        if (Reads(At(hi))) lo = hi;
+        else for (int i = 0; i < 16; i++) { double mid = (lo + hi) / 2; if (Reads(At(mid))) lo = mid; else hi = mid; }
+        if (lo > 0.05) GlassLimit = WithAlpha(At(lo), 255);
+
+        double[] w = { 0.2126, 0.7152, 0.0722 },
+                 page = { PageGround.R / 255.0, PageGround.G / 255.0, PageGround.B / 255.0 },
+                 pane = { PaneFill.R / 255.0, PaneFill.G / 255.0, PaneFill.B / 255.0 };
+        var m = new float[12];
+        for (int r = 0; r < 3; r++)
+        {
+            double rest = pane[r];
+            for (int c = 0; c < 3; c++)
+            {
+                double k = (GlassClear - GlassHue) * w[c] + (r == c ? GlassHue : 0);
+                m[r * 4 + c] = (float)k;
+                rest -= k * page[c];
+            }
+            m[r * 4 + 3] = (float)rest;
+        }
+        GlassLook = m;
     }
 
     // =====================================================================
@@ -727,6 +835,7 @@ public static class PageTheme
         var hoverPole = baseDark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 0, 0, 0);
         PaneInk = LegibleOn(paneBase, TextFloor, PaneGround, HoverOver(PaneGround, hoverPole));
         PaneIsDark = Luminance(PaneInk) > Luminance(PaneGround);
+        ApplyGlass();
         // 2.1: and the SAME THING AGAIN for a surface with no plate at all. The
         // bare canvas panes have no ground of their own by design, so the ground
         // their marks stand on is the paper - one more consumer of §0's rule, in

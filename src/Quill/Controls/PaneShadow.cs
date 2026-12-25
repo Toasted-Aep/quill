@@ -26,7 +26,7 @@ namespace Quill.Controls;
 /// collapses outright on dark pages.</para></summary>
 internal static class PaneShadow
 {
-    private static readonly Dictionary<int, WriteableBitmap> Cache = new();
+    private static readonly Dictionary<(int Radius, bool Hollow), WriteableBitmap> Cache = new();
 
     public static Canvas CreateHost(Image shadow) => new()
     {
@@ -38,13 +38,14 @@ internal static class PaneShadow
         Children = { shadow },
     };
 
-    public static Image Create(int cornerRadius)
+    /// <param name="hollow">§81: no shadow inside the plate's own outline, for a plate one can see through.</param>
+    public static Image Create(int cornerRadius, bool hollow = false)
     {
         int r = System.Math.Max(0, cornerRadius);
         int slice = PagePlate.PaneShadowSlice(r);
         var img = new Image
         {
-            Tag = r,
+            Tag = hollow ? -r : r,
             Width = 0,
             Height = 0,
             NineGrid = new Thickness(slice),
@@ -73,10 +74,10 @@ internal static class PaneShadow
             shadow.Visibility = Visibility.Collapsed;
             return;
         }
-        int r = shadow.Tag is int tagged ? tagged : 12;
+        int r = shadow.Tag is int tagged ? tagged : 12;   // under zero: hollow
         try
         {
-            shadow.Source ??= BitmapFor(r);
+            shadow.Source ??= BitmapFor(System.Math.Abs(r), r < 0);
             shadow.Visibility = shadow.Source != null ? Visibility.Visible : Visibility.Collapsed;
         }
         catch
@@ -85,15 +86,16 @@ internal static class PaneShadow
         }
     }
 
-    private static WriteableBitmap? BitmapFor(int cornerRadius)
+    private static WriteableBitmap? BitmapFor(int cornerRadius, bool hollow)
     {
-        if (Cache.TryGetValue(cornerRadius, out var hit)) return hit;
+        if (Cache.TryGetValue((cornerRadius, hollow), out var hit)) return hit;
         var (bgra, side, _) = PagePlate.BakePaneShadow(cornerRadius);
+        if (hollow) GlassEdge.Hollow(bgra, side, PagePlate.PaneShadowBleed, cornerRadius);
         var bmp = new WriteableBitmap(side, side);
         using (var st = WindowsRuntimeBufferExtensions.AsStream(bmp.PixelBuffer))
             st.Write(bgra, 0, bgra.Length);
         bmp.Invalidate();
-        Cache[cornerRadius] = bmp;
+        Cache[(cornerRadius, hollow)] = bmp;
         return bmp;
     }
 }

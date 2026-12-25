@@ -760,7 +760,7 @@ Console.WriteLine("== C. SOURCE PINS (deletion and gross edits only) ==");
                       "public static Canvas CreateHost(Image shadow)",
                       "Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Children = { shadow },").Ok
              && PinIn(CodeOf("src", "Quill", "Controls", "PaneShadow.cs"),
-                      "public static Image Create(int cornerRadius)",
+                      "public static Image Create(int cornerRadius, bool hollow = false)",
                       "Width = 0, Height = 0, NineGrid = new Thickness(slice), Stretch = Stretch.Fill, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false,").Ok
              && Count(CodeOf("src", "Quill", "Controls", "PaneShadow.cs"), "HorizontalAlignment.Stretch") == 0
              && Count(CodeOf("src", "Quill", "Controls", "PaneShadow.cs"), "VerticalAlignment.Stretch") == 0, "")),

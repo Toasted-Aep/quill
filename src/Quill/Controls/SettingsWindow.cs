@@ -221,12 +221,12 @@ public sealed class SettingsWindow
     private static Color OffInk => PageTheme.PaneCaption;
     private static Color Line => PageTheme.PaneRule;
     private static Color Accent => PageTheme.Accent;
-    private static Color PanelFill => PageTheme.PaneFill;
+    private static Color PanelFill => PageTheme.PanePlate;   // §81: nothing on glass
 
     /// <summary>One step off the pane, for a selected chip. Derived from
     /// <see cref="PageTheme.PaneWash(byte)"/> so <see cref="Ink"/> keeps
     /// 4.5:1 over the selected chip on mid-tone papers too.</summary>
-    private static Color PanelAlt => PageTheme.Over(PageTheme.PaneWash(26), PanelFill);
+    private static Color PanelAlt => PageTheme.PaneBand(PageTheme.PaneWash(26));
 
     private static Color Mix(Color a, Color b, double t) => Color.FromArgb(
         255,
@@ -3705,7 +3705,7 @@ public sealed class SettingsWindow
         {
             Width = d,
             Height = d,
-            Fill = fill ?? B(PageTheme.Over(PageTheme.PaneWash(0x1A), PanelFill)),   // 76.5: Concepts' wash
+            Fill = fill ?? B(PageTheme.PaneBand(PageTheme.PaneWash(0x1A))),   // 76.5: Concepts' wash
             Stroke = B(selected ? Ink : Line),
             StrokeThickness = selected ? 2 : 1,
         };

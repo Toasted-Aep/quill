@@ -128,12 +128,14 @@ public sealed class FloatingWindow
     // toolbars and the docked panels without depending on Z-index bookkeeping
     // inside a Grid it does not own. Its Child is _panel itself (exact panel size,
     // no bleed margin), while the light-page shadow lives in _host as a
-    // non-hit-testable Canvas/Image under the popup so the windowed Popup HWND
-    // never extends past the panel's edges.
+    // non-hit-testable Canvas/Image under the popup, so the popup never takes
+    // a press past the panel's edges.
     private readonly Popup _popup;
     private readonly Canvas _shadowHost;       // zero-size non-hit-testable host in _host
     private readonly Image _shadow;            // 9-slice cached drop shadow, light pages only
     private readonly Border _panel;            // the window itself
+    private readonly GlassBrush _glass = new();        // §81: what it is made of
+    private readonly Image _rim = GlassRim.Create();   // §81: the still light on its edge
     private readonly StackPanel _tabStrip;
     private readonly ScrollViewer _scroller;
     private readonly Border _pinned;           // what a tab keeps in place above its scrolling part
@@ -340,6 +342,7 @@ public sealed class FloatingWindow
     private FloatingWindow(Panel host, double width, double height)
     {
         _host = host;
+        GlassPolicy.Start();
         // The tenant's requested size is an INTENT, not the rendered size: a host
         // too small for it renders it smaller without forgetting this.
         _wantW = width;
@@ -377,7 +380,16 @@ public sealed class FloatingWindow
         shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _panel.Child = shell;
+        var rimHost = new Canvas
+        {
+            Width = 0,
+            Height = 0,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false,
+            Children = { _rim },
+        };
+        _panel.Child = new Grid { Children = { shell, rimHost } };
 
         // ---- header: close (upper-left), drag bar (top middle), info (upper-right)
         var header = new Grid { Padding = new Thickness(HeadPadX, HeadPadY, HeadPadX, 0) };
@@ -487,7 +499,7 @@ public sealed class FloatingWindow
         _panel.PointerEntered += (_, _) => FadeGrips(1);
         _panel.PointerExited += (_, _) => FadeGrips(0);
 
-        _shadow = PaneShadow.Create((int)Radius);
+        _shadow = PaneShadow.Create((int)Radius, hollow: true);
         _shadowHost = PaneShadow.CreateHost(_shadow);
         Canvas.SetZIndex(_shadowHost, ShadowZIndex);
         _host.Children.Add(_shadowHost);
@@ -495,12 +507,13 @@ public sealed class FloatingWindow
         _popup = new Popup
         {
             Child = _panel,
-            // the window may legitimately hang past the host's edge while dragged
-            ShouldConstrainToRootBounds = false,
+            // §81: inside Quill's own window, or the glass has no page to look through to.
+            // Nothing is cut off: ConstrainPosition keeps the whole panel on the page.
+            ShouldConstrainToRootBounds = true,
         };
         _popup.Opened += (_, _) => SyncShadow();
         _popup.Closed += (_, _) => SyncShadow();
-        _panel.SizeChanged += (_, _) => { SyncShadow(); Resized?.Invoke(); };
+        _panel.SizeChanged += (_, _) => { SyncShadow(); PlaceRim(); Resized?.Invoke(); };
         try { _panel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => SyncShadow()); } catch { }
         try { _panel.RegisterPropertyChangedCallback(UIElement.OpacityProperty, (_, _) => _shadow.Opacity = _panel.Opacity); } catch { }
 
@@ -521,9 +534,10 @@ public sealed class FloatingWindow
     // Theme
     // =======================================================================
 
-    /// <summary>§7/§27/§63: the floating windows (Settings, Export, Brushes,
-    /// Objects, History) take <see cref="PageTheme.PaneFill"/> (the page colour
-    /// nudged 4 L* away from the middle), outlined in <see cref="PageTheme.PaneRule"/>,
+    /// <summary>§7/§27/§63/§81: the floating windows (Settings, Export, Brushes,
+    /// Objects, History) are glass drawn towards <see cref="PageTheme.PaneFill"/> (the page
+    /// colour nudged 4 L* away from the middle), or that colour itself where Windows wants
+    /// nothing see-through, outlined in <see cref="PageTheme.PaneRule"/>,
     /// with a cached 9-slice soft shadow in <see cref="_host"/> on light pages only
     /// (<see cref="SyncShadow"/>), and every mark inked from the pane tokens.</summary>
     private void PaintPanel()
@@ -531,7 +545,9 @@ public sealed class FloatingWindow
         // A brush-level assignment: CardBrushFloat is a SHARED acrylic that
         // ApplyLiquidness re-tints for the whole app, so mutating it here would
         // repaint surfaces this window does not own.
-        _panel.Background = new SolidColorBrush(PageTheme.PaneFill);
+        if (PageTheme.Glass) _glass.Follow();
+        _panel.Background = PageTheme.Glass ? _glass : new SolidColorBrush(PageTheme.PaneFill);
+        PlaceRim();
         _panel.BorderBrush = new SolidColorBrush(PageTheme.PaneRule);
         SyncShadow();
         if (_dragPill != null)
@@ -549,6 +565,14 @@ public sealed class FloatingWindow
         PaintCornerMark(_infoMark, Icons.Info, stroked: false);
         foreach (var g in _gripMarks) g.Stroke = GripBrush();
         try { _panel.RequestedTheme = PanelTheme; } catch { }
+    }
+
+    /// <summary>§81: the light on the edge, inside the outline; none on a solid window.</summary>
+    private void PlaceRim()
+    {
+        if (!PageTheme.Glass) { _rim.Visibility = Visibility.Collapsed; return; }
+        GlassRim.Place(_rim, _panel.Width - 2 * PanelBorder, _panel.Height - 2 * PanelBorder,
+                       _host.XamlRoot?.RasterizationScale ?? 1);
     }
 
     /// <summary>Positions and toggles the in-tree shadow in <see cref="_host"/>
@@ -806,7 +830,9 @@ public sealed class FloatingWindow
         // moved has null insets and lands in `OpenOn`'s corner, and one the user
         // dragged comes back at the distance they dragged it to (§15.4e).
         ApplyGeometry();
-        if (_scroller.Content == null) ShowTab(_active);
+        // Built again as well when the page changed while the window was closed: what is still in the
+        // scroller then wears the last page's ink, dark words on a black page (§81).
+        if (_scroller.Content == null || !_built.ContainsKey(_active)) ShowTab(_active);
         _closing = false;
         _panel.IsHitTestVisible = true;
         _popup.IsOpen = true;
