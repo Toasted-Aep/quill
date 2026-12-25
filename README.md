@@ -1,122 +1,112 @@
-# Quill — pen-first lecture notes for Windows 11
+# Quill
 
-A WinUI 3 (Windows App SDK) drawing/notes app built from your design spec.
-Ink rendering is custom, on a GPU-accelerated Win2D canvas, with pressure-aware
-pen physics, so it feels closer to OneNote than to a toy canvas demo.
+Handwritten notes and sketches for Windows, made for a pen.
 
-## Build & run
+Quill is a notebook you write in by hand. Pages can be endless or a fixed size, your tools sit in a dial beside your work, and the ink reacts to how hard you press. It began as an app for lecture notes, and it works for sketching too.
 
-1. Install **Visual Studio 2022** (17.8 or newer) with these workloads:
-   - *.NET desktop development*
-   - *Windows application development* (includes the Windows App SDK / WinUI tooling)
-2. Open `Quill.sln`.
-3. In the toolbar, set the platform to **x64** (Win2D does not support AnyCPU).
-4. Press **F5**. The project is configured as *unpackaged + self-contained*,
-   so no MSIX packaging or certificate is needed.
-5. Don't run Visual Studio elevated (as admin) — the file save pickers used for
-   export don't work from elevated processes.
+![A page of physics notes in Quill, with the tool dial at the top left](docs/images/quill.png)
 
-If NuGet restore complains about exact versions, update `Microsoft.WindowsAppSDK`
-and `Microsoft.Graphics.Win2D` to the latest stable — the API surface used here
-is conservative.
+*The notes in these pictures are examples made for this page, drawn by Quill.*
 
-Notes are auto-saved to `Documents\Quill\library.json` by default (debounced,
-plus on page switch and app close); the folder is configurable in Settings.
+## Pens
 
-## What's implemented (vs the spec)
+There are 33 pens in five groups, plus an oil paint brush. Each one has its own size, colour, opacity, smoothing and pressure curve, and you can keep your own versions of them.
 
-**Input**
-- Pen drawing with pressure (and a pressure-independent highlighter)
-- Pen eraser tail → eraser, barrel button → lasso select (OneNote-style)
-- "Touch draw" toggle: finger/mouse drawing on demand; otherwise touch pans/pinch-zooms
+![Every pen in Quill, drawn once: writing pens, markers, lines and patterns, pencils and chalk, paint](docs/images/pens.png)
 
-**Pen tools** — Standard, Brush (strong pressure curve), Fountain (angled nib),
-Highlighter (uniform-alpha geometry, no blobby overlaps). Per-stroke colour
-(8 swatches + full colour picker) and thickness slider.
+The dial holds eight tools of your choice, with undo and redo between them. Size, opacity and smoothing are in its centre. You can dock it at any edge or corner, resize it, or swap it for a plain bar.
 
-**Erasers** — Point eraser (splits strokes, erasing only the touched part) and
-Stroke eraser (whole object). Both fully undoable.
+## Colour
 
-**Tools** — Lasso select (move with drag, Delete key removes), Ruler
-(straight lines snapped to 15°), Insert Free Space (drag to push content apart).
+Tap the middle of the dial and 370 colours open around it, laid out by COPIC marker code. HSL, RGB, an eyedropper, your recent colours and your own palettes are there as well.
 
-**Text** — Floating text boxes (drag by the grip, ✕ to delete) with Word-style
-formatting: font family/size, bold/italic/underline/strikethrough,
-superscript/subscript, text colour, highlight, bullets, indent/outdent,
-left/centre/right/justify. Spell-check is on (red squiggles) — it follows the
-Windows input languages, so install English/Italian/Turkish keyboards in
-Windows Settings and it proofs each language as you type in it.
+![The colour wheel open around the dial](docs/images/colours.png)
 
-**Math** — Browsable symbol palette (90 symbols, inserted at the caret) plus
-superscript/subscript — enough for most inline lecture math. See roadmap for
-full equation editing.
+## Layers
 
-**Page & canvas** — Background: white, cream, dark, total black (OLED) or any
-custom colour; grid: dotted/squares/row-lines with adjustable spacing; ink
-colours auto-contrast helpers (white swatch for dark pages). Zoom: buttons,
-Ctrl+wheel, touch pinch, live % indicator, tap % to reset.
+Add, name, reorder, fade and hide layers. Each one shows a small picture of what is on it.
 
-**History & replay** — Undo/redo (Ctrl+Z/Y) with a visible history list, and
-Replay mode that redraws the page stroke by stroke in original order.
+![A drawing on four layers: sky, water, hills and pencil](docs/images/layers.jpg)
 
-**Organisation** — Notebook → Section → Page tree in a collapsible sidebar;
-add/rename/delete at every level; auto-persisted library.
+## What else it does
 
-**Export** — Current page to PDF (built-in dependency-free PDF writer) or PNG,
-including text boxes, background and grid.
+**Writing**
+- Turns handwriting into text, or into maths that it works out for you.
+- Searches your handwriting as well as your typing.
+- Typed text boxes with fonts, lists, links and colours. Markdown you paste becomes formatted text.
+- Tables, shapes and typed equations. Hold the pen still at the end of a stroke and it becomes a clean shape.
+- Records audio while you write, and the ink follows the recording when you play it back.
+- Dictation through Windows' own speech recognition, comment pins, and a calculator that draws graphs.
 
-**UI/UX** — Pen row at the bottom, hideable per page (remembered per page);
-Minimal-UI mode (everything hidden except a restore button); full-screen
-toggle; Mica backdrop; pen-first layout with tooltips everywhere.
+**The page**
+- Nine papers, from plain white to blueprint, or any colour you like.
+- Dot, lined, graph, isometric and triangle grids, and one, two or three point perspective.
+- An infinite page, or A0 to A7, US sizes, cards and your own measurements.
+- Five ways to erase: the whole stroke, a hard edge, a soft edge, a slice, or a nudge.
+- A tool that pushes your notes apart to make room.
+- A history of your edits, and a replay that draws the page again stroke by stroke.
 
-## Phase 2 — implemented
+**In and out**
+- Import PDFs as a section you can write on, and pictures onto a page.
+- Export to PDF with sharp ink, selectable text and working links, for one page, a section or a whole notebook.
+- Export to SVG, PNG, JPG and Quill's own `.quill` file, or to HTML from the command palette.
 
-- **Handwriting → text (OCR pen)**: lasso-select ink, right-click →
-  *Convert handwriting to text* (Windows `InkAnalyzer`, line-aware). The ink
-  is replaced by an editable text box; fully undoable.
-- **Ink-to-Math**: right-click a lasso selection → *Convert handwriting to
-  maths (evaluate)* — recognised text is normalised and run through the
-  built-in `CalcEngine`, inserting `expression = result`.
-- **Equation editor (typed)**: Shapes menu → *Equation (typed)…* hosts
-  MathLive in a WebView2 dialog (LaTeX shortcuts); the rendered formula is
-  rasterised and inserted as a movable/resizable image object. Needs the
-  WebView2 runtime and internet access.
-- **Tables**: Shapes menu → *Table…* inserts an n×m grid of border shapes
-  with a text box per cell (single undo step). Photo paste already shipped.
-- **Multi-page PDF export**: Export menu → section or whole notebook as one
-  PDF (each page auto-fitted and captured in order).
-- **Vector PDF export**: Export menu → *vector PDF (ink & shapes)* — strokes,
-  shapes and the grid are written as true PDF paths (tiny files, crisp at any
-  zoom). Text boxes/images aren't vectorised; use the raster export for those.
-- **Touch-screen mode**: Settings toggle that enlarges every toolbar/panel
-  control to comfortable tap sizes.
+**Around it**
+- Notebooks, sections and pages, with folders, a gallery of page pictures and a trash that keeps things for 30 days.
+- English, with Turkish and Italian translations that are not complete yet.
+- `Ctrl+K` opens any page or command. `F1` lists the shortcuts, which can follow Quill, OneNote or Photoshop.
+- An optional AI assistant that is off until you choose a provider and enter your own key. It also works with a model on your own computer.
 
-## Roadmap (phase 3)
+The dial and the windows take their colours from the page you are on, and the page shows softly through the windows.
 
-- **Performance at scale**: swap `CanvasControl` for `CanvasVirtualControl` +
-  a cached static-ink layer once pages exceed a few thousand strokes. (The
-  draw loop already culls to the viewport, which covers most real pages.)
-- **Vector PDF text**: embed fonts and serialise text boxes into the vector
-  exporter so vector pages match the raster export exactly.
+| | |
+|---|---|
+| ![Settings over a light page and a black page](docs/images/glass.jpg) | ![Notes on a black page](docs/images/dark-page.png) |
 
-## Project layout
+## Your notes
 
-```
-src/Quill/
-  App.xaml(.cs)           app entry
-  MainWindow.xaml(.cs)    all chrome: toolbars, tree, format bar, export, zoom
-  Controls/InkSurface.cs  the ink engine (Win2D rendering, input, tools, replay)
-  Models/NoteModels.cs    Notebook/Section/Page/Stroke/Text data model (JSON)
-  Services/UndoRedo.cs    command-pattern undo/redo actions
-  Services/LibraryStore.cs persistence (Documents\Quill + backups/migration)
-  Services/PdfExporter.cs minimal PDF writer (no dependencies)
-  Helpers/Util.cs         colour + geometry helpers
+![The gallery, with four notebooks and small pictures of their pages](docs/images/gallery.png)
+
+Your notes are files on your own computer, in `Documents\Quill` unless you choose another folder. Quill saves a moment after you stop writing. It also keeps 12 older copies of your notebooks, at most one every 15 minutes, in a `backups` folder beside them.
+
+Oil paint is kept apart, in `%LOCALAPPDATA%\Quill\paint`. If you use it, copy that folder too when you back up or move your notes.
+
+## Get it running
+
+There is no installer yet, so you build it yourself. You need Windows and the [.NET SDK](https://dotnet.microsoft.com/download), version 8 or newer. Quill is made and tested on Windows 11.
+
+```powershell
+git clone https://github.com/Toasted-Aep/quill.git
+cd quill
+dotnet build src\Quill\Quill.csproj -c Release -p:Platform=x64
+.\src\Quill\bin\x64\Release\net8.0-windows10.0.19041.0\Quill.exe
 ```
 
-## Known limitations
+To use Visual Studio instead, install its tools for .NET desktop and Windows app development, open `Quill.sln`, choose **x64** and press **F5**.
 
-- Per-page undo history is cleared when you switch pages (the page content
-  itself is always saved).
-- Lasso selection moves ink strokes only (not text boxes — drag those by their grip).
-- Replay covers ink strokes; text boxes appear after the replay finishes.
-- Export rasterizes at screen DPI; export at 100% zoom for the cleanest output.
+A pen with pressure makes the most of it. A mouse or a finger works too.
+
+## Good to know before you start
+
+- **Sharing one library between computers is unfinished.** Quill can pick up changes through a synced folder such as OneDrive, but that part is due to be rewritten. Use one computer at a time and keep a copy.
+- **Locking a notebook is not encryption.** It asks for a password inside Quill, and the file itself can still be read.
+- **Undo starts afresh** when you go to another page. What is on the page is saved first.
+- **Pen tilt** is not used, and the taps with several fingers listed in Settings do nothing yet.
+- **Photoshop and DXF** are shown in the export window but cannot be written yet. The object market and Pexels tabs are empty.
+- **Imported PDF pages are pictures**, so their text cannot be selected.
+- **Typed equations** look best with an internet connection. Without one, Quill uses its own simpler editor.
+
+## Inside
+
+Quill is written in C# with WinUI 3 and the Windows App SDK. The ink is drawn on the graphics chip with Win2D, and finished ink is kept as sharp tiles so that full pages still move smoothly.
+
+| Where | What |
+|---|---|
+| `src/Quill/Controls` | The page and its ink, the dial, the colour wheel and the windows |
+| `src/Quill/Models` | Notebooks, pages, strokes, layers and pens |
+| `src/Quill/Services` | Saving, backups, exports, audio, tables and the calculator |
+| `src/Quill/Strings` | The words, in English, Turkish and Italian |
+| `tools` | Small programs that each check one part of Quill |
+| `docs` | Design notes and the to-do list |
+
+Found a problem or have an idea? [Open an issue](https://github.com/Toasted-Aep/quill/issues).
