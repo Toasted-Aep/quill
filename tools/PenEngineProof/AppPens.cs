@@ -133,10 +133,10 @@ static class AppPens
             Check("75: Fast and High keep Normal's strength within 10%, and the lines, patterns and drops exactly", ok, string.Join(" ", log));
         }
 
-        // (d) on a sharp screen a thin pen is made at the screen's size, live and saved
+        // (d) on a sharp screen every stamped pen is made at the screen's size, live and saved (the thin ones since 75, all since 80)
         {
             bool ok = true; var log = new List<string>();
-            foreach (var pen in new[] { PenType.Ballpoint, PenType.Pencil1, PenType.Pencil2, PenType.Chalk })
+            foreach (var pen in Enum.GetValues<PenType>().Where(p => PenRenderVersion.LatestRv(p) == 1 && !Shapes(p)))
             {
                 var st = Stroke(pen, Wave());
                 var ink = ColorUtil.Parse(st.Color);
@@ -152,14 +152,13 @@ static class AppPens
                 var saved = Screen(ds => cache.DrawCached(ds, device, st, Vector2.Zero, ink, 1f, PenQualityLevel.Normal, 1f, false));
                 var live = Screen(ds => wet.DrawIncremental(ds, device, st, ink, PenQualityLevel.Normal, 1f));
                 Diff(direct, saved, out double m1, out _); Diff(saved, live, out double m2, out _);
-                bool fine = pen != PenType.Chalk;
-                if (fine && (m1 > 0.06 || m2 > 0.06) || wet.BakeScale != (fine ? 2f : 1f)) ok = false;
+                if (m1 > 0.06 || m2 > 0.06 || wet.BakeScale != 2f) ok = false;
                 log.Add($"{pen}: saved vs drawn {m1:F3}%, live vs saved {m2:F3}%, made at {wet.BakeScale}x");
             }
             using var longCache = new StrokeBitmapCache { DisplayScale = 3f };
             var far = Stroke(PenType.Ballpoint, new List<StrokePoint> { new(0, 0, 0.5f), new(1200, 900, 0.5f) });
             longCache.WarmBake(device, far, Colors.Black, PenQualityLevel.Normal, 1f);
-            Check("75: at 200% the Ballpoint and the two pencils are as sharp saved and live as drawn outright, and one long line cannot fill the cache",
+            Check("80: at 200% every stamped pen is as sharp saved and live as drawn outright, and one long line cannot fill the cache",
                   ok && longCache.CurrentBytes < 8 * 1024 * 1024, string.Join("; ", log) + $"; long line {longCache.CurrentBytes / 1024} KB");
         }
 

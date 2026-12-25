@@ -43,12 +43,9 @@ public sealed class StrokeBitmapCache : IDisposable
 
     private float _displayScale = 1f;
 
-    /// <summary>The thin writing pens among the stamped ones: Ballpoint, which used to be a clean line, and the two
-    /// mechanical pencils. Made at the page's size and enlarged by a sharp screen they would look out of focus beside
-    /// the pens drawn as lines, so they are made at the screen's size (CONCEPTS-REF 75).</summary>
-    internal static bool IsFine(PenType pen) => pen is PenType.Ballpoint or PenType.Pencil1 or PenType.Pencil2;
-
-    /// <summary>Screen pixels per page unit at 100% zoom, for the pens of <see cref="IsFine"/>.</summary>
+    /// <summary>Screen pixels per page unit at 100% zoom. A picture made at the page's own size and enlarged by a
+    /// sharp screen looks out of focus, so every stamped pen is made at the screen's size (75 for the thin ones,
+    /// 80 for all).</summary>
     public float DisplayScale
     {
         get => _displayScale;
@@ -65,9 +62,9 @@ public sealed class StrokeBitmapCache : IDisposable
 
     /// <summary>How much finer than the zoom a stroke is baked. A long line stays at the plain size, so that a few
     /// of them cannot fill the cache.</summary>
-    private float SharpFactor(PenType pen, double pixels)
+    private float SharpFactor(double pixels)
     {
-        if (_displayScale <= 1f || !IsFine(pen)) return 1f;
+        if (_displayScale <= 1f) return 1f;
         return (float)Math.Clamp(Math.Sqrt(SharpMaxPixels / Math.Max(1.0, pixels)), 1.0, _displayScale);
     }
 
@@ -85,6 +82,9 @@ public sealed class StrokeBitmapCache : IDisposable
     public bool HasPendingBakes { get; private set; }
     public bool HitCapThisFrame { get; private set; }
     public bool HasFastPreviewThisFrame { get; private set; }
+    /// <summary>80: the page's ink comes from its tiles and only a few strokes are drawn from here. One whose picture
+    /// is not made yet is then drawn as it is, since the rougher preview would be seen beside the finished ink.</summary>
+    public bool NoPreview { get; set; }
 
     public void BeginFrame(double bakeBudgetMs = DefaultBakeBudgetMs, int maxBakesPerFrame = DefaultMaxBakesPerFrame)
     {
@@ -278,10 +278,10 @@ public sealed class StrokeBitmapCache : IDisposable
             // 96 MB LRU cap) so settling after panning stays under budget. Once settled
             // and the LRU cap is hit (no follow-up bake will replace it), draw all three
             // bands at Fast quality so a single-band fallback never stays on screen.
-            bool useFastPreview = isPanningOrZooming || !HitCapThisFrame;
+            bool useFastPreview = !NoPreview && (isPanningOrZooming || !HitCapThisFrame);
             var (stamps, sprites) = useFastPreview && look == null
                 ? StampRenderer.DrawDirectFastPreview(ds, rc, s, offset, s.Points.Count, shown, layerMul)
-                : StampRenderer.DrawDirect(ds, rc, s, offset, s.Points.Count, shown, layerMul, PenQualityLevel.Fast, look);
+                : StampRenderer.DrawDirect(ds, rc, s, offset, s.Points.Count, shown, layerMul, NoPreview ? quality : PenQualityLevel.Fast, look);
             if (useFastPreview) HasFastPreviewThisFrame = true;
             LastFrameStamps += stamps;
             LastFrameSprites += sprites;
@@ -389,7 +389,7 @@ public sealed class StrokeBitmapCache : IDisposable
         double rawWh = Math.Max(2.0, (by1 - by0) + pad * 2.0);
 
         int maxSide = Math.Min(MaxBitmapSidePx, (int)rc.Device.MaximumBitmapSizeInPixels);
-        float scale = reqZoom * SharpFactor(s.Pen, rawWw * rawWh * reqZoom * reqZoom);
+        float scale = reqZoom * SharpFactor(rawWw * rawWh * reqZoom * reqZoom);
         if (rawWw * scale > maxSide - 2 || rawWh * scale > maxSide - 2)
         {
             float f = (float)Math.Min((maxSide - 2) / (rawWw * scale), (maxSide - 2) / (rawWh * scale));
@@ -558,7 +558,7 @@ public sealed class WetStampBuffer : IDisposable
     /// <summary>Tiles of these looks hold an inverted mask (white = no ink) that is coloured in once, into Band0.</summary>
     private bool MaskTiles => _activeLook is WatercolorLook or MarkerLook;
 
-    /// <summary>As <see cref="StrokeBitmapCache.DisplayScale"/>, so that a fine pen is as sharp live as saved.</summary>
+    /// <summary>As <see cref="StrokeBitmapCache.DisplayScale"/>, so that a pen is as sharp live as saved.</summary>
     public float DisplayScale { get; set; } = 1f;
 
     public int StampedPoints => _stampedPoints;
@@ -601,7 +601,7 @@ public sealed class WetStampBuffer : IDisposable
             _activeLook = resolvedLook;
             _activeGrain = resolvedLook is not WatercolorLook && resolvedLook?.Grain is { Mask: true } g ? g : null;
             _activeStraightTint = resolvedLook?.StraightTint ?? false;
-            float screen = StrokeBitmapCache.IsFine(wetStroke.Pen) && float.IsFinite(DisplayScale) ? Math.Clamp(DisplayScale, 1f, 3f) : 1f;
+            float screen = float.IsFinite(DisplayScale) ? Math.Clamp(DisplayScale, 1f, 3f) : 1f;
             _bakeScale = float.IsFinite(viewZoom) && viewZoom > 0f ? Math.Clamp(viewZoom * screen, 0.5f, 4f) : 1f;
             _originWorld = new Vector2(
                 MathF.Floor(pts[0].X * _bakeScale) / _bakeScale,

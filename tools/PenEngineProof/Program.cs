@@ -1111,7 +1111,7 @@ try
             "var (rv, seed, arcStart) = PenRenderVersion.ResolveStrokeStampMeta(Pen, _resumedStroke, _wetSeed);",
             "PushAction(new AddStrokeAction(stroke), _page);",
             "try { _wetStamp.Reset(); } catch { }",
-            "if (PenRenderVersion.UsesStampEngine(stroke) && !DrawnAsShapes(stroke))",
+            "if (_tileStep < 0 && PenRenderVersion.UsesStampEngine(stroke) && !DrawnAsShapes(stroke))",
             "try",
             "_strokeCache.WarmBake(_canvas, stroke,");
 
@@ -1467,16 +1467,17 @@ try
                   $"svgInterleaved={svgInterleaved}, pdfInterleaved={pdfInterleaved}, pins={pinS3Bounds.Ok}/{pinS3Anchor.Ok}");
         }
 
-        // S1: 2,500+ stroke pages draw stamped strokes straight into _inkCache with no double caching
+        // S1: stamped strokes are drawn straight into the page's tiles (80) with no double caching
         {
-            var pinS1 = PinIn(inkCode, "private bool TryDrawInkCache(",
-                "_strokeCache.Clear();",
-                "bool prevInCanvasDraw = _inCanvasDraw;",
+            var pinS1 = PinIn(inkCode, "private int PrepareTiles()",
+                "bool before = _inCanvasDraw;",
                 "_inCanvasDraw = false;",
-                "DrawStroke(cds, sender, s, Vector2.Zero, null, veil: !IsSubject(s));",
-                "_inCanvasDraw = prevInCanvasDraw;");
-            Check("S1: TryDrawInkCache clears _strokeCache and disables _inCanvasDraw so 2,500+ stroke pages never double-cache stamped ink",
-                  pinS1.Ok, pinS1.Why);
+                "_tiles.Prepare(",
+                "DrawIntoTile);",
+                "_inCanvasDraw = before;");
+            var pinS1b = PinIn(inkCode, "private void DrawIntoTile(", "DrawStroke(ds, _canvas, ink.Stroke, Vector2.Zero, null, veil: false, layerMul: ink.Mul)");
+            Check("S1: PrepareTiles disables _inCanvasDraw while tiles are made, so the page never double-caches stamped ink",
+                  pinS1.Ok && pinS1b.Ok, pinS1.Why + pinS1b.Why);
         }
 
         // S2: Panning uncached stamped strokes into view spreads bakes over frames under budget without stalling
@@ -1562,7 +1563,7 @@ try
             var pinS2 = PinIn(inkCode, "private void OnRegionsInvalidated(",
                 "_strokeCache.BeginFrame(",
                 "StrokeBitmapCache.PanBakeBudgetMs",
-                "if (_strokeCache.HasPendingBakes)",
+                "if (_strokeCache.HasPendingBakes ||",
                 "_animRepaint = true;");
 
             Console.WriteLine($"BENCHMARK [PanInUncached {panInCount} stamped strokes @ 1920x1080]: unbudgeted={unbudgetedMs:F2} ms -> budgeted worst={worstFrameMs:F2} ms (frame1={firstFrameMs:F2} ms, frames={totalFrames}, directFrames={framesWithDirectDraws}, cached={panCache.EntryCount}/{panInCount})");
@@ -1819,14 +1820,14 @@ try
             {
                 var p1 = PinIn(inkCode, "public Rect? ContentBoundsWorld()", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : 0f");
                 var p2 = PinIn(inkCode, "private void OnPointerMoved(object sender, PointerRoutedEventArgs e)", "Math.Max(PenSize * 3f, StampRenderer.BakePadFor(Pen, PenSize)) * ViewZoom + 12");
-                var p3 = PinIn(inkCode, "void DrawStrokeStep(int bucket)", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f");
+                var p3 = PinIn(inkCode, "private static float InkPad(PenStroke s)", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f");
                 var p4 = PinIn(inkCode, "private static bool TryContentBounds(NotePage page, int targetWidth, int targetHeight,", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 0.5f");
-                var p5 = PinIn(inkCode, "private bool TryDrawInkCache(CanvasDrawingSession ds, ICanvasResourceCreator sender,", "PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f");
+                var p5 = PinIn(inkCode, "private int PrepareTiles()", "InkPad(s)");
                 var a1 = AbsentIn(inkCode, "public Rect? ContentBoundsWorld()", "StampRenderer.PadFor");
                 var a2 = AbsentIn(inkCode, "private void OnPointerMoved(object sender, PointerRoutedEventArgs e)", "StampRenderer.PadFor");
-                var a3 = AbsentIn(inkCode, "void DrawStrokeStep(int bucket)", "StampRenderer.PadFor");
+                var a3 = AbsentIn(inkCode, "void DrawPageStroke(PenStroke s)", "StampRenderer.PadFor");
                 var a4 = AbsentIn(inkCode, "private static bool TryContentBounds(NotePage page, int targetWidth, int targetHeight,", "StampRenderer.PadFor");
-                var a5 = AbsentIn(inkCode, "private bool TryDrawInkCache(CanvasDrawingSession ds, ICanvasResourceCreator sender,", "StampRenderer.PadFor");
+                var a5 = AbsentIn(inkCode, "private int PrepareTiles()", "StampRenderer.PadFor");
                 bool padUnchanged = MathF.Abs(StampRenderer.PadFor(PenType.Airbrush, 24f) - 66f) < 0.001f
                     && MathF.Abs(StampRenderer.PadFor(PenType.Airbrush, 48f) - 126f) < 0.001f;
 

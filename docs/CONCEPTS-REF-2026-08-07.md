@@ -20264,3 +20264,61 @@ Measured on the real `RichEditBox` (`tools/TextReopenProof`, in a window off the
 - By reading and pins only: the tap on a box whose focus fails (78.1), a press on an object over a table's line (78.6), and which page questions call `PageContextTextAsync` (78.5).
 - Not tried by hand in the running app. Two machines were simulated by files on one.
 - Settings' finger taps (TODO 8.18) are not touched: see that row.
+
+## 80 Smooth drawing on full pages, and sharper ink - 2026-12-25 (branch `duet/smooth`, TODO 9.1)
+
+Owner's words, 24 Dec: "what more things are there to do now? I want you to start doing them on the side where nothing will collide." 25 Dec, to measuring on the laptop's own screen: "Yes, start now". The goal is TODO 9.1: draw, pan and zoom as smoothly as Concepts, on the owner's laptop (2880x1800 at 200 %, 120 Hz, integrated graphics).
+
+### 80.1 What was slow
+
+Measured on `f323104`, Release. Every frame drew every stroke on the screen again: a light page moved at 110 frames a second, a full one (2,092 strokes) at 42, a crowded one at 25. Above 3,000 strokes an older shortcut drew the page small and stretched it, which was fast, blurred, and stalled 56 to 75 ms each time it was made again. Three smaller costs came with it: 25,000 separate dots of the dot grid when zoomed far out (48 a second on a light page), a selection taken off the page drawn stroke by stroke, and the grain of a crayon, watercolour or chalk made at its first stroke (a stall of 230 to 240 ms).
+
+### 80.2 The page's ink is kept as pictures (`InkTiles`)
+
+The ink of the page is drawn once into tiles of 512 pixels, and a frame draws the tiles.
+
+- **Sharpness.** A tile is made at the exact zoom and at the screen's own resolution, and its edges lie on whole pixels (`RestOnPixels` brings the view to whole pixels when it rests). A tile at rest holds the pixels the strokes would have drawn.
+- **Nobody tells it what changed.** `Sync` compares the page's strokes with the ones the tiles were made from, and only the tiles under a difference are drawn again: on every pass the order, look, size, layer and three points of each stroke, and after an edit every point. A stroke added, removed, moved or recoloured without a word is therefore still seen. An earlier picture of the page was added to by hand after each stroke and lost ink when one place forgot.
+- **Never blank.** A tile that is not ready is covered by another zoom's tiles; when none covers it, it is made in the same frame, and when that cannot be done its strokes are drawn on the spot.
+- **While the zoom moves** the nearest zoom's tiles are shown scaled, so ink is slightly soft during the movement. The exact ones are made when it rests, a few milliseconds per frame, from the middle out.
+- **Ahead of time.** While there is time left, one row of tiles around the screen is made, and at rest a coarser set for the next zoom out.
+- **Bounded.** The number of tiles depends on the screen (about 96 here, 100 MB). The ones not used for longest go first, and their pictures are used again.
+- **Stroke by stroke as before:** exports, replay, audio playback, free space, pages where shapes lie between strokes of different layers, and any error inside the tiles.
+
+A selection taken off the page has tiles of its own. **One visible difference:** while it is carried it lies on top of the other ink, and it goes back to its place in the order when it is let go. Before, it kept its place on the way.
+
+### 80.3 Sharper stamped pens
+
+Pens made of stamps (Crayon, Chalk, Dry Brush, Spatter, Watercolour and the like; all but Ballpoint, Pencil 1 and Pencil 2, which section 75 had made sharp) were kept at one pixel per page unit and stretched to twice that on this screen. They are now kept, and drawn live, at the screen's own resolution. Line pens do not change. Measured in `PenEngineProof` at 200 %: the wet, the settled and the directly drawn stroke of every stamped pen differ by 0.03 % at most.
+
+### 80.4 The smaller costs
+
+- The dot grid is drawn 256 dots at a time from one kept shape when there are more than 600 dots on the screen. The picture is the same, pixel for pixel. Exports draw it as before.
+- The grain is made on a background task when a pen that needs it is chosen (`InkSurface.WarmPen`). First crayon stroke 239 to 8 ms, first watercolour stroke 228 to 18 ms.
+- A wet stroke's frame takes 0.3 to 1 ms instead of 2.4 to 3.7 ms on a full page.
+
+### 80.5 Measured
+
+Frames a second on the screen, Release, plugged in, the same movements before and after. An empty page gives 110 to 113 in this measurement, so that is its ceiling. The writing figure includes the pauses between strokes.
+
+| Page | Slow pan | Fast pan | Zoom in | Zoom far out | Writing |
+|---|---|---|---|---|---|
+| Light | 110 to 111 | 111 to 110 | 113 to 111 | 88 to 107 | 100 to 100 |
+| Full, 2,092 strokes | 42 to 111 | 42 to 102 | 88 to 110 | 47 to 97 | 102 to 102 |
+| Very full, 3,042 strokes | 112 (blurred) to 108 | 100 to 104 | 97 to 109 | 74 to 95 | 101 to 101 |
+| Crowded in one place | 25 to 112 | 61 to 108 | 111 to 112 | 87 to 106 | 101 to 105 |
+| Speed Pen | 42 to 110 | 33 to 106 | 86 to 111 | 40 to 96 | 101 to 108 |
+| Dip Pen | 41 to 112 | 30 to 102 | 85 to 111 | 39 to 93 | 100 to 104 |
+| Crayon | 105 to 110 | 31 to 93 | 71 to 111 | 61 to 81 | 98 to 101 |
+| Pencil | 110 to 112 | 40 to 94 | 92 to 112 | 77 to 85 | 99 to 105 |
+
+With everything selected on the full page: pan 41 to 110, zoom out 40 to 105, drag 114 (the page was drawn 42 times a second while dragging before).
+
+**The price is memory.** On the full page after panning and zooming Quill holds 715 MB instead of 498, and 748 MB of graphics memory instead of 425 (the graphics chip of this laptop uses the main memory). The tiles do not grow with the page, only with the screen.
+
+### 80.6 Verification and limits
+
+- `tools/InkTilesProof` (new): 12 checks, among them 390 random edits, pans and zooms, each compared with the strokes drawn directly.
+- Pictures of every pen, before and after, at 60, 100 and 170 % on black and white paper: the line pens differ in one pixel of 700,000, greyed ink around a selection in none, the stamped pens are sharper, Dry Brush and Spatter most of all.
+- Not measured: Concepts itself (opening it can open a drawing of the owner's, which is off limits), the wait after a button press (the other half of TODO 9.1), and a real pen: strokes were sent by a program.
+- Zooming far out on a page full of crayon or pencil still drops to 81 to 85 a second, with single stops of up to 0.12 s.

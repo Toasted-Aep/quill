@@ -70,6 +70,14 @@ public static class GrainField
         }
     }
 
+    /// <summary>80: makes what a pen's grain needs before the pen touches the page, away from the drawing thread. Made
+    /// under the first stroke it held the pen up for about a quarter of a second.</summary>
+    public static Task WarmUp(CanvasDevice device, GrainSpec g) => Task.Run(() =>
+    {
+        try { if (g.Mask) GetDefaultBrushes(device, g); else GetField(g); }
+        catch { }   // a lost device: the stroke itself makes them, as before
+    });
+
     /// <summary>Smooth sample at a world position (0..1, uniformly distributed).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float At(float[] field, float texelWorld, float worldX, float worldY)

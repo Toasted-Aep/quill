@@ -79,7 +79,8 @@ public sealed class InkSurface : UserControl
 
     // ---- tool state -------------------------------------------------------
     public ToolType Tool { get; private set; } = ToolType.Pen;
-    public PenType Pen { get; set; } = PenType.Standard;
+    private PenType _pen = PenType.Standard;
+    public PenType Pen { get => _pen; set { if (_pen == value) return; _pen = value; WarmPen(); } }
     public Color PenColor { get; set; } = Color.FromArgb(255, 20, 20, 19);
     public float PenSize { get; set; } = 3.5f;
     public float PenSensitivity { get; set; } = 1f;
@@ -182,13 +183,22 @@ public sealed class InkSurface : UserControl
     public bool HandDrawMode { get; set; }
     public MouseMode MouseMode { get; set; } = MouseMode.Auto;
 
-    private const int InkCacheThreshold = 2500;   // static ink only for very large pages (the aggressive 600 + per-stroke cache-append dropped just-drawn ink, #hotfix)
-    private CanvasRenderTarget? _inkCache;
-    private Rect _inkCacheWorld;
-    private float _inkCacheScale = 1f;
-    private float _inkCacheBuiltZoom = 1f;   // ViewZoom when the cache was rendered (#55)
+    // 80: the finished ink as pictures, for pages of any size.
+    private readonly InkTiles _tiles = new();
+    private readonly List<InkTiles.Ink> _tileInk = new();
+    private readonly List<PenStroke> _liveInk = new();      // drawn by themselves over the tiles: a selection and what lies on it
+    private readonly HashSet<PenStroke> _liveSet = new(ReferenceEqualityComparer.Instance);
+    private (int, int, int, bool, bool) _liveKey;
+    private int _liveStep;               // counts the moments that can change who is drawn by itself
+    private int _tileStep = -1;          // where in the paint order the tiles go this pass; -1 = every stroke by itself
+    private bool _tileWorkQueued;
+    private readonly InkTiles _liveTiles = new();           // the same for the strokes drawn by themselves, while they hold still
+    private readonly List<InkTiles.Ink> _liveTileInk = new();
+    private bool _liveTiled, _liveChanged;
+    private Vector2 _liveOff;
+    // An edit was announced: read every point of the page at the next draw (InkTiles.Sync). A change nobody
+    // announces is still seen by a stroke's ends, middle, look and place in the list.
     private bool _inkCacheDirty = true;
-    private bool _inkCacheFaded;   // 76.8: the image holds the page faded behind a selection
 
     // ---- CONCEPTS-REF 63: stamped pen engine cache + wet tile accumulator ---
     private readonly StrokeBitmapCache _strokeCache = new();
@@ -207,6 +217,8 @@ public sealed class InkSurface : UserControl
             if (_penQualityLevel == next) return;
             _penQualityLevel = next;
             _strokeCache.Clear();
+            _tiles.Clear();
+            _liveTiles.Clear();
             _wetStamp.Reset();
             _inkCacheDirty = true;
             _canvas?.Invalidate();
@@ -564,9 +576,8 @@ public sealed class InkSurface : UserControl
                 _wetStamp.Dispose();
                 GrainField.Invalidate(_lastDevice);
                 ShapePens.Invalidate(_lastDevice);
-                _inkCacheDirty = true;
-                try { _inkCache?.Dispose(); } catch { }
-                _inkCache = null;
+                _tiles.Clear();
+                _liveTiles.Clear();
                 // §58.10 ruling B: a device loss ends a live oil gesture. Its
                 // scratch targets belong to the LOST device, so they can be
                 // neither committed nor drawn: the brush is dropped (scratch
@@ -661,25 +672,15 @@ public sealed class InkSurface : UserControl
 
         ContentChanged += () =>
         {
-            // text-box keystrokes never touch ink, so they leave the static-ink
-            // cache valid; every other edit invalidates it (#43). The per-stroke
-            // cache-append optimisation was removed — it dropped just-drawn ink.
+            // text-box keystrokes never touch ink; every other edit is looked for (80)
             if (_inkCacheTextOnly) return;
             _inkCacheDirty = true;
         };
-        // After a zoom settles, re-render the static-ink cache at the exact new
-        // zoom so big pages stop looking slightly soft between the 0.50-1.05x
-        // rebuild thresholds (#roughedge).
         _zoomSettleTimer.Tick += (_, _) =>
         {
             _zoomSettleTimer.Stop();
-            bool needRepaint = false;
-            if (_page != null && _page.Strokes.Count >= InkCacheThreshold &&
-                Math.Abs(ViewZoom - _inkCacheBuiltZoom) > 0.01f)
-            {
-                _inkCacheDirty = true;
-                needRepaint = true;
-            }
+            bool needRepaint = RestOnPixels();
+            if (_tileStep >= 0) QueueTileWork();
             CanvasDevice? curDev = null;
             try { curDev = _canvas.Device; } catch { }
             if (curDev != null && _strokeCache.NeedsLodRefresh(ViewZoom, curDev))
@@ -689,7 +690,7 @@ public sealed class InkSurface : UserControl
             if (needRepaint)
                 _canvas.Invalidate();
         };
-        Unloaded += (_, _) => { FlushPaint(); _strokeCache.Clear(); _wetStamp.Dispose(); _canvas.RemoveFromVisualTree(); };
+        Unloaded += (_, _) => { FlushPaint(); _strokeCache.Clear(); _tiles.Clear(); _liveTiles.Clear(); _wetStamp.Dispose(); _canvas.RemoveFromVisualTree(); };
     }
 
     // =======================================================================
@@ -886,6 +887,23 @@ public sealed class InkSurface : UserControl
         ViewChanged?.Invoke();
     }
 
+    /// <summary>80: a view that has come to rest is moved to the nearest whole screen pixel, less than half a pixel
+    /// away, so that finished ink looks the same as ink drawn just now. True when it moved.</summary>
+    private bool RestOnPixels()
+    {
+        if (ExportChromeless || _gestureTool != null || _touchPanActive || _mousePanning) return false;
+        double d = 1;
+        try { d = _canvas.Dpi / 96.0; } catch { }
+        var rest = new Vector2((float)(Math.Round(ViewOffset.X * d) / d), (float)(Math.Round(ViewOffset.Y * d) / d));
+        if (!float.IsFinite(rest.X) || !float.IsFinite(rest.Y) || Vector2.DistanceSquared(rest, ViewOffset) < 1e-6f) return false;
+        ViewOffset = _lastGoodOffset = rest;
+        if (_page != null) { _page.ViewX = rest.X; _page.ViewY = rest.Y; }
+        _textTransform.TranslateX = rest.X;
+        _textTransform.TranslateY = rest.Y;
+        ViewChanged?.Invoke();
+        return true;
+    }
+
     private void OnManipStarted(object sender, ManipulationStartedRoutedEventArgs e)
     {
         _touchPanActive =
@@ -1010,7 +1028,9 @@ public sealed class InkSurface : UserControl
             }
         }
         catch { }
-        _inkCacheDirty = true;   // fresh page, fresh ink cache (#43)
+        _inkCacheDirty = true;
+        _tiles.Clear();
+        _liveTiles.Clear();
         _strokeCache.Clear();
         _wetStamp.Reset();
         _gridDirty = true;       // fresh page, fresh spatial index
@@ -2623,6 +2643,7 @@ public sealed class InkSurface : UserControl
     {
         if (AnyLocked) return;   // 16.2's padlock
         _movingSel = true;
+        _liveStep++;
         _moveStart = pos;
         _moveDx = _moveDy = 0;
         _textMoveOrig.Clear();
@@ -3115,7 +3136,8 @@ public sealed class InkSurface : UserControl
                         _lastCommitMs = Environment.TickCount64;
                         _lastCommitEnd = new Vector2(pts[^1].X, pts[^1].Y);
                         try { _wetStamp.Reset(); } catch { }
-                        if (PenRenderVersion.UsesStampEngine(stroke) && !DrawnAsShapes(stroke))
+                        // 80: with tiles on, the next draw puts the finished stroke into them
+                        if (_tileStep < 0 && PenRenderVersion.UsesStampEngine(stroke) && !DrawnAsShapes(stroke))
                         {
                             try
                             {
@@ -5338,7 +5360,9 @@ public sealed class InkSurface : UserControl
                 if (t.TableId is { } table &&
                     (_activeShapeBack?.Id == table || _selShapes.Any(sh => sh.Id == table)))
                     _veilSubject.Add(t);
-        return before.Length != _veilSubject.Count || !_veilSubject.SetEquals(before);
+        bool moved = before.Length != _veilSubject.Count || !_veilSubject.SetEquals(before);
+        if (moved) _liveStep++;
+        return moved;
     }
 
     private void SetVeil(bool on)
@@ -6372,6 +6396,8 @@ public sealed class InkSurface : UserControl
                 IsViewMoving ? StrokeBitmapCache.PanBakeBudgetMs : StrokeBitmapCache.DefaultBakeBudgetMs,
                 IsViewMoving ? StrokeBitmapCache.PanMaxBakesPerFrame : StrokeBitmapCache.DefaultMaxBakesPerFrame);
         }
+        _tileStep = PrepareTiles();
+        _strokeCache.NoPreview = _tileStep >= 0;
         try
         {
             foreach (var region in args.InvalidatedRegions)
@@ -6396,8 +6422,10 @@ public sealed class InkSurface : UserControl
         {
             _inCanvasDraw = false;
         }
-        if (_strokeCache.HasPendingBakes)
+        if (_strokeCache.HasPendingBakes || (_tileStep >= 0 && (_tiles.HasPending || (_liveTiled && _liveTiles.HasPending))))
             _animRepaint = true;
+        else if (_tileStep >= 0 && _tiles.HasRingWork)
+            QueueTileWork();
 
         // §27.1: every session opened above is closed by here, so the
         // surface can safely be told it wants another frame. Routed through
@@ -6766,7 +6794,7 @@ public sealed class InkSurface : UserControl
                        regionT;
 
         if (!ExportOmitBackground) DrawPaper(ds, region, bg);
-        if (!ExportOmitGrid) DrawGrid(ds, bg);
+        if (!ExportOmitGrid) DrawGrid(ds, bg, region);
         DrawPerspective(ds, bg);
         DrawArtboard(ds, bg);
         DrawPageTitle(ds, bg);
@@ -6787,27 +6815,10 @@ public sealed class InkSurface : UserControl
         var plan = CurrentDrawPlan(_page);
         bool multiLayer = plan.LayerCount > 1;
 
-        // Big pages draw settled ink from the offscreen cache (#43); anything
-        // that offsets strokes (replay, selection move, free space) falls back
-        // to the classic per-stroke path so offsets stay live.
-        // 16.7: the cache holds RENDERED pixels, so it cannot follow a fade that
-        // moves every frame. It stands down for the duration rather than being
-        // rebuilt 190 ms in a row, which is what marking it dirty per frame would
-        // cost on exactly the pages (2500+ strokes) that need it most.
-        // 76.8: once the fade has arrived it stands still, so the cache is used
-        // again, holding the faded page with the selection in its own colours.
-        // §58.4: the cache is ONE image of every stroke, so it can stand in for
-        // the Strokes steps only where no shape is painted between two layers'
-        // strokes; InkCacheStep says where that is, or -1 (per-stroke path).
-        // §58.10 check 1: asked PER PASS, not per region. This method runs once
-        // per invalidated region (a pass can hold ~120), and the multi-layer
-        // answer walks every stroke and shape - so it is memoised on the plan
-        // against (_page, _drawPass): the first region of a pass walks, every
-        // other region is O(1). One layer never walks at all.
-        bool cacheEligible = !_replaying && !_movingSel && !_spacing &&
-                             (!Veiling || (_veil >= 1 && !_veilTicking)) &&
-                             _page.Strokes.Count >= InkCacheThreshold && AudioPlayheadPosition == null;
-        int cacheStep = cacheEligible ? plan.InkCacheStep(_page, _drawPass) : -1;
+        // 80: finished ink comes from its tiles. Anything that moves or hides strokes one by one (replay, free
+        // space, a playing recording) and every export draws the strokes themselves, as does a page whose layers
+        // have shapes between their strokes. PrepareTiles decided it once for all regions of this pass.
+        int cacheStep = _tileStep;
         bool cacheDrawn = false;
 
         PenStroke? activeStroke = null;
@@ -6859,11 +6870,12 @@ public sealed class InkSurface : UserControl
                 if (cacheStep >= 0)
                 {
                     // Steps below cacheStep hold no strokes by InkCacheStep's
-                    // definition; steps above it are already in the image.
+                    // definition; steps above it are already in the tiles.
                     if (si < cacheStep || cacheDrawn) continue;
-                    cacheDrawn = TryDrawInkCache(ds, sender, visMinX, visMinY, visMaxX, visMaxY);
-                    if (cacheDrawn) continue;
-                    cacheStep = -1;   // the cache failed: per-stroke from here up
+                    cacheDrawn = true;
+                    ShowTiles(ds, region, regionT);
+                    if (!_liveTiled) foreach (var s in _liveInk) DrawPageStroke(s);
+                    continue;
                 }
                 DrawStrokeStep(step.Bucket);
                 continue;
@@ -6922,27 +6934,32 @@ public sealed class InkSurface : UserControl
             foreach (var s in _page!.Strokes)
             {
                 if (multiLayer && plan.BucketOf(s.LayerKey) != bucket) continue;
-                var off = Vector2.Zero;
-                if (_movingSel && _selectedSet.Contains(s)) off = new Vector2(_moveDx, _moveDy);
-                else if (_spacing && s.Points.Count > 0 && s.MinY >= _spaceY) off = new Vector2(0, (float)_spaceDelta);
+                DrawPageStroke(s);
+            }
+        }
 
-                if (AudioPlayheadPosition != null && RecordingStartTicks != null)
-                {
-                    long strokeOffsetTicks = AudioOffsetOf(s);
-                    if (strokeOffsetTicks > AudioPlayheadPosition.Value.Ticks) continue;
-                }
+        void DrawPageStroke(PenStroke s)
+        {
+            var off = Vector2.Zero;
+            if (_movingSel && _selectedSet.Contains(s)) off = new Vector2(_moveDx, _moveDy);
+            else if (_spacing && s.Points.Count > 0 && s.MinY >= _spaceY) off = new Vector2(0, (float)_spaceDelta);
 
-                s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-                float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f;
-                if (bx1 + off.X >= visMinX - pad && bx0 + off.X <= visMaxX + pad &&
-                    by1 + off.Y >= visMinY - pad && by0 + off.Y <= visMaxY + pad)
+            if (AudioPlayheadPosition != null && RecordingStartTicks != null)
+            {
+                long strokeOffsetTicks = AudioOffsetOf(s);
+                if (strokeOffsetTicks > AudioPlayheadPosition.Value.Ticks) return;
+            }
+
+            s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
+            float pad = InkPad(s);
+            if (bx1 + off.X >= visMinX - pad && bx0 + off.X <= visMaxX + pad &&
+                by1 + off.Y >= visMinY - pad && by0 + off.Y <= visMaxY + pad)
+            {
+                if (s == activeStroke)
                 {
-                    if (s == activeStroke)
-                    {
-                        DrawStrokeGlow(ds, sender, s, off);
-                    }
-                    DrawStroke(ds, sender, s, off, null, veil: !IsSubject(s));
+                    DrawStrokeGlow(ds, sender, s, off);
                 }
+                DrawStroke(ds, sender, s, off, null, veil: !IsSubject(s));
             }
         }
 
@@ -7172,7 +7189,7 @@ public sealed class InkSurface : UserControl
         ds.FillRectangle(new Rect(tl.X, tl.Y, w, h), brush);
     }
 
-    private void DrawGrid(CanvasDrawingSession ds, Color bg)
+    private void DrawGrid(CanvasDrawingSession ds, Color bg, Rect region)
     {
         if (_page == null || _page.Grid == GridType.None) return;
         float spacing = (float)Math.Max(8, _page.GridSpacing);
@@ -7217,9 +7234,18 @@ public sealed class InkSurface : UserControl
             tl = new Vector2(MathF.Max(tl.X, (float)box.X), MathF.Max(tl.Y, (float)box.Y));
             br = new Vector2(MathF.Min(br.X, (float)box.Right), MathF.Min(br.Y, (float)box.Bottom));
             if (br.X <= tl.X || br.Y <= tl.Y) return;
-            startX = MathF.Floor(tl.X / spacing) * spacing;
-            startY = MathF.Floor(tl.Y / spacing) * spacing;
         }
+        // 80: only what this part of the screen shows, and a little past its edge. The spacing above is still the
+        // whole view's, so every part draws the same grid.
+        var full = (Tl: tl, Br: br);
+        float past = 4f / ViewZoom;
+        var rtl = ToWorld(new Vector2((float)region.X, (float)region.Y));
+        var rbr = ToWorld(new Vector2((float)region.Right, (float)region.Bottom));
+        tl = new Vector2(MathF.Max(tl.X, rtl.X - past), MathF.Max(tl.Y, rtl.Y - past));
+        br = new Vector2(MathF.Min(br.X, rbr.X + past), MathF.Min(br.Y, rbr.Y + past));
+        if (br.X <= tl.X || br.Y <= tl.Y) return;
+        startX = MathF.Floor(tl.X / spacing) * spacing;
+        startY = MathF.Floor(tl.Y / spacing) * spacing;
 
         // 12.2's Orientation circles. Read ONLY by the kinds 12.3 gives the
         // control to - a square grid and a dot grid are unchanged by a 90 degree
@@ -7237,6 +7263,11 @@ public sealed class InkSurface : UserControl
         switch (_page.Grid)
         {
             case GridType.Dotted:
+                if (confine == null && !ExportChromeless && (br.X - tl.X) / spacing * ((br.Y - tl.Y) / spacing) > 600)
+                {
+                    DrawManyDots(ds, startX, startY, br, spacing, MathF.Max(1.0f, lw * 1.4f * ViewZoom), gridColor);
+                    break;
+                }
                 for (float y = startY; y < br.Y; y += spacing)
                     for (float x = startX; x < br.X; x += spacing)
                         ds.FillCircle(new Vector2(x, y), MathF.Max(1.0f, lw * 1.4f * ViewZoom) / ViewZoom, gridColor);
@@ -7283,7 +7314,7 @@ public sealed class InkSurface : UserControl
                     float sp = spacing;
                     float fine = (float)GridLattice.FinestPerp(kind, angle, sp);
                     while (fine >= 0.01f &&
-                           (br.X - tl.X) / fine * ((br.Y - tl.Y) / fine) > 25000)
+                           (full.Br.X - full.Tl.X) / fine * ((full.Br.Y - full.Tl.Y) / fine) > 25000)
                     { sp *= 2; fine *= 2; }
 
                     // The first family is the straight one, drawn fainter (GridArt.StraightShare).
@@ -7297,6 +7328,41 @@ public sealed class InkSurface : UserControl
                 }
                 break;
         }
+    }
+
+    private const int DotsPerSide = 16;
+    private CanvasCachedGeometry? _dots;
+    private (float Step, float Radius, float Dpi) _dotsMade;
+    private CanvasDevice? _dotsDevice;
+
+    /// <summary>80: zoomed far out a dot grid is up to 25,000 dots, which took longer to draw one by one than all the
+    /// ink. They are drawn 256 at a time from one prepared shape, made at the size the screen shows.</summary>
+    private void DrawManyDots(CanvasDrawingSession ds, float startX, float startY, Vector2 br, float spacing, float radius, Color color)
+    {
+        var made = (spacing * ViewZoom, radius, ds.Dpi);
+        if (_dots == null || made != _dotsMade || !ReferenceEquals(_dotsDevice, ds.Device))
+        {
+            using var path = new CanvasPathBuilder(ds);
+            for (int j = 0; j < DotsPerSide; j++)
+                for (int i = 0; i < DotsPerSide; i++)
+                {
+                    var c = new Vector2(i * made.Item1, j * made.Item1);
+                    path.BeginFigure(c + new Vector2(radius, 0));
+                    path.AddArc(c, radius, radius, 0, MathF.Tau);
+                    path.EndFigure(CanvasFigureLoop.Closed);
+                }
+            using var shape = CanvasGeometry.CreatePath(path);
+            _dots?.Dispose();
+            _dots = CanvasCachedGeometry.CreateFill(shape, CanvasGeometry.ComputeFlatteningTolerance(ds.Dpi, 1f));
+            _dotsMade = made;
+            _dotsDevice = ds.Device;
+        }
+        var world = ds.Transform;
+        ds.Transform = Matrix3x2.CreateScale(1f / ViewZoom) * world;
+        for (float y = startY; y < br.Y; y += spacing * DotsPerSide)
+            for (float x = startX; x < br.X; x += spacing * DotsPerSide)
+                ds.DrawCachedGeometry(_dots, x * ViewZoom, y * ViewZoom, color);
+        ds.Transform = world;
     }
 
     // One parallel family of construction lines: direction angleDeg, adjacent
@@ -8882,6 +8948,20 @@ public sealed class InkSurface : UserControl
         }
         if (now != null) _lastDevice = now;
         try { DispatcherQueue.TryEnqueue(RepaintIfOwed); } catch { }
+        WarmPen();
+    }
+
+    /// <summary>80: a grain pen that is still the one in hand a moment later has its grain made ready.</summary>
+    private async void WarmPen()
+    {
+        try
+        {
+            var pen = _pen;
+            if (PenLooks.Default(pen)?.Grain is not { } grain) return;
+            await Task.Delay(300);
+            if (_pen == pen && _canvas.Device is { } device) await GrainField.WarmUp(device, grain);
+        }
+        catch { }
     }
 
     /// <summary>False when §58.11 R1 refused it (the active layer draws
@@ -12063,98 +12143,167 @@ public sealed class InkSurface : UserControl
         return true;
     }
 
-    private bool TryDrawInkCache(CanvasDrawingSession ds, ICanvasResourceCreator sender,
-                                 float vx0, float vy0, float vx1, float vy1)
+    // =======================================================================
+    // 80: finished ink, kept as pictures
+    // =======================================================================
+
+    /// <summary>How far a stroke's ink can reach past its points.</summary>
+    private static float InkPad(PenStroke s) =>
+        PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f;
+
+    /// <summary>Gets the tiles ready for this draw, before any part of the screen is drawn. The answer is where in
+    /// the paint order they go (<see cref="DrawPlan.InkCacheStep(NotePage, long)"/>), or -1: draw every stroke.</summary>
+    private int PrepareTiles()
     {
+        _liveInk.Clear();
+        _liveTiled = false;
+        if (_page == null || ExportChromeless || _replaying || _spacing || AudioPlayheadPosition != null) return -1;
+        double dip = _canvas.Dpi / 96.0, w = ActualWidth, h = ActualHeight;
+        if (w < 1 || h < 1 || Math.Abs(ViewOffset.X) > 1e7f || Math.Abs(ViewOffset.Y) > 1e7f) return -1;
+        var plan = CurrentDrawPlan(_page);
+        int at = plan.InkCacheStep(_page, _drawPass);
+        if (at < 0) return -1;
+
+        FindLiveInk();
+        _tileInk.Clear();
+        bool layered = plan.LayerCount > 1;
+        foreach (var step in plan.Steps)
+        {
+            if (step.Kind != DrawStepKind.Strokes) continue;
+            foreach (var s in _page.Strokes)
+            {
+                if (layered && plan.BucketOf(s.LayerKey) != step.Bucket) continue;
+                if (s.Points.Count == 0) continue;
+                if (_liveSet.Count > 0 && _liveSet.Contains(s)) { _liveInk.Add(s); continue; }
+                float mul = LayerMultiplier(s.LayerKey);
+                if (mul > 0f) _tileInk.Add(new InkTiles.Ink(s, mul, InkPad(s)));
+            }
+            if (!layered) break;
+        }
+
+        bool before = _inCanvasDraw;
+        _inCanvasDraw = false;   // into a tile a stroke is drawn as itself, never from another picture
         try
         {
-            bool coversView = _inkCache != null &&
-                vx0 >= _inkCacheWorld.Left && vy0 >= _inkCacheWorld.Top &&
-                vx1 <= _inkCacheWorld.Right && vy1 <= _inkCacheWorld.Bottom;
-
-            // Compare against the zoom the cache was BUILT at, not the render
-            // scale: on large windows the 4096px clamp lowers the render scale,
-            // and comparing against it made this false every frame — a
-            // permanent rebuild loop (#55).
-            bool zoomOk = _inkCache != null && ViewZoom / _inkCacheBuiltZoom is > 0.50f and < 1.05f;
-
-            // An export asks for the page's own colours, and must never be handed a faded image.
-            if (_inkCacheDirty || !zoomOk || !coversView || _inkCacheFaded != Veiling)
-            {
-                // build around the FULL viewport — under the virtual control the
-                // vx params describe one invalidated region, which may be tiny
-                var ftl = ToWorld(new Vector2(0, 0));
-                var fbr = ToWorld(new Vector2((float)ActualWidth, (float)ActualHeight));
-                double vw = Math.Max(64, fbr.X - ftl.X), vh = Math.Max(64, fbr.Y - ftl.Y);
-                var world = new Rect(ftl.X - vw, ftl.Y - vh, vw * 3, vh * 3);
-                float scale = ViewZoom * 1.5f;
-                double pxW = world.Width * scale, pxH = world.Height * scale;
-                const double maxPx = 4096;
-                if (pxW > maxPx || pxH > maxPx)
-                {
-                    double f = Math.Min(maxPx / pxW, maxPx / pxH);
-                    scale *= (float)f;
-                    pxW *= f;
-                    pxH *= f;
-                }
-
-                _strokeCache.Clear();
-                _inkCache?.Dispose();
-                _inkCache = new CanvasRenderTarget(sender, (float)pxW, (float)pxH, 96);
-                using (var cds = _inkCache.CreateDrawingSession())
-                {
-                    cds.Clear(Colors.Transparent);
-                    cds.Transform = Matrix3x2.CreateTranslation((float)-world.X, (float)-world.Y) *
-                                    Matrix3x2.CreateScale(scale);
-                    // Draw stamped strokes directly into _inkCache at _inkCacheScale
-                    // instead of populating _strokeCache too (no double GPU caching).
-                    bool prevInCanvasDraw = _inCanvasDraw;
-                    _inCanvasDraw = false;
-                    try
-                    {
-                        // §18.5 / 49.8 / 58.4: the cache holds RENDERED pixels, so
-                        // the order it bakes them in is the order they are seen in.
-                        // It walks the same plan's Strokes steps the live loop
-                        // walks, or a page would reorder itself the moment it
-                        // crossed InkCacheThreshold. A hidden layer has no step.
-                        var cachePlan = CurrentDrawPlan(_page!);
-                        bool cacheMulti = cachePlan.LayerCount > 1;
-                        foreach (var step in cachePlan.Steps)
-                        {
-                        if (step.Kind != DrawStepKind.Strokes) continue;
-                        foreach (var s in _page!.Strokes)
-                        {
-                            if (cacheMulti && cachePlan.BucketOf(s.LayerKey) != step.Bucket) continue;
-                            s.GetBounds(out float bx0, out float by0, out float bx1, out float by1);
-                            float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f;
-                            if (bx1 < world.Left - pad || bx0 > world.Right + pad ||
-                                by1 < world.Top - pad || by0 > world.Bottom + pad) continue;
-                            DrawStroke(cds, sender, s, Vector2.Zero, null, veil: !IsSubject(s));
-                        }
-                        }
-                    }
-                    finally
-                    {
-                        _inCanvasDraw = prevInCanvasDraw;
-                    }
-                }
-                _inkCacheWorld = world;
-                _inkCacheScale = scale;
-                _inkCacheBuiltZoom = ViewZoom;
-                _inkCacheFaded = Veiling;
-                _inkCacheDirty = false;
-            }
-
-            if (_inkCache == null) return false;
-            ds.DrawImage(_inkCache, _inkCacheWorld);
-            return true;
+            _tiles.Sync(_page, _canvas.Device, _tileInk, deep: _inkCacheDirty);
+            PrepareLiveTiles(dip, w, h);
+            _inkCacheDirty = false;
+            _tiles.Prepare(_canvas, ViewZoom * dip, ViewOffset.X * dip, ViewOffset.Y * dip,
+                           (int)Math.Ceiling(w * dip), (int)Math.Ceiling(h * dip), dip, DrawIntoTile);
+            return at;
         }
         catch
         {
-            _inkCache?.Dispose();
-            _inkCache = null;
-            return false;   // fall back to the per-stroke path
+            _tiles.Clear();
+            _liveTiles.Clear();
+            _inkCacheDirty = true;
+            _liveInk.Clear();
+            _liveTiled = false;
+            return -1;           // every stroke by itself: slower, and nothing is missing
         }
+        finally { _inCanvasDraw = before; }
+    }
+
+    private void DrawIntoTile(CanvasDrawingSession ds, in InkTiles.Ink ink) =>
+        DrawStroke(ds, _canvas, ink.Stroke, Vector2.Zero, null, veil: false, layerMul: ink.Mul);
+
+    /// <summary>The strokes that a selection keeps out of the page's tiles get tiles of their own, or a large
+    /// selection would be drawn stroke by stroke for every frame of a pan. Not while they fade, or change from one
+    /// draw to the next, as under a turning or stretching handle.</summary>
+    private void PrepareLiveTiles(double dip, double w, double h)
+    {
+        if (_liveInk.Count == 0) { if (_liveTileInk.Count > 0) { _liveTileInk.Clear(); _liveTiles.Clear(); } return; }
+        if (Veiling && (_veil < 1 || _veilTicking)) return;
+        _liveTileInk.Clear();
+        bool veil = Veiling;
+        foreach (var s in _liveInk)
+        {
+            float mul = LayerMultiplier(s.LayerKey);
+            if (mul > 0f) _liveTileInk.Add(new InkTiles.Ink(s, mul, InkPad(s), veil && !IsSubject(s) ? 1 : 0));
+        }
+        _liveTiles.Sync(_page!, _canvas.Device, _liveTileInk, deep: true);   // few, and a handle changes them without a word
+        bool again = _liveTiles.Changes > 0 && _liveChanged;
+        _liveChanged = _liveTiles.Changes > 0;
+        if (again) return;
+        _liveOff = _movingSel ? new Vector2(_moveDx, _moveDy) : Vector2.Zero;
+        double scale = ViewZoom * dip;
+        _liveTiles.Prepare(_canvas, scale, ViewOffset.X * dip + _liveOff.X * scale, ViewOffset.Y * dip + _liveOff.Y * scale,
+                           (int)Math.Ceiling(w * dip), (int)Math.Ceiling(h * dip), dip, DrawIntoLiveTile, ahead: false);
+        _liveTiled = true;
+    }
+
+    private void DrawIntoLiveTile(CanvasDrawingSession ds, in InkTiles.Ink ink) =>
+        DrawStroke(ds, _canvas, ink.Stroke, Vector2.Zero, null, veil: ink.Mark == 1, layerMul: ink.Mul);
+
+    private void ShowTiles(CanvasDrawingSession ds, Rect region, Matrix3x2 regionT)
+    {
+        var world = ds.Transform;
+        bool before = _inCanvasDraw;
+        ds.Transform = regionT;
+        _inCanvasDraw = false;
+        try
+        {
+            _tiles.Show(ds, region, _canvas.Dpi / 96.0, world, DrawIntoTile,
+                        Veiling ? (float)Motion.FadeEase(_veil) : 0f, VeilGrey);
+            if (_liveTiled)
+                _liveTiles.Show(ds, region, _canvas.Dpi / 96.0, Matrix3x2.CreateTranslation(_liveOff) * world, DrawIntoLiveTile);
+        }
+        finally
+        {
+            _inCanvasDraw = before;
+            ds.Transform = world;
+        }
+    }
+
+    /// <summary>Chooses the strokes that are drawn by themselves over the tiles: the ones a selection keeps in
+    /// their own colours, with every later stroke that lies on one of them, so that what was on top stays on top;
+    /// or the ones being carried along, which float over the page until they are let go. Each stroke is either in the
+    /// tiles or here, never in both and never in neither.</summary>
+    private void FindLiveInk()
+    {
+        bool veil = Veiling;
+        if (!veil && !_movingSel) { _liveSet.Clear(); _liveKey = default; return; }
+        var key = (_liveStep, _page!.Strokes.Count, _veilSubject.Count * 8191 + _selectedSet.Count, veil, _movingSel);
+        if (key == _liveKey && !_inkCacheDirty) return;
+        _liveKey = key;
+        _liveSet.Clear();
+        var over = new List<(float X0, float Y0, float X1, float Y1)>();
+        const int most = 400;   // a selection under a whole page of ink: let it come to the top instead
+        foreach (var s in _page.Strokes)
+        {
+            bool subject = _movingSel ? _selectedSet.Contains(s) : IsSubject(s);
+            if (!subject && (_movingSel || over.Count == 0 || over.Count > most)) continue;
+            s.GetBounds(out float x0, out float y0, out float x1, out float y1);
+            float pad = InkPad(s);
+            x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+            if (!subject)
+            {
+                bool lies = false;
+                foreach (var o in over)
+                    if (x1 >= o.X0 && x0 <= o.X1 && y1 >= o.Y0 && y0 <= o.Y1) { lies = true; break; }
+                if (!lies) continue;
+            }
+            _liveSet.Add(s);
+            if (over.Count <= most) over.Add((x0, y0, x1, y1));
+        }
+    }
+
+    /// <summary>The tiles that a pan or a zoom out would need next are made between other work, a few milliseconds
+    /// at a time.</summary>
+    private void QueueTileWork()
+    {
+        if (_tileWorkQueued) return;
+        try
+        {
+            _tileWorkQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                _tileWorkQueued = false;
+                if (_page == null || _inCanvasDraw || _gestureTool != null) return;
+                try { if (_tiles.WorkAhead(_canvas, DrawIntoTile, still: !IsViewMoving)) QueueTileWork(); }
+                catch { _tiles.Clear(); _canvas.Invalidate(); }
+            });
+        }
+        catch { }
     }
 
     private bool _inkCacheTextOnly;
