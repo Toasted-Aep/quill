@@ -6,9 +6,9 @@
 # Aborts instantly if the machine is not idle or the user takes it back.
 
 $ErrorActionPreference = "Stop"
-$S = "C:\Users\irony\AppData\Local\Temp\claude\C--Users-irony\5d0bc6f7-2eaf-4e19-afbf-f5efd33b5de9\scratchpad"
-. "$S\q.ps1"
-. "$S\vp_lib.ps1"
+$S = Join-Path $env:TEMP "quill-scratchpad"
+. "$PSScriptRoot\q.ps1"
+. "$PSScriptRoot\vp_lib.ps1"
 $O = $script:VPOUT
 
 # ---- Rule zero gate. Re-checked here even though vp_wait.ps1 already passed.

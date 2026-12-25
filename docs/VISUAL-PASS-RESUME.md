@@ -453,7 +453,7 @@ The third reading is the person signature the brief describes, unmistakably:
 2810,1070 → 2809,1072 → 2805,1085 → 2787,1168 → … → 2789,1280 → 2786,1278 →
 2740,1222 → 2720,1158` — large moves decaying into 1–6 px settling corrections,
 then a return sweep. `LogonUI` was absent throughout and the foreground window
-was `Claude`. **This is a new kind of gate failure from the three §43.6
+was another app's. **This is a new kind of gate failure from the three §43.6
 records:** those were a LOCKED machine that `OpenInputDesktop` reported as
 unlocked. This is an UNLOCKED machine with somebody actually at it.
 
@@ -490,7 +490,7 @@ did not happen.** Written up in full at CONCEPTS-REF §43.
 | `LogonUI` process | absent | **PRESENT, pid 25616** |
 | `OpenInputDesktop` | succeeds | **succeeds** — four probes, 1.5 s apart |
 | desktop name | reads normally | reads normally |
-| foreground window | `claude` | `ShellExperienceHost` |
+| foreground window | another app | `ShellExperienceHost` |
 | cursor over 30 s | static, 0 moves, 0 idle resets | static, 0 moves, 0 idle resets |
 | idle timer | 569.5 s → 602.7 s, climbing | 1888.9 s → 1922.2 s, climbing |
 
@@ -706,11 +706,11 @@ dialog should check for those two files before assuming a flake.
 
 ### The z-order guard, which earned itself immediately
 
-An earlier attempt this session had a click land in the Claude window because a
+An earlier attempt this session had a click land in another app's window because a
 notification toast took focus - injected input is hit-tested by z-order, not
 activation, and SetForegroundWindow is not enough. This run's `QClick` asserts
 `WindowFromPoint` belongs to Quill's own pid before every click and **refused its
-very first one**, correctly, while the Claude window was still on top. Pinning
+very first one**, correctly, while that window was still on top. Pinning
 Quill topmost did not by itself clear it.
 
 ### Gates
@@ -2977,7 +2977,7 @@ not one keystroke. Quill was killed immediately (it was the only thing this run
 put on the user's screen) and nothing further was driven.
 
 The foreground was also seen on a Zen Browser window titled *"Problem-solving
-help for difficult questions - Claude"* between samples, consistent with
+help for difficult questions"* between samples, consistent with
 someone using the machine.
 
 **The DPI trap the eighth run documented is real and it nearly cost me the
@@ -3324,7 +3324,7 @@ presence re-check folded into every press).
 The dispatch figures were re-measured, not trusted:
 
 * First sample: cursor `869,312`, idle **486 s**, unlocked, nothing under the
-  pointer but the Claude window.
+  pointer but another app's window.
 * A 40 s watch at 8 Hz, **320 samples: zero cursor movement**, idle rising
   monotonically 492 s → 537 s, **zero idle resets** — not even the phantom the
   sixth run documented. Machine unlocked throughout.
@@ -3666,8 +3666,8 @@ Timeline, all of it measured, none of it inferred:
   only fits if a further input event landed inside the gap.
 * A 60 s watch at ~8 Hz, 479 samples: **zero** cursor movement.
 * Idle then rose cleanly past **191 s** - no mouse, no keyboard.
-* A screenshot at that point shows the reason for all of it: the Claude
-  composer contains the typed, **unsent** text `im away again, sweep freely`.
+* A screenshot at that point shows the reason for all of it: another
+  app's text box contains the typed, **unsent** text `im away again, sweep freely`.
 
 So the user returned, typed a line, and stopped. Two of the named stop
 conditions were observed directly - a cursor that moved on its own, and typing.
@@ -3844,7 +3844,7 @@ Measurement menu's bare ruling over a bright paper.
 
 Binary of 22:32, 0 warnings, run against a scratch `QUILL_DATA_FOLDER` at
 `scratchpad/vp4data` (copied from `vp3data`, so that folder survives as
-evidence). Machine unlocked, 165 s idle at start, foreground **Claude** — the
+evidence). Machine unlocked, 165 s idle at start, foreground **another app** — the
 same window run 1 mismeasured, so `Q-Ensure`/`Q-Assert` bracketed every
 injection and grab, as before. Window maximised: 2880x1800 physical = **1440x900
 DIP at exactly 2x**, which is the viewport §17.17b and §17.22 do their own
@@ -4621,7 +4621,7 @@ are measured above in contrast-ratio terms and can be reused.
 
 ## Why this run stopped
 
-`Q-Ensure` refused to inject with the **Claude** window in the foreground — the
+`Q-Ensure` refused to inject with **another app's** window in the foreground — the
 same window run 1 silently measured — and sampling then showed **`Idle()` at
 0.00 s with the cursor moving across the screen** (1329,1639 → 795,1613 →
 1435,1613 → …). That is a person at the machine, not a stale cursor, so nothing
@@ -4660,7 +4660,7 @@ session scratchpad. The user's real library was **53,582,382 bytes, mtime
 `GetForegroundWindow` = 0, 29 min idle). No input was injected and no capture
 was trusted while that held; the user unlocked it themselves a few minutes
 later and the run resumed. Worth recording that at the moment of unlock the
-foreground window was **Claude**, i.e. exactly the window the previous run
+foreground window was **another app's**, i.e. exactly the window the previous run
 mismeasured — the `Q-Ensure`/`Q-Assert` gate caught it.
 
 ### §17.1 Measurement padlocks — **PASS, all four claims, measured**
@@ -4872,8 +4872,8 @@ injected drag exactly. The eleven-attempt trap is a harness limitation and
 nothing more.
 
 **Second gate, new, and it cost a measurement here.** Injected clicks land in
-whatever window is actually frontmost. A capture run silently measured the
-Claude Code window instead of Quill and produced a completely plausible,
+whatever window is actually frontmost. A capture run silently measured another
+app's window instead of Quill and produced a completely plausible,
 completely fictitious fade curve. Every injection and every grab must now be
 bracketed by `Q-Ensure` / `Q-Assert` (in `scratchpad/qq.ps1`), which raise Quill
 and refuse to proceed unless `GetForegroundWindow`'s pid is Quill's.

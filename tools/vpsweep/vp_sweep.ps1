@@ -18,8 +18,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$S = "C:\Users\irony\AppData\Local\Temp\claude\C--Users-irony\5d0bc6f7-2eaf-4e19-afbf-f5efd33b5de9\scratchpad"
-. "$S\q.ps1"; . "$S\vp_lib.ps1"; . "$S\vp_ui.ps1"
+$S = Join-Path $env:TEMP "quill-scratchpad"
+. "$PSScriptRoot\q.ps1"; . "$PSScriptRoot\vp_lib.ps1"; . "$PSScriptRoot\vp_ui.ps1"
 $O = $script:VPOUT
 
 # --- page-state probes, all measured not guessed (see 15.5) ---------------

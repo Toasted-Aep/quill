@@ -13,8 +13,8 @@ param(
   [string]$Tag = "S10"
 )
 $ErrorActionPreference = "Stop"
-$S = "C:\Users\irony\AppData\Local\Temp\claude\C--Users-irony\5d0bc6f7-2eaf-4e19-afbf-f5efd33b5de9\scratchpad"
-. "$S\zlib.ps1"
+$S = Join-Path $env:TEMP "quill-scratchpad"
+. "$PSScriptRoot\zlib.ps1"
 
 if ($Idx.Count -ne $Names.Count) { throw "ABORT: $($Idx.Count) indices but $($Names.Count) names" }
 

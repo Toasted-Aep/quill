@@ -14,8 +14,8 @@
 # held on disk (probecal.py), not read off by eye.
 
 $ErrorActionPreference = "Stop"
-$S = "C:\Users\irony\AppData\Local\Temp\claude\C--Users-irony\5d0bc6f7-2eaf-4e19-afbf-f5efd33b5de9\scratchpad"
-. "$S\zoom_pre.ps1"
+$S = Join-Path $env:TEMP "quill-scratchpad"
+. "$PSScriptRoot\zoom_pre.ps1"
 
 # --- panel geometry, re-measured for THIS run's panel position -------------
 $script:TAB_WORK    = @(2279, 174)      # the "Workspace" tab

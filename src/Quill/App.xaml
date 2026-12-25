@@ -34,7 +34,7 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
-            <!-- Anthropic brand accents (theme-independent) -->
+            <!-- Default accents (theme-independent) -->
             <Color x:Key="SystemAccentColor">#D97757</Color>
             <Color x:Key="SystemAccentColorLight1">#E08B6D</Color>
             <Color x:Key="SystemAccentColorLight2">#E89F85</Color>

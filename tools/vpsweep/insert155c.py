@@ -3,12 +3,11 @@
 Do NOT trust `grep -c $'\\r$'` to tell you which they are - it reported 0 CRLF
 lines on a file that is entirely CRLF. Read the bytes and count.
 """
-import io
+import io, os, tempfile
 
 DOC = ("C:/Users/irony/Downloads/Quill Gem - Fable/quill-sweep2/"
        "docs/CONCEPTS-REF-2026-08-07.md")
-NEW = ("C:/Users/irony/AppData/Local/Temp/claude/C--Users-irony/"
-       "5d0bc6f7-2eaf-4e19-afbf-f5efd33b5de9/scratchpad/sec155c.md")
+NEW = os.path.join(tempfile.gettempdir(), "quill-scratchpad", "sec155c.md")
 
 raw = open(DOC, "rb").read()
 crlf = raw.count(b"\r\n")

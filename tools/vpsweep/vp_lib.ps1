@@ -1,7 +1,7 @@
 # vp_lib.ps1 - shared setup for the perspective-preset sweep.
 # Dot-source AFTER q.ps1. Adds Concepts-specific guards and window helpers.
 
-$script:VPS   = "C:\Users\irony\AppData\Local\Temp\claude\C--Users-irony\5d0bc6f7-2eaf-4e19-afbf-f5efd33b5de9\scratchpad"
+$script:VPS   = Join-Path $env:TEMP "quill-scratchpad"
 $script:VPOUT = "$script:VPS\vppresets"
 if (-not (Test-Path $script:VPOUT)) { New-Item -ItemType Directory -Path $script:VPOUT -Force | Out-Null }
 

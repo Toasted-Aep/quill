@@ -1253,7 +1253,7 @@ A short session, in this order, would close 1–8 and 11–12:
 10. Screen-record the colour wheel opening at 60 fps (closes #1).
 
 Save into
-`C:\Users\irony\AppData\Local\Temp\claude\C--Users-irony\5d0bc6f7-2eaf-4e19-afbf-f5efd33b5de9\scratchpad\concepts-ref\`
+`%TEMP%\quill-scratchpad\concepts-ref\`
 and record the window size, since every measurement here is anchored to
 2880 × 1800 physical / 1440 × 900 DIP.
 

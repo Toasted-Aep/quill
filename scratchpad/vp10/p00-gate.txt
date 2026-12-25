@@ -8,4 +8,4 @@ cursor end         : 1252,1359
 distinct positions : 1
 cursor changes     : 0
 idle resets        : 0   (idle now 195.36 s)
-foreground window  : 'Claude'
+foreground window  : 'another app'
