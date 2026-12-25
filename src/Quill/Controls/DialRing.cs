@@ -559,12 +559,11 @@ public static class DialRing
     /// tool-options strip's OnSurface / Surface / Outline and the scrub hoop's OnSurface.
     /// They are now fields of the PAGE'S look: <see cref="ToolDot"/> is the colourless
     /// tool's light-up (the same white its slice is raised in),
-    /// <see cref="DotHover"/> the dial's text ink, and the strip and the hoop are the
-    /// face, the ink and the outer hairline, each already held to its floor.</remarks>
+    /// <see cref="DotHover"/> the dial's text ink, and the hoop is the ink, each already
+    /// held to its floor. The strip takes the page's own colour and the hub's (76.8).</remarks>
     public readonly record struct RingLook(Color Face, bool Grain, int PeakAlpha, Color Ink, Color GlyphInk,
                                            double PlusOpacity, Color Hover, Color Separator, Color Edge,
-                                           Color ToolDot, Color DotHover, Color OptionsPlate, Color OptionsInk,
-                                           Color OptionsEdge, Color HoopInk,
+                                           Color ToolDot, Color DotHover, Color HoopInk,
                                            Color Hub, Color HubInk, Color HubHover, bool Shaded);
 
     private static readonly System.Collections.Generic.Dictionary<uint, RingLook> RingCache = new();
@@ -598,7 +597,7 @@ public static class DialRing
         return new RingLook(back, GrainOn && HasGrain(ground), GrainPeakAlpha(ground), ink, GlyphInk(ground),
                             PlusOpacity(ground), HoverOf(back, ink),
                             hub, hub,
-                            ToolLight(ground), ink, back, ink, edge, ink,
+                            ToolLight(ground), ink, ink,
                             hub, hubInk, HoverOf(hub, hubInk), Shaded(ground));
     }
 }

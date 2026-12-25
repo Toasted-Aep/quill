@@ -20115,6 +20115,46 @@ Replaced: the bar as a list of every pen (2.1, 11.22 item 4), the rounded 86 DIP
 
 The set of 2 Nov (`icons-final.md`, size-B2, text Aa-3) is in `Helpers/Icons.cs`, each under the name of its drawing. Most were drawn with a pen of a given width. `PathIcon` can only fill, so the file holds the outline of those strokes, made from the approved drawings by WPF's own widening and not by hand. Undo on the dial and in the bar, smoothness, and the layer list's three marks are still strokes. Search, order, add, page settings, the AI spark and the notebook replaced a font's glyph or an old copy in `MainWindow.xaml`. Kept as they were, as approved: lasso, select, help, duplicate. Not in the set and unchanged: precision, objects, import.
 
+### 76.8 Step 6: a selection
+
+Measured on Concepts of 24 Dec 2026 at 200%, in DIP.
+
+| Part | Now | It was |
+|---|---|---|
+| Strip above | marks of 18, one every 44, on the page's own colour, 46 high, 12 above the selection; the grid stops under it | a rounded grey box (16.2, 17.16) |
+| Order | paperclip, a rule, lock, duplicate, a rule, the flips, a rule, the waste bin | the same, without the first rule |
+| Corners | clear rings (alpha 230) | faint ones (alpha 150) |
+| Middle | a small cross with an open middle | nothing |
+| Row at the bottom | 48 high, 20 above the edge, words of 14 semibold, cells that touch, on the page's own colour. A mode that is on stands on the dial's grey with corners of 3. | a grey box with round ends, 56 high, an accent wash with hard corners (17.9, 17.16) |
+| Way of picking | always filled, like Lasso in Concepts. A press goes on to the next: an item, a lasso, a square lasso. | one of two, never filled |
+| Eraser's choices | the same kind of row | a row of small pills in a pill |
+| A message | stands above the row while there is one | ran in under it |
+| The rest of the page | goes to #8E8E8E behind anything that is selected, slowly, and comes back slowly | only behind an attachment (16.7), and typed words kept their colour |
+
+The dial's old strip for Select is gone. It lay under the row at the bottom, out of reach, and held one thing the row did not have: the square lasso, which is now a choice of the row.
+
+How the page goes grey. It is 16.7's fade, on screen only: nothing is written into a stroke, a text or a file, and an export or "copy as picture" has the page's own colours. A stroke's kept picture stays in its own colour and only the copy on the screen is mixed, so a fade bakes nothing again. On a big page the one image of all ink is used again as soon as the fade stands still. Typed words fade by the opacity of their box, because their colour is inside the document that gets saved. A shape that was only just drawn, and a table (it is typed into), leave the page as it is.
+
+Kept, against Concepts: the waste bin at the far end behind its own rule, and dead space between the marks. Both were the owner's own words, so that a slip beside Duplicate does not delete.
+
+### 76.9 Step 6: the gallery
+
+| Part | Now |
+|---|---|
+| Ground | neutral: 22 of 255 in the dark, with plates darker than the ground, as in Concepts; 242 in the light. It no longer takes the page's colour, only light or dark. True black stays black. A page in the gallery's own colour has a hairline. |
+| List at the left | 240 wide, rows of 48 every 56, a picture of the first page with the notebook's colour down its left edge. Folders are headings that fold. New notebook, New folder, Recently opened and Trash are rows. The mark at the top hides the list; under 760 DIP it hides itself. |
+| Head | the way back to the page stands where Concepts has the folder above; the name at 24 bold; how much is in it; the day it was made; how the pages are grouped (by section, or not) and sorted (own order, newest first, name) |
+| Pages | pictures of 216 x 146, one every 234 x 200, the name and the day under each. The open page has a ring; a page glows in its notebook's colour under the pointer. |
+| New page | a pill at the bottom middle, into the section last worked in. Its arrow, like the + at the top, lists the other sections, a new section, a notebook, a folder. |
+| At the top right | full screen, Save..., search, settings, the menu |
+| A locked notebook | its name, and Unlock. Never a picture of its pages, in the list, among the last pages opened, or here. |
+
+The gallery opens on the notebook last worked in. Esc closes it; there is no level to step back to any more. Every menu on a notebook, a section and a page is the one that was there, and what they do stays on the same roads in `MainWindow.xaml.cs`. `MainWindow.Gallery.cs` holds only the looks, and `DataSafetyProof` holds it to that.
+
+`Library.GalleryGroup` and `Library.GallerySort` keep the two choices. They change what the gallery shows and never a notebook's own order.
+
+Replaced: the notebook cards with a colour block, the "Welcome back" page, the strip of recent pages, the wide Continue button, glass cards round a section, and the gallery taking the page's colour.
+
 ## 77 Record on a page with a recording continues it - 2026-12-25 (branch `duet/record-continue`, TODO 12.22)
 
 OWNER RULING 2026-11-25: "The new recording just resumes from where the old recording ends. (continues) (adds to the end)." Before this, a second recording took the page's link and the first stayed on disk, unseen.

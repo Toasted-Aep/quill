@@ -81,7 +81,7 @@ public sealed partial class MainWindow
         }
         if (_uiHidden) yield break;
         double free = Math.Max(0, w - StripReserve);
-        if (GalleryPanel.Visibility == Visibility.Visible) { yield return new Rect(0, 0, free, 26); yield break; }
+        if (GalleryPanel.Visibility == Visibility.Visible) { foreach (var g in GalleryCaption(free)) yield return g; yield break; }
         if (FormatBar.Visibility == Visibility.Visible) { yield return new Rect(0, 0, free, 4); yield break; }
         yield return new Rect(0, 0, free, ChromeBars.Metrics.RowTop);
         if (_chromeBars?.FreeStretch(RootGrid) is { } gap)
@@ -114,7 +114,7 @@ public sealed partial class MainWindow
         _fsChrome?.SetPinned(window, covers, FormatBarUp ? TextBarCentre
             : ChromeBars.Metrics.RowTop + ChromeBars.Metrics.IconPitch / 2);
         // the gallery's own buttons stand in the same corner
-        GalleryHeaderRow.Margin = new Thickness(0, 0, folded ? StripReserve - 14 : 0, 0);
+        GalleryRight.Margin = new Thickness(0, ChromeBars.Metrics.RowTop, folded ? StripReserve : 15, 0);
     }
 
     /// <summary>Where Search opens when neither the gallery nor the notebook panel is up.</summary>

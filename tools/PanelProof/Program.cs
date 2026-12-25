@@ -1494,11 +1494,11 @@ void Check17(bool ok, string what, string? detail = null)
             && Cnt(ow, "PageTheme.Ground") == 0,
             "SettingsWindow, BrushesWindow and ObjectsWindow have zero leftover PageTheme.Panel/OnPanel/SurfaceAlt/Ground references");
 
-    Check17(Cnt(bm, "new SolidColorBrush(PageTheme.Panel)") == 2
-            && Cnt(sc, "new SolidColorBrush(PageTheme.Panel)") == 1
+    Check17(Cnt(bm, "new SolidColorBrush(PageTheme.BareFill)") == 2 && Cnt(bm, "PageTheme.Panel") == 0 && Cnt(bm, "PageTheme.OnPanel") == 0
+            && Cnt(sc, "new SolidColorBrush(PageTheme.BareFill)") == 1 && Cnt(sc, "PageTheme.Panel") == 0 && Cnt(sc, "PageTheme.OnPanel") == 0
             && Cnt(gp, "new SolidColorBrush(PageTheme.Panel)") == 2
             && Cnt(tw, "Shadow") == 0 && Cnt(tw, "PaneShadow") == 0,
-            "non-pane surfaces (BottomMenu, SelectionChrome, GridPointEditor) stay on PageTheme.Panel and ToolWheel keeps zero shadow");
+            "the selection's two rows (BottomMenu, SelectionChrome) stand on the page's own colour (76.8), GridPointEditor stays on PageTheme.Panel and ToolWheel keeps zero shadow");
 
     Console.WriteLine($"  section 17 checks: {sec17Passed}/{sec17Checks} passed");
 }

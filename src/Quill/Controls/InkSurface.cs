@@ -188,6 +188,7 @@ public sealed class InkSurface : UserControl
     private float _inkCacheScale = 1f;
     private float _inkCacheBuiltZoom = 1f;   // ViewZoom when the cache was rendered (#55)
     private bool _inkCacheDirty = true;
+    private bool _inkCacheFaded;   // 76.8: the image holds the page faded behind a selection
 
     // ---- CONCEPTS-REF 63: stamped pen engine cache + wet tile accumulator ---
     private readonly StrokeBitmapCache _strokeCache = new();
@@ -3118,7 +3119,7 @@ public sealed class InkSurface : UserControl
                         {
                             try
                             {
-                                _strokeCache.WarmBake(_canvas, stroke, Veil(PenColor, !IsSubject(stroke)), _penQualityLevel, ViewZoom);
+                                _strokeCache.WarmBake(_canvas, stroke, PenColor, _penQualityLevel, ViewZoom);
                             }
                             catch { /* device loss during warm bake must never lose committed ink or wedge the gesture */ }
                         }
@@ -4798,12 +4799,11 @@ public sealed class InkSurface : UserControl
             SetInk = canColour && page != null
                 ? c => RecolourSelection(frozen, frozenTexts, c)
                 : null,
-            // 16.7 is about an ATTACHMENT being selected, and its example is the
-            // handwriting greyed beneath one. A selected stroke does not fade the
-            // page it is part of - 16.9 extends the PRESENTATION to strokes and
-            // is explicit that 16.3's greying does not generalise, and the same
-            // restraint applies here.
-            FadesPage = attach,
+            // 76.8: the page goes grey behind ANY selection, as it does in Concepts: strokes, shapes and
+            // text as well as 16.7's attachment. A shape that was only just drawn is not a selection yet,
+            // and a table is typed into, so those two leave the page as it is.
+            FadesPage = attach || HasMultiSelection ||
+                        (Tool == ToolType.Mouse && _activeShape is { Kind: not ShapeKind.Table }),
             IsLocked = AnyLocked,
         };
 
@@ -5249,7 +5249,10 @@ public sealed class InkSurface : UserControl
     /// colours. This is the same class of promise as 16.7 item 1 (never write
     /// grey into stored colour), one step further out: never write it into a
     /// file the user asked for either.</para></summary>
-    private bool Veiling => _veil > 0.0005 && !ExportChromeless;
+    private bool Veiling => _veil > 0.0005 && !ExportChromeless && !_ownColours;
+
+    /// <summary>True while the selection is being copied as a picture: the copy has the page's own colours.</summary>
+    private bool _ownColours;
 
     /// <summary>THE WHOLE EFFECT. A pure Color -> Color, called on a local that
     /// has just been parsed out of stored data and is about to be handed to
@@ -5321,13 +5324,21 @@ public sealed class InkSurface : UserControl
     /// <para>Reference identity, not value equality: two strokes with identical
     /// points are two subjects, and <see cref="ReferenceEqualityComparer"/> keeps
     /// saying so even if these models ever become records.</para></summary>
-    private void CaptureVeilSubject()
+    private bool CaptureVeilSubject()
     {
+        var before = _veilSubject.ToArray();
         _veilSubject.Clear();
         foreach (var s in _selectedSet) _veilSubject.Add(s);
         foreach (var sh in _selShapeSet) _veilSubject.Add(sh);
         foreach (var t in _selTexts) _veilSubject.Add(t);
         if (_activeShapeBack != null) _veilSubject.Add(_activeShapeBack);
+        // A table's words are text boxes of their own, and they are part of it.
+        if (_page != null)
+            foreach (var t in _page.Texts)
+                if (t.TableId is { } table &&
+                    (_activeShapeBack?.Id == table || _selShapes.Any(sh => sh.Id == table)))
+                    _veilSubject.Add(t);
+        return before.Length != _veilSubject.Count || !_veilSubject.SetEquals(before);
     }
 
     private void SetVeil(bool on)
@@ -5336,8 +5347,18 @@ public sealed class InkSurface : UserControl
         // including when _veilWant is already true and the early return below
         // fires. Selecting a second attachment has to move the exemption in the
         // same frame, and that arrives as a publish, not as a veil edge.
-        if (on) CaptureVeilSubject();
-        if (_veilWant == on) return;
+        bool moved = on && CaptureVeilSubject();
+        if (_veilWant == on)
+        {
+            // 76.8: who is exempt may have changed with the fade already all the way up.
+            if (moved && !_veilTicking)
+            {
+                ApplyTextVeil();
+                _inkCacheDirty = true;
+                _canvas.Invalidate();
+            }
+            return;
+        }
         _veilWant = on;
         if (ReduceMotion?.Invoke() == true)
         {
@@ -5409,38 +5430,37 @@ public sealed class InkSurface : UserControl
     /// <para>Text is NOT drawn by the Win2D path - every text element is a live
     /// <c>RichEditBox</c> in the XAML overlay - so the one-line intercept the
     /// strokes and shapes get is not available here. This sets the CONTROL's
-    /// <c>Foreground</c>, which is a XAML property and is never serialised:
+    /// <c>Opacity</c>, which is a XAML property and is never serialised:
     /// <c>FlushTexts</c> stores <c>Document.GetText(FormatRtf)</c>, and the
     /// document is not touched by this at all.</para>
     ///
-    /// <para><b>Its limit, stated rather than hidden.</b> A run that carries its
-    /// own colour in the RTF - which Quill's own boxes do, because the default
-    /// character format is written with the page's ink colour and comes back as
-    /// a <c>\colortbl</c> plus <c>\cf1</c> - overrides <c>Foreground</c> and
-    /// will not grey. The only way to move those is to write the document's
-    /// character format, and the document is exactly what <c>FlushTexts</c>
-    /// serialises. 16.7 item 1 makes that trade for us: a visual nicety must
-    /// never become data loss, so the run keeps its colour.</para></summary>
+    /// <para><b>Why the opacity and not the colour (76.8).</b> A run carries its
+    /// own colour in the RTF - Quill's own boxes do, because the default
+    /// character format is written with the page's ink colour - so setting the
+    /// box's <c>Foreground</c> left nearly every word as it was. The only way to
+    /// move a run's colour is to write the document, and the document is what
+    /// <c>FlushTexts</c> serialises: a visual nicety must never become data
+    /// loss. So the box lets the page through instead, by the amount that
+    /// brings its ink to <see cref="VeilGrey"/> on this page.</para></summary>
     private void ApplyTextVeil()
     {
         if (_page == null) return;
-        double t = Motion.FadeEase(_veil);
-        foreach (var (id, ui) in _textUi)
-        {
-            var model = _page.Texts.FirstOrDefault(x => x.Id == id);
-            bool exempt = model != null && IsSubject(model);
-            // 25.4: fade FROM the box's own colour, not from the page's ink. A
-            // red box that greyed towards black and came back black would be the
-            // "visual nicety became data loss" this method's remarks forbid.
-            var ink = model != null ? TextInkFor(model) : PageTheme.TextInk(ColorUtil.Parse(_page.Background));
-            var shown = exempt || t <= 0.0005
-                ? ink
-                : Color.FromArgb(255,
-                    (byte)Math.Clamp(ink.R + (VeilGrey.R - ink.R) * t, 0, 255),
-                    (byte)Math.Clamp(ink.G + (VeilGrey.G - ink.G) * t, 0, 255),
-                    (byte)Math.Clamp(ink.B + (VeilGrey.B - ink.B) * t, 0, 255));
-            try { ui.Box.Foreground = new SolidColorBrush(shown); } catch { }
-        }
+        foreach (var t in _page.Texts)
+            if (_textUi.TryGetValue(t.Id, out var ui))
+                try { ui.Box.Opacity = TextShare(t); } catch { }
+    }
+
+    /// <summary>How opaque one text box is drawn right now: 1, unless the page is
+    /// grey behind a selection that this box is not part of. It is the share of
+    /// its own ink that lands the box on the grey, between a floor that can
+    /// still be read and a ceiling that still recedes.</summary>
+    private double TextShare(TextElement t)
+    {
+        if (_page == null || !Veiling || IsSubject(t)) return 1;
+        static double Lum(Color c) => 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+        double paper = Lum(ColorUtil.Parse(_page.Background)), ink = Lum(TextInkFor(t));
+        double share = Math.Abs(ink - paper) < 1 ? 0.5 : (VeilGrey.R - paper) / (ink - paper);
+        return 1 + (Math.Clamp(share, 0.35, 0.6) - 1) * Motion.FadeEase(_veil);
     }
 
     // =======================================================================
@@ -5986,6 +6006,13 @@ public sealed class InkSurface : UserControl
         return true;
     }
 
+    private readonly struct OwnColours : IDisposable
+    {
+        private readonly InkSurface _s;
+        public OwnColours(InkSurface s) { _s = s; s._ownColours = true; }
+        public void Dispose() => _s._ownColours = false;
+    }
+
     /// <summary>Renders the current selection into an image buffer so it can be pasted elsewhere as an image.</summary>
     public async Task<(byte[] Pixels, int Width, int Height)?> CaptureSelectionAsync()
     {
@@ -6012,6 +6039,7 @@ public sealed class InkSurface : UserControl
 
         var device = Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice();
         using var rt = new Microsoft.Graphics.Canvas.CanvasRenderTarget(device, width, height, 96);
+        using (new OwnColours(this))   // 16.7: the page's fade is the editor's, never the copy's
         using (var ds = rt.CreateDrawingSession())
         {
             ds.Clear(Windows.UI.Color.FromArgb(0, 0, 0, 0));
@@ -6766,6 +6794,8 @@ public sealed class InkSurface : UserControl
         // moves every frame. It stands down for the duration rather than being
         // rebuilt 190 ms in a row, which is what marking it dirty per frame would
         // cost on exactly the pages (2500+ strokes) that need it most.
+        // 76.8: once the fade has arrived it stands still, so the cache is used
+        // again, holding the faded page with the selection in its own colours.
         // §58.4: the cache is ONE image of every stroke, so it can stand in for
         // the Strokes steps only where no shape is painted between two layers'
         // strokes; InkCacheStep says where that is, or -1 (per-stroke path).
@@ -6774,7 +6804,8 @@ public sealed class InkSurface : UserControl
         // answer walks every stroke and shape - so it is memoised on the plan
         // against (_page, _drawPass): the first region of a pass walks, every
         // other region is O(1). One layer never walks at all.
-        bool cacheEligible = !_replaying && !_movingSel && !_spacing && !Veiling &&
+        bool cacheEligible = !_replaying && !_movingSel && !_spacing &&
+                             (!Veiling || (_veil >= 1 && !_veilTicking)) &&
                              _page.Strokes.Count >= InkCacheThreshold && AudioPlayheadPosition == null;
         int cacheStep = cacheEligible ? plan.InkCacheStep(_page, _drawPass) : -1;
         bool cacheDrawn = false;
@@ -7568,7 +7599,8 @@ public sealed class InkSurface : UserControl
         // colour string becomes a draw colour; every alpha and grain variant
         // below is derived from this local, so fading the page is one call on
         // one local variable and cannot reach `s.Color`.
-        var color = Veil(ColorUtil.Parse(s.Color), !veil);
+        var own = ColorUtil.Parse(s.Color);
+        var color = Veil(own, !veil);
         if (PenRenderVersion.UsesStampEngine(s))
         {
             // 75: lines and patterns are drawn as they are, sharp at any zoom. So is a line still being pulled along
@@ -7578,7 +7610,8 @@ public sealed class InkSurface : UserControl
                 if (!RulerMode && _wet != null && ReferenceEquals(s.Points, _wet) && offset == Vector2.Zero)
                     _wetStamp.DrawIncremental(ds, rc, s, color, _penQualityLevel, ViewZoom);
                 else
-                    _strokeCache.DrawCached(ds, rc, s, offset, color, lm, _penQualityLevel, ViewZoom, IsViewMoving);
+                    _strokeCache.DrawCached(ds, rc, s, offset, own, lm, _penQualityLevel, ViewZoom, IsViewMoving,
+                        fade: veil && Veiling ? (float)Motion.FadeEase(_veil) : 0f, fadeTo: VeilGrey);
             }
             else
             {
@@ -11619,6 +11652,7 @@ public sealed class InkSurface : UserControl
 
         _textLayer.Children.Add(container);
         _textUi[t.Id] = (container, box);
+        box.Opacity = TextShare(t);   // 76.8: a box built while something else is selected is grey from the start
     }
 
     // Whether an equation bitmap's ink is dark — sampled once per image and
@@ -12044,7 +12078,8 @@ public sealed class InkSurface : UserControl
             // permanent rebuild loop (#55).
             bool zoomOk = _inkCache != null && ViewZoom / _inkCacheBuiltZoom is > 0.50f and < 1.05f;
 
-            if (_inkCacheDirty || !zoomOk || !coversView)
+            // An export asks for the page's own colours, and must never be handed a faded image.
+            if (_inkCacheDirty || !zoomOk || !coversView || _inkCacheFaded != Veiling)
             {
                 // build around the FULL viewport — under the virtual control the
                 // vx params describe one invalidated region, which may be tiny
@@ -12094,7 +12129,7 @@ public sealed class InkSurface : UserControl
                             float pad = PenRenderVersion.UsesStampEngine(s) ? StampRenderer.BakePadFor(s) : s.Size * 2.5f + 6f;
                             if (bx1 < world.Left - pad || bx0 > world.Right + pad ||
                                 by1 < world.Top - pad || by0 > world.Bottom + pad) continue;
-                            DrawStroke(cds, sender, s, Vector2.Zero, null);
+                            DrawStroke(cds, sender, s, Vector2.Zero, null, veil: !IsSubject(s));
                         }
                         }
                     }
@@ -12106,6 +12141,7 @@ public sealed class InkSurface : UserControl
                 _inkCacheWorld = world;
                 _inkCacheScale = scale;
                 _inkCacheBuiltZoom = ViewZoom;
+                _inkCacheFaded = Veiling;
                 _inkCacheDirty = false;
             }
 

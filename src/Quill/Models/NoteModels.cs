@@ -1166,6 +1166,11 @@ public class Library : KeepsUnknownFields
     // one above is still written for older builds and no longer read.
     public bool ConceptsBarPalette { get; set; }
     public bool OldPenRow { get; set; }
+
+    /// <summary>CONCEPTS-REF 76.9: how the gallery lays a notebook's pages out. An
+    /// empty word is the default: by section, in the notebook's own order.</summary>
+    public string GalleryGroup { get; set; } = "";
+    public string GallerySort { get; set; } = "";
     // 17.17: which of eight docks the radial dial sits at - the four corners and
     // the midpoint of each side. Persisted like the surface choice itself.
     //

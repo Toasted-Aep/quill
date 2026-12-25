@@ -47,8 +47,8 @@ void Assert(string label, string haystack, string needle)
 //     stop being a description of what ships.
 Assert("SelectionChrome fills the corner circles with PageTheme.PageSurface", chromeSrc,
        "e.Fill = new SolidColorBrush(PageTheme.PageSurface);");
-Assert("SelectionChrome rules them with PageTheme.OnPage at alpha 150", chromeSrc,
-       "e.Stroke = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnPage, 150));");
+Assert("SelectionChrome rules them with PageTheme.OnPage at alpha 230 (76.8, Concepts' clear ring; it was 150)", chromeSrc,
+       "e.Stroke = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnPage, 230));");
 Assert("the handles are still hollow ellipses with a centred stroke", chromeSrc,
        "StrokeThickness = Metrics.HandleStroke,");
 // (b) The three shell grounds MainWindow.ResolveGround can pin. That method is
@@ -88,7 +88,7 @@ var shells = new (string Name, Color G)[]
     ("Manual OLED  #000000", Color.FromArgb(255, 0x00, 0x00, 0x00)),
 };
 
-const byte HandleAlpha = 150;
+const byte HandleAlpha = 230;
 
 // THE THREE SURFACES A HOLLOW DISC IS JUDGED ON, and the reason there are
 // three rather than one. The stroke is centred on the ellipse path, so the

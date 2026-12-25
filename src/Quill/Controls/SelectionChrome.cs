@@ -216,13 +216,10 @@ public sealed class SelectionChrome
         /// 17.28 DIP this now asks for rather than assumed to survive it - the
         /// lesson 11.23 paid for.</para></summary>
         public const double QuickScale = 1.08;
-        /// <summary>Bar marks. 16 DIP inside a 30 DIP cell - the same ratio the
-        /// top bar runs (a 16 DIP mark in a 26 DIP box, section 9.6) with a
-        /// little more air, because this bar floats over the drawing rather than
-        /// sitting in a rule-bounded strip.</summary>
-        public const double MarkSize = 16 * QuickScale,
-                            MarkCell = 30 * QuickScale,
-                            BarHeight = 34 * QuickScale;
+        /// <summary>76.8, measured on Concepts: 18 DIP marks one every 44 DIP, on
+        /// a strip 46 DIP high. The cell and the dead <see cref="MarkGap"/> beside
+        /// it make the 44 together.</summary>
+        public const double MarkSize = 18, MarkCell = 44 - MarkGap, BarHeight = 46;
         /// <summary>What the bottom row was before 17.9 moved it to the bottom of
         /// the screen. Kept as the origin of <see cref="LabelToMark"/> and of
         /// <see cref="BottomMenu.Metrics"/>'s own doubling; nothing lays out
@@ -242,7 +239,7 @@ public sealed class SelectionChrome
         public static double LabelSize => MarkSize * LabelToMark;
         /// <summary>Clearance from the bounding box to the bar and to the row.
         /// Enough that neither touches a corner circle at any zoom.</summary>
-        public const double Gap = 14;
+        public const double Gap = 12;
         /// <summary>The corner circles. 9 DIP across with a 1.5 DIP rule - small
         /// enough to mark a corner rather than decorate it, large enough that
         /// the ring still reads as a ring at 100%.</summary>
@@ -255,6 +252,9 @@ public sealed class SelectionChrome
         public const byte GuideAlpha = 56;
         /// <summary>The divider between the destructive group and the flips.</summary>
         public const double DividerHeight = 18;
+        /// <summary>76.8: the small cross at the middle of the selection, with a hole in
+        /// its own middle so that it never hides the ink it stands on.</summary>
+        public const double CentreSize = 16;
 
         /// <summary>THE GAP BETWEEN QUICK ACTIONS, and it is a safety number
         /// rather than a styling one.
@@ -315,7 +315,7 @@ public sealed class SelectionChrome
     /// mark 11.9 specifies as red has to be red.</para></summary>
     private static readonly Color CancelRedLight = Color.FromArgb(0xFF, 0xC4, 0x2B, 0x1C);
     private static readonly Color CancelRedDark = Color.FromArgb(0xFF, 0xFF, 0x6C, 0x50);
-    private static Color CancelRed => PageTheme.PanelIsDark ? CancelRedDark : CancelRedLight;
+    private static Color CancelRed => PageTheme.BareIsDark ? CancelRedDark : CancelRedLight;
 
     private readonly Grid _host;
     private readonly InkSurface _surface;
@@ -327,6 +327,7 @@ public sealed class SelectionChrome
     private readonly Canvas _layer = new();
     private readonly Rectangle[] _guides = new Rectangle[4];
     private readonly Ellipse[] _handles = new Ellipse[4];
+    private readonly Rectangle[] _centre = new Rectangle[4];
     private readonly Border _bar;
     /// <summary><b>17.9's mode bar, and still this presentation's row.</b> The
     /// row was Rotate / Scale / Filter floating under the subject; 17.9 moves it
@@ -395,6 +396,11 @@ public sealed class SelectionChrome
             };
             _layer.Children.Add(_handles[i]);
         }
+        for (int i = 0; i < 4; i++)
+        {
+            _centre[i] = new Rectangle { IsHitTestVisible = false };
+            _layer.Children.Add(_centre[i]);
+        }
 
         _bar = Plate(_barItems, Metrics.BarHeight);
         // 17.9: the row is NOT added to this layer and is NOT placed by Place().
@@ -434,9 +440,9 @@ public sealed class SelectionChrome
     {
         Child = child,
         Height = height > 0 ? height : double.NaN,
-        CornerRadius = new CornerRadius(10),
-        BorderThickness = new Thickness(1),
-        Padding = new Thickness(4, 0, 4, 0),
+        Padding = new Thickness(Metrics.MarkGap / 2, 0, Metrics.MarkGap / 2, 0),
+        // 76.8: no box. The strip carries the page's own colour (Repaint), so the
+        // marks stand on the page and only the grid stops under them.
         // NEVER null: a null Background is transparent to hit-testing and every
         // press on this plate would land on the page behind it.
         Background = new SolidColorBrush(Colors.Transparent),
@@ -513,22 +519,15 @@ public sealed class SelectionChrome
             // heavier endpoint and a ruling about what a handle IS, so it is
             // flagged here rather than folded into a re-key.
             e.Fill = new SolidColorBrush(PageTheme.PageSurface);
-            e.Stroke = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnPage, 150));
+            // 76.8: a clear ring, as in Concepts; it was a faint one at alpha 150.
+            e.Stroke = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnPage, 230));
         }
-        // §27: the two PLATES are Panel, so their rules are PanelOutline. The
-        // guides and handles above are NOT - they are drawn straight onto the
-        // page over the subject, so they take the page-keyed tokens instead:
-        // OnPage for the guides, PageSurface/OnPage for the handles. The two
-        // groups are three lines apart and take different tokens on purpose -
-        // and the difference is now which SHAPE of page-keyed token each needs,
-        // not which GROUND each is keyed to. Nothing in this method reads a
-        // shell-keyed colour any more; if a line here ever does again, that is
-        // the bug.
-        foreach (var p in new[] { _bar, _row })
-        {
-            p.Background = new SolidColorBrush(PageTheme.Panel);
-            p.BorderBrush = new SolidColorBrush(PageTheme.PanelOutline);
-        }
+        foreach (var c in _centre) c.Fill = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.OnPage, 150));
+        // 76.8: the strip stands straight on the page, in the page's own colour,
+        // like the marks of the top row (76.2). The bottom row paints itself
+        // (BottomMenu.Plate). Nothing in this method reads a shell-keyed colour;
+        // if a line here ever does again, that is the bug.
+        _bar.Background = new SolidColorBrush(PageTheme.BareFill);
         Build();
     }
 
@@ -563,9 +562,8 @@ public sealed class SelectionChrome
     private void BuildEditingBar()
     {
         bool locked = _surface.EditingTextLocked;
-        // §27: every mark below is added to _barItems, which is _bar's child, and
-        // _bar is Panel.
-        var ink = PageTheme.OnPanel;
+        // every mark below is added to _barItems, which stands on the page's colour
+        var ink = PageTheme.BareInk;
 
         _barItems.Children.Clear();
         // STROKED, and through Icons.Mark rather than Icons.Stroked: Close IS
@@ -600,8 +598,8 @@ public sealed class SelectionChrome
         var s = SelectionState.Current;
         bool locked = _surface.SelectionLocked;
         bool attach = _surface.SelectedAttachment != null;
-        // §27: same as BuildEditingBar - _barItems is inside the Panel plate.
-        var ink = PageTheme.OnPanel;
+        // same as BuildEditingBar: the strip is the page's own colour
+        var ink = PageTheme.BareInk;
 
         _barItems.Children.Clear();
         // 16.2's order, left to right — WITH DELETE MOVED TO THE END, at the
@@ -619,6 +617,7 @@ public sealed class SelectionChrome
         // now stands.
         _barItems.Children.Add(Mark(Icons.Paperclip, "Replace attachment", attach, _h.ReplaceAttachment, ink,
             deadTip: "Only an attachment has a file to replace"));
+        _barItems.Children.Add(Divider());
         _barItems.Children.Add(Mark(locked ? Icons.LockClosed : Icons.LockOpen,
             locked ? "Unlock" : "Lock", true, _h.ToggleLock, ink));
         _barItems.Children.Add(Mark(Icons.Duplicate, "Duplicate", true, _h.Duplicate, ink));
@@ -686,10 +685,8 @@ public sealed class SelectionChrome
     {
         Width = 1,
         Height = Metrics.DividerHeight,
-        Margin = new Thickness(5, 0, 5, 0),
         VerticalAlignment = VerticalAlignment.Center,
-        // §27: a fence between marks that are themselves on the Panel plate.
-        Fill = new SolidColorBrush(PageTheme.PanelOutline),
+        Fill = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.BareInk, 0x66)),
         IsHitTestVisible = false,
     };
 
@@ -698,6 +695,12 @@ public sealed class SelectionChrome
         var art = Icons.Mark(geometry, live ? ink : PageTheme.WithAlpha(ink, 70), Metrics.MarkSize);
         art.HorizontalAlignment = HorizontalAlignment.Center;
         art.VerticalAlignment = VerticalAlignment.Center;
+        if (geometry == Icons.Paperclip)
+        {
+            // Upright, this small wire reads as a wave. Leaning, it reads as a clip.
+            art.RenderTransformOrigin = new Point(0.5, 0.5);
+            art.RenderTransform = new RotateTransform { Angle = 40 };
+        }
         var cell = new Grid
         {
             Width = Metrics.MarkCell,
@@ -750,7 +753,7 @@ public sealed class SelectionChrome
             Padding = new Thickness(0),
             MinWidth = 0,
             MinHeight = 0,
-            CornerRadius = new CornerRadius(7),
+            CornerRadius = new CornerRadius(BottomMenu.Metrics.CellCornerRadius),
             Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
             IsEnabled = live,
@@ -766,6 +769,8 @@ public sealed class SelectionChrome
             // WANTS the box blurred does not depend on click ordering either.
             AllowFocusOnInteraction = false,
         };
+        // 76.8: a mark that can't act is only paler. The control's own look for it is a grey plate.
+        b.Resources["ButtonBackgroundDisabled"] = new SolidColorBrush(Colors.Transparent);
         // A disabled Button still shows a tooltip in WinUI, which is the point:
         // a control that greys should be able to say why.
         ToolTipService.SetToolTip(b, live ? tip : deadTip ?? tip);
@@ -835,6 +840,7 @@ public sealed class SelectionChrome
             var deco = want == Mode.Selection ? Visibility.Visible : Visibility.Collapsed;
             foreach (var g in _guides) g.Visibility = showGuides;
             foreach (var e in _handles) e.Visibility = deco;
+            foreach (var c in _centre) c.Visibility = deco;
             _row.Visibility = deco;
             // 17.9: and the row is PUBLISHED or RETRACTED, because it no longer
             // lives on this layer and collapsing a plate the bottom surface is
@@ -954,6 +960,13 @@ public sealed class SelectionChrome
         Put(_handles[1], x1 - r, y0 - r);
         Put(_handles[2], x1 - r, y1 - r);
         Put(_handles[3], x0 - r, y1 - r);
+
+        // 76.8: THE MIDDLE, a cross whose own middle is open.
+        double cy = (y0 + y1) / 2, arm = Metrics.CentreSize * 0.31, far = Metrics.CentreSize / 2;
+        Line(_centre[0], cx - 0.5, cy - far, 1, arm);
+        Line(_centre[1], cx - 0.5, cy + far - arm, 1, arm);
+        Line(_centre[2], cx - far, cy - 0.5, arm, 1);
+        Line(_centre[3], cx + far - arm, cy - 0.5, arm, 1);
 
         // NOTHING FLOATS BELOW THE SUBJECT (17.9). The row that used to be
         // centred here is now the screen-bottom mode bar and is placed by

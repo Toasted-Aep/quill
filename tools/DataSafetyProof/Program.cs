@@ -3785,10 +3785,10 @@ Run("pins", () =>
               Count(main, "var within = ItemScope.Within(item);") == 1 && Count(main, "ItemScope.Within(") == 1 && Count(main, "!_library.Notebooks.Contains(nb) || LibraryStore.DeleteNotebook(_library, nb)") == 1);
     }
     // ROUND 6 (review major K74). Pins and counts catch deletion, gross edits and some added calls; the owner's screen run is the wiring gate.
-    Check("pin round 8 (OWNER RULING 2026-11-11; second audit F4): the three export loops (PDF/SVG/HTML, section PNGs, Markdown) each hold a programmatic-visit scope BEFORE their first visit and until after their visit back (a using declaration in the method, so it ends after the finally), and no other code holds one; every SwitchToPage caller is classified (the 24 mentions are the declaration, 3 programmatic loops with 6 calls, and user navigations - listed in 62.20)",
+    Check("pin round 8 (OWNER RULING 2026-11-11; second audit F4): the three export loops (PDF/SVG/HTML, section PNGs, Markdown) each hold a programmatic-visit scope BEFORE their first visit and until after their visit back (a using declaration in the method, so it ends after the finally), and no other code holds one; every SwitchToPage caller is classified (the 23 mentions are the declaration, 3 programmatic loops with 6 calls, and user navigations - listed in 62.20)",
           Count(main, "using var visits = _rec.BeginProgrammaticVisits();") == 3 && Count(main, "_rec.BeginProgrammaticVisits()") == 3 &&
           Count(main, "using var visits = _rec.BeginProgrammaticVisits();   // OWNER RULING 2026-11-11: an export does not touch a recording\n        _suppressPageFade = true;") == 3 &&
-          Count(main, "SwitchToPage(") == 0 && Count(main, "SwitchToPageInternal(") == 17 && Count(main, "SwitchToPageUserAsync(") == 9 && Count(main, "SwitchToPageInternal(keep.Item1, keep.Item2, keep.Item3);") == 2 && Count(main, "SwitchToPageInternal(keepNb, keepSec, keepPage);") == 1 &&
+          Count(main, "SwitchToPage(") == 0 && Count(main, "SwitchToPageInternal(") == 17 && Count(main, "SwitchToPageUserAsync(") == 8 && Count(main, "SwitchToPageInternal(keep.Item1, keep.Item2, keep.Item3);") == 2 && Count(main, "SwitchToPageInternal(keepNb, keepSec, keepPage);") == 1 &&
           Count(main, "_suppressPageFade = true;") == 3);
     Check("pin round 8 (the machine's guards, by text: behaviour is what the table and the controls drive): the first stop request wins and joins every later one, a take is decided once and the machine decides from exactly three places, the platform stop is begun in exactly three places behind a lock and a null test, a start is handled once, a begin is refused while a stop is requested or an export holds a scope",
           Count(safety, "if (t.StopRequested) return;") == 1 && Count(safety, "if (!t.TryDecide()) return;") == 2 && Count(safety, "System.Threading.Interlocked.Exchange(ref _decided, 1) == 0") == 1 &&
@@ -3972,7 +3972,7 @@ Run("pins", () =>
     }
     Check("pin 20.10 (round 4b L1/L2): zero bare SwitchToPage( calls remain; every user navigation, create, import, and delete route goes through the leave gate BEFORE mutating or deleting",
           CountOccurrences(main, "SwitchToPage(") == 0 &&
-          CountOccurrences(main, "SwitchToPageUserAsync(") == 9 &&
+          CountOccurrences(main, "SwitchToPageUserAsync(") == 8 &&
           CountOccurrences(main, "GateLeaveCurrentPageAsync(") == 9 &&
           CountOccurrences(main, "ConfirmLeaveForDeleteAsync(") == 7 &&
           CountOccurrences(main, "SwitchToPageInternal(") == 17 &&
@@ -4002,11 +4002,20 @@ Run("pins", () =>
           main.Contains("PrimaryButtonText = Loc.T(proceedKey),\n                CloseButtonText = Loc.T(stayKey),\n                DefaultButton = ContentDialogButton.Close,") &&
           main.Contains("onStay: () => Surface.FocusUnflushableTextBox()") &&
           main.Contains("_sessionEnding = true;"));
+    // 76.9: the window's other files. A road that leaves, deletes or purges a page there would escape every count above.
+    foreach (var part in new[] { "MainWindow.Gallery.cs", "MainWindow.TopRow.cs" })
+    {
+        string more = Src("src", "Quill", part);
+        Check($"structure 76.9: {part} opens, moves and deletes nothing by itself - no page switch, no gate, no store delete or purge, no notebook, section or page list changed; the last pages opened are the same cards as a notebook's (MakePageChip), so they leave the page by the same road",
+              more.Length > 0 && CountOccurrences(more, "SwitchToPage") == 0 && CountOccurrences(more, "GateLeaveCurrentPageAsync(") == 0 && CountOccurrences(more, "LibraryStore.Delete") == 0 &&
+              CountOccurrences(more, "LibraryStore.Purge") == 0 && CountOccurrences(more, "DeleteThroughRecorderAsync(") == 0 && CountOccurrences(more, ".Pages.Remove") == 0 && CountOccurrences(more, ".Pages.Add(") == 0 &&
+              CountOccurrences(more, ".Sections.Remove") == 0 && CountOccurrences(more, ".Sections.Add(") == 0 && CountOccurrences(more, "Notebooks.Remove") == 0 && CountOccurrences(more, "Notebooks.Add(") == 0 &&
+              (part != "MainWindow.Gallery.cs" || CountOccurrences(more, "cards.Add(MakePageChip(nb, sec!, pg,") == 1 && CountOccurrences(more, "if (pg == null || nb!.PasswordHash != null) continue;") == 1));
+    }
     Check("pin 20.10 (gallery stay): GateLeaveCurrentPageAsync onStay closes the gallery if visible before focusing the unflushable text box, and every gallery leave route goes through GateLeaveCurrentPageAsync",
           main.Contains("onStay: () =>\n            {\n                if (GalleryPanel.Visibility == Visibility.Visible) CloseGallery();\n                Surface.FocusUnflushableTextBox();\n            }") &&
           main.Contains("var res = await OpenNotebookAsync(nb);\n            if (res == LeavePageResult.Stay) return;") &&
           main.Contains("var res = await SwitchToPageUserAsync(nb, sec, pg, beforeSwitch: BuildTree);\n            if (res == LeavePageResult.Stay) return;") &&
-          main.Contains("var res = await SwitchToPageUserAsync(target.nb, target.sec!, target.pg);\n                if (res == LeavePageResult.Stay) return;") &&
           main.Contains("var res = await SwitchToPageUserAsync(nb!, sec!, pg, beforeSwitch: BuildTree);\n        if (res == LeavePageResult.Stay) return;") &&
           main.Contains("if (await SwitchToPageUserAsync(hit.Nb, hit.Sec, hit.Page, beforeSwitch: BuildTree) != LeavePageResult.Proceed)") &&
           main.Contains("if (await GateLeaveCurrentPageAsync(Guid.Empty) != LeavePageResult.Proceed) return;\n        var pg = NewPage(name);"));

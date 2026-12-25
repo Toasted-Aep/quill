@@ -1167,7 +1167,9 @@ public sealed partial class MainWindow : Window
             // would be both wrong and, for the fraction of a second it is up, on
             // screen - the same promise 16.7's fade makes about ExportChromeless,
             // one surface further out.
-            IsBlocked = () => ColorPickerService.Obstructing || Surface.ExportChromeless,
+            // 76.9: and never over the gallery, like the dial.
+            IsBlocked = () => ColorPickerService.Obstructing || Surface.ExportChromeless ||
+                              GalleryPanel.Visibility == Visibility.Visible,
         });
         // 16.7's fade is Quill motion, so it answers to Quill's reduce-motion
         // setting exactly as the dial, the menus and the fullscreen strip do:
@@ -1188,13 +1190,19 @@ public sealed partial class MainWindow : Window
         // than two, and the tool menu COVERING the mode bar rather than
         // replacing it.
         _bottomMenu = BottomMenu.Attach(RootGrid);
+        _bottomMenu.IsBlocked = () => GalleryPanel.Visibility == Visibility.Visible;
+        GalleryPanel.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+        {
+            _selChrome?.Refresh();
+            _bottomMenu?.Refresh();
+        });
         _toolMenuPlate = BottomMenu.Plate(_toolMenuItems);
         _pickerMenuPlate = BottomMenu.Plate(_pickerMenuItems);
         _rotateMenuPlate = BottomMenu.Plate(_rotateMenuItems);
         // Whether a page shows a back button depends on what is UNDER it, which
         // changes without either page changing - so both rebuild on the stack
         // rather than only when their own state moves.
-        BottomMenu.Changed += () => { BuildToolMenu(); BuildPickerMenu(); BuildRotateMenu(); };
+        BottomMenu.Changed += () => { BuildToolMenu(); BuildPickerMenu(); BuildRotateMenu(); PlaceStatus(); };
         ToolUiChanged += SyncBottomMenu;
         SelectionState.Changed += SyncBottomMenu;
         // 16.3: the legacy row's colour swatch greys with the dial, so it listens
@@ -2853,6 +2861,7 @@ public sealed partial class MainWindow : Window
         StatusAction.Visibility = withAction ? Visibility.Visible : Visibility.Collapsed;
         PaintStatusLine();
         // slide-fade entrance instead of an instant text swap (#anim-roadmap)
+        PlaceStatus();
         if (StatusPlate.Visibility != Visibility.Visible || StatusPlate.Opacity < 0.99)
             FadeIn(StatusPlate, 150, pop: false, slideY: 10);
         _statusTimer.Stop();
@@ -3694,8 +3703,17 @@ public sealed partial class MainWindow : Window
     private static (Color Plate, Color Ink) ShellGrounds() => (PageTheme.ShellPlate(PageTheme.IsDark), PageTheme.ShellInk(PageTheme.IsDark));
     private static (Color Plate, Color Ink) AccentGrounds() => (PageTheme.Accent, Colors.White);
 
+    /// <summary>76.8: a message stands above the row at the bottom of the page while there is
+    /// one, instead of running in under it.</summary>
+    private void PlaceStatus()
+    {
+        bool row = _bottomMenu?.IsUp == true || _toolWheel?.OptionsUp == true;
+        StatusPlate.Margin = new Thickness(14, 0, 0, row ? BottomMenu.Metrics.BottomInset + BottomMenu.Metrics.CellHeight + 8 : 12);
+    }
+
     private void AttachMenuMarks()
     {
+        AttachGallery();
         MenuMark.Attach(TopBarAppMenuBtn, ShellGrounds);
         MenuMark.Attach(ShapeBtn, ShellGrounds);
         MenuMark.Attach(BtnAi, ShellGrounds);
@@ -3709,6 +3727,7 @@ public sealed partial class MainWindow : Window
         MenuMark.Attach(AddMenuBtn, AccentGrounds);
         MenuMark.Attach(GalleryAppMenuBtn, ShellGrounds);
         MenuMark.Attach(GallerySearchBtn, ShellGrounds);
+        MenuMark.Attach(GalleryAddBtn, ShellGrounds);
     }
 
     // =======================================================================
@@ -5899,6 +5918,7 @@ public sealed partial class MainWindow : Window
         if (!launcher && GalleryPanel.Visibility != Visibility.Visible) MorphPageToCard();
         _galleryLauncher = launcher;
         _galleryNb = nb;
+        _galleryRecents = false;
         // The dial lives inside CanvasArea at ZIndex 60, above GalleryPanel — it
         // has to be told to stand down rather than being covered up (V3 A.2).
         _toolWheel?.SetVisible(false);
@@ -6017,90 +6037,24 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private void GalleryBack_Click(object sender, RoutedEventArgs e)
-    {
-        _galleryNb = null;
-        BuildGallery();
-    }
-
+    /// <summary>Lays the gallery out again (76.9): the list at the left, the head, and the
+    /// pages of the notebook in hand. The looks are in MainWindow.Gallery.cs.</summary>
     private void BuildGallery()
     {
         GalleryHost.Children.Clear();
-        // liquid transition when moving between the grid and a notebook (#51):
+        // liquid transition when moving from one notebook to another (#51):
         // the content fades in while gliding up into place
         GalleryHost.Opacity = 0;
         FadeTo(GalleryHost, 1, 180, collapseAtEnd: false);
         SlideNudge(GalleryHost, 0, 22);
 
-        bool detail = _galleryNb != null;
-        GalleryBackBtn.Visibility = detail ? Visibility.Visible : Visibility.Collapsed;
-        GalleryNbBtn.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
-        GalleryFolderBtn.Visibility = detail ? Visibility.Collapsed : Visibility.Visible;
-        GallerySecBtn.Visibility = detail ? Visibility.Visible : Visibility.Collapsed;
-        GallerySaveBtn.Visibility = detail ? Visibility.Visible : Visibility.Collapsed;
-
-        if (detail)
-        {
-            GalleryTitle.Text = _galleryNb!.Name;
-            GallerySubtitle.Text = "Pick a page to work on — or create a new section or page.";
-            GalleryContinueBtn.Visibility = Visibility.Collapsed;
-            BuildNotebookDetail(_galleryNb!);
-            return;
-        }
-
-        GalleryTitle.Text = _galleryLauncher ? "Welcome back" : "Notebooks";
-        GallerySubtitle.Text = _galleryLauncher
-            ? "Choose a notebook to browse its sections and pages — or continue where you left off."
-            : "Click a notebook to browse its sections and pages · right-click for colour, folder, rename, lock.";
-
-        var (lnb, lsec, lpg) = FindPageById(_library.LastPageId);
-        if (lpg != null)   // launcher AND gallery: always offer the way back
-        {
-            GalleryContinueBtn.Content = new TextBlock
-            {
-                Text = $"Continue: {lnb!.Name}, {lsec!.Name}, {lpg.Name}",
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 380
-            };
-            ToolTipService.SetToolTip(GalleryContinueBtn, $"{lnb.Name} ▸ {lsec!.Name} ▸ {lpg.Name}");
-            GalleryContinueBtn.Visibility = Visibility.Visible;
-        }
-        else GalleryContinueBtn.Visibility = Visibility.Collapsed;
-
-        BuildRecentsRow();
-        BuildTrashRow();
-
-        // ungrouped notebooks first
-        var ungrouped = _library.Notebooks.Where(n => string.IsNullOrEmpty(n.Folder)).ToList();
-        if (ungrouped.Count > 0) GalleryHost.Children.Add(BuildCardRow(ungrouped));
-
-        // then each folder (union of declared folders and folders in use)
-        var folders = _library.Folders
-            .Concat(_library.Notebooks.Select(n => n.Folder ?? "").Where(f => f != ""))
-            .Distinct().OrderBy(f => f).ToList();
-        foreach (var folder in folders)
-        {
-            GalleryHost.Children.Add(new TextBlock
-            {
-                Text = "\U0001F4C1  " + folder,
-                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Poppins"),
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                FontSize = 15,
-                Opacity = 0.85,
-                Margin = new Thickness(2, 6, 0, 0)
-            });
-            var inFolder = _library.Notebooks.Where(n => n.Folder == folder).ToList();
-            GalleryHost.Children.Add(inFolder.Count > 0
-                ? BuildCardRow(inFolder)
-                : new TextBlock { Text = "(empty — move a notebook here)", Opacity = 0.5, FontSize = 12, Margin = new Thickness(4, 0, 0, 0) });
-        }
-    }
-
-    private GridView BuildCardRow(List<Notebook> notebooks)
-    {
-        var gv = new GridView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = false };
-        foreach (var nb in notebooks) gv.Items.Add(MakeNotebookCard(nb));
-        return gv;
+        _galleryNb = GalleryShown(_galleryNb);
+        var t = GalleryTones();
+        BuildGallerySide(t);
+        BuildGalleryHead(t);
+        if (_galleryRecents) BuildGalleryRecents(t);
+        else if (_galleryNb is { } nb && GalleryLocked(nb)) BuildGalleryLocked(nb, t);
+        else if (_galleryNb != null) BuildNotebookDetail(_galleryNb, t);
     }
 
     // Animated per-instance hover glow shared by every gallery level — notebook
@@ -6188,108 +6142,6 @@ public sealed partial class MainWindow : Window
                  { (0xE6, 0), (0x59, 0.35), (0x26, 0.5), (0x59, 0.65), (0xE6, 1) })
             b.GradientStops.Add(new GradientStop { Color = Color.FromArgb(alpha, c.R, c.G, c.B), Offset = offset });
         return b;
-    }
-
-    // Prefer the shared acrylic so cards read as liquid glass (#50).
-    private static Brush GlassBrush(Brush fallback)
-    {
-        try
-        {
-            if (Application.Current.Resources["CardBrush"] is Brush b) return b;
-        }
-        catch { }
-        return fallback;
-    }
-
-    private Border MakeNotebookCard(Notebook nb)
-    {
-        bool dark = ResolvedDark();
-        var cardBg = GlassBrush(new SolidColorBrush(dark ? Color.FromArgb(255, 0x22, 0x21, 0x1F) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF)));
-        var inkBrush = new SolidColorBrush(dark ? Color.FromArgb(255, 0xF4, 0xF2, 0xEC) : Color.FromArgb(255, 0x1B, 0x1A, 0x18));
-        var col = ColorUtil.Parse(nb.Color);
-        var card = new Border
-        {
-            Width = 188,
-            Height = 134,
-            Margin = new Thickness(0, 0, 14, 14),
-            CornerRadius = new CornerRadius(12),
-            Background = cardBg,
-            BorderBrush = new SolidColorBrush(Color.FromArgb(60, 128, 128, 128)),
-            BorderThickness = new Thickness(1)
-        };
-        var grid = new Grid();
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(60) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        var strip = new Border { Background = new SolidColorBrush(col), CornerRadius = new CornerRadius(12, 12, 0, 0) };
-        var stripGrid = new Grid();
-        strip.Child = stripGrid;
-
-        // Cover thumbnail of the notebook's first page. It fills in behind the
-        // emoji/lock badges once the worker has it; until then — and for a
-        // locked, empty or unrenderable notebook — the colour block stands alone.
-        var coverPage = nb.PasswordHash == null
-            ? nb.Sections.SelectMany(s => s.Pages).FirstOrDefault()
-            : null;
-        if (coverPage != null)
-        {
-            var cover = new Image { Stretch = Stretch.UniformToFill, Opacity = 0 };
-            stripGrid.Children.Add(cover);
-            // Composite the preview over the notebook colour (not the dark page bg)
-            // so the card keeps reading as its identity colour (#coverfix).
-            LoadThumbAsync(cover, coverPage, 376, 120, true, 0.92, col);
-        }
-
-        if (nb.CoverEmoji != null)
-        {
-            stripGrid.Children.Add(new TextBlock
-            {
-                Text = nb.CoverEmoji,
-                FontSize = 24,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-        }
-        if (nb.PasswordHash != null)
-        {
-            stripGrid.Children.Add(new FontIcon
-            {
-                Glyph = "",
-                FontSize = 16,
-                Foreground = new SolidColorBrush(Colors.White),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 8, 8, 0)
-            });
-        }
-        Grid.SetRow(strip, 0);
-
-        var name = new TextBlock { Text = nb.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxLines = 2, Margin = new Thickness(12, 8, 12, 0), Foreground = inkBrush };
-        Grid.SetRow(name, 1);
-
-        int pages = nb.Sections.Sum(s => s.Pages.Count);
-        var counts = new TextBlock { Text = $"{nb.Sections.Count} sections · {pages} pages", FontSize = 11, Opacity = 0.65, Margin = new Thickness(12, 2, 12, 10) };
-        Grid.SetRow(counts, 2);
-
-        grid.Children.Add(strip);
-        grid.Children.Add(name);
-        grid.Children.Add(counts);
-        card.Child = grid;
-
-        card.Tapped += async (_, _) =>
-        {
-            if (!await EnsureUnlockedAsync(nb)) return;
-            _galleryNb = nb;             // drill into sections & pages
-            BuildGallery();
-        };
-
-        // hover polish: the card glows in ITS OWN colour and keeps breathing (#51, #8-batch2)
-        AttachHoverGlow(card, col, card.BorderBrush, new Thickness(1), new Thickness(1.6));
-
-        card.ContextFlyout = BuildCardFlyout(nb, card);
-        ToolTipService.SetToolTip(card, "Click to browse sections & pages · right-click for more");
-        return card;
     }
 
     private MenuFlyout BuildCardFlyout(Notebook nb, FrameworkElement card)
@@ -6403,62 +6255,44 @@ public sealed partial class MainWindow : Window
         return fly;
     }
 
-    // ---- notebook detail: sections with page chips (start-screen drill-down) ----
-    private void BuildNotebookDetail(Notebook nb)
+    // ---- a notebook's pages, section by section ----
+    private void BuildNotebookDetail(Notebook nb, GalleryTone t)
     {
-        bool dark = ResolvedDark();
-        var inkBrush = new SolidColorBrush(dark ? Color.FromArgb(255, 0xF4, 0xF2, 0xEC) : Color.FromArgb(255, 0x1B, 0x1A, 0x18));
-        var cardBg = GlassBrush(new SolidColorBrush(dark ? Color.FromArgb(255, 0x1C, 0x1B, 0x20) : Color.FromArgb(255, 0xFF, 0xFF, 0xFF)));
-        var chipBg = GlassBrush(new SolidColorBrush(dark ? Color.FromArgb(255, 0x27, 0x26, 0x2C) : Color.FromArgb(255, 0xF3, 0xF1, 0xEA)));
-        var hairline = new SolidColorBrush(Color.FromArgb(60, 128, 128, 128));
-        var accent = new SolidColorBrush(ColorUtil.Parse(nb.Color));
+        var ink = new SolidColorBrush(t.Ink);
+        var dim = new SolidColorBrush(t.Dim);
 
         if (nb.Sections.Count == 0)
-            GalleryHost.Children.Add(new TextBlock
-            {
-                Text = "This notebook is empty — click “New section” above to get started.",
-                Opacity = 0.6, FontSize = 13, Margin = new Thickness(4, 8, 0, 0)
-            });
+            GalleryHost.Children.Add(GalleryNote("This notebook is empty. Start a section with the button below.", t));
+        if (_library.GalleryGroup == "None")
+        {
+            var owner = nb.Sections.SelectMany(s => s.Pages.Select(p => (s, p))).ToDictionary(x => x.p, x => x.s);
+            GalleryHost.Children.Add(GalleryCards(GalleryOrder(owner.Keys).Select(p => MakePageChip(nb, owner[p], p, dim, ink))));
+            return;
+        }
 
         foreach (var sec in nb.Sections)
         {
             var s0 = sec;
-            var secCard = new Border
-            {
-                Background = cardBg,
-                BorderBrush = hairline,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(16, 12, 16, 12)
-            };
-            // section cards share the same breathing hover glow as the other levels (#8-batch2)
-            AttachHoverGlow(secCard, ColorUtil.Parse(nb.Color), hairline, new Thickness(1), new Thickness(1.6));
-            var stack = new StackPanel { Spacing = 8 };
-
-            var header = new Grid();
+            var stack = new StackPanel { Background = new SolidColorBrush(Colors.Transparent) };   // the whole width answers a right-click
+            var header = new Grid { Height = 32, Margin = new Thickness(0, 0, 0, 4) };
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            titleRow.Children.Add(new Border
+            titleRow.Children.Add(new TextBlock
             {
-                Width = 10, Height = 10, CornerRadius = new CornerRadius(5),
-                Background = accent, VerticalAlignment = VerticalAlignment.Center
+                Text = sec.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 14,
+                Foreground = ink, VerticalAlignment = VerticalAlignment.Center
             });
             titleRow.Children.Add(new TextBlock
             {
-                Text = sec.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 16,
-                Foreground = inkBrush, VerticalAlignment = VerticalAlignment.Center
-            });
-            titleRow.Children.Add(new TextBlock
-            {
-                Text = $"{sec.Pages.Count} page{(sec.Pages.Count == 1 ? "" : "s")}",
-                FontSize = 11, Opacity = 0.55, VerticalAlignment = VerticalAlignment.Center
+                Text = Several(sec.Pages.Count, "page"), FontSize = 12, Foreground = dim, VerticalAlignment = VerticalAlignment.Center
             });
             header.Children.Add(titleRow);
 
             var addPg = new Button
             {
-                Content = "+ New page", FontSize = 12,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Padding = new Thickness(10, 4, 10, 4)
+                Content = new TextBlock { Text = "+ New page", FontSize = 12, Foreground = dim },
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(4), Padding = new Thickness(10, 4, 10, 4)
             };
             addPg.Click += async (_, _) => await GalleryNewPageAsync(nb, s0, addPg);
             header.Children.Add(addPg);
@@ -6491,20 +6325,12 @@ public sealed partial class MainWindow : Window
                 });
             };
             secFly.Items.Add(delSec);
-            secCard.ContextFlyout = secFly;
-            ToolTipService.SetToolTip(secCard, "Right-click to rename or delete this section");
+            stack.ContextFlyout = secFly;
+            ToolTipService.SetToolTip(titleRow, "Right-click to rename or delete this section");
 
-            if (sec.Pages.Count == 0)
-                stack.Children.Add(new TextBlock { Text = "No pages yet — add one above.", FontSize = 12, Opacity = 0.55 });
-            else
-            {
-                var wrap = new GridView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = false };
-                foreach (var pg in sec.Pages) wrap.Items.Add(MakePageChip(nb, sec, pg, chipBg, inkBrush));
-                stack.Children.Add(wrap);
-            }
-
-            secCard.Child = stack;
-            GalleryHost.Children.Add(secCard);
+            if (sec.Pages.Count == 0) stack.Children.Add(GalleryNote("No pages yet.", t));
+            else stack.Children.Add(GalleryCards(GalleryOrder(sec.Pages).Select(pg => MakePageChip(nb, sec, pg, dim, ink))));
+            GalleryHost.Children.Add(stack);
         }
     }
 
@@ -6537,38 +6363,32 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    private FrameworkElement MakePageChip(Notebook nb, Section sec, NotePage pg, Brush bg, Brush ink)
+    /// <summary>One page: its picture, its name, and the day it was made (or where it is).</summary>
+    private FrameworkElement MakePageChip(Notebook nb, Section sec, NotePage pg, Brush dim, Brush ink, string? where = null)
     {
         bool current = ReferenceEquals(pg, _curPage);
-        var inner = new StackPanel { Spacing = 2 };
+        var inner = new StackPanel();
 
-        var img = new Image { Width = 160, Height = 100, Stretch = Stretch.UniformToFill, Margin = new Thickness(0, 0, 0, 6) };
-        inner.Children.Add(img);
-
-        LoadThumbAsync(img, pg, 320, 200, false, 1.0);
+        var face = GalleryFace(GalPictureW, GalPictureH, PagePlate.Ground(pg));
+        var img = new Image { Stretch = Stretch.UniformToFill };
+        ((Grid)face.Child).Children.Add(img);
+        LoadThumbAsync(img, pg, 432, 292, false, 1.0);
+        inner.Children.Add(face);
 
         inner.Children.Add(new TextBlock
         {
             Text = pg.Name, Foreground = ink, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 160
+            FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = GalPictureW, Margin = new Thickness(0, 4, 0, 0)
         });
         inner.Children.Add(new TextBlock
         {
-            Text = new DateTime(pg.CreatedTicks, DateTimeKind.Utc).ToLocalTime().ToString("d MMM yyyy"),
-            FontSize = 10, Opacity = 0.55
+            Text = where ?? GalleryDay(pg.CreatedTicks), Foreground = dim,
+            FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = GalPictureW, Margin = new Thickness(0, 1, 0, 0)
         });
 
-        var chip = new Button
-        {
-            Content = inner,
-            Background = bg,
-            Padding = new Thickness(12, 8, 12, 8),
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(current ? 1.5 : 1),
-            BorderBrush = current
-                ? (Brush)Application.Current.Resources["BrandOrangeBrush"]
-                : new SolidColorBrush(Color.FromArgb(50, 128, 128, 128))
-        };
+        var chip = GalleryPlain(inner, pg.Name);
+        chip.Padding = new Thickness(4);
+        chip.Width = GalPictureW + 8;
         ToolTipService.SetToolTip(chip, current
             ? "This page is open right now"
             : "Open this page · right-click to rename or delete");
@@ -6617,18 +6437,23 @@ public sealed partial class MainWindow : Window
         fly.Items.Add(del);
         chip.ContextFlyout = fly;
 
-        // glow lives on a wrapper Border: Button visual states overwrite the
-        // chip's own BorderBrush on hover, which is why unselected pages never
-        // glowed (#25-batch3)
-        var glowWrap = new Border
+        // The page that is open has a ring in the brand's colour; every page glows in the
+        // notebook's own while the pointer is over its picture (#25-batch3). The ring is a
+        // layer OVER the picture, so neither ever moves it. A page in the gallery's own colour
+        // (black on true black, white on light) has a hairline, or its picture has no edge.
+        var paper = PagePlate.Ground(pg);
+        bool lost = PageTheme.Contrast(paper, GalleryTones().Ground) < 1.15;
+        var ring = new Border
         {
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1.6),
-            BorderBrush = new SolidColorBrush(Colors.Transparent),
-            Child = chip
+            CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(2), Background = new SolidColorBrush(Colors.Transparent),
+            BorderBrush = current ? (Brush)Application.Current.Resources["BrandOrangeBrush"] : new SolidColorBrush(Colors.Transparent)
         };
-        AttachHoverGlow(glowWrap, ColorUtil.Parse(nb.Color), glowWrap.BorderBrush, new Thickness(1.6), new Thickness(2.6));
-        return glowWrap;
+        if (lost && !current)
+            ((Grid)face.Child).Children.Add(new Border { CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1),
+                BorderBrush = new SolidColorBrush(PageTheme.WithAlpha(PagePlate.Ink(paper), 0x33)) });
+        ((Grid)face.Child).Children.Add(ring);
+        AttachHoverGlow(ring, ColorUtil.Parse(nb.Color), ring.BorderBrush, new Thickness(2), new Thickness(2));
+        return chip;
     }
 
     private async Task GalleryNewPageAsync(Notebook nb, Section sec, FrameworkElement? origin = null)
@@ -6655,100 +6480,6 @@ public sealed partial class MainWindow : Window
         BuildTree();
         ScheduleSave();
         BuildGallery();   // stay in the picker so a page can be added next
-    }
-
-    // "Recently opened" strip (U3): up to eight chips under the header, straight
-    // back into a page without drilling notebook -> section -> page.
-    private void BuildRecentsRow()
-    {
-        var recents = _library.Recents;
-        if (recents == null || recents.Count == 0) return;
-
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        int shown = 0;
-        foreach (var r in recents)
-        {
-            if (shown >= 8) break;
-            var (nb, sec, pg) = FindPageById(r.PageId);
-            if (pg == null || nb!.PasswordHash != null) continue;   // gone or locked: skip
-            shown++;
-
-            var chip = new Button
-            {
-                Padding = new Thickness(12, 8, 12, 8),
-                CornerRadius = new CornerRadius(10),
-                Content = new StackPanel
-                {
-                    Children =
-                    {
-                        new TextBlock { Text = pg.Name, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                                        TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 160 },
-                        new TextBlock { Text = $"{nb.Name} ▸ {sec!.Name}", FontSize = 11, Opacity = 0.65,
-                                        TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 160 },
-                    }
-                }
-            };
-            var target = (nb, sec, pg);
-            chip.Click += async (_, _) =>
-            {
-                var res = await SwitchToPageUserAsync(target.nb, target.sec!, target.pg);
-                if (res == LeavePageResult.Stay) return;
-                CloseGallery();
-            };
-            row.Children.Add(chip);
-        }
-        if (shown == 0) return;
-
-        GalleryHost.Children.Add(new TextBlock
-        {
-            Text = "Recent",
-            FontSize = 15,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 6)
-        });
-        var scroll = new ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalScrollMode = ScrollMode.Auto,
-            Content = row,
-            Margin = new Thickness(0, 0, 0, 14)
-        };
-        GalleryHost.Children.Add(scroll);
-    }
-
-    // Trash entry point (U3): shows only when the bin has content.
-    // Drawn in the same language as the toolbar icons: a 24-unit box, filled
-    // bands about 1.6 wide, square corners, and a hollow body punched out by a
-    // second subpath, exactly like the shape and select icons.
-    private const string TrashIconData =
-        "M3.4 5.2 H20.6 V6.8 H3.4 Z M9.6 2.8 H14.4 V5.2 H9.6 Z " +                  // lid + handle
-        "M5.6 7.6 H18.4 L17.3 21.2 H6.7 Z M7.3 9.2 L8.2 19.6 H15.8 L16.7 9.2 Z " +  // tapered can, hollowed
-        "M10.2 11.2 H11.4 L11.1 17.8 H9.9 Z M12.6 11.2 H13.8 L14.1 17.8 H12.9 Z";   // two ribs
-
-    private void BuildTrashRow()
-    {
-        int n = LibraryStore.Trash.Items.Count;
-        if (n == 0) return;
-        // the Viewbox takes the 24-unit drawing down to the 12pt text beside it
-        // without giving up any of the vector's crispness
-        var icon = new PathIcon { Width = 24, Height = 24 };
-        try { icon.Data = ParseGeometry(TrashIconData); } catch { }
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        row.Children.Add(new Viewbox
-        {
-            Child = icon, Width = 14, Height = 14, Stretch = Stretch.Uniform,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        row.Children.Add(new TextBlock { Text = $"Trash ({n})", VerticalAlignment = VerticalAlignment.Center });
-        var btn = new Button
-        {
-            Content = row,
-            FontSize = 12,
-            Margin = new Thickness(0, 0, 0, 12)
-        };
-        btn.Click += async (_, _) => await ShowTrashDialogAsync();
-        GalleryHost.Children.Add(btn);
     }
 
     private async System.Threading.Tasks.Task ShowTrashDialogAsync()
@@ -6960,6 +6691,7 @@ public sealed partial class MainWindow : Window
         _library.Notebooks.Add(nb);
         BuildTree();
         _galleryNb = nb;      // jump straight into the new notebook's pages
+        _galleryRecents = false;
         BuildGallery();
         ScheduleSave();
     }
@@ -8043,11 +7775,18 @@ public sealed partial class MainWindow : Window
         foreach (var lead in _bottomMenu.Lead(BottomPage.Tool)) items.Children.Add(lead);
 
         bool lasso = Surface.Pick == MousePick.Lasso;
-        items.Children.Add(BottomMenu.Toggle(lasso,
-            Icons.ItemPicker, "Item", Icons.Lasso, "Lasso",
-            on => { Surface.Pick = on ? MousePick.Lasso : MousePick.Item; BuildToolMenu(); },
-            tip: "Click an item to select it, or draw a lasso round several",
-            strokedB: true));
+        // 76.8: the way of picking in use is filled, as in Concepts, and a press goes on to
+        // the next: an item, a lasso drawn by hand, a square one.
+        bool square = lasso && Surface.LassoSquare;
+        items.Children.Add(BottomMenu.Cell(lasso ? Icons.Lasso : Icons.ItemPicker, square ? "Square" : lasso ? "Lasso" : "Item", true,
+            () =>
+            {
+                Surface.Pick = square ? MousePick.Item : MousePick.Lasso;
+                Surface.LassoSquare = lasso && !square;
+                BuildToolMenu();
+            },
+            tip: "Click an item to select it, draw a lasso round several, or pull a square over them",
+            stroked: lasso));
 
         // 17.10: "when Lasso is chosen, a further control appears to its right".
         // Only then - "partially inside" has no meaning for a click, and a
@@ -9769,8 +9508,7 @@ public sealed partial class MainWindow : Window
         }
         if (GalleryPanel.Visibility == Visibility.Visible)
         {
-            if (_galleryNb != null) { _galleryNb = null; BuildGallery(); }   // step back first
-            else CloseGallery();
+            CloseGallery();
             args.Handled = true;
             return;
         }

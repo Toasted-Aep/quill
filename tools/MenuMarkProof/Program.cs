@@ -476,7 +476,7 @@ var bars = CodeOf("src", "Quill", "Controls", "ChromeBars.cs");
 var settings = CodeOf("src", "Quill", "Controls", "SettingsWindow.cs");
 var chromeUi = CodeOf("src", "Quill", "Controls", "ChromeUi.cs");
 
-var attached = markedXaml.Concat(new[] { ClickOpened }).ToList();
+var attached = markedXaml.Concat(new[] { ClickOpened, "GalleryAddBtn" /* 76.9: the gallery's +, opens its menu from Click */ }).ToList();
 #if NEGATIVE_DROP
 attached.RemoveAt(3);               // the control: one site is one short
 #endif
@@ -576,7 +576,7 @@ Console.WriteLine("    ChromeUi:b (IconMenuButton: a ROUND button - CornerRadius
     int callers = csFiles.Sum(f => Count(Code(File.ReadAllText(f)), "IconMenuButton("));
     Check(callers == 1, "ChromeUi.IconMenuButton has no caller (its own definition is the one occurrence)", $"{callers} occurrences: a use needs a decision");
 }
-var expectShowAt = new SortedDictionary<string, int> { ["ChromeBars.cs"] = 2 /* §76.2: the three lines, a menu mark by themselves; §76.4: a Precision value or the grid's row, words and not a square */, ["InkSurface.cs"] = 1, ["MainWindow.xaml.cs"] = 9, ["PenBar.cs"] = 1, ["ToolWheel.cs"] = 5 };
+var expectShowAt = new SortedDictionary<string, int> { ["ChromeBars.cs"] = 2 /* §76.2: the three lines, a menu mark by themselves; §76.4: a Precision value or the grid's row, words and not a square */, ["InkSurface.cs"] = 1, ["MainWindow.Gallery.cs"] = 2 /* 76.9: the group and sort plates, words and not a square; the menu of new things, from the + (marked) and from the pill's own chevron */, ["MainWindow.xaml.cs"] = 9, ["PenBar.cs"] = 1, ["ToolWheel.cs"] = 5 };
 Check(showAt.Count == expectShowAt.Count && showAt.All(kv => expectShowAt.TryGetValue(kv.Key, out var e) && e == kv.Value),
       "the ShowAt calls are the reviewed ones: " + string.Join(", ", expectShowAt.Select(kv => $"{kv.Key} x{kv.Value}")),
       "found: " + string.Join(", ", showAt.Select(kv => $"{kv.Key} x{kv.Value}")));

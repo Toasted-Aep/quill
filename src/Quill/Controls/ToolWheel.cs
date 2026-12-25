@@ -547,13 +547,13 @@ public sealed class ToolWheel
         BuildWheel();
         _layer.Children.Add(_wheel);
 
-        _bottomRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        // 76.8: the same row as BottomMenu's, straight on the page
+        _bottomRow = new StackPanel { Orientation = Orientation.Horizontal };
         _bottom = new Border
         {
-            Child = _bottomRow, Padding = new Thickness(8, 6, 8, 6), CornerRadius = new CornerRadius(14),
-            BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed,
+            Child = _bottomRow, Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 18)
+            Margin = new Thickness(0, 0, 0, BottomMenu.Metrics.BottomInset)
         };
         _layer.Children.Add(_bottom);
 
@@ -890,13 +890,13 @@ public sealed class ToolWheel
     /// <para>Read straight off <see cref="BottomMenu.Metrics"/> rather than
     /// pushed in by a host, because those are compile-time constants and a
     /// second plumbing route would be a second thing to keep in step. The mode
-    /// bar is 56 DIP of plate standing 14 DIP clear of the window's edge; 10 DIP
+    /// bar is 48 DIP high and stands 20 DIP clear of the window's edge; 10 DIP
     /// of air above it is the same gap the top dock leaves under the chrome bar.
     ///
     /// <para><b>Reserved unconditionally, even when the bar is down.</b> The
     /// mode bar comes and goes with the TOOL - it is up for Select and for a
     /// live selection and down otherwise - so a dial that only cleared it while
-    /// it was showing would hop 80 DIP up the screen every time the user picked
+    /// it was showing would hop 78 DIP up the screen every time the user picked
     /// the lasso, and back down when they picked the pen. A dock that moves on
     /// its own is worse than one parked slightly high.</para></summary>
     private static double BottomReserve =>
@@ -1694,7 +1694,7 @@ public sealed class ToolWheel
         // ---- 11.2 item 13: hover indicators ------------------------------
         PlaceHover();
 
-        BuildToolOptions(ring.OptionsInk, ring.OptionsEdge, ring.OptionsPlate);
+        BuildToolOptions();
         _popover.Sync();
         // 10.2 item 9: the preview follows the POPOVER, not the drag.
         SyncPreview();
@@ -2992,43 +2992,36 @@ public sealed class ToolWheel
     // ===================================================================
     // Tool-specific options strip
     // ===================================================================
-    private void BuildToolOptions(Color ink, Color edge, Color plate)
+    /// <summary>Whether the eraser's row stands at the bottom of the page now.</summary>
+    public bool OptionsUp => _on && _bottom.Visibility == Visibility.Visible;
+
+    private void BuildToolOptions()
     {
         string tool = _h.ToolTag();
-        if (tool is not ("Select" or "Eraser")) { _bottom.Visibility = Visibility.Collapsed; return; }
+        // 76.8: Select's own choices are BottomMenu's (17.10). The strip that stood here for
+        // them lay under that row, out of reach; its square lasso is a choice of the row now.
+        if (tool != "Eraser") { _bottom.Visibility = Visibility.Collapsed; return; }
 
         _bottom.Visibility = Visibility.Visible;
-        _bottom.Background = new SolidColorBrush(plate);
-        _bottom.BorderBrush = new SolidColorBrush(edge);
+        _bottom.Background = new SolidColorBrush(PageTheme.BareFill);
         _bottomRow.Children.Clear();
 
         void Toggle(string label, bool on, bool enabled, Action click)
         {
-            var fg = !enabled ? PageTheme.WithAlpha(ink, 0x66)
-                   : on ? plate
-                   : ink;
+            var fg = on ? DialRing.HubInk(PageTheme.PageGround) : PageTheme.BareInk;
             var b = new Button
             {
-                Content = new TextBlock { Text = label, FontSize = 12, Foreground = new SolidColorBrush(fg) },
-                Background = new SolidColorBrush(on ? ink : Colors.Transparent),
-                BorderBrush = new SolidColorBrush(edge),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(10, 4, 10, 4),
+                Content = new TextBlock { Text = label, FontSize = BottomMenu.Metrics.FontSize, Foreground = new SolidColorBrush(fg),
+                                          FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+                Background = new SolidColorBrush(on ? DialRing.Hub(PageTheme.PageGround) : Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(BottomMenu.Metrics.CellCornerRadius),
+                Height = BottomMenu.Metrics.CellHeight,
+                Padding = new Thickness(24, 0, 24, 0),
                 IsEnabled = enabled,
             };
             b.Click += (_, _) => click();
             _bottomRow.Children.Add(b);
-        }
-
-        if (tool == "Select")
-        {
-            Toggle(Loc.T(_surface.LassoSquare ? "Wheel.Sel.Square" : "Wheel.Sel.Freeform"), _surface.LassoSquare, true,
-                   () => { _surface.LassoSquare = !_surface.LassoSquare; Refresh(); });
-            Toggle(Loc.T(_surface.SelectPartial ? "Wheel.Sel.Partial" : "Wheel.Sel.Complete"), !_surface.SelectPartial, true,
-                   () => { _surface.SelectPartial = !_surface.SelectPartial; Refresh(); });
-            Toggle(Loc.T("Wheel.Sel.Layer"), false, false, () => { });
-            return;
         }
 
         void Style(EraserStyle s, string key) =>

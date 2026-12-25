@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
+using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.UI;
 using Quill.Models;
 using Windows.Foundation;
@@ -222,10 +223,19 @@ public sealed class StrokeBitmapCache : IDisposable
         PenQualityLevel quality,
         float viewZoom,
         bool isPanningOrZooming,
-        PenLook? look = null)
+        PenLook? look = null,
+        float fade = 0f,
+        Color fadeTo = default)
     {
+        // 76.8: fade / fadeTo pull this one drawing toward a grey while something else on the page is
+        // selected. The kept picture stays in the stroke's own colour and only the copy put on the screen
+        // is mixed, so a fade never throws a picture away or bakes a grey one.
         if (s.Points.Count == 0 || layerMul <= 0f) return;
         EnsureDevice(rc.Device);
+        Color shown = fade <= 0f ? color : Color.FromArgb(color.A,
+            (byte)Math.Clamp(color.R + (fadeTo.R - color.R) * fade, 0f, 255f),
+            (byte)Math.Clamp(color.G + (fadeTo.G - color.G) * fade, 0f, 255f),
+            (byte)Math.Clamp(color.B + (fadeTo.B - color.B) * fade, 0f, 255f));
 
         var sig = StrokeSignature.Of(s, color, quality, look);
         float reqZoom = ClampZoom(viewZoom);
@@ -270,8 +280,8 @@ public sealed class StrokeBitmapCache : IDisposable
             // bands at Fast quality so a single-band fallback never stays on screen.
             bool useFastPreview = isPanningOrZooming || !HitCapThisFrame;
             var (stamps, sprites) = useFastPreview && look == null
-                ? StampRenderer.DrawDirectFastPreview(ds, rc, s, offset, s.Points.Count, color, layerMul)
-                : StampRenderer.DrawDirect(ds, rc, s, offset, s.Points.Count, color, layerMul, PenQualityLevel.Fast, look);
+                ? StampRenderer.DrawDirectFastPreview(ds, rc, s, offset, s.Points.Count, shown, layerMul)
+                : StampRenderer.DrawDirect(ds, rc, s, offset, s.Points.Count, shown, layerMul, PenQualityLevel.Fast, look);
             if (useFastPreview) HasFastPreviewThisFrame = true;
             LastFrameStamps += stamps;
             LastFrameSprites += sprites;
@@ -285,7 +295,21 @@ public sealed class StrokeBitmapCache : IDisposable
             entry.WorldRect.Y + offset.Y,
             entry.WorldRect.Width,
             entry.WorldRect.Height);
-        if (layerMul >= 0.999f)
+        if (fade > 0f)
+        {
+            float k = 1f - Math.Clamp(fade, 0f, 1f);
+            using var grey = new ColorMatrixEffect
+            {
+                Source = entry.Target,
+                ColorMatrix = new Matrix5x4
+                {
+                    M11 = k, M22 = k, M33 = k, M44 = 1f,
+                    M51 = fadeTo.R / 255f * (1f - k), M52 = fadeTo.G / 255f * (1f - k), M53 = fadeTo.B / 255f * (1f - k),
+                },
+            };
+            ds.DrawImage(grey, dst, entry.SrcRect, Math.Clamp(layerMul, 0f, 1f), CanvasImageInterpolation.Linear);
+        }
+        else if (layerMul >= 0.999f)
             ds.DrawImage((CanvasBitmap)entry.Target, dst);
         else
             ds.DrawImage((CanvasBitmap)entry.Target, dst, entry.SrcRect, Math.Clamp(layerMul, 0f, 1f), CanvasImageInterpolation.Linear);

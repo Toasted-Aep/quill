@@ -1201,7 +1201,7 @@ try
             SourcePins.PinIn(mainWinCode, "private async void Rename_Click(object sender, RoutedEventArgs e)",
                 "case NotePage pg: pg.Name = name; LibraryStore.InvalidatePage(pg); break;"));
         Pin("MainWindow.MakePageChip gallery rename invalidates renamed page",
-            SourcePins.PinIn(mainWinCode, "private FrameworkElement MakePageChip(Notebook nb, Section sec, NotePage pg, Brush bg, Brush ink)",
+            SourcePins.PinIn(mainWinCode, "private FrameworkElement MakePageChip(Notebook nb, Section sec, NotePage pg, Brush dim, Brush ink, string? where = null)",
                 "pg.Name = n2;", "LibraryStore.InvalidatePage(pg);"));
         Pin("MainWindow.MoveTo_Click moves page between uncached Section wrappers",
             SourcePins.PinIn(mainWinCode, "private async void MoveTo_Click(object sender, RoutedEventArgs e)",

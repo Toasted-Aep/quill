@@ -113,10 +113,12 @@ public sealed class BottomMenu
         /// mark beside a 12.5 DIP word in a 30 DIP cell - so the whole button
         /// resizes and not the mark alone. 17.12's +100% was seen on screen and
         /// was too big; this is that decision revised, not a second knob.</para>
-        /// </summary>
-        public const double Scale = 1.40;
+        /// <para>76.8 measured Concepts' own row: 48 DIP high, 18 DIP marks, words of
+        /// 14 DIP semibold, 67 DIP from one word to the next mark, 20 DIP above the
+        /// window's edge. 1.40 became 1.20 for it.</para></summary>
+        public const double Scale = 1.20;
         public const double MarkSize = 15 * Scale;
-        public const double FontSize = 12.5 * Scale;
+        public const double FontSize = 14;
 
         /// <summary>17.16 change 1, the half of it that is arithmetic. The 5 the
         /// plate used to hold above and below a cell is not deleted, it MOVES
@@ -129,9 +131,9 @@ public sealed class BottomMenu
         public const double CellRise = 5;
         public const double CellHeight = (30 + 2 * CellRise) * Scale;
 
-        /// <summary>Mark to word, and cell to cell - the row's own 6 and 10, on
-        /// the one factor.</summary>
-        public const double MarkToWord = 6 * Scale, CellGap = 10 * Scale;
+        /// <summary>Mark to word, and cell to cell: the cells touch, so that a filled
+        /// one reads as a piece of the row (76.8).</summary>
+        public const double MarkToWord = 6, CellGap = 0;
 
         /// <summary>The plate's own inset, off the row's 12/5 - and the vertical
         /// half is now ZERO.
@@ -144,13 +146,11 @@ public sealed class BottomMenu
         /// the wash reaches both edges, so it reads as a filled SEGMENT of the
         /// bar. The plate's own <see cref="CornerRadius"/> is untouched: it is
         /// the INNER inset being removed, not the bar's shape.</para></summary>
-        public static readonly Thickness Padding =
-            new(12 * Scale, 0, 12 * Scale, 0);
-        /// <summary>Inside a cell, around the mark and its word.</summary>
-        public static readonly Thickness CellPadding =
-            new(4 * Scale, 4 * Scale, 4 * Scale, 4 * Scale);
-
-        public const double CornerRadius = 10 * Scale;
+        public static readonly Thickness Padding = new(0);
+        /// <summary>Inside a cell, around the mark and its word: half of Concepts'
+        /// 67 DIP from one word to the next mark. A cell with a mark alone (Back)
+        /// takes the narrow one.</summary>
+        public static readonly Thickness CellPadding = new(33, 0, 33, 0), MarkPadding = new(16, 0, 16, 0);
 
         /// <summary>The selected cell's corners, and they are SQUARE.
         ///
@@ -163,25 +163,24 @@ public sealed class BottomMenu
         /// hard edges anyway. So the fill is a true rectangle and reads as a
         /// segment of the bar rather than as a pill dropped into it.</para>
         ///
-        /// <para>The PLATE's <see cref="CornerRadius"/> is untouched. The bar
-        /// still has its own rounded shape; it is the cell inside it that
-        /// squares off.</para></summary>
-        public const double CellCornerRadius = 0;
+        /// <para>76.8: the box round the row is gone, and with it the wedges this
+        /// was about. Concepts' filled cell has corners of 3 DIP.</para></summary>
+        public const double CellCornerRadius = 3;
 
         /// <summary>Clear of the window's bottom edge. Not doubled - it is a
         /// distance to an edge, not part of a button.</summary>
-        public const double BottomInset = 14;
+        public const double BottomInset = 20;
 
         /// <summary>The divider between the back button and the menu it returns
         /// from, and between a control and the control that qualifies it.</summary>
         public const double DividerHeight = 18 * Scale;
 
-        /// <summary>A mode that is ON takes an accent wash rather than a
-        /// different mark. 17.9's Rotate and Scale are on/off, and a control
-        /// whose GLYPH changes with its state reads as a different control
-        /// rather than as the same one switched.</summary>
-        public const byte OnWash = 46;
     }
+
+    /// <summary>76.8: what a mode that is ON stands on, the dial's own grey centre.
+    /// 17.9's Rotate and Scale are on/off, and a control whose GLYPH changes with its
+    /// state reads as a different control rather than as the same one switched.</summary>
+    private static Color OnFill => DialRing.Hub(PageTheme.PageGround);
 
     /// <summary>The one surface. Static because the mode bar, the mouse tool's
     /// menu and the colour picker's menu are built by three unrelated files, and
@@ -271,6 +270,16 @@ public sealed class BottomMenu
 
     public bool IsPublished(BottomPage id) => _plates.ContainsKey(id);
 
+    /// <summary>76.9: true while nothing of a page may stand on the screen, which is while the gallery is
+    /// open. The pages stay on the stack and come back with it.</summary>
+    public Func<bool>? IsBlocked { get; set; }
+
+    /// <summary>Ask <see cref="IsBlocked"/> again.</summary>
+    public void Refresh() => Sync();
+
+    /// <summary>Whether a row stands at the bottom of the window now.</summary>
+    public bool IsUp => _layer.Visibility == Visibility.Visible;
+
     /// <summary><b>17.9's conditional back button, and the whole of it.</b> True
     /// when a page is underneath this one - which is what "reached from the mode
     /// bar" means, and what being a tool in its own right does not.</summary>
@@ -328,7 +337,7 @@ public sealed class BottomMenu
             if (!_layer.Children.Contains(show)) _layer.Children.Add(show);
             show.Visibility = Visibility.Visible;
         }
-        _layer.Visibility = top == null ? Visibility.Collapsed : Visibility.Visible;
+        _layer.Visibility = top == null || IsBlocked?.Invoke() == true ? Visibility.Collapsed : Visibility.Visible;
 
         bool moved = _showing != top;
         _showing = top;
@@ -361,12 +370,12 @@ public sealed class BottomMenu
     /// <summary>The standard plate. Every page uses it, so a page cannot end up
     /// a different height from the one it covers.
     ///
-    /// <para>§27: the plate is <see cref="PageTheme.Panel"/>, so its rule is
-    /// <see cref="PageTheme.PanelOutline"/> and not <c>Outline</c>. Outline is
-    /// OnSurface at alpha 36 - keyed to the SHELL - and this plate stopped
-    /// standing on the shell's ground when Panel became page-derived.</para>
+    /// <para>76.8: no box. The plate is the page's own colour
+    /// (<see cref="PageTheme.BareFill"/>) with no rule and no corners, so the row
+    /// stands on the page and only the grid stops under it, as in the top row
+    /// (76.2).</para>
     ///
-    /// <para>Run 14: <see cref="PageTheme.Panel"/> used to be read only HERE, at
+    /// <para>Run 14: the plate's colour used to be read only HERE, at
     /// construction. <c>MainWindow</c> builds all three plates once, at window
     /// setup, while still on the gallery - so a plate built before any page is
     /// open kept the gallery's ground forever. The CELLS inside rebuild for
@@ -376,31 +385,24 @@ public sealed class BottomMenu
     /// hovered cell 1.17:1, both against a ground the open page had already left
     /// behind. Same split-by-time shape as the §0 trap §27 closed by theme,
     /// reopened here by construction order - so the plate now repaints its own
-    /// Background/BorderBrush rather than trusting whoever holds it to do
+    /// Background rather than trusting whoever holds it to do
     /// that.</para></summary>
     public static Border Plate(StackPanel items)
     {
         var b = new Border
         {
             Child = items,
-            CornerRadius = new CornerRadius(Metrics.CornerRadius),
-            BorderThickness = new Thickness(1),
             Padding = Metrics.Padding,
             // NEVER null: a null Background is transparent to hit-testing and every
             // press on this plate would land on the page behind it.
-            Background = new SolidColorBrush(PageTheme.Panel),
-            BorderBrush = new SolidColorBrush(PageTheme.PanelOutline),
+            Background = new SolidColorBrush(PageTheme.BareFill),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
         };
         // Never unsubscribed - a plate returned from here lives as long as its
         // owner, which today means the app, exactly like the instance
         // subscription a few lines below in the constructor.
-        PageTheme.Changed += () =>
-        {
-            b.Background = new SolidColorBrush(PageTheme.Panel);
-            b.BorderBrush = new SolidColorBrush(PageTheme.PanelOutline);
-        };
+        PageTheme.Changed += () => b.Background = new SolidColorBrush(PageTheme.BareFill);
         return b;
     }
 
@@ -425,14 +427,11 @@ public sealed class BottomMenu
     public static Button Cell(string mark, string? word, bool on, Action click,
                               string? tip = null, bool stroked = false, bool live = true)
     {
-        // §27: OnPanel, not OnSurface. A cell is only ever added to Items(),
-        // and Items() is only ever handed to Plate() - so this mark stands on
-        // PageTheme.Panel without exception, and Panel is derived from the PAGE
-        // while OnSurface is picked by the SHELL's luminance. Under the default
-        // ThemeSource = "Manual" those two are different colours, and the pair
-        // that fails hardest is the one the user reported: a pinned dark shell
-        // over white paper put #F2F2F2 on a #CACACA plate, 1.46:1.
-        var ink = live ? PageTheme.OnPanel : PageTheme.WithAlpha(PageTheme.OnPanel, 70);
+        // The page's ink, never the shell's (§27): a cell is only ever added to
+        // Items(), which is only ever handed to Plate(), so its mark stands on the
+        // page's colour, or on the grey of a mode that is on.
+        var full = on ? DialRing.HubInk(PageTheme.PageGround) : PageTheme.BareInk;
+        var ink = live ? full : PageTheme.WithAlpha(full, 70);
         var art = Icons.Mark(mark, ink, Metrics.MarkSize, stroked: stroked, thickness: 2);
         art.VerticalAlignment = VerticalAlignment.Center;
 
@@ -440,7 +439,7 @@ public sealed class BottomMenu
         {
             Orientation = Orientation.Horizontal,
             Spacing = word == null ? 0 : Metrics.MarkToWord,
-            Padding = Metrics.CellPadding,
+            Padding = word == null ? Metrics.MarkPadding : Metrics.CellPadding,
             VerticalAlignment = VerticalAlignment.Center,
             // Same reason as the plate's own: this IS the target.
             Background = new SolidColorBrush(Colors.Transparent),
@@ -451,6 +450,7 @@ public sealed class BottomMenu
             {
                 Text = word,
                 FontSize = Metrics.FontSize,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
                 Foreground = new SolidColorBrush(ink),
             });
@@ -464,12 +464,10 @@ public sealed class BottomMenu
             CornerRadius = new CornerRadius(Metrics.CellCornerRadius),
             BorderThickness = new Thickness(0),
             IsEnabled = live,
-            // A mode that is ON takes an accent wash. The MARK does not change -
-            // a control whose glyph changes with its state reads as a different
-            // control rather than as the same one switched.
-            Background = new SolidColorBrush(
-                on ? PageTheme.WithAlpha(PageTheme.Accent, Metrics.OnWash) : Colors.Transparent),
+            Background = new SolidColorBrush(on ? OnFill : Colors.Transparent),
         };
+        // 76.8: a cell that can't act is only paler. The control's own look for it is a grey plate.
+        b.Resources["ButtonBackgroundDisabled"] = new SolidColorBrush(on ? OnFill : Colors.Transparent);
         ToolTipService.SetToolTip(b, tip ?? word ?? "");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, tip ?? word ?? "");
         // The same focus trap 11.9 hit on the quick actions: pressing a cell must
@@ -484,8 +482,8 @@ public sealed class BottomMenu
     /// Lasso</c>. Pressing it switches.</summary>
     public static Button Toggle(bool second, string markA, string wordA, string markB, string wordB,
                                 Action<bool> set, string? tip = null,
-                                bool strokedA = false, bool strokedB = false) =>
-        Cell(second ? markB : markA, second ? wordB : wordA, false, () => set(!second),
+                                bool strokedA = false, bool strokedB = false, bool on = false) =>
+        Cell(second ? markB : markA, second ? wordB : wordA, on, () => set(!second),
              tip: tip, stroked: second ? strokedB : strokedA);
 
     public static FrameworkElement Divider() => new Rectangle
@@ -493,8 +491,7 @@ public sealed class BottomMenu
         Width = 1,
         Height = Metrics.DividerHeight,
         VerticalAlignment = VerticalAlignment.Center,
-        // §27: on the plate, so the plate's hairline. Same reason as Cell's ink.
-        Fill = new SolidColorBrush(PageTheme.PanelOutline),
+        Fill = new SolidColorBrush(PageTheme.WithAlpha(PageTheme.BareInk, 0x66)),
         // Decoration. This is the ONE place in this file the flag belongs - it
         // propagates to the whole subtree, and a divider has no subtree and no
         // business intercepting a press meant for the cell beside it.

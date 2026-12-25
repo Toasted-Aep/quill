@@ -154,9 +154,6 @@ DialRing.RingLook RingOf(Color page)
         Face = PageTheme.Ground,
         ToolDot = PageTheme.SurfaceAlt,
         DotHover = PageTheme.Accent,
-        OptionsPlate = PageTheme.Surface,
-        OptionsInk = PageTheme.OnSurface,
-        OptionsEdge = PageTheme.SurfaceAlt,
         HoopInk = PageTheme.OnSurface,
     };
 #else
@@ -750,30 +747,24 @@ Console.WriteLine($"  weakest text {minLabel:F2}:1 ({minLabelAt}); weakest neutr
           && !HoverWashOf(false, false, false, true),
           "empty cells receive the same hover wash as live cells; active and non-hovered slices do not (DialRing.HoverWash)");
 
-    // Every dial colour from the page (fix round item 5): ToolDot, DotHover, OptionsPlate/Ink/Edge, HoopInk.
-    double worstDotL = 99, worstHoverC = 99, worstOptC = 99, worstOptEdgeL = 99, worstHoopC = 99;
+    // Every dial colour from the page (fix round item 5): ToolDot, DotHover, HoopInk. The eraser's strip (76.8) is the page's colour, its chosen word HubInk on Hub: hoverC below.
+    double worstDotL = 99, worstHoverC = 99, worstHoopC = 99;
     foreach (var (name, pg) in grounds)
     {
         var r = RingOf(pg);
         var back = FaceOf(pg);
         double dotL = Math.Abs(L(r.ToolDot) - L(r.Hub));         // the dot stands on the centre disc
         double hoverC = Ratio(r.HubInk, r.Hub);
-        double optC = Ratio(r.OptionsInk, r.OptionsPlate);
-        double optEdgeL = Math.Abs(L(r.OptionsEdge) - L(r.OptionsPlate));
         double hoopC = Ratio(r.HoopInk, back);
         worstDotL = Math.Min(worstDotL, dotL);
         worstHoverC = Math.Min(worstHoverC, hoverC);
-        worstOptC = Math.Min(worstOptC, optC);
-        worstOptEdgeL = Math.Min(worstOptEdgeL, optEdgeL);
         worstHoopC = Math.Min(worstHoopC, hoopC);
         if (dotL < DotGate - 1e-9) Fail($"{name}: ToolDot {Hex(r.ToolDot)} is only {dotL:F2} L* off the centre disc {Hex(r.Hub)}");
         if (hoverC < TextGate) Fail($"{name}: the dot's hover ring {Hex(r.HubInk)} is only {hoverC:F2}:1 on the centre disc {Hex(r.Hub)}");
-        if (optC < TextGate) Fail($"{name}: OptionsInk {Hex(r.OptionsInk)} is only {optC:F2}:1 on OptionsPlate {Hex(r.OptionsPlate)}");
-        if (optEdgeL < EdgeGate - 0.05) Fail($"{name}: OptionsEdge {Hex(r.OptionsEdge)} is only {optEdgeL:F2} L* off OptionsPlate {Hex(r.OptionsPlate)}");
         if (hoopC < TextGate) Fail($"{name}: HoopInk {Hex(r.HoopInk)} is only {hoopC:F2}:1 on Face {Hex(back)}");
     }
-    Check(worstDotL >= DotGate - 1e-9 && worstHoverC >= TextGate && worstOptC >= TextGate && worstOptEdgeL >= EdgeGate - 0.05 && worstHoopC >= TextGate,
-          $"every other dial colour comes from the page and clears its floor (ToolDot >= {worstDotL:F1} L*, its hover ring {worstHoverC:F2}:1, Options {worstOptC:F2}:1 / edge {worstOptEdgeL:F1} L*, HoopInk {worstHoopC:F2}:1)");
+    Check(worstDotL >= DotGate - 1e-9 && worstHoverC >= TextGate && worstHoopC >= TextGate,
+          $"every other dial colour comes from the page and clears its floor (ToolDot >= {worstDotL:F1} L*, its hover ring {worstHoverC:F2}:1, HoopInk {worstHoopC:F2}:1)");
 
     // THE DIAL READS NO APP THEME: test RingUncached (not cached), LightUp, and Face under dark, light, and page-matched shells!
     int diff = 0;
@@ -2032,7 +2023,8 @@ Console.WriteLine("== 7. SOURCE PINS (deletion and gross edits only; they prove 
                    "var ink = ring.HubInk;",
                    "_dot.Stroke = new SolidColorBrush(",
                    "ring.HubInk : dotOutline",
-                   "BuildToolOptions(ring.OptionsInk, ring.OptionsEdge, ring.OptionsPlate);").Ok
+                   "BuildToolOptions();").Ok
+             && PinIn(wheel, "private void BuildToolOptions()", "if (tool != \"Eraser\")", "PageTheme.BareFill", "DialRing.HubInk(PageTheme.PageGround) : PageTheme.BareInk", "DialRing.Hub(PageTheme.PageGround)").Ok
              && PinIn(wheel, "private void DrawPreview(CanvasControl sender, CanvasDrawEventArgs args)", "DialRing.Ring(PageGround).HoopInk").Ok
              && PinIn(wheel, "private void ShowColourPicker()", "DialRing.Ring(PageGround).Ink").Ok
              && AbsentIn(wheel, "private void ShowColourPicker()", "PageTheme.OnSurface").Ok, "")),

@@ -1473,7 +1473,7 @@ try
                 "_strokeCache.Clear();",
                 "bool prevInCanvasDraw = _inCanvasDraw;",
                 "_inCanvasDraw = false;",
-                "DrawStroke(cds, sender, s, Vector2.Zero, null);",
+                "DrawStroke(cds, sender, s, Vector2.Zero, null, veil: !IsSubject(s));",
                 "_inCanvasDraw = prevInCanvasDraw;");
             Check("S1: TryDrawInkCache clears _strokeCache and disables _inCanvasDraw so 2,500+ stroke pages never double-cache stamped ink",
                   pinS1.Ok, pinS1.Why);
